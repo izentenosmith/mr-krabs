@@ -111,13 +111,18 @@ export type BudgetCellDto = {
 };
 
 /**
- *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`). Only empty
- *  slots are filled unless `overwrite` (default `false`). Answers the number of lines
- *  written.
+ *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
+ *  slots only, never overwriting (DEC-30 Q9). Lines of categories archived in effect or
+ *  deleted are skipped. Answers the number of lines written.
  */
 export type BudgetCopyInput = {
 	from: string,
 	to: string,
+	/**
+	 *  Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
+	 *  Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
+	 *  nothing (Q-budget-commands-1).
+	 */
 	overwrite?: boolean | null,
 };
 

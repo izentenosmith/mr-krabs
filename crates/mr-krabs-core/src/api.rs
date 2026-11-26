@@ -439,14 +439,17 @@ pub struct BudgetCellDto {
     pub amount: MoneyDto,
 }
 
-/// `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`). Only empty
-/// slots are filled unless `overwrite` (default `false`). Answers the number of lines
-/// written.
+/// `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
+/// slots only, never overwriting (DEC-30 Q9). Lines of categories archived in effect or
+/// deleted are skipped. Answers the number of lines written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetCopyInput {
     pub from: String,
     pub to: String,
+    /// Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
+    /// Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
+    /// nothing (Q-budget-commands-1).
     #[specta(optional)]
     pub overwrite: Option<bool>,
 }
