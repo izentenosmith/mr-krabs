@@ -1,0 +1,32 @@
+import { useTranslation } from "react-i18next";
+
+import { monthParts } from "@/lib/period";
+
+type MonthKey = `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
+type WeekdayKey = `${0 | 1 | 2 | 3 | 4 | 5 | 6}`;
+
+/**
+ * Month and day names from the i18n catalogue (MASTER §5.4): never hand-written formatting.
+ */
+export function usePeriodNames() {
+  const { t } = useTranslation();
+  const month = (ym: string) => String(monthParts(ym).month) as MonthKey;
+  const year = (ym: string) => String(monthParts(ym).year);
+  return {
+    /** "Noviembre 2026" (stepper label). */
+    label: (ym: string) => t("period.label", { month: t(`period.month.${month(ym)}`), year: year(ym) }),
+    /** "noviembre 2026" (inside a sentence). */
+    inText: (ym: string) =>
+      t("period.inText", { month: t(`period.monthLower.${month(ym)}`), year: year(ym) }),
+    /** "nov" (chart axis). */
+    short: (ym: string) => t(`period.monthShort.${month(ym)}`),
+    /** "nov 2026". */
+    shortWithYear: (ym: string) =>
+      t("period.shortWithYear", { month: t(`period.monthShort.${month(ym)}`), year: year(ym) }),
+    /** "12 de noviembre". */
+    day: (ym: string, d: number) =>
+      t("period.dayOfMonth", { day: d, month: t(`period.monthLower.${month(ym)}`) }),
+    /** "L" for a weekday 0–6 (Sunday first). */
+    weekdayInitial: (weekday: number) => t(`period.weekdayInitial.${String(weekday) as WeekdayKey}`),
+  };
+}

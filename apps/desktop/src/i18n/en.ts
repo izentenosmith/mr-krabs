@@ -35,6 +35,39 @@ export const en: Messages<typeof esCL> = {
     retry: "Retry",
     transactions: "Transactions",
   },
+  period: {
+    label: "{{month}} {{year}}",
+    previousMonth: "Previous month",
+    nextMonth: "Next month",
+    goToCurrent: "Go to the current period ({{period}})",
+    month: {
+      "1": "January", "2": "February", "3": "March", "4": "April", "5": "May", "6": "June",
+      "7": "July", "8": "August", "9": "September", "10": "October", "11": "November", "12": "December",
+    },
+    monthLower: {
+      "1": "January", "2": "February", "3": "March", "4": "April", "5": "May", "6": "June",
+      "7": "July", "8": "August", "9": "September", "10": "October", "11": "November", "12": "December",
+    },
+    monthShort: {
+      "1": "Jan", "2": "Feb", "3": "Mar", "4": "Apr", "5": "May", "6": "Jun",
+      "7": "Jul", "8": "Aug", "9": "Sep", "10": "Oct", "11": "Nov", "12": "Dec",
+    },
+    weekdayInitial: { "0": "S", "1": "M", "2": "T", "3": "W", "4": "T", "5": "F", "6": "S" },
+    inText: "{{month}} {{year}}",
+    shortWithYear: "{{month}} {{year}}",
+    range: "{{from}} – {{to}}",
+    rangeInText: "{{from}} to {{to}}",
+    dayOfMonth: "{{month}} {{day}}",
+  },
+  report: {
+    credit: "credit",
+    creditHint: "Refunds exceeded spending",
+    excluded: {
+      count_one: "{{count}} entry in {{currency}} not converted",
+      count_other: "{{count}} entries in {{currency}} not converted",
+      line: "{{counts}} in {{period}} · Not included in the totals.",
+    },
+  },
   language: {
     label: "Language",
   },
