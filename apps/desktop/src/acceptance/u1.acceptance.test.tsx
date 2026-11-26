@@ -1,0 +1,596 @@
+// U1 acceptance tests — one per criterion in .workflow/brief.md, through the App boundary
+// (router + query client) against a mocked `api`. Tests act only through what a user sees.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
+import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
+
+import { renderApp, withHousehold } from "./harness";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  household: { create: vi.fn() },
+  settings: { get: vi.fn() },
+  money: { parse: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn() },
+  tx: { create: vi.fn(), get: vi.fn(), list: vi.fn(), update: vi.fn(), delete: vi.fn(), restore: vi.fn() },
+  category: {
+    tree: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    move: vi.fn(),
+    archive: vi.fn(),
+    delete: vi.fn(),
+  },
+}));
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  transport: "http",
+  api,
+}));
+
+const notImplemented = (cmd: string) => new ApiError("NOT_IMPLEMENTED", `${cmd} not implemented`);
+
+function node(
+  id: string,
+  name: string,
+  children: CategoryNodeDto[] = [],
+  extra: Partial<CategoryNodeDto> = {},
+): CategoryNodeDto {
+  return {
+    id,
+    parentId: null,
+    kind: "expense",
+    name,
+    icon: null,
+    isArchived: false,
+    sortOrder: 0,
+    ...extra,
+    children: children.map((c) => ({ ...c, parentId: id, kind: extra.kind ?? c.kind })),
+  };
+}
+
+/**
+ * Expense roots in Rust's order: Comida (Supermercado, Delivery), Ocio (archived, with Cine
+ * archived in effect), Transporte. Income: Sueldo.
+ */
+function fixture(over: { ocio?: boolean; cine?: boolean; transporte?: boolean } = {}) {
+  const ocio = over.ocio ?? true;
+  return [
+    node("c", "Comida", [node("c1", "Supermercado"), node("c2", "Delivery", [], { sortOrder: 1 })]),
+    node("o", "Ocio", [node("o1", "Cine", [], { isArchived: ocio || (over.cine ?? false) })], {
+      isArchived: ocio,
+      sortOrder: 1,
+    }),
+    node("t", "Transporte", [], { sortOrder: 2, isArchived: over.transporte ?? false }),
+    node("s", "Sueldo", [], { kind: "income" }),
+  ];
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  toast.dismiss();
+  api.app.health.mockResolvedValue({
+    status: "ok",
+    version: "0.1.0",
+    schemaVersion: 3,
+    latestSchemaVersion: 3,
+    dbPath: null,
+  });
+  api.app.bootstrap.mockResolvedValue(withHousehold);
+  api.account.list.mockResolvedValue([]);
+  api.category.tree.mockResolvedValue(fixture());
+});
+
+async function grid() {
+  return within(await screen.findByRole("treegrid"));
+}
+
+/** The row whose name cell starts with `name` (an archived row's cell also says "Archivada"). */
+function rowOf(name: string) {
+  const header = screen.getByRole("rowheader", { name: new RegExp(`^${name}`) });
+  return header.closest('[role="row"]') as HTMLElement;
+}
+
+function focusIsIn(name: string) {
+  return rowOf(name).contains(document.activeElement);
+}
+
+async function openMenu(name: string) {
+  const trigger = within(rowOf(name)).getByRole("button", { name: `Más acciones para ${name}` });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  return screen.findByRole("menu");
+}
+
+async function menuItem(rowName: string, item: string | RegExp) {
+  const menu = await openMenu(rowName);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
+}
+
+/** Opens the searchable select labelled `label` in `scope` and picks the option `option`. */
+async function pick(scope: ReturnType<typeof within>, label: string, option: string | RegExp) {
+  fireEvent.click(scope.getByRole("combobox", { name: label }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+async function showArchived() {
+  fireEvent.click(await screen.findByRole("button", { name: "Mostrar archivadas" }));
+}
+
+const names = (g: ReturnType<typeof within>) => g.getAllByRole("rowheader").map((h) => h.textContent);
+
+describe("U1 Categories page", () => {
+  it("tracer: the sidebar opens Categorías, which shows the expense tree as a treegrid; Ingresos shows income", async () => {
+    renderApp("/");
+    const nav = await screen.findByRole("navigation");
+    fireEvent.click(within(nav).getByRole("link", { name: "Categorías" }));
+
+    const g = await grid();
+    expect(screen.getByRole("heading", { name: "Categorías" })).toBeInTheDocument();
+    expect(api.category.tree).toHaveBeenCalled();
+    expect(api.category.tree.mock.calls[0]![0]?.kind ?? null).toBeNull();
+    expect(names(g)).toEqual(["Comida", "Supermercado", "Delivery", "Transporte"]);
+    expect(rowOf("Comida")).toHaveAttribute("aria-level", "1");
+    expect(rowOf("Comida")).toHaveAttribute("aria-expanded", "true");
+    expect(rowOf("Supermercado")).toHaveAttribute("aria-level", "2");
+    expect(rowOf("Delivery")).toHaveAttribute("aria-posinset", "2");
+    expect(rowOf("Delivery")).toHaveAttribute("aria-setsize", "2");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Ingresos" }));
+    await waitFor(() => expect(names(within(screen.getByRole("treegrid")))).toEqual(["Sueldo"]));
+  });
+
+  it("create: Nueva categoría sends category_create, closes, refetches and focuses the new row; a row's Plus presets Dentro de", async () => {
+    api.category.create.mockResolvedValue({
+      id: "n",
+      parentId: "c",
+      kind: "expense",
+      name: "Mascotas",
+      icon: null,
+      isArchived: false,
+      sortOrder: 2,
+    });
+    renderApp("/categories");
+    await grid();
+
+    fireEvent.click(screen.getByRole("button", { name: "Nueva categoría" }));
+    let d = within(await screen.findByRole("dialog", { name: "Nueva categoría" }));
+    expect(d.getByText("Tipo: Gasto")).toBeInTheDocument();
+    expect(d.getByRole("combobox", { name: "Dentro de" })).toHaveTextContent("Nivel superior (grupo)");
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(within(rowOf("Comida")).getByRole("button", { name: "Nueva subcategoría en Comida" }));
+    d = within(await screen.findByRole("dialog", { name: "Nueva categoría" }));
+    expect(d.getByRole("combobox", { name: "Dentro de" })).toHaveTextContent("Comida");
+    fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Mascotas" } });
+    const calls = api.category.tree.mock.calls.length;
+    api.category.tree.mockResolvedValue([
+      node("c", "Comida", [node("c1", "Supermercado"), node("c2", "Delivery"), node("n", "Mascotas")]),
+      ...fixture().slice(1),
+    ]);
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+
+    await waitFor(() =>
+      expect(api.category.create).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "expense", parentId: "c", name: "Mascotas" }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.category.tree.mock.calls.length).toBeGreaterThan(calls);
+    await waitFor(() => expect(focusIsIn("Mascotas")).toBe(true));
+  });
+
+  it("rename: Pencil or Enter on the name cell edits inline; Enter saves, unchanged text sends nothing, Esc cancels", async () => {
+    api.category.update.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+
+    fireEvent.click(within(rowOf("Supermercado")).getByRole("button", { name: "Renombrar Supermercado" }));
+    let input = screen.getByRole("textbox", { name: "Renombrar Supermercado" }) as HTMLInputElement;
+    expect(input.value).toBe("Supermercado");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, "Supermercado".length]);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    const cell = screen.getByRole("rowheader", { name: "Supermercado" });
+    act(() => cell.focus());
+    fireEvent.keyDown(cell, { key: "Enter" });
+    input = screen.getByRole("textbox", { name: "Renombrar Supermercado" }) as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(api.category.update).not.toHaveBeenCalled();
+
+    fireEvent.click(within(rowOf("Supermercado")).getByRole("button", { name: "Renombrar Supermercado" }));
+    input = screen.getByRole("textbox", { name: "Renombrar Supermercado" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Súper" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledWith({ id: "c1", name: "Súper" }));
+    await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+  });
+
+  it("keyboard reorder: ⌥↓/⌥↑ move past the next/previous visible sibling with the unfiltered index and announce the position", async () => {
+    api.category.move.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+
+    // First visible root: nothing above it.
+    const comida = rowOf("Comida");
+    act(() => comida.focus());
+    fireEvent.keyDown(comida, { key: "ArrowUp", altKey: true });
+    expect(api.category.move).not.toHaveBeenCalled();
+
+    // Comida passes Transporte (Ocio, archived, is counted but not visible): index 2.
+    fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(api.category.move).toHaveBeenCalledWith({ id: "c", parentId: null, index: 2 }));
+    expect(await screen.findByText("Comida: posición 2 de 2")).toBeInTheDocument();
+
+    // Transporte passes Comida upwards: index 0.
+    const transporte = rowOf("Transporte");
+    act(() => transporte.focus());
+    fireEvent.keyDown(transporte, { key: "ArrowUp", altKey: true });
+    await waitFor(() => expect(api.category.move).toHaveBeenLastCalledWith({ id: "t", parentId: null, index: 0 }));
+
+    // A child: Delivery passes Supermercado upwards.
+    const delivery = rowOf("Delivery");
+    act(() => delivery.focus());
+    fireEvent.keyDown(delivery, { key: "ArrowUp", altKey: true });
+    await waitFor(() => expect(api.category.move).toHaveBeenLastCalledWith({ id: "c2", parentId: "c", index: 0 }));
+  });
+
+  it("Mover…: Dentro de leaves out the category and its descendants; Posición sends the matching index", async () => {
+    api.category.move.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+
+    await menuItem("Comida", "Mover…");
+    let d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    fireEvent.click(d.getByRole("combobox", { name: "Dentro de" }));
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(options.some((o) => /Comida|Supermercado|Delivery/.test(o ?? ""))).toBe(false);
+    expect(options.some((o) => /Transporte/.test(o ?? ""))).toBe(true);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await menuItem("Transporte", "Mover…");
+    d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    await pick(d, "Dentro de", /^Comida$/);
+    const position = d.getByRole("combobox", { name: "Posición" }) as HTMLSelectElement;
+    expect(position.selectedOptions[0]!.textContent).toBe("Al final");
+    expect([...position.options].map((o) => o.textContent)).toEqual([
+      "Al principio",
+      "Después de Supermercado",
+      "Después de Delivery",
+      "Al final",
+    ]);
+    fireEvent.change(position, {
+      target: { value: [...position.options].find((o) => o.textContent === "Después de Supermercado")!.value },
+    });
+    fireEvent.click(d.getByRole("button", { name: "Mover" }));
+    await waitFor(() => expect(api.category.move).toHaveBeenCalledWith({ id: "t", parentId: "c", index: 1 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("archive: Archivar sends archived:true, shows the undo toast (parent wording for a parent), Deshacer unarchives, focus moves on", async () => {
+    api.category.archive.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+
+    api.category.tree.mockResolvedValue(fixture({ transporte: true }));
+    await menuItem("Transporte", "Archivar");
+    await waitFor(() => expect(api.category.archive).toHaveBeenCalledWith({ id: "t", archived: true }));
+    expect(await screen.findByText("Categoría archivada")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("rowheader", { name: "Transporte" })).not.toBeInTheDocument());
+    // No next visible row: the previous one takes focus.
+    await waitFor(() => expect(focusIsIn("Delivery")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Deshacer" }));
+    await waitFor(() => expect(api.category.archive).toHaveBeenLastCalledWith({ id: "t", archived: false }));
+
+    await menuItem("Comida", "Archivar");
+    expect(await screen.findByText("Categoría y subcategorías archivadas")).toBeInTheDocument();
+  });
+
+  it("archived rows: hidden until Mostrar archivadas; muted with Archivada; own vs ancestor Desarchivar, including the two-step case", async () => {
+    api.category.archive.mockResolvedValue({});
+    renderApp("/categories");
+    const g = await grid();
+    expect(g.queryByRole("rowheader", { name: /^Ocio/ })).not.toBeInTheDocument();
+
+    await showArchived();
+    expect(screen.getByRole("button", { name: "Ocultar archivadas" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("rowheader", { name: "Ocio Archivada" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "Cine Archivada" })).toBeInTheDocument();
+    // No Plus or Pencil on archived rows; Enter on the name does nothing.
+    expect(within(rowOf("Ocio")).queryByRole("button", { name: /Renombrar|Nueva subcategoría/ })).toBeNull();
+    const cell = screen.getByRole("rowheader", { name: "Ocio Archivada" });
+    act(() => cell.focus());
+    fireEvent.keyDown(cell, { key: "Enter" });
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    let menu = await openMenu("Ocio");
+    expect(within(menu).getByRole("menuitem", { name: "Desarchivar" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Archivar" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Mover…" })).toBeNull();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+
+    // Cine is archived through Ocio (and on its own: the DTO can't tell). Step 1 unarchives Ocio.
+    api.category.tree.mockResolvedValue(fixture({ ocio: false, cine: true }));
+    await menuItem("Cine", "Desarchivar «Ocio»");
+    await waitFor(() => expect(api.category.archive).toHaveBeenCalledWith({ id: "o", archived: false }));
+    expect(screen.queryByText(/archivada$/i, { selector: "[data-sonner-toast] *" })).toBeNull();
+    // Step 2: Cine is still archived on its own and now offers its own Desarchivar.
+    await waitFor(() => expect(screen.getByRole("rowheader", { name: "Ocio" })).toBeInTheDocument());
+    menu = await openMenu("Cine");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Desarchivar" }));
+    await waitFor(() => expect(api.category.archive).toHaveBeenLastCalledWith({ id: "o1", archived: false }));
+  });
+
+  it("delete: Eliminar… explains deleted transactions count, Mover a leaves out the category, sends the merge, toasts, focuses the previous row", async () => {
+    api.category.delete.mockResolvedValue(null);
+    renderApp("/categories");
+    await grid();
+
+    await menuItem("Delivery", "Eliminar…");
+    const d = within(await screen.findByRole("dialog", { name: "Eliminar «Delivery»" }));
+    expect(d.getByText(/también los eliminados que aún se pueden restaurar/)).toBeInTheDocument();
+    expect(d.getByRole("button", { name: "Cancelar" })).toHaveFocus();
+    fireEvent.click(d.getByRole("combobox", { name: "Mover a" }));
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent ?? "");
+    expect(options.some((o) => o.includes("Delivery"))).toBe(false);
+    api.category.tree.mockResolvedValue([
+      node("c", "Comida", [node("c1", "Supermercado")]),
+      ...fixture().slice(1),
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: /Supermercado/ }));
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+
+    await waitFor(() => expect(api.category.delete).toHaveBeenCalledWith({ id: "c2", mergeIntoId: "c1" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Categoría eliminada")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deshacer" })).toBeNull();
+    await waitFor(() => expect(focusIsIn("Supermercado")).toBe(true));
+  });
+
+  it("delete of an unused category sends no merge target", async () => {
+    api.category.delete.mockResolvedValue(null);
+    renderApp("/categories");
+    await grid();
+    await menuItem("Transporte", "Eliminar…");
+    const d = within(await screen.findByRole("dialog", { name: "Eliminar «Transporte»" }));
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.category.delete).toHaveBeenCalled());
+    const input = api.category.delete.mock.calls[0]![0];
+    expect(input.id).toBe("t");
+    expect(input.mergeIntoId ?? null).toBeNull();
+  });
+
+  it("edge: a used category's delete (VALIDATION on mergeIntoId, or with no field) explains it under Mover a", async () => {
+    const message = "Esta categoría está en uso (puede ser por movimientos eliminados): elige dónde mover lo que la usa.";
+    for (const error of [
+      new ApiError("VALIDATION", "x", { mergeIntoId: "errors.field.mergeRequired" }),
+      new ApiError("VALIDATION", "x"),
+    ]) {
+      api.category.delete.mockRejectedValueOnce(error);
+      const view = renderApp("/categories");
+      await grid();
+      await menuItem("Transporte", "Eliminar…");
+      const d = within(await screen.findByRole("dialog", { name: "Eliminar «Transporte»" }));
+      fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+      expect(await d.findByText(message)).toBeInTheDocument();
+      expect(d.getByRole("combobox", { name: "Mover a" })).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it("edge: create errors — name and parentId under their fields, others form-level, NOT_IMPLEMENTED keeps the values", async () => {
+    renderApp("/categories");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva categoría" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva categoría" }));
+    fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Mascotas" } });
+
+    api.category.create.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { name: "errors.field.tooLong" }));
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    expect(await d.findByText("Es demasiado largo")).toBeInTheDocument();
+    expect(d.getByLabelText("Nombre")).toHaveAttribute("aria-invalid", "true");
+
+    api.category.create.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { parentId: "errors.field.archived" }));
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    expect(await d.findByText("Está archivada; elige otra opción")).toBeInTheDocument();
+    expect(d.getByRole("combobox", { name: "Dentro de" })).toHaveAttribute("aria-invalid", "true");
+
+    api.category.create.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    expect(await d.findByRole("alert")).toHaveTextContent("Esto entra en conflicto con datos existentes.");
+
+    api.category.create.mockRejectedValueOnce(notImplemented("category_create"));
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    expect(await d.findByText("Aún no disponible")).toBeInTheDocument();
+    expect(d.getByLabelText("Nombre")).toHaveValue("Mascotas");
+  });
+
+  it("edge: rename — VALIDATION keeps the input with a cell error popover; NOT_IMPLEMENTED closes with the not-available toast; others toast.error", async () => {
+    renderApp("/categories");
+    await grid();
+    const rename = (value: string) => {
+      fireEvent.click(within(rowOf("Transporte")).getByRole("button", { name: "Renombrar Transporte" }));
+      const input = screen.getByRole("textbox", { name: "Renombrar Transporte" });
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      return input;
+    };
+
+    api.category.update.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { name: "errors.field.tooLong" }));
+    const input = rename("Muy largo");
+    const popover = await screen.findByText("Es demasiado largo");
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)).toContainElement(popover);
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    api.category.update.mockRejectedValueOnce(notImplemented("category_update"));
+    rename("Otra");
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+
+    api.category.update.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
+    rename("Tercera");
+    expect(await screen.findByText("Esto entra en conflicto con datos existentes.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+  });
+
+  it("edge: archive and keyboard move failures — NOT_IMPLEMENTED is the not-available toast, others toast.error, nothing announced", async () => {
+    renderApp("/categories");
+    await grid();
+
+    api.category.archive.mockRejectedValueOnce(notImplemented("category_archive"));
+    await menuItem("Transporte", "Archivar");
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    expect(screen.queryByText("Categoría archivada")).toBeNull();
+    act(() => void toast.dismiss());
+
+    api.category.move.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
+    const comida = rowOf("Comida");
+    act(() => comida.focus());
+    fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
+    expect(await screen.findByText("Esto entra en conflicto con datos existentes.")).toBeInTheDocument();
+    expect(screen.queryByText(/posición/)).toBeNull();
+
+    api.category.move.mockRejectedValueOnce(notImplemented("category_move"));
+    fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    expect(screen.queryByText(/posición/)).toBeNull();
+  });
+
+  it("edge: page states — NOT_IMPLEMENTED read, loading, empty kind", async () => {
+    api.category.tree.mockRejectedValueOnce(notImplemented("category_tree"));
+    let view = renderApp("/categories");
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Nueva categoría" })).toBeDisabled();
+    view.unmount();
+
+    api.category.tree.mockReturnValueOnce(new Promise(() => {}));
+    view = renderApp("/categories");
+    const loading = await screen.findByText("Cargando…", { selector: "[aria-busy] *, [aria-busy]" });
+    expect(loading).toBeInTheDocument();
+    view.unmount();
+
+    api.category.tree.mockResolvedValue([node("c", "Comida")]);
+    renderApp("/categories");
+    await grid();
+    fireEvent.click(screen.getByRole("radio", { name: "Ingresos" }));
+    expect(
+      await screen.findByText("Aún no hay categorías de ingresos. Crea la primera con «Nueva categoría»."),
+    ).toBeInTheDocument();
+  });
+
+  it("edge: orphan and cycle rows returned as roots show as roots; setsize counts visible siblings only", async () => {
+    api.category.tree.mockResolvedValue([
+      node("c", "Comida", [node("c1", "Supermercado"), node("x", "Oculta", [], { isArchived: true })]),
+      // An orphan: its parentId names nothing live, but Rust returns it as a root (X-16).
+      { ...node("h", "Huérfana"), parentId: "gone", sortOrder: 1 },
+    ]);
+    renderApp("/categories");
+    const g = await grid();
+    expect(names(g)).toEqual(["Comida", "Supermercado", "Huérfana"]);
+    expect(rowOf("Huérfana")).toHaveAttribute("aria-level", "1");
+    expect(rowOf("Huérfana")).toHaveAttribute("aria-posinset", "2");
+    expect(rowOf("Huérfana")).toHaveAttribute("aria-setsize", "2");
+    expect(rowOf("Supermercado")).toHaveAttribute("aria-setsize", "1");
+  });
+
+  it("keyboard: one tab stop; ↑↓ rows, → ← expand/collapse/parent and cells, Home/End, ⌘↑/⌘↓; rename input keys stay in the input", async () => {
+    renderApp("/categories");
+    await grid();
+    const tabbable = screen.getByRole("treegrid").querySelectorAll('[tabindex="0"]');
+    expect(tabbable).toHaveLength(1);
+
+    const comida = rowOf("Comida");
+    act(() => comida.focus());
+    const key = (k: string, mods: Partial<KeyboardEventInit> = {}) =>
+      fireEvent.keyDown(document.activeElement!, { key: k, ...mods });
+
+    key("ArrowDown");
+    expect(rowOf("Supermercado")).toHaveFocus();
+    key("ArrowLeft"); // child row → parent row
+    expect(comida).toHaveFocus();
+    key("ArrowLeft"); // expanded → collapse
+    expect(comida).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("rowheader", { name: "Supermercado" })).toBeNull();
+    key("ArrowDown");
+    expect(rowOf("Transporte")).toHaveFocus();
+    key("ArrowUp");
+    key("ArrowRight"); // collapsed → expand
+    expect(comida).toHaveAttribute("aria-expanded", "true");
+    key("ArrowRight"); // expanded → first cell
+    expect(screen.getByRole("rowheader", { name: "Comida" })).toHaveFocus();
+    key("ArrowRight");
+    expect(within(comida).getByRole("button", { name: "Nueva subcategoría en Comida" })).toHaveFocus();
+    key("End");
+    expect(within(comida).getByRole("button", { name: "Más acciones para Comida" })).toHaveFocus();
+    key("Home");
+    expect(screen.getByRole("rowheader", { name: "Comida" })).toHaveFocus();
+    key("ArrowLeft"); // first cell → row
+    expect(comida).toHaveFocus();
+    key("ArrowDown", { metaKey: true });
+    expect(rowOf("Transporte")).toHaveFocus();
+    key("ArrowUp", { metaKey: true });
+    expect(comida).toHaveFocus();
+    expect(screen.getByRole("treegrid").querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+
+    // Keys typed in the rename input are the input's own.
+    fireEvent.click(within(rowOf("Transporte")).getByRole("button", { name: "Renombrar Transporte" }));
+    const input = screen.getByRole("textbox", { name: "Renombrar Transporte" });
+    fireEvent.keyDown(input, { key: "ArrowUp", altKey: true });
+    fireEvent.keyDown(input, { key: "ArrowLeft" });
+    expect(input).toBeInTheDocument();
+    expect(api.category.move).not.toHaveBeenCalled();
+  });
+
+  it("journey: create, rename, archive and delete a category in one session", async () => {
+    let tree = fixture();
+    api.category.tree.mockImplementation(async () => tree);
+    api.category.create.mockImplementation(async (input: { name: string }) => {
+      tree = [...tree, node("j", input.name, [], { sortOrder: 3 })];
+      return { id: "j", parentId: null, kind: "expense", name: input.name, icon: null, isArchived: false, sortOrder: 3 };
+    });
+    api.category.update.mockImplementation(async ({ name }: { name: string }) => {
+      tree = tree.map((n) => (n.id === "j" ? { ...n, name } : n));
+      return {};
+    });
+    api.category.archive.mockImplementation(async ({ archived }: { archived: boolean }) => {
+      tree = tree.map((n) => (n.id === "j" ? { ...n, isArchived: archived } : n));
+      return {};
+    });
+    api.category.delete.mockImplementation(async () => {
+      tree = tree.filter((n) => n.id !== "j");
+      return null;
+    });
+    renderApp("/categories");
+    await grid();
+
+    fireEvent.click(screen.getByRole("button", { name: "Nueva categoría" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva categoría" }));
+    fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Viajes" } });
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    await screen.findByRole("rowheader", { name: "Viajes" });
+
+    fireEvent.click(within(rowOf("Viajes")).getByRole("button", { name: "Renombrar Viajes" }));
+    const input = screen.getByRole("textbox", { name: "Renombrar Viajes" });
+    fireEvent.change(input, { target: { value: "Vacaciones" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("rowheader", { name: "Vacaciones" });
+
+    await menuItem("Vacaciones", "Archivar");
+    await waitFor(() => expect(screen.queryByRole("rowheader", { name: "Vacaciones" })).toBeNull());
+    await showArchived();
+    await menuItem("Vacaciones", "Eliminar…");
+    const del = within(await screen.findByRole("dialog", { name: "Eliminar «Vacaciones»" }));
+    fireEvent.click(del.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("rowheader", { name: /^Vacaciones/ })).toBeNull());
+    expect(api.category.delete).toHaveBeenCalledWith(expect.objectContaining({ id: "j" }));
+  });
+});
