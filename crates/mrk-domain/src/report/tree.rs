@@ -88,6 +88,19 @@ impl CategoryTree {
         self.index.get(id).map(|&i| &self.rows[i])
     }
 
+    /// Whether `id` is archived in effect: it or an ancestor as placed is archived (X-19,
+    /// archive cascades at read time). `false` for an id outside the tree.
+    pub fn archived_in_effect(&self, id: &str) -> bool {
+        let mut cur = self.get(id);
+        while let Some(row) = cur {
+            if row.archived {
+                return true;
+            }
+            cur = row.parent_id.as_deref().and_then(|p| self.get(p));
+        }
+        false
+    }
+
     /// Rolls `own` amounts up the tree: every row = its own amount + all its descendants'.
     /// Every row of the tree is in the result (zero when nothing is under it); amounts on ids
     /// outside the tree are ignored. All amounts must be in `base`.
@@ -171,4 +184,41 @@ fn effective_parents<'a>(
         settled.extend(path);
     }
     parents
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cat(id: &str, parent: Option<&str>, archived: bool) -> ReportCategory {
+        ReportCategory {
+            id: id.into(),
+            parent_id: parent.map(Into::into),
+            kind: CategoryKind::Expense,
+            archived,
+            sort_order: 0,
+            name: id.into(),
+        }
+    }
+
+    #[test]
+    fn archived_in_effect_follows_the_placed_ancestors() {
+        let tree = CategoryTree::new(&[
+            cat("root", None, true),
+            cat("mid", Some("root"), false),
+            cat("leaf", Some("mid"), false),
+            cat("other", None, false),
+            // Parent not among the rows: a root, so nothing above it can archive it.
+            cat("orphan", Some("gone"), false),
+            // A cycle is cut, so the walk ends.
+            cat("x", Some("y"), false),
+            cat("y", Some("x"), false),
+        ]);
+        for id in ["root", "mid", "leaf"] {
+            assert!(tree.archived_in_effect(id), "{id}");
+        }
+        for id in ["other", "orphan", "x", "y", "unknown"] {
+            assert!(!tree.archived_in_effect(id), "{id}");
+        }
+    }
 }
