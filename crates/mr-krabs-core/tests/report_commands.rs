@@ -659,8 +659,8 @@ fn reports_follow_the_view_filter() {
     let mut env = Env::new("views");
     let house = env.account("Casa", "checking", "CLP", false);
     let mine = env.account("Mía", "checking", "CLP", true);
-    env.spend(&house, &food(), "1.000", "2026-11-03");
-    env.spend(&mine, &food(), "2.000", "2026-11-03");
+    let house_tx = env.spend(&house, &food(), "1.000", "2026-11-03");
+    let mine_tx = env.spend(&mine, &food(), "2.000", "2026-11-03");
     env.budget("2026-11", &food(), 10_000, false);
     env.budget("2026-11", &food(), 20_000, true);
 
@@ -685,7 +685,9 @@ fn reports_follow_the_view_filter() {
     let s = env.spending("2026-11", "2026-11", "personal");
     assert_eq!(s["total"], money(2_000, "$2.000"));
     let page = env.list(json!({ "view": "household", "categoryId": food_group() }));
-    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(ids(&page), vec![house_tx]);
+    let page = env.list(json!({ "view": "personal", "categoryId": food_group() }));
+    assert_eq!(ids(&page), vec![mine_tx]);
 }
 
 // ───────────────────────────── edge cases ─────────────────────────────

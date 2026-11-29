@@ -1400,25 +1400,25 @@ mod tests {
             },
             excluded: vec![],
         };
-        let v = serde_json::to_value(&dto).unwrap();
-        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
         assert_eq!(
-            keys,
-            [
-                "baseCurrency",
-                "dayTotals",
-                "daysInMonth",
-                "excluded",
-                "month",
-                "rows",
-                "view"
-            ]
+            serde_json::to_value(&dto).unwrap(),
+            json!({
+                "month": "2026-02",
+                "view": "household",
+                "baseCurrency": "CLP",
+                "daysInMonth": 28,
+                "rows": [{
+                    "category": category_json(),
+                    "days": [m("5000", "$5.000")],
+                    "total": m("5000", "$5.000")
+                }],
+                "dayTotals": {
+                    "income": [m("0", "$0")],
+                    "expense": [m("5000", "$5.000")]
+                },
+                "excluded": []
+            })
         );
-        assert_eq!(v["daysInMonth"], 28);
-        assert_eq!(v["rows"][0]["days"][0]["minor"], "5000");
-        assert_eq!(v["rows"][0]["total"]["display"], "$5.000");
-        assert_eq!(v["dayTotals"]["income"][0]["minor"], "0");
-        assert_eq!(v["dayTotals"]["expense"][0]["minor"], "5000");
     }
 
     #[test]

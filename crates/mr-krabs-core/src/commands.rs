@@ -593,26 +593,55 @@ mod tests {
         assert_eq!(restored["deleted"], false);
     }
 
-    /// `TxQuery.categoryId` filters by the category's subtree (REQ-26, `tests/report_commands`);
-    /// without it `tx_list` is unchanged.
+    /// `TxQuery.categoryId` filters by the category's subtree (REQ-26, `tests/report_commands`):
+    /// a group lists its child's entry and not another group's; without it `tx_list` lists both.
     #[test]
     fn tx_list_filters_by_category_and_is_unchanged_without_it() {
+        use crate::seed::seed_id;
         let mut app = household_app();
-        let group = crate::seed::seed_id("expense.food");
-        let v = dispatch(
+        let account = dispatch(
+            &mut app,
+            "account_create",
+            json!({ "input": { "name": "Cuenta", "kind": "checking", "currency": "CLP" } }),
+        )
+        .unwrap()["id"]
+            .clone();
+        let mut spend = |category: String| {
+            dispatch(
+                &mut app,
+                "tx_create",
+                json!({ "input": {
+                    "type": "expense", "accountId": account, "categoryId": category,
+                    "amount": { "amount": "1.000", "currency": "CLP" }, "date": "2026-11-03"
+                } }),
+            )
+            .unwrap()["id"]
+                .clone()
+        };
+        let food = spend(seed_id("expense.food.supermarket"));
+        let fuel = spend(seed_id("expense.transport.fuel"));
+        let ids = |v: Value| -> Vec<Value> {
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].clone())
+                .collect()
+        };
+        let by_group = dispatch(
             &mut app,
             "tx_list",
-            json!({ "query": { "view": "combined", "categoryId": group } }),
+            json!({ "query": { "view": "combined", "categoryId": seed_id("expense.food") } }),
         )
         .unwrap();
-        assert_eq!(v["items"], json!([]));
-        let v = dispatch(
+        assert_eq!(ids(by_group), vec![food.clone()]);
+        let all = dispatch(
             &mut app,
             "tx_list",
             json!({ "query": { "view": "combined" } }),
         )
         .unwrap();
-        assert_eq!(v["items"], json!([]));
+        assert_eq!(ids(all).len(), 2, "{fuel} and {food}");
     }
 
     /// Generates `packages/api-client/src/bindings.ts` from the DTOs (design Q4).
