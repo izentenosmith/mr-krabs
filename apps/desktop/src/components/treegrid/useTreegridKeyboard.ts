@@ -168,6 +168,9 @@ export interface UseTreegridKeyboardOptions {
   scrollToRow?: (index: number) => void;
 }
 
+/** Frames to wait for a virtualized row to render before giving up on focusing it. */
+const MAX_FOCUS_FRAMES = 10;
+
 const elementKey = (rowKey: string, col: number | null) => `${rowKey}\u0000${col ?? "row"}`;
 
 /**
@@ -198,10 +201,14 @@ export function useTreegridKeyboard({
     const el = elements.current.get(elementKey(at.rowKey, at.col));
     if (!el) {
       const index = latest.current.rows.findIndex((r) => r.key === at.rowKey);
-      if (attempt === 0 && index >= 0 && latest.current.scrollToRow) {
-        latest.current.scrollToRow(index);
-        requestAnimationFrame(() => focusDom(at, 1));
-      }
+      // Not rendered (virtualized): scroll it in, then try again for a few frames while the
+      // virtualizer re-renders. Stop if focus has moved on meanwhile.
+      if (index < 0 || !latest.current.scrollToRow || attempt >= MAX_FOCUS_FRAMES) return;
+      if (attempt === 0) latest.current.scrollToRow(index);
+      requestAnimationFrame(() => {
+        const now = latest.current.focus;
+        if (now && now.rowKey === at.rowKey && now.col === at.col) focusDom(at, attempt + 1);
+      });
       return;
     }
     if (at.col === null) {
