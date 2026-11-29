@@ -1,4 +1,13 @@
-import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Archive, ChevronDown, ChevronRight } from "lucide-react";
@@ -39,7 +48,16 @@ export interface ReportGridColumn<R> {
   cell: (row: ReportGridDataRow<R>, ctx: ReportGridCellContext) => ReactNode | null;
 }
 
+/** Imperative focus for in-cell edit flows (budget.md: Enter to the next row, Tab, Esc). */
+export interface ReportGridHandle {
+  /** Focus a cell, rendering its row first if it is outside the virtualized window. */
+  focusCell(rowKey: string, columnId: string): void;
+  /** Keys of the visible body rows in order (collapsed subtrees left out; no header). */
+  visibleRowKeys(): string[];
+}
+
 export interface ReportGridProps<R> {
+  handleRef?: Ref<ReportGridHandle>;
   /** The treegrid's accessible name. */
   label: string;
   /** First (row header) column's header, e.g. "Categoría". */
@@ -91,6 +109,7 @@ export function ReportGrid<R>({
   editing = false,
   busy = false,
   className,
+  handleRef,
 }: ReportGridProps<R>) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -161,6 +180,18 @@ export function ReportGrid<R>({
       if (virtual && bodyIndex >= 0 && bodyIndex < body.length) virtualizer.scrollToIndex(bodyIndex);
     },
   });
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      focusCell: (rowKey, columnId) => {
+        const index = columns.findIndex((c) => c.id === columnId);
+        if (index < 0 || !model.some((r) => r.key === rowKey)) return;
+        kb.setFocus({ rowKey, col: index + 1 }, { dom: true });
+      },
+      visibleRowKeys: () => model.filter((r) => !r.header).map((r) => r.key),
+    }),
+    [columns, model, kb],
+  );
   const cellAt = (at: TreegridFocus) => ({ rowKey: at.rowKey, columnId: columns[(at.col ?? 1) - 1]?.id ?? "" });
   const isFocused = (rowKey: string, col: number) => kb.focus?.rowKey === rowKey && kb.focus.col === col;
 

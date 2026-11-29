@@ -1,10 +1,10 @@
 // budget.md "Report grid (shared)": structure, levels, collapse, empty cells, extension points.
-import { useMemo, useState } from "react";
+import { createRef, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReportCategoryDto } from "@mr-krabs/api-client";
 
-import { ReportGrid, type ReportGridColumn, type ReportGridProps } from "./ReportGrid";
+import { ReportGrid, type ReportGridColumn, type ReportGridHandle, type ReportGridProps } from "./ReportGrid";
 
 const cat = (
   id: string,
@@ -205,5 +205,48 @@ describe("ReportGrid virtualization (MASTER §7)", () => {
     fireEvent.keyDown(total, { key: "ArrowUp" });
     const last = await screen.findByRole("row", { name: /Cat c79/ });
     await vi.waitFor(() => expect(last).toHaveFocus());
+  });
+
+  it("handleRef.focusCell renders an off-window row before focusing its cell", async () => {
+    const handle = createRef<ReportGridHandle>();
+    render(<Grid gridRows={many} handleRef={handle} />);
+    expect(screen.queryByRole("row", { name: /Cat c70/ })).toBeNull();
+    act(() => handle.current!.focusCell("c70", "amount"));
+    const row = await screen.findByRole("row", { name: /Cat c70/ });
+    await vi.waitFor(() => expect(within(row).getAllByRole("gridcell")[0]).toHaveFocus());
+  });
+});
+
+describe("ReportGrid handleRef (Q-ui-budget-matrix-4)", () => {
+  it("visibleRowKeys lists visible body rows in order and follows collapse", () => {
+    const handle = createRef<ReportGridHandle>();
+    render(<Grid handleRef={handle} />);
+    expect(handle.current!.visibleRowKeys()).toEqual([
+      "section:income",
+      "sueldo",
+      "section:expense",
+      "comida",
+      "super",
+      "old",
+      "summary:expense",
+    ]);
+    fireEvent.click(screen.getByRole("rowheader", { name: /Cat comida/ }));
+    expect(handle.current!.visibleRowKeys()).toEqual([
+      "section:income",
+      "sueldo",
+      "section:expense",
+      "comida",
+      "summary:expense",
+    ]);
+  });
+
+  it("focusCell focuses a rendered cell, and ignores unknown rows, columns and empty cells' rows", () => {
+    const handle = createRef<ReportGridHandle>();
+    render(<Grid handleRef={handle} />);
+    act(() => handle.current!.focusCell("sueldo", "total"));
+    expect(within(screen.getByRole("row", { name: /Cat sueldo/ })).getAllByRole("gridcell")[1]).toHaveFocus();
+    act(() => handle.current!.focusCell("nope", "amount"));
+    act(() => handle.current!.focusCell("sueldo", "nope"));
+    expect(within(screen.getByRole("row", { name: /Cat sueldo/ })).getAllByRole("gridcell")[1]).toHaveFocus();
   });
 });
