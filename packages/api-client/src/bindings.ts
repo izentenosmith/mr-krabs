@@ -172,7 +172,8 @@ export type BudgetScope = "personal" | "household";
 /**
  *  `budget_set`: upserts the one live line for `(period, categoryId, scope, me)` (DEC-30
  *  Q9). `amount` is typed text in the household's base currency; `""` or zero deletes the
- *  line.
+ *  line, also on a category archived since (archived in effect, X-19); a positive amount
+ *  needs a live category that is not archived in effect (`VALIDATION`, `archived`).
  */
 export type BudgetSetInput = {
 	/**  `YYYY-MM`. */
