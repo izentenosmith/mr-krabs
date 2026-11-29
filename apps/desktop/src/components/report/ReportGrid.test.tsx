@@ -16,7 +16,7 @@ const cat = (
 
 type Data = { amount: string | null; link?: boolean };
 
-const rows = [
+const rows: { category: ReportCategoryDto; data: Data }[] = [
   { category: cat("sueldo", "income", 0, null), data: { amount: "$3.000.000" } },
   { category: cat("comida", "expense", 0, null, { isGroup: true }), data: { amount: "$655.000" } },
   { category: cat("super", "expense", 1, "comida"), data: { amount: null } },
