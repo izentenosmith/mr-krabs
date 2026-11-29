@@ -1,4 +1,4 @@
-import { ArrowLeftRight, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Table2, type LucideIcon } from "lucide-react";
 import type { LinkProps } from "@tanstack/react-router";
 
 import type { esCL } from "@/i18n/es-CL";
@@ -16,4 +16,5 @@ export interface NavItem {
  */
 export const navItems: NavItem[] = [
   { to: "/transactions", labelKey: "shell.transactions", icon: ArrowLeftRight },
+  { to: "/budget", labelKey: "shell.budget", icon: Table2 },
 ];

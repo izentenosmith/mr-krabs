@@ -32,27 +32,31 @@ interface OpenEdit extends CellEdit {
  * typed text, sends it as typed through `commit`, and tells the page how the edit closed;
  * the page owns the Rust call, the toasts and where focus goes next.
  */
-export function usePlannedEdit({
-  commit,
-  onClosed,
-}: {
+export function usePlannedEdit(options: {
   commit(key: string, text: string): Promise<CommitResult>;
   onClosed(key: string, why: CloseReason): void;
 }) {
+  // The latest callbacks, so the handlers below stay stable (pages memoize their columns).
+  const latest = useRef(options);
+  latest.current = options;
   const [open, setOpenState] = useState<OpenEdit | null>(null);
   // The latest edit for event handlers that run before React re-renders (blur after Enter).
   const current = useRef<OpenEdit | null>(null);
-  const setOpen = (next: OpenEdit | null) => {
+  const setOpen = useCallback((next: OpenEdit | null) => {
     current.current = next;
     setOpenState(next);
-  };
+  }, []);
 
-  const close = (key: string, why: CloseReason) => {
-    setOpen(null);
-    onClosed(key, why);
-  };
+  const close = useCallback(
+    (key: string, why: CloseReason) => {
+      setOpen(null);
+      latest.current.onClosed(key, why);
+    },
+    [setOpen],
+  );
 
-  const start = useCallback((key: string, seed: string, initial?: string) => {
+  const start = useCallback(
+    (key: string, seed: string, initial?: string) => {
     if (current.current) return; // one edit at a time, and none while one is saving
     setOpen({
       key,
@@ -63,26 +67,31 @@ export function usePlannedEdit({
       error: null,
       rejected: null,
     });
-  }, []);
+    },
+    [setOpen],
+  );
 
-  const change = useCallback((text: string) => {
-    const edit = current.current;
-    if (!edit || edit.saving) return;
-    setOpen({ ...edit, text, error: null, rejected: null });
-  }, []);
+  const change = useCallback(
+    (text: string) => {
+      const edit = current.current;
+      if (!edit || edit.saving) return;
+      setOpen({ ...edit, text, error: null, rejected: null });
+    },
+    [setOpen],
+  );
 
-  const cancel = () => {
+  const cancel = useCallback(() => {
     const edit = current.current;
     if (edit && !edit.saving) close(edit.key, "cancel");
-  };
+  }, [close]);
 
-  const send = async (trigger: CommitTrigger) => {
+  const send = useCallback(async (trigger: CommitTrigger) => {
     const edit = current.current;
     if (!edit || edit.saving) return;
     if (edit.rejected !== null && edit.text === edit.rejected) return; // same text again
     if (edit.text === edit.seed) return close(edit.key, trigger); // nothing to send
     setOpen({ ...edit, saving: true });
-    const result = await commit(edit.key, edit.text);
+    const result = await latest.current.commit(edit.key, edit.text);
     if (result.status === "saved") return close(edit.key, trigger);
     if (result.status === "failed") return close(edit.key, "failed");
     setOpen({
@@ -91,15 +100,19 @@ export function usePlannedEdit({
       error: { message: result.message, announce: trigger !== "blur" },
       rejected: edit.text,
     });
-  };
+  }, [close, setOpen]);
+
+  const commit = useCallback((trigger: CommitTrigger) => void send(trigger), [send]);
+  const editFor = useCallback((key: string): CellEdit | null => (open?.key === key ? open : null), [open]);
 
   return {
     /** An edit is open (the grid suspends its keys meanwhile). */
     editing: open !== null,
-    editFor: (key: string): CellEdit | null => (open?.key === key ? open : null),
+    /** Changes whenever the open edit does: a memo dependency for cells that render it. */
+    editFor,
     start,
     change,
-    commit: (trigger: CommitTrigger) => void send(trigger),
+    commit,
     cancel,
   };
 }

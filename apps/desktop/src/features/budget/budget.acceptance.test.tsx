@@ -14,7 +14,7 @@ import {
 
 import { renderApp, withHousehold } from "@/acceptance/harness";
 import i18n from "@/i18n";
-import { resetSharedMonth } from "@/features/period/sharedMonth";
+import { setShownMonth } from "@/features/period/usePeriod";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -174,6 +174,12 @@ function cell(name: string | RegExp, i: number): HTMLElement {
 const plannedButton = (category: string) =>
   screen.getByRole("button", { name: new RegExp(`editar (planificado|monto propio) de ${category}, `) });
 
+/** The Planificado grid cell (it holds the grid's roving focus; the button is inside it). */
+const plannedCell = (category: string) => plannedButton(category).closest('[role="gridcell"]') as HTMLElement;
+
+/** The stepper's label button (named after the current period, showing the shown one). */
+const stepperLabel = () => screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" });
+
 async function openBudget(path = "/budget") {
   renderApp(path);
   return grid();
@@ -184,7 +190,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 10, 15, 12)); // 15 Nov 2026, local time
   vi.clearAllMocks();
   toast.dismiss();
-  resetSharedMonth();
+  setShownMonth("2026-11"); // the window's shown month starts at the (faked) current month
+  localStorage.clear();
   void i18n.changeLanguage("es-CL");
   api.app.bootstrap.mockResolvedValue(withHousehold);
   api.account.list.mockResolvedValue([]);
@@ -344,10 +351,8 @@ describe("U2 budget matrix", () => {
     expect(today).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
-    expect(screen.getByRole("button", { name: /Ir al período actual \(Diciembre 2026\)/ })).toHaveAttribute(
-      "aria-disabled",
-      "false",
-    );
+    expect(stepperLabel()).toHaveTextContent("Diciembre 2026");
+    expect(stepperLabel()).not.toHaveAttribute("aria-disabled");
     expect(screen.getByText(/Diciembre 2026/, { selector: "[aria-live='polite']" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
     await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "combined" }));
@@ -356,15 +361,16 @@ describe("U2 budget matrix", () => {
     fireEvent.click(screen.getByRole("link", { name: "Transacciones" }));
     await screen.findByRole("heading", { name: "Transacciones" });
     fireEvent.click(screen.getByRole("link", { name: "Presupuesto" }));
-    expect(await screen.findByRole("button", { name: /\(Enero 2027\)/ })).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Presupuesto" });
+    expect(stepperLabel()).toHaveTextContent("Enero 2027");
 
-    fireEvent.click(screen.getByRole("button", { name: /\(Enero 2027\)/ }));
+    fireEvent.click(stepperLabel());
     expect(screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
     fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
-    expect(screen.getByRole("button", { name: /\(Octubre 2026\)/ })).toBeInTheDocument();
+    expect(stepperLabel()).toHaveTextContent("Octubre 2026");
   });
 
   it("AC8 year mode: actuals per month plus the year total, year stepping, current month marked", async () => {
@@ -373,18 +379,18 @@ describe("U2 budget matrix", () => {
     const headers = screen.getAllByRole("columnheader");
     expect(headers.map((h) => h.textContent)).toEqual([
       "Categoría",
-      "Ene",
-      "Feb",
-      "Mar",
-      "Abr",
-      "May",
-      "Jun",
-      "Jul",
-      "Ago",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dic",
+      "ene",
+      "feb",
+      "mar",
+      "abr",
+      "may",
+      "jun",
+      "jul",
+      "ago",
+      "sept",
+      "oct",
+      "nov",
+      "dic",
       "Total",
     ]);
     expect(headers[1]).toHaveAttribute("aria-label", "Enero");
@@ -400,13 +406,13 @@ describe("U2 budget matrix", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
     await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "combined" }));
-    expect(screen.getByRole("button", { name: /Ir al período actual \(2027\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir al período actual (2026)" })).toHaveTextContent("2027");
     await grid();
     expect(screen.getAllByRole("columnheader")[11]).not.toHaveAttribute("aria-current");
 
     // Back to month mode keeps the shared month: November 2027.
     fireEvent.click(screen.getByRole("radio", { name: "Mes" }));
-    expect(screen.getByRole("button", { name: /\(Noviembre 2027\)/ })).toBeInTheDocument();
+    expect(stepperLabel()).toHaveTextContent("Noviembre 2027");
   });
 
   it("AC9 excluded currencies are counted above the matrix, and absent when there are none", async () => {
@@ -416,7 +422,7 @@ describe("U2 budget matrix", () => {
     await openBudget();
     expect(
       screen.getByText(
-        "3 movimientos en USD sin convertir · 1 movimiento en EUR sin convertir en 2026. No se incluyen en los totales.",
+        "3 movimientos en USD sin convertir · 1 movimiento en EUR sin convertir en 2026 · No se incluyen en los totales.",
       ),
     ).toBeInTheDocument();
   });
@@ -431,7 +437,7 @@ describe("U2 budget matrix", () => {
     await openBudget();
     expect(
       screen.getByText(
-        "Aún no hay presupuesto para Noviembre 2026. Escribe un monto en Planificado o copia el mes anterior.",
+        "Aún no hay presupuesto para noviembre 2026. Escribe un monto en Planificado o copia el mes anterior.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("treegrid")).toBeInTheDocument();
@@ -442,9 +448,9 @@ describe("U2 budget matrix", () => {
   it("AC11 Real cells drill down to Transacciones filtered by category and month", async () => {
     await openBudget();
     const link = screen.getByRole("link", {
-      name: "$520.000, ver movimientos de Supermercado, Noviembre 2026",
+      name: "$520.000, ver movimientos de Supermercado, noviembre 2026",
     });
-    expect(screen.getByRole("link", { name: "-$12.000 crédito, ver movimientos de Delivery, Noviembre 2026" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "-$12.000 crédito, ver movimientos de Delivery, noviembre 2026" })).toBeInTheDocument();
     expect(within(cell("Supermercado", 0)).queryByRole("link")).not.toBeInTheDocument();
     fireEvent.click(link);
     await screen.findByRole("heading", { name: "Transacciones" });
@@ -458,7 +464,7 @@ describe("U2 budget matrix", () => {
   it("AC11 year-mode month and Total cells drill down by month and by year", async () => {
     await openBudget();
     fireEvent.click(screen.getByRole("radio", { name: "Año" }));
-    expect(screen.getByRole("link", { name: "e1-a2, ver movimientos de Supermercado, Febrero 2026" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "e1-a2, ver movimientos de Supermercado, febrero 2026" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "e1-total, ver movimientos de Supermercado, 2026" }));
     await screen.findByRole("heading", { name: "Transacciones" });
     await waitFor(() =>
@@ -471,8 +477,8 @@ describe("U2 budget matrix", () => {
   it("AC12 editing a Planificado cell sends budget_set with the typed text, refetches and moves focus", async () => {
     await openBudget();
     const button = plannedButton("Supermercado");
-    expect(button).toHaveAccessibleName("$450.000, editar planificado de Supermercado, Noviembre 2026");
-    expect(plannedButton("Transporte")).toHaveAccessibleName("Sin monto, editar planificado de Transporte, Noviembre 2026");
+    expect(button).toHaveAccessibleName("$450.000, editar planificado de Supermercado, noviembre 2026");
+    expect(plannedButton("Transporte")).toHaveAccessibleName("Sin monto, editar planificado de Transporte, noviembre 2026");
 
     fireEvent.keyDown(button, { key: "Enter" });
     const input = screen.getByRole("textbox", { name: /Planificado de Supermercado/ });
@@ -499,13 +505,13 @@ describe("U2 budget matrix", () => {
     await act(async () => answer.resolve(null));
     await waitFor(() => expect(api.budget.matrix.mock.calls.length).toBeGreaterThan(callsBefore));
     // Enter → this column, next editable row (Delivery)
-    await waitFor(() => expect(plannedButton("Delivery")).toHaveFocus());
+    await waitFor(() => expect(plannedCell("Delivery")).toHaveFocus());
   });
 
   it("AC12 a group edits its own line; digits replace; unchanged text sends nothing; Esc cancels; Tab moves on", async () => {
     await openBudget();
     const group = plannedButton("Ingresos fijos");
-    expect(group).toHaveAccessibleName("$3.200.000, editar monto propio de Ingresos fijos, Noviembre 2026");
+    expect(group).toHaveAccessibleName("$3.200.000, editar monto propio de Ingresos fijos, noviembre 2026");
     fireEvent.doubleClick(group);
     const input = screen.getByRole("textbox", { name: /Ingresos fijos/ });
     expect(input).toHaveValue("$200.000");
@@ -521,7 +527,7 @@ describe("U2 budget matrix", () => {
     fireEvent.keyDown(hogar, { key: "Escape" });
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(api.budget.set).not.toHaveBeenCalled();
-    expect(plannedButton("Hogar")).toHaveFocus();
+    expect(plannedCell("Hogar")).toHaveFocus();
 
     // Tab commits and moves to the next Planificado; Shift+Tab to the previous.
     fireEvent.keyDown(plannedButton("Sueldo"), { key: "Enter" });
@@ -529,12 +535,12 @@ describe("U2 budget matrix", () => {
     fireEvent.change(sueldo, { target: { value: "" } });
     fireEvent.keyDown(sueldo, { key: "Tab" });
     expect(api.budget.set).toHaveBeenCalledWith({ period: "2026-11", categoryId: "i1", scope: "household", amount: "" });
-    await waitFor(() => expect(plannedButton("Bono")).toHaveFocus());
+    await waitFor(() => expect(plannedCell("Bono")).toHaveFocus());
     fireEvent.keyDown(plannedButton("Bono"), { key: "Enter" });
     const bono = screen.getByRole("textbox", { name: /Bono/ });
     fireEvent.change(bono, { target: { value: "1" } });
     fireEvent.keyDown(bono, { key: "Tab", shiftKey: true });
-    await waitFor(() => expect(plannedButton("Sueldo")).toHaveFocus());
+    await waitFor(() => expect(plannedCell("Sueldo")).toHaveFocus());
   });
 
   it("AC13 Copiar mes anterior copies into the shown month and reports how many", async () => {
@@ -548,13 +554,13 @@ describe("U2 budget matrix", () => {
     expect(copy).toHaveAttribute("aria-busy", "true");
     const before = api.budget.matrix.mock.calls.length;
     await act(async () => answer.resolve(4));
-    expect(await screen.findByText("Se copiaron 4 montos de Octubre 2026")).toBeInTheDocument();
+    expect(await screen.findByText("Se copiaron 4 montos de octubre 2026")).toBeInTheDocument();
     await waitFor(() => expect(api.budget.matrix.mock.calls.length).toBeGreaterThan(before));
     expect(copy).toBeEnabled();
 
     api.budget.copyMonth.mockResolvedValueOnce(1);
     fireEvent.click(copy);
-    expect(await screen.findByText("Se copió 1 monto de Octubre 2026")).toBeInTheDocument();
+    expect(await screen.findByText("Se copió 1 monto de octubre 2026")).toBeInTheDocument();
     api.budget.copyMonth.mockResolvedValueOnce(0);
     fireEvent.click(copy);
     expect(await screen.findByText("No había montos nuevos para copiar")).toBeInTheDocument();
@@ -654,7 +660,12 @@ describe("U2 budget matrix", () => {
   });
 
   it("AC21 the page speaks English when the UI language is en", async () => {
-    await i18n.changeLanguage("en");
+    // The household's locale decides the UI language when this device chose none (DEC-16).
+    api.app.bootstrap.mockResolvedValue({
+      ...withHousehold,
+      household: { ...withHousehold.household!, locale: "en" as const },
+      settings: { ...withHousehold.settings!, locale: "en" as const },
+    });
     await openBudget();
     expect(screen.getByRole("heading", { name: "Budget" })).toBeInTheDocument();
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
@@ -671,17 +682,17 @@ describe("U2 budget matrix", () => {
   it("Journey: plan a month — copy last month, edit a cell, then check the real spending behind it", async () => {
     api.budget.matrix.mockResolvedValueOnce(unplannedMatrix()).mockResolvedValue(matrix());
     await openBudget();
-    expect(screen.getByText(/Aún no hay presupuesto para Noviembre 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Aún no hay presupuesto para noviembre 2026/)).toBeInTheDocument();
     api.budget.copyMonth.mockResolvedValueOnce(6);
     fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
-    expect(await screen.findByText("Se copiaron 6 montos de Octubre 2026")).toBeInTheDocument();
+    expect(await screen.findByText("Se copiaron 6 montos de octubre 2026")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText(/Aún no hay presupuesto/)).not.toBeInTheDocument());
 
     fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
     const input = screen.getByRole("textbox", { name: /Supermercado/ });
     fireEvent.change(input, { target: { value: "520.000" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(plannedButton("Delivery")).toHaveFocus());
+    await waitFor(() => expect(plannedCell("Delivery")).toHaveFocus());
 
     fireEvent.click(screen.getByRole("link", { name: /^\$520\.000, ver movimientos de Supermercado/ }));
     await screen.findByRole("heading", { name: "Transacciones" });
