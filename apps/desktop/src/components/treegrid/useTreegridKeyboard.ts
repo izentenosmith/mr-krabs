@@ -252,6 +252,9 @@ export function useTreegridKeyboard({
 
   const onKeyDown = (at: TreegridFocus, widgetKeys?: readonly string[]) => (e: KeyboardEvent) => {
     if (latest.current.suspended) return;
+    // A row handles only keys pressed on the row itself: a key from one of its cells (one the
+    // cell left alone, or one it passed to its widget) must not bubble into a row move (X-25).
+    if (at.col === null && e.target !== e.currentTarget) return;
     // A one-widget cell's own keys (a menu trigger's Enter, Space, ↓) belong to the widget.
     if (widgetKeys?.includes(e.key) && !e.metaKey && !e.ctrlKey) return;
     // Keys typed in a control inside a cell belong to that control.
