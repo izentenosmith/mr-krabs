@@ -13,6 +13,7 @@ use mrk_domain::{
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::DatedPosting;
 
+use crate::accounts::OPENING_BALANCE;
 use crate::api::{
     BreakdownDto, BreakdownRowDto, BudgetMatrixDto, BudgetMatrixQuery, BudgetMatrixRowDto,
     BudgetMatrixSummaryDto, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto, CalendarRowDto,
@@ -21,8 +22,6 @@ use crate::api::{
 };
 use crate::support::{command, currency_code, field_error, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
-
-const OPENING_BALANCE: &str = "opening_balance";
 
 impl App {
     pub fn budget_matrix(&self, query: BudgetMatrixQuery) -> Result<BudgetMatrixDto, ApiError> {
