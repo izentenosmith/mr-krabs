@@ -62,6 +62,8 @@ export interface ReportGridProps<R> {
 const ROW = 36; // MASTER §4
 const VIRTUALIZE_ABOVE = 50; // MASTER §7: lists over 50 rows are virtualized
 const HEADER_KEY = "header";
+// A stable default, so the row memos don't recompute on every render.
+const NO_SUMMARY: never[] = [];
 
 /** What a column's `cell` sees of a row; a section row has no cells. */
 function dataRow<R>(r: ReportGridRow<R>): ReportGridDataRow<R> | null {
@@ -83,7 +85,7 @@ export function ReportGrid<R>({
   firstColumnWidth = 240,
   columns,
   rows,
-  summaryRows = [],
+  summaryRows = NO_SUMMARY,
   onCellKey,
   onCellActivate,
   editing = false,
