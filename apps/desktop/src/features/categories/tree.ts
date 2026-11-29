@@ -95,10 +95,6 @@ function locate(tree: CategoryNodeDto[], kind: Kind, id: string): Located | unde
   return search(rootsOf(tree, kind), null, false);
 }
 
-export function findNode(tree: CategoryNodeDto[], kind: Kind, id: string) {
-  return locate(tree, kind, id)?.node;
-}
-
 /** Unfiltered siblings of `id`, itself included: its parent's children, or the kind's roots (X-20). */
 export function siblingsOf(tree: CategoryNodeDto[], kind: Kind, id: string): CategoryNodeDto[] {
   const at = locate(tree, kind, id);
