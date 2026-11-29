@@ -1,5 +1,5 @@
 // Acceptance tests for U2 (ui-budget-matrix), one per criterion of `.workflow/brief.md`
-// (AC1–AC21) plus one journey. They act only through the whole App (router + query client)
+// (AC1–AC17, AC21; AC18–AC20 moved to U3's kit, X-21) plus one journey. They act only through the whole App (router + query client)
 // and what a user sees (roles, names, text); `@mr-krabs/api-client` is mocked at its `api`.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
@@ -164,6 +164,13 @@ function cells(name: string | RegExp) {
   return within(rowOf(name)).getAllByRole("gridcell");
 }
 
+/** Body cell `i` of a row (0 = the first cell after the row header). */
+function cell(name: string | RegExp, i: number): HTMLElement {
+  const found = cells(name)[i];
+  if (!found) throw new Error(`no cell ${i} in ${String(name)}`);
+  return found;
+}
+
 const plannedButton = (category: string) =>
   screen.getByRole("button", { name: new RegExp(`editar (planificado|monto propio) de ${category}, `) });
 
@@ -211,7 +218,9 @@ describe("U2 budget matrix", () => {
       "Real",
       "Diferencia",
     ]);
-    const [planned, actual, diff] = cells("Supermercado");
+    const planned = cell("Supermercado", 0);
+    const actual = cell("Supermercado", 1);
+    const diff = cell("Supermercado", 2);
     expect(planned).toHaveTextContent("$450.000");
     expect(actual).toHaveTextContent("$520.000");
     expect(diff).toHaveTextContent("-$70.000");
@@ -268,7 +277,7 @@ describe("U2 budget matrix", () => {
 
   it("AC4 Diferencia shows the six VarianceCell states by kind and sign", async () => {
     await openBudget();
-    const diff = (name: string) => cells(name)[2];
+    const diff = (name: string) => cell(name, 2);
 
     // 1 unplanned
     expect(diff("Transporte")).toHaveTextContent("-$41.000");
@@ -294,30 +303,32 @@ describe("U2 budget matrix", () => {
 
   it("AC5 a negative expense actual is a 'crédito'; a negative income actual or diff is not", async () => {
     await openBudget();
-    const [, actual] = cells("Delivery");
+    const actual = cell("Delivery", 1);
     expect(actual).toHaveTextContent("-$12.000");
     expect(within(actual).getByText("crédito")).not.toHaveClass("sr-only");
     expect(within(actual).getByTitle("Las devoluciones superaron los gastos")).toBeInTheDocument();
     // Total gastos actual is negative too
-    expect(within(cells("Total gastos")[1]).getByText("crédito")).toBeInTheDocument();
+    expect(within(cell("Total gastos", 1)).getByText("crédito")).toBeInTheDocument();
     // Supermercado's negative diff and Bono's negative diff never say crédito
-    expect(within(cells("Supermercado")[2]).queryByText("crédito")).not.toBeInTheDocument();
-    expect(within(cells("Bono")[2]).queryByText("crédito")).not.toBeInTheDocument();
+    expect(within(cell("Supermercado", 2)).queryByText("crédito")).not.toBeInTheDocument();
+    expect(within(cell("Bono", 2)).queryByText("crédito")).not.toBeInTheDocument();
   });
 
   it("AC6 summary rows: totals with variance, no plan for saved/free cash flow, déficit, no links", async () => {
     await openBudget();
     const headers = screen.getAllByRole("rowheader").map((h) => h.textContent?.trim());
     expect(headers.slice(-4)).toEqual(["Total ingresos", "Total gastos", "Ahorro e inversión", "Flujo libre"]);
-    expect(cells("Total ingresos")[0]).toHaveTextContent("$3.200.000");
-    expect(within(cells("Total ingresos")[2]).getByText("bajo lo planificado")).toBeInTheDocument();
-    expect(cells("Total gastos")[2]).toHaveTextContent("$599.000");
-    const [sp, sa, sd] = cells("Ahorro e inversión");
+    expect(cell("Total ingresos", 0)).toHaveTextContent("$3.200.000");
+    expect(within(cell("Total ingresos", 2)).getByText("bajo lo planificado")).toBeInTheDocument();
+    expect(cell("Total gastos", 2)).toHaveTextContent("$599.000");
+    const sp = cell("Ahorro e inversión", 0);
+    const sa = cell("Ahorro e inversión", 1);
+    const sd = cell("Ahorro e inversión", 2);
     expect(sp).toHaveTextContent("—");
     expect(within(sp).getByText("Sin presupuesto")).toHaveClass("sr-only");
     expect(sa).toHaveTextContent("$400.000");
     expect(sd).toHaveTextContent("—");
-    const free = cells("Flujo libre")[1];
+    const free = cell("Flujo libre", 1);
     expect(free).toHaveTextContent("-$340.000");
     expect(within(free).getByText("déficit")).not.toHaveClass("sr-only");
     expect(free.firstElementChild).toHaveClass("text-destructive");
@@ -384,7 +395,7 @@ describe("U2 budget matrix", () => {
     expect(supermarket[0]).toHaveTextContent("e1-a1");
     expect(supermarket[10]).toHaveTextContent("$520.000");
     expect(supermarket[12]).toHaveTextContent("e1-total");
-    expect(cells("Flujo libre")[12]).toHaveTextContent("sum-total");
+    expect(cell("Flujo libre", 12)).toHaveTextContent("sum-total");
     expect(screen.queryByRole("button", { name: "Copiar mes anterior" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
@@ -434,7 +445,7 @@ describe("U2 budget matrix", () => {
       name: "$520.000, ver movimientos de Supermercado, Noviembre 2026",
     });
     expect(screen.getByRole("link", { name: "-$12.000 crédito, ver movimientos de Delivery, Noviembre 2026" })).toBeInTheDocument();
-    expect(within(cells("Supermercado")[0]).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(cell("Supermercado", 0)).queryByRole("link")).not.toBeInTheDocument();
     fireEvent.click(link);
     await screen.findByRole("heading", { name: "Transacciones" });
     await waitFor(() =>
@@ -640,98 +651,6 @@ describe("U2 budget matrix", () => {
     api.budget.copyMonth.mockRejectedValue(new ApiError("TRANSPORT", "x"));
     fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
     expect(await screen.findByText("No pudimos conectar con el núcleo. Intenta de nuevo.")).toBeInTheDocument();
-  });
-
-  it("AC18 keyboard: one tab stop, rows and cells by arrows, expand/collapse, jumps, header row", async () => {
-    await openBudget();
-    const g = screen.getByRole("treegrid");
-    const tabbable = g.querySelectorAll('[tabindex="0"]');
-    expect(tabbable).toHaveLength(1);
-    const first = rowOf(/^Ingresos$/);
-    first.focus();
-    const key = (k: string, extra: Partial<KeyboardEventInit> = {}) =>
-      fireEvent.keyDown(document.activeElement as Element, { key: k, ...extra });
-
-    key("ArrowDown");
-    expect(rowOf("Ingresos fijos")).toHaveFocus();
-    key("ArrowLeft"); // expanded → collapse
-    expect(rowOf("Ingresos fijos")).toHaveAttribute("aria-expanded", "false");
-    key("ArrowLeft"); // collapsed → parent
-    expect(rowOf(/^Ingresos$/)).toHaveFocus();
-    key("ArrowLeft"); // level 1 → nothing
-    expect(rowOf(/^Ingresos$/)).toHaveFocus();
-    key("ArrowDown");
-    key("ArrowRight"); // collapsed → expand
-    expect(rowOf("Ingresos fijos")).toHaveAttribute("aria-expanded", "true");
-    key("ArrowRight"); // expanded → first cell
-    expect(within(rowOf("Ingresos fijos")).getByRole("rowheader")).toHaveFocus();
-    key("ArrowRight");
-    expect(plannedButton("Ingresos fijos")).toHaveFocus();
-    key("ArrowDown");
-    expect(plannedButton("Sueldo")).toHaveFocus();
-    key("ArrowDown");
-    key("ArrowDown"); // skips the Gastos section's empty cell
-    expect(plannedButton("Comida")).toHaveFocus();
-    key("End");
-    expect(within(cells("Comida")[2]).getByText("$22.000").closest("[tabindex]")).toHaveFocus();
-    key("Home");
-    expect(within(rowOf("Comida")).getByRole("rowheader")).toHaveFocus();
-    key("ArrowLeft"); // first cell → row
-    expect(rowOf("Comida")).toHaveFocus();
-    key("End", { ctrlKey: true });
-    expect(rowOf("Flujo libre")).toHaveFocus();
-    key("ArrowUp", { metaKey: true });
-    expect(rowOf(/^Ingresos$/)).toHaveFocus();
-    key("ArrowRight", { metaKey: true }); // last cell of a section row is empty → stays
-    key("ArrowRight");
-    key("ArrowRight");
-    // header row is reachable with cell focus
-    const sueldoCell = cells("Sueldo")[1];
-    within(sueldoCell).getByRole("link").focus();
-    key("ArrowUp");
-    key("ArrowUp");
-    key("ArrowUp");
-    expect(screen.getByRole("columnheader", { name: "Real" })).toHaveFocus();
-    expect(g.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
-    // Enter on a row toggles it
-    rowOf("Comida").focus();
-    key("Enter");
-    expect(rowOf("Comida")).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("AC19 after a refetch caused elsewhere in the grid, focus stays on the same row and column", async () => {
-    await openBudget();
-    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
-    const input = screen.getByRole("textbox", { name: /Supermercado/ });
-    fireEvent.change(input, { target: { value: "9" } });
-    // A refetch answers with the rows in a new order: Hogar before Transporte.
-    const reordered = matrix();
-    reordered.rows = [...reordered.rows.slice(0, 7), reordered.rows[8], reordered.rows[7]];
-    api.budget.matrix.mockResolvedValue(reordered);
-    const target = screen.getByRole("link", { name: /ver movimientos de Transporte/ });
-    target.focus(); // blur commits
-    fireEvent.blur(input, { relatedTarget: target });
-    await waitFor(() => expect(api.budget.set).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getAllByRole("rowheader").map((h) => h.textContent)).toContain("Hogar"));
-    await waitFor(() =>
-      expect(screen.getByRole("link", { name: /ver movimientos de Transporte/ })).toHaveFocus(),
-    );
-  });
-
-  it("AC20 period math through the UI: year boundaries and a leap February's last day", async () => {
-    await openBudget();
-    fireEvent.click(screen.getByRole("radio", { name: "Año" }));
-    fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
-    fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
-    await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2028, view: "combined" }));
-    await grid();
-    fireEvent.click(screen.getByRole("link", { name: "e1-a2, ver movimientos de Supermercado, Febrero 2028" }));
-    await screen.findByRole("heading", { name: "Transacciones" });
-    await waitFor(() =>
-      expect(api.tx.list).toHaveBeenCalledWith(
-        expect.objectContaining({ categoryId: "e1", from: "2028-02-01", to: "2028-02-29" }),
-      ),
-    );
   });
 
   it("AC21 the page speaks English when the UI language is en", async () => {
