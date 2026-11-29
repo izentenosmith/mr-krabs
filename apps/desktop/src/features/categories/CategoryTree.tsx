@@ -14,7 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import type { TreeRow } from "./tree";
-import { useTreegridNav, type Active } from "./useTreegridNav";
+import { MENU_TRIGGER_KEYS, useTreegridKeyboard, type TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
 
 /** An inline rename in progress; `error` is the field message, already translated. */
 export interface Renaming {
@@ -28,7 +28,7 @@ export interface CategoryTreeProps {
   rows: TreeRow[];
   renaming: Renaming | null;
   /** Focus to move to once that row is shown (after a refetch); cleared with `onFocused`. */
-  focusRequest: Active | null;
+  focusRequest: TreegridFocus | null;
   onFocused: () => void;
   onToggle: (id: string, expanded: boolean) => void;
   onAdd: (node: CategoryNodeDto) => void;
@@ -41,7 +41,29 @@ export interface CategoryTreeProps {
   onDelete: (node: CategoryNodeDto) => void;
 }
 
-const COLS = 4; // name, new subcategory, rename, more actions
+/** Cells: name, new subcategory, rename, more actions; an archived row has no Plus or Pencil. */
+const cellsOf = (row: TreeRow) => [true, !row.archived, !row.archived, true];
+
+type Kb = ReturnType<typeof useTreegridKeyboard>;
+
+/** A plain button in a one-widget cell keeps its own activation keys (Q-ui-categories-5). */
+const BUTTON_KEYS = ["Enter", " "] as const;
+
+/**
+ * `cellProps` for a one-widget cell whose widget keys also stop at the cell. The kit passes
+ * them through but lets them bubble to the row's handler, which then toggles or moves the
+ * row (reported to U3 as X-24); remove this once the kit's row ignores keys from its cells.
+ */
+function widgetCell(kb: Kb, rowKey: string, col: number, widgetKeys: readonly string[]) {
+  const props = kb.cellProps(rowKey, col, { widgetKeys });
+  return {
+    ...props,
+    onKeyDown: (e: KeyboardEvent) => {
+      props.onKeyDown(e);
+      if (widgetKeys.includes(e.key) && !e.metaKey && !e.ctrlKey) e.stopPropagation();
+    },
+  };
+}
 
 /** The category treegrid (pages/categories.md "The tree"). Presentational. */
 export function CategoryTree(props: CategoryTreeProps) {
@@ -49,8 +71,8 @@ export function CategoryTree(props: CategoryTreeProps) {
   const { t } = useTranslation();
   const byId = new Map(rows.map((r) => [r.node.id, r]));
 
-  const onKey = (e: KeyboardEvent, at: Active) => {
-    const row = byId.get(at.row);
+  const onKey = (e: KeyboardEvent, at: TreegridFocus) => {
+    const row = byId.get(at.rowKey);
     if (!row) return false;
     if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && (at.col === null || at.col === 0)) {
       e.preventDefault();
@@ -67,29 +89,32 @@ export function CategoryTree(props: CategoryTreeProps) {
     return false;
   };
 
-  const nav = useTreegridNav({
+  const kb = useTreegridKeyboard({
     rows: rows.map((r) => ({
-      id: r.node.id,
+      key: r.node.id,
       level: r.level,
-      parentId: r.parent?.id ?? null,
-      hasChildren: r.hasChildren,
-      expanded: r.expanded,
+      parentKey: r.parent?.id,
+      expanded: r.hasChildren ? r.expanded : undefined,
+      cells: cellsOf(r),
     })),
-    cols: COLS,
     onToggle,
     onKey,
+    suspended: renaming !== null,
   });
 
-  // Focus requested by the page lands once its row exists (after a refetch).
-  const { focus } = nav;
+  // Focus requested by the page lands once its row is shown (after a refetch).
+  const { setFocus } = kb;
   useEffect(() => {
-    if (focusRequest && focus(focusRequest)) onFocused();
-  }, [focusRequest, rows, focus, onFocused]);
+    if (focusRequest && rows.some((r) => r.node.id === focusRequest.rowKey)) {
+      setFocus(focusRequest, { dom: true });
+      onFocused();
+    }
+  }, [focusRequest, rows, setFocus, onFocused]);
 
   return (
-    <div ref={nav.gridRef} role="treegrid" aria-label={t("categories.title")} className="flex flex-col" {...nav.gridProps}>
+    <div role="treegrid" aria-label={t("categories.title")} className="flex flex-col" {...kb.gridProps}>
       {rows.map((row) => (
-        <Row key={row.node.id} row={row} {...props} renaming={renaming?.id === row.node.id ? renaming : null} tabIndex={nav.tabIndex} />
+        <Row key={row.node.id} row={row} {...props} renaming={renaming?.id === row.node.id ? renaming : null} kb={kb} />
       ))}
     </div>
   );
@@ -98,7 +123,7 @@ export function CategoryTree(props: CategoryTreeProps) {
 function Row({
   row,
   renaming,
-  tabIndex,
+  kb,
   onToggle,
   onAdd,
   onStartRename,
@@ -107,7 +132,7 @@ function Row({
   onMove,
   onArchive,
   onDelete,
-}: CategoryTreeProps & { row: TreeRow; renaming: Renaming | null; tabIndex: (row: string, col: number | null) => number }) {
+}: CategoryTreeProps & { row: TreeRow; renaming: Renaming | null; kb: Kb }) {
   const { t } = useTranslation();
   const { node, level, archived } = row;
   const id = node.id;
@@ -117,8 +142,7 @@ function Row({
   return (
     <div
       role="row"
-      data-row={id}
-      tabIndex={tabIndex(id, null)}
+      {...kb.rowProps(id)}
       aria-level={level}
       aria-posinset={row.posinset}
       aria-setsize={row.setsize}
@@ -127,9 +151,8 @@ function Row({
     >
       <div
         role="rowheader"
-        data-row={id}
-        data-col={0}
-        tabIndex={renaming ? undefined : tabIndex(id, 0)}
+        {...kb.cellProps(id, 0)}
+        tabIndex={renaming ? undefined : kb.cellProps(id, 0).tabIndex}
         title={name}
         className="focus-visible:ring-ring/50 relative flex min-w-60 flex-1 items-center gap-1 self-stretch rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
         style={{ paddingLeft: 12 + 16 * (level - 1) }}
@@ -166,9 +189,7 @@ function Row({
             variant="ghost"
             size="icon"
             className={cn("size-7", hover)}
-            data-row={id}
-            data-col={1}
-            tabIndex={tabIndex(id, 1)}
+            {...widgetCell(kb, id, 1, BUTTON_KEYS)}
             aria-label={t("categories.newSub", { name })}
             onClick={() => onAdd(node)}
           >
@@ -182,9 +203,7 @@ function Row({
             variant="ghost"
             size="icon"
             className={cn("size-7", hover)}
-            data-row={id}
-            data-col={2}
-            tabIndex={tabIndex(id, 2)}
+            {...widgetCell(kb, id, 2, BUTTON_KEYS)}
             aria-label={t("categories.rename", { name })}
             onClick={() => onStartRename(node)}
           >
@@ -199,9 +218,7 @@ function Row({
               variant="ghost"
               size="icon"
               className={cn("size-7", hover, "data-[state=open]:opacity-100")}
-              data-row={id}
-              data-col={3}
-              tabIndex={tabIndex(id, 3)}
+              {...widgetCell(kb, id, 3, MENU_TRIGGER_KEYS)}
               aria-label={t("categories.more", { name })}
             >
               <MoreHorizontalIcon aria-hidden />

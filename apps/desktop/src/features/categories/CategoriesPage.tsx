@@ -13,7 +13,8 @@ import {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { NotAvailable, toastNotAvailable } from "@/components/NotAvailable";
+import { NotAvailable } from "@/components/NotAvailable";
+import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -26,7 +27,7 @@ import { CreateCategoryDialog } from "./CreateCategoryDialog";
 import { DeleteCategoryDialog } from "./DeleteCategoryDialog";
 import { MoveCategoryDialog } from "./MoveCategoryDialog";
 import { moveTarget, parentOptions, visibleRows, type TreeRow } from "./tree";
-import type { Active } from "./useTreegridNav";
+import type { TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
 
 const UNDO_MS = 8000; // MASTER §7.2 undo toast
 const NO_NODES: CategoryNodeDto[] = [];
@@ -60,7 +61,7 @@ export function CategoriesPage() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [renaming, setRenaming] = useState<Renaming | null>(null);
-  const [focusRequest, setFocusRequest] = useState<Active | null>(null);
+  const [focusRequest, setFocusRequest] = useState<TreegridFocus | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const newButton = useRef<HTMLButtonElement>(null);
   const renamePending = useRef(false);
@@ -74,13 +75,13 @@ export function CategoriesPage() {
 
   // Failures of actions outside a form (MASTER §7.2).
   const actionFailed = (raw: unknown) => {
-    if (isNotImplemented(raw)) toastNotAvailable(t);
+    if (isNotImplemented(raw)) notAvailableToast(t);
     else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
   };
 
   /** Focus a row once it is shown, or the "Nueva categoría" button when there is none. */
   const focusRowOrNew = (id: string | undefined) => {
-    if (id) setFocusRequest({ row: id, col: null });
+    if (id) setFocusRequest({ rowKey: id, col: null });
     else newButton.current?.focus();
   };
 
@@ -96,7 +97,7 @@ export function CategoriesPage() {
     const created = await api.category.create(input);
     setDialog(null);
     if (input.parentId) toggle(input.parentId, true);
-    setFocusRequest({ row: created.id, col: null });
+    setFocusRequest({ rowKey: created.id, col: null });
     await refresh();
   };
 
@@ -106,7 +107,7 @@ export function CategoriesPage() {
     try {
       await api.category.update({ id: node.id, name });
       setRenaming(null);
-      setFocusRequest({ row: node.id, col: 0 });
+      setFocusRequest({ rowKey: node.id, col: 0 });
       void refresh();
     } catch (raw) {
       const error = ApiError.from(raw);
@@ -115,7 +116,7 @@ export function CategoriesPage() {
         setRenaming({ id: node.id, error: message, announce: via === "enter" });
       } else {
         setRenaming(null);
-        setFocusRequest({ row: node.id, col: 0 });
+        setFocusRequest({ rowKey: node.id, col: 0 });
         actionFailed(raw);
       }
     } finally {
@@ -141,7 +142,7 @@ export function CategoriesPage() {
     await api.category.move(input);
     setDialog(null);
     if (input.parentId) toggle(input.parentId, true);
-    setFocusRequest({ row: input.id, col: null });
+    setFocusRequest({ rowKey: input.id, col: null });
     await refresh();
   };
 
@@ -238,7 +239,7 @@ export function CategoriesPage() {
               onCancelRename={() => {
                 const id = renaming?.id;
                 setRenaming(null);
-                if (id) setFocusRequest({ row: id, col: 0 });
+                if (id) setFocusRequest({ rowKey: id, col: 0 });
               }}
               onReorder={(node, direction) => void reorder(node, direction)}
               onMove={(node) => setDialog({ type: "move", node, parentId: parentOf(node.id) })}
