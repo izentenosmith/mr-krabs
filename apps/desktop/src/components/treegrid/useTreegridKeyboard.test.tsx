@@ -3,7 +3,10 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
+import { DropdownMenu } from "radix-ui";
+
 import {
+  MENU_TRIGGER_KEYS,
   treegridMove,
   treegridRefocus,
   useTreegridKeyboard,
@@ -179,5 +182,68 @@ describe("useTreegridKeyboard (DOM)", () => {
     fireEvent.click(screen.getByRole("button", { name: "drop g" }), { detail: 0 });
     g.blur();
     expect(screen.getByRole("row", { name: "l" })).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("widget cells (Q-ui-categories-5)", () => {
+  const model: TreegridRowModel[] = [
+    { key: "a", level: 1, cells: [true, true] },
+    { key: "b", level: 1, cells: [true, true] },
+  ];
+  function MenuGrid({ onActivate }: { onActivate: () => boolean }) {
+    const kb = useTreegridKeyboard({ rows: model, onToggle: () => {}, onActivate });
+    return (
+      <div role="treegrid" aria-label="m" {...kb.gridProps}>
+        {model.map((r) => (
+          <div key={r.key} role="row" aria-label={r.key} {...kb.rowProps(r.key)}>
+            <span role="gridcell" {...kb.cellProps(r.key, 0)}>
+              {r.key}
+            </span>
+            <span role="gridcell">
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger {...kb.cellProps(r.key, 1, { widgetKeys: MENU_TRIGGER_KEYS })}>
+                  {`menu ${r.key}`}
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content>
+                    <DropdownMenu.Item>{`item ${r.key}`}</DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  it("a menu trigger takes the cell's roving focus and keeps Enter, Space and ↓ for itself", async () => {
+    const onActivate = vi.fn(() => false);
+    render(<MenuGrid onActivate={onActivate} />);
+    const nameA = screen.getByRole("gridcell", { name: "a" });
+    nameA.focus();
+    fireEvent.keyDown(nameA, { key: "ArrowRight" });
+    const trigger = screen.getByRole("button", { name: "menu a" });
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("tabindex", "0");
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(await screen.findByRole("menuitem", { name: "item a" })).toBeInTheDocument();
+    // The open (modal) menu hides the rest from the accessibility tree, so look it up by text.
+    expect(screen.getByText("menu b")).not.toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(onActivate).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    // Grid keys the widget doesn't own still move: ↑ ← from the trigger.
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowLeft" });
+    expect(nameA).toHaveFocus();
   });
 });

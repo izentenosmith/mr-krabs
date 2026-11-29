@@ -168,6 +168,9 @@ export interface UseTreegridKeyboardOptions {
   scrollToRow?: (index: number) => void;
 }
 
+/** Keys a Radix DropdownMenu trigger handles itself (open on Enter, Space, ↓). */
+export const MENU_TRIGGER_KEYS = ["Enter", " ", "ArrowDown"] as const;
+
 /** Frames to wait for a virtualized row to render before giving up on focusing it. */
 const MAX_FOCUS_FRAMES = 10;
 
@@ -247,8 +250,10 @@ export function useTreegridKeyboard({
     if (inside.current && lost && document.activeElement !== el) focusDom(next);
   }, [rows, focusDom]);
 
-  const onKeyDown = (at: TreegridFocus) => (e: KeyboardEvent) => {
+  const onKeyDown = (at: TreegridFocus, widgetKeys?: readonly string[]) => (e: KeyboardEvent) => {
     if (latest.current.suspended) return;
+    // A one-widget cell's own keys (a menu trigger's Enter, Space, ↓) belong to the widget.
+    if (widgetKeys?.includes(e.key) && !e.metaKey && !e.ctrlKey) return;
     // Keys typed in a control inside a cell belong to that control.
     if (e.target !== e.currentTarget && isTextControl(e.target)) return;
     if (onKey?.(e, at)) {
@@ -272,12 +277,12 @@ export function useTreegridKeyboard({
     else elements.current.delete(key);
   };
 
-  const common = (at: TreegridFocus) => {
+  const common = (at: TreegridFocus, widgetKeys?: readonly string[]) => {
     const isStop = !!stop && stop.rowKey === at.rowKey && stop.col === at.col;
     return {
       tabIndex: isStop ? 0 : -1,
       ref: register(elementKey(at.rowKey, at.col)),
-      onKeyDown: onKeyDown(at),
+      onKeyDown: onKeyDown(at, widgetKeys),
       onFocus: (e: React.FocusEvent) => {
         if (e.target !== e.currentTarget) return;
         inside.current = true;
@@ -303,7 +308,12 @@ export function useTreegridKeyboard({
       },
     },
     rowProps: (rowKey: string) => ({ ...common({ rowKey, col: null }), "data-treegrid-row": rowKey }),
-    cellProps: (rowKey: string, col: number) => common({ rowKey, col }),
+    /**
+     * Spread on the gridcell, or on a cell's single interactive widget (WAI-ARIA grid: a
+     * one-widget cell focuses its widget). `widgetKeys` are left to that widget.
+     */
+    cellProps: (rowKey: string, col: number, options?: { widgetKeys?: readonly string[] }) =>
+      common({ rowKey, col }, options?.widgetKeys),
   };
 }
 
