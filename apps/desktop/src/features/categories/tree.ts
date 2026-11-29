@@ -153,9 +153,9 @@ export function moveTarget(
   };
 }
 
+/** A category to choose in a searchable select: its id and its "Padre › Hijo" path. */
 export interface ParentOption {
-  id: string;
-  /** "Padre › Hijo" path. */
+  value: string;
   label: string;
 }
 
@@ -169,7 +169,7 @@ export function parentOptions(tree: CategoryNodeDto[], kind: Kind, exclude?: str
     for (const n of nodes) {
       if (n.isArchived || n.id === exclude) continue;
       const label = prefix ? `${prefix} › ${n.name}` : n.name;
-      out.push({ id: n.id, label });
+      out.push({ value: n.id, label });
       walk(n.children, label);
     }
   };

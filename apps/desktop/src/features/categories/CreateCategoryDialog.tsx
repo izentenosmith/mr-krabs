@@ -60,7 +60,7 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
             <SearchSelect
               value={watch("parentId")}
               onChange={(v) => setValue("parentId", v, { shouldDirty: true })}
-              options={[{ value: "", label: t("categories.form.topLevel") }, ...parents.map((p) => ({ value: p.id, label: p.label }))]}
+              options={[{ value: "", label: t("categories.form.topLevel") }, ...parents]}
               placeholder={t("categories.form.topLevel")}
               searchPlaceholder={t("categories.form.search")}
               emptyText={t("categories.form.noResults")}

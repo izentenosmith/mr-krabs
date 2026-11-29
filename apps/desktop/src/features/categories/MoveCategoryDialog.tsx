@@ -62,7 +62,7 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
               }}
               options={[
                 { value: "", label: t("categories.form.topLevel") },
-                ...parentOptions(tree, kind, node.id).map((p) => ({ value: p.id, label: p.label })),
+                ...parentOptions(tree, kind, node.id),
               ]}
               placeholder={t("categories.form.topLevel")}
               searchPlaceholder={t("categories.form.search")}

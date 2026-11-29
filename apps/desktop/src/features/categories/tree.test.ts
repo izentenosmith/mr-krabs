@@ -104,7 +104,7 @@ describe("parentOptions", () => {
       "Comida › Delivery",
       "Transporte",
     ]);
-    expect(parentOptions(tree, expense, "c").map((o) => o.id)).toEqual(["t"]);
+    expect(parentOptions(tree, expense, "c").map((o) => o.value)).toEqual(["t"]);
   });
 });
 

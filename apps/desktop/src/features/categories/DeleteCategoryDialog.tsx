@@ -75,7 +75,7 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
               onChange={(v) => setValue("mergeIntoId", v)}
               options={[
                 { value: "", label: t("categories.deleteDialog.none") },
-                ...targets.map((p) => ({ value: p.id, label: p.label })),
+                ...targets,
               ]}
               placeholder={t("categories.deleteDialog.none")}
               searchPlaceholder={t("categories.form.search")}
