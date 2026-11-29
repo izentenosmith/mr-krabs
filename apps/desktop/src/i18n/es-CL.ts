@@ -211,4 +211,13 @@ export const esCL = {
       delete: "Eliminar",
     },
   },
+  budget: {
+    variance: {
+      unplanned: "sin presupuesto",
+      over: "excedido",
+      under: "bajo el presupuesto",
+      incomeAbove: "sobre lo planificado",
+      incomeBelow: "bajo lo planificado",
+    },
+  },
 };

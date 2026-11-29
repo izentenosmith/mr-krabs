@@ -214,4 +214,13 @@ export const en: Messages<typeof esCL> = {
       delete: "Delete",
     },
   },
+  budget: {
+    variance: {
+      unplanned: "no budget",
+      over: "over budget",
+      under: "under budget",
+      incomeAbove: "above plan",
+      incomeBelow: "below plan",
+    },
+  },
 };
