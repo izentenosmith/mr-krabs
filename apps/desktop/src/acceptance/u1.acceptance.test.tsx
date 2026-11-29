@@ -756,6 +756,25 @@ describe("U1 Categories page — branches the first teardown found unpinned", ()
     expect(pencil("Transporte")).toHaveFocus();
   });
 
+  it("keys on an action button are the button's: the menu opens and the row neither toggles nor moves", async () => {
+    renderApp("/categories");
+    await grid();
+    const comida = rowOf("Comida");
+    const more = within(comida).getByRole("button", { name: "Más acciones para Comida" });
+    act(() => more.focus());
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(comida).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    const pencil = within(comida).getByRole("button", { name: "Renombrar Comida" });
+    act(() => pencil.focus());
+    fireEvent.keyDown(pencil, { key: "Enter" });
+    fireEvent.click(pencil); // the native activation Enter triggers in a browser
+    expect(comida).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Renombrar Comida" })).toBeInTheDocument();
+  });
+
   it("rows keep the DTO's order, not sortOrder; Categorías sits after Transacciones in the sidebar (F16)", async () => {
     api.category.tree.mockResolvedValue([node("b", "Beta", [], { sortOrder: 9 }), node("a", "Alfa", [], { sortOrder: 0 })]);
     renderApp("/categories");

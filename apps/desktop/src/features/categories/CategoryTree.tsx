@@ -52,7 +52,7 @@ const BUTTON_KEYS = ["Enter", " "] as const;
 /**
  * `cellProps` for a one-widget cell whose widget keys also stop at the cell. The kit passes
  * them through but lets them bubble to the row's handler, which then toggles or moves the
- * row (reported to U3 as X-24); remove this once the kit's row ignores keys from its cells.
+ * row (cross-slice finding to the nexus for U3, 2026-11-29); remove this once the kit's row ignores keys from its cells.
  */
 function widgetCell(kb: Kb, rowKey: string, col: number, widgetKeys: readonly string[]) {
   const props = kb.cellProps(rowKey, col, { widgetKeys });
