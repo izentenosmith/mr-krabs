@@ -92,6 +92,13 @@ export function ReportGrid<R>({
 }: ReportGridProps<R>) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const setExpanded = (key: string, expanded: boolean) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (expanded) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const all = useMemo(() => reportGridRows(rows, summaryRows, collapsed), [rows, summaryRows, collapsed]);
   const body = all.filter((r) => !(r.type === "summary" && r.stickyBottom));
   const bottom = all.filter((r) => r.type === "summary" && r.stickyBottom);
@@ -143,13 +150,7 @@ export function ReportGrid<R>({
   const kb = useTreegridKeyboard({
     rows: model,
     suspended: editing,
-    onToggle: (key, expanded) =>
-      setCollapsed((prev) => {
-        const next = new Set(prev);
-        if (expanded) next.delete(key);
-        else next.add(key);
-        return next;
-      }),
+    onToggle: (key, expanded) => setExpanded(key, expanded),
     onKey: (e, at) => (at.col && at.col > 0 && onCellKey ? onCellKey(e, cellAt(at)) : false),
     onActivate: (at) => (at.col && at.col > 0 && onCellActivate ? onCellActivate(cellAt(at)) : false),
     scrollToRow: (index) => {
@@ -160,14 +161,9 @@ export function ReportGrid<R>({
   const cellAt = (at: TreegridFocus) => ({ rowKey: at.rowKey, columnId: columns[(at.col ?? 1) - 1]?.id ?? "" });
   const isFocused = (rowKey: string, col: number) => kb.focus?.rowKey === rowKey && kb.focus.col === col;
 
+  /** Click on a row header: flip an expandable row. */
   const toggle = (key: string, expanded: boolean | undefined) => {
-    if (expanded === undefined) return;
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (expanded) next.add(key);
-      else next.delete(key);
-      return next;
-    });
+    if (expanded !== undefined) setExpanded(key, !expanded);
   };
 
   const rowCount = 1 + all.length;
