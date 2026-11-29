@@ -37,6 +37,10 @@ export interface ReportGridCellContext {
 export interface ReportGridColumn<R> {
   id: string;
   header: ReactNode;
+  /** The header cell's accessible name, when `header` alone doesn't say it (a day number). */
+  headerLabel?: string;
+  /** The current period's column (today, the current month): `aria-current="date"`, `bg-accent`. */
+  current?: boolean;
   /** The header cell takes focus (a button inside it, e.g. calendar quick-add). */
   headerFocusable?: boolean;
   /** Column min width in px; the column grows to fit its widest content. */
@@ -332,8 +336,11 @@ export function ReportGrid<R>({
                 role="columnheader"
                 scope="col"
                 {...(c.headerFocusable ? kb.cellProps(HEADER_KEY, i + 1) : {})}
+                aria-label={c.headerLabel}
+                aria-current={c.current ? "date" : undefined}
                 className={cn(
-                  "bg-card text-muted-foreground sticky top-0 z-10 border-b px-3 text-xs font-medium whitespace-nowrap",
+                  "text-muted-foreground sticky top-0 z-10 border-b px-3 text-xs font-medium whitespace-nowrap",
+                  c.current ? "bg-accent" : "bg-card",
                   c.align === "end" ? "text-right" : "text-left",
                   c.sticky === "end" && "right-0 z-[11] border-l",
                   ring,
