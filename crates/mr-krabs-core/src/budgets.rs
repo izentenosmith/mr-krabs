@@ -24,25 +24,32 @@ impl App {
                 .map_err(|e| e.with_field("categoryId", "errors.field.invalid"))?;
             let base = self.base_currency()?;
             let amount = parse_budget_amount(&input.amount, base).map_err(amount_error)?;
-            let budgetable = self.budgetable_categories()?;
-            match self.store.category(&input.category_id)? {
-                Some(c) if !c.deleted => {}
-                _ => {
+            let not_found = || {
+                field_error(
+                    ErrorCode::NotFound,
+                    "categoryId",
+                    "notFound",
+                    "no such category",
+                )
+            };
+            let category = self
+                .store
+                .category(&input.category_id)?
+                .ok_or_else(not_found)?;
+            // Setting an amount needs a budgetable category; clearing does not, so a line
+            // left on a category archived (or, through sync, deleted) later can be removed.
+            if amount.is_some() {
+                if category.deleted {
+                    return Err(not_found());
+                }
+                if !self.budgetable_categories()?.contains(&input.category_id) {
                     return Err(field_error(
-                        ErrorCode::NotFound,
+                        ErrorCode::Validation,
                         "categoryId",
-                        "notFound",
-                        "no such category",
+                        "archived",
+                        "the category is archived",
                     ));
                 }
-            }
-            if !budgetable.contains(&input.category_id) {
-                return Err(field_error(
-                    ErrorCode::Validation,
-                    "categoryId",
-                    "archived",
-                    "the category is archived",
-                ));
             }
             let scope = wire(input.scope);
             let member = match input.scope {
@@ -104,6 +111,7 @@ impl App {
                 ));
             }
             let budgetable = self.budgetable_categories()?;
+            let me = self.me()?;
             self.store.write(|w| {
                 let load = |p: &str| -> Result<Vec<BudgetLineRow>, ApiError> {
                     self.store
@@ -113,7 +121,7 @@ impl App {
                         .collect()
                 };
                 let (source, target) = (load(&input.from)?, load(&input.to)?);
-                let copies = plan_copy(&source, &target, |c| budgetable.contains(c));
+                let copies = plan_copy(&source, &target, &me, |c| budgetable.contains(c));
                 for l in &copies {
                     w.insert_budget_line(&BudgetLineAmount {
                         id: new_id(),

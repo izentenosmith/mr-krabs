@@ -112,8 +112,9 @@ export type BudgetCellDto = {
 
 /**
  *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
- *  slots only, never overwriting (DEC-30 Q9). Lines of categories archived in effect or
- *  deleted are skipped. Answers the number of lines written.
+ *  slots only, never overwriting (DEC-30 Q9). Household lines and my own personal lines are
+ *  copied; lines of categories archived in effect or deleted are skipped. Answers the number
+ *  of lines written.
  */
 export type BudgetCopyInput = {
 	from: string,

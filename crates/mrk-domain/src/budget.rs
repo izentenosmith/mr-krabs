@@ -67,19 +67,23 @@ pub fn plan_set(live: Option<&BudgetLineRow>, amount: Option<Money>) -> BudgetCh
     }
 }
 
-/// The lines of the source month to copy into the target month: those whose slot (category,
-/// scope, member) is empty in `target` and whose category is still `budgetable` (live and not
-/// archived in effect — the rule `budget_set` applies). Never an existing target line.
+/// The lines of the source month that `me` copies into the target month: household lines and
+/// `me`'s own personal lines (DEC-30 Q9: personal means mine; another member's plan is theirs),
+/// whose slot (category, scope, member) is empty in `target` and whose category is still
+/// `budgetable` (live and not archived in effect — the rule `budget_set` applies). Never an
+/// existing target line.
 pub fn plan_copy<'a>(
     source: &'a [BudgetLineRow],
     target: &[BudgetLineRow],
+    me: &str,
     budgetable: impl Fn(&str) -> bool,
 ) -> Vec<&'a BudgetLineRow> {
     let slot = |l: &BudgetLineRow| (l.category_id.clone(), l.scope.clone(), l.member_id.clone());
     let filled: std::collections::BTreeSet<_> = target.iter().map(slot).collect();
+    let mine = |l: &BudgetLineRow| l.scope != "personal" || l.member_id.as_deref() == Some(me);
     source
         .iter()
-        .filter(|l| budgetable(&l.category_id) && !filled.contains(&slot(l)))
+        .filter(|l| mine(l) && budgetable(&l.category_id) && !filled.contains(&slot(l)))
         .collect()
 }
 
@@ -177,9 +181,10 @@ mod tests {
             line("b", "food", "personal", Some("me"), 2),
             line("c", "gas", "household", None, 3),
             line("d", "old", "household", None, 4),
+            line("e", "gas", "personal", Some("other"), 5),
         ];
         let target = vec![line("t", "food", "household", None, 9)];
-        let ids: Vec<&str> = plan_copy(&source, &target, |c| c != "old")
+        let ids: Vec<&str> = plan_copy(&source, &target, "me", |c| c != "old")
             .iter()
             .map(|l| l.id.as_str())
             .collect();
@@ -201,7 +206,7 @@ mod tests {
                 }).collect()
             };
             let (source, target) = (lines(&src, "s"), lines(&dst, "t"));
-            let copied = plan_copy(&source, &target, |c| c != "c0");
+            let copied = plan_copy(&source, &target, "me", |c| c != "c0");
             for l in &copied {
                 let key = (l.category_id[1..].parse::<u8>().unwrap(), l.scope == "personal");
                 prop_assert!(!dst.contains_key(&key));

@@ -270,6 +270,10 @@ fn b1_set_checks_period_category_and_archive() {
     }
     let e = env.set_err("2026-11", "not-a-uuid", "household", "1.000");
     assert_eq!(e.code, ErrorCode::Validation);
+    assert_eq!(
+        field(&e, "categoryId").as_deref(),
+        Some("errors.field.invalid")
+    );
 
     let unknown = "0190a5f4-0000-7000-8000-000000000000";
     let e = env.set_err("2026-11", unknown, "household", "1.000");
@@ -285,6 +289,10 @@ fn b1_set_checks_period_category_and_archive() {
     ));
     let e = env.set_err("2026-11", &gas(), "household", "1.000");
     assert_eq!(e.code, ErrorCode::NotFound);
+    assert_eq!(
+        field(&e, "categoryId").as_deref(),
+        Some("errors.field.notFound")
+    );
 
     // Archived in effect: the category itself or any ancestor (X-19).
     env.exec(&format!(
@@ -371,12 +379,26 @@ fn b1_copy_skips_categories_archived_or_gone_and_checks_its_input() {
     env.set("2026-10", &food(), "household", "150.000");
     env.set("2026-10", &gas(), "household", "30.000");
     env.set("2026-10", &salary(), "household", "2.000.000");
+    env.set("2026-10", &seed_id("income"), "household", "10.000");
     env.exec(&format!(
         "UPDATE category SET is_archived = 1 WHERE id = '{}'",
         seed_id("expense.fixed")
     ));
+    // A deleted category's line (reachable only through sync) is not copied either.
+    env.exec(&format!(
+        "UPDATE category SET deleted = 1 WHERE id = '{}'",
+        salary()
+    ));
     assert_eq!(env.copy("2026-10", "2026-11"), json!(2));
-    assert!(!env.lines().iter().any(|l| l.0 == "2026-11" && l.1 == gas()));
+    let nov: Vec<String> = env
+        .lines()
+        .into_iter()
+        .filter(|l| l.0 == "2026-11")
+        .map(|l| l.1)
+        .collect();
+    let mut expected = vec![food(), seed_id("income")];
+    expected.sort();
+    assert_eq!(nov, expected);
 
     let before = env.state();
     for (from, to, bad) in [("2026-13", "2026-11", "from"), ("2026-10", "nope", "to")] {
@@ -406,4 +428,81 @@ fn b1_copy_skips_categories_archived_or_gone_and_checks_its_input() {
         ),
         json!(2)
     );
+}
+
+#[test]
+fn b1_clearing_works_on_archived_and_deleted_categories_setting_does_not() {
+    let mut env = Env::new("clear-archived");
+    env.set("2026-11", &food(), "household", "150.000");
+    env.set("2026-11", &food(), "personal", "20.000");
+    env.set("2026-11", &gas(), "household", "30.000");
+    env.exec(&format!(
+        "UPDATE category SET is_archived = 1 WHERE id = '{}'",
+        seed_id("expense.variable")
+    ));
+    // A positive amount is still refused on an archived category.
+    let e = env.set_err("2026-11", &food(), "household", "1.000");
+    assert_eq!(
+        field(&e, "categoryId").as_deref(),
+        Some("errors.field.archived")
+    );
+    // Clearing its existing lines works, with "" and with "0".
+    assert_eq!(env.set("2026-11", &food(), "household", ""), Value::Null);
+    assert_eq!(env.set("2026-11", &food(), "personal", "0"), Value::Null);
+    // And on an empty slot it answers null and writes nothing.
+    let before = env.state();
+    assert_eq!(env.set("2026-12", &food(), "household", ""), Value::Null);
+    assert_eq!(env.state(), before);
+
+    // A deleted category (reachable through sync) keeps a live line: it can be cleared.
+    env.exec(&format!(
+        "UPDATE category SET deleted = 1 WHERE id = '{}'",
+        gas()
+    ));
+    assert_eq!(env.set("2026-11", &gas(), "household", "0"), Value::Null);
+    assert!(env.lines().is_empty());
+    let e = env.set_err("2026-11", &gas(), "household", "5");
+    assert_eq!(e.code, ErrorCode::NotFound);
+
+    // An unknown category is NOT_FOUND even when clearing.
+    let unknown = "0190a5f4-0000-7000-8000-000000000000";
+    let e = env.set_err("2026-11", unknown, "household", "");
+    assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn b1_copy_copies_my_personal_lines_not_another_members() {
+    let mut env = Env::new("copy-members");
+    env.set("2026-10", &food(), "household", "150.000");
+    env.set("2026-10", &food(), "personal", "20.000");
+    // Another member's personal line, as M3/M7 sync could bring in.
+    let other = "0190a5f4-0000-7000-8000-0000000000b2";
+    env.exec(&format!(
+        "INSERT INTO member (id, household_id, display_name, hlc, hlc_device)
+           SELECT '{other}', id, 'Otra', 1, 'x' FROM household;
+         INSERT INTO budget_line (id, period, category_id, scope, member_id, amount_minor,
+                                  currency_code, hlc, hlc_device)
+           VALUES ('0190a5f4-0000-7000-8000-0000000000b3', '2026-10', '{}', 'personal',
+                   '{other}', 9000, 'CLP', 1, 'x');",
+        gas()
+    ));
+    assert_eq!(env.copy("2026-10", "2026-11"), json!(2));
+    let me = env.me.clone();
+    let nov: Vec<Line> = env
+        .lines()
+        .into_iter()
+        .filter(|l| l.0 == "2026-11")
+        .collect();
+    let mut expected: Vec<Line> = vec![
+        ("2026-11".into(), food(), "household".into(), None, 150_000),
+        (
+            "2026-11".into(),
+            food(),
+            "personal".into(),
+            Some(me),
+            20_000,
+        ),
+    ];
+    expected.sort();
+    assert_eq!(nov, expected);
 }
