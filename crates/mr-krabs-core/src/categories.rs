@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
 use mrk_domain::{
-    BudgetLineRow, CategoryError, CategoryNode, lineage, move_position, normalize_name, plan_merge,
+    BudgetLineRow, CategoryError, CategoryNode, move_position, normalize_name, plan_merge,
     sibling_key, tree_parents, validate_parent,
 };
 use mrk_money::Money;
@@ -285,6 +285,7 @@ fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
     }
 }
 
+/// Archived in effect over stored rows (the rule is `mrk_domain::archived_in_effect`).
 fn archived_in_effect(
     rows: &[CategoryRow],
     parents: &BTreeMap<String, Option<String>>,
@@ -294,9 +295,7 @@ fn archived_in_effect(
         .iter()
         .map(|r| (r.id.as_str(), r.is_archived))
         .collect();
-    lineage(parents, id)
-        .into_iter()
-        .any(|c| archived.get(c).copied().unwrap_or(false))
+    mrk_domain::archived_in_effect(parents, |c| archived.get(c).copied().unwrap_or(false), id)
 }
 
 /// `rows` sorted as siblings are shown: by `mrk_domain::sibling_key` (X-16).

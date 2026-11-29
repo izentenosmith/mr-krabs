@@ -281,6 +281,16 @@ pub fn lineage<'a>(parents: &'a BTreeMap<String, Option<String>>, id: &str) -> V
     out
 }
 
+/// Archive cascades at read time (DEC-30 Q10, X-19): `id` is archived in effect when it or any
+/// ancestor in a `tree_parents` map is archived by its own flag.
+pub fn archived_in_effect(
+    parents: &BTreeMap<String, Option<String>>,
+    archived: impl Fn(&str) -> bool,
+    id: &str,
+) -> bool {
+    lineage(parents, id).into_iter().any(archived)
+}
+
 /// The new order of a parent's children after moving `id` to `index` among them.
 /// `siblings` is their current order without `id`; `index` may equal its length (last).
 pub fn move_position(

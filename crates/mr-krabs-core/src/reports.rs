@@ -9,7 +9,7 @@ use mrk_domain::report::{self, Month};
 use mrk_domain::{
     AccountKind, BudgetMatrix, CategoryKind as Kind, Cell, Excluded, MatrixMonth, ReportAccount,
     ReportBudgetLine, ReportCategory, ReportData, ReportError, ReportPosting, Scope, TreeRow,
-    Viewer,
+    Viewer, archived_in_effect,
 };
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::DatedPosting;
@@ -315,20 +315,17 @@ fn domain_kind(code: &str) -> Result<Kind, ApiError> {
     }
 }
 
-/// Report rows as DTOs, in the order given (depth-first: a parent always precedes its
-/// children). `isArchived` is effective (X-19): the category or any ancestor it is placed
-/// under is archived.
+/// Report rows as DTOs, in the order given. `isArchived` is effective (X-19): the category
+/// or any ancestor it is placed under is archived (`mrk_domain::archived_in_effect`).
 fn category_dtos<'a>(rows: impl Iterator<Item = &'a TreeRow>) -> Vec<ReportCategoryDto> {
-    let mut archived: BTreeMap<&str, bool> = BTreeMap::new();
-    rows.map(|r| {
-        let inherited = r
-            .parent_id
-            .as_deref()
-            .and_then(|p| archived.get(p).copied())
-            .unwrap_or(false);
-        let is_archived = r.archived || inherited;
-        archived.insert(&r.id, is_archived);
-        ReportCategoryDto {
+    let rows: Vec<&TreeRow> = rows.collect();
+    let parents: BTreeMap<String, Option<String>> = rows
+        .iter()
+        .map(|r| (r.id.clone(), r.parent_id.clone()))
+        .collect();
+    let own: BTreeMap<&str, bool> = rows.iter().map(|r| (r.id.as_str(), r.archived)).collect();
+    rows.iter()
+        .map(|r| ReportCategoryDto {
             id: r.id.clone(),
             parent_id: r.parent_id.clone(),
             depth: r.depth,
@@ -337,11 +334,14 @@ fn category_dtos<'a>(rows: impl Iterator<Item = &'a TreeRow>) -> Vec<ReportCateg
                 Kind::Expense => CategoryKind::Expense,
             },
             name: r.name.clone(),
-            is_archived,
+            is_archived: archived_in_effect(
+                &parents,
+                |c| own.get(c).copied().unwrap_or(false),
+                &r.id,
+            ),
             is_group: r.is_group,
-        }
-    })
-    .collect()
+        })
+        .collect()
 }
 
 fn plan_actual(c: &Cell) -> PlanActualDto {
