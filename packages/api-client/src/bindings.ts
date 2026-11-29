@@ -88,11 +88,18 @@ export type BreakdownDto = {
 /**  One category's spending (rolled up) and its share of `total`. */
 export type BreakdownRowDto = {
 	category: ReportCategoryDto,
-	/**  Spent, positive (net of refunds), for display. */
+	/**
+	 *  Spent, net of refunds, for display: positive, or negative when refunds exceed
+	 *  spending (a credit).
+	 */
 	amount: MoneyDto,
-	/**  `amount` as a chart coordinate: an outflow, so negative (`-amount`). */
+	/**  `amount` as a chart coordinate: an outflow, so `-amount` (a credit plots above zero). */
 	plot: MoneyDto,
-	/**  Share of `total`; `null` when `total` is 0. `bp` is clamped to the `i32` range. */
+	/**
+	 *  Share of `total`, 0–10000 bp: the roots' shares sum to exactly 10000 and a group's own
+	 *  share plus its children's equal its share (largest remainder, rounded once in Rust). A
+	 *  row whose `amount` is ≤ 0 has share 0; every share is `null` when `total` is ≤ 0.
+	 */
 	share: PercentDto | null,
 };
 
@@ -149,7 +156,11 @@ export type BudgetMatrixRowDto = {
 	ownPlanned: MoneyDto[],
 };
 
-/**  The matrix's summary rows. The expense row's actual is the page's "Total gastos". */
+/**
+ *  The matrix's summary rows. The expense row's actual is the page's "Total gastos".
+ *  `saved` and `freeCashFlow` have no plan (budgets are per category, DEC-30 Q9): their
+ *  `planned` is always 0 and `diff` = −actual; the page shows "—" for both.
+ */
 export type BudgetMatrixSummaryDto = {
 	income: BudgetSummaryRowDto,
 	expense: BudgetSummaryRowDto,
@@ -218,7 +229,9 @@ export type CashFlowDto = {
 
 /**
  *  One month of cash flow: free cash flow = income − expense − saved (DEC-29 Q7). The
- *  amounts are for display, each positive in its own direction; `plot` is for charts.
+ *  amounts are for display, each net and positive in its own direction: `expense` is
+ *  negative when refunds exceed spending, `saved` when more was withdrawn from savings than
+ *  put in, `income` when claw-backs exceed income. `plot` is for charts.
  */
 export type CashFlowMonthDto = {
 	/**  `YYYY-MM`. */
@@ -229,16 +242,18 @@ export type CashFlowMonthDto = {
 	freeCashFlow: MoneyDto,
 	plot: CashFlowPlotDto,
 	/**
-	 *  saved ÷ income; `null` when income is 0. `bp` is clamped to the `i32` range (an
-	 *  extreme ratio is reported at the bound, never wrapped).
+	 *  saved ÷ income, rounded once in Rust; `null` when income is 0 or negative. Negative
+	 *  when `saved` is (a net withdrawal). `bp` is clamped to the `i32` range (an extreme
+	 *  ratio is reported at the bound, never wrapped).
 	 */
 	savingsRate: PercentDto | null,
 };
 
 /**
- *  A month's cash-flow lines as chart coordinates: signed, inflows positive and outflows
- *  (expense, saved) negative, so bars below zero need no arithmetic in the UI. Only the
- *  sign differs from the display amounts; `freeCashFlow` keeps its own sign.
+ *  A month's cash-flow lines as chart coordinates: `expense` and `saved` are the display
+ *  amounts negated, `income` and `freeCashFlow` as they are, so bars below zero need no
+ *  arithmetic in the UI. A net-refunded expense or a net withdrawal from savings (negative
+ *  display amount) therefore plots above zero, as money coming in.
  */
 export type CashFlowPlotDto = {
 	income: MoneyDto,
@@ -449,8 +464,9 @@ export type Page<T> = {
 };
 
 /**
- *  A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
- *  with one decimal, e.g. `"12,7 %"` (half away from zero, no-break space before `%`).
+ *  A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
+ *  with one decimal, e.g. `"12,7 %"` (half away from zero; the space before `%` is a
+ *  no-break space, U+00A0).
  */
 export type PercentDto = {
 	bp: number,
@@ -472,6 +488,10 @@ export type ReportCategoryDto = {
 	depth: number,
 	kind: CategoryKind,
 	name: string,
+	/**
+	 *  Effective: true when this category or any ancestor it is placed under is archived
+	 *  (archive cascades at read time, DEC-30 Q10 / X-19). Its money still counts.
+	 */
 	isArchived: boolean,
 	/**  Has sub-categories: its amounts are roll-up subtotals. */
 	isGroup: boolean,
@@ -521,7 +541,10 @@ export type TxDetailDto = {
 /**  What an entry is, derived in core from its legs. */
 export type TxKind = "expense" | "income" | "transfer" | "opening_balance";
 
-/**  `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). */
+/**
+ *  `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
+ *  refused (`VALIDATION`), so a misspelled filter never answers an unfiltered page (#37 F1).
+ */
 export type TxQuery = {
 	view: View,
 	accountId?: string | null,

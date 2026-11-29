@@ -10,11 +10,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    AccountInput, AccountListQuery, BreakdownDto, BudgetCellDto, BudgetCopyInput, BudgetMatrixDto,
-    BudgetMatrixQuery, BudgetSetInput, CalendarDto, CashFlowDto, CashFlowQuery,
-    CategoryArchiveInput, CategoryDeleteInput, CategoryDto, CategoryInput, CategoryMoveInput,
-    CategoryTreeQuery, CategoryUpdateInput, HouseholdInput, MonthCalendarQuery, NewTxInput,
-    SpendingQuery, TxQuery,
+    AccountInput, AccountListQuery, BudgetCellDto, BudgetCopyInput, BudgetMatrixQuery,
+    BudgetSetInput, CashFlowQuery, CategoryArchiveInput, CategoryDeleteInput, CategoryDto,
+    CategoryInput, CategoryMoveInput, CategoryTreeQuery, CategoryUpdateInput, HouseholdInput,
+    MonthCalendarQuery, NewTxInput, SpendingQuery, TxQuery,
 };
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode};
@@ -187,9 +186,9 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
 }
 
 /// M2 commands whose slice has not landed yet (DEC-31, as M1/DEC-2). Each returns
-/// `NOT_IMPLEMENTED`; the slice that builds it (category-commands, budget-commands,
-/// report-commands) replaces the body and may move the method next to the rest of `App`,
-/// keeping the signature the shells and bindings rely on.
+/// `NOT_IMPLEMENTED`; the slice that builds it (category-commands, budget-commands) replaces
+/// the body and may move the method next to the rest of `App`, keeping the signature the
+/// shells and bindings rely on. The reports live in `reports.rs` (R1).
 impl App {
     pub fn category_create(&mut self, _input: CategoryInput) -> Result<CategoryDto, ApiError> {
         command("category_create", || {
@@ -230,29 +229,6 @@ impl App {
     pub fn budget_copy_month(&mut self, _input: BudgetCopyInput) -> Result<u32, ApiError> {
         command("budget_copy_month", || {
             Err(ApiError::not_implemented("budget_copy_month"))
-        })
-    }
-    pub fn budget_matrix(&self, _query: BudgetMatrixQuery) -> Result<BudgetMatrixDto, ApiError> {
-        command("budget_matrix", || {
-            Err(ApiError::not_implemented("budget_matrix"))
-        })
-    }
-    pub fn report_month_calendar(
-        &self,
-        _query: MonthCalendarQuery,
-    ) -> Result<CalendarDto, ApiError> {
-        command("report_month_calendar", || {
-            Err(ApiError::not_implemented("report_month_calendar"))
-        })
-    }
-    pub fn report_cash_flow(&self, _query: CashFlowQuery) -> Result<CashFlowDto, ApiError> {
-        command("report_cash_flow", || {
-            Err(ApiError::not_implemented("report_cash_flow"))
-        })
-    }
-    pub fn report_spending(&self, _query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
-        command("report_spending", || {
-            Err(ApiError::not_implemented("report_spending"))
         })
     }
 }
@@ -445,12 +421,22 @@ mod tests {
     }
 
     /// REQ-32: until their slices land, M2 commands accept their documented arguments and
-    /// answer `NOT_IMPLEMENTED` (`category_delete` is wired for real, below).
+    /// answer `NOT_IMPLEMENTED` (`category_delete` and the reports are wired for real).
     #[test]
     fn m2_stubs_accept_their_arguments_and_answer_not_implemented() {
+        const REPORTS: [&str; 4] = [
+            "budget_matrix",
+            "report_month_calendar",
+            "report_cash_flow",
+            "report_spending",
+        ];
         let mut app = household_app();
         for (name, args) in m2_calls() {
             if name == "category_delete" {
+                continue;
+            }
+            if REPORTS.contains(&name) {
+                dispatch(&mut app, name, args).unwrap_or_else(|e| panic!("{name}: {e}"));
                 continue;
             }
             let e = dispatch(&mut app, name, args).unwrap_err();
@@ -607,18 +593,19 @@ mod tests {
         assert_eq!(restored["deleted"], false);
     }
 
-    /// `TxQuery.categoryId` is refused until report-commands builds the filter, so nobody
-    /// takes an unfiltered page for a filtered one; without it `tx_list` is unchanged.
+    /// `TxQuery.categoryId` filters by the category's subtree (REQ-26, `tests/report_commands`);
+    /// without it `tx_list` is unchanged.
     #[test]
-    fn tx_list_refuses_category_filter_until_built() {
+    fn tx_list_filters_by_category_and_is_unchanged_without_it() {
         let mut app = household_app();
-        let e = dispatch(
+        let group = crate::seed::seed_id("expense.food");
+        let v = dispatch(
             &mut app,
             "tx_list",
-            json!({ "query": { "view": "combined", "categoryId": "c" } }),
+            json!({ "query": { "view": "combined", "categoryId": group } }),
         )
-        .unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented);
+        .unwrap();
+        assert_eq!(v["items"], json!([]));
         let v = dispatch(
             &mut app,
             "tx_list",

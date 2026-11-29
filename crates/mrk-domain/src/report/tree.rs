@@ -88,6 +88,24 @@ impl CategoryTree {
         self.index.get(id).map(|&i| &self.rows[i])
     }
 
+    /// `id` and every category placed under it, at any depth, in tree order; `None` when
+    /// `id` is not in the tree (the drill-down set of a report cell, X-16).
+    pub fn subtree(&self, id: &str) -> Option<Vec<&str>> {
+        let &start = self.index.get(id)?;
+        let depth = self.rows[start].depth;
+        // Pre-order: the subtree is the run of deeper rows right after the root.
+        let end = self.rows[start + 1..]
+            .iter()
+            .position(|r| r.depth <= depth)
+            .map_or(self.rows.len(), |n| start + 1 + n);
+        Some(
+            self.rows[start..end]
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect(),
+        )
+    }
+
     /// Rolls `own` amounts up the tree: every row = its own amount + all its descendants'.
     /// Every row of the tree is in the result (zero when nothing is under it); amounts on ids
     /// outside the tree are ignored. All amounts must be in `base`.
@@ -171,4 +189,41 @@ fn effective_parents<'a>(
         settled.extend(path);
     }
     parents
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cat(id: &str, parent: Option<&str>, sort: i64) -> ReportCategory {
+        ReportCategory {
+            id: id.into(),
+            parent_id: parent.map(Into::into),
+            kind: CategoryKind::Expense,
+            archived: false,
+            sort_order: sort,
+            name: id.into(),
+        }
+    }
+
+    /// A subtree is its root and everything placed under it, in tree order; a leaf is alone,
+    /// and an id outside the tree has none.
+    #[test]
+    fn subtree_is_the_root_and_all_its_descendants() {
+        let tree = CategoryTree::new(&[
+            cat("housing", None, 2),
+            cat("delivery", Some("food"), 2),
+            cat("organic", Some("super"), 1),
+            cat("super", Some("food"), 1),
+            cat("food", None, 1),
+        ]);
+        assert_eq!(
+            tree.subtree("food"),
+            Some(vec!["food", "super", "organic", "delivery"])
+        );
+        assert_eq!(tree.subtree("super"), Some(vec!["super", "organic"]));
+        assert_eq!(tree.subtree("delivery"), Some(vec!["delivery"]));
+        assert_eq!(tree.subtree("housing"), Some(vec!["housing"]));
+        assert_eq!(tree.subtree("gone"), None);
+    }
 }

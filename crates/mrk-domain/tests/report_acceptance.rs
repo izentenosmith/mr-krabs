@@ -299,6 +299,11 @@ fn tracer_leaf_cell_and_its_groups_show_planned_actual_and_diff() {
         assert_eq!(r.year_total, cell(100_000, 45_990), "{id} for the year");
     }
     assert_eq!(row(&m, "delivery").months[2], cell(0, 0));
+    // R1: own planned is the category's own line only, never its descendants'.
+    assert_eq!(row(&m, "organic").own_planned[2], clp(100_000));
+    for id in ["super", "food"] {
+        assert_eq!(row(&m, id).own_planned, vec![clp(0); 12], "{id}");
+    }
 }
 
 /// Criterion 2: tree order, depth, groups; roll-up = own + all descendants.

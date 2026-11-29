@@ -73,9 +73,14 @@ pub fn budget_matrix(
         for c in &cells {
             year_total = year_total.checked_add(c)?;
         }
+        let own_planned = planned_own
+            .iter()
+            .map(|own| own.get(&row.id).copied().unwrap_or(Money::zero(base)))
+            .collect();
         rows.push(MatrixRow {
             category: row.clone(),
             months: cells,
+            own_planned,
             year_total,
         });
     }

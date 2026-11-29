@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 
 use mrk_domain::{
-    AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegStatus, NewTx,
-    Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles, validate_civil_date,
+    AccountInfo, CategoryTree, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegStatus,
+    NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles,
+    validate_civil_date,
 };
 use mrk_money::Money;
 use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
@@ -62,11 +63,6 @@ impl App {
 
     pub fn tx_list(&self, query: TxQuery) -> Result<Page<TxRowDto>, ApiError> {
         command("tx_list", || {
-            if query.category_id.is_some() {
-                // M2 report-commands builds the filter; refuse rather than ignore it, so no
-                // caller mistakes an unfiltered page for a filtered one.
-                return Err(ApiError::not_implemented("tx_list categoryId"));
-            }
             let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
             let Some(filter) = self.list_filter(&query, limit)? else {
                 return Ok(Page {
@@ -275,6 +271,10 @@ impl App {
                 ));
             }
         }
+        let category_ids = match &query.category_id {
+            Some(id) => Some(self.category_subtree(id)?),
+            None => None,
+        };
         let scope = match query.view {
             View::Combined => None,
             View::Household => Some(ScopeFilter {
@@ -294,10 +294,29 @@ impl App {
             from: query.from.clone(),
             to: query.to.clone(),
             scope,
+            category_ids,
             after: after.flatten(),
             // One more than the page: its presence says there is a next page.
             limit: limit + 1,
         }))
+    }
+
+    /// A category and every live category placed under it in the report tree (X-16): the
+    /// drill-down set of a report cell (REQ-26). `VALIDATION` on a malformed id, `NOT_FOUND`
+    /// when no live category has it.
+    fn category_subtree(&self, id: &str) -> Result<Vec<String>, ApiError> {
+        if check_id(id).is_err() {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "categoryId",
+                "invalid",
+                "categoryId is not a UUID",
+            ));
+        }
+        CategoryTree::new(&self.report_categories()?)
+            .subtree(id)
+            .map(|ids| ids.into_iter().map(str::to_owned).collect())
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no category {id}")))
     }
 
     /// Validates `entry` against the live accounts and categories it posts to and writes it,

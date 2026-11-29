@@ -292,13 +292,22 @@ fn matrix_rolls_planned_and_actual_up_a_three_level_branch() {
     assert_eq!(group["months"].as_array().unwrap().len(), 12);
     assert_eq!(group["ownPlanned"][NOV], money(10_000, "$10.000"));
     assert_eq!(group["ownPlanned"][NOV - 1], money(0, "$0"));
-    assert_eq!(row(&m, &food())["ownPlanned"][NOV], money(20_000, "$20.000"));
+    assert_eq!(
+        row(&m, &food())["ownPlanned"][NOV],
+        money(20_000, "$20.000")
+    );
     assert_eq!(group["category"]["isGroup"], true);
     assert_eq!(group["category"]["depth"], 0);
     assert_eq!(row(&m, &organic)["category"]["depth"], 2);
     assert_eq!(row(&m, &organic)["category"]["parentId"], food());
-    assert_eq!(m["summary"]["expense"]["months"][NOV]["actual"], money(7_000, "$7.000"));
-    assert_eq!(m["summary"]["expense"]["months"][NOV]["planned"], money(60_000, "$60.000"));
+    assert_eq!(
+        m["summary"]["expense"]["months"][NOV]["actual"],
+        money(7_000, "$7.000")
+    );
+    assert_eq!(
+        m["summary"]["expense"]["months"][NOV]["planned"],
+        money(60_000, "$60.000")
+    );
     assert_eq!(m["excluded"], json!([]));
 }
 
@@ -314,14 +323,23 @@ fn matrix_counts_a_transfer_to_savings_as_saved_never_expense() {
 
     let m = env.matrix(2026, "combined");
     let s = &m["summary"];
-    assert_eq!(s["expense"]["months"][NOV]["actual"], money(300_000, "$300.000"));
-    assert_eq!(s["income"]["months"][NOV]["actual"], money(1_000_000, "$1.000.000"));
+    assert_eq!(
+        s["expense"]["months"][NOV]["actual"],
+        money(300_000, "$300.000")
+    );
+    assert_eq!(
+        s["income"]["months"][NOV]["actual"],
+        money(1_000_000, "$1.000.000")
+    );
     assert_eq!(
         s["saved"]["months"][NOV],
         json!({ "planned": money(0, "$0"), "actual": money(100_000, "$100.000"),
                 "diff": money(-100_000, "-$100.000") })
     );
-    assert_eq!(s["freeCashFlow"]["months"][NOV]["actual"], money(600_000, "$600.000"));
+    assert_eq!(
+        s["freeCashFlow"]["months"][NOV]["actual"],
+        money(600_000, "$600.000")
+    );
     assert_eq!(s["saved"]["year"]["actual"], money(100_000, "$100.000"));
     for r in m["rows"].as_array().unwrap() {
         if r["category"]["kind"] == "expense" {
@@ -350,8 +368,14 @@ fn matrix_excludes_and_counts_a_usd_expense() {
 
     let m = env.matrix(2026, "combined");
     assert_eq!(m["excluded"], json!([{ "currency": "USD", "count": 1 }]));
-    assert_eq!(row(&m, &food())["months"][NOV]["actual"], money(5_000, "$5.000"));
-    assert_eq!(m["summary"]["expense"]["year"]["actual"], money(5_000, "$5.000"));
+    assert_eq!(
+        row(&m, &food())["months"][NOV]["actual"],
+        money(5_000, "$5.000")
+    );
+    assert_eq!(
+        m["summary"]["expense"]["year"]["actual"],
+        money(5_000, "$5.000")
+    );
     assert_eq!(
         env.calendar("2026-11", "combined")["excluded"],
         json!([{ "currency": "USD", "count": 1 }])
@@ -449,22 +473,30 @@ fn spending_shares_sum_to_ten_thousand_across_top_level_groups() {
     let acct = env.account("Cuenta", "checking", "CLP", false);
     env.spend(&acct, &food(), "1.000", "2026-11-03");
     env.spend(&acct, &fuel(), "2.000", "2026-11-03");
-    env.spend(&acct, &seed_id("expense.leisure.cinema"), "333", "2026-11-03");
+    env.spend(
+        &acct,
+        &seed_id("expense.leisure.cinema"),
+        "333",
+        "2026-11-03",
+    );
 
     let s = env.spending("2026-11", "2026-11", "combined");
     assert_eq!(s["total"], money(3_333, "$3.333"));
     let rows = s["rows"].as_array().unwrap();
     assert!(rows.iter().all(|r| r["category"]["kind"] == "expense"));
-    let roots: Vec<&Value> = rows.iter().filter(|r| r["category"]["depth"] == 0).collect();
-    let bp: i64 = roots
+    let roots: Vec<&Value> = rows
         .iter()
-        .filter_map(|r| r["share"]["bp"].as_i64())
-        .sum();
+        .filter(|r| r["category"]["depth"] == 0)
+        .collect();
+    let bp: i64 = roots.iter().filter_map(|r| r["share"]["bp"].as_i64()).sum();
     assert_eq!(bp, 10_000);
     let amounts: Vec<i64> = roots.iter().map(|r| minor(&r["amount"])).collect();
     assert!(amounts.windows(2).all(|w| w[0] >= w[1]), "{amounts:?}");
     assert_eq!(roots[0]["category"]["id"], seed_id("expense.transport"));
-    assert_eq!(roots[0]["share"], json!({ "bp": 6001, "display": "60,0\u{a0}%" }));
+    assert_eq!(
+        roots[0]["share"],
+        json!({ "bp": 6001, "display": "60,0\u{a0}%" })
+    );
     for r in rows {
         assert_eq!(minor(&r["plot"]), -minor(&r["amount"]), "{r}");
     }
@@ -483,7 +515,12 @@ fn tx_list_by_group_returns_entries_of_its_descendants() {
     let acct = env.account("Cuenta", "checking", "CLP", false);
     let a = env.spend(&acct, &food(), "1.000", "2026-11-01");
     let b = env.spend(&acct, &organic, "2.000", "2026-11-02");
-    let c = env.spend(&acct, &seed_id("expense.food.delivery"), "3.000", "2026-11-03");
+    let c = env.spend(
+        &acct,
+        &seed_id("expense.food.delivery"),
+        "3.000",
+        "2026-11-03",
+    );
     env.spend(&acct, &fuel(), "4.000", "2026-11-04");
     env.earn(&acct, "5.000", "2026-11-05");
 
@@ -568,7 +605,10 @@ fn report_root_totals_equal_all_category_legs_in_view() {
     let nov = |x: &Value| minor(&x["months"][NOV]["actual"]);
     assert_eq!(roots(&m, "expense", &nov), expense);
     assert_eq!(roots(&m, "income", &nov), income);
-    assert_eq!(minor(&m["summary"]["expense"]["months"][NOV]["actual"]), expense);
+    assert_eq!(
+        minor(&m["summary"]["expense"]["months"][NOV]["actual"]),
+        expense
+    );
 
     let c = env.calendar("2026-11", "combined");
     let total = |x: &Value| minor(&x["total"]);
@@ -601,7 +641,10 @@ fn report_rows_are_archived_when_an_ancestor_is() {
         assert_eq!(row(&m, &id)["category"]["isArchived"], true, "{id}");
     }
     assert_eq!(row(&m, &fuel())["category"]["isArchived"], false);
-    assert_eq!(row(&m, &food_group())["months"][NOV]["actual"], money(4_000, "$4.000"));
+    assert_eq!(
+        row(&m, &food_group())["months"][NOV]["actual"],
+        money(4_000, "$4.000")
+    );
     let c = env.calendar("2026-11", "combined");
     assert_eq!(row(&c, &organic)["category"]["isArchived"], true);
     let s = env.spending("2026-11", "2026-11", "combined");
@@ -630,7 +673,10 @@ fn reports_follow_the_view_filter() {
     assert_eq!(cell(&mut env, "personal"), (20_000, 2_000));
     assert_eq!(cell(&mut env, "combined"), (30_000, 3_000));
     let m = env.matrix(2026, "combined");
-    assert_eq!(row(&m, &food())["ownPlanned"][NOV], money(30_000, "$30.000"));
+    assert_eq!(
+        row(&m, &food())["ownPlanned"][NOV],
+        money(30_000, "$30.000")
+    );
 
     let cal = env.calendar("2026-11", "personal");
     assert_eq!(row(&cal, &food())["total"], money(2_000, "$2.000"));
@@ -789,7 +835,10 @@ fn tx_list_refuses_unknown_query_keys() {
 fn reports_need_a_household() {
     let mut env = Env::bare("nohouse");
     let calls = [
-        ("budget_matrix", json!({ "query": { "year": 2026, "view": "combined" } })),
+        (
+            "budget_matrix",
+            json!({ "query": { "year": 2026, "view": "combined" } }),
+        ),
         (
             "report_month_calendar",
             json!({ "query": { "month": "2026-11", "view": "combined" } }),
