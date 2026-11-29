@@ -187,11 +187,12 @@ describe("useTreegridKeyboard (DOM)", () => {
 
 describe("widget cells (Q-ui-categories-5)", () => {
   const model: TreegridRowModel[] = [
-    { key: "a", level: 1, cells: [true, true] },
+    { key: "a", level: 1, expanded: true, cells: [true, true] },
     { key: "b", level: 1, cells: [true, true] },
   ];
+  const onToggle = vi.fn();
   function MenuGrid({ onActivate }: { onActivate: () => boolean }) {
-    const kb = useTreegridKeyboard({ rows: model, onToggle: () => {}, onActivate });
+    const kb = useTreegridKeyboard({ rows: model, onToggle, onActivate });
     return (
       <div role="treegrid" aria-label="m" {...kb.gridProps}>
         {model.map((r) => (
@@ -241,9 +242,24 @@ describe("widget cells (Q-ui-categories-5)", () => {
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
+    // Neither key reached the row (X-25): it is still collapsed-free and holds no focus.
+    expect(screen.getByRole("row", { name: "a" })).toHaveAttribute("tabindex", "-1");
+    expect(onToggle).not.toHaveBeenCalled();
+
     // Grid keys the widget doesn't own still move: ↑ ← from the trigger.
     trigger.focus();
     fireEvent.keyDown(trigger, { key: "ArrowLeft" });
     expect(nameA).toHaveFocus();
+  });
+
+  it("a key a cell leaves alone doesn't bubble into a row move (X-25)", () => {
+    render(<MenuGrid onActivate={() => false} />);
+    const trigger = screen.getByRole("button", { name: "menu a" });
+    trigger.focus();
+    fireEvent.focus(trigger);
+    // → on the last cell: the cell has nowhere to go; the row must not take it.
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
+    expect(trigger).toHaveFocus();
+    expect(onToggle).not.toHaveBeenCalled();
   });
 });
