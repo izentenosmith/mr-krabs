@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
@@ -63,11 +63,19 @@ export function CategoriesPage() {
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const [focusRequest, setFocusRequest] = useState<TreegridFocus | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  // "Nueva categoría" takes focus once the tree has re-rendered without the removed rows, so
+  // nothing unmounting with them (a row's menu restoring focus to its trigger) takes it back.
+  const [focusNew, setFocusNew] = useState(false);
   const newButton = useRef<HTMLButtonElement>(null);
   const renamePending = useRef(false);
   const rows = useMemo(() => visibleRows(nodes, kind, { showArchived, collapsed }), [nodes, kind, showArchived, collapsed]);
   const notAvailable = tree.isError && isNotImplemented(tree.error);
   const onFocused = useCallback(() => setFocusRequest(null), []);
+  useEffect(() => {
+    if (!focusNew) return;
+    newButton.current?.focus();
+    setFocusNew(false);
+  }, [focusNew, rows]);
 
   // A category's name and place show in transactions, budgets and reports; balances never
   // change with it, so the accounts cache is the one left alone (X-23).
@@ -82,7 +90,7 @@ export function CategoriesPage() {
   /** Focus a row once it is shown, or the "Nueva categoría" button when there is none. */
   const focusRowOrNew = (id: string | undefined) => {
     if (id) setFocusRequest({ rowKey: id, col: null });
-    else newButton.current?.focus();
+    else setFocusNew(true);
   };
 
   const toggle = (id: string, expanded: boolean) =>

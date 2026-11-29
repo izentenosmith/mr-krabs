@@ -120,6 +120,12 @@ async function showArchived() {
   fireEvent.click(await page().findByRole("button", { name: "Mostrar archivadas" }));
 }
 
+/** The not-available toast is a default toast, never `toast.error` (MASTER §7.2). */
+async function notAvailableToast() {
+  const text = await screen.findByText("Aún no disponible", { selector: "[data-sonner-toast] *" });
+  expect(text.closest("[data-sonner-toast]")).not.toHaveAttribute("data-type", "error");
+}
+
 const names = (g: ReturnType<typeof within>) => g.getAllByRole("rowheader").map((h: HTMLElement) => h.textContent);
 
 describe("U1 Categories page", () => {
@@ -321,9 +327,10 @@ describe("U1 Categories page", () => {
     api.category.tree.mockResolvedValue(fixture({ ocio: false, cine: true }));
     await menuItem("Cine", "Desarchivar «Ocio»");
     await waitFor(() => expect(api.category.archive).toHaveBeenCalledWith({ id: "o", archived: false }));
-    expect(screen.queryByText(/archivada$/i, { selector: "[data-sonner-toast] *" })).toBeNull();
     // Step 2: Cine is still archived on its own and now offers its own Desarchivar.
     await waitFor(() => expect(screen.getByRole("rowheader", { name: "Ocio" })).toBeInTheDocument());
+    // Unarchiving (settled: the tree refetched) shows no toast.
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
     menu = await openMenu("Cine");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Desarchivar" }));
     await waitFor(() => expect(api.category.archive).toHaveBeenLastCalledWith({ id: "o1", archived: false }));
@@ -436,7 +443,7 @@ describe("U1 Categories page", () => {
 
     api.category.update.mockRejectedValueOnce(notImplemented("category_update"));
     rename("Otra");
-    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    await notAvailableToast();
     await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
 
     api.category.update.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
@@ -451,9 +458,10 @@ describe("U1 Categories page", () => {
 
     api.category.archive.mockRejectedValueOnce(notImplemented("category_archive"));
     await menuItem("Transporte", "Archivar");
-    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    await notAvailableToast();
     expect(screen.queryByText("Categoría archivada")).toBeNull();
     act(() => void toast.dismiss());
+    await waitFor(() => expect(screen.queryByText("Aún no disponible")).toBeNull());
 
     api.category.move.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
     const comida = rowOf("Comida");
@@ -464,7 +472,7 @@ describe("U1 Categories page", () => {
 
     api.category.move.mockRejectedValueOnce(notImplemented("category_move"));
     fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
-    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    await notAvailableToast();
     expect(screen.queryByText(/posición/)).toBeNull();
   });
 
@@ -510,8 +518,12 @@ describe("U1 Categories page", () => {
   it("keyboard: one tab stop; ↑↓ rows, → ← expand/collapse/parent and cells, Home/End, ⌘↑/⌘↓; rename input keys stay in the input", async () => {
     renderApp("/categories");
     await grid();
-    const tabbable = screen.getByRole("treegrid").querySelectorAll('[tabindex="0"]');
-    expect(tabbable).toHaveLength(1);
+    // One tab stop: every focusable element but one is out of the tab order.
+    const inTabOrder = () =>
+      [...screen.getByRole("treegrid").querySelectorAll<HTMLElement>("button, [tabindex], input, a[href]")].filter(
+        (el) => el.tabIndex >= 0,
+      );
+    expect(inTabOrder()).toHaveLength(1);
 
     const comida = rowOf("Comida");
     act(() => comida.focus());
@@ -544,7 +556,7 @@ describe("U1 Categories page", () => {
     expect(rowOf("Transporte")).toHaveFocus();
     key("ArrowUp", { metaKey: true });
     expect(comida).toHaveFocus();
-    expect(screen.getByRole("treegrid").querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    expect(inTabOrder()).toHaveLength(1);
 
     // Keys typed in the rename input are the input's own.
     fireEvent.click(within(rowOf("Transporte")).getByRole("button", { name: "Renombrar Transporte" }));
@@ -597,5 +609,159 @@ describe("U1 Categories page", () => {
     fireEvent.click(del.getByRole("button", { name: "Eliminar" }));
     await waitFor(() => expect(screen.queryByRole("rowheader", { name: /^Vacaciones/ })).toBeNull());
     expect(api.category.delete).toHaveBeenCalledWith(expect.objectContaining({ id: "j" }));
+  });
+});
+
+// Hardening from the pre-swap devils-advocate pass (brief Revisions, 2026-11-29): each test
+// pins a branch a mutation could previously remove without a failing test.
+describe("U1 Categories page — branches the first teardown found unpinned", () => {
+  it("reorder refetches; after the refetch reorders the rows, focus stays on the moved row (F4, F5)", async () => {
+    api.category.move.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    const calls = api.category.tree.mock.calls.length;
+    const [comida, ocio, transporte, sueldo] = fixture();
+    api.category.tree.mockResolvedValue([ocio!, transporte!, comida!, sueldo!]);
+    const row = rowOf("Comida");
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(api.category.tree.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(names(within(screen.getByRole("treegrid")))[0]).toBe("Transporte"));
+    expect(rowOf("Comida")).toHaveFocus();
+  });
+
+  it("Mover… refetches after the move (F5)", async () => {
+    api.category.move.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    await menuItem("Transporte", "Mover…");
+    const d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    const calls = api.category.tree.mock.calls.length;
+    fireEvent.click(d.getByRole("button", { name: "Mover" }));
+    await waitFor(() => expect(api.category.tree.mock.calls.length).toBeGreaterThan(calls));
+  });
+
+  it("archive focus: the next visible row first; with no row left, Nueva categoría (F7)", async () => {
+    api.category.archive.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    api.category.tree.mockResolvedValue([
+      node("c", "Comida", [node("c1", "Supermercado"), node("c2", "Delivery")], { isArchived: true }),
+      ...fixture().slice(1),
+    ]);
+    await menuItem("Comida", "Archivar");
+    await waitFor(() => expect(focusIsIn("Transporte")).toBe(true));
+  });
+
+  it("archive focus falls back to Nueva categoría when nothing is left", async () => {
+    api.category.archive.mockResolvedValue({});
+    api.category.tree.mockResolvedValue([node("t", "Transporte")]);
+    renderApp("/categories");
+    await grid();
+    api.category.tree.mockResolvedValue([node("t", "Transporte", [], { isArchived: true })]);
+    await menuItem("Transporte", "Archivar");
+    await waitFor(() => expect(page().getByRole("button", { name: "Nueva categoría" })).toHaveFocus());
+  });
+
+  it("rename saves on blur, and a blur after an Enter save sends nothing more (F9)", async () => {
+    api.category.update.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    fireEvent.click(within(rowOf("Transporte")).getByRole("button", { name: "Renombrar Transporte" }));
+    let input = screen.getByRole("textbox", { name: "Renombrar Transporte" });
+    fireEvent.change(input, { target: { value: "Movilidad" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledWith({ id: "t", name: "Movilidad" }));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+
+    let resolve!: (v: unknown) => void;
+    api.category.update.mockReset().mockReturnValue(new Promise((r) => (resolve = r)));
+    fireEvent.click(within(rowOf("Transporte")).getByRole("button", { name: "Renombrar Transporte" }));
+    input = screen.getByRole("textbox", { name: "Renombrar Transporte" });
+    fireEvent.change(input, { target: { value: "Viajes" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.blur(input);
+    await act(async () => resolve({}));
+    expect(api.category.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("create: Dentro de offers only this kind's live categories; a top-level create sends no parent (F11)", async () => {
+    api.category.create.mockResolvedValue({ id: "n", parentId: null, kind: "expense", name: "Ropa", icon: null, isArchived: false, sortOrder: 3 });
+    renderApp("/categories");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva categoría" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva categoría" }));
+    fireEvent.click(d.getByRole("combobox", { name: "Dentro de" }));
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(options).toEqual(["Nivel superior (grupo)", "Comida", "Comida › Supermercado", "Comida › Delivery", "Transporte"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Ropa" } });
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    await waitFor(() => expect(api.category.create).toHaveBeenCalled());
+    expect(api.category.create.mock.calls[0]![0].parentId ?? null).toBeNull();
+  });
+
+  it("delete: Mover a leaves out the category's descendants, archived categories and the other kind (F12)", async () => {
+    renderApp("/categories");
+    await grid();
+    await menuItem("Comida", "Eliminar…");
+    const d = within(await screen.findByRole("dialog", { name: "Eliminar «Comida»" }));
+    fireEvent.click(d.getByRole("combobox", { name: "Mover a" }));
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(options).toEqual(["Ninguna", "Transporte"]);
+  });
+
+  it("dialog errors: a rejected move and a failed delete are form-level; NOT_IMPLEMENTED in a dialog keeps it open (F14)", async () => {
+    renderApp("/categories");
+    await grid();
+    api.category.move.mockRejectedValueOnce(new ApiError("VALIDATION", "x"));
+    await menuItem("Transporte", "Mover…");
+    let d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    fireEvent.click(d.getByRole("button", { name: "Mover" }));
+    expect(await d.findByRole("alert")).toHaveTextContent("Revisa los datos ingresados.");
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    api.category.delete.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
+    await menuItem("Transporte", "Eliminar…");
+    d = within(await screen.findByRole("dialog", { name: "Eliminar «Transporte»" }));
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    expect(await d.findByRole("alert")).toHaveTextContent("Esto entra en conflicto con datos existentes.");
+    api.category.delete.mockRejectedValueOnce(notImplemented("category_delete"));
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    expect(await d.findByText("Aún no disponible")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("keyboard: ⌘→/⌘← jump within a row; ↓ in a column skips rows whose cell is empty; ← on a level-1 row stays (F15)", async () => {
+    renderApp("/categories");
+    await grid();
+    await showArchived();
+    const key = (k: string, mods: Partial<KeyboardEventInit> = {}) =>
+      fireEvent.keyDown(document.activeElement!, { key: k, ...mods });
+    const comida = rowOf("Comida");
+    act(() => comida.focus());
+    key("ArrowLeft"); // expanded: collapses
+    key("ArrowLeft"); // level 1, collapsed: stays
+    expect(comida).toHaveFocus();
+    key("ArrowRight"); // expand again
+    key("ArrowRight", { metaKey: true });
+    expect(within(comida).getByRole("button", { name: "Más acciones para Comida" })).toHaveFocus();
+    key("ArrowLeft", { metaKey: true });
+    expect(screen.getByRole("rowheader", { name: "Comida" })).toHaveFocus();
+    // The Pencil column: Delivery → (Ocio and Cine are archived, no Pencil) → Transporte.
+    const pencil = (n: string) => within(rowOf(n)).getByRole("button", { name: `Renombrar ${n}` });
+    act(() => pencil("Delivery").focus());
+    key("ArrowDown");
+    expect(pencil("Transporte")).toHaveFocus();
+  });
+
+  it("rows keep the DTO's order, not sortOrder; Categorías sits after Transacciones in the sidebar (F16)", async () => {
+    api.category.tree.mockResolvedValue([node("b", "Beta", [], { sortOrder: 9 }), node("a", "Alfa", [], { sortOrder: 0 })]);
+    renderApp("/categories");
+    const g = await grid();
+    expect(names(g)).toEqual(["Beta", "Alfa"]);
+    const links = within(screen.getByRole("navigation")).getAllByRole("link").map((l) => l.textContent);
+    expect(links.indexOf("Categorías")).toBe(links.indexOf("Transacciones") + 1);
   });
 });
