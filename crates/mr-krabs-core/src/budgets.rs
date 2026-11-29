@@ -6,13 +6,13 @@ use std::collections::BTreeSet;
 
 use mrk_domain::{
     BudgetChange, BudgetError, BudgetLineRow, parse_budget_amount, plan_copy, plan_set,
-    tree_parents, validate_period,
+    validate_period,
 };
 use mrk_money::{Currency, Money};
 use mrk_store::BudgetLineAmount;
 
 use crate::api::{BudgetCellDto, BudgetCopyInput, BudgetScope, BudgetSetInput};
-use crate::categories::{archived_in_effect, nodes_of};
+use crate::categories::category_tree_of;
 use crate::support::{check_id, command, currency_code, field_error, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -146,11 +146,11 @@ impl App {
     /// the X-16 tree rule is archived): the ones a budget line may be set or copied on. Uses
     /// the same rule as `category_tree` and the category commands (K1).
     fn budgetable_categories(&self) -> Result<BTreeSet<String>, ApiError> {
-        let rows = self.store.category_rows()?;
-        let parents = tree_parents(&nodes_of(&rows)?);
-        Ok(rows
+        let tree = category_tree_of(&self.store.category_rows()?)?;
+        Ok(tree
+            .rows()
             .iter()
-            .filter(|r| !r.deleted && !archived_in_effect(&rows, &parents, &r.id))
+            .filter(|r| !tree.archived_in_effect(&r.id))
             .map(|r| r.id.clone())
             .collect())
     }

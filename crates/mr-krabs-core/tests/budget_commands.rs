@@ -506,3 +506,25 @@ fn b1_copy_copies_my_personal_lines_not_another_members() {
     expected.sort();
     assert_eq!(nov, expected);
 }
+
+/// X-16/X-19 (F13 ruling): archive cascades through the ancestors as placed; a deleted parent
+/// (reachable only through sync) is not placed, so its archive flag no longer applies.
+#[test]
+fn b1_a_deleted_archived_parent_no_longer_archives_its_live_child() {
+    let mut env = Env::new("deleted-archived-parent");
+    env.exec(&format!(
+        "UPDATE category SET is_archived = 1 WHERE id = '{}'",
+        seed_id("expense.fixed")
+    ));
+    let e = env.set_err("2026-11", &gas(), "household", "1.000");
+    assert_eq!(
+        field(&e, "categoryId").as_deref(),
+        Some("errors.field.archived")
+    );
+    env.exec(&format!(
+        "UPDATE category SET deleted = 1 WHERE id = '{}'",
+        seed_id("expense.fixed")
+    ));
+    let line = env.set("2026-11", &gas(), "household", "1.000");
+    assert_eq!(line["amount"]["minor"], "1000");
+}

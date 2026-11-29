@@ -8,8 +8,8 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
 use mrk_domain::{
-    BudgetLineRow, CategoryError, CategoryNode, lineage, move_position, normalize_name, plan_merge,
-    sibling_key, tree_parents, validate_parent,
+    BudgetLineRow, CategoryError, CategoryNode, CategoryTree, ReportCategory, move_position,
+    normalize_name, plan_merge, sibling_key, tree_parents, validate_parent,
 };
 use mrk_money::Money;
 use mrk_store::{CategoryMergeWrite, CategoryRow};
@@ -41,6 +41,7 @@ impl App {
         command("category_tree", || {
             let kind = query.kind.map(wire);
             let all = self.store.category_rows()?;
+            let tree = category_tree_of(&all)?;
             let parents = tree_parents(&nodes_of(&all)?);
             let rows = in_tree_order(
                 all.into_iter()
@@ -52,7 +53,7 @@ impl App {
                 let parent = parents.get(&r.id).cloned().flatten();
                 children.entry(parent).or_default().push(r);
             }
-            build(None, false, &mut children)
+            build(None, &tree, &mut children)
         })
     }
 
@@ -233,12 +234,7 @@ impl App {
 
     /// Whether `id` is archived in effect: it or one of its ancestors is (REQ-18).
     pub(crate) fn category_archived_in_effect(&self, id: &str) -> Result<bool, ApiError> {
-        let rows = self.store.category_rows()?;
-        Ok(archived_in_effect(
-            &rows,
-            &tree_parents(&nodes_of(&rows)?),
-            id,
-        ))
+        Ok(category_tree_of(&self.store.category_rows()?)?.archived_in_effect(id))
     }
 
     /// A live category as the commands return it (no children).
@@ -252,7 +248,7 @@ impl App {
             kind: from_wire(&row.kind)?,
             name: row.name.clone(),
             icon: row.icon.clone(),
-            is_archived: archived_in_effect(&rows, &parents, id),
+            is_archived: category_tree_of(&rows)?.archived_in_effect(id),
             sort_order: sort_order(row.sort_order)?,
         })
     }
@@ -285,18 +281,24 @@ fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
     }
 }
 
-pub(crate) fn archived_in_effect(
-    rows: &[CategoryRow],
-    parents: &BTreeMap<String, Option<String>>,
-    id: &str,
-) -> bool {
-    let archived: HashMap<&str, bool> = rows
+/// The live categories as the domain's tree (X-16 placement), which owns the archived-in-
+/// effect rule (X-19, X-24): one place for pickers, the category commands and budgets.
+pub(crate) fn category_tree_of(rows: &[CategoryRow]) -> Result<CategoryTree, ApiError> {
+    let live = rows
         .iter()
-        .map(|r| (r.id.as_str(), r.is_archived))
-        .collect();
-    lineage(parents, id)
-        .into_iter()
-        .any(|c| archived.get(c).copied().unwrap_or(false))
+        .filter(|r| !r.deleted)
+        .map(|r| {
+            Ok(ReportCategory {
+                id: r.id.clone(),
+                parent_id: r.parent_id.clone(),
+                kind: domain_kind(&r.kind)?,
+                archived: r.is_archived,
+                sort_order: r.sort_order,
+                name: r.name.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(CategoryTree::new(&live))
 }
 
 /// `rows` sorted as siblings are shown: by `mrk_domain::sibling_key` (X-16).
@@ -366,7 +368,7 @@ fn check_parent(
     let nodes = nodes_of(rows)?;
     validate_parent(&nodes, id, domain_kind(kind)?, Some(parent))
         .map_err(|e| category_error("parentId", e))?;
-    if archived_in_effect(rows, &tree_parents(&nodes), parent) {
+    if category_tree_of(rows)?.archived_in_effect(parent) {
         return Err(field_error(
             ErrorCode::Validation,
             "parentId",
@@ -396,7 +398,7 @@ fn category_error(field: &str, e: CategoryError) -> ApiError {
 
 fn build(
     parent: Option<String>,
-    parent_archived: bool,
+    tree: &CategoryTree,
     children: &mut BTreeMap<Option<String>, Vec<CategoryRow>>,
 ) -> Result<Vec<CategoryNodeDto>, ApiError> {
     children
@@ -404,9 +406,9 @@ fn build(
         .unwrap_or_default()
         .into_iter()
         .map(|r| {
-            let archived = parent_archived || r.is_archived;
+            let archived = tree.archived_in_effect(&r.id);
             Ok(CategoryNodeDto {
-                children: build(Some(r.id.clone()), archived, children)?,
+                children: build(Some(r.id.clone()), tree, children)?,
                 kind: from_wire(&r.kind)?,
                 sort_order: sort_order(r.sort_order)?,
                 id: r.id,
