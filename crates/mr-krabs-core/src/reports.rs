@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
-    AccountKind, CategoryKind as Kind, Cell, Excluded, ReportAccount, ReportBudgetLine,
-    ReportCategory, ReportData, ReportError, ReportPosting, Scope, TreeRow, Viewer,
+    AccountKind, BudgetMatrix, CategoryKind as Kind, Cell, Excluded, MatrixMonth, ReportAccount,
+    ReportBudgetLine, ReportCategory, ReportData, ReportError, ReportPosting, Scope, TreeRow,
+    Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::DatedPosting;
@@ -50,27 +51,7 @@ impl App {
                         .collect(),
                 })
                 .collect();
-            let planned_row =
-                |cell: fn(&report::MatrixMonth) -> Cell, total: Cell| BudgetSummaryRowDto {
-                    months: m.months.iter().map(|x| plan_actual(&cell(x))).collect(),
-                    year: plan_actual(&total),
-                };
-            let unplanned_row = |amount: fn(&report::MatrixMonth) -> Money, total: Money| {
-                Ok::<_, ApiError>(BudgetSummaryRowDto {
-                    months: m
-                        .months
-                        .iter()
-                        .map(|x| unplanned(amount(x), base))
-                        .collect::<Result<_, _>>()?,
-                    year: unplanned(total, base)?,
-                })
-            };
-            let summary = BudgetMatrixSummaryDto {
-                income: planned_row(|x| x.income, m.year_total.income),
-                expense: planned_row(|x| x.expense, m.year_total.expense),
-                saved: unplanned_row(|x| x.saved, m.year_total.saved)?,
-                free_cash_flow: unplanned_row(|x| x.free_cash_flow, m.year_total.free_cash_flow)?,
-            };
+            let summary = matrix_summary(&m, base)?;
             Ok(BudgetMatrixDto {
                 year,
                 view: query.view,
@@ -369,6 +350,34 @@ fn plan_actual(c: &Cell) -> PlanActualDto {
         actual: MoneyDto::from_money(c.actual),
         diff: MoneyDto::from_money(c.diff),
     }
+}
+
+/// The matrix's summary rows: income and expense with their plan, saved and free cash flow
+/// without one.
+fn matrix_summary(
+    m: &BudgetMatrix,
+    base: CurrencyCode,
+) -> Result<BudgetMatrixSummaryDto, ApiError> {
+    let planned_row = |cell: fn(&MatrixMonth) -> Cell, total: Cell| BudgetSummaryRowDto {
+        months: m.months.iter().map(|x| plan_actual(&cell(x))).collect(),
+        year: plan_actual(&total),
+    };
+    let unplanned_row = |amount: fn(&MatrixMonth) -> Money, total: Money| {
+        Ok::<_, ApiError>(BudgetSummaryRowDto {
+            months: m
+                .months
+                .iter()
+                .map(|x| unplanned(amount(x), base))
+                .collect::<Result<_, _>>()?,
+            year: unplanned(total, base)?,
+        })
+    };
+    Ok(BudgetMatrixSummaryDto {
+        income: planned_row(|x| x.income, m.year_total.income),
+        expense: planned_row(|x| x.expense, m.year_total.expense),
+        saved: unplanned_row(|x| x.saved, m.year_total.saved)?,
+        free_cash_flow: unplanned_row(|x| x.free_cash_flow, m.year_total.free_cash_flow)?,
+    })
 }
 
 /// A summary line with no plan (saved, free cash flow): planned 0, so diff = −actual.
