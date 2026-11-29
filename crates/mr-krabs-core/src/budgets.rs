@@ -5,13 +5,14 @@
 use std::collections::BTreeSet;
 
 use mrk_domain::{
-    BudgetChange, BudgetError, BudgetLineRow, CategoryKind, CategoryTree, ReportCategory,
-    parse_budget_amount, plan_copy, plan_set, validate_period,
+    BudgetChange, BudgetError, BudgetLineRow, parse_budget_amount, plan_copy, plan_set,
+    tree_parents, validate_period,
 };
 use mrk_money::{Currency, Money};
 use mrk_store::BudgetLineAmount;
 
 use crate::api::{BudgetCellDto, BudgetCopyInput, BudgetScope, BudgetSetInput};
+use crate::categories::{archived_in_effect, nodes_of};
 use crate::support::{check_id, command, currency_code, field_error, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -141,38 +142,15 @@ impl App {
             .ok_or_else(|| ApiError::internal(format!("unknown base currency {code:?}")))
     }
 
-    /// Live categories that are not archived in effect (X-19: it or an ancestor archived, by
-    /// the X-16 tree rule): the ones a budget line may be set or copied on.
+    /// Live categories that are not archived in effect (X-19: it or an ancestor as placed by
+    /// the X-16 tree rule is archived): the ones a budget line may be set or copied on. Uses
+    /// the same rule as `category_tree` and the category commands (K1).
     fn budgetable_categories(&self) -> Result<BTreeSet<String>, ApiError> {
-        let categories = self
-            .store
-            .category_rows()?
-            .into_iter()
-            .filter(|r| !r.deleted)
-            .map(|r| {
-                Ok(ReportCategory {
-                    kind: match r.kind.as_str() {
-                        "income" => CategoryKind::Income,
-                        "expense" => CategoryKind::Expense,
-                        other => {
-                            return Err(ApiError::internal(format!(
-                                "unknown category kind {other:?}"
-                            )));
-                        }
-                    },
-                    id: r.id,
-                    parent_id: r.parent_id,
-                    archived: r.is_archived,
-                    sort_order: r.sort_order,
-                    name: r.name,
-                })
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?;
-        let tree = CategoryTree::new(&categories);
-        Ok(tree
-            .rows()
+        let rows = self.store.category_rows()?;
+        let parents = tree_parents(&nodes_of(&rows)?);
+        Ok(rows
             .iter()
-            .filter(|r| !tree.archived_in_effect(&r.id))
+            .filter(|r| !r.deleted && !archived_in_effect(&rows, &parents, &r.id))
             .map(|r| r.id.clone())
             .collect())
     }
