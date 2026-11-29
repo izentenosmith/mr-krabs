@@ -10,7 +10,7 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
-import { ReportGrid, type ReportGridColumn } from "@/components/report/ReportGrid";
+import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import type { ReportGridInputRow, ReportGridSummaryRow } from "@/components/report/reportGridRows";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -38,15 +38,6 @@ export const budgetKey = ["budget"] as const;
 
 type Mode = "month" | "year";
 
-/**
- * What the page needs from the grid to move focus after an edit (Q-ui-budget-matrix-4, A):
- * the kit's `ReportGrid` exposes it as `handleRef` (interface file, X-21).
- */
-interface GridHandle {
-  focusCell(rowKey: string, columnId: string): void;
-  visibleRowKeys(): string[];
-}
-
 /** Presupuesto: the plan-vs-real matrix (pages/budget.md, REQ-28). */
 export function BudgetPage() {
   const { t } = useTranslation();
@@ -66,7 +57,8 @@ export function BudgetPage() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: budgetKey });
 
-  const grid = useRef<GridHandle | null>(null);
+  // Moves focus after an edit (Q-ui-budget-matrix-4): rows the user collapsed are skipped.
+  const grid = useRef<ReportGridHandle | null>(null);
   const editor = usePlannedEdit({
     commit: async (categoryId, amount): Promise<CommitResult> => {
       try {
@@ -180,6 +172,7 @@ export function BudgetPage() {
         </p>
       ) : (
         <ReportGrid
+          handleRef={grid}
           label={t("budget.gridLabel", { period: mode === "month" ? names.inText(month) : String(year) })}
           firstColumnHeader={t("budget.col.category")}
           columns={columns}
