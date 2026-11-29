@@ -35,6 +35,8 @@ export const esCL = {
     label: "{{month}} {{year}}",
     previousMonth: "Mes anterior",
     nextMonth: "Mes siguiente",
+    previousYear: "Año anterior",
+    nextYear: "Año siguiente",
     goToCurrent: "Ir al período actual ({{period}})",
     month: {
       "1": "Enero", "2": "Febrero", "3": "Marzo", "4": "Abril", "5": "Mayo", "6": "Junio",
@@ -59,6 +61,9 @@ export const esCL = {
   report: {
     credit: "crédito",
     creditHint: "Las devoluciones superaron los gastos",
+    archived: "Archivada",
+    sectionIncome: "Ingresos",
+    sectionExpense: "Gastos",
     excluded: {
       count_one: "{{count}} movimiento en {{currency}} sin convertir",
       count_other: "{{count}} movimientos en {{currency}} sin convertir",

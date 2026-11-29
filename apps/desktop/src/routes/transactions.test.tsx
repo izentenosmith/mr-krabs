@@ -1,7 +1,7 @@
 // The /transactions route keeps the account filter in the URL (F5).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import App from "@/App";
 
@@ -62,3 +62,59 @@ it("choosing an account writes accountId into the URL, and Todas removes it", as
   fireEvent.change(filter, { target: { value: "" } });
   await waitFor(() => expect(history.location.search).not.toContain("accountId"));
 });
+
+function renderAt(url: string) {
+  api.app.bootstrap.mockResolvedValue({
+    household: { id: "h1", name: "Casa Prueba", baseCurrency: "CLP", locale: "es-CL" },
+    members: [],
+    me: null,
+    settings: { baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" },
+    schemaVersion: 3,
+  });
+  api.account.list.mockResolvedValue([account("a1", "Corriente Prueba"), account("a2", "Ahorro Prueba")]);
+  api.tx.list.mockResolvedValue({ items: [], nextCursor: null });
+  const history = createMemoryHistory({ initialEntries: [url] });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <App history={history} />
+    </QueryClientProvider>,
+  );
+  return history;
+}
+
+it("a drill-down link filters tx_list by category and the month's civil days", async () => {
+  api.tx.list.mockClear();
+  renderAt("/transactions?categoryId=c9&month=2028-02");
+  await waitFor(() =>
+    expect(api.tx.list).toHaveBeenLastCalledWith({
+      view: "combined",
+      categoryId: "c9",
+      from: "2028-02-01",
+      to: "2028-02-29",
+      limit: 100,
+      cursor: null,
+    }),
+  );
+});
+
+it("a day drill-down asks for that day only; a malformed period is ignored", async () => {
+  api.tx.list.mockClear();
+  renderAt("/transactions?day=2026-11-12&month=bad");
+  await waitFor(() =>
+    expect(api.tx.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ from: "2026-11-12", to: "2026-11-12" }),
+    ),
+  );
+  api.tx.list.mockClear();
+  cleanupAndRender("/transactions?month=2026-13&year=2026");
+  await waitFor(() =>
+    expect(api.tx.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ from: "2026-01-01", to: "2026-12-31" }),
+    ),
+  );
+});
+
+function cleanupAndRender(url: string) {
+  cleanup();
+  return renderAt(url);
+}

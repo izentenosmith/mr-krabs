@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 
 import { ExcludedNotice } from "./ExcludedNotice";
 import { ReportAmount } from "./ReportAmount";
@@ -39,5 +39,30 @@ describe("ReportAmount (credit rule)", () => {
     expect(screen.queryByText("crédito")).not.toBeInTheDocument();
     rerender(<ReportAmount money={money("1200000", "$12.000")} expense />);
     expect(screen.queryByText("crédito")).not.toBeInTheDocument();
+  });
+});
+
+describe("creditSuffix", () => {
+  it("adds crédito to an accessible name only for a credit", async () => {
+    const { creditSuffix } = await import("./ReportAmount");
+    const i18n = (await import("@/i18n")).default;
+    expect(creditSuffix(money("-1", "-$1"), true, i18n.t)).toBe(" crédito");
+    expect(creditSuffix(money("-1", "-$1"), false, i18n.t)).toBe("");
+    expect(creditSuffix(money("1", "$1"), true, i18n.t)).toBe("");
+  });
+});
+
+describe("notAvailableToast (MASTER §7.2)", () => {
+  it("is a default toast with the not-available copy, never an error toast", async () => {
+    const { Toaster } = await import("@/components/ui/sonner");
+    const { notAvailableToast } = await import("./notAvailableToast");
+    const i18n = (await import("@/i18n")).default;
+    render(<Toaster />);
+    act(() => notAvailableToast(i18n.t));
+    const title = await screen.findByText("Aún no disponible");
+    expect(screen.getByText("Esta función llega en una próxima versión.")).toBeInTheDocument();
+    // sonner marks error toasts data-type="error"; a default toast carries no type.
+    expect(title.closest("[data-sonner-toast]")).not.toHaveAttribute("data-type", "error");
+    expect(title.closest("[data-sonner-toast]")).toBeInTheDocument();
   });
 });

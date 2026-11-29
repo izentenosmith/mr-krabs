@@ -39,6 +39,8 @@ export const en: Messages<typeof esCL> = {
     label: "{{month}} {{year}}",
     previousMonth: "Previous month",
     nextMonth: "Next month",
+    previousYear: "Previous year",
+    nextYear: "Next year",
     goToCurrent: "Go to the current period ({{period}})",
     month: {
       "1": "January", "2": "February", "3": "March", "4": "April", "5": "May", "6": "June",
@@ -62,6 +64,9 @@ export const en: Messages<typeof esCL> = {
   report: {
     credit: "credit",
     creditHint: "Refunds exceeded spending",
+    archived: "Archived",
+    sectionIncome: "Income",
+    sectionExpense: "Expenses",
     excluded: {
       count_one: "{{count}} entry in {{currency}} not converted",
       count_other: "{{count}} entries in {{currency}} not converted",

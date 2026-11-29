@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   addMonths,
+  addYears,
+  isYear,
+  yearBounds,
   currentMonth,
   dayOf,
   isDay,
@@ -66,5 +69,13 @@ describe("period helper (MASTER §5.4, X-17)", () => {
     expect(weekdayOf("2026-11", 2)).toBe(1);
     expect(weekdayOf("2028-02", 29)).toBe(2);
     expect(today(new Date(2026, 10, 5, 23, 59))).toBe("2026-11-05");
+  });
+
+  it("steps years keeping the month, and bounds a year", () => {
+    expect(addYears("2026-11", 1)).toBe("2027-11");
+    expect(addYears("2026-02", -3)).toBe("2023-02");
+    expect(yearBounds("2026")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+    expect(isYear("2026")).toBe(true);
+    expect(isYear("26")).toBe(false);
   });
 });

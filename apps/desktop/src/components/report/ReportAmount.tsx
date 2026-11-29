@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { MoneyDto } from "@mr-krabs/api-client";
 
@@ -9,6 +10,11 @@ export function isNegative(money: MoneyDto): boolean {
 /** A credit: an expense actual or expense total that Rust sent negative (budget.md credit rule). */
 export function isCredit(money: MoneyDto, expense: boolean): boolean {
   return expense && isNegative(money);
+}
+
+/** " crédito" for a credit, else "": appended to accessible names that start with `display`. */
+export function creditSuffix(money: MoneyDto, expense: boolean, t: TFunction): string {
+  return isCredit(money, expense) ? ` ${t("report.credit")}` : "";
 }
 
 /**
