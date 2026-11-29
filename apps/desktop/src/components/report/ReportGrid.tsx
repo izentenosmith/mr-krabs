@@ -99,9 +99,11 @@ export function ReportGrid<R>({
       else next.add(key);
       return next;
     });
-  const all = useMemo(() => reportGridRows(rows, summaryRows, collapsed), [rows, summaryRows, collapsed]);
-  const body = all.filter((r) => !(r.type === "summary" && r.stickyBottom));
-  const bottom = all.filter((r) => r.type === "summary" && r.stickyBottom);
+  const { all, body, bottom } = useMemo(() => {
+    const visible = reportGridRows(rows, summaryRows, collapsed);
+    const sticky = (r: ReportGridRow<R>) => r.type === "summary" && r.stickyBottom;
+    return { all: visible, body: visible.filter((r) => !sticky(r)), bottom: visible.filter(sticky) };
+  }, [rows, summaryRows, collapsed]);
   const hasHeaderStop = columns.some((c) => c.headerFocusable);
   const endColumn = columns.find((c) => c.sticky === "end");
 
@@ -122,8 +124,7 @@ export function ReportGrid<R>({
     if (hasHeaderStop) {
       m.push({ key: HEADER_KEY, header: true, cells: [false, ...columns.map((c) => !!c.headerFocusable)] });
     }
-    const sticky = (x: ReportGridRow<R>) => x.type === "summary" && x.stickyBottom;
-    for (const r of [...all.filter((x) => !sticky(x)), ...all.filter(sticky)]) {
+    for (const r of [...body, ...bottom]) {
       m.push({
         key: r.key,
         level: r.level,
@@ -133,7 +134,7 @@ export function ReportGrid<R>({
       });
     }
     return m;
-  }, [all, columns, hasHeaderStop]);
+  }, [body, bottom, columns, hasHeaderStop]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtual = body.length > VIRTUALIZE_ABOVE;
