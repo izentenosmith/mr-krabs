@@ -113,11 +113,14 @@ async function pick(scope: ReturnType<typeof within>, label: string, option: str
   fireEvent.click(await screen.findByRole("option", { name: option }));
 }
 
+/** The page's own toggle (the accounts sidebar has one with the same name). */
+const page = () => within(screen.getByRole("main"));
+
 async function showArchived() {
-  fireEvent.click(await screen.findByRole("button", { name: "Mostrar archivadas" }));
+  fireEvent.click(await page().findByRole("button", { name: "Mostrar archivadas" }));
 }
 
-const names = (g: ReturnType<typeof within>) => g.getAllByRole("rowheader").map((h) => h.textContent);
+const names = (g: ReturnType<typeof within>) => g.getAllByRole("rowheader").map((h: HTMLElement) => h.textContent);
 
 describe("U1 Categories page", () => {
   it("tracer: the sidebar opens Categorías, which shows the expense tree as a treegrid; Ingresos shows income", async () => {
@@ -297,7 +300,7 @@ describe("U1 Categories page", () => {
     expect(g.queryByRole("rowheader", { name: /^Ocio/ })).not.toBeInTheDocument();
 
     await showArchived();
-    expect(screen.getByRole("button", { name: "Ocultar archivadas" })).toHaveAttribute("aria-pressed", "true");
+    expect(page().getByRole("button", { name: "Ocultar archivadas" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("rowheader", { name: "Ocio Archivada" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "Cine Archivada" })).toBeInTheDocument();
     // No Plus or Pencil on archived rows; Enter on the name does nothing.
@@ -474,7 +477,9 @@ describe("U1 Categories page", () => {
 
     api.category.tree.mockReturnValueOnce(new Promise(() => {}));
     view = renderApp("/categories");
-    const loading = await screen.findByText("Cargando…", { selector: "[aria-busy] *, [aria-busy]" });
+    // The page's own card, not the bootstrap screen's "Cargando…".
+    await waitFor(() => expect(api.category.tree).toHaveBeenCalledTimes(2));
+    const loading = await screen.findByText("Cargando…", { selector: "main [aria-busy] *, main [aria-busy]" });
     expect(loading).toBeInTheDocument();
     view.unmount();
 

@@ -2,6 +2,7 @@ import { createHashHistory, createRoute, createRouter, type RouterHistory } from
 
 import { HomePage } from "@/routes/home";
 import { budgetRoute } from "@/routes/budget";
+import { categoriesRoute } from "@/routes/categories";
 import { transactionsRoute } from "@/routes/transactions";
 import { appLayoutRoute, rootRoute } from "@/routes/tree";
 
@@ -11,7 +12,7 @@ const homeRoute = createRoute({ getParentRoute: () => appLayoutRoute, path: "/",
  * Screens inside the app shell. ui-transactions (S7) adds its route here; its nav item goes
  * in `navItems` (routes/nav.ts).
  */
-const appChildRoutes = [homeRoute, transactionsRoute, budgetRoute];
+const appChildRoutes = [homeRoute, transactionsRoute, budgetRoute, categoriesRoute];
 
 const routeTree = rootRoute.addChildren([appLayoutRoute.addChildren(appChildRoutes)]);
 
