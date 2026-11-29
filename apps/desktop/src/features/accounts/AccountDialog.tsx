@@ -16,18 +16,17 @@ import {
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { filled, REQUIRED, requiredText } from "@/components/form/required";
 import { NotAvailable } from "@/components/NotAvailable";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
 
 import { ACCOUNT_KINDS } from "./groups";
 
-const filled = (s: string) => s.trim().length > 0;
-
 // Shape only: whether the amount is valid is decided by Rust (`parse_es_cl`).
 const schema = z
   .object({
-    name: z.string().refine(filled, "errors.field.required"),
+    name: requiredText(),
     kind: z.enum(ACCOUNT_KINDS as [AccountKind, ...AccountKind[]]),
     currency: z.string(),
     institution: z.string(),
@@ -37,7 +36,7 @@ const schema = z
   })
   .refine((v) => !filled(v.openingAmount) || filled(v.openingDate), {
     path: ["openingDate"],
-    message: "errors.field.required",
+    message: REQUIRED,
   });
 type FormValues = z.infer<typeof schema>;
 
