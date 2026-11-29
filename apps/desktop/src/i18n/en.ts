@@ -215,6 +215,10 @@ export const en: Messages<typeof esCL> = {
     },
   },
   budget: {
+    copied_one: "Copied {{count}} amount from {{from}}",
+    copied_many: "Copied {{count}} amounts from {{from}}",
+    copied_other: "Copied {{count}} amounts from {{from}}",
+    copiedNone: "There were no new amounts to copy",
     variance: {
       unplanned: "no budget",
       over: "over budget",

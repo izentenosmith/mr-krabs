@@ -212,6 +212,10 @@ export const esCL = {
     },
   },
   budget: {
+    copied_one: "Se copió {{count}} monto de {{from}}",
+    copied_many: "Se copiaron {{count}} montos de {{from}}",
+    copied_other: "Se copiaron {{count}} montos de {{from}}",
+    copiedNone: "No había montos nuevos para copiar",
     variance: {
       unplanned: "sin presupuesto",
       over: "excedido",
