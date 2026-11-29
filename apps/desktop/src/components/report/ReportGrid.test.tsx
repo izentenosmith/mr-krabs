@@ -217,6 +217,23 @@ describe("ReportGrid virtualization (MASTER §7)", () => {
   });
 });
 
+describe("ReportGrid column headers (Q-ui-budget-matrix-6)", () => {
+  it("names a header by headerLabel and marks the current period's column", () => {
+    const columns: ReportGridColumn<Data>[] = [
+      { id: "d1", header: "1", headerLabel: "1 de noviembre", minWidth: 80, cell: () => "x" },
+      { id: "d2", header: "2", headerLabel: "2 de noviembre", current: true, minWidth: 80, cell: () => "y" },
+    ];
+    render(<ReportGrid label="g" firstColumnHeader="Categoría" columns={columns} rows={rows} />);
+    const first = screen.getByRole("columnheader", { name: "1 de noviembre" });
+    expect(first).not.toHaveAttribute("aria-current");
+    expect(first).toHaveClass("bg-card");
+    const today = screen.getByRole("columnheader", { name: "2 de noviembre" });
+    expect(today).toHaveAttribute("aria-current", "date");
+    expect(today).toHaveClass("bg-accent");
+    expect(today).not.toHaveClass("bg-card");
+  });
+});
+
 describe("ReportGrid handleRef (Q-ui-budget-matrix-4)", () => {
   it("visibleRowKeys lists visible body rows in order and follows collapse", () => {
     const handle = createRef<ReportGridHandle>();
