@@ -20,6 +20,10 @@ export function isDay(s: string): boolean {
   return day >= 1 && day <= daysIn(Number(m[1]), Number(m[2]));
 }
 
+export function isYear(s: string): boolean {
+  return /^\d{4}$/.test(s);
+}
+
 /** `{year, month}` of a `YYYY-MM` (month 1–12). */
 export function monthParts(ym: string): { year: number; month: number } {
   const [year, month] = ym.split("-").map(Number);
@@ -47,6 +51,11 @@ export function addMonths(ym: string, n: number): string {
   return `${pad(Math.floor(index / 12), 4)}-${pad((index % 12) + 1)}`;
 }
 
+/** `ym` moved by `n` years, keeping the month number (year mode, MASTER §5.4). */
+export function addYears(ym: string, n: number): string {
+  return addMonths(ym, 12 * n);
+}
+
 /** The `size`-month window ending at `ym`, both ends inclusive. */
 export function monthWindow(ym: string, size = 12): { from: string; to: string } {
   return { from: addMonths(ym, -(size - 1)), to: ym };
@@ -56,6 +65,11 @@ export function monthWindow(ym: string, size = 12): { from: string; to: string }
 export function monthBounds(ym: string): { from: string; to: string } {
   const { year, month } = monthParts(ym);
   return { from: `${ym}-01`, to: `${ym}-${pad(daysIn(year, month))}` };
+}
+
+/** A year's first and last civil day. */
+export function yearBounds(year: string): { from: string; to: string } {
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
 }
 
 /** Day `d` (1-based) of `ym` as a civil date. */

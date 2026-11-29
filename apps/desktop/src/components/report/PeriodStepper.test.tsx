@@ -40,3 +40,17 @@ describe("PeriodStepper (MASTER §5.4)", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+describe("PeriodStepper year mode", () => {
+  it("steps by a year keeping the month, and labels the year", () => {
+    const onChange = vi.fn();
+    render(<PeriodStepper month="2024-03" unit="year" onChange={onChange} />);
+    expect(screen.getByRole("button", { name: /^Ir al período actual/ })).toHaveTextContent("2024");
+    fireEvent.click(screen.getByRole("button", { name: "Año anterior" }));
+    expect(onChange).toHaveBeenLastCalledWith("2023-03");
+    fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
+    expect(onChange).toHaveBeenLastCalledWith("2025-03");
+    fireEvent.click(screen.getByRole("button", { name: /^Ir al período actual/ }));
+    expect(onChange).toHaveBeenLastCalledWith(`${currentMonth().slice(0, 4)}-03`);
+  });
+});

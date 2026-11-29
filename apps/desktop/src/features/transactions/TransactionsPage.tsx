@@ -24,10 +24,20 @@ import { categoryOptions } from "./categoryOptions";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog, type CategoryOptions } from "./TxDialog";
 
+/** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
+export interface TxFilter {
+  categoryId?: string;
+  from?: string;
+  to?: string;
+}
+
 export interface TransactionsPageProps {
   accountId?: string;
+  filter?: TxFilter;
   onAccountIdChange: (accountId: string | undefined) => void;
 }
+
+const NO_FILTER: TxFilter = {};
 
 const PAGE_SIZE = 100; // design Q8
 const NO_ROWS: TxRowDto[] = [];
@@ -59,7 +69,7 @@ function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
 
-export function TransactionsPage({ accountId, onAccountIdChange }: TransactionsPageProps) {
+export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdChange }: TransactionsPageProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -86,9 +96,9 @@ export function TransactionsPage({ accountId, onAccountIdChange }: TransactionsP
     [expenseTree.data, incomeTree.data],
   );
   const list = useInfiniteQuery({
-    queryKey: ["tx", "list", { accountId }],
+    queryKey: ["tx", "list", { accountId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view: VIEW, accountId, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view: VIEW, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
