@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -77,14 +77,28 @@ export function BudgetPage() {
     onClosed: (key, why) => moveFocusAfterEdit(key, why),
   });
 
+  // An edit belongs to the month it began in: stepping the month ends it unsent (ledger F1).
+  const { discard } = editor;
+  useEffect(() => discard(), [month, discard]);
+
   /** pages/budget.md "Saving": where focus goes once an edit closes. */
   const moveFocusAfterEdit = (key: string, why: CloseReason) => {
     const handle = grid.current;
     if (!handle || why === "blur") return; // after a blur, focus is wherever the user put it
     const step = why === "enter" || why === "tab" ? 1 : why === "shiftTab" ? -1 : 0;
-    const categories = new Set(matrix.data?.rows.map((r) => r.category.id));
+    const rows = matrix.data?.rows ?? [];
+    const categories = new Set(rows.map((r) => r.category.id));
     const editable = handle.visibleRowKeys().filter((k) => categories.has(k));
-    const target = step === 0 ? key : (editable[editable.indexOf(key) + step] ?? key);
+    const at = editable.indexOf(key);
+    if (at === -1) {
+      // The row was collapsed during the save: its nearest visible group takes focus (F5).
+      const parentOf = new Map(rows.map((r) => [r.category.id, r.category.parentId]));
+      let up = parentOf.get(key) ?? null;
+      while (up && !editable.includes(up)) up = parentOf.get(up) ?? null;
+      if (up) handle.focusCell(up, "planned");
+      return;
+    }
+    const target = step === 0 ? key : (editable[at + step] ?? key);
     handle.focusCell(target, "planned");
   };
 
@@ -155,9 +169,8 @@ export function BudgetPage() {
       {noPlanYet && (
         <p className="text-muted-foreground text-sm">{t("budget.noPlanYet", { period: names.inText(month) })}</p>
       )}
-      {notAvailable ? (
-        <NotAvailable className="justify-center rounded-lg border p-8" />
-      ) : failure ? (
+      {failure && !notAvailable && (
+        // A failed load, or a failed refetch above the matrix it leaves in place (F3).
         <div className="flex flex-col items-start gap-3">
           <ErrorAlert>
             <p>{t(errorCopyKey(ApiError.from(matrix.error).code))}</p>
@@ -166,10 +179,15 @@ export function BudgetPage() {
             {t("shell.retry")}
           </Button>
         </div>
+      )}
+      {notAvailable ? (
+        <NotAvailable className="justify-center rounded-lg border p-8" />
       ) : !dto ? (
+        failure ? null : (
         <p aria-busy className="text-muted-foreground text-sm">
           {t("shell.loading")}
         </p>
+        )
       ) : (
         <ReportGrid
           handleRef={grid}
@@ -212,13 +230,13 @@ function useMatrixColumns(
   const { t } = useTranslation();
   const names = usePeriodNames();
   const currency = dto?.baseCurrency ?? "";
-  const { editFor, start, change, commit, cancel } = editor;
+  const { editFor, start, change, commit, cancel, discard } = editor;
   // `names` is rebuilt every render from `t`, so `t` stands for it in the dependencies.
   return useMemo(() => {
     const year = monthParts(month).year;
     const now = currentMonth();
     if (mode === "month") {
-      const editing = { editFor, start, change, commit, cancel };
+      const editing = { editFor, start, change, commit, cancel, discard };
       return monthColumns({ t, month, monthInText: names.inText(month), currency, editor: editing });
     }
     return yearColumns({
@@ -230,5 +248,5 @@ function useMatrixColumns(
       monthInText: (i) => names.inText(addMonths(`${year}-01`, i)),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, month, currency, t, editFor, start, change, commit, cancel]);
+  }, [mode, month, currency, t, editFor, start, change, commit, cancel, discard]);
 }

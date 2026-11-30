@@ -23,6 +23,8 @@ export interface PlannedCellProps {
   onChange(text: string): void;
   onCommit(trigger: CommitTrigger): void;
   onCancel(): void;
+  /** The cell went away with an edit open (pages/budget.md: an edit never outlives its cell). */
+  onDiscard(): void;
   /** Roving tabindex belongs to the grid: the button is not its own tab stop. */
   tabIndex?: number;
 }
@@ -44,6 +46,7 @@ export function PlannedCell({
   onChange,
   onCommit,
   onCancel,
+  onDiscard,
   tabIndex = -1,
 }: PlannedCellProps) {
   const input = useRef<HTMLInputElement>(null);
@@ -65,6 +68,16 @@ export function PlannedCell({
   useEffect(() => {
     if (error) input.current?.focus(); // a blur commit's error takes focus back
   }, [error]);
+
+  // Unmounting with an edit open (year mode, a collapsed row) ends that edit.
+  const discardOnUnmount = useRef({ opened, onDiscard });
+  discardOnUnmount.current = { opened, onDiscard };
+  useEffect(
+    () => () => {
+      if (discardOnUnmount.current.opened) discardOnUnmount.current.onDiscard();
+    },
+    [],
+  );
 
   if (!edit) {
     const onKeyDown = (e: KeyboardEvent) => {

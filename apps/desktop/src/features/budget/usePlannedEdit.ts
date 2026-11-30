@@ -85,6 +85,14 @@ export function usePlannedEdit(options: {
     if (edit && !edit.saving) close(edit.key, "cancel");
   }, [close]);
 
+  /**
+   * Drops an open edit without sending it or moving focus: its cell is gone (another month,
+   * year mode, a collapsed or scrolled-out row). A save already sent finishes on its own.
+   */
+  const discard = useCallback(() => {
+    if (current.current && !current.current.saving) setOpen(null);
+  }, [setOpen]);
+
   const send = useCallback(async (trigger: CommitTrigger) => {
     const edit = current.current;
     if (!edit || edit.saving) return;
@@ -114,5 +122,6 @@ export function usePlannedEdit(options: {
     change,
     commit,
     cancel,
+    discard,
   };
 }

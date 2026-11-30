@@ -81,6 +81,7 @@ export interface PlannedEditing {
   change(text: string): void;
   commit(trigger: CommitTrigger): void;
   cancel(): void;
+  discard(): void;
 }
 
 /**
@@ -145,6 +146,7 @@ export function monthColumns({ t, month, monthInText, currency, editor }: MonthC
             onChange={editor.change}
             onCommit={editor.commit}
             onCancel={editor.cancel}
+            onDiscard={editor.discard}
           />
         );
       },

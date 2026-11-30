@@ -635,8 +635,12 @@ describe("U2 budget matrix", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(plannedButton("Supermercado")).toHaveTextContent("$450.000");
 
+    // The edit's toast is gone before the copy, so this one is the copy's own (ledger F4).
+    toast.dismiss();
+    await waitFor(() => expect(screen.queryByText("Aún no disponible")).not.toBeInTheDocument());
     api.budget.copyMonth.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "budget_copy_month"));
     fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Copiar mes anterior" })).toBeEnabled());
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
@@ -699,5 +703,74 @@ describe("U2 budget matrix", () => {
     await waitFor(() =>
       expect(api.tx.list).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "e1", from: "2026-11-01" })),
     );
+  });
+});
+
+// Remediation slices from `.workflow/ledger.md`, iteration 1 (tyr NO-GO): each test is named
+// after the finding it closes.
+describe("U2 remediation (ledger iteration 1)", () => {
+  async function rejectedEditOn(category: string) {
+    api.budget.set.mockRejectedValueOnce(
+      new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }),
+    );
+    fireEvent.keyDown(plannedButton(category), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: new RegExp(category) });
+    fireEvent.change(input, { target: { value: "abc" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Monto no válido");
+    fireEvent.blur(input); // the click that follows moves focus out of the input first
+  }
+
+  it("F1 an open edit closes when the shown month changes, so it never writes another month", async () => {
+    await openBudget();
+    await rejectedEditOn("Supermercado");
+    fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    // December's own (empty) line shows, not November's rejected text.
+    expect(plannedButton("Supermercado")).toHaveAccessibleName(/^Sin monto, editar planificado de Supermercado, diciembre 2026$/);
+    expect(api.budget.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("F2 an open edit closes when its cell is no longer shown, and the grid works again", async () => {
+    await openBudget();
+    await rejectedEditOn("Supermercado");
+    fireEvent.click(screen.getByRole("radio", { name: "Año" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Mes" }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    await rejectedEditOn("Delivery");
+    fireEvent.click(within(rowOf("Comida")).getByRole("rowheader")); // collapse its group
+    fireEvent.click(within(rowOf("Comida")).getByRole("rowheader")); // and open it again
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    // Another cell can start an edit: nothing is left open.
+    fireEvent.doubleClick(plannedButton("Hogar"));
+    expect(screen.getByRole("textbox", { name: /Hogar/ })).toBeInTheDocument();
+  });
+
+  it("F3 a failed refetch keeps the grid on screen and says it failed", async () => {
+    await openBudget();
+    api.budget.matrix.mockRejectedValue(new ApiError("TRANSPORT", "x"));
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Supermercado/ });
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("No pudimos conectar con el núcleo.");
+    expect(screen.getByRole("treegrid")).toBeInTheDocument();
+    api.budget.matrix.mockResolvedValue(matrix());
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("F5 after a save whose row was collapsed meanwhile, focus goes to its group, not the first row", async () => {
+    await openBudget();
+    const answer = deferred<null>();
+    api.budget.set.mockReturnValueOnce(answer.promise);
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Supermercado/ });
+    fireEvent.change(input, { target: { value: "9" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(within(rowOf("Comida")).getByRole("rowheader"));
+    await act(async () => answer.resolve(null));
+    await waitFor(() => expect(plannedCell("Comida")).toHaveFocus());
   });
 });

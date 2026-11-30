@@ -29,6 +29,7 @@ function Host({ commit, closed }: { commit: Answer; closed: (key: string, why: C
           onChange={editor.change}
           onCommit={editor.commit}
           onCancel={editor.cancel}
+          onDiscard={editor.discard}
         />
       ))}
       <button type="button">elsewhere</button>
