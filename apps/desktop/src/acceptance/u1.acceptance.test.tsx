@@ -1126,4 +1126,45 @@ describe("U1 Categories page — virtualized above 50 rows (MASTER §7, ledger F
     fireEvent.keyDown(rowOf("Cat 79"), { key: "ArrowUp", metaKey: true });
     await waitFor(() => expect(rowOf("Cat 0")).toHaveFocus());
   });
+
+  // The kit's ReportGrid found these in the same virtualizer pattern (kit F1, F3, F42).
+  const stops = () => screen.getByRole("treegrid").querySelectorAll('[tabindex="0"]').length;
+  const frames = (ms = 50) => act(() => new Promise((r) => setTimeout(r, ms)));
+  const scroller = () => document.querySelector<HTMLElement>("[data-treegrid-scroll]")!;
+
+  it("a scrolled tree keeps exactly one tab stop", async () => {
+    api.category.tree.mockResolvedValue(many(80));
+    renderApp("/categories");
+    await grid();
+    act(() => scroller().scrollTo({ top: 2000 }));
+    await frames();
+    expect(screen.queryByRole("rowheader", { name: "Cat 5" })).toBeNull(); // the window moved
+    expect(stops()).toBe(1);
+  });
+
+  it("scrolling keeps the focused row mounted and focused", async () => {
+    api.category.tree.mockResolvedValue(many(80));
+    renderApp("/categories");
+    await grid();
+    const row = rowOf("Cat 0");
+    act(() => row.focus());
+    act(() => scroller().scrollTo({ top: 2000 }));
+    await frames();
+    expect(row.isConnected).toBe(true);
+    expect(row).toHaveFocus();
+  });
+
+  it("crossing 50 rows on a refetch keeps the focused row mounted and focused", async () => {
+    api.category.tree.mockResolvedValue(many(45));
+    const qc = testQueryClient();
+    renderApp("/categories", qc);
+    await grid();
+    const row = rowOf("Cat 7");
+    act(() => row.focus());
+    api.category.tree.mockResolvedValue(many(60));
+    await act(() => qc.invalidateQueries({ queryKey: ["categories"] }));
+    await waitFor(() => expect(screen.getByRole("treegrid")).toHaveAttribute("aria-rowcount", "60"));
+    expect(rowOf("Cat 7")).toBe(row);
+    expect(row).toHaveFocus();
+  });
 });

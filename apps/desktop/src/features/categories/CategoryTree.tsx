@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, MoreHorizontalIcon, PencilIcon, PlusIcon } from "lucide-react";
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
@@ -83,6 +83,8 @@ export function CategoryTree(props: CategoryTreeProps) {
   // Virtualized like the kit's ReportGrid: only a window of rows is rendered, and the keyboard
   // hook scrolls an off-window row in before focusing it.
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** Index of the roving tab stop's row, kept rendered wherever the window is. */
+  const pinned = useRef(-1);
   const virtual = rows.length > VIRTUALIZE_ABOVE;
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -90,6 +92,17 @@ export function CategoryTree(props: CategoryTreeProps) {
     estimateSize: () => ROW,
     overscan: 10,
     enabled: virtual,
+    // The region's current size, so the first virtual render (crossing 50 rows) already has a
+    // window and doesn't unmount every row for one frame (kit F42).
+    initialRect: { width: 0, height: scrollRef.current?.clientHeight ?? 0 },
+    // The tab stop's row stays rendered, so the tree always has its one tab stop and a focused
+    // row is never unmounted by scrolling (kit F1, F3).
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range);
+      const pin = pinned.current;
+      if (pin < 0 || pin >= rows.length || indexes.includes(pin)) return indexes;
+      return [...indexes, pin].sort((a, b) => a - b);
+    },
   });
 
   const kb = useTreegridKeyboard({
@@ -108,6 +121,8 @@ export function CategoryTree(props: CategoryTreeProps) {
     },
   });
 
+  pinned.current = kb.stop ? rows.findIndex((r) => r.node.id === kb.stop?.rowKey) : -1;
+
   // Focus requested by the page lands once its row is shown (after a refetch).
   const { setFocus } = kb;
   useEffect(() => {
@@ -121,14 +136,17 @@ export function CategoryTree(props: CategoryTreeProps) {
   const shown = virtual ? items.map((item) => ({ row: rows[item.index]!, index: item.index })) : rows.map((row, index) => ({ row, index }));
   const padTop = virtual ? (items[0]?.start ?? 0) : 0;
   const padBottom = virtual ? virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0) : 0;
+  /** Height between a shown row and the one before it: non-zero only around the pinned row. */
+  const gapBefore = (i: number) => (virtual ? items[i]!.start - items[i - 1]!.end : 0);
 
   return (
     <div ref={scrollRef} data-treegrid-scroll className="min-h-0 overflow-auto">
       <div role="treegrid" aria-label={t("categories.title")} aria-rowcount={rows.length} className="flex flex-col" {...kb.gridProps}>
         {padTop > 0 && <div aria-hidden style={{ height: padTop }} />}
-        {shown.map(({ row, index }) => (
+        {shown.map(({ row, index }, i) => (
+          <Fragment key={row.node.id}>
+          {i > 0 && gapBefore(i) > 0 && <div aria-hidden style={{ height: gapBefore(i) }} />}
           <Row
-            key={row.node.id}
             row={row}
             rowIndex={index + 1}
             {...props}
@@ -136,6 +154,7 @@ export function CategoryTree(props: CategoryTreeProps) {
             editing={renaming !== null}
             kb={kb}
           />
+          </Fragment>
         ))}
         {padBottom > 0 && <div aria-hidden style={{ height: padBottom }} />}
       </div>
