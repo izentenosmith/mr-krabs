@@ -10,6 +10,7 @@ mod budgets;
 mod categories;
 pub mod commands;
 mod household;
+mod reports;
 pub mod seed;
 mod support;
 mod transactions;

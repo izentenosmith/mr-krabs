@@ -5,11 +5,11 @@ use crate::date::{days_in_month, validate_civil_date};
 
 const YEARS: std::ops::RangeInclusive<u32> = 1970..=9999;
 
-/// A calendar month of a year in 1970–9999.
+/// A calendar month of a year in 1970–9999, built only by `parse` (or from a valid date).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Month {
-    pub year: u32,
-    pub month: u32,
+pub struct Month {
+    pub(crate) year: u32,
+    pub(crate) month: u32,
 }
 
 impl Month {
@@ -29,7 +29,7 @@ impl Month {
     }
 
     /// The month a civil `YYYY-MM-DD` date (already validated) falls in.
-    pub fn of_date(date: &str) -> Self {
+    pub(crate) fn of_date(date: &str) -> Self {
         let b = date.as_bytes();
         Self {
             year: digits(&b[0..4]).unwrap_or(0),

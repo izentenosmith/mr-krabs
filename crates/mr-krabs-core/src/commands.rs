@@ -10,12 +10,11 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    AccountInput, AccountListQuery, BreakdownDto, BudgetCopyInput, BudgetMatrixDto,
-    BudgetMatrixQuery, BudgetSetInput, CalendarDto, CashFlowDto, CashFlowQuery,
-    CategoryArchiveInput, CategoryDeleteInput, CategoryInput, CategoryMoveInput, CategoryTreeQuery,
-    CategoryUpdateInput, HouseholdInput, MonthCalendarQuery, NewTxInput, SpendingQuery, TxQuery,
+    AccountInput, AccountListQuery, BudgetCopyInput, BudgetMatrixQuery, BudgetSetInput,
+    CashFlowQuery, CategoryArchiveInput, CategoryDeleteInput, CategoryInput, CategoryMoveInput,
+    CategoryTreeQuery, CategoryUpdateInput, HouseholdInput, MonthCalendarQuery, NewTxInput,
+    SpendingQuery, TxQuery,
 };
-use crate::support::command;
 use crate::{ApiError, App, ErrorCode};
 
 /// Every command available to the UI, in catalogue order.
@@ -182,36 +181,6 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             ErrorCode::UnknownCommand,
             format!("unknown command {other:?}"),
         )),
-    }
-}
-
-/// M2 commands whose slice has not landed yet (DEC-31, as M1/DEC-2). Each returns
-/// `NOT_IMPLEMENTED`; the slice that builds it (category-commands, budget-commands,
-/// report-commands) replaces the body and may move the method next to the rest of `App`,
-/// keeping the signature the shells and bindings rely on.
-impl App {
-    pub fn budget_matrix(&self, _query: BudgetMatrixQuery) -> Result<BudgetMatrixDto, ApiError> {
-        command("budget_matrix", || {
-            Err(ApiError::not_implemented("budget_matrix"))
-        })
-    }
-    pub fn report_month_calendar(
-        &self,
-        _query: MonthCalendarQuery,
-    ) -> Result<CalendarDto, ApiError> {
-        command("report_month_calendar", || {
-            Err(ApiError::not_implemented("report_month_calendar"))
-        })
-    }
-    pub fn report_cash_flow(&self, _query: CashFlowQuery) -> Result<CashFlowDto, ApiError> {
-        command("report_cash_flow", || {
-            Err(ApiError::not_implemented("report_cash_flow"))
-        })
-    }
-    pub fn report_spending(&self, _query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
-        command("report_spending", || {
-            Err(ApiError::not_implemented("report_spending"))
-        })
     }
 }
 
@@ -402,20 +371,19 @@ mod tests {
         }
     }
 
-    /// REQ-32: until their slices land, M2 commands accept their documented arguments and
-    /// answer `NOT_IMPLEMENTED` (the `category_*` commands are wired for real, K1; the budget
-    /// writes by B1, tested in `tests/budget_commands.rs`).
+    /// REQ-32: every M2 command is built (category_* by K1, budget writes by B1 in
+    /// `tests/budget_commands.rs`, reports by R1); each report accepts its documented arguments.
     #[test]
-    fn m2_stubs_accept_their_arguments_and_answer_not_implemented() {
+    fn m2_reports_accept_their_documented_arguments() {
+        const REPORTS: [&str; 4] = [
+            "budget_matrix",
+            "report_month_calendar",
+            "report_cash_flow",
+            "report_spending",
+        ];
         let mut app = household_app();
-        for (name, args) in m2_calls() {
-            if name.starts_with("category_") || ["budget_set", "budget_copy_month"].contains(&name)
-            {
-                continue;
-            }
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-            assert_eq!(e.message, format!("{name} is not implemented yet"));
+        for (name, args) in m2_calls().into_iter().filter(|(n, _)| REPORTS.contains(n)) {
+            dispatch(&mut app, name, args).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 
@@ -567,25 +535,55 @@ mod tests {
         assert_eq!(restored["deleted"], false);
     }
 
-    /// `TxQuery.categoryId` is refused until report-commands builds the filter, so nobody
-    /// takes an unfiltered page for a filtered one; without it `tx_list` is unchanged.
+    /// `TxQuery.categoryId` filters by the category's subtree (REQ-26, `tests/report_commands`):
+    /// a group lists its child's entry and not another group's; without it `tx_list` lists both.
     #[test]
-    fn tx_list_refuses_category_filter_until_built() {
+    fn tx_list_filters_by_category_and_is_unchanged_without_it() {
+        use crate::seed::seed_id;
         let mut app = household_app();
-        let e = dispatch(
+        let account = dispatch(
+            &mut app,
+            "account_create",
+            json!({ "input": { "name": "Cuenta", "kind": "checking", "currency": "CLP" } }),
+        )
+        .unwrap()["id"]
+            .clone();
+        let mut spend = |category: String| {
+            dispatch(
+                &mut app,
+                "tx_create",
+                json!({ "input": {
+                    "type": "expense", "accountId": account, "categoryId": category,
+                    "amount": { "amount": "1.000", "currency": "CLP" }, "date": "2026-11-03"
+                } }),
+            )
+            .unwrap()["id"]
+                .clone()
+        };
+        let food = spend(seed_id("expense.food.supermarket"));
+        let fuel = spend(seed_id("expense.transport.fuel"));
+        let ids = |v: Value| -> Vec<Value> {
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].clone())
+                .collect()
+        };
+        let by_group = dispatch(
             &mut app,
             "tx_list",
-            json!({ "query": { "view": "combined", "categoryId": "c" } }),
+            json!({ "query": { "view": "combined", "categoryId": seed_id("expense.food") } }),
         )
-        .unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented);
-        let v = dispatch(
+        .unwrap();
+        assert_eq!(ids(by_group), vec![food.clone()]);
+        let all = dispatch(
             &mut app,
             "tx_list",
             json!({ "query": { "view": "combined" } }),
         )
         .unwrap();
-        assert_eq!(v["items"], json!([]));
+        assert_eq!(ids(all).len(), 2, "{fuel} and {food}");
     }
 
     /// Generates `packages/api-client/src/bindings.ts` from the DTOs (design Q4).

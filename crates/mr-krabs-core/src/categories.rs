@@ -281,11 +281,9 @@ fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
     }
 }
 
-/// The live categories as the domain's tree (X-16 placement), which owns the archived-in-
-/// effect rule (X-19, X-24): one place for pickers, the category commands and budgets.
-pub(crate) fn category_tree_of(rows: &[CategoryRow]) -> Result<CategoryTree, ApiError> {
-    let live = rows
-        .iter()
+/// The live categories as the domain reads them (reports, the tree below).
+pub(crate) fn live_categories(rows: &[CategoryRow]) -> Result<Vec<ReportCategory>, ApiError> {
+    rows.iter()
         .filter(|r| !r.deleted)
         .map(|r| {
             Ok(ReportCategory {
@@ -297,8 +295,13 @@ pub(crate) fn category_tree_of(rows: &[CategoryRow]) -> Result<CategoryTree, Api
                 name: r.name.clone(),
             })
         })
-        .collect::<Result<Vec<_>, ApiError>>()?;
-    Ok(CategoryTree::new(&live))
+        .collect()
+}
+
+/// The live categories as the domain's tree (X-16 placement), which owns the archived-in-
+/// effect rule (X-19, X-24): one place for pickers, the category commands, budgets and reports.
+pub(crate) fn category_tree_of(rows: &[CategoryRow]) -> Result<CategoryTree, ApiError> {
+    Ok(CategoryTree::new(&live_categories(rows)?))
 }
 
 /// `rows` sorted as siblings are shown: by `mrk_domain::sibling_key` (X-16).

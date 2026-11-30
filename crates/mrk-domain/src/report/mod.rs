@@ -31,6 +31,7 @@ mod tree;
 pub use calendar::month_calendar;
 pub use cash_flow::cash_flow;
 pub use matrix::budget_matrix;
+pub use period::Month;
 pub use spending::spending;
 pub use tree::{CategoryTree, TreeRow};
 
@@ -265,6 +266,9 @@ pub struct MatrixRow {
     pub category: TreeRow,
     /// January … December.
     pub months: Vec<Cell>,
+    /// January … December: the category's own budget lines in view (no descendants), for
+    /// in-cell editing.
+    pub own_planned: Vec<Money>,
     pub year_total: Cell,
 }
 

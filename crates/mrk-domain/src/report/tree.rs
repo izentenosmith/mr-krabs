@@ -109,6 +109,24 @@ impl CategoryTree {
         self.index.get(id).map(|&i| &self.rows[i])
     }
 
+    /// `id` and every category placed under it, at any depth, in tree order; `None` when
+    /// `id` is not in the tree (the drill-down set of a report cell, X-16).
+    pub fn subtree(&self, id: &str) -> Option<Vec<&str>> {
+        let &start = self.index.get(id)?;
+        let depth = self.rows[start].depth;
+        // Pre-order: the subtree is the run of deeper rows right after the root.
+        let end = self.rows[start + 1..]
+            .iter()
+            .position(|r| r.depth <= depth)
+            .map_or(self.rows.len(), |n| start + 1 + n);
+        Some(
+            self.rows[start..end]
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect(),
+        )
+    }
+
     /// Whether `id` is archived in effect: it or an ancestor as placed (X-16) is archived
     /// (X-19: archive cascades at read time). `false` for an id outside the tree. The one copy
     /// of this rule (X-24): pickers, the category commands, budgets and reports all ask here.
@@ -171,6 +189,13 @@ mod tests {
         }
     }
 
+    fn sorted(id: &str, parent: Option<&str>, sort: i64) -> ReportCategory {
+        ReportCategory {
+            sort_order: sort,
+            ..cat(id, parent, false)
+        }
+    }
+
     #[test]
     fn archived_in_effect_follows_the_placed_ancestors() {
         let tree = CategoryTree::new(&[
@@ -190,5 +215,26 @@ mod tests {
         for id in ["other", "orphan", "x", "y", "unknown"] {
             assert!(!tree.archived_in_effect(id), "{id}");
         }
+    }
+
+    /// A subtree is its root and everything placed under it, in tree order; a leaf is alone,
+    /// and an id outside the tree has none.
+    #[test]
+    fn subtree_is_the_root_and_all_its_descendants() {
+        let tree = CategoryTree::new(&[
+            sorted("housing", None, 2),
+            sorted("delivery", Some("food"), 2),
+            sorted("organic", Some("super"), 1),
+            sorted("super", Some("food"), 1),
+            sorted("food", None, 1),
+        ]);
+        assert_eq!(
+            tree.subtree("food"),
+            Some(vec!["food", "super", "organic", "delivery"])
+        );
+        assert_eq!(tree.subtree("super"), Some(vec!["super", "organic"]));
+        assert_eq!(tree.subtree("delivery"), Some(vec!["delivery"]));
+        assert_eq!(tree.subtree("housing"), Some(vec!["housing"]));
+        assert_eq!(tree.subtree("gone"), None);
     }
 }

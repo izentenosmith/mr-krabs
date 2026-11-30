@@ -45,8 +45,8 @@ export { createHttpInvoke, detectTransport, type Invoke, type TransportKind } fr
 export function createApi(invoke: Invoke) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command whose slice has not landed answers
-  // NOT_IMPLEMENTED: in M2, `category.create/update/move/archive`, every `budget.*` and
-  // `report.*` method, and `tx.list` with `categoryId`.
+  // NOT_IMPLEMENTED: in M2, `category.create/update/move/archive` and `budget.set/copyMonth`.
+  // The reports (`budget.matrix`, `report.*`) and `tx.list` with `categoryId` are built (R1).
   return {
     app: {
       health: () => invoke<HealthDto>("app_health"),
