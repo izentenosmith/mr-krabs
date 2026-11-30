@@ -819,3 +819,125 @@ fn req17_x20_move_to_the_root_counts_index_among_roots_of_its_own_kind() {
     );
     assert_eq!(roots(&env, CategoryKind::Income), income_before);
 }
+
+/// Expense roots of the tree, in order.
+fn expense_roots(env: &Env) -> Vec<String> {
+    env.tree()
+        .into_iter()
+        .filter(|n| n.kind == CategoryKind::Expense)
+        .map(|n| n.id)
+        .collect()
+}
+
+/// Moves `id` to every root index and checks it lands there in `category_tree`; one past the
+/// last root is out of range.
+fn moves_land_where_the_tree_shows_them(env: &mut Env, id: &str) {
+    let n = expense_roots(env).len(); // the other roots, plus `id` once moved
+    for index in 0..=n {
+        env.app
+            .cat_move(id, None, index)
+            .unwrap_or_else(|e| panic!("index {index}: {e} {:?}", e.fields));
+        let roots = expense_roots(env);
+        assert_eq!(roots.len(), n + 1);
+        assert_eq!(
+            roots.iter().position(|r| r == id),
+            Some(index),
+            "index {index}"
+        );
+    }
+    let e = env.app.cat_move(id, None, n + 1).unwrap_err();
+    field(
+        &e,
+        ErrorCode::Validation,
+        "index",
+        "errors.field.outOfRange",
+    );
+}
+
+/// X-26: `category_move` counts `index` among the siblings `category_tree` shows (X-16
+/// placement), so the live children of a deleted parent (orphans, as sync leaves them) are
+/// counted, and renumbered, at the root.
+#[test]
+fn x26_move_counts_orphan_roots_among_the_roots() {
+    let mut env = Env::new("x26-orphan");
+    env.exec(&format!(
+        "UPDATE category SET deleted = 1 WHERE id = '{}';",
+        seed_id("expense.transport")
+    ));
+    let orphans = seed_children(&env, "expense.transport");
+    assert!(!orphans.is_empty());
+    let roots = expense_roots(&env);
+    assert!(orphans.iter().all(|o| roots.contains(o)));
+    moves_land_where_the_tree_shows_them(&mut env, &seed_id("expense.food.supermarket"));
+}
+
+/// X-26: a parent cycle's cut member is counted at the root, not under its stored parent.
+#[test]
+fn x26_move_counts_a_cycle_broken_root_at_the_root_not_under_its_stored_parent() {
+    let mut env = Env::new("x26-cycle");
+    let (a, b) = (
+        "0190f0f0-0000-7000-8000-00000000000a",
+        "0190f0f0-0000-7000-8000-00000000000b",
+    );
+    env.exec(&format!(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO category (id, parent_id, kind, name, name_key, hlc, hlc_device) VALUES
+           ('{a}', '{b}', 'expense', 'A', 'a', 1, 'x'),
+           ('{b}', '{a}', 'expense', 'B', 'b', 1, 'x');"
+    ));
+    assert!(expense_roots(&env).contains(&a.to_owned()));
+    assert_eq!(env.node(b).parent_id.as_deref(), Some(a));
+    let sup = seed_id("expense.food.supermarket");
+    // The cut root `a` is one of the roots `index` counts, so the last slot is `n`. (Exact
+    // landing is not pinned here: renumbering `a` changes the cycle's cut, M7 resolves it.)
+    let n = expense_roots(&env).len();
+    env.app.cat_move(&sup, None, n).unwrap();
+    let e = env.app.cat_move(&sup, None, n + 1).unwrap_err();
+    field(
+        &e,
+        ErrorCode::Validation,
+        "index",
+        "errors.field.outOfRange",
+    );
+
+    // Under `b`, whose stored child `a` is shown as a root, `sup` is the only child.
+    env.app.cat_move(&sup, Some(b), 0).unwrap();
+    assert_eq!(env.child_ids(b), vec![sup.clone()]);
+    let e = env.app.cat_move(&sup, Some(b), 1).unwrap_err();
+    field(
+        &e,
+        ErrorCode::Validation,
+        "index",
+        "errors.field.outOfRange",
+    );
+}
+
+/// X-26: moving a cycle member to the root breaks the cycle, so the rows are counted where
+/// the tree shows them after the move: the former cut member sits under the moved one.
+#[test]
+fn x26_moving_a_cycle_member_counts_siblings_as_placed_after_the_move() {
+    let mut env = Env::new("x26-break");
+    let (a, b) = (
+        "0190f0f0-0000-7000-8000-00000000000a",
+        "0190f0f0-0000-7000-8000-00000000000b",
+    );
+    env.exec(&format!(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO category (id, parent_id, kind, name, name_key, hlc, hlc_device) VALUES
+           ('{a}', '{b}', 'expense', 'A', 'a', 1, 'x'),
+           ('{b}', '{a}', 'expense', 'B', 'b', 1, 'x');"
+    ));
+    let n = expense_roots(&env).len(); // `a` is a root now; after the move it is under `b`
+    env.app.cat_move(b, None, n - 1).unwrap();
+    let roots = expense_roots(&env);
+    assert_eq!(roots.len(), n);
+    assert_eq!(roots.last().map(String::as_str), Some(b));
+    assert_eq!(env.child_ids(b), vec![a.to_owned()]);
+    let e = env.app.cat_move(b, None, n).unwrap_err();
+    field(
+        &e,
+        ErrorCode::Validation,
+        "index",
+        "errors.field.outOfRange",
+    );
+}

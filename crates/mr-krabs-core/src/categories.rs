@@ -124,7 +124,7 @@ impl App {
     }
 
     /// Moves a category under `parentId` (`None`: a root) at position `index` among that
-    /// parent's live children of its kind, in tree order (REQ-17). Those children are
+    /// parent's live children of its kind as `category_tree` places them (REQ-17, X-26). They are
     /// renumbered `0..n`; only rows whose parent or position changes are written.
     pub fn category_move(&mut self, input: CategoryMoveInput) -> Result<CategoryDto, ApiError> {
         command("category_move", || {
@@ -135,7 +135,7 @@ impl App {
             check_parent(&rows, id, &row.kind, parent_id)?;
             row.parent_id = parent_id.map(str::to_owned);
             check_unique_name(&rows, &row)?;
-            let siblings = in_tree_order(live_siblings(&rows, &row).collect())?;
+            let siblings = in_tree_order(tree_siblings(&rows, &row)?)?;
             let ids: Vec<String> = siblings.iter().map(|s| s.id.clone()).collect();
             let order = move_position(&ids, id, index)
                 .map_err(|e| field_error(ErrorCode::Validation, "index", "outOfRange", e))?;
@@ -341,6 +341,25 @@ fn live_siblings<'a>(
     let (id, kind, parent) = (row.id.clone(), row.kind.clone(), row.parent_id.clone());
     rows.iter()
         .filter(move |r| !r.deleted && r.id != id && r.kind == kind && r.parent_id == parent)
+}
+
+/// The other live categories of `row`'s kind that `category_tree` shows under `row`'s parent
+/// once `row` is written (X-16 placement, X-26): an orphan or a cycle's cut member counts at
+/// the root, not under its stored parent; moving a cycle member may place the others anew.
+fn tree_siblings<'a>(
+    rows: &'a [CategoryRow],
+    row: &CategoryRow,
+) -> Result<Vec<&'a CategoryRow>, ApiError> {
+    let mut nodes = nodes_of(rows)?;
+    for n in nodes.iter_mut().filter(|n| n.id == row.id) {
+        n.parent_id.clone_from(&row.parent_id);
+    }
+    let parents = tree_parents(&nodes);
+    Ok(rows
+        .iter()
+        .filter(|r| !r.deleted && r.id != row.id && r.kind == row.kind)
+        .filter(|r| parents.get(&r.id).cloned().flatten() == row.parent_id)
+        .collect())
 }
 
 /// A live sibling with the same normalized name → `errors.field.duplicate` on `name`
