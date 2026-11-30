@@ -995,6 +995,23 @@ describe("U1 Categories page — iteration 1 remediation", () => {
     expect(text.closest("[data-sonner-toast]")).toHaveAttribute("data-type", "error");
   });
 
+  it("F20: the archive undo toast stays 8 s", async () => {
+    api.category.archive.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await menuItem("Transporte", "Archivar");
+      await screen.findByText("Categoría archivada");
+      await act(async () => vi.advanceTimersByTime(7000));
+      expect(screen.getByText("Categoría archivada")).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(2000));
+      await waitFor(() => expect(screen.queryByText("Categoría archivada")).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("F21: delete focus goes to the next row when there is no previous one, else to Nueva categoría", async () => {
     api.category.delete.mockResolvedValue(null);
     api.category.tree.mockResolvedValue([node("a", "Alfa"), node("b", "Beta", [], { sortOrder: 1 })]);
