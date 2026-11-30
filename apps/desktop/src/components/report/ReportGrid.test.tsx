@@ -217,6 +217,22 @@ describe("ReportGrid virtualization (MASTER §7)", () => {
   });
 });
 
+describe("ReportGrid aria-rowindex (F39)", () => {
+  it("follows presentation order when sticky and non-sticky summary rows mix", () => {
+    render(
+      <Grid
+        summaryRows={[
+          { key: "a", label: "Fila fija", data: { amount: "$1" }, stickyBottom: true },
+          { key: "b", label: "Fila suelta", data: { amount: "$2" } },
+        ]}
+      />,
+    );
+    const indexes = screen.getAllByRole("row").map((r) => Number(r.getAttribute("aria-rowindex")));
+    expect(indexes).toEqual([...indexes].sort((x, y) => x - y));
+    expect(new Set(indexes).size).toBe(indexes.length);
+  });
+});
+
 describe("ReportGrid column headers (Q-ui-budget-matrix-6)", () => {
   it("names a header by headerLabel and marks the current period's column", () => {
     const columns: ReportGridColumn<Data>[] = [

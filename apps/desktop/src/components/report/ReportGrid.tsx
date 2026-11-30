@@ -1,7 +1,6 @@
 import {
   useImperativeHandle,
   useMemo,
-  useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
@@ -9,10 +8,10 @@ import {
   type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { Archive, ChevronDown, ChevronRight } from "lucide-react";
 import type { ReportCategoryDto } from "@mr-krabs/api-client";
 
+import { useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
 
@@ -81,8 +80,6 @@ export interface ReportGridProps<R> {
   className?: string;
 }
 
-const ROW = 36; // MASTER §4
-const VIRTUALIZE_ABOVE = 50; // MASTER §7: lists over 50 rows are virtualized
 const HEADER_KEY = "header";
 // A stable default, so the row memos don't recompute on every render.
 const NO_SUMMARY: never[] = [];
@@ -128,10 +125,10 @@ export function ReportGrid<R>({
       else next.add(key);
       return next;
     });
-  const { all, body, bottom } = useMemo(() => {
+  const { body, bottom } = useMemo(() => {
     const visible = reportGridRows(rows, summaryRows, collapsed);
     const sticky = (r: ReportGridRow<R>) => r.type === "summary" && r.stickyBottom;
-    return { all: visible, body: visible.filter((r) => !sticky(r)), bottom: visible.filter(sticky) };
+    return { body: visible.filter((r) => !sticky(r)), bottom: visible.filter(sticky) };
   }, [rows, summaryRows, collapsed]);
   const hasHeaderStop = columns.some((c) => c.headerFocusable);
   const endColumn = columns.find((c) => c.sticky === "end");
@@ -165,29 +162,10 @@ export function ReportGrid<R>({
     return m;
   }, [body, bottom, columns, hasHeaderStop]);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  /** Body index of the roving tab stop's row (−1 when it is a header or bottom row). */
-  const pinned = useRef(-1);
-  const virtual = body.length > VIRTUALIZE_ABOVE;
-  const virtualizer = useVirtualizer({
-    count: body.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW,
-    overscan: 10,
-    enabled: virtual,
-    // The region's current size, so the first virtual render (crossing 50 rows) already has a
-    // window and doesn't unmount every row for one frame (F42).
-    initialRect: { width: 0, height: scrollRef.current?.clientHeight ?? 0 },
-    scrollPaddingStart: ROW,
-    scrollPaddingEnd: ROW * bottom.length,
-    // The roving tab stop's row stays rendered wherever the window is, so the grid always
-    // has its one tab stop and a focused row is never unmounted by scrolling (F1, F3).
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const pin = pinned.current;
-      if (pin < 0 || indexes.includes(pin)) return indexes;
-      return [...indexes, pin].sort((a, b) => a - b);
-    },
+  const rowsView = useTreegridVirtualRows({
+    rows: body,
+    rowKey: (r) => r.key,
+    footerRows: bottom.length,
   });
 
   const kb = useTreegridKeyboard({
@@ -196,10 +174,8 @@ export function ReportGrid<R>({
     onToggle: (key, expanded) => setExpanded(key, expanded),
     onKey: (e, at) => (at.col && at.col > 0 && onCellKey ? onCellKey(e, cellAt(at)) : false),
     onActivate: (at) => (at.col && at.col > 0 && onCellActivate ? onCellActivate(cellAt(at)) : false),
-    scrollToRow: (index) => {
-      const bodyIndex = index - (hasHeaderStop ? 1 : 0);
-      if (virtual && bodyIndex >= 0 && bodyIndex < body.length) virtualizer.scrollToIndex(bodyIndex);
-    },
+    // Model indexes count the header row when it takes focus; body indexes don't.
+    scrollToRow: (index) => rowsView.scrollToRow(index - (hasHeaderStop ? 1 : 0)),
   });
   useImperativeHandle(
     handleRef,
@@ -214,7 +190,7 @@ export function ReportGrid<R>({
     }),
     [columns, model, kb],
   );
-  pinned.current = kb.stop ? body.findIndex((r) => r.key === kb.stop?.rowKey) : -1;
+  rowsView.pin(kb.stop?.rowKey);
   const cellAt = (at: TreegridFocus) => ({ rowKey: at.rowKey, columnId: columns[(at.col ?? 1) - 1]?.id ?? "" });
   const isFocused = (rowKey: string, col: number) => kb.focus?.rowKey === rowKey && kb.focus.col === col;
 
@@ -223,8 +199,6 @@ export function ReportGrid<R>({
     if (expanded !== undefined) setExpanded(key, !expanded);
   };
 
-  const rowCount = 1 + all.length;
-  const indexOf = (r: ReportGridRow<R>) => 2 + all.indexOf(r);
   const ring = "outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50";
   // A focused row draws MASTER §5's ring on its cells: cell backgrounds (sticky ones included)
   // paint over anything drawn on the <tr> (F10). `--row-ring` is the ring color at 50%.
@@ -239,7 +213,7 @@ export function ReportGrid<R>({
     r.type === "category" && r.category.isGroup ? "bg-muted font-medium" : "bg-card";
   const minWidth = (c: ReportGridColumn<R>): CSSProperties => ({ minWidth: c.minWidth });
 
-  const renderRow = (r: ReportGridRow<R>) => {
+  const renderRow = (r: ReportGridRow<R>, ariaRowIndex: number) => {
     const archived = r.type === "category" && r.category.isArchived;
     const rowProps = kb.rowProps(r.key);
     const name =
@@ -258,7 +232,7 @@ export function ReportGrid<R>({
         aria-setsize={r.setSize}
         aria-posinset={r.posInSet}
         aria-expanded={expanded}
-        aria-rowindex={indexOf(r)}
+        aria-rowindex={ariaRowIndex}
         className={cn("group/row h-9 outline-none", surface(r))}
       >
         <th
@@ -323,39 +297,14 @@ export function ReportGrid<R>({
     );
   };
 
-  const spacer = (h: number, key: string) => (
-    <tr key={key} aria-hidden style={{ height: h }}>
-      <td colSpan={columns.length + 1} />
-    </tr>
-  );
-  // One keyed list in both modes, so crossing the 50-row threshold remounts no row (F42).
-  // Virtualized: the rendered rows (fixed 36px, MASTER §4, so not measured) with a spacer
-  // row for each gap, the pinned tab-stop row included.
-  const bodyRows = (): ReactNode[] => {
-    if (!virtual) return body.map((r) => renderRow(r));
-    const out: ReactNode[] = [];
-    let end = 0;
-    for (const item of virtualizer.getVirtualItems()) {
-      const r = body[item.index];
-      if (!r) continue;
-      if (item.start > end) out.push(spacer(item.start - end, `gap-${item.index}`));
-      out.push(renderRow(r));
-      end = item.end;
-    }
-    const total = virtualizer.getTotalSize();
-    if (total > end) out.push(spacer(total - end, "gap-end"));
-    return out;
-  };
-
   return (
     <div
-      ref={scrollRef}
+      ref={rowsView.scrollRef}
       data-treegrid-scroll
       aria-busy={busy || undefined}
       className={cn("bg-card relative overflow-auto rounded-lg border", className)}
       style={{
-        scrollPaddingTop: ROW,
-        scrollPaddingBottom: ROW * bottom.length,
+        ...rowsView.scrollPadding,
         scrollPaddingLeft: firstColumnWidth,
         scrollPaddingRight: endColumn?.minWidth ?? 0,
       }}
@@ -363,7 +312,7 @@ export function ReportGrid<R>({
       <table
         role="treegrid"
         aria-label={label}
-        aria-rowcount={rowCount}
+        aria-rowcount={rowsView.ariaRowCount}
         style={{ ["--row-ring" as string]: "color-mix(in oklab, var(--color-ring) 50%, transparent)" }}
         {...kb.gridProps}
         className="w-max min-w-full border-separate border-spacing-0 text-[13px] tabular-nums"
@@ -401,11 +350,11 @@ export function ReportGrid<R>({
           </tr>
         </thead>
         <tbody>
-          {bodyRows()}
+          {rowsView.renderRows(renderRow, columns.length + 1)}
         </tbody>
         {bottom.length > 0 && (
           <tfoot className="[&_td]:sticky [&_td]:bottom-0 [&_th]:sticky [&_th]:bottom-0 [&_th]:z-[11]">
-            {bottom.map((r) => renderRow(r))}
+            {bottom.map((r, j) => renderRow(r, rowsView.footerRowIndex(j)))}
           </tfoot>
         )}
       </table>
