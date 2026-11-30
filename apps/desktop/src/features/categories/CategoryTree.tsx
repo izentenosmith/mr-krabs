@@ -49,22 +49,6 @@ type Kb = ReturnType<typeof useTreegridKeyboard>;
 /** A plain button in a one-widget cell keeps its own activation keys (Q-ui-categories-5). */
 const BUTTON_KEYS = ["Enter", " "] as const;
 
-/**
- * `cellProps` for a one-widget cell whose widget keys also stop at the cell. The kit passes
- * them through but lets them bubble to the row's handler, which then toggles or moves the
- * row (cross-slice finding to the nexus for U3, 2026-11-29); remove this once the kit's row ignores keys from its cells.
- */
-function widgetCell(kb: Kb, rowKey: string, col: number, widgetKeys: readonly string[]) {
-  const props = kb.cellProps(rowKey, col, { widgetKeys });
-  return {
-    ...props,
-    onKeyDown: (e: KeyboardEvent) => {
-      props.onKeyDown(e);
-      if (widgetKeys.includes(e.key) && !e.metaKey && !e.ctrlKey) e.stopPropagation();
-    },
-  };
-}
-
 /** The category treegrid (pages/categories.md "The tree"). Presentational. */
 export function CategoryTree(props: CategoryTreeProps) {
   const { rows, renaming, focusRequest, onFocused, onToggle } = props;
@@ -189,7 +173,7 @@ function Row({
             variant="ghost"
             size="icon"
             className={cn("size-7", hover)}
-            {...widgetCell(kb, id, 1, BUTTON_KEYS)}
+            {...kb.cellProps(id, 1, { widgetKeys: BUTTON_KEYS })}
             aria-label={t("categories.newSub", { name })}
             onClick={() => onAdd(node)}
           >
@@ -203,7 +187,7 @@ function Row({
             variant="ghost"
             size="icon"
             className={cn("size-7", hover)}
-            {...widgetCell(kb, id, 2, BUTTON_KEYS)}
+            {...kb.cellProps(id, 2, { widgetKeys: BUTTON_KEYS })}
             aria-label={t("categories.rename", { name })}
             onClick={() => onStartRename(node)}
           >
@@ -218,7 +202,7 @@ function Row({
               variant="ghost"
               size="icon"
               className={cn("size-7", hover, "data-[state=open]:opacity-100")}
-              {...widgetCell(kb, id, 3, MENU_TRIGGER_KEYS)}
+              {...kb.cellProps(id, 3, { widgetKeys: MENU_TRIGGER_KEYS })}
               aria-label={t("categories.more", { name })}
             >
               <MoreHorizontalIcon aria-hidden />
