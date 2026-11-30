@@ -66,3 +66,26 @@ describe("notAvailableToast (MASTER §7.2)", () => {
     expect(title.closest("[data-sonner-toast]")).toBeInTheDocument();
   });
 });
+
+describe("DrillDownLink (F11)", () => {
+  it("is underlined while its grid cell has keyboard focus", async () => {
+    const { DrillDownLink } = await import("./DrillDownLink");
+    const { RouterProvider, createRootRoute, createRouter, createMemoryHistory } = await import("@tanstack/react-router");
+    const router = createRouter({
+      routeTree: createRootRoute({
+        component: () => (
+          <DrillDownLink search={{ categoryId: "c1", month: "2026-11" }} label="$1, ver movimientos de Comida, noviembre 2026">
+            $1
+          </DrillDownLink>
+        ),
+      }),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(<RouterProvider router={router as never} />);
+    const link = await screen.findByRole("link", { name: "$1, ver movimientos de Comida, noviembre 2026" });
+    expect(link).toHaveAttribute("tabindex", "-1");
+    expect(link).toHaveAttribute("href", expect.stringContaining("categoryId=c1"));
+    expect(link.className).toContain("in-focus-visible:underline");
+    expect(link).toHaveClass("text-foreground");
+  });
+});
