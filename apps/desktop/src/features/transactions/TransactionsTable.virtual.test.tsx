@@ -1,5 +1,5 @@
 // #31 F35–F39: the virtualized table's row hint, scroll margin and arrow navigation.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TxRowDto } from "@mr-krabs/api-client";
 
 import { TransactionsTable } from "./TransactionsTable";
