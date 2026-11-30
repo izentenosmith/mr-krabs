@@ -207,7 +207,7 @@ export function TxDialog({
   onDelete,
 }: TxDialogProps) {
   const { t } = useTranslation();
-  const { register, handleSubmit, watch, setError, setValue, getValues, formState } = useForm<FormValues>({
+  const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaults(categories, initial, preset),
   });
@@ -233,6 +233,7 @@ export function TxDialog({
   const typeField = register("type", {
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const next = e.target.value as FormValues["type"];
+      clearErrors("categoryId"); // a message about the old type's category no longer applies (#33 F18)
       // A transfer has no category; keep the value so switching back restores it (F41).
       if (next === "transfer") return;
       if (!optionsFor(next)?.some((c) => c.id === getValues("categoryId"))) setValue("categoryId", "");
@@ -250,7 +251,18 @@ export function TxDialog({
     }
   };
 
+  // When the picker's list arrives or changes while open (a tree that failed and recovered),
+  // the select shows the value that will be sent (#33 F19).
+  useEffect(() => {
+    setValue("categoryId", getValues("categoryId"));
+  }, [categoryOptions, setValue, getValues]);
+
   const submit = handleSubmit(async (v) => {
+    // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
+    if (!accounts.some((a) => a.id === v.accountId)) {
+      setError("accountId", { type: "required", message: REQUIRED });
+      return;
+    }
     try {
       await onSubmit(toInput(v, accounts));
     } catch (raw) {
@@ -259,7 +271,8 @@ export function TxDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // Escape and the overlay can't close the dialog while a write is in flight (#31 F42).
+    <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}</DialogTitle>
@@ -294,7 +307,10 @@ export function TxDialog({
             </Field>
           ) : (
             <Field key="category" label={t("tx.form.category")} error={err("categoryId")}>
-              <select {...register("categoryId")} className={controlClass}>
+              <select
+                {...register("categoryId", { onChange: () => clearErrors("categoryId") })}
+                className={controlClass}
+              >
                 <option value="">{t("tx.form.choose")}</option>
                 {categoryOptions === undefined && categoryId ? (
                   // The list is unavailable: keep showing what will be sent (F10).
@@ -336,7 +352,7 @@ export function TxDialog({
                 {t("tx.form.delete")}
               </Button>
             )}
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
               {t("tx.form.cancel")}
             </Button>
             <Button type="submit" disabled={busy}>

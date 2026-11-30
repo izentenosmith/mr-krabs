@@ -180,27 +180,25 @@ describe("TransactionsPage dialog identity", () => {
     expect(api.tx.update).toHaveBeenCalledWith("t2", expect.objectContaining({ description: "Otra Prueba" }));
   });
 
-  it("a save that finishes after its dialog closed leaves a newer dialog open (F12)", async () => {
+  // F12's path (Cancel during a save, then a newer dialog) is closed by #31 F42: a dialog can't
+  // be closed while its write is in flight. The keyed close stays as defence in depth.
+  it("a dialog can't be cancelled while its save is in flight, and closes when it lands (F12 → #31 F42)", async () => {
     const slow = deferred<ReturnType<typeof detail>>();
     api.tx.create.mockReturnValue(slow.promise);
     renderPage();
     await clickNuevo();
-    let d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
     fireEvent.click(d.getByRole("radio", { name: "Transferencia" }));
     fireEvent.change(d.getByLabelText("Desde"), { target: { value: "a1" } });
     fireEvent.change(d.getByLabelText("Hacia"), { target: { value: "a1" } });
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "5" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalled());
+    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
     fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await clickNuevo();
-    d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
-    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "8" } });
-    slow.resolve(detail("t9", "x"));
-    await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
-    expect(d.getByLabelText("Monto")).toHaveValue("8");
+    slow.resolve(detail("t9", "x"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 
