@@ -190,7 +190,10 @@ export function useTreegridKeyboard({
 }: UseTreegridKeyboardOptions) {
   const [focus, setFocusState] = useState<TreegridFocus | null>(null);
   const elements = useRef(new Map<string, HTMLElement>());
-  const inside = useRef(false);
+  // The grid element that last took focus. Focus returns after a rows change only when that
+  // element was removed and focus fell to the body: a refetch never pulls focus in from
+  // elsewhere (budget.md "After a refetch").
+  const lastFocused = useRef<HTMLElement | null>(null);
   const lastIndex = useRef(-1);
   const latest = useRef({ rows, suspended, scrollToRow, focus });
   latest.current = { rows, suspended, scrollToRow, focus };
@@ -244,10 +247,12 @@ export function useTreegridKeyboard({
     const moved = next.rowKey !== focus.rowKey || next.col !== focus.col;
     if (moved) setFocusState(next);
     lastIndex.current = rows.findIndex((r) => r.key === next.rowKey);
-    const el = elements.current.get(elementKey(next.rowKey, next.col));
-    // Only when focus was in the grid: a refetch never pulls focus in from elsewhere.
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (inside.current && lost && document.activeElement !== el) focusDom(next);
+    const active = document.activeElement;
+    const lost =
+      !!lastFocused.current &&
+      !lastFocused.current.isConnected &&
+      (active === null || active === document.body);
+    if (lost) focusDom(next);
   }, [rows, focusDom]);
 
   const onKeyDown = (at: TreegridFocus, widgetKeys?: readonly string[]) => (e: KeyboardEvent) => {
@@ -271,7 +276,9 @@ export function useTreegridKeyboard({
     else if (move.type === "focus") setFocus(move.at, { dom: true });
     else if (!onActivate?.(move.at)) {
       const el = elements.current.get(elementKey(move.at.rowKey, move.at.col));
-      el?.querySelector<HTMLElement>("a[href], button:not([disabled])")?.click();
+      // ⌘/Ctrl+Enter is not an activation; an aria-disabled control is never pressed (F35).
+      if (e.metaKey || e.ctrlKey) return;
+      el?.querySelector<HTMLElement>('a[href], button:not([disabled]):not([aria-disabled="true"])')?.click();
     }
   };
 
@@ -288,7 +295,7 @@ export function useTreegridKeyboard({
       onKeyDown: onKeyDown(at, widgetKeys),
       onFocus: (e: React.FocusEvent) => {
         if (e.target !== e.currentTarget) return;
-        inside.current = true;
+        lastFocused.current = e.currentTarget as HTMLElement;
         if (!focus || focus.rowKey !== at.rowKey || focus.col !== at.col) setFocus(at);
       },
     };
@@ -297,19 +304,10 @@ export function useTreegridKeyboard({
   return {
     focus,
     setFocus,
-    /** Spread on the element with `role="treegrid"`: tracks whether focus is inside. */
-    gridProps: {
-      onBlur: (e: React.FocusEvent) => {
-        const grid = e.currentTarget;
-        if (grid.contains(e.relatedTarget as Node | null)) return;
-        const left = e.target;
-        // Focus left the grid, unless its element was removed by a re-render (a refetch,
-        // a collapse): then the rows effect puts it back.
-        queueMicrotask(() => {
-          if (left.isConnected || !grid.isConnected) inside.current = false;
-        });
-      },
-    },
+    /** The roving tab stop (virtualized grids keep its row rendered). */
+    stop,
+    /** Spread on the element with `role="treegrid"` (kept for the interface; no handlers now). */
+    gridProps: {},
     rowProps: (rowKey: string) => ({ ...common({ rowKey, col: null }), "data-treegrid-row": rowKey }),
     /**
      * Spread on the gridcell, or on a cell's single interactive widget (WAI-ARIA grid: a
