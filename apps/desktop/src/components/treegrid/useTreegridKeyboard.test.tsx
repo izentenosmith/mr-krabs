@@ -1,7 +1,7 @@
 // X-23: the shared treegrid keyboard (budget.md "Keyboard", WAI-ARIA APG treegrid).
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { DropdownMenu } from "radix-ui";
 
