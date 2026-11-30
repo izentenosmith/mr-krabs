@@ -65,7 +65,9 @@ function TransactionsRoutePage() {
     <TransactionsPage
       accountId={search.accountId}
       filter={filterOf(search)}
-      onAccountIdChange={(id) => void navigate({ search: (prev) => ({ ...prev, accountId: id }) })}
+      onAccountIdChange={(id, options) =>
+        void navigate({ search: (prev) => ({ ...prev, accountId: id }), replace: options?.replace })
+      }
     />
   );
 }
