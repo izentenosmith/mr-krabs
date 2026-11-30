@@ -1,7 +1,8 @@
 //! Acceptance tests for slice R1 (report commands): REQ-22–REQ-26, X-16, X-19 and C0's routed
 //! minors (F1, F28, F31–F33). Every test acts through `commands::dispatch` on an app opened on
-//! a temp file. Budget lines and rows no command can write yet (a third category level, a
-//! refund, an orphaned category) go in through a second connection, as `tests/transactions.rs`.
+//! a temp file; budget lines go in through `budget_set`. Rows no command can write (a refund,
+//! an orphaned category) and the third category level go in through a second connection, as
+//! `tests/transactions.rs`.
 //! One test per brief criterion (`.workflow/brief.md`, Acceptance criteria).
 
 use std::path::PathBuf;
@@ -66,14 +67,6 @@ impl Env {
     fn exec(&self, sql: &str) {
         self.raw().connection().execute_batch(sql).unwrap();
     }
-    fn me(&self) -> String {
-        self.raw()
-            .connection()
-            .query_row("SELECT member_id FROM device WHERE is_local = 1", [], |r| {
-                r.get(0)
-            })
-            .unwrap()
-    }
     fn next_hlc(&mut self) -> i64 {
         self.hlc += 1;
         self.hlc
@@ -90,20 +83,16 @@ impl Env {
         ORGANIC.to_owned()
     }
 
-    /// A live budget line (B1's `budget_set` is not merged yet).
+    /// A live budget line, set through `budget_set` (B1).
     fn budget(&mut self, period: &str, category: &str, amount: i64, personal: bool) {
-        let hlc = self.next_hlc();
-        let (scope, member) = if personal {
-            ("personal", format!("'{}'", self.me()))
-        } else {
-            ("household", "NULL".to_owned())
-        };
-        self.exec(&format!(
-            "INSERT INTO budget_line (id, period, category_id, scope, member_id, amount_minor, \
-                 currency_code, hlc, hlc_device) \
-             VALUES ('bl-{hlc}', '{period}', '{category}', '{scope}', {member}, {amount}, 'CLP', \
-                 {hlc}, 'dev-a');"
-        ));
+        let scope = if personal { "personal" } else { "household" };
+        self.ok(
+            "budget_set",
+            json!({ "input": {
+                "period": period, "categoryId": category, "scope": scope,
+                "amount": amount.to_string()
+            } }),
+        );
     }
 
     /// A refund: money back into `account` from `category` (no command writes one in M2).
