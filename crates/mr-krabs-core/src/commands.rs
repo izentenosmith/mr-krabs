@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    AccountInput, AccountListQuery, BreakdownDto, BudgetCellDto, BudgetCopyInput, BudgetMatrixDto,
+    AccountInput, AccountListQuery, BreakdownDto, BudgetCopyInput, BudgetMatrixDto,
     BudgetMatrixQuery, BudgetSetInput, CalendarDto, CashFlowDto, CashFlowQuery,
     CategoryArchiveInput, CategoryDeleteInput, CategoryInput, CategoryMoveInput, CategoryTreeQuery,
     CategoryUpdateInput, HouseholdInput, MonthCalendarQuery, NewTxInput, SpendingQuery, TxQuery,
@@ -190,21 +190,6 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
 /// report-commands) replaces the body and may move the method next to the rest of `App`,
 /// keeping the signature the shells and bindings rely on.
 impl App {
-    /// `null` when the amount was empty or zero and the line was deleted (or absent).
-    pub fn budget_set(
-        &mut self,
-        _input: BudgetSetInput,
-    ) -> Result<Option<BudgetCellDto>, ApiError> {
-        command("budget_set", || {
-            Err(ApiError::not_implemented("budget_set"))
-        })
-    }
-    /// The number of lines written into `to`.
-    pub fn budget_copy_month(&mut self, _input: BudgetCopyInput) -> Result<u32, ApiError> {
-        command("budget_copy_month", || {
-            Err(ApiError::not_implemented("budget_copy_month"))
-        })
-    }
     pub fn budget_matrix(&self, _query: BudgetMatrixQuery) -> Result<BudgetMatrixDto, ApiError> {
         command("budget_matrix", || {
             Err(ApiError::not_implemented("budget_matrix"))
@@ -418,12 +403,14 @@ mod tests {
     }
 
     /// REQ-32: until their slices land, M2 commands accept their documented arguments and
-    /// answer `NOT_IMPLEMENTED` (the `category_*` commands are wired for real; K1).
+    /// answer `NOT_IMPLEMENTED` (the `category_*` commands are wired for real, K1; the budget
+    /// writes by B1, tested in `tests/budget_commands.rs`).
     #[test]
     fn m2_stubs_accept_their_arguments_and_answer_not_implemented() {
         let mut app = household_app();
         for (name, args) in m2_calls() {
-            if name.starts_with("category_") {
+            if name.starts_with("category_") || ["budget_set", "budget_copy_month"].contains(&name)
+            {
                 continue;
             }
             let e = dispatch(&mut app, name, args).unwrap_err();
@@ -634,7 +621,7 @@ mod tests {
             .register::<CategoryArchiveInput>()
             .register::<CategoryDeleteInput>()
             .register::<BudgetSetInput>()
-            .register::<BudgetCellDto>()
+            .register::<crate::api::BudgetCellDto>()
             .register::<BudgetCopyInput>()
             .register::<BudgetMatrixQuery>()
             .register::<BudgetMatrixDto>()

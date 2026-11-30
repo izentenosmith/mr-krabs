@@ -111,13 +111,19 @@ export type BudgetCellDto = {
 };
 
 /**
- *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`). Only empty
- *  slots are filled unless `overwrite` (default `false`). Answers the number of lines
- *  written.
+ *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
+ *  slots only, never overwriting (DEC-30 Q9). Household lines and my own personal lines are
+ *  copied; lines of categories archived in effect or deleted are skipped. Answers the number
+ *  of lines written.
  */
 export type BudgetCopyInput = {
 	from: string,
 	to: string,
+	/**
+	 *  Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
+	 *  Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
+	 *  nothing (Q-budget-commands-1).
+	 */
 	overwrite?: boolean | null,
 };
 
@@ -166,7 +172,8 @@ export type BudgetScope = "personal" | "household";
 /**
  *  `budget_set`: upserts the one live line for `(period, categoryId, scope, me)` (DEC-30
  *  Q9). `amount` is typed text in the household's base currency; `""` or zero deletes the
- *  line.
+ *  line, also on a category archived since (archived in effect, X-19); a positive amount
+ *  needs a live category that is not archived in effect (`VALIDATION`, `archived`).
  */
 export type BudgetSetInput = {
 	/**  `YYYY-MM`. */
