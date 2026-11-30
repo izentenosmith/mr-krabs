@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 /**
  * One visible row of a treegrid, in order (budget.md "Keyboard", WAI-ARIA APG treegrid with
@@ -190,10 +190,37 @@ export function useTreegridKeyboard({
 }: UseTreegridKeyboardOptions) {
   const [focus, setFocusState] = useState<TreegridFocus | null>(null);
   const elements = useRef(new Map<string, HTMLElement>());
-  // The grid element that last took focus. Focus returns after a rows change only when that
-  // element was removed and focus fell to the body: a refetch never pulls focus in from
-  // elsewhere (budget.md "After a refetch").
+  // What "focus was inside the grid" means (budget.md "After a refetch"; F43, F53, F54): the
+  // last element in the page to take focus was a row or cell, or an element inside one (a
+  // cell's button, a widget). Tracked at the document, so a round trip through a portal menu
+  // and back to a cell's button counts. Focus moving to the body while its element stays in
+  // the page (a click on blank page area) is a departure; a window blur (an app switch) is
+  // not, because the element stays the active element.
   const lastFocused = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const inGrid = (el: EventTarget | null) =>
+      el instanceof Node && [...elements.current.values()].some((g) => g === el || g.contains(el));
+    const onFocusIn = (e: FocusEvent) => {
+      lastFocused.current = inGrid(e.target) ? (e.target as HTMLElement) : null;
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.relatedTarget !== null) return; // a focusin follows and decides
+      const left = e.target;
+      queueMicrotask(() => {
+        const onBody = document.activeElement === null || document.activeElement === document.body;
+        const stillHere = left instanceof Node && left.isConnected;
+        if (onBody && stillHere && lastFocused.current === left) {
+          lastFocused.current = null;
+        }
+      });
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
   const lastIndex = useRef(-1);
   const latest = useRef({ rows, suspended, scrollToRow, focus });
   latest.current = { rows, suspended, scrollToRow, focus };
@@ -270,9 +297,13 @@ export function useTreegridKeyboard({
     }
     const move = treegridMove(latest.current.rows, at, e);
     if (move.type === "none") return;
-    // ⌘/Ctrl+Enter is not an activation: neither the page's nor the default runs, and the key
-    // stays free for outer shortcuts (F44).
-    if (move.type === "activate" && (e.metaKey || e.ctrlKey)) return;
+    // ⌘/Ctrl+Enter is not an activation and toggles nothing: neither the page's action, the
+    // default nor a widget's own (a menu trigger, a link) runs. It is not stopped, so outer
+    // shortcuts still see it (F44, F55, F56).
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (move.type === "toggle") onToggle(move.rowKey, move.expanded);
@@ -297,20 +328,8 @@ export function useTreegridKeyboard({
       tabIndex: isStop ? 0 : -1,
       ref: register(elementKey(at.rowKey, at.col)),
       onKeyDown: onKeyDown(at, widgetKeys),
-      // Focus that leaves the grid for anything, the body included, while this element stays
-      // in the document is a real departure: a later refetch must not pull it back (F43).
-      // An element removed by a re-render keeps `lastFocused`, so the rows effect restores.
-      onBlur: (e: React.FocusEvent) => {
-        const left = e.currentTarget as HTMLElement;
-        const to = e.relatedTarget as HTMLElement | null;
-        if (to && [...elements.current.values()].includes(to)) return;
-        queueMicrotask(() => {
-          if (left.isConnected && lastFocused.current === left) lastFocused.current = null;
-        });
-      },
       onFocus: (e: React.FocusEvent) => {
         if (e.target !== e.currentTarget) return;
-        lastFocused.current = e.currentTarget as HTMLElement;
         if (!focus || focus.rowKey !== at.rowKey || focus.col !== at.col) setFocus(at);
       },
     };

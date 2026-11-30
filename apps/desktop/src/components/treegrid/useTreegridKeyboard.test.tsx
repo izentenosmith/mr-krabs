@@ -1,7 +1,7 @@
 // X-23: the shared treegrid keyboard (budget.md "Keyboard", WAI-ARIA APG treegrid).
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { DropdownMenu } from "radix-ui";
 
@@ -261,5 +261,39 @@ describe("widget cells (Q-ui-categories-5)", () => {
     fireEvent.keyDown(trigger, { key: "ArrowRight" });
     expect(trigger).toHaveFocus();
     expect(onToggle).not.toHaveBeenCalled();
+  });
+});
+
+describe("modified Enter on a widget cell (F55)", () => {
+  it("⌘Enter on a menu-trigger cell opens nothing", async () => {
+    const model: TreegridRowModel[] = [{ key: "a", level: 1, cells: [true, true] }];
+    function W() {
+      const kb = useTreegridKeyboard({ rows: model, onToggle: () => {} });
+      return (
+        <div role="treegrid" aria-label="w" {...kb.gridProps}>
+          <div role="row" aria-label="a" {...kb.rowProps("a")}>
+            <span role="gridcell" {...kb.cellProps("a", 0)}>
+              a
+            </span>
+            <span role="gridcell">
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger {...kb.cellProps("a", 1, { widgetKeys: MENU_TRIGGER_KEYS })}>m</DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content>
+                    <DropdownMenu.Item>i</DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </span>
+          </div>
+        </div>
+      );
+    }
+    render(<W />);
+    const trigger = screen.getByRole("button", { name: "m" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter", metaKey: true });
+    await act(async () => {});
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
