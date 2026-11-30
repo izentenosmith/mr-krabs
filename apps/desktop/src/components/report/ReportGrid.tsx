@@ -175,6 +175,9 @@ export function ReportGrid<R>({
     estimateSize: () => ROW,
     overscan: 10,
     enabled: virtual,
+    // The region's current size, so the first virtual render (crossing 50 rows) already has a
+    // window and doesn't unmount every row for one frame (F42).
+    initialRect: { width: 0, height: scrollRef.current?.clientHeight ?? 0 },
     scrollPaddingStart: ROW,
     scrollPaddingEnd: ROW * bottom.length,
     // The roving tab stop's row stays rendered wherever the window is, so the grid always

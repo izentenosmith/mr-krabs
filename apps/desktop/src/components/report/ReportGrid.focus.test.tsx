@@ -65,7 +65,7 @@ it("F1: a scrolled virtual grid keeps exactly one tab stop", async () => {
   render(<G rows={rows} />);
   act(() => scroller().scrollTo({ top: 2000 }));
   await frames();
-  expect(screen.queryByRole("row", { name: /Cat c5$/ })).toBeNull(); // the window moved
+  expect(screen.queryByRole("row", { name: /^Cat c5 / })).toBeNull(); // the window moved
   expect(stops()).toBe(1);
 });
 
@@ -228,9 +228,9 @@ it("F35: Enter skips aria-disabled controls and ⌘Enter activates nothing", () 
 
 it("F42: crossing the 50-row threshold keeps the focused row mounted and focused", () => {
   const { rerender } = render(<G rows={makeRows(45)} />);
-  const row = screen.getByRole("row", { name: /Cat c3$/ });
+  const row = screen.getByRole("row", { name: /^Cat c3 / });
   row.focus();
   rerender(<G rows={makeRows(60)} />);
-  expect(screen.getByRole("row", { name: /Cat c3$/ })).toBe(row);
+  expect(screen.getByRole("row", { name: /^Cat c3 / })).toBe(row);
   expect(row).toHaveFocus();
 });
