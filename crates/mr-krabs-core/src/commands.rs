@@ -371,11 +371,10 @@ mod tests {
         }
     }
 
-    /// REQ-32: until their slices land, M2 commands accept their documented arguments and
-    /// answer `NOT_IMPLEMENTED` (the `category_*` commands are wired for real, K1; the budget
-    /// writes by B1, tested in `tests/budget_commands.rs`; the reports by R1).
+    /// REQ-32: every M2 command is built (category_* by K1, budget writes by B1 in
+    /// `tests/budget_commands.rs`, reports by R1); each report accepts its documented arguments.
     #[test]
-    fn m2_stubs_accept_their_arguments_and_answer_not_implemented() {
+    fn m2_reports_accept_their_documented_arguments() {
         const REPORTS: [&str; 4] = [
             "budget_matrix",
             "report_month_calendar",
@@ -383,18 +382,8 @@ mod tests {
             "report_spending",
         ];
         let mut app = household_app();
-        for (name, args) in m2_calls() {
-            if name.starts_with("category_") || ["budget_set", "budget_copy_month"].contains(&name)
-            {
-                continue;
-            }
-            if REPORTS.contains(&name) {
-                dispatch(&mut app, name, args).unwrap_or_else(|e| panic!("{name}: {e}"));
-                continue;
-            }
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-            assert_eq!(e.message, format!("{name} is not implemented yet"));
+        for (name, args) in m2_calls().into_iter().filter(|(n, _)| REPORTS.contains(n)) {
+            dispatch(&mut app, name, args).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 
