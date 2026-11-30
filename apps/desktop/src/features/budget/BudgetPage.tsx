@@ -21,6 +21,7 @@ import { addMonths, currentMonth, monthParts } from "@/lib/period";
 
 import {
   monthColumns,
+  plannedSeed,
   SUMMARY_KINDS,
   yearColumns,
   type MatrixRowData,
@@ -117,8 +118,7 @@ export function BudgetPage() {
     const row = dto?.rows.find((r) => r.category.id === at.rowKey);
     if (!row) return false; // summary rows have no editor
     e.preventDefault();
-    const line = row.category.isGroup ? row.ownPlanned[m] : row.months[m]?.planned;
-    editor.start(at.rowKey, line && !isZero(line) ? line.display : "", e.key === "Enter" ? undefined : e.key);
+    editor.start(at.rowKey, plannedSeed(row.category.isGroup, row, m), e.key === "Enter" ? undefined : e.key);
     return true;
   };
 

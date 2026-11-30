@@ -83,10 +83,16 @@ export interface PlannedEditing {
   cancel(): void;
 }
 
-/** Where the Planificado cell of a category row starts its edit from (pages/budget.md). */
-export function plannedSeed(row: Row, m: number): string {
-  if (row.type !== "category") return "";
-  const line = row.category.isGroup ? row.data.ownPlanned?.[m] : row.data.months[m]?.planned;
+/**
+ * What a Planificado edit starts from (pages/budget.md): the leaf's planned line, or a
+ * group's own line; blank when it is zero.
+ */
+export function plannedSeed(
+  isGroup: boolean,
+  data: Pick<MatrixRowData, "months" | "ownPlanned">,
+  m: number,
+): string {
+  const line = isGroup ? data.ownPlanned?.[m] : data.months[m]?.planned;
   return line && !isZero(line) ? line.display : "";
 }
 
@@ -122,7 +128,7 @@ export function monthColumns({ t, month, monthInText, currency, editor }: MonthC
         }
         const { category } = row;
         const shown = isZero(cell.planned) ? "" : cell.planned.display;
-        const seed = plannedSeed(row, m);
+        const seed = plannedSeed(category.isGroup, row.data, m);
         return (
           <PlannedCell
             display={shown}
