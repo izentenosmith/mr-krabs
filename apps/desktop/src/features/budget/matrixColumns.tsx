@@ -173,16 +173,21 @@ export function monthColumns({ t, month, monthInText, currency, editor }: MonthC
 interface YearColumnsOptions {
   t: TFunction;
   year: number;
-  /** "ene"… and "noviembre 2026"… per month index, from the i18n catalogue. */
+  /** "ene"…, "Enero"… and "noviembre 2026"… per month index, from the i18n catalogue. */
   monthShort(index: number): string;
+  monthName(index: number): string;
+  /** The current month's index when the shown year is the current one, else null. */
+  currentIndex: number | null;
   monthInText(index: number): string;
 }
 
 /** Year mode: actuals only, one column per month and the year's total (DEC-30 Q11, X-17). */
-export function yearColumns({ t, year, monthShort, monthInText }: YearColumnsOptions) {
+export function yearColumns({ t, year, monthShort, monthName, currentIndex, monthInText }: YearColumnsOptions) {
   const columns: ReportGridColumn<MatrixRowData>[] = Array.from({ length: 12 }, (_, m) => ({
     id: `m${m + 1}`,
     header: monthShort(m),
+    headerLabel: monthName(m),
+    current: m === currentIndex,
     minWidth: 112,
     align: "end" as const,
     cell: (row: Row) => {

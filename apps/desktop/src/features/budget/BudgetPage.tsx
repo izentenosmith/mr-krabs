@@ -17,7 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { errorCopyKey, failureState } from "@/lib/api-errors";
-import { addMonths, monthParts } from "@/lib/period";
+import { addMonths, currentMonth, monthParts } from "@/lib/period";
 
 import {
   isZero,
@@ -216,6 +216,7 @@ function useMatrixColumns(
   // `names` is rebuilt every render from `t`, so `t` stands for it in the dependencies.
   return useMemo(() => {
     const year = monthParts(month).year;
+    const now = currentMonth();
     if (mode === "month") {
       const editing = { editFor, start, change, commit, cancel };
       return monthColumns({ t, month, monthInText: names.inText(month), currency, editor: editing });
@@ -224,6 +225,8 @@ function useMatrixColumns(
       t,
       year,
       monthShort: (i) => names.short(addMonths(`${year}-01`, i)),
+      monthName: (i) => t(`period.month.${String(i + 1) as `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`}`),
+      currentIndex: monthParts(now).year === year ? monthParts(now).month - 1 : null,
       monthInText: (i) => names.inText(addMonths(`${year}-01`, i)),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
