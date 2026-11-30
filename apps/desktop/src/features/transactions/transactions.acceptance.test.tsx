@@ -47,6 +47,17 @@ const api = vi.hoisted(() => ({
   category: { tree: vi.fn() },
 }));
 
+// The real toasts, recorded (#31 F20: the undo toast's duration is asserted).
+const toastCalls = vi.hoisted(() => [] as unknown[][]);
+vi.mock("sonner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("sonner")>();
+  const toast = Object.assign((...args: Parameters<typeof actual.toast>) => {
+    toastCalls.push(args);
+    return actual.toast(...args);
+  }, actual.toast);
+  return { ...actual, toast };
+});
+
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
   api,
@@ -257,16 +268,16 @@ describe("S7 transactions — acceptance", () => {
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
 
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    expect(api.tx.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "expense",
-        accountId: "a1",
-        categoryId: "c1",
-        amount: { amount: "45.990", currency: "CLP" },
-        date: "2026-11-20",
-        description: "Supermercado Prueba",
-      }),
-    );
+    // Exact payload (#31 F21): nothing extra, blank optionals as null.
+    expect(api.tx.create).toHaveBeenCalledWith({
+      type: "expense",
+      accountId: "a1",
+      categoryId: "c1",
+      amount: { amount: "45.990", currency: "CLP" },
+      date: "2026-11-20",
+      description: "Supermercado Prueba",
+      memo: null,
+    });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(api.tx.list.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
@@ -281,15 +292,15 @@ describe("S7 transactions — acceptance", () => {
     fill(d, "Fecha", "2026-11-01");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() =>
-      expect(api.tx.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "income",
-          accountId: "a1",
-          categoryId: "c9",
-          amount: { amount: "1.500.000", currency: "CLP" },
-          date: "2026-11-01",
-        }),
-      ),
+      expect(api.tx.create).toHaveBeenCalledWith({
+        type: "income",
+        accountId: "a1",
+        categoryId: "c9",
+        amount: { amount: "1.500.000", currency: "CLP" },
+        date: "2026-11-01",
+        description: null,
+        memo: null,
+      }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
@@ -302,15 +313,15 @@ describe("S7 transactions — acceptance", () => {
     fill(d, "Fecha", "2026-11-02");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() =>
-      expect(api.tx.create).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          type: "transfer",
-          fromAccountId: "a3",
-          toAccountId: "a2",
-          amount: { amount: "100,50", currency: "USD" },
-          date: "2026-11-02",
-        }),
-      ),
+      expect(api.tx.create).toHaveBeenLastCalledWith({
+        type: "transfer",
+        fromAccountId: "a3",
+        toAccountId: "a2",
+        amount: { amount: "100,50", currency: "USD" },
+        date: "2026-11-02",
+        description: null,
+        memo: null,
+      }),
     );
     expect(api.tx.create.mock.calls[1]?.[0]).not.toHaveProperty("categoryId");
   });
@@ -332,7 +343,12 @@ describe("S7 transactions — acceptance", () => {
 
     expect(await d.findByText("Monto no válido")).toBeInTheDocument();
     expect(d.getByLabelText("Monto")).toHaveAttribute("aria-invalid", "true");
-    expect(d.getByText("Revisa este campo")).toBeInTheDocument();
+    // Scoped to its own field (#31 F21): the description input points at the generic text.
+    const description = d.getByLabelText("Descripción");
+    expect(description).toHaveAttribute("aria-invalid", "true");
+    expect(document.getElementById(description.getAttribute("aria-describedby") ?? "")).toHaveTextContent(
+      "Revisa este campo",
+    );
     expect(d.getByLabelText("Monto")).toHaveValue("abc");
     expect(d.queryByText("developer message")).not.toBeInTheDocument();
   });
@@ -381,6 +397,33 @@ describe("S7 transactions — acceptance", () => {
       }),
     );
     expect(api.tx.create).not.toHaveBeenCalled();
+  });
+
+  it("#31 F20: the undo toast lasts 8 s; a failed delete or restore refetches nothing", async () => {
+    renderPage();
+    const d = await openRow("Supermercado Prueba");
+    api.tx.delete.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    const before = api.tx.list.mock.calls.length;
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.tx.delete).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.tx.list.mock.calls.length).toBe(before);
+    expect(screen.getByRole("dialog")).toBeInTheDocument(); // still open, nothing changed
+
+    toastCalls.length = 0;
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(toastCalls.some((c) => c[0] === "Transacción eliminada")).toBe(true));
+    const undo = toastCalls.find((c) => c[0] === "Transacción eliminada")!;
+    expect(undo[1]).toEqual(expect.objectContaining({ duration: 8000 }));
+
+    await waitFor(() => expect(api.tx.list.mock.calls.length).toBeGreaterThan(before));
+    const afterDelete = api.tx.list.mock.calls.length;
+    api.tx.restore.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    fireEvent.click(await screen.findByRole("button", { name: "Deshacer" }));
+    await waitFor(() => expect(api.tx.restore).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.tx.list.mock.calls.length).toBe(afterDelete);
   });
 
   it("delete then undo calls tx_delete then tx_restore and refreshes the list", async () => {

@@ -119,10 +119,12 @@ export function TransactionsTable({
   // virtualized against the window; the body's offset from the page top is the margin (F7).
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
+  // Re-measured after every render: content above the table (an alert) can move it (#31 F37).
+  // Setting the same number again doesn't re-render.
   useLayoutEffect(() => {
     const top = bodyRef.current?.getBoundingClientRect().top ?? 0;
     setScrollMargin(top + window.scrollY);
-  }, []);
+  });
   const virtualizer = useWindowVirtualizer({
     count: modelRows.length,
     estimateSize: () => ROW_HEIGHT,
@@ -137,9 +139,14 @@ export function TransactionsTable({
   const focusRow = (index: number) => {
     if (index < 0 || index >= modelRows.length) return;
     virtualizer.scrollToIndex(index);
-    requestAnimationFrame(() =>
-      bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.focus(),
-    );
+    // A row outside the window renders a frame or more after the scroll: try for a few (#31 F39).
+    const attempt = (left: number) =>
+      requestAnimationFrame(() => {
+        const el = bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
+        if (el) el.focus();
+        else if (left > 0) attempt(left - 1);
+      });
+    attempt(10);
   };
   const lastIndex = items.at(-1)?.index ?? -1;
 
@@ -187,6 +194,8 @@ export function TransactionsTable({
                 data-index={item.index}
                 // Every row takes arrow-key focus; only editable ones are Tab stops.
                 tabIndex={editable ? 0 : -1}
+                // Assistive tech learns an editable row opens a dialog (#31 F35).
+                aria-haspopup={editable ? "dialog" : undefined}
                 onClick={editable ? () => onOpen(row.original) : undefined}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && editable) onOpen(row.original);

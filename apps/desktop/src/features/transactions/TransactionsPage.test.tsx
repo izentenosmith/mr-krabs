@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { ApiError, type TxRowDto } from "@mr-krabs/api-client";
 
 import { Toaster } from "@/components/ui/sonner";
-import { shouldRetry } from "@/lib/api-errors";
+import { createAppQueryClient } from "@/lib/query-client";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -346,8 +346,8 @@ describe("TransactionsPage with the app's retry policy", () => {
   it("NOT_IMPLEMENTED shows the not-yet-available state at once, without retries (F2)", async () => {
     api.account.list.mockResolvedValue([]);
     api.tx.list.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "tx_list"));
-    // The same QueryClient options as main.tsx.
-    const client = new QueryClient({ defaultOptions: { queries: { retry: shouldRetry } } });
+    // main.tsx's own QueryClient (#31 F51): a change to the app's policy fails this test.
+    const client = createAppQueryClient();
     render(
       <QueryClientProvider client={client}>
         <TransactionsPage onAccountIdChange={vi.fn()} />

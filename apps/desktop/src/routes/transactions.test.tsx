@@ -129,3 +129,11 @@ it("an accountId the household doesn't have is dropped from the URL (F33)", asyn
     expect(api.tx.list).toHaveBeenLastCalledWith(expect.not.objectContaining({ accountId: "gone" })),
   );
 });
+
+it("#31 F52: the Transacciones nav link is current on /transactions, with its search", async () => {
+  renderAt("/transactions?accountId=a2");
+  const nav = await screen.findByRole("navigation", { name: "Principal" });
+  const link = within(nav).getByRole("link", { name: "Transacciones" });
+  expect(link).toHaveAttribute("aria-current", "page");
+  expect(link).toHaveAttribute("href", expect.stringContaining("/transactions"));
+});
