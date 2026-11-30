@@ -4,11 +4,10 @@ import type { CategoryKind, MoneyDto, PlanActualDto } from "@mr-krabs/api-client
 
 import { DrillDownLink, type DrillDownSearch } from "@/components/report/DrillDownLink";
 import type { ReportGridColumn, ReportGridDataRow } from "@/components/report/ReportGrid";
-import { creditSuffix, isNegative, ReportAmount } from "@/components/report/ReportAmount";
+import { creditSuffix, isNegative, isZero, ReportAmount } from "@/components/report/ReportAmount";
 import { addMonths, monthParts } from "@/lib/period";
 
 import { PlannedCell } from "./PlannedCell";
-import { isZero } from "./sign";
 import type { CellEdit, CommitTrigger } from "./usePlannedEdit";
 import { VarianceCell } from "./VarianceCell";
 

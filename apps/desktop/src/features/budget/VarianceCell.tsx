@@ -2,10 +2,8 @@ import { ArrowDown, ArrowUp, CircleAlert, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CategoryKind, PlanActualDto } from "@mr-krabs/api-client";
 
-import { isNegative } from "@/components/report/ReportAmount";
+import { isNegative, isZero } from "@/components/report/ReportAmount";
 import { cn } from "@/lib/utils";
-
-import { isZero } from "./sign";
 
 type State = "unplanned" | "onPlan" | "over" | "under" | "incomeAbove" | "incomeBelow";
 

@@ -9,6 +9,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { NotAvailable } from "@/components/NotAvailable";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
+import { isZero } from "@/components/report/ReportAmount";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
 import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import type { ReportGridInputRow, ReportGridSummaryRow } from "@/components/report/reportGridRows";
@@ -26,7 +27,6 @@ import {
   yearColumns,
   type MatrixRowData,
 } from "./matrixColumns";
-import { isZero } from "./sign";
 import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
 import { copiedMessage, writeFailure } from "./writeOutcome";
 
