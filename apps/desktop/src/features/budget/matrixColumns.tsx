@@ -8,6 +8,7 @@ import { creditSuffix, isNegative, ReportAmount } from "@/components/report/Repo
 import { addMonths, monthParts } from "@/lib/period";
 
 import { PlannedCell } from "./PlannedCell";
+import { isZero } from "./sign";
 import type { CellEdit, CommitTrigger } from "./usePlannedEdit";
 import { VarianceCell } from "./VarianceCell";
 
@@ -27,8 +28,6 @@ export interface MatrixRowData {
 
 type Row = ReportGridDataRow<MatrixRowData>;
 
-/** A month's plan is unset when Rust sends a zero `minor` (a sign check, not arithmetic). */
-export const isZero = (money: MoneyDto) => money.minor === "0";
 
 /** The kind a row's amounts read as: a category's own, or the summary row's. */
 function kindOf(row: Row): CategoryKind | null {

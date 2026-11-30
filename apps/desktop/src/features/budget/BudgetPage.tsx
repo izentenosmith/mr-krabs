@@ -20,12 +20,12 @@ import { errorCopyKey, failureState } from "@/lib/api-errors";
 import { addMonths, currentMonth, monthParts } from "@/lib/period";
 
 import {
-  isZero,
   monthColumns,
   SUMMARY_KINDS,
   yearColumns,
   type MatrixRowData,
 } from "./matrixColumns";
+import { isZero } from "./sign";
 import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
 import { copiedMessage, writeFailure } from "./writeOutcome";
 

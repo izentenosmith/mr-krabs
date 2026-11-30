@@ -2,19 +2,18 @@ import { ArrowDown, ArrowUp, CircleAlert, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CategoryKind, PlanActualDto } from "@mr-krabs/api-client";
 
+import { isNegative } from "@/components/report/ReportAmount";
 import { cn } from "@/lib/utils";
 
-/** Sign checks on Rust's `minor` text, never arithmetic (CLAUDE.md rule 5, pages/budget.md). */
-const isZero = (minor: string) => /^-?0+$/.test(minor);
-const isNegative = (minor: string) => minor.startsWith("-") && !isZero(minor);
+import { isZero } from "./sign";
 
 type State = "unplanned" | "onPlan" | "over" | "under" | "incomeAbove" | "incomeBelow";
 
 /** pages/budget.md "Diferencia cells": the first matching row of its table wins. */
 function stateOf(kind: CategoryKind, { planned, diff }: PlanActualDto): State {
-  if (isZero(planned.minor)) return "unplanned";
-  if (isZero(diff.minor)) return "onPlan";
-  const below = isNegative(diff.minor);
+  if (isZero(planned)) return "unplanned";
+  if (isZero(diff)) return "onPlan";
+  const below = isNegative(diff);
   if (kind === "expense") return below ? "over" : "under";
   return below ? "incomeAbove" : "incomeBelow";
 }
