@@ -1,5 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, MoreHorizontalIcon, PencilIcon, PlusIcon } from "lucide-react";
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
@@ -16,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import type { TreeRow } from "./tree";
 import { MENU_TRIGGER_KEYS, useTreegridKeyboard, type TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
+import { useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 
 /** An inline rename in progress; `error` is the field message, already translated. */
 export interface Renaming {
@@ -49,9 +49,6 @@ const cellsOf = (row: TreeRow) => [true, !row.archived, !row.archived, true];
 
 type Kb = ReturnType<typeof useTreegridKeyboard>;
 
-const ROW = 36; // MASTER §4: rows are a fixed 36px, so they are not measured
-const VIRTUALIZE_ABOVE = 50; // MASTER §7: lists over 50 rows are virtualized
-
 /** A plain button in a one-widget cell keeps its own activation keys (Q-ui-categories-5). */
 const BUTTON_KEYS = ["Enter", " "] as const;
 
@@ -80,30 +77,9 @@ export function CategoryTree(props: CategoryTreeProps) {
     return false;
   };
 
-  // Virtualized like the kit's ReportGrid: only a window of rows is rendered, and the keyboard
-  // hook scrolls an off-window row in before focusing it.
-  const scrollRef = useRef<HTMLDivElement>(null);
-  /** Index of the roving tab stop's row, kept rendered wherever the window is. */
-  const pinned = useRef(-1);
-  const virtual = rows.length > VIRTUALIZE_ABOVE;
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW,
-    overscan: 10,
-    enabled: virtual,
-    // The region's current size, so the first virtual render (crossing 50 rows) already has a
-    // window and doesn't unmount every row for one frame (kit F42).
-    initialRect: { width: 0, height: scrollRef.current?.clientHeight ?? 0 },
-    // The tab stop's row stays rendered, so the tree always has its one tab stop and a focused
-    // row is never unmounted by scrolling (kit F1, F3).
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const pin = pinned.current;
-      if (pin < 0 || pin >= rows.length || indexes.includes(pin)) return indexes;
-      return [...indexes, pin].sort((a, b) => a - b);
-    },
-  });
+  // Virtualized above 50 rows by the kit (X-27): the tab stop's row stays rendered, and the
+  // keyboard hook scrolls an off-window row in before focusing it.
+  const view = useTreegridVirtualRows({ rows, rowKey: (r) => r.node.id, headerRows: 0 });
 
   const kb = useTreegridKeyboard({
     rows: rows.map((r) => ({
@@ -116,12 +92,9 @@ export function CategoryTree(props: CategoryTreeProps) {
     onToggle,
     onKey,
     suspended: renaming !== null,
-    scrollToRow: (index) => {
-      if (virtual && index >= 0 && index < rows.length) virtualizer.scrollToIndex(index);
-    },
+    scrollToRow: view.scrollToRow,
   });
-
-  pinned.current = kb.stop ? rows.findIndex((r) => r.node.id === kb.stop?.rowKey) : -1;
+  view.pin(kb.stop?.rowKey);
 
   // Focus requested by the page lands once its row is shown (after a refetch).
   const { setFocus } = kb;
@@ -132,32 +105,39 @@ export function CategoryTree(props: CategoryTreeProps) {
     }
   }, [focusRequest, rows, setFocus, onFocused]);
 
-  const items = virtual ? virtualizer.getVirtualItems() : [];
-  const shown = virtual ? items.map((item) => ({ row: rows[item.index]!, index: item.index })) : rows.map((row, index) => ({ row, index }));
-  const padTop = virtual ? (items[0]?.start ?? 0) : 0;
-  const padBottom = virtual ? virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0) : 0;
-  /** Height between a shown row and the one before it: non-zero only around the pinned row. */
-  const gapBefore = (i: number) => (virtual ? items[i]!.start - items[i - 1]!.end : 0);
-
   return (
-    <div ref={scrollRef} data-treegrid-scroll className="min-h-0 overflow-auto">
-      <div role="treegrid" aria-label={t("categories.title")} aria-rowcount={rows.length} className="flex flex-col" {...kb.gridProps}>
-        {padTop > 0 && <div aria-hidden style={{ height: padTop }} />}
-        {shown.map(({ row, index }, i) => (
-          <Fragment key={row.node.id}>
-          {i > 0 && gapBefore(i) > 0 && <div aria-hidden style={{ height: gapBefore(i) }} />}
-          <Row
-            row={row}
-            rowIndex={index + 1}
-            {...props}
-            renaming={renaming?.id === row.node.id ? renaming : null}
-            editing={renaming !== null}
-            kb={kb}
-          />
-          </Fragment>
-        ))}
-        {padBottom > 0 && <div aria-hidden style={{ height: padBottom }} />}
-      </div>
+    <div ref={view.scrollRef} data-treegrid-scroll className="min-h-0 overflow-auto">
+      <table
+        role="treegrid"
+        aria-label={t("categories.title")}
+        aria-rowcount={view.ariaRowCount}
+        className="w-full min-w-87 table-fixed border-collapse text-sm"
+        style={{ ["--row-ring" as string]: "color-mix(in oklab, var(--color-ring) 50%, transparent)" }}
+        {...kb.gridProps}
+      >
+        <colgroup>
+          <col />
+          <col className="w-9" />
+          <col className="w-9" />
+          <col className="w-9" />
+        </colgroup>
+        <tbody>
+          {view.renderRows(
+            (row, ariaRowIndex) => (
+              <Row
+                key={row.node.id}
+                row={row}
+                rowIndex={ariaRowIndex}
+                {...props}
+                renaming={renaming?.id === row.node.id ? renaming : null}
+                editing={renaming !== null}
+                kb={kb}
+              />
+            ),
+            4,
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -181,10 +161,18 @@ function Row({
   const { node, level, archived } = row;
   const id = node.id;
   const name = node.name;
-  const cellClass = "flex w-9 shrink-0 items-center justify-center";
-  const hover = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
+  // The row's hover surface and focus ring are drawn on its cells, as in the kit's ReportGrid:
+  // a <tr> paints no rounded corners or ring of its own.
+  const surface = "p-0 align-middle group-hover/row:bg-accent/50";
+  const ringEdge = {
+    first: "rounded-l-md group-focus-visible/row:shadow-[inset_3px_0_0_0_var(--row-ring),inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
+    middle: "group-focus-visible/row:shadow-[inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
+    last: "rounded-r-md group-focus-visible/row:shadow-[inset_-3px_0_0_0_var(--row-ring),inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
+  };
+  const cellClass = "flex h-9 items-center justify-center";
+  const hover = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100";
   return (
-    <div
+    <tr
       role="row"
       {...kb.rowProps(id)}
       // While a rename is open its input is the grid's one tab stop (ledger F18).
@@ -194,16 +182,16 @@ function Row({
       aria-posinset={row.posinset}
       aria-setsize={row.setsize}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
-      className="group hover:bg-accent/50 focus-visible:ring-ring/50 flex h-9 items-center rounded-md text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
+      className="group/row h-9 outline-none"
     >
-      <div
+      <td
         role="rowheader"
         {...kb.cellProps(id, 0)}
         tabIndex={renaming ? undefined : editing ? -1 : kb.cellProps(id, 0).tabIndex}
         title={name}
-        className="focus-visible:ring-ring/50 relative flex min-w-60 flex-1 items-center gap-1 self-stretch rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
-        style={{ paddingLeft: 12 + 16 * (level - 1) }}
+        className={cn(surface, ringEdge.first, "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px] focus-visible:ring-inset")}
       >
+        <div className="relative flex h-9 min-w-0 items-center gap-1" style={{ paddingLeft: 12 + 16 * (level - 1) }}>
         <span
           aria-hidden
           className="text-muted-foreground flex size-4 shrink-0 cursor-pointer items-center"
@@ -229,8 +217,10 @@ function Row({
             )}
           </span>
         )}
-      </div>
-      <div role="gridcell" className={cellClass}>
+        </div>
+      </td>
+      <td role="gridcell" className={cn(surface, ringEdge.middle)}>
+        <div className={cellClass}>
         {!archived && (
           <Button
             variant="ghost"
@@ -244,8 +234,10 @@ function Row({
             <PlusIcon aria-hidden />
           </Button>
         )}
-      </div>
-      <div role="gridcell" className={cellClass}>
+        </div>
+      </td>
+      <td role="gridcell" className={cn(surface, ringEdge.middle)}>
+        <div className={cellClass}>
         {!archived && (
           <Button
             variant="ghost"
@@ -259,8 +251,10 @@ function Row({
             <PencilIcon aria-hidden />
           </Button>
         )}
-      </div>
-      <div role="gridcell" className={cellClass}>
+        </div>
+      </td>
+      <td role="gridcell" className={cn(surface, ringEdge.last)}>
+        <div className={cellClass}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -293,8 +287,9 @@ function Row({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-    </div>
+        </div>
+      </td>
+    </tr>
   );
 }
 
