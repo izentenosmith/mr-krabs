@@ -31,6 +31,45 @@ export const esCL = {
     retry: "Reintentar",
     transactions: "Transacciones",
   },
+  period: {
+    label: "{{month}} {{year}}",
+    previousMonth: "Mes anterior",
+    nextMonth: "Mes siguiente",
+    previousYear: "Año anterior",
+    nextYear: "Año siguiente",
+    goToCurrent: "Ir al período actual ({{period}})",
+    month: {
+      "1": "Enero", "2": "Febrero", "3": "Marzo", "4": "Abril", "5": "Mayo", "6": "Junio",
+      "7": "Julio", "8": "Agosto", "9": "Septiembre", "10": "Octubre", "11": "Noviembre", "12": "Diciembre",
+    },
+    monthLower: {
+      "1": "enero", "2": "febrero", "3": "marzo", "4": "abril", "5": "mayo", "6": "junio",
+      "7": "julio", "8": "agosto", "9": "septiembre", "10": "octubre", "11": "noviembre", "12": "diciembre",
+    },
+    monthShort: {
+      "1": "ene", "2": "feb", "3": "mar", "4": "abr", "5": "may", "6": "jun",
+      "7": "jul", "8": "ago", "9": "sept", "10": "oct", "11": "nov", "12": "dic",
+    },
+    weekdayInitial: { "0": "D", "1": "L", "2": "M", "3": "X", "4": "J", "5": "V", "6": "S" },
+    /** A month inside running text: "noviembre 2026". */
+    inText: "{{month}} {{year}}",
+    shortWithYear: "{{month}} {{year}}",
+    range: "{{from}} – {{to}}",
+    rangeInText: "{{from}} a {{to}}",
+    dayOfMonth: "{{day}} de {{month}}",
+  },
+  report: {
+    credit: "crédito",
+    creditHint: "Las devoluciones superaron los gastos",
+    archived: "Archivada",
+    sectionIncome: "Ingresos",
+    sectionExpense: "Gastos",
+    excluded: {
+      count_one: "{{count}} movimiento en {{currency}} sin convertir",
+      count_other: "{{count}} movimientos en {{currency}} sin convertir",
+      line: "{{counts}} en {{period}} · No se incluyen en los totales.",
+    },
+  },
   language: {
     label: "Idioma",
   },
