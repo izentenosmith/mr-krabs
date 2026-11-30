@@ -292,8 +292,44 @@ describe("modified Enter on a widget cell (F55)", () => {
     render(<W />);
     const trigger = screen.getByRole("button", { name: "m" });
     trigger.focus();
-    fireEvent.keyDown(trigger, { key: "Enter", metaKey: true });
-    await act(async () => {});
-    expect(screen.queryByRole("menu")).toBeNull();
+    // Outer shortcuts still see it: prevented, never stopped (DEC-44 F7).
+    const outer = vi.fn();
+    document.addEventListener("keydown", outer);
+    // Checked after each key: two toggles in a row would cancel out (DEC-44 F5).
+    for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+      fireEvent.keyDown(trigger, { key: "Enter", ...mod });
+      // No menu, waited for as long as the plain-Enter control below takes to open one.
+      await expect(screen.findByRole("menu", {}, { timeout: 300 })).rejects.toThrow();
+    }
+    document.removeEventListener("keydown", outer);
+    expect(outer).toHaveBeenCalledTimes(2);
+    expect(outer.mock.calls[0]![0].defaultPrevented).toBe(true);
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+  });
+
+  it("⌘/Ctrl+Enter toggles no row (F56)", () => {
+    const onToggle = vi.fn();
+    const rows: TreegridRowModel[] = [{ key: "g", level: 1, expanded: true, cells: [true] }];
+    function T() {
+      const kb = useTreegridKeyboard({ rows, onToggle });
+      return (
+        <div role="treegrid" aria-label="t" {...kb.gridProps}>
+          <div role="row" aria-label="g" {...kb.rowProps("g")}>
+            <span role="gridcell" aria-label="g-0" {...kb.cellProps("g", 0)} />
+          </div>
+        </div>
+      );
+    }
+    render(<T />);
+    const row = screen.getByRole("row", { name: "g" });
+    row.focus();
+    fireEvent.keyDown(row, { key: "Enter", metaKey: true });
+    const header = screen.getByRole("gridcell", { name: "g-0" });
+    header.focus();
+    fireEvent.keyDown(header, { key: "Enter", ctrlKey: true });
+    expect(onToggle).not.toHaveBeenCalled();
+    fireEvent.keyDown(header, { key: "Enter" });
+    expect(onToggle).toHaveBeenCalledWith("g", false);
   });
 });

@@ -198,10 +198,29 @@ export function useTreegridKeyboard({
   // not, because the element stays the active element.
   const lastFocused = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const inGrid = (el: EventTarget | null) =>
-      el instanceof Node && [...elements.current.values()].some((g) => g === el || g.contains(el));
+    /** The row or cell that holds `el` (a cell wins over its row), as a focus position. */
+    const ownerOf = (el: EventTarget | null): TreegridFocus | null => {
+      if (!(el instanceof Node)) return null;
+      let owner: TreegridFocus | null = null;
+      for (const [key, g] of elements.current) {
+        if (g !== el && !g.contains(el)) continue;
+        const [rowKey = "", col = "row"] = key.split("\u0000");
+        const at = { rowKey, col: col === "row" ? null : Number(col) };
+        if (!owner || owner.col === null) owner = at;
+      }
+      return owner;
+    };
     const onFocusIn = (e: FocusEvent) => {
-      lastFocused.current = inGrid(e.target) ? (e.target as HTMLElement) : null;
+      const owner = ownerOf(e.target);
+      lastFocused.current = owner ? (e.target as HTMLElement) : null;
+      // Focus that lands inside a cell some other way (a click on its button, a menu handing
+      // focus back) moves the roving stop there too, so the restore and the pinned row follow
+      // where the user is (DEC-44 F1, F2).
+      const now = latest.current.focus;
+      if (owner && (!now || now.rowKey !== owner.rowKey || now.col !== owner.col)) {
+        setFocusState(owner);
+        lastIndex.current = latest.current.rows.findIndex((r) => r.key === owner.rowKey);
+      }
     };
     const onFocusOut = (e: FocusEvent) => {
       if (e.relatedTarget !== null) return; // a focusin follows and decides

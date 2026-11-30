@@ -428,7 +428,8 @@ it("F53: focus that went to a portal menu and back to a cell's button is restore
       <button id="portal">portal</button>
     </>,
   );
-  expect(document.activeElement?.closest("[role=treegrid]")).not.toBeNull();
+  // Restored beside the removed row, not just anywhere in the grid (DEC-44 F3).
+  expect(document.activeElement?.closest("tr")).toBe(screen.getByRole("row", { name: /^Cat c3 / }));
 });
 
 it("F54: a window blur (app switch) is not a departure: a later refetch still restores focus", async () => {
@@ -441,4 +442,36 @@ it("F54: a window blur (app switch) is not a departure: a later refetch still re
   await act(async () => {});
   rerender(<G rows={makeRows(5, { drop: 2 })} />);
   expect(screen.getByRole("row", { name: /^Cat c3 / })).toHaveFocus();
+});
+
+/** Rows whose cell holds a button (a menu trigger or action), focusable by mouse. */
+function WithButtons({ rows }: { rows: Rows }) {
+  const columns = useMemo<ReportGridColumn<D>[]>(
+    () => [{ id: "a", header: "A", minWidth: 80, cell: (r) => <button tabIndex={-1}>{`btn ${r.key}`}</button> }],
+    [],
+  );
+  return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={rows} />;
+}
+
+it("DEC-44 F1: focus on a cell's button moves the grid's focus there, so a removal restores beside it", () => {
+  const { rerender } = render(<WithButtons rows={makeRows(10)} />);
+  screen.getByRole("row", { name: /^Cat c2 / }).focus();
+  screen.getByRole("button", { name: "btn c7" }).focus(); // a mouse click on c7's button
+  rerender(<WithButtons rows={makeRows(10, { drop: 7 })} />);
+  expect(document.activeElement?.closest("tr")).toBe(screen.getByRole("row", { name: /^Cat c8 / }));
+});
+
+it("DEC-44 F2: a button's row scrolled out of view stays rendered, and a later refetch pulls nothing in", async () => {
+  const { rerender } = render(<WithButtons rows={makeRows(80)} />);
+  screen.getByRole("row", { name: /^Cat c2 / }).focus();
+  act(() => scroller().scrollTo({ top: 36 * 38 }));
+  await frames();
+  const btn = screen.getByRole("button", { name: "btn c40" });
+  btn.focus();
+  act(() => scroller().scrollTo({ top: 0 }));
+  await frames();
+  expect(btn.isConnected).toBe(true); // its row is the tab stop now, so it stays pinned
+  expect(btn).toHaveFocus();
+  rerender(<WithButtons rows={makeRows(80)} />);
+  expect(btn).toHaveFocus();
 });
