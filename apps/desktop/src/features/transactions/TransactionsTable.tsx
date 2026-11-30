@@ -119,12 +119,15 @@ export function TransactionsTable({
   // virtualized against the window; the body's offset from the page top is the margin (F7).
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
-  // Re-measured after every render: content above the table (an alert) can move it (#31 F37).
-  // Setting the same number again doesn't re-render.
+  // Re-measured whenever the page's layout changes: content above the table (an alert) can
+  // move it after mount (#31 F37).
   useLayoutEffect(() => {
-    const top = bodyRef.current?.getBoundingClientRect().top ?? 0;
-    setScrollMargin(top + window.scrollY);
-  });
+    const measure = () => setScrollMargin((bodyRef.current?.getBoundingClientRect().top ?? 0) + window.scrollY);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(document.body);
+    return () => observer?.disconnect();
+  }, []);
   const virtualizer = useWindowVirtualizer({
     count: modelRows.length,
     estimateSize: () => ROW_HEIGHT,

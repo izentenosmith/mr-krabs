@@ -1,5 +1,5 @@
 // #31 F35–F39: the virtualized table's row hint, scroll margin and arrow navigation.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TxRowDto } from "@mr-krabs/api-client";
 
 import { TransactionsTable } from "./TransactionsTable";
@@ -36,8 +36,20 @@ const table = (rows: TxRowDto[]) => (
   <TransactionsTable rows={rows} hasMore={false} loadingMore={false} onLoadMore={() => {}} onOpen={() => {}} />
 );
 
+// jsdom has no ResizeObserver: record callbacks so a test can report a layout change.
+const resized: Array<() => void> = [];
+globalThis.ResizeObserver = class {
+  constructor(private cb: () => void) {}
+  observe() {
+    resized.push(this.cb);
+  }
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 let bodyTop = 100;
 beforeEach(() => {
+  resized.length = 0;
   seen.options.length = 0;
   bodyTop = 100;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -64,7 +76,8 @@ it("F37/F38: the scroll margin is the body's offset, re-measured when content ab
   // Rows are placed relative to the body: item.start − scrollMargin = index × 36.
   expect(screen.getByRole("row", { name: /Fila 1\b/ }).style.transform).toBe("translateY(0px)");
   expect(screen.getByRole("row", { name: /Fila 2\b/ }).style.transform).toBe("translateY(36px)");
-  bodyTop = 180; // an alert appeared above the table
+  bodyTop = 180; // an alert appeared above the table: the page's layout changed
+  act(() => resized.forEach((cb) => cb()));
   rerender(table([make(1), make(2)]));
   expect(seen.options.at(-1)?.scrollMargin).toBe(180);
   expect(screen.getByRole("row", { name: /Fila 2\b/ }).style.transform).toBe("translateY(36px)");
