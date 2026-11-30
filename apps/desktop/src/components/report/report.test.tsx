@@ -85,7 +85,9 @@ describe("DrillDownLink (F11)", () => {
     const link = await screen.findByRole("link", { name: "$1, ver movimientos de Comida, noviembre 2026" });
     expect(link).toHaveAttribute("tabindex", "-1");
     expect(link).toHaveAttribute("href", expect.stringContaining("categoryId=c1"));
-    expect(link.className).toContain("in-focus-visible:underline");
+    // Underlined only while its own cell (td) has keyboard focus, not on row focus (F49).
+    expect(link.className).toContain("[td:focus-visible_&]:underline");
+    expect(link.className).not.toContain("in-focus-visible");
     expect(link).toHaveClass("text-foreground");
   });
 });

@@ -1,4 +1,6 @@
 import {
+  Fragment,
+  isValidElement,
   useImperativeHandle,
   useMemo,
   useState,
@@ -84,9 +86,16 @@ const HEADER_KEY = "header";
 // A stable default, so the row memos don't recompute on every render.
 const NO_SUMMARY: never[] = [];
 
-/** Content that renders nothing: the cell is empty and never takes focus (F32). */
-const isEmpty = (content: ReactNode | null) =>
-  content === null || content === undefined || content === false || content === "";
+/** Content that renders nothing: the cell is empty and never takes focus (F32, F51). */
+const isEmpty = (content: ReactNode | null): boolean =>
+  content === null ||
+  content === undefined ||
+  typeof content === "boolean" ||
+  content === "" ||
+  (Array.isArray(content) && content.every(isEmpty)) ||
+  (isValidElement<{ children?: ReactNode }>(content) &&
+    content.type === Fragment &&
+    isEmpty(content.props.children ?? null));
 
 /** What a column's `cell` sees of a row; a section row has no cells. */
 function dataRow<R>(r: ReportGridRow<R>): ReportGridDataRow<R> | null {

@@ -270,15 +270,19 @@ export function useTreegridKeyboard({
     }
     const move = treegridMove(latest.current.rows, at, e);
     if (move.type === "none") return;
+    // ⌘/Ctrl+Enter is not an activation: neither the page's nor the default runs, and the key
+    // stays free for outer shortcuts (F44).
+    if (move.type === "activate" && (e.metaKey || e.ctrlKey)) return;
     e.preventDefault();
     e.stopPropagation();
     if (move.type === "toggle") onToggle(move.rowKey, move.expanded);
     else if (move.type === "focus") setFocus(move.at, { dom: true });
     else if (!onActivate?.(move.at)) {
       const el = elements.current.get(elementKey(move.at.rowKey, move.at.col));
-      // ⌘/Ctrl+Enter is not an activation; an aria-disabled control is never pressed (F35).
-      if (e.metaKey || e.ctrlKey) return;
-      el?.querySelector<HTMLElement>('a[href], button:not([disabled]):not([aria-disabled="true"])')?.click();
+      // An aria-disabled link or button is never pressed (F35, F45).
+      el?.querySelector<HTMLElement>(
+        'a[href]:not([aria-disabled="true"]), button:not([disabled]):not([aria-disabled="true"])',
+      )?.click();
     }
   };
 
@@ -293,6 +297,17 @@ export function useTreegridKeyboard({
       tabIndex: isStop ? 0 : -1,
       ref: register(elementKey(at.rowKey, at.col)),
       onKeyDown: onKeyDown(at, widgetKeys),
+      // Focus that leaves the grid for anything, the body included, while this element stays
+      // in the document is a real departure: a later refetch must not pull it back (F43).
+      // An element removed by a re-render keeps `lastFocused`, so the rows effect restores.
+      onBlur: (e: React.FocusEvent) => {
+        const left = e.currentTarget as HTMLElement;
+        const to = e.relatedTarget as HTMLElement | null;
+        if (to && [...elements.current.values()].includes(to)) return;
+        queueMicrotask(() => {
+          if (left.isConnected && lastFocused.current === left) lastFocused.current = null;
+        });
+      },
       onFocus: (e: React.FocusEvent) => {
         if (e.target !== e.currentTarget) return;
         lastFocused.current = e.currentTarget as HTMLElement;
