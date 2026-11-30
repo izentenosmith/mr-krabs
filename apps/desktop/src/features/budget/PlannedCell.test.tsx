@@ -1,6 +1,7 @@
 // The in-cell Planificado editor (pages/budget.md "Planificado cells"), through a host that
 // plays the page: two cells, a commit that answers what the test says, and a log of where
 // the page was asked to move focus.
+import { useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { PlannedCell } from "./PlannedCell";
@@ -193,5 +194,47 @@ describe("PlannedCell + usePlannedEdit", () => {
     fireEvent.keyDown(input(), { key: "ArrowLeft" });
     fireEvent.keyDown(input(), { key: "Home" });
     expect(outer).not.toHaveBeenCalled();
+  });
+
+  it("a cell that unmounts with new text sends it as a blur would; with nothing to send it just closes", async () => {
+    function Toggle({ commit, closed }: { commit: Answer; closed: (k: string, w: CloseReason) => void }) {
+      const editor = usePlannedEdit({ commit, onClosed: closed });
+      const [shown, setShown] = useState(true);
+      return (
+        <>
+          {shown && (
+            <PlannedCell
+              display="$1"
+              name="$1, editar planificado de Uno"
+              inputLabel="Planificado de Uno"
+              currency="CLP"
+              edit={editor.editFor("u")}
+              onStart={(i) => editor.start("u", "$1", i)}
+              onChange={editor.change}
+              onCommit={editor.commit}
+              onCancel={editor.cancel}
+              onDiscard={editor.discard}
+            />
+          )}
+          <button type="button" onClick={() => setShown((v) => !v)}>
+            toggle
+          </button>
+          <span>{editor.editing ? "open" : "closed"}</span>
+        </>
+      );
+    }
+    const commit = vi.fn<Answer>(() => Promise.resolve({ status: "saved" }));
+    render(<Toggle commit={commit} closed={() => {}} />);
+    fireEvent.doubleClick(cellButton(/Uno/));
+    fireEvent.change(input(), { target: { value: "5" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "toggle" })));
+    expect(commit).toHaveBeenCalledWith("u", "5");
+    expect(screen.getByText("closed")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    fireEvent.doubleClick(cellButton(/Uno/));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "toggle" })));
+    expect(commit).toHaveBeenCalledTimes(1); // unchanged text: nothing sent
+    expect(screen.getByText("closed")).toBeInTheDocument();
   });
 });

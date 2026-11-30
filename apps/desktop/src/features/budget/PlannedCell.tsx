@@ -69,12 +69,16 @@ export function PlannedCell({
     if (error) input.current?.focus(); // a blur commit's error takes focus back
   }, [error]);
 
-  // Unmounting with an edit open (year mode, a collapsed row) ends that edit.
-  const discardOnUnmount = useRef({ opened, onDiscard });
-  discardOnUnmount.current = { opened, onDiscard };
+  // Unmounting with an edit open (year mode, a collapsed or scrolled-out row) is a blur: new
+  // text is sent, and an edit with nothing left to send (unchanged, or rejected) ends.
+  const onUnmount = useRef({ opened, onCommit, onDiscard });
+  onUnmount.current = { opened, onCommit, onDiscard };
   useEffect(
     () => () => {
-      if (discardOnUnmount.current.opened) discardOnUnmount.current.onDiscard();
+      const { opened: open, onCommit: commit, onDiscard: discard } = onUnmount.current;
+      if (!open) return;
+      commit("blur");
+      discard(); // a no-op once the commit above is saving
     },
     [],
   );
