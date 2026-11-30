@@ -9,6 +9,7 @@ import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
+import { isZero } from "@/components/report/ReportAmount";
 import { Button } from "@/components/ui/button";
 import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
@@ -22,7 +23,6 @@ import { StatTiles } from "./StatTiles";
 // M2 reads the combined view (budget.md "View and scope"); the lens switcher is M3's.
 const VIEW: View = "combined";
 
-const isZero = (m: { minor: string }) => m.minor === "0";
 
 /** dashboard.md "No amounts": every amount zero and no excluded currency. */
 function cashFlowIsEmpty(c: CashFlowDto) {

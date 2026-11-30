@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import type { CalendarDto, CategoryKind, MoneyDto } from "@mr-krabs/api-client";
 
 import { DrillDownLink } from "@/components/report/DrillDownLink";
-import { ReportAmount, creditSuffix } from "@/components/report/ReportAmount";
+import { ReportAmount, creditSuffix, isZero } from "@/components/report/ReportAmount";
 import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { dayOf, weekdayOf } from "@/lib/period";
@@ -36,7 +36,6 @@ export interface CalendarGridProps {
   busy?: boolean;
 }
 
-const isZero = (m: MoneyDto) => m.minor === "0";
 const dayColumn = (d: number) => `d${d}`;
 
 /** Whether every amount in the month is zero (calendar.md "No amounts"). */
