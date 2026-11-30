@@ -209,3 +209,25 @@ describe("TxDialog", () => {
     expect(d.getByLabelText("Categoría")).toHaveAttribute("aria-invalid", "true");
   });
 });
+
+describe("TxDialog preset (calendar quick-add, calendar.md)", () => {
+  it("opens in create mode with the preset date, kind and category", () => {
+    const { d } = renderDialog({ preset: { date: "2026-11-12", kind: "income", categoryId: "c2" } });
+    expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-12");
+    expect(d.getByRole("radio", { name: "Ingreso" })).toBeChecked();
+    expect(d.getByLabelText("Categoría")).toHaveValue("c2");
+  });
+
+  it("drops a preset category the kind's list doesn't offer (an archived row passes none)", () => {
+    const { d } = renderDialog({ preset: { date: "2026-11-03", kind: "expense", categoryId: "gone" } });
+    expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-03");
+    expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
+    expect(d.getByLabelText("Categoría")).toHaveValue("");
+  });
+
+  it("a date-only preset keeps the expense default", () => {
+    const { d } = renderDialog({ preset: { date: "2026-11-01" } });
+    expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-01");
+    expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
+  });
+});

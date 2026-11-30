@@ -12,7 +12,7 @@ import {
   type View,
 } from "@mr-krabs/api-client";
 
-import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
@@ -43,21 +43,6 @@ const NO_ROWS: TxRowDto[] = [];
 // M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
 const VIEW: View = "combined";
 const UNDO_MS = 8000; // MASTER §7.2 undo toast
-
-/** A failed load: the code's copy (MASTER §7.1) and a retry. */
-function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <ErrorAlert>
-        <p>{t(errorCopyKey(ApiError.from(error).code))}</p>
-      </ErrorAlert>
-      <Button variant="outline" onClick={onRetry}>
-        {t("shell.retry")}
-      </Button>
-    </div>
-  );
-}
 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };

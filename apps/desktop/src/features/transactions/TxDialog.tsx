@@ -11,6 +11,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { today } from "@/lib/period";
 
 const TYPES = ["expense", "income", "transfer"] as const satisfies readonly NewTxInput["type"][];
 
@@ -89,6 +90,13 @@ function keepsCategory(categories: CategoryOptions, initial: TxDetailDto) {
   return list === undefined || list.some((c) => c.id === initial.categoryId);
 }
 
+/** calendar.md quick-add: the day's date, and the row's kind and category when it has them. */
+export interface TxPreset {
+  date: string;
+  kind?: "expense" | "income";
+  categoryId?: string;
+}
+
 export interface TxDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -97,26 +105,24 @@ export interface TxDialogProps {
   accounts: AccountDto[];
   categories: CategoryOptions;
   onSubmit: (input: NewTxInput) => Promise<void>;
+  /** Create mode only: a quick-add's day, and the kind and category of the row it came from. */
+  preset?: TxPreset;
   /** Edit mode only: deletes the transaction (undo is offered by the caller). */
   onDelete?: () => Promise<void>;
 }
 
-/** Today's civil date (`YYYY-MM-DD`) in local time, the dialog's default date. */
-function today() {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-function defaults(categories: CategoryOptions, initial?: TxDetailDto): FormValues {
+function defaults(categories: CategoryOptions, initial?: TxDetailDto, preset?: TxPreset): FormValues {
   if (!initial || initial.kind === "opening_balance") {
+    const type = preset?.kind ?? "expense";
+    // Only a category the picker offers for that kind (an archived one has left it, DEC-30).
+    const offered = listFor(categories, type)?.some((c) => c.id === preset?.categoryId);
     return {
-      type: "expense",
+      type,
       accountId: "",
-      categoryId: "",
+      categoryId: offered ? (preset?.categoryId ?? "") : "",
       toAccountId: "",
       amount: "",
-      date: today(),
+      date: preset?.date ?? today(),
       description: "",
       memo: "",
     };
@@ -196,13 +202,14 @@ export function TxDialog({
   initial,
   accounts,
   categories,
+  preset,
   onSubmit,
   onDelete,
 }: TxDialogProps) {
   const { t } = useTranslation();
   const { register, handleSubmit, watch, setError, setValue, getValues, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: defaults(categories, initial),
+    defaultValues: defaults(categories, initial, preset),
   });
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
