@@ -24,7 +24,7 @@ mod calendar;
 mod cash_flow;
 mod flows;
 mod matrix;
-mod period;
+pub(crate) mod period;
 mod spending;
 mod tree;
 

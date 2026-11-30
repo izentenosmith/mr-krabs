@@ -6,6 +6,7 @@
 
 mod accounts;
 pub mod api;
+mod budgets;
 mod categories;
 pub mod commands;
 mod household;

@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use mrk_domain::{
-    AccountInfo, CategoryTree, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegField,
-    LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles,
+    AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegField, LegStatus,
+    NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles,
     validate_civil_date,
 };
 use mrk_money::Money;
@@ -14,6 +14,7 @@ use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{self, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View};
+use crate::categories::category_tree_of;
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
@@ -316,7 +317,7 @@ impl App {
                 "categoryId is not a UUID",
             ));
         }
-        CategoryTree::new(&self.report_categories()?)
+        category_tree_of(&self.store.category_rows()?)?
             .subtree(id)
             .map(|ids| ids.into_iter().map(str::to_owned).collect())
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no category {id}")))

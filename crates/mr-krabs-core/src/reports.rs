@@ -3,13 +3,11 @@
 //! wire DTOs, formatted in Rust (X-17). Inputs are checked here so each refusal names its
 //! field; the report functions check them again.
 
-use std::collections::BTreeMap;
-
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
-    AccountKind, BudgetMatrix, CategoryKind as Kind, Cell, Excluded, MatrixMonth, ReportAccount,
-    ReportBudgetLine, ReportCategory, ReportData, ReportError, ReportPosting, Scope, TreeRow,
-    Viewer, archived_in_effect,
+    AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
+    ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportPosting, Scope, TreeRow,
+    Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::DatedPosting;
@@ -21,6 +19,7 @@ use crate::api::{
     CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind, ExcludedDto,
     MonthCalendarQuery, PercentDto, PlanActualDto, ReportCategoryDto, SpendingQuery, View,
 };
+use crate::categories::live_categories;
 use crate::support::{command, currency_code, field_error, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -34,7 +33,10 @@ impl App {
             let m = report::budget_matrix(&data, &self.viewer(query.view)?, i32::from(year))
                 .map_err(report_error)?;
             let base = data.base;
-            let categories = category_dtos(m.rows.iter().map(|r| &r.category));
+            let categories = category_dtos(
+                &CategoryTree::new(&data.categories),
+                m.rows.iter().map(|r| &r.category),
+            );
             let rows = m
                 .rows
                 .iter()
@@ -72,7 +74,10 @@ impl App {
             let data = self.report_data(m, m, false)?;
             let c = report::month_calendar(&data, &self.viewer(query.view)?, &query.month)
                 .map_err(report_error)?;
-            let categories = category_dtos(c.rows.iter().map(|r| &r.category));
+            let categories = category_dtos(
+                &CategoryTree::new(&data.categories),
+                c.rows.iter().map(|r| &r.category),
+            );
             Ok(CalendarDto {
                 month: c.month,
                 view: query.view,
@@ -151,7 +156,10 @@ impl App {
                 &to.last_day(),
             )
             .map_err(report_error)?;
-            let categories = category_dtos(s.rows.iter().map(|r| &r.category));
+            let categories = category_dtos(
+                &CategoryTree::new(&data.categories),
+                s.rows.iter().map(|r| &r.category),
+            );
             let rows = s
                 .rows
                 .iter()
@@ -173,25 +181,6 @@ impl App {
                 excluded: excluded_dtos(&s.excluded),
             })
         })
-    }
-
-    /// Every live category, as the report tree reads it.
-    pub(crate) fn report_categories(&self) -> Result<Vec<ReportCategory>, ApiError> {
-        self.store
-            .category_rows()?
-            .into_iter()
-            .filter(|c| !c.deleted)
-            .map(|c| {
-                Ok(ReportCategory {
-                    kind: domain_kind(&c.kind)?,
-                    id: c.id,
-                    parent_id: c.parent_id,
-                    archived: c.is_archived,
-                    sort_order: c.sort_order,
-                    name: c.name,
-                })
-            })
-            .collect()
     }
 
     /// What a report over the months `first..=last` reads: the live categories and accounts,
@@ -241,7 +230,7 @@ impl App {
         };
         Ok(ReportData {
             base,
-            categories: self.report_categories()?,
+            categories: live_categories(&self.store.category_rows()?)?,
             accounts,
             postings,
             budget_lines,
@@ -305,43 +294,25 @@ fn scope(code: &str, owner: Option<String>) -> Result<Scope, ApiError> {
     }
 }
 
-fn domain_kind(code: &str) -> Result<Kind, ApiError> {
-    match code {
-        "income" => Ok(Kind::Income),
-        "expense" => Ok(Kind::Expense),
-        other => Err(ApiError::internal(format!(
-            "unknown category kind {other:?}"
-        ))),
-    }
-}
-
 /// Report rows as DTOs, in the order given. `isArchived` is effective (X-19): the category
-/// or any ancestor it is placed under is archived (`mrk_domain::archived_in_effect`).
-fn category_dtos<'a>(rows: impl Iterator<Item = &'a TreeRow>) -> Vec<ReportCategoryDto> {
-    let rows: Vec<&TreeRow> = rows.collect();
-    let parents: BTreeMap<String, Option<String>> = rows
-        .iter()
-        .map(|r| (r.id.clone(), r.parent_id.clone()))
-        .collect();
-    let own: BTreeMap<&str, bool> = rows.iter().map(|r| (r.id.as_str(), r.archived)).collect();
-    rows.iter()
-        .map(|r| ReportCategoryDto {
-            id: r.id.clone(),
-            parent_id: r.parent_id.clone(),
-            depth: r.depth,
-            kind: match r.kind {
-                Kind::Income => CategoryKind::Income,
-                Kind::Expense => CategoryKind::Expense,
-            },
-            name: r.name.clone(),
-            is_archived: archived_in_effect(
-                &parents,
-                |c| own.get(c).copied().unwrap_or(false),
-                &r.id,
-            ),
-            is_group: r.is_group,
-        })
-        .collect()
+/// or any ancestor it is placed under is archived — asked of `tree`, the one rule (X-24).
+fn category_dtos<'a>(
+    tree: &CategoryTree,
+    rows: impl Iterator<Item = &'a TreeRow>,
+) -> Vec<ReportCategoryDto> {
+    rows.map(|r| ReportCategoryDto {
+        id: r.id.clone(),
+        parent_id: r.parent_id.clone(),
+        depth: r.depth,
+        kind: match r.kind {
+            Kind::Income => CategoryKind::Income,
+            Kind::Expense => CategoryKind::Expense,
+        },
+        name: r.name.clone(),
+        is_archived: tree.archived_in_effect(&r.id),
+        is_group: r.is_group,
+    })
+    .collect()
 }
 
 fn plan_actual(c: &Cell) -> PlanActualDto {

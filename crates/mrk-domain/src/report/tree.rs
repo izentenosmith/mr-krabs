@@ -127,6 +127,20 @@ impl CategoryTree {
         )
     }
 
+    /// Whether `id` is archived in effect: it or an ancestor as placed (X-16) is archived
+    /// (X-19: archive cascades at read time). `false` for an id outside the tree. The one copy
+    /// of this rule (X-24): pickers, the category commands, budgets and reports all ask here.
+    pub fn archived_in_effect(&self, id: &str) -> bool {
+        let mut cur = self.get(id);
+        while let Some(row) = cur {
+            if row.archived {
+                return true;
+            }
+            cur = row.parent_id.as_deref().and_then(|p| self.get(p));
+        }
+        false
+    }
+
     /// Rolls `own` amounts up the tree: every row = its own amount + all its descendants'.
     /// Every row of the tree is in the result (zero when nothing is under it); amounts on ids
     /// outside the tree are ignored. All amounts must be in `base`.
@@ -164,14 +178,42 @@ impl CategoryTree {
 mod tests {
     use super::*;
 
-    fn cat(id: &str, parent: Option<&str>, sort: i64) -> ReportCategory {
+    fn cat(id: &str, parent: Option<&str>, archived: bool) -> ReportCategory {
         ReportCategory {
             id: id.into(),
             parent_id: parent.map(Into::into),
             kind: CategoryKind::Expense,
-            archived: false,
-            sort_order: sort,
+            archived,
+            sort_order: 0,
             name: id.into(),
+        }
+    }
+
+    fn sorted(id: &str, parent: Option<&str>, sort: i64) -> ReportCategory {
+        ReportCategory {
+            sort_order: sort,
+            ..cat(id, parent, false)
+        }
+    }
+
+    #[test]
+    fn archived_in_effect_follows_the_placed_ancestors() {
+        let tree = CategoryTree::new(&[
+            cat("root", None, true),
+            cat("mid", Some("root"), false),
+            cat("leaf", Some("mid"), false),
+            cat("other", None, false),
+            // Parent not among the rows: a root, so nothing above it can archive it.
+            cat("orphan", Some("gone"), false),
+            // A cycle is cut, so the walk ends.
+            cat("x", Some("y"), false),
+            cat("y", Some("x"), false),
+        ]);
+        for id in ["root", "mid", "leaf"] {
+            assert!(tree.archived_in_effect(id), "{id}");
+        }
+        for id in ["other", "orphan", "x", "y", "unknown"] {
+            assert!(!tree.archived_in_effect(id), "{id}");
         }
     }
 
@@ -180,11 +222,11 @@ mod tests {
     #[test]
     fn subtree_is_the_root_and_all_its_descendants() {
         let tree = CategoryTree::new(&[
-            cat("housing", None, 2),
-            cat("delivery", Some("food"), 2),
-            cat("organic", Some("super"), 1),
-            cat("super", Some("food"), 1),
-            cat("food", None, 1),
+            sorted("housing", None, 2),
+            sorted("delivery", Some("food"), 2),
+            sorted("organic", Some("super"), 1),
+            sorted("super", Some("food"), 1),
+            sorted("food", None, 1),
         ]);
         assert_eq!(
             tree.subtree("food"),

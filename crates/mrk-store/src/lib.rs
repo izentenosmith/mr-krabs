@@ -10,6 +10,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 mod accounts;
+mod budgets;
 mod categories;
 mod change_log;
 mod entries;
