@@ -1075,3 +1075,55 @@ describe("U1 Categories page — iteration 1 remediation", () => {
     expect(api.category.tree.mock.calls.every(([q]) => (q?.kind ?? null) === null)).toBe(true);
   });
 });
+
+describe("U1 Categories page — virtualized above 50 rows (MASTER §7, ledger F31)", () => {
+  // jsdom lays nothing out: give the tree's scroll region a 1024×700 window's height, and
+  // make scrollTo move scrollTop and fire scroll as a browser does (the kit's ReportGrid tests do the same).
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-treegrid-scroll") ? 576 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-treegrid-scroll") ? 80 * 36 : 0;
+    });
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, opts?: ScrollToOptions | number) {
+      const top = typeof opts === "object" ? (opts.top ?? this.scrollTop) : this.scrollTop;
+      Object.defineProperty(this, "scrollTop", { value: top, configurable: true, writable: true });
+      this.dispatchEvent(new Event("scroll"));
+    } as HTMLElement["scrollTo"];
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
+  });
+
+  const many = (n: number) => Array.from({ length: n }, (_, i) => node(`k${i}`, `Cat ${i}`, [], { sortOrder: i }));
+
+  it("renders every row up to 50, and only a window above that, with the full row count announced", async () => {
+    api.category.tree.mockResolvedValue(many(50));
+    const view = renderApp("/categories");
+    expect((await grid()).getAllByRole("rowheader")).toHaveLength(50);
+    view.unmount();
+    api.category.tree.mockResolvedValue(many(80));
+    renderApp("/categories");
+    const g = await grid();
+    expect(g.getAllByRole("rowheader").length).toBeLessThan(80);
+    expect(screen.getByRole("treegrid")).toHaveAttribute("aria-rowcount", "80");
+    expect(rowOf("Cat 0")).toHaveAttribute("aria-rowindex", "1");
+  });
+
+  it("⌘↓ and ⌘↑ reach the last and first rows even outside the rendered window", async () => {
+    api.category.tree.mockResolvedValue(many(80));
+    renderApp("/categories");
+    await grid();
+    expect(screen.queryByRole("rowheader", { name: "Cat 79" })).toBeNull();
+    const first = rowOf("Cat 0");
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowDown", metaKey: true });
+    await screen.findByRole("rowheader", { name: "Cat 79" });
+    await waitFor(() => expect(rowOf("Cat 79")).toHaveFocus());
+    expect(rowOf("Cat 79")).toHaveAttribute("aria-rowindex", "80");
+    fireEvent.keyDown(rowOf("Cat 79"), { key: "ArrowUp", metaKey: true });
+    await waitFor(() => expect(rowOf("Cat 0")).toHaveFocus());
+  });
+});

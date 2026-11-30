@@ -245,8 +245,9 @@ export function CategoriesPage() {
           {t("categories.new")}
         </Button>
       </header>
-      <div className="flex max-w-[720px] flex-col gap-2">
-        <Card className="gap-0 rounded-lg p-1 shadow-none" aria-busy={tree.isPending || undefined}>
+      {/* The card shrinks to the page and the tree scrolls inside it (virtualized above 50 rows). */}
+      <div className="flex min-h-0 max-w-[720px] flex-1 flex-col gap-2">
+        <Card className="min-h-0 gap-0 rounded-lg p-1 shadow-none" aria-busy={tree.isPending || undefined}>
           {notAvailable ? (
             <NotAvailable className="justify-center p-8" />
           ) : tree.isPending ? (

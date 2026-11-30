@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, MoreHorizontalIcon, PencilIcon, PlusIcon } from "lucide-react";
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
@@ -48,6 +49,9 @@ const cellsOf = (row: TreeRow) => [true, !row.archived, !row.archived, true];
 
 type Kb = ReturnType<typeof useTreegridKeyboard>;
 
+const ROW = 36; // MASTER §4: rows are a fixed 36px, so they are not measured
+const VIRTUALIZE_ABOVE = 50; // MASTER §7: lists over 50 rows are virtualized
+
 /** A plain button in a one-widget cell keeps its own activation keys (Q-ui-categories-5). */
 const BUTTON_KEYS = ["Enter", " "] as const;
 
@@ -76,6 +80,18 @@ export function CategoryTree(props: CategoryTreeProps) {
     return false;
   };
 
+  // Virtualized like the kit's ReportGrid: only a window of rows is rendered, and the keyboard
+  // hook scrolls an off-window row in before focusing it.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtual = rows.length > VIRTUALIZE_ABOVE;
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW,
+    overscan: 10,
+    enabled: virtual,
+  });
+
   const kb = useTreegridKeyboard({
     rows: rows.map((r) => ({
       key: r.node.id,
@@ -87,6 +103,9 @@ export function CategoryTree(props: CategoryTreeProps) {
     onToggle,
     onKey,
     suspended: renaming !== null,
+    scrollToRow: (index) => {
+      if (virtual && index >= 0 && index < rows.length) virtualizer.scrollToIndex(index);
+    },
   });
 
   // Focus requested by the page lands once its row is shown (after a refetch).
@@ -98,17 +117,35 @@ export function CategoryTree(props: CategoryTreeProps) {
     }
   }, [focusRequest, rows, setFocus, onFocused]);
 
+  const items = virtual ? virtualizer.getVirtualItems() : [];
+  const shown = virtual ? items.map((item) => ({ row: rows[item.index]!, index: item.index })) : rows.map((row, index) => ({ row, index }));
+  const padTop = virtual ? (items[0]?.start ?? 0) : 0;
+  const padBottom = virtual ? virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0) : 0;
+
   return (
-    <div role="treegrid" aria-label={t("categories.title")} className="flex flex-col" {...kb.gridProps}>
-      {rows.map((row) => (
-        <Row key={row.node.id} row={row} {...props} renaming={renaming?.id === row.node.id ? renaming : null} editing={renaming !== null} kb={kb} />
-      ))}
+    <div ref={scrollRef} data-treegrid-scroll className="min-h-0 overflow-auto">
+      <div role="treegrid" aria-label={t("categories.title")} aria-rowcount={rows.length} className="flex flex-col" {...kb.gridProps}>
+        {padTop > 0 && <div aria-hidden style={{ height: padTop }} />}
+        {shown.map(({ row, index }) => (
+          <Row
+            key={row.node.id}
+            row={row}
+            rowIndex={index + 1}
+            {...props}
+            renaming={renaming?.id === row.node.id ? renaming : null}
+            editing={renaming !== null}
+            kb={kb}
+          />
+        ))}
+        {padBottom > 0 && <div aria-hidden style={{ height: padBottom }} />}
+      </div>
     </div>
   );
 }
 
 function Row({
   row,
+  rowIndex,
   renaming,
   editing,
   kb,
@@ -120,7 +157,7 @@ function Row({
   onMove,
   onArchive,
   onDelete,
-}: CategoryTreeProps & { row: TreeRow; renaming: Renaming | null; editing: boolean; kb: Kb }) {
+}: CategoryTreeProps & { row: TreeRow; rowIndex: number; renaming: Renaming | null; editing: boolean; kb: Kb }) {
   const { t } = useTranslation();
   const { node, level, archived } = row;
   const id = node.id;
@@ -133,6 +170,7 @@ function Row({
       {...kb.rowProps(id)}
       // While a rename is open its input is the grid's one tab stop (ledger F18).
       tabIndex={editing ? -1 : kb.rowProps(id).tabIndex}
+      aria-rowindex={rowIndex}
       aria-level={level}
       aria-posinset={row.posinset}
       aria-setsize={row.setsize}
