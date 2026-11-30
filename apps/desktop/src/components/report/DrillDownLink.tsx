@@ -28,9 +28,9 @@ export function DrillDownLink({
       aria-label={label}
       // The grid cell holds the roving focus; Enter on it follows this link.
       tabIndex={-1}
-      // Underlined on hover, and while its grid cell has keyboard focus (the link itself never
-      // takes focus: the cell does, F11).
-      className="text-foreground underline-offset-2 outline-none hover:underline focus-visible:underline in-focus-visible:underline"
+      // Underlined on hover, and while its own grid cell has keyboard focus (the link never
+      // takes focus: the cell does, F11). Row focus (the <tr>) underlines nothing (F49).
+      className="text-foreground underline-offset-2 outline-none hover:underline focus-visible:underline [td:focus-visible_&]:underline"
     >
       {children}
     </Link>

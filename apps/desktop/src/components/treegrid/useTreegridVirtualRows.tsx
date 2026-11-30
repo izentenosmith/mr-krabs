@@ -41,6 +41,8 @@ export function useTreegridVirtualRows<T>({
     enabled: virtual,
     // The region's current size, so the first virtual render already has a window.
     initialRect: { width: 0, height: scrollRef.current?.clientHeight ?? 0 },
+    // …at the region's current scroll position, so rows in view stay mounted (F52).
+    initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     scrollPaddingStart: TREEGRID_ROW_HEIGHT * headerRows,
     scrollPaddingEnd: TREEGRID_ROW_HEIGHT * footerRows,
     rangeExtractor: (range) => {
@@ -83,8 +85,21 @@ export function useTreegridVirtualRows<T>({
         </tr>
       );
       const out: ReactNode[] = [];
+      const items = virtualizer.getVirtualItems();
+      // A region that measures 0 high (a hidden panel, before layout) gets no window from the
+      // virtualizer: the pinned stop row still renders, so the grid keeps its tab stop (F46).
+      const pin = pinned.current;
+      const pinRow = pin >= 0 ? rows[pin] : undefined;
+      if (items.length === 0 && pinRow !== undefined) {
+        const top = pin * TREEGRID_ROW_HEIGHT;
+        if (top > 0) out.push(spacer(top, "gap-pin"));
+        out.push(render(pinRow, headerRows + pin + 1));
+        const rest = virtualizer.getTotalSize() - top - TREEGRID_ROW_HEIGHT;
+        if (rest > 0) out.push(spacer(rest, "gap-end"));
+        return out;
+      }
       let end = 0;
-      for (const item of virtualizer.getVirtualItems()) {
+      for (const item of items) {
         const r = rows[item.index];
         if (r === undefined) continue;
         if (item.start > end) out.push(spacer(item.start - end, `gap-${item.index}`));

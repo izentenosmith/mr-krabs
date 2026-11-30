@@ -234,3 +234,151 @@ it("F42: crossing the 50-row threshold keeps the focused row mounted and focused
   expect(screen.getByRole("row", { name: /^Cat c3 / })).toBe(row);
   expect(row).toHaveFocus();
 });
+
+it("F43: a refetch after focus fell to the body (blank-area click) never pulls focus in", async () => {
+  const { rerender } = render(<G rows={makeRows(5)} />);
+  const c2 = screen.getByRole("row", { name: /^Cat c2 / });
+  c2.focus();
+  // A click on blank page area: focus goes to the body (a refetch comes later than a microtask).
+  await act(async () => c2.blur());
+  expect(document.activeElement).toBe(document.body);
+  rerender(<G rows={makeRows(5, { drop: 2 })} />);
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("F44: ⌘Enter and Ctrl+Enter never reach the page's cell activation", () => {
+  const onCellActivate = vi.fn(() => true);
+  function P() {
+    const columns = useMemo<ReportGridColumn<D>[]>(
+      () => [{ id: "a", header: "A", minWidth: 80, cell: (r) => r.data.v }],
+      [],
+    );
+    return (
+      <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={makeRows(1)} onCellActivate={onCellActivate} />
+    );
+  }
+  render(<P />);
+  const cell = within(screen.getByRole("row", { name: /^Cat c0 / })).getAllByRole("gridcell")[0]!;
+  cell.focus();
+  fireEvent.keyDown(cell, { key: "Enter", metaKey: true });
+  fireEvent.keyDown(cell, { key: "Enter", ctrlKey: true });
+  expect(onCellActivate).not.toHaveBeenCalled();
+  fireEvent.keyDown(cell, { key: "Enter" });
+  expect(onCellActivate).toHaveBeenCalledTimes(1);
+});
+
+it("F47: a focused row other than the first stays mounted and focused when scrolled out of the window", async () => {
+  render(<G rows={makeRows(80)} />);
+  act(() => scroller().scrollTo({ top: 30 * 36 }));
+  await frames();
+  const c30 = screen.getByRole("row", { name: /^Cat c30 / });
+  c30.focus();
+  act(() => scroller().scrollTo({ top: 0 }));
+  await frames();
+  expect(c30.isConnected).toBe(true);
+  expect(c30).toHaveFocus();
+  expect(stops()).toBe(1);
+});
+
+it("F52: crossing 50 rows while scrolled down keeps the visible rows mounted", async () => {
+  const { rerender } = render(<G rows={makeRows(45)} />);
+  act(() => scroller().scrollTo({ top: 1200 }));
+  await frames();
+  const c40 = screen.getByRole("row", { name: /^Cat c40 / });
+  rerender(<G rows={makeRows(60)} />);
+  await frames();
+  expect(screen.getByRole("row", { name: /^Cat c40 / })).toBe(c40);
+});
+
+it("F45: Enter never follows an aria-disabled link", () => {
+  const off = vi.fn((e: React.MouseEvent) => e.preventDefault());
+  function A() {
+    const columns = useMemo<ReportGridColumn<D>[]>(
+      () => [
+        {
+          id: "a",
+          header: "A",
+          minWidth: 80,
+          cell: () => (
+            <a href="#off" aria-disabled="true" onClick={off} tabIndex={-1}>
+              x
+            </a>
+          ),
+        },
+      ],
+      [],
+    );
+    return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={makeRows(1)} />;
+  }
+  render(<A />);
+  const cell = within(screen.getByRole("row", { name: /^Cat c0 / })).getAllByRole("gridcell")[0]!;
+  cell.focus();
+  fireEvent.keyDown(cell, { key: "Enter" });
+  expect(off).not.toHaveBeenCalled();
+});
+
+it("F46: a virtual grid whose region measures 0 high still renders its stop row", () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(0);
+  render(<G rows={makeRows(80)} />);
+  expect(stops()).toBe(1);
+  expect(screen.getByRole("row", { name: /^Gastos/ })).toHaveAttribute("tabindex", "0");
+});
+
+it("F48: a focused cell remounted under the same row and column keeps DOM focus there", () => {
+  function C({ id }: { id: string }) {
+    const columns = useMemo<ReportGridColumn<D>[]>(
+      () => [{ id, header: "A", minWidth: 80, cell: (r) => r.data.v }],
+      [id],
+    );
+    return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={makeRows(3)} />;
+  }
+  const { rerender } = render(<C id="a" />);
+  const before = within(screen.getByRole("row", { name: /^Cat c1 / })).getAllByRole("gridcell")[0]!;
+  before.focus();
+  rerender(<C id="b" />); // the cell's key changes: React replaces the element
+  const after = within(screen.getByRole("row", { name: /^Cat c1 / })).getAllByRole("gridcell")[0]!;
+  expect(after).not.toBe(before);
+  expect(after).toHaveFocus();
+});
+
+it("F50: the row ring is drawn on the cells with --row-ring, never on the row", () => {
+  function Two() {
+    const columns = useMemo<ReportGridColumn<D>[]>(
+      () => [
+        { id: "a", header: "A", minWidth: 80, cell: (r) => r.data.v },
+        { id: "b", header: "B", minWidth: 80, cell: (r) => r.data.v },
+      ],
+      [],
+    );
+    return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={makeRows(1)} />;
+  }
+  render(<Two />);
+  expect(screen.getByRole("treegrid").style.getPropertyValue("--row-ring")).toContain("var(--color-ring)");
+  const row = screen.getByRole("row", { name: /^Cat c0 / });
+  expect(row.className).not.toContain("focus-visible:ring");
+  const [first, middle, last] = [within(row).getByRole("rowheader"), ...within(row).getAllByRole("gridcell")];
+  const ringOf = (el: HTMLElement) => el.className.split(" ").find((c) => c.startsWith("group-focus-visible/row:")) ?? "";
+  expect(ringOf(first!)).toContain("inset_3px_0_0_0_var(--row-ring)");
+  expect(ringOf(middle!)).toBe(
+    "group-focus-visible/row:shadow-[inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
+  );
+  expect(ringOf(last!)).toContain("inset_-3px_0_0_0_var(--row-ring)");
+});
+
+it("F51: true, an empty array and an empty fragment make an empty cell", () => {
+  function E() {
+    const columns = useMemo<ReportGridColumn<D>[]>(
+      () => [
+        { id: "t", header: "T", minWidth: 80, cell: () => true },
+        { id: "a", header: "A", minWidth: 80, cell: () => [] },
+        { id: "f", header: "F", minWidth: 80, cell: () => <></> },
+      ],
+      [],
+    );
+    return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={makeRows(1)} />;
+  }
+  render(<E />);
+  for (const cell of within(screen.getByRole("row", { name: /^Cat c0\b/ })).getAllByRole("gridcell")) {
+    expect(cell).not.toHaveAttribute("tabindex");
+  }
+});
