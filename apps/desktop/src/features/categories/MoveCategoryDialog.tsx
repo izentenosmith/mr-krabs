@@ -12,6 +12,8 @@ import { applyServerErrors } from "@/lib/api-errors";
 
 import { parentOptions, positionOptions, type PositionOption } from "./tree";
 
+const keyOf = (p: PositionOption) => (p.kind === "after" ? `after:${p.id}` : p.kind);
+
 export interface MoveCategoryDialogProps {
   tree: CategoryNodeDto[];
   kind: CategoryKind;
@@ -29,7 +31,10 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
   const { t } = useTranslation();
   const [parent, setParent] = useState(parentId ?? "");
   const positions = positionOptions(tree, kind, parent || null, node.id, showArchived);
-  const [position, setPosition] = useState(positions.length - 1);
+  // The chosen option by identity, not by its place in the list: a refetch that adds or
+  // removes a sibling while the dialog is open keeps the user's choice (ledger F12).
+  const [position, setPosition] = useState<string>("end");
+  const chosen = positions.find((p) => keyOf(p) === position) ?? positions.at(-1)!;
   const { handleSubmit, setError, formState } = useForm();
   const label = (p: PositionOption) =>
     p.kind === "start"
@@ -38,7 +43,6 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
         ? t("categories.moveDialog.atEnd")
         : t("categories.moveDialog.after", { name: p.name });
   const submit = handleSubmit(async () => {
-    const chosen = positions[position] ?? positions.at(-1)!;
     try {
       await onSubmit({ id: node.id, parentId: parent || null, index: chosen.index });
     } catch (raw) {
@@ -58,7 +62,7 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
               onChange={(v) => {
                 setParent(v);
                 // "Al final" of the new parent's children.
-                setPosition(positionOptions(tree, kind, v || null, node.id, showArchived).length - 1);
+                setPosition("end");
               }}
               options={[
                 { value: "", label: t("categories.form.topLevel") },
@@ -70,9 +74,9 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
             />
           </Field>
           <Field label={t("categories.moveDialog.position")}>
-            <select className={controlClass} value={position} onChange={(e) => setPosition(Number(e.target.value))}>
-              {positions.map((p, i) => (
-                <option key={i} value={i}>
+            <select className={controlClass} value={keyOf(chosen)} onChange={(e) => setPosition(e.target.value)}>
+              {positions.map((p) => (
+                <option key={keyOf(p)} value={keyOf(p)}>
                   {label(p)}
                 </option>
               ))}

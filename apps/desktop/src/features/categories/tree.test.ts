@@ -1,6 +1,7 @@
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
 
 import {
+  ancestorsOf,
   moveTarget,
   parentOptions,
   positionOptions,
@@ -96,6 +97,13 @@ describe("moveTarget (⌥↑ / ⌥↓)", () => {
   });
 });
 
+describe("ancestorsOf", () => {
+  it("lists a row and its ancestors, nearest first", () => {
+    expect(ancestorsOf(tree, expense, "c1")).toEqual(["c1", "c"]);
+    expect(ancestorsOf(tree, expense, "nope")).toEqual([]);
+  });
+});
+
 describe("parentOptions", () => {
   it("lists the kind's live categories by path, leaving out a node and its descendants", () => {
     expect(parentOptions(tree, expense).map((o) => o.label)).toEqual([
@@ -112,14 +120,14 @@ describe("positionOptions (Mover…)", () => {
   it("offers start, after each other visible sibling, end, with unfiltered indexes", () => {
     expect(positionOptions(tree, expense, null, "c2", false)).toEqual([
       { kind: "start", index: 0 },
-      { kind: "after", name: "Comida", index: 1 },
-      { kind: "after", name: "Transporte", index: 3 },
+      { kind: "after", id: "c", name: "Comida", index: 1 },
+      { kind: "after", id: "t", name: "Transporte", index: 3 },
       { kind: "end", index: 3 },
     ]);
     expect(positionOptions(tree, expense, "c", "t", false)).toEqual([
       { kind: "start", index: 0 },
-      { kind: "after", name: "Supermercado", index: 1 },
-      { kind: "after", name: "Delivery", index: 2 },
+      { kind: "after", id: "c1", name: "Supermercado", index: 1 },
+      { kind: "after", id: "c2", name: "Delivery", index: 2 },
       { kind: "end", index: 2 },
     ]);
   });

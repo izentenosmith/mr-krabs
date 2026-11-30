@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
+import { bootstrapKey } from "@/features/shell/bootstrap";
 import { StateBlock } from "@/features/transactions/StateBlock";
 import { errorCopyKey, fieldMessage, isNotImplemented } from "@/lib/api-errors";
 
@@ -26,7 +27,7 @@ import { CategoryTree, type Renaming } from "./CategoryTree";
 import { CreateCategoryDialog } from "./CreateCategoryDialog";
 import { DeleteCategoryDialog } from "./DeleteCategoryDialog";
 import { MoveCategoryDialog } from "./MoveCategoryDialog";
-import { moveTarget, parentOptions, visibleRows, type TreeRow } from "./tree";
+import { ancestorsOf, moveTarget, parentOptions, visibleRows, type TreeRow } from "./tree";
 import type { TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
 
 const UNDO_MS = 8000; // MASTER §7.2 undo toast
@@ -68,18 +69,26 @@ export function CategoriesPage() {
   const [focusNew, setFocusNew] = useState(false);
   const newButton = useRef<HTMLButtonElement>(null);
   const renamePending = useRef(false);
+  // One keyboard move at a time: the next one is computed from the refetched tree (ledger F4).
+  const movePending = useRef(false);
+  const renameAttempt = useRef(0);
   const rows = useMemo(() => visibleRows(nodes, kind, { showArchived, collapsed }), [nodes, kind, showArchived, collapsed]);
   const notAvailable = tree.isError && isNotImplemented(tree.error);
   const onFocused = useCallback(() => setFocusRequest(null), []);
+  // A rename ends with its row: a kind switch or a refetch that no longer shows it (ledger F2).
+  useEffect(() => {
+    if (renaming && !rows.some((r) => r.node.id === renaming.id)) setRenaming(null);
+  }, [renaming, rows]);
   useEffect(() => {
     if (!focusNew) return;
     newButton.current?.focus();
     setFocusNew(false);
   }, [focusNew, rows]);
 
-  // A category's name and place show in transactions, budgets and reports; balances never
-  // change with it, so the accounts cache is the one left alone (X-23).
-  const refresh = () => queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== accountsKey[0] });
+  // A category's name and place show in transactions, budgets and reports; account balances
+  // and the app's bootstrap never change with it, so those caches are left alone (X-23).
+  const refresh = () =>
+    queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== accountsKey[0] && q.queryKey[0] !== bootstrapKey[0] });
 
   // Failures of actions outside a form (MASTER §7.2).
   const actionFailed = (raw: unknown) => {
@@ -93,6 +102,13 @@ export function CategoriesPage() {
     else setFocusNew(true);
   };
 
+  /** Expands `id` and every ancestor, so a row placed under it is shown (ledger F9). */
+  const reveal = (id: string | null | undefined) => {
+    if (!id) return;
+    const path = ancestorsOf(nodes, kind, id);
+    setCollapsed((c) => new Set([...c].filter((x) => !path.includes(x))));
+  };
+
   const toggle = (id: string, expanded: boolean) =>
     setCollapsed((c) => {
       const next = new Set(c);
@@ -104,7 +120,7 @@ export function CategoriesPage() {
   const create = async (input: CategoryInput) => {
     const created = await api.category.create(input);
     setDialog(null);
-    if (input.parentId) toggle(input.parentId, true);
+    reveal(input.parentId);
     setFocusRequest({ rowKey: created.id, col: null });
     await refresh();
   };
@@ -121,7 +137,7 @@ export function CategoriesPage() {
       const error = ApiError.from(raw);
       if (error.code === "VALIDATION") {
         const message = fieldMessage(t, error.fields?.name) ?? t(errorCopyKey(error.code));
-        setRenaming({ id: node.id, error: message, announce: via === "enter" });
+        setRenaming({ id: node.id, error: message, announce: via === "enter", attempt: ++renameAttempt.current });
       } else {
         setRenaming(null);
         setFocusRequest({ rowKey: node.id, col: 0 });
@@ -133,23 +149,26 @@ export function CategoriesPage() {
   };
 
   const reorder = async (node: CategoryNodeDto, direction: "up" | "down") => {
+    if (movePending.current) return;
     const target = moveTarget(nodes, kind, node.id, direction, showArchived);
     if (!target) return;
+    movePending.current = true;
     setAnnouncement("");
     try {
       await api.category.move({ id: node.id, parentId: target.parentId, index: target.index });
+      setAnnouncement(t("categories.position", { name: node.name, n: target.position, m: target.of }));
+      await refresh();
     } catch (raw) {
       actionFailed(raw);
-      return;
+    } finally {
+      movePending.current = false;
     }
-    setAnnouncement(t("categories.position", { name: node.name, n: target.position, m: target.of }));
-    void refresh();
   };
 
   const move = async (input: CategoryMoveInput) => {
     await api.category.move(input);
     setDialog(null);
-    if (input.parentId) toggle(input.parentId, true);
+    reveal(input.parentId);
     setFocusRequest({ rowKey: input.id, col: null });
     await refresh();
   };
@@ -183,7 +202,16 @@ export function CategoriesPage() {
 
   const remove = async (node: CategoryNodeDto, mergeIntoId: string | null) => {
     const after = neighbour(rows, node.id, "previous");
-    await api.category.delete({ id: node.id, mergeIntoId });
+    try {
+      await api.category.delete({ id: node.id, mergeIntoId });
+    } catch (raw) {
+      // Already gone (another device): nothing to fix in the form; close and catch up.
+      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
+      setDialog(null);
+      actionFailed(raw);
+      await refresh();
+      return;
+    }
     setDialog(null);
     toast(t("categories.deletedToast"));
     await refresh();
@@ -202,7 +230,11 @@ export function CategoriesPage() {
           aria-label={t("categories.kindLabel")}
           value={kind}
           // Clicking the active item reports "": a kind is always selected.
-          onValueChange={(v) => (v === "expense" || v === "income") && setKind(v)}
+          onValueChange={(v) => {
+            if (v !== "expense" && v !== "income") return;
+            setKind(v);
+            setFocusRequest(null); // a request for a row of the other kind never lands (ledger F9)
+          }}
           className="ml-auto"
         >
           <ToggleGroupItem value="expense">{t("categories.expense")}</ToggleGroupItem>
@@ -219,7 +251,7 @@ export function CategoriesPage() {
             <NotAvailable className="justify-center p-8" />
           ) : tree.isPending ? (
             <p className="text-muted-foreground p-3 text-sm">{t("shell.loading")}</p>
-          ) : tree.isError ? (
+          ) : tree.isError && !tree.data ? (
             <div className="flex flex-col items-start gap-3 p-3">
               <ErrorAlert>
                 <p>{t(errorCopyKey(ApiError.from(tree.error).code))}</p>

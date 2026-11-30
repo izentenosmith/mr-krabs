@@ -95,6 +95,17 @@ function locate(tree: CategoryNodeDto[], kind: Kind, id: string): Located | unde
   return search(rootsOf(tree, kind), null, false);
 }
 
+/** `id` and its structural ancestors, nearest first (expanding them shows the row). */
+export function ancestorsOf(tree: CategoryNodeDto[], kind: Kind, id: string): string[] {
+  const out: string[] = [];
+  let at = locate(tree, kind, id);
+  while (at) {
+    out.push(at.node.id);
+    at = at.parent ? locate(tree, kind, at.parent.id) : undefined;
+  }
+  return out;
+}
+
 /** Unfiltered siblings of `id`, itself included: its parent's children, or the kind's roots (X-20). */
 export function siblingsOf(tree: CategoryNodeDto[], kind: Kind, id: string): CategoryNodeDto[] {
   const at = locate(tree, kind, id);
@@ -179,7 +190,7 @@ export function parentOptions(tree: CategoryNodeDto[], kind: Kind, exclude?: str
 
 export type PositionOption =
   | { kind: "start"; index: 0 }
-  | { kind: "after"; name: string; index: number }
+  | { kind: "after"; id: string; name: string; index: number }
   | { kind: "end"; index: number };
 
 /**
@@ -197,7 +208,7 @@ export function positionOptions(
   const others = list.filter((s) => s.id !== movingId);
   const after: PositionOption[] = [];
   others.forEach((s, i) => {
-    if (shown(archived || s.isArchived, showArchived)) after.push({ kind: "after", name: s.name, index: i + 1 });
+    if (shown(archived || s.isArchived, showArchived)) after.push({ kind: "after", id: s.id, name: s.name, index: i + 1 });
   });
   return [{ kind: "start", index: 0 }, ...after, { kind: "end", index: others.length }];
 }

@@ -22,6 +22,8 @@ export interface Renaming {
   error?: string;
   /** The error came from an Enter commit with focus never leaving the input (MASTER §7.2). */
   announce?: boolean;
+  /** Bumped by every failed commit, so a repeated message shows again (ledger F3). */
+  attempt?: number;
 }
 
 export interface CategoryTreeProps {
@@ -61,7 +63,8 @@ export function CategoryTree(props: CategoryTreeProps) {
     if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && (at.col === null || at.col === 0)) {
       e.preventDefault();
       e.stopPropagation();
-      props.onReorder(row.node, e.key === "ArrowUp" ? "up" : "down");
+      // Archived rows have no move action (pages/categories.md; ledger F10).
+      if (!row.archived) props.onReorder(row.node, e.key === "ArrowUp" ? "up" : "down");
       return true;
     }
     if (e.key === "Enter" && at.col === 0) {
@@ -98,7 +101,7 @@ export function CategoryTree(props: CategoryTreeProps) {
   return (
     <div role="treegrid" aria-label={t("categories.title")} className="flex flex-col" {...kb.gridProps}>
       {rows.map((row) => (
-        <Row key={row.node.id} row={row} {...props} renaming={renaming?.id === row.node.id ? renaming : null} kb={kb} />
+        <Row key={row.node.id} row={row} {...props} renaming={renaming?.id === row.node.id ? renaming : null} editing={renaming !== null} kb={kb} />
       ))}
     </div>
   );
@@ -107,6 +110,7 @@ export function CategoryTree(props: CategoryTreeProps) {
 function Row({
   row,
   renaming,
+  editing,
   kb,
   onToggle,
   onAdd,
@@ -116,7 +120,7 @@ function Row({
   onMove,
   onArchive,
   onDelete,
-}: CategoryTreeProps & { row: TreeRow; renaming: Renaming | null; kb: Kb }) {
+}: CategoryTreeProps & { row: TreeRow; renaming: Renaming | null; editing: boolean; kb: Kb }) {
   const { t } = useTranslation();
   const { node, level, archived } = row;
   const id = node.id;
@@ -127,6 +131,8 @@ function Row({
     <div
       role="row"
       {...kb.rowProps(id)}
+      // While a rename is open its input is the grid's one tab stop (ledger F18).
+      tabIndex={editing ? -1 : kb.rowProps(id).tabIndex}
       aria-level={level}
       aria-posinset={row.posinset}
       aria-setsize={row.setsize}
@@ -136,7 +142,7 @@ function Row({
       <div
         role="rowheader"
         {...kb.cellProps(id, 0)}
-        tabIndex={renaming ? undefined : kb.cellProps(id, 0).tabIndex}
+        tabIndex={renaming ? undefined : editing ? -1 : kb.cellProps(id, 0).tabIndex}
         title={name}
         className="focus-visible:ring-ring/50 relative flex min-w-60 flex-1 items-center gap-1 self-stretch rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
         style={{ paddingLeft: 12 + 16 * (level - 1) }}
@@ -174,6 +180,7 @@ function Row({
             size="icon"
             className={cn("size-7", hover)}
             {...kb.cellProps(id, 1, { widgetKeys: BUTTON_KEYS })}
+            tabIndex={editing ? -1 : kb.cellProps(id, 1).tabIndex}
             aria-label={t("categories.newSub", { name })}
             onClick={() => onAdd(node)}
           >
@@ -188,6 +195,7 @@ function Row({
             size="icon"
             className={cn("size-7", hover)}
             {...kb.cellProps(id, 2, { widgetKeys: BUTTON_KEYS })}
+            tabIndex={editing ? -1 : kb.cellProps(id, 2).tabIndex}
             aria-label={t("categories.rename", { name })}
             onClick={() => onStartRename(node)}
           >
@@ -203,6 +211,7 @@ function Row({
               size="icon"
               className={cn("size-7", hover, "data-[state=open]:opacity-100")}
               {...kb.cellProps(id, 3, { widgetKeys: MENU_TRIGGER_KEYS })}
+            tabIndex={editing ? -1 : kb.cellProps(id, 3).tabIndex}
               aria-label={t("categories.more", { name })}
             >
               <MoreHorizontalIcon aria-hidden />
@@ -254,9 +263,14 @@ function RenameInput({
     ref.current?.focus();
     ref.current?.select();
   }, []);
-  // The popover closes when the text changes (MASTER §7.2).
+  // The popover closes when the text changes and returns with the next failed commit; the
+  // input keeps focus on VALIDATION, also when a blur committed it (MASTER §7.2).
   const error = edited ? undefined : renaming.error;
-  useEffect(() => setEdited(false), [renaming.error]);
+  useEffect(() => {
+    if (renaming.attempt === undefined) return;
+    setEdited(false);
+    ref.current?.focus();
+  }, [renaming.attempt]);
   return (
     <div className="relative flex-1">
       <input
