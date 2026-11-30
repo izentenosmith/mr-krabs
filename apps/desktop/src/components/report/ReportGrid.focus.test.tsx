@@ -382,3 +382,63 @@ it("F51: true, an empty array and an empty fragment make an empty cell", () => {
     expect(cell).not.toHaveAttribute("tabindex");
   }
 });
+
+it("F53: focus that went to a portal menu and back to a cell's button is restored when the row goes", async () => {
+  function M() {
+    const columns = useMemo<ReportGridColumn<D>[]>(
+      () => [
+        {
+          id: "a",
+          header: "A",
+          minWidth: 80,
+          cell: (r) => (
+            <button
+              tabIndex={-1}
+              onClick={(e) => {
+                const self = e.currentTarget;
+                document.getElementById("portal")!.focus(); // the menu opens in a portal
+                self.focus(); // and closes, returning focus to its trigger
+              }}
+            >
+              {`menu ${r.key}`}
+            </button>
+          ),
+        },
+      ],
+      [],
+    );
+    return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={rowsNow} />;
+  }
+  let rowsNow = makeRows(5);
+  const { rerender } = render(
+    <>
+      <M />
+      <button id="portal">portal</button>
+    </>,
+  );
+  const cell = within(screen.getByRole("row", { name: /^Cat c2 / })).getAllByRole("gridcell")[0]!;
+  cell.focus();
+  fireEvent.keyDown(cell, { key: "Enter" });
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: "menu c2" })).toHaveFocus();
+  rowsNow = makeRows(5, { drop: 2 });
+  rerender(
+    <>
+      <M />
+      <button id="portal">portal</button>
+    </>,
+  );
+  expect(document.activeElement?.closest("[role=treegrid]")).not.toBeNull();
+});
+
+it("F54: a window blur (app switch) is not a departure: a later refetch still restores focus", async () => {
+  const { rerender } = render(<G rows={makeRows(5)} />);
+  const c2 = screen.getByRole("row", { name: /^Cat c2 / });
+  c2.focus();
+  // The window loses focus: blur fires on c2 with no relatedTarget, but c2 stays the active element.
+  fireEvent.blur(c2, { relatedTarget: null });
+  fireEvent.focusOut(c2, { relatedTarget: null });
+  await act(async () => {});
+  rerender(<G rows={makeRows(5, { drop: 2 })} />);
+  expect(screen.getByRole("row", { name: /^Cat c3 / })).toHaveFocus();
+});
