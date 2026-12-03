@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import type { TreeRow } from "./tree";
 import { MENU_TRIGGER_KEYS, useTreegridKeyboard, type TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
+import { GridRegion } from "@/components/treegrid/GridRegion";
 import { useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 
 /** An inline rename in progress; `error` is the field message, already translated. */
@@ -106,7 +107,7 @@ export function CategoryTree(props: CategoryTreeProps) {
   }, [focusRequest, rows, setFocus, onFocused]);
 
   return (
-    <div ref={view.scrollRef} data-treegrid-scroll className="min-h-0 overflow-auto">
+    <GridRegion ref={view.scrollRef}>
       <table
         role="treegrid"
         aria-label={t("categories.title")}
@@ -138,7 +139,7 @@ export function CategoryTree(props: CategoryTreeProps) {
           )}
         </tbody>
       </table>
-    </div>
+    </GridRegion>
   );
 }
 

@@ -16,6 +16,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { NotAvailable } from "@/components/NotAvailable";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { Button } from "@/components/ui/button";
+import { GridPage } from "@/components/treegrid/GridRegion";
 import { Card } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
@@ -221,7 +222,7 @@ export function CategoriesPage() {
   const parentOf = (id: string) => rows.find((r) => r.node.id === id)?.parent?.id ?? null;
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-4">
+    <GridPage>
       <header className="flex h-11 items-center gap-3">
         <h2 className="text-xl font-semibold">{t("categories.title")}</h2>
         <ToggleGroup
@@ -245,9 +246,10 @@ export function CategoriesPage() {
           {t("categories.new")}
         </Button>
       </header>
-      {/* The card shrinks to the page and the tree scrolls inside it (virtualized above 50 rows). */}
+      {/* A grid page (MASTER §5, DEC-48): the card fits its rows and shrinks to the window, the tree
+          scrolls in its GridRegion, and "Mostrar archivadas" stays right under the card. */}
       <div className="flex min-h-0 max-w-[720px] flex-1 flex-col gap-2">
-        <Card className="min-h-0 gap-0 rounded-lg p-1 shadow-none" aria-busy={tree.isPending || undefined}>
+        <Card className="flex min-h-0 flex-col gap-0 rounded-lg p-1 shadow-none" aria-busy={tree.isPending || undefined}>
           {notAvailable ? (
             <NotAvailable className="justify-center p-8" />
           ) : tree.isPending ? (
@@ -330,6 +332,6 @@ export function CategoriesPage() {
           onSubmit={(mergeIntoId) => remove(dialog.node, mergeIntoId)}
         />
       )}
-    </section>
+    </GridPage>
   );
 }
