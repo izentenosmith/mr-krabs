@@ -3,14 +3,19 @@ import { useTranslation } from "react-i18next";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
+import { cn } from "@/lib/utils";
+import { useIsGridPage } from "@/routes/grid-page";
 import { navItems } from "@/routes/nav";
 
 /** App shell: 240px sidebar (brand, nav, accounts) and the content outlet (MASTER §5). */
 export function AppLayout() {
   const { t } = useTranslation();
+  // A grid page is bounded to the window: its grid region scrolls inside itself, the window
+  // doesn't (MASTER §5, DEC-48). Other pages keep window scroll.
+  const gridPage = useIsGridPage();
   return (
-    <div className="bg-background text-foreground flex min-h-screen">
-      <aside className="bg-muted z-20 flex w-60 shrink-0 flex-col gap-6 border-r p-3">
+    <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>
+      <aside className="bg-muted z-20 flex w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r p-3">
         <div className="flex items-center gap-2 px-2 pt-1">
           <img src="/favicon.png" alt="" className="size-5" />
           <span className="text-sm font-semibold">{t("shell.brand")}</span>
@@ -34,7 +39,10 @@ export function AppLayout() {
         <AccountsSidebarContainer />
         <LanguageToggle className="mt-auto self-end" />
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col gap-6 p-8">
+      <main
+        data-layout={gridPage ? "grid-page" : "page"}
+        className={cn("flex min-w-0 flex-1 flex-col gap-6 p-8", gridPage && "min-h-0 overflow-hidden")}
+      >
         <Outlet />
       </main>
     </div>

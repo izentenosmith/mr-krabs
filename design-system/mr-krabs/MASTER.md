@@ -136,6 +136,14 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   the sketch above is that row). Transacciones' is "Nuevo"; some views have none. Others are
   `outline`/`ghost`.
 - Destructive actions live in menus or dialogs, never next to the primary button.
+- **Grid pages scroll inside their grid (DEC-48).** On grid pages (Presupuesto, Calendario,
+  Categorías) the content is bounded to the window: the page header row and anything above the
+  grid stay put, and the grid's region fills the rest of the window's height and scrolls inside
+  itself on both axes, so its sticky header row, first column and bottom rows hold and long
+  grids virtualize (§7). The window itself does not scroll on these pages, and the sidebar
+  scrolls on its own. Every other page keeps window scroll. Built once in the kit: a route
+  marked `staticData: gridPage` (`routes/grid-page.ts`), with `GridPage` and `GridRegion`
+  (`components/treegrid/GridRegion.tsx`).
 
 ### Keyboard (NFR-11)
 

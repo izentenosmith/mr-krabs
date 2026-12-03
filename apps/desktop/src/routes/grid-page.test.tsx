@@ -1,0 +1,82 @@
+// DEC-48 / X-28: a grid page bounds the shell to the window and its grid region scrolls inside
+// itself; other pages keep window scroll. jsdom lays nothing out, so this proves the wiring
+// (route flag → classes); the sizes are measured in a browser (the PR's log).
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider, createMemoryHistory, createRoute, createRouter } from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+
+import { GridPage, GridRegion } from "@/components/treegrid/GridRegion";
+import { appLayoutRoute, rootRoute } from "@/routes/tree";
+
+import { gridPage } from "./grid-page";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  account: { list: vi.fn().mockResolvedValue([]) },
+}));
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api,
+  transport: "http",
+}));
+
+const gridRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/grid",
+  staticData: gridPage,
+  component: () => (
+    <GridPage>
+      <h2>Grilla</h2>
+      <GridRegion aria-label="región" />
+    </GridPage>
+  ),
+});
+const plainRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/plain",
+  component: () => <h2>Página</h2>,
+});
+const routeTree = rootRoute.addChildren([appLayoutRoute.addChildren([gridRoute, plainRoute])]);
+
+function renderAt(path: string) {
+  api.app.bootstrap.mockResolvedValue({
+    household: { id: "h1", name: "Casa Prueba", baseCurrency: "CLP", locale: "es-CL" },
+    members: [],
+    me: null,
+    settings: { baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" },
+    schemaVersion: 3,
+  });
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [path] }) });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router as never} />
+    </QueryClientProvider>,
+  );
+}
+
+it("a grid page bounds the shell to the window; its region fills the rest and scrolls inside", async () => {
+  renderAt("/grid");
+  await screen.findByRole("heading", { name: "Grilla" });
+  const main = screen.getByRole("main");
+  expect(main).toHaveAttribute("data-layout", "grid-page");
+  expect(main).toHaveClass("min-h-0", "overflow-hidden");
+  expect(main.parentElement).toHaveClass("h-screen", "overflow-hidden");
+  expect(main.parentElement).not.toHaveClass("min-h-screen");
+  const page = screen.getByRole("heading", { name: "Grilla" }).parentElement!;
+  expect(page).toHaveClass("flex", "min-h-0", "flex-1", "flex-col");
+  const region = screen.getByLabelText("región");
+  expect(region).toHaveClass("min-h-0", "flex-1", "overflow-auto");
+  expect(region).toHaveAttribute("data-treegrid-scroll");
+  // The sidebar scrolls on its own when the window doesn't.
+  expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).toHaveClass("overflow-y-auto");
+});
+
+it("any other page keeps window scroll", async () => {
+  renderAt("/plain");
+  await screen.findByRole("heading", { name: "Página" });
+  const main = screen.getByRole("main");
+  expect(main).toHaveAttribute("data-layout", "page");
+  expect(main).not.toHaveClass("overflow-hidden");
+  expect(main.parentElement).toHaveClass("min-h-screen");
+  expect(main.parentElement).not.toHaveClass("h-screen");
+});

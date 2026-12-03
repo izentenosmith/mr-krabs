@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Archive, ChevronDown, ChevronRight } from "lucide-react";
 import type { ReportCategoryDto } from "@mr-krabs/api-client";
 
+import { GridRegion } from "@/components/treegrid/GridRegion";
 import { useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
@@ -306,12 +307,12 @@ export function ReportGrid<R>({
     );
   };
 
+  // The grid's own scroll region (DEC-48): it fills the rest of a grid page and scrolls inside.
   return (
-    <div
+    <GridRegion
       ref={rowsView.scrollRef}
-      data-treegrid-scroll
       aria-busy={busy || undefined}
-      className={cn("bg-card relative overflow-auto rounded-lg border", className)}
+      className={cn("bg-card relative rounded-lg border", className)}
       style={{
         ...rowsView.scrollPadding,
         scrollPaddingLeft: firstColumnWidth,
@@ -367,6 +368,6 @@ export function ReportGrid<R>({
           </tfoot>
         )}
       </table>
-    </div>
+    </GridRegion>
   );
 }

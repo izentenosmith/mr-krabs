@@ -1,0 +1,19 @@
+import { useMatches } from "@tanstack/react-router";
+
+declare module "@tanstack/react-router" {
+  interface StaticDataRouteOption {
+    /**
+     * A grid page (Presupuesto, Calendario, Categorías; MASTER §5, DEC-48): the shell bounds
+     * the content to the window and the page's grid region scrolls inside itself.
+     */
+    gridPage?: boolean;
+  }
+}
+
+/** Route `staticData` for a grid page: `createRoute({ ..., staticData: gridPage })`. */
+export const gridPage = { gridPage: true } as const;
+
+/** Whether the current route is a grid page. */
+export function useIsGridPage(): boolean {
+  return useMatches({ select: (matches) => matches.some((m) => m.staticData?.gridPage === true) });
+}
