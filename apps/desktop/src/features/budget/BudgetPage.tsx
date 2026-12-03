@@ -11,6 +11,7 @@ import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { isZero } from "@/components/report/ReportAmount";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
+import { GridPage } from "@/components/treegrid/GridRegion";
 import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import type { ReportGridInputRow, ReportGridSummaryRow } from "@/components/report/reportGridRows";
 import { Button } from "@/components/ui/button";
@@ -137,7 +138,7 @@ export function BudgetPage() {
   };
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-4">
+    <GridPage>
       <header className="flex h-11 items-center gap-3">
         <h2 className="text-xl font-semibold">{t("budget.title")}</h2>
         <ToggleGroup
@@ -198,10 +199,9 @@ export function BudgetPage() {
           summaryRows={summaryRows}
           onCellKey={onCellKey}
           editing={editor.editing}
-          className="min-h-0 flex-1"
         />
       )}
-    </section>
+    </GridPage>
   );
 }
 
