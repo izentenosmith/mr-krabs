@@ -15,7 +15,9 @@ export function AppLayout() {
   const gridPage = useIsGridPage();
   return (
     <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>
-      <aside className="bg-muted z-20 flex w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r p-3">
+      <aside
+        className={cn("bg-muted z-20 flex w-60 shrink-0 flex-col gap-6 border-r p-3", gridPage && "overflow-y-auto")}
+      >
         <div className="flex items-center gap-2 px-2 pt-1">
           <img src="/favicon.png" alt="" className="size-5" />
           <span className="text-sm font-semibold">{t("shell.brand")}</span>
@@ -41,7 +43,9 @@ export function AppLayout() {
       </aside>
       <main
         data-layout={gridPage ? "grid-page" : "page"}
-        className={cn("flex min-w-0 flex-1 flex-col gap-6 p-8", gridPage && "min-h-0 overflow-hidden")}
+        // `overflow-auto`, not hidden: in a window smaller than the page needs (Tauri allows
+        // 900×600) the content scrolls here instead of being clipped. The window never scrolls.
+        className={cn("flex min-w-0 flex-1 flex-col gap-6 p-8", gridPage && "min-h-0 overflow-auto")}
       >
         <Outlet />
       </main>

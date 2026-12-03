@@ -2,7 +2,7 @@
 // itself; other pages keep window scroll. jsdom lays nothing out, so this proves the wiring
 // (route flag → classes); the sizes are measured in a browser (the PR's log).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider, createMemoryHistory, createRoute, createRouter } from "@tanstack/react-router";
+import { Outlet, RouterProvider, createMemoryHistory, createRoute, createRouter } from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
 
 import { GridPage, GridRegion } from "@/components/treegrid/GridRegion";
@@ -27,7 +27,8 @@ const gridRoute = createRoute({
   component: () => (
     <GridPage>
       <h2>Grilla</h2>
-      <GridRegion aria-label="región" />
+      <GridRegion aria-label="región" data-treegrid-scroll={undefined} />
+      <Outlet />
     </GridPage>
   ),
 });
@@ -36,7 +37,15 @@ const plainRoute = createRoute({
   path: "/plain",
   component: () => <h2>Página</h2>,
 });
-const routeTree = rootRoute.addChildren([appLayoutRoute.addChildren([gridRoute, plainRoute])]);
+// A non-grid child under a grid route: the leaf decides (F1).
+const gridChildRoute = createRoute({
+  getParentRoute: () => gridRoute,
+  path: "detail",
+  component: () => <h2>Detalle</h2>,
+});
+const routeTree = rootRoute.addChildren([
+  appLayoutRoute.addChildren([gridRoute.addChildren([gridChildRoute]), plainRoute]),
+]);
 
 function renderAt(path: string) {
   api.app.bootstrap.mockResolvedValue({
@@ -59,16 +68,25 @@ it("a grid page bounds the shell to the window; its region fills the rest and sc
   await screen.findByRole("heading", { name: "Grilla" });
   const main = screen.getByRole("main");
   expect(main).toHaveAttribute("data-layout", "grid-page");
-  expect(main).toHaveClass("min-h-0", "overflow-hidden");
-  expect(main.parentElement).toHaveClass("h-screen", "overflow-hidden");
+  // The full chain that gives the region a height: shell row → main column → page → region.
+  expect(main.parentElement).toHaveClass("flex", "h-screen", "overflow-hidden");
   expect(main.parentElement).not.toHaveClass("min-h-screen");
+  expect(main).toHaveClass("flex", "min-w-0", "flex-1", "flex-col", "min-h-0", "overflow-auto");
   const page = screen.getByRole("heading", { name: "Grilla" }).parentElement!;
   expect(page).toHaveClass("flex", "min-h-0", "flex-1", "flex-col");
   const region = screen.getByLabelText("región");
-  expect(region).toHaveClass("min-h-0", "flex-1", "overflow-auto");
+  expect(region).toHaveClass("min-h-48", "flex-1", "overflow-auto");
+  // The keyboard's horizontal-scroll guard key can't be removed by a caller (F8).
   expect(region).toHaveAttribute("data-treegrid-scroll");
   // The sidebar scrolls on its own when the window doesn't.
   expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).toHaveClass("overflow-y-auto");
+});
+
+it("a non-grid child of a grid route keeps window scroll: the leaf route decides (F1)", async () => {
+  renderAt("/grid/detail");
+  await screen.findByRole("heading", { name: "Detalle" });
+  expect(screen.getByRole("main")).toHaveAttribute("data-layout", "page");
+  expect(screen.getByRole("main").parentElement).toHaveClass("min-h-screen");
 });
 
 it("any other page keeps window scroll", async () => {
@@ -76,7 +94,11 @@ it("any other page keeps window scroll", async () => {
   await screen.findByRole("heading", { name: "Página" });
   const main = screen.getByRole("main");
   expect(main).toHaveAttribute("data-layout", "page");
+  expect(main).not.toHaveClass("min-h-0");
+  expect(main).not.toHaveClass("overflow-auto");
   expect(main).not.toHaveClass("overflow-hidden");
   expect(main.parentElement).toHaveClass("min-h-screen");
   expect(main.parentElement).not.toHaveClass("h-screen");
+  // The sidebar isn't a scroll container on other pages (F7).
+  expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).not.toHaveClass("overflow-y-auto");
 });

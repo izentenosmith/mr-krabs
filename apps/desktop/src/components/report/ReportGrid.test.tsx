@@ -300,5 +300,21 @@ describe("ReportGrid sticky bottom rows (X-28 browser check)", () => {
     };
     expect(new Set(offsets(/^Gastos del día/))).toEqual(new Set(["36px"]));
     expect(new Set(offsets(/^Ingresos del día/))).toEqual(new Set(["0px"]));
+    // The footer × end-column corner sits above both pinned edges (calendar.md: corners z 11).
+    const corner = within(screen.getByRole("row", { name: /^Gastos del día/ })).getAllByRole("gridcell").at(-1)!;
+    expect(corner).toHaveClass("z-[11]");
+  });
+
+  it("one pinned footer row sits at the bottom; three stack 72, 36 and 0 px", () => {
+    const one = render(<Grid summaryRows={[{ key: "a", label: "Fila A", data: { amount: "$1" }, stickyBottom: true }]} />);
+    expect(within(screen.getByRole("row", { name: /^Fila A/ })).getByRole("rowheader").style.bottom).toBe("0px");
+    one.unmount();
+    render(
+      <Grid
+        summaryRows={["A", "B", "C"].map((k) => ({ key: k, label: `Fila ${k}`, data: { amount: "$1" }, stickyBottom: true }))}
+      />,
+    );
+    const bottomOf = (k: string) => within(screen.getByRole("row", { name: new RegExp(`^Fila ${k}`) })).getByRole("rowheader").style.bottom;
+    expect(["A", "B", "C"].map(bottomOf)).toEqual(["72px", "36px", "0px"]);
   });
 });

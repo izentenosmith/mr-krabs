@@ -13,7 +13,10 @@ declare module "@tanstack/react-router" {
 /** Route `staticData` for a grid page: `createRoute({ ..., staticData: gridPage })`. */
 export const gridPage = { gridPage: true } as const;
 
-/** Whether the current route is a grid page. */
+/**
+ * Whether the page being shown is a grid page: the leaf route decides, so a non-grid child
+ * under a grid route keeps window scroll.
+ */
 export function useIsGridPage(): boolean {
-  return useMatches({ select: (matches) => matches.some((m) => m.staticData?.gridPage === true) });
+  return useMatches({ select: (matches) => matches.at(-1)?.staticData?.gridPage === true });
 }

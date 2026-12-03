@@ -108,6 +108,9 @@ function dataRow<R>(r: ReportGridRow<R>): ReportGridDataRow<R> | null {
 const indent = (level: number): CSSProperties => ({ paddingInlineStart: 12 + 16 * (level - 1) });
 
 /**
+ * Place it on a grid page (a route with `staticData: gridPage`, inside `GridPage`): its region
+ * fills the page and scrolls inside itself. Elsewhere it has no bounded height (DEC-48).
+ *
  * The report treegrid (budget.md "Report grid (shared)"): section rows per kind, levels,
  * expand/collapse, group and archived styling, sticky header, first column (and an optional
  * sticky last column and bottom rows), and the shared keyboard. Pages own the cell content.
@@ -300,7 +303,11 @@ export function ReportGrid<R>({
                 surface(r),
                 rowRing(i === columns.length - 1 ? "last" : "middle"),
                 c.align === "end" && "text-right",
-                c.sticky === "end" && "sticky right-0 z-10 border-l",
+                c.sticky === "end" && "sticky right-0 border-l",
+                // Pinned cells sit above scrolling ones; a pinned footer row × the pinned end
+                // column is a corner, above both (calendar.md).
+                c.sticky === "end" || stickyBottom !== undefined ? "z-10" : undefined,
+                c.sticky === "end" && stickyBottom !== undefined && "z-[11]",
                 ring,
               )}
               style={{ ...minWidth(c), ...sticky }}

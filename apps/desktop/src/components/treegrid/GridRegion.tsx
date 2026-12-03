@@ -15,11 +15,23 @@ export function GridPage({ className, children }: { className?: string; children
  * A grid's own scroll region (DEC-48): it fills the rest of the page and scrolls inside itself
  * on both axes, so sticky headers and columns hold and rows virtualize (MASTER §7). Its
  * `data-treegrid-scroll` lets the treegrid keyboard keep the horizontal position on row focus.
+ *
+ * It only has a height inside a `GridPage` on a route marked `staticData: gridPage`, and every
+ * wrapper between `GridPage` and the region must also be `flex min-h-0 flex-1 flex-col` (a
+ * shadcn `CardContent` is not): an unbounded parent lets it grow to its content again. At least
+ * 12rem tall, so stacked notices above it can't squeeze it away (the page scrolls instead).
  */
 export function GridRegion({
   className,
   ref,
   ...props
 }: ComponentProps<"div"> & { ref?: Ref<HTMLDivElement> }) {
-  return <div ref={ref} data-treegrid-scroll className={cn("min-h-0 flex-1 overflow-auto", className)} {...props} />;
+  return (
+    <div
+      ref={ref}
+      {...props}
+      data-treegrid-scroll
+      className={cn("min-h-48 flex-1 overflow-auto", className)}
+    />
+  );
 }
