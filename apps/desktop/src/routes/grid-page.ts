@@ -10,7 +10,11 @@ declare module "@tanstack/react-router" {
   }
 }
 
-/** Route `staticData` for a grid page: `createRoute({ ..., staticData: gridPage })`. */
+/**
+ * Route `staticData` for a grid page: `createRoute({ ..., staticData: gridPage })`. Put it on
+ * the route whose component renders the grid (the leaf): it isn't inherited, so a layout
+ * route marked with it doesn't make its index or child routes grid pages.
+ */
 export const gridPage = { gridPage: true } as const;
 
 /**

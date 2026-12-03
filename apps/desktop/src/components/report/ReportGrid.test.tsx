@@ -301,8 +301,14 @@ describe("ReportGrid sticky bottom rows (X-28 browser check)", () => {
     expect(new Set(offsets(/^Gastos del día/))).toEqual(new Set(["36px"]));
     expect(new Set(offsets(/^Ingresos del día/))).toEqual(new Set(["0px"]));
     // The footer × end-column corner sits above both pinned edges (calendar.md: corners z 11).
-    const corner = within(screen.getByRole("row", { name: /^Gastos del día/ })).getAllByRole("gridcell").at(-1)!;
-    expect(corner).toHaveClass("z-[11]");
+    const footerCells = within(screen.getByRole("row", { name: /^Gastos del día/ })).getAllByRole("gridcell");
+    expect(footerCells.at(-1)).toHaveClass("z-[11]");
+    // A plain pinned footer cell is above scrolling cells; a body end-column cell is z-10, not a corner.
+    expect(footerCells[0]).toHaveClass("z-10");
+    expect(footerCells[0]).not.toHaveClass("z-[11]");
+    const bodyEnd = within(screen.getByRole("row", { name: /Cat sueldo/ })).getAllByRole("gridcell").at(-1)!;
+    expect(bodyEnd).toHaveClass("z-10");
+    expect(bodyEnd).not.toHaveClass("z-[11]");
   });
 
   it("one pinned footer row sits at the bottom; three stack 72, 36 and 0 px", () => {

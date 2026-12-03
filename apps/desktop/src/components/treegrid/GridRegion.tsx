@@ -31,7 +31,9 @@ export function GridRegion({
       ref={ref}
       {...props}
       data-treegrid-scroll
-      className={cn("min-h-48 flex-1 overflow-auto", className)}
+      // The region's own classes come last: a caller can add (a border, a background) but
+      // can't remove the floor or the scrolling (tailwind-merge keeps the last of a conflict).
+      className={cn(className, "min-h-48 flex-1 overflow-auto")}
     />
   );
 }

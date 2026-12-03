@@ -141,8 +141,9 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   notice above the grid, as `pages/budget.md` says), and the grid's region fills the rest of the
   window's height and scrolls inside itself on both axes, so its sticky header row, first column
   and bottom rows hold and long grids virtualize (§7). The window itself does not scroll on these
-  pages, and the sidebar scrolls on its own. The region is never shorter than 12rem: in a window
-  smaller than the page needs, the content area scrolls instead of clipping. Every other page
+  pages, and the sidebar scrolls on its own. *(Proposed, U3, pending owner
+  approval:)* the region is never shorter than 12rem; in a window smaller than the page needs
+  (below the 1024×700 minimum of §4), the content area scrolls instead of clipping. Every other page
   keeps window scroll.
 
 ### Keyboard (NFR-11)

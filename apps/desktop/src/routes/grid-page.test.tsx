@@ -102,3 +102,11 @@ it("any other page keeps window scroll", async () => {
   // The sidebar isn't a scroll container on other pages (F7).
   expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).not.toHaveClass("overflow-y-auto");
 });
+
+it("a caller's classes can't remove the region's floor or scrolling (F2c)", () => {
+  render(<GridRegion aria-label="r" className="min-h-0 overflow-hidden border" />);
+  const region = screen.getByLabelText("r");
+  expect(region).toHaveClass("min-h-48", "overflow-auto", "flex-1", "border");
+  expect(region).not.toHaveClass("min-h-0");
+  expect(region).not.toHaveClass("overflow-hidden");
+});
