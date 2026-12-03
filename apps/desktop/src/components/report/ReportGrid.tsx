@@ -109,8 +109,7 @@ const indent = (level: number): CSSProperties => ({ paddingInlineStart: 12 + 16 
 
 /**
  * Place it on a grid page (a route with `staticData: gridPage`, inside `GridPage`): its region
- * fills the page and scrolls inside itself. Elsewhere it has no bounded height (DEC-48), and
- * its region still takes at least 12rem.
+ * fills the page and scrolls inside itself. Elsewhere it has no bounded height (DEC-48).
  *
  * The report treegrid (budget.md "Report grid (shared)"): section rows per kind, levels,
  * expand/collapse, group and archived styling, sticky header, first column (and an optional

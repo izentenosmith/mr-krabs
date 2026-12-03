@@ -75,7 +75,7 @@ it("a grid page bounds the shell to the window; its region fills the rest and sc
   const page = screen.getByRole("heading", { name: "Grilla" }).parentElement!;
   expect(page).toHaveClass("flex", "min-h-0", "flex-1", "flex-col");
   const region = screen.getByLabelText("región");
-  expect(region).toHaveClass("min-h-48", "flex-1", "overflow-auto");
+  expect(region).toHaveClass("min-h-0", "flex-1", "overflow-auto");
   // The keyboard's horizontal-scroll guard key can't be removed by a caller (F8).
   expect(region).toHaveAttribute("data-treegrid-scroll");
   // The sidebar scrolls on its own when the window doesn't.
@@ -103,15 +103,16 @@ it("any other page keeps window scroll", async () => {
   expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).not.toHaveClass("overflow-y-auto");
 });
 
-it("a caller's classes can't remove the region's floor or scrolling (F2c)", () => {
-  render(<GridRegion aria-label="r" className="min-h-0 overflow-hidden border" />);
+it("a caller's classes can't undo the region's sizing or scrolling (F15)", () => {
+  render(<GridRegion aria-label="r" className="min-h-40 overflow-hidden border" />);
   const region = screen.getByLabelText("r");
-  expect(region).toHaveClass("min-h-48", "overflow-auto", "flex-1", "border");
-  expect(region).not.toHaveClass("min-h-0");
+  expect(region).toHaveClass("min-h-0", "overflow-auto", "flex-1", "border");
+  expect(region).not.toHaveClass("min-h-40");
   expect(region).not.toHaveClass("overflow-hidden");
 });
 
 it("a caller can't turn off the region's data-treegrid-scroll with false either (F19)", () => {
   render(<GridRegion aria-label="r2" data-treegrid-scroll={false} />);
-  expect(screen.getByLabelText("r2")).toHaveAttribute("data-treegrid-scroll");
+  // React renders a data-* false as "false": only the spread order makes it "true" (F23).
+  expect(screen.getByLabelText("r2")).toHaveAttribute("data-treegrid-scroll", "true");
 });

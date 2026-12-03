@@ -18,8 +18,7 @@ export function GridPage({ className, children }: { className?: string; children
  *
  * It only has a height inside a `GridPage` on a route marked `staticData: gridPage`, and every
  * wrapper between `GridPage` and the region must also be `flex min-h-0 flex-1 flex-col` (a
- * shadcn `CardContent` is not): an unbounded parent lets it grow to its content again. At least
- * 12rem tall, so stacked notices above it can't squeeze it away (the page scrolls instead).
+ * shadcn `CardContent` is not): an unbounded parent lets it grow to its content again.
  */
 export function GridRegion({
   className,
@@ -31,9 +30,10 @@ export function GridRegion({
       ref={ref}
       {...props}
       data-treegrid-scroll
-      // The region's own classes come last: a caller can add (a border, a background) but
-      // can't remove the floor or the scrolling (tailwind-merge keeps the last of a conflict).
-      className={cn(className, "min-h-48 flex-1 overflow-auto")}
+      // The region's own classes come last: a caller can add classes (a border, a background),
+      // but in the min-height, flex and overflow groups the region's win (tailwind-merge keeps
+      // the last of a conflict). Inline `style` is not guarded.
+      className={cn(className, "min-h-0 flex-1 overflow-auto")}
     />
   );
 }
