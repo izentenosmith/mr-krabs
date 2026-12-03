@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import { Archive, ChevronDown, ChevronRight } from "lucide-react";
 import type { ReportCategoryDto } from "@mr-krabs/api-client";
 
-import { useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
+import { GridRegion } from "@/components/treegrid/GridRegion";
+import { TREEGRID_ROW_HEIGHT, useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
 
@@ -107,6 +108,9 @@ function dataRow<R>(r: ReportGridRow<R>): ReportGridDataRow<R> | null {
 const indent = (level: number): CSSProperties => ({ paddingInlineStart: 12 + 16 * (level - 1) });
 
 /**
+ * Place it on a grid page (a route with `staticData: gridPage`, inside `GridPage`): its region
+ * fills the page and scrolls inside itself. Elsewhere it has no bounded height (DEC-48).
+ *
  * The report treegrid (budget.md "Report grid (shared)"): section rows per kind, levels,
  * expand/collapse, group and archived styling, sticky header, first column (and an optional
  * sticky last column and bottom rows), and the shared keyboard. Pages own the cell content.
@@ -222,7 +226,13 @@ export function ReportGrid<R>({
     r.type === "category" && r.category.isGroup ? "bg-muted font-medium" : "bg-card";
   const minWidth = (c: ReportGridColumn<R>): CSSProperties => ({ minWidth: c.minWidth });
 
-  const renderRow = (r: ReportGridRow<R>, ariaRowIndex: number) => {
+  /**
+   * `stickyBottom`: a footer row's distance from the region's bottom edge. Sticky offsets act
+   * on cells, so each footer row's cells stack above the rows below it instead of all sitting
+   * at the bottom (found at 1024×700, X-28).
+   */
+  const renderRow = (r: ReportGridRow<R>, ariaRowIndex: number, stickyBottom?: number) => {
+    const sticky: CSSProperties = stickyBottom === undefined ? {} : { bottom: stickyBottom };
     const archived = r.type === "category" && r.category.isArchived;
     const rowProps = kb.rowProps(r.key);
     const name =
@@ -258,7 +268,7 @@ export function ReportGrid<R>({
             expanded !== undefined && "cursor-pointer",
             ring,
           )}
-          style={{ ...indent(r.level), minWidth: firstColumnWidth, maxWidth: firstColumnWidth }}
+          style={{ ...indent(r.level), minWidth: firstColumnWidth, maxWidth: firstColumnWidth, ...sticky }}
           title={name}
         >
           <span className="flex items-center gap-1">
@@ -293,10 +303,14 @@ export function ReportGrid<R>({
                 surface(r),
                 rowRing(i === columns.length - 1 ? "last" : "middle"),
                 c.align === "end" && "text-right",
-                c.sticky === "end" && "sticky right-0 z-10 border-l",
+                c.sticky === "end" && "sticky right-0 border-l",
+                // Pinned cells sit above scrolling ones; a pinned footer row × the pinned end
+                // column is a corner, above both (calendar.md).
+                c.sticky === "end" || stickyBottom !== undefined ? "z-10" : undefined,
+                c.sticky === "end" && stickyBottom !== undefined && "z-[11]",
                 ring,
               )}
-              style={minWidth(c)}
+              style={{ ...minWidth(c), ...sticky }}
             >
               {content}
             </td>
@@ -306,12 +320,12 @@ export function ReportGrid<R>({
     );
   };
 
+  // The grid's own scroll region (DEC-48): it fills the rest of a grid page and scrolls inside.
   return (
-    <div
+    <GridRegion
       ref={rowsView.scrollRef}
-      data-treegrid-scroll
       aria-busy={busy || undefined}
-      className={cn("bg-card relative overflow-auto rounded-lg border", className)}
+      className={cn("bg-card relative rounded-lg border", className)}
       style={{
         ...rowsView.scrollPadding,
         scrollPaddingLeft: firstColumnWidth,
@@ -362,11 +376,13 @@ export function ReportGrid<R>({
           {rowsView.renderRows(renderRow, columns.length + 1)}
         </tbody>
         {bottom.length > 0 && (
-          <tfoot className="[&_td]:sticky [&_td]:bottom-0 [&_th]:sticky [&_th]:bottom-0 [&_th]:z-[11]">
-            {bottom.map((r, j) => renderRow(r, rowsView.footerRowIndex(j)))}
+          <tfoot className="[&_td]:sticky [&_th]:sticky [&_th]:z-[11]">
+            {bottom.map((r, j) =>
+              renderRow(r, rowsView.footerRowIndex(j), TREEGRID_ROW_HEIGHT * (bottom.length - 1 - j)),
+            )}
           </tfoot>
         )}
       </table>
-    </div>
+    </GridRegion>
   );
 }
