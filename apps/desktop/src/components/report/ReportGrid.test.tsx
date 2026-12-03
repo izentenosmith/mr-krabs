@@ -283,3 +283,22 @@ describe("ReportGrid handleRef (Q-ui-budget-matrix-4)", () => {
     expect(within(screen.getByRole("row", { name: /Cat sueldo/ })).getAllByRole("gridcell")[1]).toHaveFocus();
   });
 });
+
+describe("ReportGrid sticky bottom rows (X-28 browser check)", () => {
+  it("stacks pinned footer rows: each sits above the ones below it", () => {
+    render(
+      <Grid
+        summaryRows={[
+          { key: "expense", label: "Gastos del día", data: { amount: "$1" }, stickyBottom: true },
+          { key: "income", label: "Ingresos del día", data: { amount: "$2" }, stickyBottom: true },
+        ]}
+      />,
+    );
+    const offsets = (name: RegExp) => {
+      const row = screen.getByRole("row", { name });
+      return [within(row).getByRole("rowheader"), ...within(row).getAllByRole("gridcell")].map((c) => c.style.bottom);
+    };
+    expect(new Set(offsets(/^Gastos del día/))).toEqual(new Set(["36px"]));
+    expect(new Set(offsets(/^Ingresos del día/))).toEqual(new Set(["0px"]));
+  });
+});
