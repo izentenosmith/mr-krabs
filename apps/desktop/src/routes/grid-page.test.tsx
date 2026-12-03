@@ -110,3 +110,8 @@ it("a caller's classes can't remove the region's floor or scrolling (F2c)", () =
   expect(region).not.toHaveClass("min-h-0");
   expect(region).not.toHaveClass("overflow-hidden");
 });
+
+it("a caller can't turn off the region's data-treegrid-scroll with false either (F19)", () => {
+  render(<GridRegion aria-label="r2" data-treegrid-scroll={false} />);
+  expect(screen.getByLabelText("r2")).toHaveAttribute("data-treegrid-scroll");
+});
