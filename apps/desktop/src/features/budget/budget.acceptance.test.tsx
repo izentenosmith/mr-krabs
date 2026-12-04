@@ -774,3 +774,12 @@ describe("U2 remediation (ledger iteration 1)", () => {
     await waitFor(() => expect(plannedCell("Comida")).toHaveFocus());
   });
 });
+
+// Gate round 2 (DEC-48, X-28): the matrix scrolls in its own bounded region.
+describe("U2 grid page (DEC-48)", () => {
+  it("F1 Presupuesto puts the shell in the grid-page layout, and the matrix scrolls in its region", async () => {
+    await openBudget();
+    expect(screen.getByRole("main")).toHaveAttribute("data-layout", "grid-page");
+    expect(screen.getByRole("treegrid").closest("[data-treegrid-scroll]")).not.toBeNull();
+  });
+});
