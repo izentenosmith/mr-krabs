@@ -254,4 +254,45 @@ describe("Calendario (REQ-29)", () => {
     await screen.findByRole("treegrid", { name: "Calendario de diciembre 2026" });
     expect(api.report.monthCalendar).toHaveBeenLastCalledWith({ month: "2026-12", view: "combined" });
   });
+
+  it("C4: a failed refetch after a save keeps the grid on screen", async () => {
+    renderApp("/calendar");
+    await grid();
+    api.report.monthCalendar.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    const cell = within(screen.getByRole("row", { name: /^Supermercado/ })).getAllByRole("gridcell")[6]!;
+    cell.focus();
+    fireEvent.keyDown(cell, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "2.000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(api.report.monthCalendar.mock.calls.length).toBeGreaterThan(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByRole("treegrid")).not.toBeNull();
+  });
+
+  it("F1: a group row's quick-add selects that group (any category takes transactions) and sends it", async () => {
+    renderApp("/calendar");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("Comida");
+    expect(within(dialog).getByRole("option", { name: "Comida" })).toHaveProperty("selected", true);
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "1.000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "Comida" })));
+  });
+
+  it("F2: a failed category tree shows its copy with a retry above the grid", async () => {
+    api.category.tree.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    renderApp("/calendar");
+    await grid();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Algo salió mal. Intenta de nuevo.");
+    const calls = api.category.tree.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(api.category.tree.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
 });

@@ -1,34 +1,56 @@
-// #31 F8: a write refetches one page of each loaded list, not every loaded page.
+// #31 F8 + pages F36: after a write the list on screen keeps its pages (no jump); a list that
+// isn't on screen is cut to its first page, so showing it again costs one tx_list call.
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 
 import { refreshAfterTxWrite } from "./refresh";
 
-it("cuts a loaded list back to its first page before refetching it", async () => {
+function setup() {
   const qc = new QueryClient();
   const queryFn = vi.fn(async ({ pageParam }: { pageParam: string | null }) => ({
     items: [],
     nextCursor: pageParam === null ? "p2" : pageParam === "p2" ? "p3" : null,
   }));
-  const options = {
-    queryKey: ["tx", "list", { accountId: undefined }],
+  const options = (accountId: string) => ({
+    queryKey: ["tx", "list", { accountId }],
     queryFn,
     initialPageParam: null as string | null,
     getNextPageParam: (last: { nextCursor: string | null }) => last.nextCursor,
-    // Fresh, so mounting the observer doesn't refetch on its own: only the write does.
+    // Fresh, so mounting an observer doesn't refetch on its own: only the write does.
     staleTime: Infinity,
-  };
-  await qc.fetchInfiniteQuery({ ...options, pages: 3 });
-  const observer = new InfiniteQueryObserver(qc, options);
-  const unsubscribe = observer.subscribe(() => {});
-  expect(qc.getQueryData<{ pages: unknown[] }>(options.queryKey)?.pages).toHaveLength(3);
+  });
+  return { qc, queryFn, options };
+}
+const pagesOf = (qc: QueryClient, key: unknown[]) => qc.getQueryData<{ pages: unknown[] }>(key)?.pages.length;
+
+it("keeps the on-screen list's pages and refetches them; cuts an off-screen list to one page", async () => {
+  const { qc, queryFn, options } = setup();
+  const shown = options("a1");
+  const hidden = options("a2");
+  await qc.fetchInfiniteQuery({ ...shown, pages: 3 });
+  await qc.fetchInfiniteQuery({ ...hidden, pages: 3 });
+  const unsubscribe = new InfiniteQueryObserver(qc, shown).subscribe(() => {});
   queryFn.mockClear();
 
-  qc.setQueryData(["report", "x"], {});
   await refreshAfterTxWrite(qc);
 
-  expect(queryFn).toHaveBeenCalledTimes(1);
-  expect(queryFn).toHaveBeenCalledWith(expect.objectContaining({ pageParam: null }));
-  expect(qc.getQueryData<{ pages: unknown[] }>(options.queryKey)?.pages).toHaveLength(1);
-  expect(qc.getQueryState(["report", "x"])?.isInvalidated).toBe(true);
+  expect(pagesOf(qc, shown.queryKey)).toBe(3); // the user's place is kept
+  expect(queryFn).toHaveBeenCalledTimes(3); // the shown list's 3 pages, refetched
+  expect(pagesOf(qc, hidden.queryKey)).toBe(1);
+  expect(qc.getQueryState(hidden.queryKey)?.isInvalidated).toBe(true);
+
+  // Showing the hidden list again costs one call.
+  queryFn.mockClear();
+  const again = new InfiniteQueryObserver(qc, { ...hidden, staleTime: 0 }).subscribe(() => {});
+  await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
   unsubscribe();
+  again();
+});
+
+it("invalidates balances and reports too", async () => {
+  const { qc } = setup();
+  qc.setQueryData(["accounts", "list", {}], []);
+  qc.setQueryData(["report", "x"], {});
+  await refreshAfterTxWrite(qc);
+  expect(qc.getQueryState(["accounts", "list", {}])?.isInvalidated).toBe(true);
+  expect(qc.getQueryState(["report", "x"])?.isInvalidated).toBe(true);
 });

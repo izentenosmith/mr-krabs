@@ -272,4 +272,111 @@ describe("Resumen (REQ-30)", () => {
       screen.getByText("2 movimientos en USD sin convertir en noviembre 2026 · No se incluyen en los totales."),
     ).toBeInTheDocument();
   });
+
+  it("F17: the plot is the chart's only tab stop (Recharts adds none)", async () => {
+    renderApp("/");
+    const group = await plot();
+    expect(group.querySelectorAll('[tabindex]:not([tabindex="-1"])')).toHaveLength(0);
+    expect(group.querySelector('[role="application"]')).toBeNull();
+  });
+
+  it("F19: the cash-flow card reads title row, excluded notice, legend, plot", async () => {
+    api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) =>
+      Promise.resolve(cashFlowFor(from, to, { excluded: [{ currency: "USD", count: 1 }] })),
+    );
+    renderApp("/");
+    const group = await plot();
+    const heading = screen.getByRole("heading", { name: /^Flujo de caja/ });
+    const notice = screen.getByText(/1 movimiento en USD sin convertir en dic 2025 – nov 2026/);
+    const legend = group.previousElementSibling!;
+    const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(heading, notice)).toBe(true);
+    expect(follows(notice, legend)).toBe(true);
+    expect(follows(legend, group)).toBe(true);
+  });
+
+  it("F20: Enter into a window with no amounts moves focus to the stepper", async () => {
+    renderApp("/");
+    const group = await plot();
+    api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) => {
+      const cf = cashFlowFor(from, to);
+      return Promise.resolve({
+        ...cf,
+        months: cf.months.map((m) => ({ ...m, income: zero, expense: zero, saved: zero, freeCashFlow: zero })),
+      });
+    });
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    fireEvent.keyDown(group, { key: "Enter" });
+    expect(await screen.findByText("No hay montos en este período.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Ir al período actual/ })).toHaveFocus());
+  });
+
+  it("F4: a failed background refetch keeps the chart and tiles on screen", async () => {
+    renderApp("/");
+    await plot();
+    api.report.cashFlow.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.report.spending.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    // Away and back: the cached November window refetches in the background, and that fails.
+    fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
+    await screen.findAllByRole("button", { name: "Reintentar" });
+    const calls = api.report.cashFlow.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
+    await waitFor(() => expect(api.report.cashFlow.mock.calls.length).toBeGreaterThan(calls));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("group", { name: /^Flujo de caja de diciembre 2025 a noviembre 2026/ })).toBeInTheDocument();
+    expect(screen.getByText(monthOf("2026-11", 11).income.display)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Gastos por grupo, noviembre 2026" })).toBeInTheDocument();
+  });
+
+  it("F35: the legend names the series itself (not the tile captions), the Gastos tile shows its own credit", async () => {
+    api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) => {
+      const cf = cashFlowFor(from, to);
+      const last = cf.months.length - 1;
+      cf.months[last] = { ...cf.months[last]!, expense: money(-5_000, "-$50") };
+      return Promise.resolve(cf);
+    });
+    api.report.spending.mockResolvedValue({ ...spendingFor(), rows: spendingFor().rows.slice(0, 2) });
+    renderApp("/");
+    const group = await plot();
+    const legend = within(group.previousElementSibling as HTMLElement);
+    for (const name of ["Ingresos", "Gastos", "Ahorro e inversión", "Flujo libre"]) {
+      expect(legend.getByText(name)).toBeInTheDocument();
+    }
+    const gastosTile = screen.getAllByText("Gastos").find((el) => el.tagName === "P")!.parentElement!;
+    expect(within(gastosTile).getByText("crédito")).toBeInTheDocument();
+  });
+
+  it("F35: End and ⌘→ jump to the last month, ⌘← to the first", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft", metaKey: true });
+    expect(within(screen.getByRole("tooltip")).getByText("Diciembre 2025")).toBeInTheDocument();
+    fireEvent.keyDown(group, { key: "End" });
+    expect(within(screen.getByRole("tooltip")).getByText("Noviembre 2026")).toBeInTheDocument();
+    fireEvent.keyDown(group, { key: "Home" });
+    fireEvent.keyDown(group, { key: "ArrowRight", metaKey: true });
+    expect(within(screen.getByRole("tooltip")).getByText("Noviembre 2026")).toBeInTheDocument();
+  });
+
+  it("F35: the Gráfico | Tabla choice is kept per window across pages", async () => {
+    renderApp("/");
+    await plot();
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    fireEvent.click(screen.getByRole("link", { name: "Calendario" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Resumen" }));
+    expect(await screen.findByRole("table", { name: /^Flujo de caja, / })).toBeInTheDocument();
+  });
+
+  it("F35: spending with no amounts shows the Inbox block", async () => {
+    api.report.spending.mockResolvedValue({
+      ...spendingFor(),
+      total: zero,
+      rows: spendingFor().rows.map((r) => ({ ...r, amount: zero, plot: zero, share: null })),
+    });
+    renderApp("/");
+    await plot();
+    expect(await screen.findByText("No hay montos en este período.")).toBeInTheDocument();
+  });
 });

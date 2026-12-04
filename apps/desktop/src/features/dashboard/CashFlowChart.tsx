@@ -1,6 +1,6 @@
 import { useMemo, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { CashFlowMonthDto } from "@mr-krabs/api-client";
 
 import { ReportAmount, creditSuffix } from "@/components/report/ReportAmount";
@@ -40,6 +40,8 @@ const SERIES = ["income", "expense", "saved"] as const;
 export interface CashFlowChartProps {
   /** The card's title row content (title and window), shown left of the view toggle. */
   heading?: ReactNode;
+  /** Shown under the title row, above the legend (the excluded-currency line). */
+  notice?: ReactNode;
   /** The 12-month window, oldest first. */
   months: CashFlowMonthDto[];
   /** The stepper's month: the bold axis label and where keyboard focus starts. */
@@ -54,7 +56,7 @@ export interface CashFlowChartProps {
  * are Rust's signed plot values passed through `Number(minor)` (X-17); every number a person
  * reads is a `display` string.
  */
-export function CashFlowChart({ heading, months, shownMonth, onShowMonth }: CashFlowChartProps) {
+export function CashFlowChart({ heading, notice, months, shownMonth, onShowMonth }: CashFlowChartProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const [mode, setMode] = useViewMode();
@@ -79,6 +81,7 @@ export function CashFlowChart({ heading, months, shownMonth, onShowMonth }: Cash
           <ToggleGroupItem value="table">{t("dashboard.table")}</ToggleGroupItem>
         </ToggleGroup>
       </div>
+      {notice}
       {mode === "chart" ? (
         <Plot months={months} shownMonth={shownMonth} onShowMonth={onShowMonth} range={range} />
       ) : (
@@ -212,7 +215,11 @@ function Plot({
           <ComposedChart
             data={data}
             stackOffset="sign"
-            barCategoryGap="40%"
+            // The gap is taken on both sides of the band: 20% leaves bars 60% wide (dashboard.md).
+            barCategoryGap="20%"
+            // The plot (role=group) is the chart's one tab stop; Recharts' own keyboard layer
+            // would add a second, invisible one (F17).
+            accessibilityLayer={false}
             margin={{ top: 8, right: 0, bottom: 0, left: 0 }}
             onMouseMove={(state) => {
               const i = state?.activeTooltipIndex;
@@ -221,6 +228,8 @@ function Plot({
             onMouseLeave={() => setHover(null)}
           >
             <CartesianGrid vertical={false} stroke="var(--border)" />
+            {/* Draws nothing: Recharts tracks the hovered band only with a Tooltip present (F27). */}
+            <Tooltip cursor={false} content={() => null} isAnimationActive={false} />
             <YAxis hide />
             <XAxis
               dataKey="month"

@@ -7,12 +7,14 @@ import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
 export const txListKey = ["tx", "list"] as const;
 
 /**
- * After a transaction write: lists, details, balances and reports change. A loaded list is
- * cut back to its first page before it refetches, so a write costs one `tx_list` call, not
- * one per loaded page (#31 F8); scrolling loads the rest again.
+ * After a transaction write: lists, details, balances and reports change. The list on screen
+ * keeps its loaded pages, so the user keeps their place and the edited row stays mounted; it
+ * refetches them. A list that isn't on screen is cut back to its first page, so it costs one
+ * `tx_list` call when it is shown again, not one per page it had loaded (#31 F8).
  */
 export function refreshAfterTxWrite(queryClient: QueryClient) {
-  queryClient.setQueriesData<InfiniteData<Page<TxRowDto>, string | null>>({ queryKey: txListKey }, (data) =>
+  const offScreen = { queryKey: txListKey, predicate: (q: { getObserversCount: () => number }) => q.getObserversCount() === 0 };
+  queryClient.setQueriesData<InfiniteData<Page<TxRowDto>, string | null>>(offScreen, (data) =>
     data && data.pages.length > 1
       ? { pages: data.pages.slice(0, 1), pageParams: data.pageParams.slice(0, 1) }
       : data,
