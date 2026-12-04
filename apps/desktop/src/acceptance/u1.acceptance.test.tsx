@@ -1154,6 +1154,22 @@ describe("U1 Categories page — virtualized above 50 rows (MASTER §7, ledger F
     expect(row).toHaveFocus();
   });
 
+  // X-28 / DEC-48: jsdom lays nothing out, so this pins the wiring that bounds the tree's region;
+  // the sizes are measured in a browser (session log).
+  it("Categorías is a grid page: the tree scrolls in a GridRegion bounded by every wrapper up to main", async () => {
+    api.category.tree.mockResolvedValue(many(80));
+    renderApp("/categories");
+    await grid();
+    const main = screen.getByRole("main");
+    expect(main).toHaveAttribute("data-layout", "grid-page");
+    const region = screen.getByRole("treegrid").closest("[data-treegrid-scroll]") as HTMLElement;
+    expect(region).toHaveClass("min-h-0", "flex-1", "overflow-auto");
+    // Every element between the region and main can shrink, so the region gets a height.
+    for (let el = region.parentElement!; el !== main; el = el.parentElement!) {
+      expect(el).toHaveClass("flex", "flex-col", "min-h-0");
+    }
+  });
+
   it("crossing 50 rows on a refetch keeps the focused row mounted and focused", async () => {
     api.category.tree.mockResolvedValue(many(45));
     const qc = testQueryClient();
