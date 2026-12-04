@@ -283,3 +283,44 @@ describe("ReportGrid handleRef (Q-ui-budget-matrix-4)", () => {
     expect(within(screen.getByRole("row", { name: /Cat sueldo/ })).getAllByRole("gridcell")[1]).toHaveFocus();
   });
 });
+
+describe("ReportGrid sticky bottom rows (X-28 browser check)", () => {
+  it("stacks pinned footer rows: each sits above the ones below it", () => {
+    render(
+      <Grid
+        summaryRows={[
+          { key: "expense", label: "Gastos del día", data: { amount: "$1" }, stickyBottom: true },
+          { key: "income", label: "Ingresos del día", data: { amount: "$2" }, stickyBottom: true },
+        ]}
+      />,
+    );
+    const offsets = (name: RegExp) => {
+      const row = screen.getByRole("row", { name });
+      return [within(row).getByRole("rowheader"), ...within(row).getAllByRole("gridcell")].map((c) => c.style.bottom);
+    };
+    expect(new Set(offsets(/^Gastos del día/))).toEqual(new Set(["36px"]));
+    expect(new Set(offsets(/^Ingresos del día/))).toEqual(new Set(["0px"]));
+    // The footer × end-column corner sits above both pinned edges (calendar.md: corners z 11).
+    const footerCells = within(screen.getByRole("row", { name: /^Gastos del día/ })).getAllByRole("gridcell");
+    expect(footerCells.at(-1)).toHaveClass("z-[11]");
+    // A plain pinned footer cell is above scrolling cells; a body end-column cell is z-10, not a corner.
+    expect(footerCells[0]).toHaveClass("z-10");
+    expect(footerCells[0]).not.toHaveClass("z-[11]");
+    const bodyEnd = within(screen.getByRole("row", { name: /Cat sueldo/ })).getAllByRole("gridcell").at(-1)!;
+    expect(bodyEnd).toHaveClass("z-10");
+    expect(bodyEnd).not.toHaveClass("z-[11]");
+  });
+
+  it("one pinned footer row sits at the bottom; three stack 72, 36 and 0 px", () => {
+    const one = render(<Grid summaryRows={[{ key: "a", label: "Fila A", data: { amount: "$1" }, stickyBottom: true }]} />);
+    expect(within(screen.getByRole("row", { name: /^Fila A/ })).getByRole("rowheader").style.bottom).toBe("0px");
+    one.unmount();
+    render(
+      <Grid
+        summaryRows={["A", "B", "C"].map((k) => ({ key: k, label: `Fila ${k}`, data: { amount: "$1" }, stickyBottom: true }))}
+      />,
+    );
+    const bottomOf = (k: string) => within(screen.getByRole("row", { name: new RegExp(`^Fila ${k}`) })).getByRole("rowheader").style.bottom;
+    expect(["A", "B", "C"].map(bottomOf)).toEqual(["72px", "36px", "0px"]);
+  });
+});
