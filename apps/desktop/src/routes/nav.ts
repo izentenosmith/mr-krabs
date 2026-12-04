@@ -15,7 +15,7 @@ export interface NavItem {
  * (ui-transactions adds "Transacciones").
  */
 export const navItems: NavItem[] = [
-  { to: "/dashboard", labelKey: "shell.dashboard", icon: LayoutDashboard },
+  { to: "/", labelKey: "shell.dashboard", icon: LayoutDashboard },
   { to: "/transactions", labelKey: "shell.transactions", icon: ArrowLeftRight },
   { to: "/budget", labelKey: "shell.budget", icon: Table2 },
   { to: "/calendar", labelKey: "shell.calendar", icon: CalendarDays },

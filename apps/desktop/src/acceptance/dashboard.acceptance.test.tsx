@@ -105,8 +105,17 @@ afterEach(() => vi.clearAllMocks());
 const plot = () => screen.findByRole("group", { name: /^Flujo de caja de diciembre 2025 a noviembre 2026/ });
 
 describe("Resumen (REQ-30)", () => {
+  it("is the home (`/`), not a grid page; the first sidebar item, current only on itself", async () => {
+    renderApp("/");
+    await plot();
+    expect(screen.getByRole("main")).toHaveAttribute("data-layout", "page");
+    const nav = screen.getByRole("navigation", { name: "Principal" });
+    expect(within(nav).getByRole("link", { name: "Resumen" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Calendario" })).not.toHaveAttribute("aria-current");
+  });
+
   it("is the first sidebar item and reads the 12-month window and the shown month's spending", async () => {
-    renderApp("/dashboard");
+    renderApp("/");
     const nav = await screen.findByRole("navigation", { name: "Principal" });
     const links = within(nav).getAllByRole("link");
     expect(links[0]).toHaveAccessibleName("Resumen");
@@ -117,7 +126,7 @@ describe("Resumen (REQ-30)", () => {
   });
 
   it("tiles show the shown month as received, with the savings rate line", async () => {
-    renderApp("/dashboard");
+    renderApp("/");
     await plot();
     const nov = monthOf("2026-11", 11);
     expect(screen.getByText(nov.income.display)).toBeInTheDocument();
@@ -138,7 +147,7 @@ describe("Resumen (REQ-30)", () => {
       };
       return Promise.resolve(cf);
     });
-    renderApp("/dashboard");
+    renderApp("/");
     await plot();
     const deficit = screen.getByText("déficit");
     expect(deficit.closest("p")).toHaveClass("text-destructive");
@@ -148,7 +157,7 @@ describe("Resumen (REQ-30)", () => {
   });
 
   it("acceptance: the table view lists the same series as the chart", async () => {
-    renderApp("/dashboard");
+    renderApp("/");
     const group = await plot();
     const nov = monthOf("2026-11", 11);
     // The chart's summary names the shown month's four values...
@@ -169,7 +178,7 @@ describe("Resumen (REQ-30)", () => {
   });
 
   it("the chart has a legend and a keyboard tooltip that walks the months and announces them", async () => {
-    renderApp("/dashboard");
+    renderApp("/");
     const group = await plot();
     expect(group).toHaveAttribute("aria-roledescription", "gráfico");
     expect(group).toHaveAttribute("tabindex", "0");
@@ -188,7 +197,7 @@ describe("Resumen (REQ-30)", () => {
   });
 
   it("Enter makes the focused month the shown month, keeping the plot focused", async () => {
-    renderApp("/dashboard");
+    renderApp("/");
     const group = await plot();
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "ArrowLeft" });
@@ -202,7 +211,7 @@ describe("Resumen (REQ-30)", () => {
   });
 
   it("Gastos por grupo lists the top-level groups in order with bars from the share, credits without one", async () => {
-    renderApp("/dashboard");
+    renderApp("/");
     const table = await screen.findByRole("table", { name: "Gastos por grupo, noviembre 2026" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getByRole("rowheader").textContent)).toEqual(["Comida", "Hogar", "Delivery"]);
@@ -220,7 +229,7 @@ describe("Resumen (REQ-30)", () => {
     const s = spendingFor();
     s.rows = [{ ...s.rows[2]!, share: null }];
     api.report.spending.mockResolvedValue(s);
-    renderApp("/dashboard");
+    renderApp("/");
     const table = await screen.findByRole("table", { name: "Gastos por grupo, noviembre 2026" });
     expect(within(table).getByText("—")).toBeInTheDocument();
     expect(within(table).queryByTestId("share-bar")).toBeNull();
@@ -228,21 +237,21 @@ describe("Resumen (REQ-30)", () => {
 
   it("each card has its own states: one not available doesn't hide the other", async () => {
     api.report.spending.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
-    renderApp("/dashboard");
+    renderApp("/");
     await plot();
     expect(screen.getByText("Aún no disponible")).toBeInTheDocument();
   });
 
   it("the tiles follow the cash-flow card: not available shows the Hourglass block", async () => {
     api.report.cashFlow.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
-    renderApp("/dashboard");
+    renderApp("/");
     await screen.findByRole("table", { name: "Gastos por grupo, noviembre 2026" });
     expect(screen.getAllByText("Aún no disponible").length).toBe(2); // tiles + cash-flow card
   });
 
   it("a load error shows its copy and Reintentar", async () => {
     api.report.cashFlow.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
-    renderApp("/dashboard");
+    renderApp("/");
     fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
     await plot();
   });
@@ -256,7 +265,7 @@ describe("Resumen (REQ-30)", () => {
       });
     });
     api.report.spending.mockResolvedValue({ ...spendingFor(), excluded: [{ currency: "USD", count: 2 }] });
-    renderApp("/dashboard");
+    renderApp("/");
     expect(await screen.findByText("No hay montos en este período.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Ir a Transacciones" })).toHaveAttribute("href", expect.stringContaining("/transactions"));
     expect(

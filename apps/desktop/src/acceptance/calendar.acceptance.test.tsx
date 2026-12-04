@@ -82,9 +82,12 @@ afterEach(() => vi.clearAllMocks());
 const grid = () => screen.findByRole("treegrid", { name: "Calendario de noviembre 2026" });
 
 describe("Calendario (REQ-29)", () => {
-  it("is in the sidebar and reads the shown month in the combined view", async () => {
+  it("is in the sidebar, a grid page, and reads the shown month in the combined view", async () => {
     renderApp("/calendar");
     expect(await screen.findByRole("link", { name: "Calendario" })).toHaveAttribute("aria-current", "page");
+    // Resumen ("/") is a prefix of every path, yet isn't current here.
+    expect(screen.getByRole("link", { name: "Resumen" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("main")).toHaveAttribute("data-layout", "grid-page");
     await grid();
     expect(api.report.monthCalendar).toHaveBeenCalledWith({ month: "2026-11", view: "combined" });
   });

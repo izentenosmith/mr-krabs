@@ -1,19 +1,16 @@
-import { createHashHistory, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
+import { createHashHistory, createRouter, type RouterHistory } from "@tanstack/react-router";
 
-import { HomePage } from "@/routes/home";
 import { budgetRoute } from "@/routes/budget";
 import { calendarRoute } from "@/routes/calendar";
-import { dashboardRoute } from "@/routes/dashboard";
+import { homeRoute } from "@/routes/home";
 import { transactionsRoute } from "@/routes/transactions";
 import { appLayoutRoute, rootRoute } from "@/routes/tree";
-
-const homeRoute = createRoute({ getParentRoute: () => appLayoutRoute, path: "/", component: HomePage });
 
 /**
  * Screens inside the app shell. ui-transactions (S7) adds its route here; its nav item goes
  * in `navItems` (routes/nav.ts).
  */
-const appChildRoutes = [homeRoute, dashboardRoute, transactionsRoute, budgetRoute, calendarRoute];
+const appChildRoutes = [homeRoute, transactionsRoute, budgetRoute, calendarRoute];
 
 const routeTree = rootRoute.addChildren([appLayoutRoute.addChildren(appChildRoutes)]);
 

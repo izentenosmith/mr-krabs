@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, type NewTxInput, type View } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
+import { GridPage } from "@/components/treegrid/GridRegion";
 import { NotAvailable } from "@/components/NotAvailable";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
@@ -57,7 +58,7 @@ export function CalendarPage() {
   };
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-4">
+    <GridPage>
       <header className="flex h-11 items-center gap-3">
         <h2 className="text-xl font-semibold">{t("calendar.title")}</h2>
         <div className="ml-auto">
@@ -99,6 +100,6 @@ export function CalendarPage() {
           onSubmit={(input) => save(quickAdd, input)}
         />
       )}
-    </section>
+    </GridPage>
   );
 }

@@ -199,7 +199,6 @@ export function CalendarGrid({ calendar, today, onQuickAdd, handleRef, busy }: C
       summaryRows={summaryRows}
       handleRef={handleRef}
       busy={busy}
-      className="min-h-0 flex-1"
     />
   );
 }
