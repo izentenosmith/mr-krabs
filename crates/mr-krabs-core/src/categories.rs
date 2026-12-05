@@ -217,6 +217,16 @@ impl App {
                 .collect::<Result<Vec<_>, ApiError>>()?;
             let plan = plan_merge(&nodes_of(&rows)?, &lines, id, into)
                 .map_err(|e| category_error("mergeIntoId", e))?;
+            // Archived categories keep their history but take no new uses, and a merge is one
+            // (DEC-30 Q10, X-29).
+            if category_tree_of(&rows)?.archived_in_effect(into) {
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    "mergeIntoId",
+                    "archived",
+                    "the merge target is archived",
+                ));
+            }
             let write = CategoryMergeWrite {
                 from: plan.from,
                 into: plan.into,
