@@ -87,25 +87,30 @@ export function DashboardPage() {
   const stepperLabel = useRef<HTMLButtonElement>(null);
   const cashFlowNotAvailable = cashFlow.isError && isNotImplemented(cashFlow.error);
 
-  // After Enter: once the new window answers, the stepper's normal loading returns. When the plot
-  // is replaced, focus moves off it: to Reintentar on an error, else to the stepper (not
-  // available, or a window with no amounts, F20).
   const windowEmpty = !!cashFlow.data && cashFlowIsEmpty(cashFlow.data);
+  const chartShown = !!cashFlow.data && !windowEmpty;
+  // After Enter: once the new window answers, the stepper's normal loading returns. Focus moves
+  // off the plot only when the plot is replaced (F59): to Reintentar on an error, else to the
+  // stepper (not available, or a window with no amounts, F20).
   useEffect(() => {
     if (!fromChart || cashFlow.isPlaceholderData || cashFlow.isFetching) return;
     setFromChart(false);
+    if (chartShown) return;
     if (cashFlow.isError && !cashFlowNotAvailable) retry.current?.focus();
     else if (cashFlow.isError || windowEmpty) stepperLabel.current?.focus();
-  }, [fromChart, cashFlow.isPlaceholderData, cashFlow.isFetching, cashFlow.isError, cashFlowNotAvailable, windowEmpty]);
+  }, [fromChart, cashFlow.isPlaceholderData, cashFlow.isFetching, cashFlow.isError, cashFlowNotAvailable, windowEmpty, chartShown]);
 
   const shown = cashFlow.data?.months.find((m) => m.month === month) ?? cashFlow.data?.months.at(-1);
   const windowText = t("period.range", {
     from: names.shortWithYear(window12.from),
     to: names.shortWithYear(window12.to),
   });
-  // Data first: a failed background refetch keeps what is on screen (F4).
-  const cashFlowFailed = cashFlow.isError && !cashFlow.data;
-  const chartShown = !!cashFlow.data && !cashFlowIsEmpty(cashFlow.data);
+  // Data first: a failed refetch keeps what is on screen (F4) and says so above it (F49).
+  const cashFlowAlert =
+    cashFlow.isError && !cashFlowNotAvailable ? (
+      <LoadError error={cashFlow.error} onRetry={() => void cashFlow.refetch()} retryRef={retry} />
+    ) : null;
+  const spendingNotAvailable = spending.isError && isNotImplemented(spending.error);
   const cashFlowHeading = (
     <h3 className="text-base font-semibold">
       {t("dashboard.cashFlow")}
@@ -118,7 +123,14 @@ export function DashboardPage() {
       <header className="flex h-11 items-center gap-3">
         <h2 className="text-xl font-semibold">{t("dashboard.title")}</h2>
         <div className="ml-auto">
-          <PeriodStepper month={month} onChange={setMonth} labelRef={stepperLabel} />
+          <PeriodStepper
+            month={month}
+            onChange={(m) => {
+              setFromChart(false); // a stepper change loads as usual; focus is not in the plot
+              setMonth(m);
+            }}
+            labelRef={stepperLabel}
+          />
         </div>
       </header>
 
@@ -134,11 +146,17 @@ export function DashboardPage() {
       <Section busy={cashFlow.isFetching && !cashFlow.isPending}>
         {/* The chart draws the heading beside its view toggle; every other state shows it alone. */}
         {!chartShown && cashFlowHeading}
+        {!chartShown && cashFlowAlert}
         {cashFlow.data ? (
           chartShown ? (
             <CashFlowChart
               heading={cashFlowHeading}
-              notice={<ExcludedNotice excluded={cashFlow.data.excluded} period={windowText} />}
+              notice={
+                <>
+                  {cashFlowAlert}
+                  <ExcludedNotice excluded={cashFlow.data.excluded} period={windowText} />
+                </>
+              }
               months={cashFlow.data.months}
               shownMonth={month}
               onShowMonth={(m) => {
@@ -154,9 +172,7 @@ export function DashboardPage() {
           )
         ) : cashFlowNotAvailable ? (
           <NotAvailable />
-        ) : cashFlowFailed ? (
-          <LoadError error={cashFlow.error} onRetry={() => void cashFlow.refetch()} retryRef={retry} />
-        ) : (
+        ) : cashFlow.isError ? null : (
           <Loading />
         )}
       </Section>
@@ -166,16 +182,17 @@ export function DashboardPage() {
           {t("dashboard.spending")}
           <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
         </h3>
+        {spending.isError && !spendingNotAvailable && (
+          <LoadError error={spending.error} onRetry={() => void spending.refetch()} />
+        )}
         {spending.data ? (
           <>
             <ExcludedNotice excluded={spending.data.excluded} period={names.inText(month)} />
             {spendingIsEmpty(spending.data) ? <Empty /> : <SpendingByGroup spending={spending.data} month={month} />}
           </>
-        ) : spending.isError && isNotImplemented(spending.error) ? (
+        ) : spendingNotAvailable ? (
           <NotAvailable />
-        ) : spending.isError ? (
-          <LoadError error={spending.error} onRetry={() => void spending.refetch()} />
-        ) : (
+        ) : spending.isError ? null : (
           <Loading />
         )}
       </Section>

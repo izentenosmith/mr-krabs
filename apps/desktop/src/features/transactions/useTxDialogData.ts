@@ -46,8 +46,8 @@ export function useTxDialogData() {
     // type-switch rule see the real lists (X-13 F2).
     treesSettled: !expenseTree.isPending && !incomeTree.isPending,
     support,
-    // A failure (not NOT_IMPLEMENTED, which isn't an error) shows one alert instead of
-    // silently empty selects.
-    supportFailure: support.find((q) => q.isError && !isNotImplemented(q.error)),
+    // A failure that leaves a select empty (not NOT_IMPLEMENTED, which isn't an error) shows
+    // one alert; a failed refetch with the data still on hand changes nothing (F53).
+    supportFailure: support.find((q) => q.isError && !q.data && !isNotImplemented(q.error)),
   };
 }

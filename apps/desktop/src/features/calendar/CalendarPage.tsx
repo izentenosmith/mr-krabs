@@ -62,7 +62,7 @@ export function CalendarPage() {
       <header className="flex h-11 items-center gap-3">
         <h2 className="text-xl font-semibold">{t("calendar.title")}</h2>
         <div className="ml-auto">
-          <PeriodStepper month={month} onChange={setMonth} disabled={notAvailable} />
+          <PeriodStepper month={month} onChange={setMonth} disabled={notAvailable && !calendar.data} />
         </div>
       </header>
       {/* The transaction dialog's accounts and category trees: one alert and retry when they fail (F2). */}
@@ -72,7 +72,10 @@ export function CalendarPage() {
           onRetry={() => dialogData.support.forEach((q) => q.isError && void q.refetch())}
         />
       )}
-      {/* Data first: a failed background refetch keeps the month on screen (F4). */}
+      {/* A failed refetch keeps the month on screen (F4) and says so, with Reintentar (F49). */}
+      {calendar.isError && !notAvailable && (
+        <LoadError error={calendar.error} onRetry={() => void calendar.refetch()} />
+      )}
       {calendar.data ? (
         <>
           <ExcludedNotice excluded={calendar.data.excluded} period={names.inText(month)} />
@@ -89,9 +92,7 @@ export function CalendarPage() {
         </>
       ) : notAvailable ? (
         <NotAvailable className="justify-center rounded-lg border p-8" />
-      ) : calendar.isError ? (
-        <LoadError error={calendar.error} onRetry={() => void calendar.refetch()} />
-      ) : (
+      ) : calendar.isError ? null : (
         <p aria-busy className="text-muted-foreground text-sm">
           {t("shell.loading")}
         </p>
@@ -101,12 +102,7 @@ export function CalendarPage() {
           open
           key={quickAdd.key}
           mode="create"
-          preset={{
-            date: quickAdd.date,
-            kind: quickAdd.kind,
-            categoryId: quickAdd.categoryId,
-            categoryName: quickAdd.categoryName,
-          }}
+          preset={{ date: quickAdd.date, kind: quickAdd.kind, categoryId: quickAdd.categoryId }}
           accounts={dialogData.accountOptions}
           categories={dialogData.categories}
           onOpenChange={(isOpen) => !isOpen && close(quickAdd)}

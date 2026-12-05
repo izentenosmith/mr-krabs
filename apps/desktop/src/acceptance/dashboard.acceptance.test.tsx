@@ -380,3 +380,50 @@ describe("Resumen (REQ-30)", () => {
     expect(await screen.findByText("No hay montos en este período.")).toBeInTheDocument();
   });
 });
+
+describe("Resumen — refetch failures over data (tyr iteration 2)", () => {
+  it("F49: a failed background refetch keeps each card and says so, with Reintentar", async () => {
+    renderApp("/");
+    await plot();
+    api.report.cashFlow.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.report.spending.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
+    await screen.findAllByRole("button", { name: "Reintentar" });
+    fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
+    await plot();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Reintentar" })).toHaveLength(2));
+    expect(screen.getByRole("table", { name: "Gastos por grupo, noviembre 2026" })).toBeInTheDocument();
+    api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) =>
+      Promise.resolve(cashFlowFor(from, to)),
+    );
+    api.report.spending.mockResolvedValue(spendingFor());
+    screen.getAllByRole("button", { name: "Reintentar" }).forEach((b) => fireEvent.click(b));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull());
+    expect(await plot()).toBeInTheDocument();
+  });
+
+  it.each(["NOT_IMPLEMENTED", "INTERNAL"] as const)(
+    "F59: Enter into a cached window whose refetch fails (%s) keeps focus on the plot",
+    async (code) => {
+      renderApp("/");
+      const first = await plot();
+      act(() => first.focus());
+      fireEvent.keyDown(first, { key: "ArrowLeft" });
+      fireEvent.keyDown(first, { key: "Enter" });
+      const october = /^Flujo de caja de noviembre 2025 a octubre 2026/;
+      await waitFor(() => expect(screen.getByRole("group", { name: october })).toHaveFocus());
+      // Back to November with the stepper; October's window stays cached.
+      fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
+      const again = await plot();
+      api.report.cashFlow.mockRejectedValue(new ApiError(code, "x"));
+      act(() => again.focus());
+      fireEvent.keyDown(again, { key: "End" });
+      fireEvent.keyDown(again, { key: "ArrowLeft" });
+      fireEvent.keyDown(again, { key: "Enter" });
+      const calls = api.report.cashFlow.mock.calls.length;
+      await waitFor(() => expect(api.report.cashFlow.mock.calls.length).toBeGreaterThanOrEqual(calls));
+      await new Promise((r) => setTimeout(r, 80));
+      expect(screen.getByRole("group", { name: october })).toHaveFocus();
+    },
+  );
+});

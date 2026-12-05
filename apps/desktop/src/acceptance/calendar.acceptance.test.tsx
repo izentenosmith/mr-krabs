@@ -296,3 +296,114 @@ describe("Calendario (REQ-29)", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });
+
+// Pages tyr iteration 2: ids differ from names here, so a name sent as an id fails (F52).
+describe("Calendario — quick-add against the live trees (tyr iteration 2)", () => {
+  const groupId = "g-comida";
+  const regroup = <T extends { id: string; parentId: string | null }>(c: T): T =>
+    c.id === "Comida" ? { ...c, id: groupId } : c.parentId === "Comida" ? { ...c, parentId: groupId } : c;
+  const groupCalendar = (month: string) => {
+    const c = calendarFor(month);
+    return { ...c, rows: c.rows.map((r) => ({ ...r, category: regroup(r.category) })) };
+  };
+  const groupTree = (kind: string) =>
+    tree(kind).map((g) => ({ ...regroup(g), children: g.children.map(regroup) }));
+  const main = () => within(screen.getByRole("main"));
+  const saveQuickAdd = async () => {
+    const cell = within(screen.getByRole("row", { name: /^Supermercado/ })).getAllByRole("gridcell")[6]!;
+    cell.focus();
+    fireEvent.keyDown(cell, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "2.000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+
+  it("F52/F55: a group's quick-add sends the group's id, and Transferencia and back keeps it", async () => {
+    api.report.monthCalendar.mockImplementation(({ month }: { month: string }) => Promise.resolve(groupCalendar(month)));
+    api.category.tree.mockImplementation(({ kind }: { kind: string }) => Promise.resolve(groupTree(kind)));
+    renderApp("/calendar");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
+    const dialog = await screen.findByRole("dialog");
+    const picker = within(dialog).getByLabelText("Categoría");
+    expect(picker).toHaveValue(groupId);
+    expect(within(dialog).getByRole("option", { name: "Comida" })).toHaveProperty("selected", true);
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Transferencia" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Gasto" }));
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue(groupId);
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "1.000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledWith(expect.objectContaining({ categoryId: groupId })));
+  });
+
+  it("F51: a category archived since the month loaded is not preselected (DEC-30)", async () => {
+    api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
+      Promise.resolve(
+        tree(kind).map((g) => ({ ...g, children: g.children.map((c) => ({ ...c, isArchived: true })) })),
+      ),
+    );
+    renderApp("/calendar");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 9 de noviembre, Supermercado/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+  });
+
+  it("F56: with the kind's tree failed, a quick-add preselects nothing it cannot name", async () => {
+    api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
+      kind === "expense" ? Promise.reject(new ApiError("INTERNAL", "x")) : Promise.resolve(tree(kind)),
+    );
+    renderApp("/calendar");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+  });
+
+  it("F60: a failed accounts list shows the alert with a retry too", async () => {
+    api.account.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    renderApp("/calendar");
+    await grid();
+    expect(await main().findByRole("alert")).toHaveTextContent("Algo salió mal. Intenta de nuevo.");
+    fireEvent.click(main().getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(main().queryByRole("alert")).toBeNull());
+  });
+
+  it("F53: a failed accounts refetch, with the accounts still on hand, shows no alert", async () => {
+    renderApp("/calendar");
+    await grid();
+    const calls = api.account.list.mock.calls.length;
+    api.account.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    await saveQuickAdd(); // a write invalidates the accounts' balances
+    await waitFor(() => expect(api.account.list.mock.calls.length).toBeGreaterThan(calls));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(main().queryByRole("alert")).toBeNull();
+  });
+
+  it("F49: a failed refetch keeps the month and says so, and Reintentar refetches it", async () => {
+    renderApp("/calendar");
+    await grid();
+    api.report.monthCalendar.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    await saveQuickAdd();
+    expect(await main().findByRole("alert")).toHaveTextContent("Algo salió mal. Intenta de nuevo.");
+    expect(screen.getByRole("treegrid")).toBeInTheDocument();
+    api.report.monthCalendar.mockImplementation(({ month }: { month: string }) => Promise.resolve(calendarFor(month)));
+    fireEvent.click(main().getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(main().queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("treegrid")).toBeInTheDocument();
+  });
+
+  it("F58: NOT_IMPLEMENTED on a refetch keeps the month and the stepper usable", async () => {
+    renderApp("/calendar");
+    await grid();
+    api.report.monthCalendar.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
+    await saveQuickAdd();
+    await waitFor(() => expect(api.report.monthCalendar.mock.calls.length).toBeGreaterThan(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("treegrid")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mes anterior" })).toBeEnabled();
+  });
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -82,6 +82,18 @@ const listFor = (categories: CategoryOptions, kind: string) =>
   kind === "income" ? categories.income : kind === "transfer" ? [] : categories.expense;
 
 /**
+ * The kind's options, with the preset's category added first when it is a live root group:
+ * the picker shows groups only as optgroup labels, yet a group takes transactions
+ * (FR-BU-01, calendar.md quick-add). Read from the live tree, so an archived or unknown id
+ * is never offered (DEC-30).
+ */
+function optionsWith(categories: CategoryOptions, kind: string, presetId?: string) {
+  const list = listFor(categories, kind);
+  const member = presetId ? list?.find((c) => c.groupId === presetId) : undefined;
+  return member?.group && list ? [{ id: presetId!, name: member.group }, ...list] : list;
+}
+
+/**
  * Whether an edited transaction's stored category can stay: it is in its kind's list, or
  * that list is unavailable (so nothing can be checked and the edit must still save, F10).
  */
@@ -95,12 +107,6 @@ export interface TxPreset {
   date: string;
   kind?: "expense" | "income";
   categoryId?: string;
-  /**
-   * The category's name. A live category the picker doesn't offer as an option (a root group,
-   * which the picker shows as an optgroup label) still takes transactions (FR-BU-01): with its
-   * name it is added as an option and preselected (calendar.md quick-add).
-   */
-  categoryName?: string;
 }
 
 export interface TxDialogProps {
@@ -120,10 +126,9 @@ export interface TxDialogProps {
 function defaults(categories: CategoryOptions, initial?: TxDetailDto, preset?: TxPreset): FormValues {
   if (!initial || initial.kind === "opening_balance") {
     const type = preset?.kind ?? "expense";
-    // A category the picker offers for that kind, or one the preset names (a root group);
-    // an archived category comes without either and is dropped (DEC-30).
-    const offered =
-      listFor(categories, type)?.some((c) => c.id === preset?.categoryId) || !!preset?.categoryName;
+    // Only a category the live tree offers for that kind (a root group included); an archived
+    // one, or any while the tree is unavailable, is dropped (DEC-30).
+    const offered = optionsWith(categories, type, preset?.categoryId)?.some((c) => c.id === preset?.categoryId);
     return {
       type,
       accountId: "",
@@ -224,15 +229,10 @@ export function TxDialog({
   const type = watch("type");
   const accountId = watch("accountId");
   const currency = accounts.find((a) => a.id === accountId)?.currency;
-  const optionsFor = (kind: FormValues["type"]) => listFor(categories, kind);
-  const listed = optionsFor(type);
-  // The preset's own category (a root group) joins the list for its kind when the picker
-  // doesn't offer it, so the select shows what will be sent.
-  const presetOption =
-    preset?.categoryId && preset.categoryName && preset.kind === type && !listed?.some((c) => c.id === preset.categoryId)
-      ? { id: preset.categoryId, name: preset.categoryName }
-      : undefined;
-  const categoryOptions = presetOption && listed ? [presetOption, ...listed] : listed;
+  const presetId = preset?.categoryId;
+  const optionsFor = (kind: FormValues["type"]) => optionsWith(categories, kind, presetId);
+  // Memoised: the F19 effect below runs when the list changes, not on every render.
+  const categoryOptions = useMemo(() => optionsWith(categories, type, presetId), [categories, type, presetId]);
   const categoryId = watch("categoryId");
   // A stored category dropped because its list no longer offers it is explained at once
   // (X-13 F11); `errors.field.archived` covers archived and removed categories.
@@ -270,7 +270,7 @@ export function TxDialog({
   // the select shows the value that will be sent (#33 F19).
   useEffect(() => {
     setValue("categoryId", getValues("categoryId"));
-  }, [listed, setValue, getValues]);
+  }, [categoryOptions, setValue, getValues]);
 
   const submit = handleSubmit(async (v) => {
     // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).

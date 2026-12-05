@@ -14,8 +14,6 @@ export interface QuickAddTarget {
   date: string;
   kind?: "expense" | "income";
   categoryId?: string;
-  /** The row's name, so a category the picker doesn't list (a root group) can still show. */
-  categoryName?: string;
   rowKey: string;
   columnId: string;
 }
@@ -148,7 +146,6 @@ export function CalendarGrid({ calendar, today, onQuickAdd, handleRef, busy }: C
                     date,
                     kind,
                     categoryId: category.isArchived ? undefined : category.id,
-                    categoryName: category.isArchived ? undefined : category.name,
                     rowKey: row.key,
                     columnId,
                   })
