@@ -1,0 +1,72 @@
+import type { CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
+import type { BreakdownDto } from "@mr-krabs/api-client";
+
+import { DrillDownLink } from "@/components/report/DrillDownLink";
+import { ReportAmount, isNegative } from "@/components/report/ReportAmount";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
+
+/**
+ * dashboard.md "Gastos por grupo": the top-level expense groups (rolled up) in the DTO's order,
+ * largest first. A table whose every value is labelled, so no legend or tooltip (MASTER §8).
+ * The bar's length is `share.bp` handed to CSS: TS does no arithmetic.
+ */
+export function SpendingByGroup({ spending, month }: { spending: BreakdownDto; month: string }) {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const groups = spending.rows.filter((r) => r.category.depth === 0);
+  return (
+    <table className="w-full text-sm">
+      <caption className="sr-only">{t("dashboard.spendingCaption", { month: names.inText(month) })}</caption>
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">{t("dashboard.group")}</th>
+          <th scope="col">{t("dashboard.amount")}</th>
+          <th scope="col">{t("dashboard.share")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {groups.map(({ category, amount, share }) => {
+          const credit = isNegative(amount);
+          return (
+            <tr key={category.id} className="h-9">
+              <th scope="row" className="w-[180px] max-w-[180px] truncate pr-3 text-left font-normal" title={category.name}>
+                <DrillDownLink
+                  search={{ categoryId: category.id, month }}
+                  label={t("dashboard.groupLink", { group: category.name, month: names.inText(month) })}
+                  focusable
+                >
+                  {category.name}
+                </DrillDownLink>
+              </th>
+              <td className="pr-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-40 shrink-0" aria-hidden>
+                    {share && !credit && (
+                      <div
+                        data-testid="share-bar"
+                        className="bg-chart-2 h-3 rounded-r-sm"
+                        style={
+                          {
+                            "--share-bp": share.bp,
+                            width: "min(calc(var(--share-bp, 0) * 0.01%), 100%)",
+                          } as CSSProperties
+                        }
+                      />
+                    )}
+                  </div>
+                  <span className="ml-auto text-right tabular-nums">
+                    <ReportAmount money={amount} expense />
+                  </span>
+                </div>
+              </td>
+              <td className={share ? "text-right tabular-nums" : "text-muted-foreground text-right"}>
+                {share ? share.display : "—"}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
