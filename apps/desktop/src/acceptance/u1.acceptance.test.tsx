@@ -1552,7 +1552,9 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     expect(screen.getByText(DUPLICATE)).toBeInTheDocument();
     expect(input).toHaveAttribute("aria-invalid", "true");
     // Switching apps blurs the input without leaving it: the rename stays open.
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
     fireEvent.blur(input, { relatedTarget: null });
+    hasFocus.mockRestore();
     expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
 
     act(() => comida.focus());
@@ -1562,6 +1564,22 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     act(() => comida.focus());
     fireEvent.keyDown(comida, { key: "ArrowDown" });
     expect(comida).not.toHaveFocus();
+    expect(api.category.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaving a failed rename by a click on the page's blank area closes it like Esc (DEC-58)", async () => {
+    api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
+    renderApp("/categories");
+    await grid();
+    const input = rename("Transporte", "Comida");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText(DUPLICATE);
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    fireEvent.blur(input, { relatedTarget: null });
+    hasFocus.mockRestore();
+    await act(async () => {});
+    expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull();
+    expect(screen.getByRole("rowheader", { name: /^Transporte/ })).toBeInTheDocument();
     expect(api.category.update).toHaveBeenCalledTimes(1);
   });
 

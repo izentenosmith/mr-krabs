@@ -374,9 +374,9 @@ function RenameInput({
         onBlur={(e) => {
           if (done.current || renaming.pending) return;
           if (value === failed.current) {
-            // Only focus moving to another element leaves it: switching apps blurs the input
-            // with nowhere to go, and the failed rename stays open (DEC-58).
-            if (e.relatedTarget === null) return;
+            // Switching apps blurs the input while the window loses focus: that is not leaving
+            // it, and the failed rename stays open. A click anywhere in the page leaves it (DEC-58).
+            if (e.relatedTarget === null && !document.hasFocus()) return;
             done.current = true;
             onCancel(false);
           } else commit("blur");
