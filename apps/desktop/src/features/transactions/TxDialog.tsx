@@ -82,18 +82,6 @@ const listFor = (categories: CategoryOptions, kind: string) =>
   kind === "income" ? categories.income : kind === "transfer" ? [] : categories.expense;
 
 /**
- * The kind's options, with the preset's category added first when it is a live root group:
- * the picker shows groups only as optgroup labels, yet a group takes transactions
- * (FR-BU-01, calendar.md quick-add). Read from the live tree, so an archived or unknown id
- * is never offered (DEC-30).
- */
-function optionsWith(categories: CategoryOptions, kind: string, presetId?: string) {
-  const list = listFor(categories, kind);
-  const member = presetId ? list?.find((c) => c.groupId === presetId) : undefined;
-  return member?.group && list ? [{ id: presetId!, name: member.group }, ...list] : list;
-}
-
-/**
  * Whether an edited transaction's stored category can stay: it is in its kind's list, or
  * that list is unavailable (so nothing can be checked and the edit must still save, F10).
  */
@@ -126,9 +114,9 @@ export interface TxDialogProps {
 function defaults(categories: CategoryOptions, initial?: TxDetailDto, preset?: TxPreset): FormValues {
   if (!initial || initial.kind === "opening_balance") {
     const type = preset?.kind ?? "expense";
-    // Only a category the live tree offers for that kind (a root group included); an archived
-    // one, or any while the tree is unavailable, is dropped (DEC-30).
-    const offered = optionsWith(categories, type, preset?.categoryId)?.some((c) => c.id === preset?.categoryId);
+    // Only a category the live tree offers for that kind (root groups included, DEC-55); an
+    // archived one, or any while the tree is unavailable, is dropped (DEC-30).
+    const offered = listFor(categories, type)?.some((c) => c.id === preset?.categoryId);
     return {
       type,
       accountId: "",
@@ -229,10 +217,9 @@ export function TxDialog({
   const type = watch("type");
   const accountId = watch("accountId");
   const currency = accounts.find((a) => a.id === accountId)?.currency;
-  const presetId = preset?.categoryId;
-  const optionsFor = (kind: FormValues["type"]) => optionsWith(categories, kind, presetId);
+  const optionsFor = (kind: FormValues["type"]) => listFor(categories, kind);
   // Memoised: the F19 effect below runs when the list changes, not on every render.
-  const categoryOptions = useMemo(() => optionsWith(categories, type, presetId), [categories, type, presetId]);
+  const categoryOptions = useMemo(() => listFor(categories, type), [categories, type]);
   const categoryId = watch("categoryId");
   // A stored category dropped because its list no longer offers it is explained at once
   // (X-13 F11); `errors.field.archived` covers archived and removed categories.

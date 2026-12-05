@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type AccountDto } from "@mr-krabs/api-client";
 
+import { categoryOptions } from "./categoryOptions";
 import { TxDialog, type TxDialogProps } from "./TxDialog";
 
 const account: AccountDto = {
@@ -306,5 +307,30 @@ describe("M1 follow-ups in the dialog (X-14)", () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     finish();
     await waitFor(() => expect(d.getByRole("button", { name: "Cancelar" })).toBeEnabled());
+  });
+});
+
+describe("root groups are pickable (DEC-55)", () => {
+  const tree = [
+    {
+      id: "g1", parentId: null, kind: "expense", name: "Comida", icon: null, isArchived: false, sortOrder: 0,
+      children: [{ id: "c1", parentId: "g1", kind: "expense", name: "Supermercado", icon: null, isArchived: false, sortOrder: 0, children: [] }],
+    },
+  ] as never;
+
+  it("F67: a transaction stored on a live root group opens in edit with that group selected", () => {
+    const { d } = renderDialog({
+      mode: "edit",
+      categories: { expense: categoryOptions(tree), income: [] },
+      initial: {
+        id: "t1", kind: "expense", date: "2026-11-20", description: "", memo: "", accountId: "a1", toAccountId: null,
+        categoryId: "g1", amount: { minor: "100000", currency: "CLP", display: "1.000" }, status: "pending",
+      } as never,
+    });
+    expect(d.queryByText("Está archivada; elige otra opción")).toBeNull();
+    expect(d.getByLabelText("Categoría")).toHaveValue("g1");
+    // The group is the first option inside its own optgroup.
+    const group = d.getByRole("group", { name: "Comida" });
+    expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual(["Comida", "Supermercado"]);
   });
 });

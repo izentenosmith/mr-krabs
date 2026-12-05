@@ -596,7 +596,9 @@ describe("S7 transactions — acceptance", () => {
     const d = await openNew();
     const select = d.getByLabelText("Categoría");
     const group = await within(select).findByRole("group", { name: "Alimentación" });
+    // The group itself is its first option (DEC-55), then its live children.
     expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Alimentación",
       "Restaurantes",
       "Supermercado",
     ]);

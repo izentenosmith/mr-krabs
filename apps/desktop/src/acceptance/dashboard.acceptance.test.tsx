@@ -392,6 +392,9 @@ describe("Resumen — refetch failures over data (tyr iteration 2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
     await plot();
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Reintentar" })).toHaveLength(2));
+    // With both alerts up, every card still shows its data (F68).
+    expect(screen.getByRole("group", { name: /^Flujo de caja de diciembre 2025 a noviembre 2026/ })).toBeInTheDocument();
+    expect(screen.getByText(monthOf("2026-11", 11).income.display)).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Gastos por grupo, noviembre 2026" })).toBeInTheDocument();
     api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) =>
       Promise.resolve(cashFlowFor(from, to)),

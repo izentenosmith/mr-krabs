@@ -1,6 +1,7 @@
-# Page: Transacciones — drill-down filter line (proposed)
+# Page: Transacciones — drill-down filter line (proposed); category picker (DEC-55)
 
-> **Status: proposed by U3 (X-22), pending owner approval. Not built.** Until it is approved,
+> **Status of the filter line: proposed by U3 (X-22), pending owner approval. Not built.** (The
+> category picker section at the end is approved, DEC-55.) Until the filter line is approved,
 > a drill-down narrows the list with nothing on screen saying so (budget.md "Drill-down").
 
 Overrides and extends [MASTER.md](../MASTER.md) for the transactions page. Everything not
@@ -43,3 +44,10 @@ way to tell why, or to widen the list again, except by leaving the page.
 | filtered by one | Filtrado por {categoría o período} | Filtered by {category or period} |
 | unknown category | una categoría que ya no existe | a category that no longer exists |
 | clear | Quitar filtro | Clear filter |
+
+## Category picker (DEC-55, approved)
+
+- In the transaction dialog's "Categoría" select, each live root group with live children is
+  an `<optgroup>` whose **first option is the group itself**, named after it, then its
+  descendants; any category takes transactions (FR-BU-01), so a group is pickable and a
+  transaction stored on one opens with it selected.
