@@ -1275,19 +1275,6 @@ describe("U1 Categories page — iteration 2 remediation", () => {
     expect(screen.getByRole("textbox", { name: "Renombrar Comida" })).toHaveValue("Comida nueva");
   });
 
-  it("F35: a rename of another row is not dropped while one is in flight", async () => {
-    const x = deferred();
-    api.category.update.mockImplementationOnce(() => x.promise).mockResolvedValue({});
-    renderApp("/categories");
-    await grid();
-    const input = rename("Transporte", "Transporte 2");
-    act(() => input.focus());
-    act(() => rowOf("Comida").focus());
-    await waitFor(() => expect(api.category.update).toHaveBeenCalledTimes(1));
-    fireEvent.keyDown(rename("Comida", "Comida nueva"), { key: "Enter" });
-    await waitFor(() => expect(api.category.update).toHaveBeenCalledWith({ id: "c", name: "Comida nueva" }));
-  });
-
   it("F37: after a failed rename, a click on Nueva categoría commits no more and focus stays in the dialog", async () => {
     api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
     renderApp("/categories");
@@ -1472,5 +1459,241 @@ describe("U1 Categories page — iteration 2 remediation", () => {
     fireEvent.click(d.getByRole("button", { name: "Mover" }));
     await waitFor(() => expect(focusIsIn("Transporte")).toBe(true));
     expect(rowOf("Comida")).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-29)", () => {
+  const rename = (row: string, value: string) => {
+    fireEvent.click(within(rowOf(row)).getByRole("button", { name: `Renombrar ${row}` }));
+    const input = screen.getByRole("textbox", { name: `Renombrar ${row}` });
+    fireEvent.change(input, { target: { value } });
+    return input;
+  };
+  const DUPLICATE = "Ya existe una categoría con ese nombre en este nivel.";
+  const deferred = () => {
+    let resolve!: (v: unknown) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)));
+    return { promise, resolve, reject };
+  };
+  const archivedIn = (id: string) => fixture().map((n) => (n.id === id ? { ...n, isArchived: true } : n));
+
+  it("rename while saving: Esc, typing and another row's Pencil do nothing until Rust answers", async () => {
+    const x = deferred();
+    api.category.update.mockImplementationOnce(() => x.promise).mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    const input = rename("Transporte", "Viajes");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledTimes(1));
+    expect(input).toHaveAttribute("readonly");
+    expect(input).toHaveAttribute("aria-busy", "true");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+    fireEvent.click(within(rowOf("Comida")).getByRole("button", { name: "Renombrar Comida" }));
+    expect(screen.queryByRole("textbox", { name: "Renombrar Comida" })).toBeNull();
+    await act(async () => x.resolve({}));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull());
+    // Once Rust has answered, a rename can start again.
+    fireEvent.click(within(rowOf("Comida")).getByRole("button", { name: "Renombrar Comida" }));
+    expect(screen.getByRole("textbox", { name: "Renombrar Comida" })).toBeInTheDocument();
+    expect(api.category.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("rename result focus: after Enter the name cell; after a blur commit, saved or unchanged, wherever the user put it", async () => {
+    api.category.update.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    fireEvent.keyDown(rename("Transporte", "Viajes"), { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("rowheader", { name: /^Transporte/ })).toHaveFocus());
+
+    const toggle = page().getByRole("button", { name: "Mostrar archivadas" });
+    const saved = rename("Comida", "Comidas");
+    act(() => saved.focus());
+    act(() => toggle.focus());
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledWith({ id: "c", name: "Comidas" }));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    await act(async () => {});
+    expect(toggle).toHaveFocus();
+
+    const unchanged = rename("Comida", "Comida");
+    act(() => unchanged.focus());
+    act(() => toggle.focus());
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    await act(async () => {});
+    expect(toggle).toHaveFocus();
+    expect(api.category.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("rename result for a row no longer shown: VALIDATION is a toast.error, nothing reopens and focus stays", async () => {
+    const x = deferred();
+    api.category.update.mockImplementationOnce(() => x.promise);
+    renderApp("/categories");
+    await grid();
+    fireEvent.keyDown(rename("Transporte", "Comida"), { key: "Enter" });
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledTimes(1));
+    const ingresos = screen.getByRole("radio", { name: "Ingresos" });
+    act(() => ingresos.focus());
+    fireEvent.click(ingresos);
+    await act(async () => x.reject(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" })));
+    const text = await screen.findByText(DUPLICATE, { selector: "[data-sonner-toast] *" });
+    expect(text.closest("[data-sonner-toast]")).toHaveAttribute("data-type", "error");
+    expect(ingresos).toHaveFocus();
+    fireEvent.click(screen.getByRole("radio", { name: "Gastos" }));
+    await grid();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("leaving a failed rename: Enter with the same text sends nothing; leaving it closes it like Esc and the grid keys work (DEC-58)", async () => {
+    api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
+    renderApp("/categories");
+    await grid();
+    const comida = rowOf("Comida");
+    const input = rename("Transporte", "Comida");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText(DUPLICATE);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await act(async () => {});
+    expect(api.category.update).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+
+    act(() => comida.focus());
+    await act(async () => {});
+    expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull();
+    expect(screen.getByRole("rowheader", { name: /^Transporte/ })).toBeInTheDocument();
+    act(() => comida.focus());
+    fireEvent.keyDown(comida, { key: "ArrowDown" });
+    expect(comida).not.toHaveFocus();
+    expect(api.category.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("pickers whose choice leaves the list read as empty and send that, in Mover… and Eliminar…", async () => {
+    api.category.move.mockResolvedValue({});
+    api.category.delete.mockResolvedValue(undefined);
+    const qc = testQueryClient();
+    renderApp("/categories", qc);
+    await grid();
+
+    await menuItem("Transporte", "Mover…");
+    let d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    await pick(d, "Dentro de", /^Comida$/);
+    await act(async () => qc.setQueryData(["categories", "tree", "all"], archivedIn("c")));
+    await waitFor(() => expect(d.getByRole("combobox", { name: "Dentro de" })).toHaveTextContent("Nivel superior (grupo)"));
+    fireEvent.click(d.getByRole("button", { name: "Mover" }));
+    await waitFor(() => expect(api.category.move).toHaveBeenCalledWith(expect.objectContaining({ id: "t", parentId: null })));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await act(async () => qc.setQueryData(["categories", "tree", "all"], fixture()));
+    await menuItem("Transporte", "Eliminar…");
+    d = within(await screen.findByRole("dialog", { name: "Eliminar «Transporte»" }));
+    await pick(d, "Mover a", /^Comida$/);
+    await act(async () => qc.setQueryData(["categories", "tree", "all"], archivedIn("c")));
+    await waitFor(() => expect(d.getByRole("combobox", { name: "Mover a" })).not.toHaveTextContent("Comida"));
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.category.delete).toHaveBeenCalledWith({ id: "t", mergeIntoId: null }));
+  });
+
+  it("X-29: a merge target archived meanwhile shows «Está archivada; elige otra opción» under Mover a and keeps the dialog", async () => {
+    api.category.delete.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { mergeIntoId: "errors.field.archived" }));
+    renderApp("/categories");
+    await grid();
+    await menuItem("Transporte", "Eliminar…");
+    const d = within(await screen.findByRole("dialog", { name: "Eliminar «Transporte»" }));
+    await pick(d, "Mover a", /^Comida$/);
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    expect(await d.findByText("Está archivada; elige otra opción")).toBeInTheDocument();
+    expect(d.getByRole("combobox", { name: "Mover a" })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Mover…", /Mover/, "Mover", "move"],
+    ["Eliminar…", /Eliminar/, "Eliminar", "delete"],
+    ["Nueva categoría", /Nueva categoría/, "Crear", "create"],
+  ] as const)("no dialog closes while its submit is in flight: %s", async (open, title, submit, command) => {
+    const x = deferred();
+    api.category[command].mockImplementationOnce(() => x.promise as never);
+    renderApp("/categories");
+    await grid();
+    if (open === "Nueva categoría") fireEvent.click(page().getByRole("button", { name: open }));
+    else await menuItem("Transporte", open);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    const d = within(dialog);
+    if (command === "create") fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Frutas" } });
+    fireEvent.click(d.getByRole("button", { name: submit }));
+    await waitFor(() => expect(api.category[command]).toHaveBeenCalled());
+    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByRole("dialog", { name: title })).toBe(dialog);
+    await act(async () => x.reject(new ApiError("CONFLICT", "x")));
+  });
+
+  it("any write answering NOT_FOUND refetches the tree; a fieldless delete NOT_FOUND closes, toasts and puts focus as on success", async () => {
+    renderApp("/categories");
+    await grid();
+    const calls = () => api.category.tree.mock.calls.length;
+
+    api.category.create.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x", { parentId: "errors.field.notFound" }));
+    fireEvent.click(page().getByRole("button", { name: "Nueva categoría" }));
+    let d = within(await screen.findByRole("dialog", { name: "Nueva categoría" }));
+    fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Frutas" } });
+    let before = calls();
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    expect(await d.findByText("Ya no existe; elige otra opción")).toBeInTheDocument();
+    await waitFor(() => expect(calls()).toBeGreaterThan(before));
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    api.category.move.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x"));
+    await menuItem("Transporte", "Mover…");
+    d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    before = calls();
+    fireEvent.click(d.getByRole("button", { name: "Mover" }));
+    await waitFor(() => expect(calls()).toBeGreaterThan(before));
+    expect(screen.getByRole("dialog", { name: /Mover/ })).toBeInTheDocument();
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    api.category.delete.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x"));
+    api.category.tree.mockResolvedValue(fixture().filter((n) => n.id !== "t"));
+    await menuItem("Transporte", "Eliminar…");
+    d = within(await screen.findByRole("dialog", { name: "Eliminar «Transporte»" }));
+    before = calls();
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(calls()).toBeGreaterThan(before));
+    const text = await screen.findByText("No encontramos lo que buscabas. Recarga e intenta de nuevo.", { selector: "[data-sonner-toast] *" });
+    expect(text.closest("[data-sonner-toast]")).toHaveAttribute("data-type", "error");
+    await waitFor(() => expect(rowOf("Comida")).toHaveFocus());
+  });
+
+  it("a keyboard move whose refetch fails says so, and focus never falls to the body after archive, move or delete", async () => {
+    api.category.move.mockResolvedValue({});
+    renderApp("/categories");
+    await grid();
+    api.category.tree.mockRejectedValueOnce(new ApiError("TRANSPORT", "x"));
+    const comida = rowOf("Comida");
+    act(() => comida.focus());
+    fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(api.category.move).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(document.querySelector('[data-sonner-toast][data-type="error"]')).not.toBeNull());
+    fireEvent.keyDown(rowOf("Comida"), { key: "ArrowDown", altKey: true });
+    await act(async () => {});
+    expect(api.category.move).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Two archives in flight, answered in reverse order.
+    const a = deferred();
+    const b = deferred();
+    api.category.archive.mockImplementationOnce(() => a.promise).mockImplementationOnce(() => b.promise);
+    api.category.tree.mockResolvedValue(fixture({ transporte: true }));
+    await menuItem("Comida", "Archivar");
+    await menuItem("Transporte", "Archivar");
+    api.category.tree.mockResolvedValue(fixture({ transporte: true }).map((n) => (n.id === "c" ? { ...n, isArchived: true } : n)));
+    await act(async () => b.resolve({}));
+    await act(async () => a.resolve({}));
+    await act(async () => {});
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   });
 });
