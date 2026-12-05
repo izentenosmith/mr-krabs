@@ -6,17 +6,10 @@ import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
+import { FormDialogFooter } from "./FormDialogFooter";
 import type { ParentOption } from "./tree";
 
 interface FormValues {
@@ -86,20 +79,13 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
             />
           </Field>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
-          <DialogFooter>
-            <Button
-              ref={cancel}
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={formState.isSubmitting}
-            >
-              {t("categories.form.cancel")}
-            </Button>
-            <Button type="submit" variant="destructive" disabled={formState.isSubmitting}>
-              {t("categories.deleteDialog.submit")}
-            </Button>
-          </DialogFooter>
+          <FormDialogFooter
+            submitLabel={t("categories.deleteDialog.submit")}
+            submitting={formState.isSubmitting}
+            onCancel={() => onOpenChange(false)}
+            destructive
+            cancelRef={cancel}
+          />
         </form>
       </DialogContent>
     </Dialog>

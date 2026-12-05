@@ -6,10 +6,10 @@ import type { CategoryKind, CategoryMoveInput, CategoryNodeDto } from "@mr-krabs
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors } from "@/lib/api-errors";
 
+import { FormDialogFooter } from "./FormDialogFooter";
 import { parentOptions, positionOptions, type PositionOption } from "./tree";
 
 const keyOf = (p: PositionOption) => (p.kind === "after" ? `after:${p.id}` : p.kind);
@@ -86,14 +86,11 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
             </select>
           </Field>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>
-              {t("categories.form.cancel")}
-            </Button>
-            <Button type="submit" disabled={formState.isSubmitting}>
-              {t("categories.moveDialog.submit")}
-            </Button>
-          </DialogFooter>
+          <FormDialogFooter
+            submitLabel={t("categories.moveDialog.submit")}
+            submitting={formState.isSubmitting}
+            onCancel={() => onOpenChange(false)}
+          />
         </form>
       </DialogContent>
     </Dialog>

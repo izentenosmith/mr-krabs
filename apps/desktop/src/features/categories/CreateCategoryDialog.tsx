@@ -8,10 +8,10 @@ import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
+import { FormDialogFooter } from "./FormDialogFooter";
 import type { ParentOption } from "./tree";
 
 const schema = z.object({ name: requiredText(), parentId: z.string() });
@@ -73,14 +73,11 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
             {t(kind === "income" ? "categories.form.typeIncome" : "categories.form.typeExpense")}
           </p>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>
-              {t("categories.form.cancel")}
-            </Button>
-            <Button type="submit" disabled={formState.isSubmitting}>
-              {t("categories.form.create")}
-            </Button>
-          </DialogFooter>
+          <FormDialogFooter
+            submitLabel={t("categories.form.create")}
+            submitting={formState.isSubmitting}
+            onCancel={() => onOpenChange(false)}
+          />
         </form>
       </DialogContent>
     </Dialog>
