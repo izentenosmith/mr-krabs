@@ -5,8 +5,9 @@
 //! spending and the drill-down, with exact amounts, and the same matrix after a reopen.
 //!
 //! Every step is an HTTP request to [`crate::router`] except one: no M2 command writes a
-//! refund, so the single refund entry is written into the file the way a synced or imported
-//! one would arrive (balanced legs, stamped by the local device with a newer HLC).
+//! refund, so the single refund entry is written straight into the file: balanced legs with
+//! foreign keys enforced, but no change-log row (it would not replicate). Reports read only
+//! the ledger rows, so this is enough to prove how they net a refund.
 //!
 //! All data is synthetic (CLAUDE.md rule 7).
 
@@ -120,9 +121,11 @@ async fn drill_down(app: &Router, category: &str) -> Vec<String> {
 }
 
 /// A refund of `amount` CLP into `account` from `category`, written into the file: the account
-/// leg +, the category leg −, stamped by the local device with an HLC above every other.
+/// leg +, the category leg −, with foreign keys on. It bypasses the change log (see the module
+/// doc); its HLC only has to satisfy the schema.
 fn write_refund(db: &FsPath, account: &str, category: &str, amount: i64, date: &str) {
     let conn = rusqlite::Connection::open(db).unwrap();
+    conn.pragma_update(None, "foreign_keys", true).unwrap();
     let device: String = conn
         .query_row("SELECT id FROM device WHERE is_local = 1", [], |r| r.get(0))
         .unwrap();
@@ -548,6 +551,15 @@ async fn jrn2_m2_month_over_http_on_a_file_db() {
             (variable.clone(), 18_990, Some(198)),
         ],
         "largest first, shares by largest remainder"
+    );
+    let shown: Vec<&str> = roots
+        .iter()
+        .take(4)
+        .map(|r| str_of(&r["share"], "display"))
+        .collect();
+    assert_eq!(
+        shown,
+        ["72,8\u{a0}%", "21,9\u{a0}%", "3,3\u{a0}%", "2,0\u{a0}%"]
     );
     assert!(roots.iter().skip(4).all(|r| minor(&r["amount"]) == 0));
     let share_sum: i64 = roots.iter().filter_map(|r| r["share"]["bp"].as_i64()).sum();

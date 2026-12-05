@@ -49,7 +49,7 @@ export type ApiError = {
 };
 ```
 
-Implemented today (M0): `VALIDATION`, `NOT_FOUND`, `UNKNOWN_COMMAND`, `INTERNAL`, with `{ code, message }` only; the rest arrive with their features. Commands that are registered before they are built (a milestone's contract stubs) return `NOT_IMPLEMENTED` until their slice lands. The TS client adds a client-only `TRANSPORT` code for IPC/HTTP failures.
+Implemented today: `VALIDATION`, `NOT_FOUND`, `UNKNOWN_COMMAND`, `NOT_IMPLEMENTED`, `CURRENCY_MISMATCH`, `UNBALANCED_ENTRY`, `CONFLICT` and `INTERNAL` (the live list is `ErrorCode` in `crates/mr-krabs-core/src/api.rs`), with `fields` set on field errors; the rest arrive with their features. Commands that are registered before they are built (a milestone's contract stubs) return `NOT_IMPLEMENTED` until their slice lands. The TS client adds a client-only `TRANSPORT` code for IPC/HTTP failures.
 
 ## Command catalogue (v1)
 

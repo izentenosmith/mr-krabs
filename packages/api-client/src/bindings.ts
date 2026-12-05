@@ -374,7 +374,7 @@ export type CategoryUpdateInput = {
 };
 
 export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" | 
-/**  The command is in the catalogue but its slice has not landed yet (M1). */
+/**  The command is registered but its slice has not landed yet (a contract stub). */
 "NOT_IMPLEMENTED" | 
 /**  An amount's currency differs from its account's. */
 "CURRENCY_MISMATCH" | 
