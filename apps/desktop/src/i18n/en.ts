@@ -86,6 +86,7 @@ export const en: Messages<typeof esCL> = {
     range: "{{from}} – {{to}}",
     rangeInText: "{{from}} to {{to}}",
     dayOfMonth: "{{month}} {{day}}",
+    dayInText: "{{month}} {{day}}, {{year}}",
   },
   report: {
     credit: "credit",
@@ -197,6 +198,10 @@ export const en: Messages<typeof esCL> = {
     new: "New",
     filterLabel: "Filter by account",
     allAccounts: "All accounts",
+    filteredBoth: "Filtered by {{category}} · {{period}}",
+    filteredOne: "Filtered by {{what}}",
+    unknownCategory: "a category that no longer exists",
+    clearFilter: "Clear filter",
     emptyTitle: "No transactions yet",
     emptyBody: "Record the first one with “New”.",
     openingBalance: "Opening balance",
