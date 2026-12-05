@@ -42,6 +42,21 @@ describe("ReportAmount (credit rule)", () => {
   });
 });
 
+describe("isZero / isNegative (sign checks on minor's text)", () => {
+  it("reads zero and sign from the text Rust sent, never as a number", async () => {
+    const { isZero, isNegative } = await import("./ReportAmount");
+    const m = (minor: string) => ({ minor, currency: "CLP", display: "x" });
+    expect([isZero(m("0")), isZero(m("-0")), isZero(m("00")), isZero(m("10")), isZero(m("-5"))]).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect([isNegative(m("-5")), isNegative(m("5")), isNegative(m("0"))]).toEqual([true, false, false]);
+  });
+});
+
 describe("creditSuffix", () => {
   it("adds crédito to an accessible name only for a credit", async () => {
     const { creditSuffix } = await import("./ReportAmount");

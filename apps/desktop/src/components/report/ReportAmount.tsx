@@ -7,6 +7,11 @@ export function isNegative(money: MoneyDto): boolean {
   return money.minor.startsWith("-");
 }
 
+/** Whether Rust sent zero ("0", or a "-0" spelling): read from `minor`'s text, no arithmetic. */
+export function isZero(money: MoneyDto): boolean {
+  return /^-?0+$/.test(money.minor);
+}
+
 /** A credit: an expense actual or expense total that Rust sent negative (budget.md credit rule). */
 export function isCredit(money: MoneyDto, expense: boolean): boolean {
   return expense && isNegative(money);

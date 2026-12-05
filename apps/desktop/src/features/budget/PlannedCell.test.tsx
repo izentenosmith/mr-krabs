@@ -1,0 +1,240 @@
+// The in-cell Planificado editor (pages/budget.md "Planificado cells"), through a host that
+// plays the page: two cells, a commit that answers what the test says, and a log of where
+// the page was asked to move focus.
+import { useState } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+
+import { PlannedCell } from "./PlannedCell";
+import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
+
+type Answer = (key: string, text: string) => Promise<CommitResult>;
+
+function Host({ commit, closed }: { commit: Answer; closed: (key: string, why: CloseReason) => void }) {
+  const editor = usePlannedEdit({ commit, onClosed: closed });
+  const cells = [
+    { key: "c1", display: "$450.000", seed: "$450.000", name: "Supermercado" },
+    { key: "c2", display: "", seed: "", name: "Transporte", hint: "Monto propio del grupo" },
+  ];
+  return (
+    <>
+      {cells.map((c) => (
+        <PlannedCell
+          key={c.key}
+          display={c.display}
+          name={`${c.display || "Sin monto"}, editar planificado de ${c.name}`}
+          inputLabel={`Planificado de ${c.name}`}
+          currency="CLP"
+          hint={c.hint}
+          edit={editor.editFor(c.key)}
+          onStart={(initial) => editor.start(c.key, c.seed, initial)}
+          onChange={editor.change}
+          onCommit={editor.commit}
+          onCancel={editor.cancel}
+          onDiscard={editor.discard}
+        />
+      ))}
+      <button type="button">elsewhere</button>
+    </>
+  );
+}
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+function setup(commit: Answer = () => Promise.resolve({ status: "saved" })) {
+  const closed = vi.fn();
+  const spy = vi.fn(commit);
+  render(<Host commit={spy} closed={closed} />);
+  return { commit: spy, closed };
+}
+
+const cellButton = (name: RegExp) => screen.getByRole("button", { name });
+const input = () => screen.getByRole("textbox");
+
+describe("PlannedCell + usePlannedEdit", () => {
+  it("shows the display and the accessible name; double-click opens an input seeded and selected", () => {
+    setup();
+    const b = cellButton(/editar planificado de Supermercado/);
+    expect(b).toHaveTextContent("$450.000");
+    expect(cellButton(/^Sin monto, editar planificado de Transporte/)).toHaveTextContent(/^$/);
+    fireEvent.doubleClick(b);
+    const i = screen.getByRole("textbox", { name: "Planificado de Supermercado" });
+    expect(i).toHaveValue("$450.000");
+    expect(i).toHaveFocus();
+    expect((i as HTMLInputElement).selectionStart).toBe(0);
+    expect((i as HTMLInputElement).selectionEnd).toBe("$450.000".length);
+  });
+
+  it("a typed digit opens the input with that digit replacing the seed", () => {
+    setup();
+    fireEvent.keyDown(cellButton(/Supermercado/), { key: "7" });
+    expect(input()).toHaveValue("7");
+  });
+
+  it("Enter on the button opens the input; a group shows its own-amount hint", () => {
+    setup();
+    fireEvent.keyDown(cellButton(/Transporte/), { key: "Enter" });
+    expect(input()).toHaveValue("");
+    expect(screen.getByText("Monto propio del grupo")).toBeInTheDocument();
+  });
+
+  it("Enter commits the typed text; while saving it is read-only, busy, and no other cell starts", async () => {
+    const answer = deferred<CommitResult>();
+    const { commit, closed } = setup(() => answer.promise);
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "500.000" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(commit).toHaveBeenCalledWith("c1", "500.000");
+    expect(input()).toHaveAttribute("readonly");
+    expect(input()).toHaveAttribute("aria-busy", "true");
+    expect(input()).toHaveFocus();
+    fireEvent.doubleClick(cellButton(/Transporte/));
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    fireEvent.blur(input());
+    expect(commit).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer.resolve({ status: "saved" }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(closed).toHaveBeenCalledWith("c1", "enter");
+  });
+
+  it("Tab and Shift+Tab commit and report their direction", async () => {
+    const { commit, closed } = setup();
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "1" } });
+    await act(async () => void fireEvent.keyDown(input(), { key: "Tab" }));
+    expect(closed).toHaveBeenLastCalledWith("c1", "tab");
+    fireEvent.doubleClick(cellButton(/Transporte/));
+    fireEvent.change(input(), { target: { value: "2" } });
+    await act(async () => void fireEvent.keyDown(input(), { key: "Tab", shiftKey: true }));
+    expect(closed).toHaveBeenLastCalledWith("c2", "shiftTab");
+    expect(commit).toHaveBeenCalledTimes(2);
+  });
+
+  it("blur commits too, and reports 'blur' so the page leaves focus where the user put it", async () => {
+    const { commit, closed } = setup();
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "3" } });
+    await act(async () => void fireEvent.blur(input()));
+    expect(commit).toHaveBeenCalledWith("c1", "3");
+    expect(closed).toHaveBeenCalledWith("c1", "blur");
+  });
+
+  it("unchanged text sends nothing and closes as on success; Esc cancels without sending", () => {
+    const { commit, closed } = setup();
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(commit).not.toHaveBeenCalled();
+    expect(closed).toHaveBeenCalledWith("c1", "enter");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "9" } });
+    fireEvent.keyDown(input(), { key: "Escape" });
+    expect(commit).not.toHaveBeenCalled();
+    expect(closed).toHaveBeenLastCalledWith("c1", "cancel");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("invalid keeps the input open with its text, the error popover described, until the text changes", async () => {
+    const { commit } = setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "abc" } });
+    await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
+    expect(input()).toHaveValue("abc");
+    expect(input()).toHaveFocus();
+    expect(input()).toHaveAttribute("aria-invalid", "true");
+    expect(input()).toHaveAccessibleDescription("Monto no válido");
+    expect(input()).toHaveClass("border-destructive");
+    expect(input()).not.toHaveAttribute("readonly");
+    // Enter commit: focus never left, so the popover is announced
+    expect(screen.getByRole("alert")).toHaveTextContent("Monto no válido");
+
+    fireEvent.keyDown(input(), { key: "Enter" }); // same text again
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Monto no válido")).toBeInTheDocument();
+
+    fireEvent.change(input(), { target: { value: "abcd" } });
+    expect(screen.queryByText("Monto no válido")).not.toBeInTheDocument();
+    expect(input()).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("invalid after a blur commit takes focus back, without role=alert (read through the description)", async () => {
+    setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "abc" } });
+    screen.getByRole("button", { name: "elsewhere" }).focus();
+    await act(async () => void fireEvent.blur(input()));
+    expect(input()).toHaveFocus();
+    expect(input()).toHaveAccessibleDescription("Monto no válido");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("failed closes the input back to the old value and reports 'failed'", async () => {
+    const { closed } = setup(() => Promise.resolve({ status: "failed" }));
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.change(input(), { target: { value: "1" } });
+    await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(cellButton(/Supermercado/)).toHaveTextContent("$450.000");
+    expect(closed).toHaveBeenCalledWith("c1", "failed");
+  });
+
+  it("keys typed in the input never reach the grid", () => {
+    const outer = vi.fn();
+    render(
+      <div onKeyDown={outer}>
+        <Host commit={() => Promise.resolve({ status: "saved" })} closed={() => {}} />
+      </div>,
+    );
+    fireEvent.doubleClick(cellButton(/Supermercado/));
+    fireEvent.keyDown(input(), { key: "ArrowLeft" });
+    fireEvent.keyDown(input(), { key: "Home" });
+    expect(outer).not.toHaveBeenCalled();
+  });
+
+  it("a cell that unmounts with new text sends it as a blur would; with nothing to send it just closes", async () => {
+    function Toggle({ commit, closed }: { commit: Answer; closed: (k: string, w: CloseReason) => void }) {
+      const editor = usePlannedEdit({ commit, onClosed: closed });
+      const [shown, setShown] = useState(true);
+      return (
+        <>
+          {shown && (
+            <PlannedCell
+              display="$1"
+              name="$1, editar planificado de Uno"
+              inputLabel="Planificado de Uno"
+              currency="CLP"
+              edit={editor.editFor("u")}
+              onStart={(i) => editor.start("u", "$1", i)}
+              onChange={editor.change}
+              onCommit={editor.commit}
+              onCancel={editor.cancel}
+              onDiscard={editor.discard}
+            />
+          )}
+          <button type="button" onClick={() => setShown((v) => !v)}>
+            toggle
+          </button>
+          <span>{editor.editing ? "open" : "closed"}</span>
+        </>
+      );
+    }
+    const commit = vi.fn<Answer>(() => Promise.resolve({ status: "saved" }));
+    render(<Toggle commit={commit} closed={() => {}} />);
+    fireEvent.doubleClick(cellButton(/Uno/));
+    fireEvent.change(input(), { target: { value: "5" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "toggle" })));
+    expect(commit).toHaveBeenCalledWith("u", "5");
+    expect(screen.getByText("closed")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    fireEvent.doubleClick(cellButton(/Uno/));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "toggle" })));
+    expect(commit).toHaveBeenCalledTimes(1); // unchanged text: nothing sent
+    expect(screen.getByText("closed")).toBeInTheDocument();
+  });
+});
