@@ -19,6 +19,17 @@ describe("applyServerErrors", () => {
     });
   });
 
+  it("a dotted path the form doesn't list lands on its first segment's field (#31 F48)", () => {
+    const setError = vi.fn();
+    applyServerErrors(
+      new ApiError("VALIDATION", "x", { "description.length": "errors.field.tooLong" }),
+      setError,
+      { description: "description" },
+    );
+    expect(setError).toHaveBeenCalledTimes(1);
+    expect(setError).toHaveBeenCalledWith("description", { type: "server", message: "errors.field.tooLong" });
+  });
+
   it("a field the form doesn't have also raises the form-level error", () => {
     const setError = vi.fn();
     applyServerErrors(new ApiError("VALIDATION", "x", { scope: "errors.field.required" }), setError, {});

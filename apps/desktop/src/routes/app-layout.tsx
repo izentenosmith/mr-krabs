@@ -30,6 +30,8 @@ export function AppLayout() {
                   to={item.to}
                   className="hover:bg-accent flex h-8 items-center gap-2 rounded-md border-l-[3px] border-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   activeProps={{ className: "bg-accent border-brand font-medium" }}
+                  // "/" (Resumen) is a prefix of every path: it is current only on itself.
+                  activeOptions={{ exact: item.to === "/" }}
                 >
                   <item.icon className="size-4" aria-hidden />
                   {t(item.labelKey)}

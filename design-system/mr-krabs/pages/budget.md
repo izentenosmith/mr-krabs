@@ -143,6 +143,16 @@ The grid follows the APG treegrid with **row and cell focus**; it is one tab sto
   the same row (by category id; section and summary rows by kind and label) and column, or the
   nearest remaining row. A refetch triggered elsewhere (another card, sync) never moves focus
   into the grid.
+  - **"Focus was inside the grid"** *(proposed, U3, pending owner approval; implemented by the
+    kit under SO-3)*: the last element in the page to take focus was a row, a cell, or an element
+    inside one (a cell's button or link, a widget). Focus that lands inside a cell by any route
+    (a click on its button, a menu handing focus back) also moves the grid's roving focus to that
+    cell. Focus counts as having **left** the grid when it moves to an element outside it, or to
+    the page body while that element is still on the page (a click on blank page area). A window
+    blur (switching apps) is not leaving: the element stays the active element. Focus only
+    returns when the element that held it was removed by the grid's own re-render.
+  - **⌘/Ctrl+Enter** in the grid does nothing (no link, no page action, no row toggle, no
+    widget action); it is not stopped, so outer shortcuts still see it.
 
 ## The matrix
 

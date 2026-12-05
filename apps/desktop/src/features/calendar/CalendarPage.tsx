@@ -1,0 +1,114 @@
+import { useCallback, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { api, type NewTxInput, type View } from "@mr-krabs/api-client";
+
+import { LoadError } from "@/components/LoadError";
+import { GridPage } from "@/components/treegrid/GridRegion";
+import { NotAvailable } from "@/components/NotAvailable";
+import { ExcludedNotice } from "@/components/report/ExcludedNotice";
+import { PeriodStepper } from "@/components/report/PeriodStepper";
+import type { ReportGridHandle } from "@/components/report/ReportGrid";
+import { useShownMonth } from "@/features/period/usePeriod";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { refreshAfterTxWrite } from "@/features/transactions/refresh";
+import { TxDialog } from "@/features/transactions/TxDialog";
+import { useTxDialogData } from "@/features/transactions/useTxDialogData";
+import { isNotImplemented } from "@/lib/api-errors";
+import { today } from "@/lib/period";
+
+import { CalendarGrid, hasNoAmounts, type QuickAddTarget } from "./CalendarGrid";
+
+// M2 reads the combined view (budget.md "View and scope"); the lens switcher is M3's.
+const VIEW: View = "combined";
+
+export const calendarKey = (month: string) => ["report", "calendar", { month, view: VIEW }] as const;
+
+/** calendar.md: the month's day grid with quick-add (REQ-29). */
+export function CalendarPage() {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const queryClient = useQueryClient();
+  const [month, setMonth] = useShownMonth();
+  const calendar = useQuery({
+    queryKey: calendarKey(month),
+    queryFn: () => api.report.monthCalendar({ month, view: VIEW }),
+  });
+  const dialogData = useTxDialogData();
+  const grid = useRef<ReportGridHandle>(null);
+  // One quick-add at a time; `key` identifies the opening.
+  const [quickAdd, setQuickAdd] = useState<(QuickAddTarget & { key: number }) | null>(null);
+  const opened = useRef(0);
+  const notAvailable = calendar.isError && isNotImplemented(calendar.error);
+
+  const openQuickAdd = useCallback((target: QuickAddTarget) => {
+    setQuickAdd({ ...target, key: ++opened.current });
+  }, []);
+
+  /** Closes the dialog and returns focus to the cell that opened it (calendar.md). */
+  const close = (target: QuickAddTarget) => {
+    setQuickAdd(null);
+    requestAnimationFrame(() => grid.current?.focusCell(target.rowKey, target.columnId));
+  };
+
+  const save = async (target: QuickAddTarget, input: NewTxInput) => {
+    await api.tx.create(input); // a failure stays in the dialog (TxDialog maps it)
+    close(target);
+    void refreshAfterTxWrite(queryClient);
+  };
+
+  return (
+    <GridPage>
+      <header className="flex h-11 items-center gap-3">
+        <h2 className="text-xl font-semibold">{t("calendar.title")}</h2>
+        <div className="ml-auto">
+          <PeriodStepper month={month} onChange={setMonth} disabled={notAvailable && !calendar.data} />
+        </div>
+      </header>
+      {/* The transaction dialog's accounts and category trees: one alert and retry when they fail (F2). */}
+      {dialogData.supportFailure && (
+        <LoadError
+          error={dialogData.supportFailure.error}
+          onRetry={() => dialogData.support.forEach((q) => q.isError && void q.refetch())}
+        />
+      )}
+      {/* A failed refetch keeps the month on screen (F4) and says so, with Reintentar (F49). */}
+      {calendar.isError && !notAvailable && (
+        <LoadError error={calendar.error} onRetry={() => void calendar.refetch()} />
+      )}
+      {calendar.data ? (
+        <>
+          <ExcludedNotice excluded={calendar.data.excluded} period={names.inText(month)} />
+          {hasNoAmounts(calendar.data) && calendar.data.excluded.length === 0 && (
+            <p className="text-muted-foreground text-sm">{t("calendar.noAmounts", { month: names.inText(month) })}</p>
+          )}
+          <CalendarGrid
+            calendar={calendar.data}
+            today={today()}
+            onQuickAdd={openQuickAdd}
+            handleRef={grid}
+            busy={calendar.isFetching}
+          />
+        </>
+      ) : notAvailable ? (
+        <NotAvailable className="justify-center rounded-lg border p-8" />
+      ) : calendar.isError ? null : (
+        <p aria-busy className="text-muted-foreground text-sm">
+          {t("shell.loading")}
+        </p>
+      )}
+      {quickAdd && dialogData.treesSettled && (
+        <TxDialog
+          open
+          key={quickAdd.key}
+          mode="create"
+          preset={{ date: quickAdd.date, kind: quickAdd.kind, categoryId: quickAdd.categoryId }}
+          accounts={dialogData.accountOptions}
+          categories={dialogData.categories}
+          onOpenChange={(isOpen) => !isOpen && close(quickAdd)}
+          onSubmit={(input) => save(quickAdd, input)}
+        />
+      )}
+    </GridPage>
+  );
+}

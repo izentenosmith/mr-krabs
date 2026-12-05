@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { today } from "@/lib/period";
 
 const TYPES = ["expense", "income", "transfer"] as const satisfies readonly NewTxInput["type"][];
 
@@ -89,6 +90,13 @@ function keepsCategory(categories: CategoryOptions, initial: TxDetailDto) {
   return list === undefined || list.some((c) => c.id === initial.categoryId);
 }
 
+/** calendar.md quick-add: the day's date, and the row's kind and category when it has them. */
+export interface TxPreset {
+  date: string;
+  kind?: "expense" | "income";
+  categoryId?: string;
+}
+
 export interface TxDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -97,26 +105,25 @@ export interface TxDialogProps {
   accounts: AccountDto[];
   categories: CategoryOptions;
   onSubmit: (input: NewTxInput) => Promise<void>;
+  /** Create mode only: a quick-add's day, and the kind and category of the row it came from. */
+  preset?: TxPreset;
   /** Edit mode only: deletes the transaction (undo is offered by the caller). */
   onDelete?: () => Promise<void>;
 }
 
-/** Today's civil date (`YYYY-MM-DD`) in local time, the dialog's default date. */
-function today() {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-function defaults(categories: CategoryOptions, initial?: TxDetailDto): FormValues {
+function defaults(categories: CategoryOptions, initial?: TxDetailDto, preset?: TxPreset): FormValues {
   if (!initial || initial.kind === "opening_balance") {
+    const type = preset?.kind ?? "expense";
+    // Only a category the live tree offers for that kind (root groups included, DEC-55); an
+    // archived one, or any while the tree is unavailable, is dropped (DEC-30).
+    const offered = listFor(categories, type)?.some((c) => c.id === preset?.categoryId);
     return {
-      type: "expense",
+      type,
       accountId: "",
-      categoryId: "",
+      categoryId: offered ? (preset?.categoryId ?? "") : "",
       toAccountId: "",
       amount: "",
-      date: today(),
+      date: preset?.date ?? today(),
       description: "",
       memo: "",
     };
@@ -196,13 +203,14 @@ export function TxDialog({
   initial,
   accounts,
   categories,
+  preset,
   onSubmit,
   onDelete,
 }: TxDialogProps) {
   const { t } = useTranslation();
-  const { register, handleSubmit, watch, setError, setValue, getValues, formState } = useForm<FormValues>({
+  const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: defaults(categories, initial),
+    defaultValues: defaults(categories, initial, preset),
   });
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
@@ -210,7 +218,8 @@ export function TxDialog({
   const accountId = watch("accountId");
   const currency = accounts.find((a) => a.id === accountId)?.currency;
   const optionsFor = (kind: FormValues["type"]) => listFor(categories, kind);
-  const categoryOptions = optionsFor(type);
+  // Memoised: the F19 effect below runs when the list changes, not on every render.
+  const categoryOptions = useMemo(() => listFor(categories, type), [categories, type]);
   const categoryId = watch("categoryId");
   // A stored category dropped because its list no longer offers it is explained at once
   // (X-13 F11); `errors.field.archived` covers archived and removed categories.
@@ -226,6 +235,7 @@ export function TxDialog({
   const typeField = register("type", {
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const next = e.target.value as FormValues["type"];
+      clearErrors("categoryId"); // a message about the old type's category no longer applies (#33 F18)
       // A transfer has no category; keep the value so switching back restores it (F41).
       if (next === "transfer") return;
       if (!optionsFor(next)?.some((c) => c.id === getValues("categoryId"))) setValue("categoryId", "");
@@ -243,7 +253,18 @@ export function TxDialog({
     }
   };
 
+  // When the picker's list arrives or changes while open (a tree that failed and recovered),
+  // the select shows the value that will be sent (#33 F19).
+  useEffect(() => {
+    setValue("categoryId", getValues("categoryId"));
+  }, [categoryOptions, setValue, getValues]);
+
   const submit = handleSubmit(async (v) => {
+    // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
+    if (!accounts.some((a) => a.id === v.accountId)) {
+      setError("accountId", { type: "required", message: REQUIRED });
+      return;
+    }
     try {
       await onSubmit(toInput(v, accounts));
     } catch (raw) {
@@ -252,7 +273,8 @@ export function TxDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // Escape and the overlay can't close the dialog while a write is in flight (#31 F42).
+    <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}</DialogTitle>
@@ -287,7 +309,10 @@ export function TxDialog({
             </Field>
           ) : (
             <Field key="category" label={t("tx.form.category")} error={err("categoryId")}>
-              <select {...register("categoryId")} className={controlClass}>
+              <select
+                {...register("categoryId", { onChange: () => clearErrors("categoryId") })}
+                className={controlClass}
+              >
                 <option value="">{t("tx.form.choose")}</option>
                 {categoryOptions === undefined && categoryId ? (
                   // The list is unavailable: keep showing what will be sent (F10).
@@ -329,7 +354,7 @@ export function TxDialog({
                 {t("tx.form.delete")}
               </Button>
             )}
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
               {t("tx.form.cancel")}
             </Button>
             <Button type="submit" disabled={busy}>

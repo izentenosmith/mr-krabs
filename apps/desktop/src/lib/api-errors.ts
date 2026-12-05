@@ -47,7 +47,9 @@ export function applyServerErrors<T extends FieldValues>(
   let unmapped = false;
   let generic = false;
   for (const [path, key] of Object.entries(error.fields ?? {})) {
-    const field = fieldMap[path];
+    // An exact wire path first; a dotted path (`description.length`) falls back to its first
+    // segment, so the message still lands under its field (#31 F48).
+    const field = fieldMap[path] ?? fieldMap[path.split(".")[0] ?? ""];
     if (field && key) {
       setError(field, { type: "server", message: key });
       if (!hasFieldCopy(key)) generic = true;
