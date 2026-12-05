@@ -1177,6 +1177,14 @@ describe("U1 Categories page — virtualized above 50 rows (MASTER §7, ledger F
     }
   });
 
+  it("F36: the card fits its rows and does not fill the page (DEC-54)", async () => {
+    renderApp("/categories");
+    await grid();
+    const card = screen.getByRole("treegrid").closest('[data-slot="card"]') as HTMLElement;
+    expect(card).toHaveClass("flex", "flex-col", "min-h-0");
+    expect(card).not.toHaveClass("flex-1");
+  });
+
   it("F47: a rename whose row scrolls out of the window keeps one tab stop and its typed text", async () => {
     api.category.tree.mockResolvedValue(many(80));
     let reject!: (e: unknown) => void;
