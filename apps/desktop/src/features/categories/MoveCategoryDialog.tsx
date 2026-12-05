@@ -32,9 +32,10 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
   const [parent, setParent] = useState(parentId ?? "");
   const positions = positionOptions(tree, kind, parent || null, node.id, showArchived);
   // The chosen option by identity, not by its place in the list: a refetch that adds or
-  // removes a sibling while the dialog is open keeps the user's choice (ledger F12).
+  // removes a sibling while the dialog is open keeps the user's choice (ledger F12). If the
+  // sibling it follows leaves the list, the choice is gone: say so and send nothing (F45).
   const [position, setPosition] = useState<string>("end");
-  const chosen = positions.find((p) => keyOf(p) === position) ?? positions.at(-1)!;
+  const chosen = positions.find((p) => keyOf(p) === position);
   const { handleSubmit, setError, formState } = useForm();
   const label = (p: PositionOption) =>
     p.kind === "start"
@@ -43,6 +44,7 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
         ? t("categories.moveDialog.atEnd")
         : t("categories.moveDialog.after", { name: p.name });
   const submit = handleSubmit(async () => {
+    if (!chosen) return;
     try {
       await onSubmit({ id: node.id, parentId: parent || null, index: chosen.index });
     } catch (raw) {
@@ -50,7 +52,7 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
     }
   });
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t("categories.moveDialog.title", { name: node.name })}</DialogTitle>
@@ -73,8 +75,9 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
               emptyText={t("categories.form.noResults")}
             />
           </Field>
-          <Field label={t("categories.moveDialog.position")}>
-            <select className={controlClass} value={keyOf(chosen)} onChange={(e) => setPosition(e.target.value)}>
+          <Field label={t("categories.moveDialog.position")} error={chosen ? undefined : t("errors.field.notFound")}>
+            <select className={controlClass} value={position} onChange={(e) => setPosition(e.target.value)}>
+              {!chosen && <option value={position} disabled hidden />}
               {positions.map((p) => (
                 <option key={keyOf(p)} value={keyOf(p)}>
                   {label(p)}
@@ -84,7 +87,7 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
           </Field>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>
               {t("categories.form.cancel")}
             </Button>
             <Button type="submit" disabled={formState.isSubmitting}>

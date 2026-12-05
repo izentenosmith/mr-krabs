@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, MoreHorizontalIcon, PencilIcon, PlusIcon } from "lucide-react";
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
@@ -17,6 +17,7 @@ import type { TreeRow } from "./tree";
 import { MENU_TRIGGER_KEYS, useTreegridKeyboard, type TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
 import { GridRegion } from "@/components/treegrid/GridRegion";
 import { useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
+import { ROW_RING_STYLE, rowRing } from "@/components/treegrid/rowRing";
 
 /** An inline rename in progress; `error` is the field message, already translated. */
 export interface Renaming {
@@ -26,6 +27,8 @@ export interface Renaming {
   announce?: boolean;
   /** Bumped by every failed commit, so a repeated message shows again (ledger F3). */
   attempt?: number;
+  /** The text is being saved: it can't change until the answer (ledger F42). */
+  pending?: boolean;
 }
 
 export interface CategoryTreeProps {
@@ -57,7 +60,20 @@ const BUTTON_KEYS = ["Enter", " "] as const;
 export function CategoryTree(props: CategoryTreeProps) {
   const { rows, renaming, focusRequest, onFocused, onToggle } = props;
   const { t } = useTranslation();
-  const byId = new Map(rows.map((r) => [r.node.id, r]));
+  const byId = useMemo(() => new Map(rows.map((r) => [r.node.id, r])), [rows]);
+  // The kit's model keeps its identity while the rows do, so its refocus effect runs only when
+  // they change, as in ReportGrid (ledger F57).
+  const model = useMemo(
+    () =>
+      rows.map((r) => ({
+        key: r.node.id,
+        level: r.level,
+        parentKey: r.parent?.id,
+        expanded: r.hasChildren ? r.expanded : undefined,
+        cells: cellsOf(r),
+      })),
+    [rows],
+  );
 
   const onKey = (e: KeyboardEvent, at: TreegridFocus) => {
     const row = byId.get(at.rowKey);
@@ -83,19 +99,15 @@ export function CategoryTree(props: CategoryTreeProps) {
   const view = useTreegridVirtualRows({ rows, rowKey: (r) => r.node.id, headerRows: 0 });
 
   const kb = useTreegridKeyboard({
-    rows: rows.map((r) => ({
-      key: r.node.id,
-      level: r.level,
-      parentKey: r.parent?.id,
-      expanded: r.hasChildren ? r.expanded : undefined,
-      cells: cellsOf(r),
-    })),
+    rows: model,
     onToggle,
     onKey,
     suspended: renaming !== null,
     scrollToRow: view.scrollToRow,
   });
-  view.pin(kb.stop?.rowKey);
+  // An open rename's row stays rendered wherever the window is, so its input (the grid's one tab
+  // stop then) and its typed text survive scrolling (ledger F47).
+  view.pin(renaming?.id ?? kb.stop?.rowKey);
 
   // Focus requested by the page lands once its row is shown (after a refetch).
   const { setFocus } = kb;
@@ -112,8 +124,8 @@ export function CategoryTree(props: CategoryTreeProps) {
         role="treegrid"
         aria-label={t("categories.title")}
         aria-rowcount={view.ariaRowCount}
-        className="w-full min-w-87 table-fixed border-collapse text-sm"
-        style={{ ["--row-ring" as string]: "color-mix(in oklab, var(--color-ring) 50%, transparent)" }}
+        className="w-full table-fixed border-collapse text-sm"
+        style={ROW_RING_STYLE}
         {...kb.gridProps}
       >
         <colgroup>
@@ -162,14 +174,10 @@ function Row({
   const { node, level, archived } = row;
   const id = node.id;
   const name = node.name;
-  // The row's hover surface and focus ring are drawn on its cells, as in the kit's ReportGrid:
+  // The row's hover surface and the kit's focus ring are drawn on its cells, as in ReportGrid:
   // a <tr> paints no rounded corners or ring of its own.
   const surface = "p-0 align-middle group-hover/row:bg-accent/50";
-  const ringEdge = {
-    first: "rounded-l-md group-focus-visible/row:shadow-[inset_3px_0_0_0_var(--row-ring),inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
-    middle: "group-focus-visible/row:shadow-[inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
-    last: "rounded-r-md group-focus-visible/row:shadow-[inset_-3px_0_0_0_var(--row-ring),inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
-  };
+  const ringEdge = { first: cn("rounded-l-md", rowRing("first")), middle: rowRing("middle"), last: cn("rounded-r-md", rowRing("last")) };
   const cellClass = "flex h-9 items-center justify-center";
   const hover = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100";
   return (
@@ -312,6 +320,14 @@ function RenameInput({
   const ref = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const done = useRef(false);
+  // The text last committed, and the one that last failed: a blur doesn't commit a text that
+  // just failed again, so focus can leave for a click elsewhere (ledger F37).
+  const committed = useRef<string | null>(null);
+  const failed = useRef<string | null>(null);
+  const commit = (via: "enter" | "blur") => {
+    committed.current = value;
+    onCommit(value, via);
+  };
   useEffect(() => {
     ref.current?.focus();
     ref.current?.select();
@@ -321,6 +337,7 @@ function RenameInput({
   const error = edited ? undefined : renaming.error;
   useEffect(() => {
     if (renaming.attempt === undefined) return;
+    failed.current = committed.current;
     setEdited(false);
     ref.current?.focus();
   }, [renaming.attempt]);
@@ -330,6 +347,8 @@ function RenameInput({
         ref={ref}
         value={value}
         aria-label={t("categories.rename", { name: node.name })}
+        readOnly={renaming.pending}
+        aria-busy={renaming.pending || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         className="border-input focus-visible:ring-ring/50 aria-invalid:border-destructive h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px]"
@@ -340,7 +359,7 @@ function RenameInput({
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            onCommit(value, "enter");
+            if (!renaming.pending) commit("enter");
           } else if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
@@ -349,7 +368,7 @@ function RenameInput({
           }
         }}
         onBlur={() => {
-          if (!done.current) onCommit(value, "blur");
+          if (!done.current && !renaming.pending && value !== failed.current) commit("blur");
         }}
       />
       {error && (

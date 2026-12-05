@@ -38,16 +38,19 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
     resolver: zodResolver(schema),
     defaultValues: { name: "", parentId: parentId ?? "" },
   });
+  // A preset or picked parent that left the list (archived, deleted) reads and sends as the
+  // top level, so what is sent is what is shown (ledger F38).
+  const live = (id: string) => (parents.some((p) => p.value === id) ? id : "");
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const submit = handleSubmit(async (v) => {
     try {
-      await onSubmit({ kind, parentId: v.parentId || null, name: v.name });
+      await onSubmit({ kind, parentId: live(v.parentId) || null, name: v.name });
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
     }
   });
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t("categories.new")}</DialogTitle>
@@ -58,7 +61,7 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
           </Field>
           <Field label={t("categories.form.parent")} error={err("parentId")}>
             <SearchSelect
-              value={watch("parentId")}
+              value={live(watch("parentId"))}
               onChange={(v) => setValue("parentId", v, { shouldDirty: true })}
               options={[{ value: "", label: t("categories.form.topLevel") }, ...parents]}
               placeholder={t("categories.form.topLevel")}
@@ -71,7 +74,7 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
           </p>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>
               {t("categories.form.cancel")}
             </Button>
             <Button type="submit" disabled={formState.isSubmitting}>

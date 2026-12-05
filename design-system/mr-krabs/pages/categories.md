@@ -22,6 +22,10 @@ Categorías                                [Gastos | Ingresos]   [+ Nueva catego
 - **Header row:** MASTER §5.4. Controls: the kind `ToggleGroup` "Gastos | Ingresos" (default
   Gastos); the page's one primary button "Nueva categoría" (`Plus`).
 - One `Card` (border, no shadow) holds the selected kind's tree, max width 720px.
+- **Override of MASTER §5 (DEC-54): the card fits its rows.** Categorías is a grid page
+  (DEC-48), but its card is `flex min-h-0 flex-col` without `flex-1`: a short list ends where
+  its last row does, a long one is bounded by the window and scrolls inside the card's grid
+  region, and "Mostrar archivadas" sits right under the card. Other grid pages keep §5.
 - Under the card, right-aligned: the ghost small toggle "Mostrar archivadas" / "Ocultar
   archivadas" with `aria-pressed`, as MASTER §5.1.
 

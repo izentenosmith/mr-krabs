@@ -69,17 +69,32 @@ export function CategoriesPage() {
   // nothing unmounting with them (a row's menu restoring focus to its trigger) takes it back.
   const [focusNew, setFocusNew] = useState(false);
   const newButton = useRef<HTMLButtonElement>(null);
-  const renamePending = useRef(false);
-  // One keyboard move at a time: the next one is computed from the refetched tree (ledger F4).
+  // Renames in flight, by row: one row's save never blocks another's (ledger F35).
+  const renamePending = useRef(new Set<string>());
+  // One keyboard move at a time: the next one is computed from the refetched tree (ledger F4),
+  // so after a move none is sent until the tree has new data (a failed refetch: ledger F44).
   const movePending = useRef(false);
+  const movedAt = useRef<number | null>(null);
+  // What is open now, read when an await resolves: a late result acts only on its own rename
+  // (ledger F35) and focuses only on the kind it was made for (ledger F41).
+  const renamingNow = useRef(renaming);
+  renamingNow.current = renaming;
+  const kindNow = useRef(kind);
+  kindNow.current = kind;
   const renameAttempt = useRef(0);
   const rows = useMemo(() => visibleRows(nodes, kind, { showArchived, collapsed }), [nodes, kind, showArchived, collapsed]);
-  const notAvailable = tree.isError && isNotImplemented(tree.error);
+  // A refetch failing keeps the cached tree (ledger F14, F43).
+  const notAvailable = tree.isError && !tree.data && isNotImplemented(tree.error);
   const onFocused = useCallback(() => setFocusRequest(null), []);
   // A rename ends with its row: a kind switch or a refetch that no longer shows it (ledger F2).
   useEffect(() => {
     if (renaming && !rows.some((r) => r.node.id === renaming.id)) setRenaming(null);
   }, [renaming, rows]);
+  // A focus request for a row the settled tree doesn't show is dropped, so it can't steal focus
+  // later when the row appears (ledger F41).
+  useEffect(() => {
+    if (focusRequest && !tree.isFetching && !rows.some((r) => r.node.id === focusRequest.rowKey)) setFocusRequest(null);
+  }, [focusRequest, rows, tree.isFetching]);
   useEffect(() => {
     if (!focusNew) return;
     newButton.current?.focus();
@@ -91,14 +106,28 @@ export function CategoriesPage() {
   const refresh = () =>
     queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== accountsKey[0] && q.queryKey[0] !== bootstrapKey[0] });
 
-  // Failures of actions outside a form (MASTER §7.2).
+  // Failures of actions outside a form (MASTER §7.2). NOT_FOUND: another device changed the
+  // tree, so it is refetched (ledger F40).
   const actionFailed = (raw: unknown) => {
     if (isNotImplemented(raw)) notAvailableToast(t);
     else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+    if (ApiError.from(raw).code === "NOT_FOUND") void refresh();
+  };
+
+  /** A form's write: a NOT_FOUND also refetches, then the form shows the error (ledger F40). */
+  const refetchOnNotFound = (raw: unknown): never => {
+    if (ApiError.from(raw).code === "NOT_FOUND") void refresh();
+    throw raw;
+  };
+
+  /** Focus `request` once its row is shown, unless the user has switched kind meanwhile. */
+  const requestFocus = (request: TreegridFocus, forKind: CategoryKind) => {
+    if (kindNow.current === forKind) setFocusRequest(request);
   };
 
   /** Focus a row once it is shown, or the "Nueva categoría" button when there is none. */
-  const focusRowOrNew = (id: string | undefined) => {
+  const focusRowOrNew = (id: string | undefined, forKind: CategoryKind) => {
+    if (kindNow.current !== forKind) return;
     if (id) setFocusRequest({ rowKey: id, col: null });
     else setFocusNew(true);
   };
@@ -119,44 +148,56 @@ export function CategoriesPage() {
     });
 
   const create = async (input: CategoryInput) => {
-    const created = await api.category.create(input);
+    const created = await api.category.create(input).catch(refetchOnNotFound);
     setDialog(null);
     reveal(input.parentId);
-    setFocusRequest({ rowKey: created.id, col: null });
+    requestFocus({ rowKey: created.id, col: null }, input.kind);
     await refresh();
   };
 
   const rename = async (node: CategoryNodeDto, name: string, via: "enter" | "blur") => {
-    if (renamePending.current) return;
-    renamePending.current = true;
+    if (renamePending.current.has(node.id)) return;
+    renamePending.current.add(node.id);
+    const forKind = kind;
+    const isOpen = () => renamingNow.current?.id === node.id;
+    // The text can't change while it is saved (ledger F42).
+    setRenaming((r) => (r?.id === node.id ? { ...r, pending: true } : r));
     try {
       await api.category.update({ id: node.id, name });
-      setRenaming(null);
-      setFocusRequest({ rowKey: node.id, col: 0 });
+      if (isOpen()) {
+        setRenaming(null);
+        requestFocus({ rowKey: node.id, col: 0 }, forKind);
+      }
       void refresh();
     } catch (raw) {
       const error = ApiError.from(raw);
-      if (error.code === "VALIDATION") {
-        const message = fieldMessage(t, error.fields?.name) ?? t(errorCopyKey(error.code));
+      const message = error.code === "VALIDATION" ? (fieldMessage(t, error.fields?.name) ?? t(errorCopyKey(error.code))) : null;
+      if (message !== null && isOpen()) {
         setRenaming({ id: node.id, error: message, announce: via === "enter", attempt: ++renameAttempt.current });
-      } else {
-        setRenaming(null);
-        setFocusRequest({ rowKey: node.id, col: 0 });
-        actionFailed(raw);
+        return;
       }
+      if (isOpen()) {
+        setRenaming(null);
+        requestFocus({ rowKey: node.id, col: 0 }, forKind);
+      }
+      // The user has moved on to another row: the failure is still said (MASTER §7.2).
+      if (message !== null) toast.error(message);
+      else actionFailed(raw);
     } finally {
-      renamePending.current = false;
+      renamePending.current.delete(node.id);
     }
   };
 
   const reorder = async (node: CategoryNodeDto, direction: "up" | "down") => {
-    if (movePending.current) return;
+    const updates = queryClient.getQueryState(categoryTreeKey)?.dataUpdateCount ?? 0;
+    if (movePending.current || (movedAt.current !== null && updates <= movedAt.current)) return;
     const target = moveTarget(nodes, kind, node.id, direction, showArchived);
     if (!target) return;
     movePending.current = true;
     setAnnouncement("");
     try {
       await api.category.move({ id: node.id, parentId: target.parentId, index: target.index });
+      movedAt.current = queryClient.getQueryState(categoryTreeKey)?.dataUpdateCount ?? 0;
       setAnnouncement(t("categories.position", { name: node.name, n: target.position, m: target.of }));
       await refresh();
     } catch (raw) {
@@ -167,10 +208,11 @@ export function CategoriesPage() {
   };
 
   const move = async (input: CategoryMoveInput) => {
-    await api.category.move(input);
+    const forKind = kind;
+    await api.category.move(input).catch(refetchOnNotFound);
     setDialog(null);
     reveal(input.parentId);
-    setFocusRequest({ rowKey: input.id, col: null });
+    requestFocus({ rowKey: input.id, col: null }, forKind);
     await refresh();
   };
 
@@ -180,6 +222,7 @@ export function CategoriesPage() {
   };
 
   const archive = async (node: CategoryNodeDto, archived: boolean) => {
+    const forKind = kind;
     // Where focus goes if the row disappears (archived rows hidden).
     const after = archived && !showArchived ? neighbour(rows, node.id, "next") : undefined;
     try {
@@ -198,16 +241,19 @@ export function CategoriesPage() {
       });
     }
     await refresh();
-    if (archived && !showArchived) focusRowOrNew(after);
+    if (archived && !showArchived) focusRowOrNew(after, forKind);
   };
 
   const remove = async (node: CategoryNodeDto, mergeIntoId: string | null) => {
+    const forKind = kind;
     const after = neighbour(rows, node.id, "previous");
     try {
       await api.category.delete({ id: node.id, mergeIntoId });
     } catch (raw) {
-      // Already gone (another device): nothing to fix in the form; close and catch up.
-      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
+      // Already gone (another device): nothing to fix in the form; close and catch up. A gone
+      // merge target names its field: the form says so under "Mover a" (ledger F34).
+      const error = ApiError.from(raw);
+      if (error.code !== "NOT_FOUND" || error.fields?.mergeIntoId) refetchOnNotFound(raw);
       setDialog(null);
       actionFailed(raw);
       await refresh();
@@ -216,7 +262,7 @@ export function CategoriesPage() {
     setDialog(null);
     toast(t("categories.deletedToast"));
     await refresh();
-    focusRowOrNew(after);
+    focusRowOrNew(after, forKind);
   };
 
   const parentOf = (id: string) => rows.find((r) => r.node.id === id)?.parent?.id ?? null;

@@ -39,7 +39,7 @@ export interface DeleteCategoryDialogProps {
 export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: DeleteCategoryDialogProps) {
   const { t } = useTranslation();
   const cancel = useRef<HTMLButtonElement>(null);
-  const { handleSubmit, setError, setValue, watch, formState } = useForm<FormValues>({
+  const { handleSubmit, setError, clearErrors, setValue, watch, formState } = useForm<FormValues>({
     defaultValues: { mergeIntoId: "" },
   });
   const submit = handleSubmit(async (v) => {
@@ -56,7 +56,7 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
     }
   });
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent
         showCloseButton={false}
         onOpenAutoFocus={(e) => {
@@ -72,7 +72,10 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
           <Field label={t("categories.deleteDialog.mergeInto")} error={fieldMessage(t, formState.errors.mergeIntoId?.message)}>
             <SearchSelect
               value={watch("mergeIntoId")}
-              onChange={(v) => setValue("mergeIntoId", v)}
+              onChange={(v) => {
+                setValue("mergeIntoId", v);
+                clearErrors("mergeIntoId");
+              }}
               options={[
                 { value: "", label: t("categories.deleteDialog.none") },
                 ...targets,
@@ -84,7 +87,13 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
           </Field>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>
-            <Button ref={cancel} type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              ref={cancel}
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={formState.isSubmitting}
+            >
               {t("categories.form.cancel")}
             </Button>
             <Button type="submit" variant="destructive" disabled={formState.isSubmitting}>
