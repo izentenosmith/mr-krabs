@@ -360,7 +360,9 @@ function RenameInput({
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            if (!renaming.pending && value !== failed.current) commit("enter");
+            if (renaming.pending) return;
+            if (value !== failed.current) commit("enter");
+            else setEdited(false); // the failed text again: nothing is sent, the error shows again
           } else if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
@@ -369,9 +371,12 @@ function RenameInput({
             onCancel(true);
           }
         }}
-        onBlur={() => {
+        onBlur={(e) => {
           if (done.current || renaming.pending) return;
           if (value === failed.current) {
+            // Only focus moving to another element leaves it: switching apps blurs the input
+            // with nowhere to go, and the failed rename stays open (DEC-58).
+            if (e.relatedTarget === null) return;
             done.current = true;
             onCancel(false);
           } else commit("blur");

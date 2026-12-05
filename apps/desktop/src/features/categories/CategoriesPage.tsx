@@ -82,6 +82,8 @@ export function CategoriesPage() {
   renamingNow.current = renaming;
   const kindNow = useRef(kind);
   kindNow.current = kind;
+  const dialogNow = useRef(dialog);
+  dialogNow.current = dialog;
   const renameAttempt = useRef(0);
   const rows = useMemo(() => visibleRows(nodes, kind, { showArchived, collapsed }), [nodes, kind, showArchived, collapsed]);
   // A refetch failing keeps the cached tree (ledger F14, F43).
@@ -189,7 +191,9 @@ export function CategoriesPage() {
     } catch (raw) {
       const error = ApiError.from(raw);
       const message = error.code === "VALIDATION" ? (fieldMessage(t, error.fields?.name) ?? t(errorCopyKey(error.code))) : null;
-      if (message !== null && isOpen()) {
+      // A dialog opened by the click that committed it holds focus: the input can't take it back,
+      // so the rename closes and the failure is said as a toast (DEC-57).
+      if (message !== null && isOpen() && dialogNow.current === null) {
         setRenaming({ id: node.id, error: message, announce: via === "enter", attempt: ++renameAttempt.current });
         return;
       }

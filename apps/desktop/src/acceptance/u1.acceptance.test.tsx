@@ -1474,8 +1474,11 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     expect(input).toHaveAttribute("aria-busy", "true");
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+    fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.click(within(rowOf("Comida")).getByRole("button", { name: "Renombrar Comida" }));
+    fireEvent.keyDown(screen.getByRole("rowheader", { name: "Comida" }), { key: "Enter" });
     expect(screen.queryByRole("textbox", { name: "Renombrar Comida" })).toBeNull();
+    expect(api.category.update).toHaveBeenCalledTimes(1);
     await act(async () => x.resolve({}));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull());
     // Once Rust has answered, a rename can start again.
@@ -1540,6 +1543,17 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await act(async () => {});
     expect(api.category.update).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+    expect(screen.getByText(DUPLICATE)).toBeInTheDocument();
+    // Edited and reverted to the failed text: Enter sends nothing and shows the error again.
+    fireEvent.change(input, { target: { value: "Comidas" } });
+    expect(screen.queryByText(DUPLICATE)).toBeNull();
+    fireEvent.change(input, { target: { value: "Comida" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText(DUPLICATE)).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    // Switching apps blurs the input without leaving it: the rename stays open.
+    fireEvent.blur(input, { relatedTarget: null });
+    expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
 
     act(() => comida.focus());
     await act(async () => {});
@@ -1564,7 +1578,7 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await act(async () => qc.setQueryData(["categories", "tree", "all"], archivedIn("c")));
     await waitFor(() => expect(d.getByRole("combobox", { name: "Dentro de" })).toHaveTextContent("Nivel superior (grupo)"));
     fireEvent.click(d.getByRole("button", { name: "Mover" }));
-    await waitFor(() => expect(api.category.move).toHaveBeenCalledWith(expect.objectContaining({ id: "t", parentId: null })));
+    await waitFor(() => expect(api.category.move).toHaveBeenCalledWith({ id: "t", parentId: null, index: 2 }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await act(async () => qc.setQueryData(["categories", "tree", "all"], fixture()));
@@ -1661,7 +1675,8 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     act(() => comida.focus());
     fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(api.category.move).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(document.querySelector('[data-sonner-toast][data-type="error"]')).not.toBeNull());
+    const failed = await screen.findByText("No pudimos conectar con el núcleo. Intenta de nuevo.", { selector: "[data-sonner-toast] *" });
+    expect(failed.closest("[data-sonner-toast]")).toHaveAttribute("data-type", "error");
     fireEvent.keyDown(rowOf("Comida"), { key: "ArrowDown", altKey: true });
     await act(async () => {});
     expect(api.category.move).toHaveBeenCalledTimes(1);
@@ -1678,6 +1693,42 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await act(async () => b.resolve({}));
     await act(async () => a.resolve({}));
     await act(async () => {});
-    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    // No expense row is left: focus settles on "Nueva categoría".
+    await waitFor(() => expect(page().getByRole("button", { name: "Nueva categoría" })).toHaveFocus());
+  });
+
+  it("F1: a failed blur rename whose click opened a dialog says its error as a toast and closes", async () => {
+    const x = deferred();
+    api.category.update.mockImplementationOnce(() => x.promise);
+    renderApp("/categories");
+    await grid();
+    const input = rename("Transporte", "Comida");
+    act(() => input.focus());
+    const nb = page().getByRole("button", { name: "Nueva categoría" });
+    act(() => nb.focus());
+    fireEvent.click(nb);
+    const dialog = await screen.findByRole("dialog", { name: "Nueva categoría" });
+    await act(async () => x.reject(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" })));
+    const text = await screen.findByText(DUPLICATE, { selector: "[data-sonner-toast] *" });
+    expect(text.closest("[data-sonner-toast]")).toHaveAttribute("data-type", "error");
+    expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("F3: a rename result for a row a refetch hid moves no focus", async () => {
+    const x = deferred();
+    api.category.update.mockImplementationOnce(() => x.promise);
+    const qc = testQueryClient();
+    renderApp("/categories", qc);
+    await grid();
+    fireEvent.keyDown(rename("Transporte", "Viajes"), { key: "Enter" });
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledTimes(1));
+    await act(async () => qc.setQueryData(["categories", "tree", "all"], fixture({ transporte: true })));
+    await waitFor(() => expect(screen.queryByRole("rowheader", { name: /^Transporte/ })).toBeNull());
+    const before = document.activeElement;
+    await act(async () => x.resolve({}));
+    await act(async () => {});
+    expect(page().getByRole("button", { name: "Nueva categoría" })).not.toHaveFocus();
+    expect(document.activeElement).toBe(before);
   });
 });

@@ -171,10 +171,6 @@ export interface ParentOption {
 }
 
 /**
- * The kind's live categories, depth first, named by path. `exclude` and its descendants are
- * left out (a category can't go into itself or its subtree, DEC-30 Q10).
- */
-/**
  * A picker's value as it is shown: a choice that left `options` (archived or deleted while a
  * dialog is open) reads as the empty choice, and the form sends what it shows (DEC-57).
  */
@@ -182,6 +178,10 @@ export function shownChoice(options: readonly ParentOption[], value: string): st
   return options.some((o) => o.value === value) ? value : "";
 }
 
+/**
+ * The kind's live categories, depth first, named by path. `exclude` and its descendants are
+ * left out (a category can't go into itself or its subtree, DEC-30 Q10).
+ */
 export function parentOptions(tree: CategoryNodeDto[], kind: Kind, exclude?: string): ParentOption[] {
   const out: ParentOption[] = [];
   const walk = (nodes: CategoryNodeDto[], prefix: string) => {
