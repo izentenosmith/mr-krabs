@@ -201,6 +201,7 @@ export const en: Messages<typeof esCL> = {
     filteredBoth: "Filtered by {{category}} · {{period}}",
     filteredOne: "Filtered by {{what}}",
     unknownCategory: "a category that no longer exists",
+    someCategory: "a category",
     clearFilter: "Clear filter",
     emptyTitle: "No transactions yet",
     emptyBody: "Record the first one with “New”.",

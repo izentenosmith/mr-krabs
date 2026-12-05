@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import { ApiError } from "@mr-krabs/api-client";
+
 import App from "@/App";
 
 const api = vi.hoisted(() => ({
@@ -121,5 +123,39 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     renderAt("/transactions?categoryId=g1");
     const line = await screen.findByText("Filtrado por Comida");
     expect(line.closest("[role=alert],[role=status],[aria-live]")).toBeNull();
+  });
+
+  it.each(["INTERNAL", "NOT_IMPLEMENTED"] as const)(
+    "F1/F2: a tree that can't answer (%s) still shows the period and Quitar filtro",
+    async (code) => {
+      api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
+        kind === "expense" ? Promise.reject(new ApiError(code, "x")) : Promise.resolve(trees[kind]),
+      );
+      renderAt("/transactions?categoryId=g1&month=2026-11");
+      expect(await screen.findByText("Filtrado por una categoría · noviembre 2026")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Quitar filtro" })).toBeInTheDocument();
+      expect(screen.queryByText(/ya no existe/)).toBeNull(); // it may exist: the tree didn't say
+    },
+  );
+
+  it("F5: while the trees load, a valid category is never called missing", async () => {
+    let answer!: (v: unknown[]) => void;
+    api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
+      kind === "expense" ? new Promise((r) => (answer = r)) : Promise.resolve(trees[kind]),
+    );
+    renderAt("/transactions?categoryId=g1&month=2026-11");
+    await screen.findByText("Aún no hay transacciones");
+    expect(screen.queryByText(/ya no existe/)).toBeNull();
+    expect(screen.queryByText(/^Filtrado por\s*$/)).toBeNull();
+    act(() => answer(trees.expense!));
+    expect(await screen.findByText("Filtrado por Comida · noviembre 2026")).toBeInTheDocument();
+  });
+
+  it.each(["day=2026-11-12", "year=2026"])("F6: Quitar filtro drops a %s period too", async (period) => {
+    const history = renderAt(`/transactions?accountId=a1&${period}`);
+    const clear = await screen.findByRole("button", { name: "Quitar filtro" });
+    act(() => fireEvent.click(clear));
+    await waitFor(() => expect(screen.queryByText(/^Filtrado por/)).toBeNull());
+    expect(history.location.search).toBe("?accountId=a1");
   });
 });

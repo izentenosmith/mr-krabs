@@ -90,19 +90,27 @@ export function TransactionsPage({
   const notAvailable = list.isError && isNotImplemented(list.error);
 
   // The filter line's words (pages/transactions.md, DEC-61). The category is named from the
-  // trees once they answer; an id neither tree has "no longer exists".
+  // trees; an id both trees answered without "no longer exists"; while a tree can't answer
+  // (failed or not available) it is "una categoría", so the filter is never silent
+  // (Q-u3-filterline-1). Only a tree still loading holds the line back.
   const period = drillDown?.day
     ? names.dayInText(drillDown.day)
     : drillDown?.month
       ? names.inText(drillDown.month)
       : drillDown?.year;
   const categoryId = drillDown?.categoryId;
-  const category =
+  const named =
     categoryId === undefined
       ? undefined
-      : (categoryName(trees.expense.data ?? [], categoryId) ??
-        categoryName(trees.income.data ?? [], categoryId) ??
-        (trees.expense.isSuccess && trees.income.isSuccess ? t("tx.unknownCategory") : undefined));
+      : (categoryName(trees.expense.data ?? [], categoryId) ?? categoryName(trees.income.data ?? [], categoryId));
+  const category =
+    categoryId === undefined || named !== undefined
+      ? named
+      : trees.expense.isSuccess && trees.income.isSuccess
+        ? t("tx.unknownCategory")
+        : trees.expense.isPending || trees.income.isPending
+          ? undefined
+          : t("tx.someCategory");
   const lineShown = !!onClearDrillDown && (categoryId !== undefined ? category !== undefined : period !== undefined);
   const clearDrillDown = () => {
     onClearDrillDown?.();

@@ -200,6 +200,8 @@ export const esCL = {
     filteredBoth: "Filtrado por {{category}} · {{period}}",
     filteredOne: "Filtrado por {{what}}",
     unknownCategory: "una categoría que ya no existe",
+    // The category trees can't answer (failed or not available): the id may still exist.
+    someCategory: "una categoría",
     clearFilter: "Quitar filtro",
     emptyTitle: "Aún no hay transacciones",
     emptyBody: "Registra la primera con «Nuevo».",

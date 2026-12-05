@@ -21,7 +21,9 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   `text-muted-foreground`: "Filtrado por {categoría} · {período}". Either part alone when the
   link carries only one of them: "Filtrado por Comida" or "Filtrado por noviembre 2026".
   - `{categoría}`: the category's name from `category_tree` (with descendants, as `tx_list`
-    filters). An unknown id reads "una categoría que ya no existe".
+    filters). An id the tree doesn't contain reads "una categoría que ya no existe". While the
+    trees can't answer (failed or not available), it reads "una categoría", and the line still
+    shows the period and "Quitar filtro" (Q-u3-filterline-1, answered A under M1/DEC-6).
   - `{período}`: a month "noviembre 2026", a day "12 de noviembre de 2026", a year "2026".
     Names come from the i18n catalogue (MASTER §5.4), never hand formatting.
 - **Action:** a ghost small button "Quitar filtro" (MASTER §5: ghost for secondary actions;
@@ -42,6 +44,7 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
 | filtered by both | Filtrado por {categoría} · {período} | Filtered by {category} · {period} |
 | filtered by one | Filtrado por {categoría o período} | Filtered by {category or period} |
 | unknown category | una categoría que ya no existe | a category that no longer exists |
+| category unreadable (Q-u3-filterline-1) | una categoría | a category |
 | clear | Quitar filtro | Clear filter |
 
 ## Category picker (DEC-55, approved)
