@@ -254,6 +254,8 @@ export const esCL = {
       under: "bajo el presupuesto",
       incomeAbove: "sobre lo planificado",
       incomeBelow: "bajo lo planificado",
+    },
+  },
   categories: {
     title: "Categorías",
     kindLabel: "Tipo de categoría",

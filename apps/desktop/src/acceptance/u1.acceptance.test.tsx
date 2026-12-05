@@ -776,13 +776,18 @@ describe("U1 Categories page — branches the first teardown found unpinned", ()
     expect(screen.getByRole("textbox", { name: "Renombrar Comida" })).toBeInTheDocument();
   });
 
-  it("rows keep the DTO's order, not sortOrder; Categorías sits after Transacciones in the sidebar (F16)", async () => {
+  it("rows keep the DTO's order, not sortOrder; Categorías follows MASTER §5's sidebar order (F16)", async () => {
     api.category.tree.mockResolvedValue([node("b", "Beta", [], { sortOrder: 9 }), node("a", "Alfa", [], { sortOrder: 0 })]);
     renderApp("/categories");
     const g = await grid();
     expect(names(g)).toEqual(["Beta", "Alfa"]);
     const links = within(screen.getByRole("navigation")).getAllByRole("link").map((l) => l.textContent);
-    expect(links.indexOf("Categorías")).toBe(links.indexOf("Transacciones") + 1);
+    // MASTER §5: Resumen · Transacciones · Presupuesto · Calendario · Categorías (those present).
+    expect(links.filter((l) => ["Transacciones", "Presupuesto", "Categorías"].includes(l ?? ""))).toEqual([
+      "Transacciones",
+      "Presupuesto",
+      "Categorías",
+    ]);
   });
 });
 

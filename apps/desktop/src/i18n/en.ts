@@ -257,6 +257,8 @@ export const en: Messages<typeof esCL> = {
       under: "under budget",
       incomeAbove: "above plan",
       incomeBelow: "below plan",
+    },
+  },
   categories: {
     title: "Categories",
     kindLabel: "Category type",
