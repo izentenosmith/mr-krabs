@@ -41,7 +41,8 @@ export interface CategoryTreeProps {
   onAdd: (node: CategoryNodeDto) => void;
   onStartRename: (node: CategoryNodeDto) => void;
   onRename: (node: CategoryNodeDto, name: string, via: "enter" | "blur") => void;
-  onCancelRename: () => void;
+  /** Ends the rename unsent; `refocus` is false when focus left the input for elsewhere. */
+  onCancelRename: (refocus: boolean) => void;
   onReorder: (node: CategoryNodeDto, direction: "up" | "down") => void;
   onMove: (node: CategoryNodeDto) => void;
   onArchive: (node: CategoryNodeDto, archived: boolean) => void;
@@ -212,7 +213,7 @@ function Row({
           <RenameInput
             node={node}
             renaming={renaming}
-            onCommit={(value, via) => (value === name ? onCancelRename() : onRename(node, value, via))}
+            onCommit={(value, via) => (value === name ? onCancelRename(via === "enter") : onRename(node, value, via))}
             onCancel={onCancelRename}
           />
         ) : (
@@ -312,7 +313,7 @@ function RenameInput({
   node: CategoryNodeDto;
   renaming: Renaming;
   onCommit: (value: string, via: "enter" | "blur") => void;
-  onCancel: () => void;
+  onCancel: (refocus: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [value, setValue] = useState(node.name);
@@ -320,8 +321,8 @@ function RenameInput({
   const ref = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const done = useRef(false);
-  // The text last committed, and the one that last failed: a blur doesn't commit a text that
-  // just failed again, so focus can leave for a click elsewhere (ledger F37).
+  // The text last committed, and the one that last failed: committing a text that just failed
+  // sends nothing, and leaving the input with it closes the rename like Esc (DEC-58).
   const committed = useRef<string | null>(null);
   const failed = useRef<string | null>(null);
   const commit = (via: "enter" | "blur") => {
@@ -359,16 +360,21 @@ function RenameInput({
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            if (!renaming.pending) commit("enter");
+            if (!renaming.pending && value !== failed.current) commit("enter");
           } else if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
+            if (renaming.pending) return; // the save can't be taken back (DEC-57)
             done.current = true;
-            onCancel();
+            onCancel(true);
           }
         }}
         onBlur={() => {
-          if (!done.current && !renaming.pending && value !== failed.current) commit("blur");
+          if (done.current || renaming.pending) return;
+          if (value === failed.current) {
+            done.current = true;
+            onCancel(false);
+          } else commit("blur");
         }}
       />
       {error && (

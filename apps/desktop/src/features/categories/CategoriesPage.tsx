@@ -69,8 +69,9 @@ export function CategoriesPage() {
   // nothing unmounting with them (a row's menu restoring focus to its trigger) takes it back.
   const [focusNew, setFocusNew] = useState(false);
   const newButton = useRef<HTMLButtonElement>(null);
-  // Renames in flight, by row: one row's save never blocks another's (ledger F35).
-  const renamePending = useRef(new Set<string>());
+  // The row whose rename Rust is saving: until it answers no rename starts, so a result only
+  // ever meets the rename that sent it (DEC-57).
+  const renameSaving = useRef<string | null>(null);
   // One keyboard move at a time: the next one is computed from the refetched tree (ledger F4),
   // so after a move none is sent until the tree has new data (a failed refetch: ledger F44).
   const movePending = useRef(false);
@@ -91,9 +92,13 @@ export function CategoriesPage() {
     if (renaming && !rows.some((r) => r.node.id === renaming.id)) setRenaming(null);
   }, [renaming, rows]);
   // A focus request for a row the settled tree doesn't show is dropped, so it can't steal focus
-  // later when the row appears (ledger F41).
+  // later when the row appears (ledger F41); focus goes to "Nueva categoría" instead of the page
+  // body (pages/categories.md's last fallback, DEC-57).
   useEffect(() => {
-    if (focusRequest && !tree.isFetching && !rows.some((r) => r.node.id === focusRequest.rowKey)) setFocusRequest(null);
+    if (focusRequest && !tree.isFetching && !rows.some((r) => r.node.id === focusRequest.rowKey)) {
+      setFocusRequest(null);
+      setFocusNew(true);
+    }
   }, [focusRequest, rows, tree.isFetching]);
   useEffect(() => {
     if (!focusNew) return;
@@ -103,8 +108,11 @@ export function CategoriesPage() {
 
   // A category's name and place show in transactions, budgets and reports; account balances
   // and the app's bootstrap never change with it, so those caches are left alone (X-23).
-  const refresh = () =>
-    queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== accountsKey[0] && q.queryKey[0] !== bootstrapKey[0] });
+  const refresh = (options?: { throwOnError: boolean }) =>
+    queryClient.invalidateQueries(
+      { predicate: (q) => q.queryKey[0] !== accountsKey[0] && q.queryKey[0] !== bootstrapKey[0] },
+      options,
+    );
 
   // Failures of actions outside a form (MASTER §7.2). NOT_FOUND: another device changed the
   // tree, so it is refetched (ledger F40).
@@ -155,19 +163,28 @@ export function CategoriesPage() {
     await refresh();
   };
 
+  const startRename = (node: CategoryNodeDto) => {
+    if (renameSaving.current === null) setRenaming({ id: node.id });
+  };
+
+  /** Ends the open rename; focus returns to its name cell unless the user put it elsewhere. */
+  const endRename = (id: string, refocus: boolean, forKind: CategoryKind = kind) => {
+    setRenaming(null);
+    if (refocus) requestFocus({ rowKey: id, col: 0 }, forKind);
+  };
+
   const rename = async (node: CategoryNodeDto, name: string, via: "enter" | "blur") => {
-    if (renamePending.current.has(node.id)) return;
-    renamePending.current.add(node.id);
+    if (renameSaving.current !== null) return;
+    renameSaving.current = node.id;
     const forKind = kind;
+    // Kind switched or row hidden meanwhile: the rename is no longer on screen (DEC-57).
     const isOpen = () => renamingNow.current?.id === node.id;
     // The text can't change while it is saved (ledger F42).
     setRenaming((r) => (r?.id === node.id ? { ...r, pending: true } : r));
     try {
       await api.category.update({ id: node.id, name });
-      if (isOpen()) {
-        setRenaming(null);
-        requestFocus({ rowKey: node.id, col: 0 }, forKind);
-      }
+      // After a blur commit focus is wherever the user put it (budget.md, DEC-57).
+      if (isOpen()) endRename(node.id, via === "enter", forKind);
       void refresh();
     } catch (raw) {
       const error = ApiError.from(raw);
@@ -176,15 +193,12 @@ export function CategoriesPage() {
         setRenaming({ id: node.id, error: message, announce: via === "enter", attempt: ++renameAttempt.current });
         return;
       }
-      if (isOpen()) {
-        setRenaming(null);
-        requestFocus({ rowKey: node.id, col: 0 }, forKind);
-      }
-      // The user has moved on to another row: the failure is still said (MASTER §7.2).
+      if (isOpen()) endRename(node.id, via === "enter", forKind);
+      // The rename is no longer on screen: the failure is still said (MASTER §7.2).
       if (message !== null) toast.error(message);
       else actionFailed(raw);
     } finally {
-      renamePending.current.delete(node.id);
+      renameSaving.current = null;
     }
   };
 
@@ -199,7 +213,8 @@ export function CategoriesPage() {
       await api.category.move({ id: node.id, parentId: target.parentId, index: target.index });
       movedAt.current = queryClient.getQueryState(categoryTreeKey)?.dataUpdateCount ?? 0;
       setAnnouncement(t("categories.position", { name: node.name, n: target.position, m: target.of }));
-      await refresh();
+      // A failed refetch blocks the next move until one succeeds, so it is said (DEC-57).
+      await refresh({ throwOnError: true });
     } catch (raw) {
       actionFailed(raw);
     } finally {
@@ -257,6 +272,7 @@ export function CategoriesPage() {
       setDialog(null);
       actionFailed(raw);
       await refresh();
+      focusRowOrNew(after, forKind);
       return;
     }
     setDialog(null);
@@ -323,13 +339,9 @@ export function CategoriesPage() {
               onFocused={onFocused}
               onToggle={toggle}
               onAdd={(node) => setDialog({ type: "create", parentId: node.id })}
-              onStartRename={(node) => setRenaming({ id: node.id })}
+              onStartRename={startRename}
               onRename={(node, name, via) => void rename(node, name, via)}
-              onCancelRename={() => {
-                const id = renaming?.id;
-                setRenaming(null);
-                if (id) setFocusRequest({ rowKey: id, col: 0 });
-              }}
+              onCancelRename={(refocus) => renaming && endRename(renaming.id, refocus)}
               onReorder={(node, direction) => void reorder(node, direction)}
               onMove={(node) => setDialog({ type: "move", node, parentId: parentOf(node.id) })}
               onArchive={(node, archived) => void archive(node, archived)}

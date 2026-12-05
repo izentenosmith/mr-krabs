@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { applyServerErrors } from "@/lib/api-errors";
 
 import { FormDialogFooter } from "./FormDialogFooter";
-import { parentOptions, positionOptions, type PositionOption } from "./tree";
+import { parentOptions, positionOptions, shownChoice, type PositionOption } from "./tree";
 
 const keyOf = (p: PositionOption) => (p.kind === "after" ? `after:${p.id}` : p.kind);
 
@@ -29,7 +29,9 @@ export interface MoveCategoryDialogProps {
 /** "Mover…" (pages/categories.md, Move and reorder). Presentational. */
 export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, onOpenChange, onSubmit }: MoveCategoryDialogProps) {
   const { t } = useTranslation();
-  const [parent, setParent] = useState(parentId ?? "");
+  const parents = parentOptions(tree, kind, node.id);
+  const [picked, setPicked] = useState(parentId ?? "");
+  const parent = shownChoice(parents, picked);
   const positions = positionOptions(tree, kind, parent || null, node.id, showArchived);
   // The chosen option by identity, not by its place in the list: a refetch that adds or
   // removes a sibling while the dialog is open keeps the user's choice (ledger F12). If the
@@ -62,13 +64,13 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
             <SearchSelect
               value={parent}
               onChange={(v) => {
-                setParent(v);
+                setPicked(v);
                 // "Al final" of the new parent's children.
                 setPosition("end");
               }}
               options={[
                 { value: "", label: t("categories.form.topLevel") },
-                ...parentOptions(tree, kind, node.id),
+                ...parents,
               ]}
               placeholder={t("categories.form.topLevel")}
               searchPlaceholder={t("categories.form.search")}

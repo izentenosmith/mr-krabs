@@ -1008,11 +1008,11 @@ describe("U1 Categories page — iteration 1 remediation", () => {
     try {
       await menuItem("Transporte", "Archivar");
       await screen.findByText("Categoría archivada");
-      // Present a quarter second before 8 s, gone a quarter second after it (sonner unmounts
-      // 200 ms after its duration): any other duration fails (ledger F51).
-      await act(async () => vi.advanceTimersByTime(7750));
+      // Sonner unmounts 200 ms after the duration, so the text is present at 8 s + 150 ms only for
+      // a duration over 7.95 s and gone at 8 s + 250 ms only for one up to 8.05 s (ledger F51, F64).
+      await act(async () => vi.advanceTimersByTime(8150));
       expect(screen.getByText("Categoría archivada")).toBeInTheDocument();
-      await act(async () => vi.advanceTimersByTime(500));
+      await act(async () => vi.advanceTimersByTime(100));
       expect(screen.queryByText("Categoría archivada")).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -1258,23 +1258,6 @@ describe("U1 Categories page — iteration 2 remediation", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("F35: a late result of one row's rename leaves another row's open rename alone", async () => {
-    const x = deferred();
-    api.category.update.mockImplementationOnce(() => x.promise);
-    renderApp("/categories");
-    await grid();
-    const input = rename("Transporte", "Transporte 2");
-    act(() => input.focus());
-    act(() => rowOf("Comida").focus()); // the blur commits Transporte
-    await waitFor(() => expect(api.category.update).toHaveBeenCalledTimes(1));
-    fireEvent.click(within(rowOf("Comida")).getByRole("button", { name: "Renombrar Comida" }));
-    const y = await screen.findByRole("textbox", { name: "Renombrar Comida" });
-    fireEvent.change(y, { target: { value: "Comida nueva" } });
-    await act(async () => x.resolve({}));
-    await act(async () => {});
-    expect(screen.getByRole("textbox", { name: "Renombrar Comida" })).toHaveValue("Comida nueva");
-  });
-
   it("F37: after a failed rename, a click on Nueva categoría commits no more and focus stays in the dialog", async () => {
     api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
     renderApp("/categories");
@@ -1404,6 +1387,7 @@ describe("U1 Categories page — iteration 2 remediation", () => {
     );
     expect(await d.findByText("Ya no existe; elige otra opción")).toBeInTheDocument();
     expect(position).toHaveAttribute("aria-invalid", "true");
+    expect(position.selectedOptions[0]?.textContent).toBe(""); // no position shown (F66)
     fireEvent.click(d.getByRole("button", { name: "Mover" }));
     await act(async () => {});
     expect(api.category.move).not.toHaveBeenCalled();
@@ -1665,7 +1649,7 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await waitFor(() => expect(calls()).toBeGreaterThan(before));
     const text = await screen.findByText("No encontramos lo que buscabas. Recarga e intenta de nuevo.", { selector: "[data-sonner-toast] *" });
     expect(text.closest("[data-sonner-toast]")).toHaveAttribute("data-type", "error");
-    await waitFor(() => expect(rowOf("Comida")).toHaveFocus());
+    await waitFor(() => expect(rowOf("Delivery")).toHaveFocus()); // the previous row, as on success
   });
 
   it("a keyboard move whose refetch fails says so, and focus never falls to the body after archive, move or delete", async () => {

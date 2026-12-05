@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { FormDialogFooter } from "./FormDialogFooter";
-import type { ParentOption } from "./tree";
+import { shownChoice, type ParentOption } from "./tree";
 
 interface FormValues {
   mergeIntoId: string;
@@ -37,7 +37,7 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
   });
   const submit = handleSubmit(async (v) => {
     try {
-      await onSubmit(v.mergeIntoId || null);
+      await onSubmit(shownChoice(targets, v.mergeIntoId) || null);
     } catch (raw) {
       const error = ApiError.from(raw);
       // In use, with the field named or not: say so under "Mover a" (pages/categories.md).
@@ -64,7 +64,7 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
         <form onSubmit={submit} noValidate className="grid gap-4">
           <Field label={t("categories.deleteDialog.mergeInto")} error={fieldMessage(t, formState.errors.mergeIntoId?.message)}>
             <SearchSelect
-              value={watch("mergeIntoId")}
+              value={shownChoice(targets, watch("mergeIntoId"))}
               onChange={(v) => {
                 setValue("mergeIntoId", v);
                 clearErrors("mergeIntoId");

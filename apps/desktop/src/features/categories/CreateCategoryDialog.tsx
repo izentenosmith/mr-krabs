@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { FormDialogFooter } from "./FormDialogFooter";
-import type { ParentOption } from "./tree";
+import { shownChoice, type ParentOption } from "./tree";
 
 const schema = z.object({ name: requiredText(), parentId: z.string() });
 type FormValues = z.infer<typeof schema>;
@@ -38,9 +38,7 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
     resolver: zodResolver(schema),
     defaultValues: { name: "", parentId: parentId ?? "" },
   });
-  // A preset or picked parent that left the list (archived, deleted) reads and sends as the
-  // top level, so what is sent is what is shown (ledger F38).
-  const live = (id: string) => (parents.some((p) => p.value === id) ? id : "");
+  const live = (id: string) => shownChoice(parents, id);
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const submit = handleSubmit(async (v) => {
     try {
