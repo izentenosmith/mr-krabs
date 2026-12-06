@@ -1554,6 +1554,7 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     // Switching apps blurs the input without leaving it: the rename stays open.
     const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
     fireEvent.blur(input, { relatedTarget: null });
+    await act(() => new Promise((r) => setTimeout(r, 0)));
     hasFocus.mockRestore();
     expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
 
@@ -1574,10 +1575,11 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     const input = rename("Transporte", "Comida");
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByText(DUPLICATE);
+    // The click moves focus to the page body while the window keeps it.
     const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    fireEvent.blur(input, { relatedTarget: null });
+    act(() => input.blur());
+    await act(() => new Promise((r) => setTimeout(r, 0)));
     hasFocus.mockRestore();
-    await act(async () => {});
     expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull();
     expect(screen.getByRole("rowheader", { name: /^Transporte/ })).toBeInTheDocument();
     expect(api.category.update).toHaveBeenCalledTimes(1);
@@ -1748,5 +1750,68 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await act(async () => {});
     expect(page().getByRole("button", { name: "Nueva categoría" })).not.toHaveFocus();
     expect(document.activeElement).toBe(before);
+  });
+
+  it("F19: switching apps keeps a failed rename open whichever order the engine reports the window's focus loss and the blur", async () => {
+    api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
+    renderApp("/categories");
+    await grid();
+    const input = rename("Transporte", "Comida");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText(DUPLICATE);
+    expect(input).toHaveFocus();
+    const tick = () => act(() => new Promise((r) => setTimeout(r, 0)));
+    const hasFocus = vi.spyOn(document, "hasFocus");
+    try {
+      // The input stays the active element: a window blur, whatever the document's focus says.
+      hasFocus.mockReturnValue(true);
+      fireEvent.blur(input, { relatedTarget: null });
+      await tick();
+      expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+      // The window still has focus when the blur fires and loses it right after; the input
+      // stays the active element.
+      hasFocus.mockReturnValue(true);
+      fireEvent.blur(input, { relatedTarget: null });
+      hasFocus.mockReturnValue(false);
+      await tick();
+      expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+      // The engine drops the active element as well: the window's lost focus still says so.
+      act(() => input.blur());
+      await tick();
+      expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
+      // Back in the app, a click on the page's blank area leaves it (DEC-58).
+      act(() => input.focus());
+      hasFocus.mockReturnValue(true);
+      act(() => input.blur());
+      await tick();
+      expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull();
+    } finally {
+      hasFocus.mockRestore();
+    }
+    expect(api.category.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("F21: cancelling a dialog gives focus back to the row it opened from, else Nueva categoría, never the page body", async () => {
+    api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
+    renderApp("/categories");
+    await grid();
+    // A failed rename, then a click on Nueva categoría that doesn't focus the button (WebKit):
+    // the dialog takes focus from the input, which closes the rename.
+    const input = rename("Transporte", "Comida");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText(DUPLICATE);
+    fireEvent.click(page().getByRole("button", { name: "Nueva categoría" }));
+    await screen.findByRole("dialog", { name: "Nueva categoría" });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Renombrar Transporte" })).toBeNull());
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(page().getByRole("button", { name: "Nueva categoría" })).toHaveFocus());
+
+    // From a row: Cancelar puts focus on that row.
+    await menuItem("Transporte", "Mover…");
+    const d = within(await screen.findByRole("dialog", { name: /Mover/ }));
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(rowOf("Transporte")).toHaveFocus());
   });
 });

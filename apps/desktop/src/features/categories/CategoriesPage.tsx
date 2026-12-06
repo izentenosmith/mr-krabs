@@ -165,6 +165,14 @@ export function CategoriesPage() {
     await refresh();
   };
 
+  /** A cancelled dialog gives focus back to the row it was opened from, else "Nueva categoría",
+   *  never the page body (F21). */
+  const cancelDialog = () => {
+    const from = dialog === null ? null : dialog.type === "create" ? dialog.parentId : dialog.node.id;
+    setDialog(null);
+    focusRowOrNew(from ?? undefined, kind);
+  };
+
   const startRename = (node: CategoryNodeDto) => {
     if (renameSaving.current === null) setRenaming({ id: node.id });
   };
@@ -371,7 +379,7 @@ export function CategoriesPage() {
           kind={kind}
           parents={parentOptions(nodes, kind)}
           parentId={dialog.parentId}
-          onOpenChange={(open) => !open && setDialog(null)}
+          onOpenChange={(open) => !open && cancelDialog()}
           onSubmit={create}
         />
       )}
@@ -382,7 +390,7 @@ export function CategoriesPage() {
           node={dialog.node}
           parentId={dialog.parentId}
           showArchived={showArchived}
-          onOpenChange={(open) => !open && setDialog(null)}
+          onOpenChange={(open) => !open && cancelDialog()}
           onSubmit={move}
         />
       )}
@@ -390,7 +398,7 @@ export function CategoriesPage() {
         <DeleteCategoryDialog
           node={dialog.node}
           targets={parentOptions(nodes, kind, dialog.node.id)}
-          onOpenChange={(open) => !open && setDialog(null)}
+          onOpenChange={(open) => !open && cancelDialog()}
           onSubmit={(mergeIntoId) => remove(dialog.node, mergeIntoId)}
         />
       )}
