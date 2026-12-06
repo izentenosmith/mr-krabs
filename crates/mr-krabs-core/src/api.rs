@@ -22,7 +22,7 @@ pub enum ErrorCode {
     Validation,
     NotFound,
     UnknownCommand,
-    /// The command is in the catalogue but its slice has not landed yet (M1).
+    /// The command is registered but its slice has not landed yet (a contract stub).
     NotImplemented,
     /// An amount's currency differs from its account's.
     CurrencyMismatch,

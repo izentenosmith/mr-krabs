@@ -69,7 +69,15 @@ gantt
 - `budget_set`, `budget_copy_month`, `budget_matrix` (annual plan vs real, group subtotals, monthly cash flow, total expenses).
 - `report_month_calendar` (day grid), `report_cash_flow`, `report_spending`.
 - UI: Budget matrix page, Month calendar page, Dashboard (cash flow, spending by group).
-- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet.
+- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. **In progress:** proved end to end over HTTP (below); the Categories page is still in review.
+- **Progress** (PRs into `dev`; design review 2026-11-23, DEC-29–DEC-31):
+  - Contract (#37): every M2 DTO and command in the specta bindings; `TxQuery.categoryId`; percentages as `PercentDto { bp, display }` and chart coordinates as signed `plot` money values, all from Rust (X-17). ✅
+  - `mrk-domain` reports (#40): one category tree for every report (orphans and cycles placed as roots, X-16), additive roll-up, actual = net of category legs, saved = net transfers into savings/investment accounts, free cash flow, base currency only with other currencies counted in `excluded` (DEC-29); `budget_matrix`, `month_calendar`, `cash_flow`, `spending` (largest-remainder shares summing to 10000 bp); property tests. ✅
+  - Categories (#38, #43): `category_create` / `update` / `move` (any depth, root index per kind, X-20) / `archive` (cascades at read time, X-19) / `delete` with merge, each with its change-log row. ✅
+  - Budgets (#41): `budget_set` (one live line per slot, zero deletes) and `budget_copy_month` (fills empty slots only). ✅
+  - Report commands (#42): `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` drill-down by category with descendants. ✅
+  - UI: M2 design-system pages and chart palette (#39); report kit — period stepper, treegrid keyboard, virtual rows, `ReportGrid`, drill-down (#46); grid pages scroll in their own bounded region (#47, DEC-48); Presupuesto with in-cell budgets and copy month (#45); Calendario and Resumen, with M1's transaction follow-ups (#48). ✅ Categories page: in review.
+  - **Journey:** `apps/devserver/src/journey_m2.rs` (`jrn2_m2_month_over_http_on_a_file_db`) runs a month over HTTP on a file-backed database — household in CLP; rename Supermercado, create Mascota under Gastos variables, move Restaurantes under Ocio; November budgets (one on the Comida group) copied into December around a pre-filled slot (5 lines); salary 2.450.000, expenses on leaves and on the group, a 10.500 refund, 300.000 to savings, one USD expense → matrix Comida 450.000 planned / 210.000 actual / 240.000 left, expenses 960.990, saved 300.000, free cash flow 1.189.010, the USD expense counted in `excluded`; calendar day totals; savings rate 12,2 %; spending shares 72,8 / 21,9 / 3,3 / 2,0 % summing to 10000 bp; the group drill-down lists its descendants' entries; the same matrix after reopening the file. A refund has no command in M2, so the journey writes that one entry into the file.
 
 ### M3 · Household features
 - Members, scopes (personal/household), visibility settings, view switcher (Personal / Household / Combined).

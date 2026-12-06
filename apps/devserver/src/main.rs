@@ -122,6 +122,10 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod journey;
+#[cfg(test)]
+mod journey_m2;
+#[cfg(test)]
+mod journey_support;
 
 #[cfg(test)]
 mod tests {
