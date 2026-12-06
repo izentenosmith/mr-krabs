@@ -189,8 +189,11 @@ impl App {
     /// A `merge_into` archived in effect (its own flag or an ancestor's) is refused with
     /// `VALIDATION`, `mergeIntoId` = `archived` (X-29). Errors found while planning the merge
     /// answer before it: among them an unknown category or target (`NOT_FOUND`), a merge into
-    /// itself, the other kind or a descendant, and budget amounts that can't be summed. When the deleted category is archived in effect, the sub-categories it hands to
-    /// the target get their own archived flag, so they stay archived there (DEC-63).
+    /// itself, the other kind or a descendant, and budget amounts that can't be summed.
+    ///
+    /// Every child it hands to the target that the tree shows archived in effect (through it
+    /// or on its own) gets its own archived flag, so it stays archived there (DEC-63); a child
+    /// the tree shows live, such as a cycle's cut member placed as a root, stays live.
     pub fn category_delete(&mut self, id: &str, merge_into: Option<&str>) -> Result<(), ApiError> {
         command("category_delete", || {
             let rows = self.store.category_rows()?;

@@ -787,7 +787,8 @@ fn dec63_merging_an_archived_category_keeps_its_subcategories_archived() {
     assert_eq!(raw_archived(&env, &orphan), 1);
 
     // A raw child the placed tree shows live stays live: a sync-made cycle B -> A -> B is cut
-    // at the smallest id, B (created first), so B is a live root while A is archived.
+    // at its smallest sibling key, B (created first, so the lower sort order), so B is a live
+    // root while A is archived.
     let b = env.create(CategoryKind::Expense, None, "Ciclo B");
     let a = env.create(CategoryKind::Expense, None, "Ciclo A");
     env.exec(&format!(

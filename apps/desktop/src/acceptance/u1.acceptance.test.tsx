@@ -1785,6 +1785,7 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
       act(() => input.focus());
       hasFocus.mockReturnValue(true);
       act(() => input.blur());
+      for (let i = 0; i < 5; i++) await Promise.resolve(); // microtasks only, before the window's focus loss (a later task)
       hasFocus.mockReturnValue(false);
       await tick();
       expect(screen.getByRole("textbox", { name: "Renombrar Transporte" })).toBe(input);
@@ -1848,6 +1849,7 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await act(() => new Promise((r) => setTimeout(r, 0))); // Radix listens for outside presses a tick after opening
     const overlay = document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement;
     fireEvent.pointerDown(overlay, { pointerType: "mouse" });
+    for (let i = 0; i < 5; i++) await Promise.resolve(); // microtasks only, before the press's mousedown
     act(() => (document.activeElement as HTMLElement | null)?.blur());
     await closed();
     expect(rowOf("Transporte")).toHaveFocus();
