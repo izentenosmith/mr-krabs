@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import { monthParts } from "@/lib/period";
+import { monthOf, monthParts } from "@/lib/period";
 
 type MonthKey = `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
 type WeekdayKey = `${0 | 1 | 2 | 3 | 4 | 5 | 6}`;
@@ -33,6 +33,13 @@ function periodNames(t: TFunction) {
     /** "12 de noviembre". */
     day: (ym: string, d: number) =>
       t("period.dayOfMonth", { day: d, month: t(`period.monthLower.${month(ym)}`) }),
+    /** "12 de noviembre de 2026" for a civil day `YYYY-MM-DD` (inside a sentence). */
+    dayInText: (day: string) =>
+      t("period.dayInText", {
+        day: Number(day.slice(8)),
+        month: t(`period.monthLower.${month(monthOf(day))}`),
+        year: year(monthOf(day)),
+      }),
     /** "L" for a weekday 0–6 (Sunday first). */
     weekdayInitial: (weekday: number) => t(`period.weekdayInitial.${String(weekday) as WeekdayKey}`),
   };

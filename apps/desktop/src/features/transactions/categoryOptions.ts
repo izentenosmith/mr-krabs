@@ -31,3 +31,13 @@ export function categoryOptions(tree: CategoryNodeDto[]): CategoryOption[] {
   }
   return out;
 }
+
+/** A category's name anywhere in a tree (archived nodes included), or `undefined`. */
+export function categoryName(tree: CategoryNodeDto[], id: string): string | undefined {
+  for (const n of tree) {
+    if (n.id === id) return n.name;
+    const below = categoryName(n.children, id);
+    if (below !== undefined) return below;
+  }
+  return undefined;
+}
