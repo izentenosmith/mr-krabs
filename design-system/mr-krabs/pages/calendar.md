@@ -67,6 +67,9 @@ Calendario                                          ‹ Noviembre 2026 ›
   `muted-foreground`) at the cell's top-left; the amount stays right-aligned.
 - On save the dialog closes as it does in Transacciones, the grid refetches and focus returns
   to the cell that opened it.
+- The dialog opens once both category trees have answered (successfully or not), so its preset
+  sees the real lists; a quick-add asked for while a failed tree is fetched again waits for
+  it. A dialog already open stays open, with what was typed, through that refetch (DEC-64).
 
 ## Drill-down (shared rule)
 

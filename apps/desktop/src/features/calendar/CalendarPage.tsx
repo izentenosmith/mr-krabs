@@ -40,6 +40,12 @@ export function CalendarPage() {
   const [quickAdd, setQuickAdd] = useState<(QuickAddTarget & { key: number }) | null>(null);
   const opened = useRef(0);
   const notAvailable = calendar.isError && isNotImplemented(calendar.error);
+  // A quick-add opens once the trees have answered, so its preset sees the real lists (X-13
+  // F2). Once shown it stays, with what was typed, while a failed tree is fetched again and is
+  // pending once more (F32, DEC-64).
+  const [shownKey, setShownKey] = useState<number | null>(null);
+  if (quickAdd && dialogData.treesSettled && shownKey !== quickAdd.key) setShownKey(quickAdd.key);
+  const dialogShown = quickAdd !== null && (dialogData.treesSettled || shownKey === quickAdd.key);
 
   const openQuickAdd = useCallback((target: QuickAddTarget) => {
     setQuickAdd({ ...target, key: ++opened.current });
@@ -97,7 +103,7 @@ export function CalendarPage() {
           {t("shell.loading")}
         </p>
       )}
-      {quickAdd && dialogData.treesSettled && (
+      {quickAdd && dialogShown && (
         <TxDialog
           open
           key={quickAdd.key}

@@ -24,7 +24,7 @@ import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
-import { treeQuery, useTxDialogData } from "./useTxDialogData";
+import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
 
 /** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
 export interface TxFilter {
@@ -60,10 +60,6 @@ const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
-
-/** A query that has never answered: pending, and no failure behind it (a refetch after a
- * failure is pending again in TanStack Query v5, but it has already answered once). */
-const firstLoad = (q: { isPending: boolean; errorUpdateCount: number }) => q.isPending && q.errorUpdateCount === 0;
 
 export function TransactionsPage({
   accountId,
@@ -197,7 +193,7 @@ export function TransactionsPage({
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold">
+        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
         </h2>
         <label htmlFor="tx-filter" className="sr-only">

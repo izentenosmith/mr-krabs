@@ -17,6 +17,11 @@ export const treeQuery = (kind: CategoryKind) => ({
   queryFn: () => api.category.tree({ kind }),
 });
 
+/** A query that has never answered: pending, and no failure behind it (a refetch after a
+ * failure is pending again in TanStack Query v5, but it has already answered once). */
+export const firstLoad = (q: { isPending: boolean; errorUpdateCount: number }) =>
+  q.isPending && q.errorUpdateCount === 0;
+
 /**
  * What the transaction dialog needs, wherever it opens (Transacciones, the calendar's
  * quick-add): the household's accounts and the category picker's live trees.
@@ -45,7 +50,8 @@ export function useTxDialogData() {
     // The raw trees (archived nodes included), for naming a category by id.
     trees: { expense: expenseTree, income: incomeTree },
     // A dialog opens only once the trees have answered, so its category defaults and the
-    // type-switch rule see the real lists (X-13 F2).
+    // type-switch rule see the real lists (X-13 F2); a failed tree being fetched again is
+    // unsettled too. A dialog already open stays (F32, DEC-64): CalendarPage keeps it.
     treesSettled: !expenseTree.isPending && !incomeTree.isPending,
     support,
     // A failure that leaves a select empty (not NOT_IMPLEMENTED, which isn't an error) shows

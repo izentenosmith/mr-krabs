@@ -155,7 +155,9 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
 | ⌘Z | Undo: runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
-Focus ring always visible: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
+Focus ring always visible on controls: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
+A page title that takes focus programmatically (`h2 tabIndex=-1`) is not a control and shows
+no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outline) (DEC-66).
 
 ---
 
