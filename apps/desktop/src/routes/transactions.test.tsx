@@ -118,3 +118,22 @@ function cleanupAndRender(url: string) {
   cleanup();
   return renderAt(url);
 }
+it("an accountId the household doesn't have is dropped from the URL (F33)", async () => {
+  const history = renderAt("/transactions?accountId=gone&categoryId=c9");
+  const filter = await screen.findByLabelText("Filtrar por cuenta");
+  await within(filter).findByRole("option", { name: "Ahorro Prueba" });
+  await waitFor(() => expect(history.location.search).not.toContain("accountId"));
+  expect(history.location.search).toContain("categoryId=c9");
+  expect(filter).toHaveValue("");
+  await waitFor(() =>
+    expect(api.tx.list).toHaveBeenLastCalledWith(expect.not.objectContaining({ accountId: "gone" })),
+  );
+});
+
+it("#31 F52: the Transacciones nav link is current on /transactions, with its search", async () => {
+  renderAt("/transactions?accountId=a2");
+  const nav = await screen.findByRole("navigation", { name: "Principal" });
+  const link = within(nav).getByRole("link", { name: "Transacciones" });
+  expect(link).toHaveAttribute("aria-current", "page");
+  expect(link).toHaveAttribute("href", expect.stringContaining("/transactions"));
+});

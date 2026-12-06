@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -8,21 +8,20 @@ import {
   ApiError,
   type NewTxInput,
   type TxDetailDto,
-  type CategoryKind,
   type TxRowDto,
   type View,
 } from "@mr-krabs/api-client";
 
-import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
-import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 
+import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { StateBlock } from "./StateBlock";
-import { categoryOptions } from "./categoryOptions";
 import { TransactionsTable } from "./TransactionsTable";
-import { AccountOptions, TxDialog, type CategoryOptions } from "./TxDialog";
+import { AccountOptions, TxDialog } from "./TxDialog";
+import { treeQuery, useTxDialogData } from "./useTxDialogData";
 
 /** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
 export interface TxFilter {
@@ -34,7 +33,7 @@ export interface TxFilter {
 export interface TransactionsPageProps {
   accountId?: string;
   filter?: TxFilter;
-  onAccountIdChange: (accountId: string | undefined) => void;
+  onAccountIdChange: (accountId: string | undefined, options?: { replace?: boolean }) => void;
 }
 
 const NO_FILTER: TxFilter = {};
@@ -44,27 +43,6 @@ const NO_ROWS: TxRowDto[] = [];
 // M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
 const VIEW: View = "combined";
 const UNDO_MS = 8000; // MASTER §7.2 undo toast
-
-/** One kind's live category tree for the picker (REQ-13). */
-const treeQuery = (kind: CategoryKind) => ({
-  queryKey: ["categories", "tree", kind] as const,
-  queryFn: () => api.category.tree({ kind }),
-});
-
-/** A failed load: the code's copy (MASTER §7.1) and a retry. */
-function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <ErrorAlert>
-        <p>{t(errorCopyKey(ApiError.from(error).code))}</p>
-      </ErrorAlert>
-      <Button variant="outline" onClick={onRetry}>
-        {t("shell.retry")}
-      </Button>
-    </div>
-  );
-}
 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
@@ -76,27 +54,9 @@ export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdCha
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
   const close = (key: number) => setDialog((d) => (d?.key === key ? null : d));
-  const accounts = useQuery({
-    // Same key and arguments as the accounts sidebar (S6), so both share one cache entry.
-    queryKey: [...accountsKey, "list", { includeArchived: false }],
-    queryFn: () => api.account.list({ view: VIEW, includeArchived: false }),
-  });
-  const accountOptions = accounts.data?.map((s) => s.account) ?? [];
-  // The category picker's live trees, one per kind (REQ-13).
-  const expenseTree = useQuery(treeQuery("expense"));
-  const incomeTree = useQuery(treeQuery("income"));
-  // A dialog opens only once the trees have answered, so its category defaults and the
-  // type-switch rule see the real lists (X-13 F2).
-  const treesSettled = !expenseTree.isPending && !incomeTree.isPending;
-  const categories = useMemo<CategoryOptions>(
-    () => ({
-      expense: expenseTree.data ? categoryOptions(expenseTree.data) : undefined,
-      income: incomeTree.data ? categoryOptions(incomeTree.data) : undefined,
-    }),
-    [expenseTree.data, incomeTree.data],
-  );
+  const { accounts, accountOptions, categories, treesSettled, support, supportFailure } = useTxDialogData();
   const list = useInfiniteQuery({
-    queryKey: ["tx", "list", { accountId, ...filter }],
+    queryKey: [...txListKey, { accountId, ...filter }],
     queryFn: ({ pageParam }) =>
       api.tx.list({ view: VIEW, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
@@ -104,19 +64,19 @@ export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdCha
   });
   // Stable across renders that don't change the pages, so the table keeps its row model (F31).
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [list.data]);
-  // What the toolbar and dialog need besides the list; a failure (not NOT_IMPLEMENTED,
-  // which isn't an error) shows one alert instead of silently empty selects.
-  const support = [accounts, expenseTree, incomeTree];
-  const supportFailure = support.find((q) => q.isError && !isNotImplemented(q.error));
   // Q12: the core answers NOT_IMPLEMENTED until the transactions slice lands.
   const notAvailable = list.isError && isNotImplemented(list.error);
 
-  // Balances and lists change with every write (sidebar balances live under "accounts").
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["tx"] }),
-      queryClient.invalidateQueries({ queryKey: accountsKey }),
-    ]);
+  // Lists, balances and reports change with every write; one page refetched per list (F8).
+  const refresh = () => refreshAfterTxWrite(queryClient);
+
+  // An account id the household doesn't have (deleted, or a stale link) would filter the
+  // list while the select shows "Todas las cuentas": drop it once the accounts are known (F33).
+  const unknownAccount =
+    accountId !== undefined && accounts.isSuccess && !accountOptions.some((a) => a.id === accountId);
+  useEffect(() => {
+    if (unknownAccount) onAccountIdChange(undefined, { replace: true });
+  }, [unknownAccount, onAccountIdChange]);
 
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
   const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));

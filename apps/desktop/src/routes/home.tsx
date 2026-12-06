@@ -1,21 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
-import { api, transport } from "@mr-krabs/api-client";
+import { createRoute } from "@tanstack/react-router";
 
-import { HealthCard } from "@/features/health/HealthCard";
-import { MoneyPreview } from "@/features/money/MoneyPreview";
+import { DashboardPage } from "@/features/dashboard/DashboardPage";
+import { appLayoutRoute } from "@/routes/tree";
 
-export function HomePage() {
-  const health = useQuery({ queryKey: ["app", "health"], queryFn: api.app.health, retry: 1 });
-
-  return (
-    <>
-      <HealthCard
-        transport={transport}
-        loading={health.isPending}
-        health={health.data}
-        error={health.error?.message}
-      />
-      <MoneyPreview onParse={(amount) => api.money.parse({ amount, currency: "CLP" })} />
-    </>
-  );
-}
+/** `/`: Resumen, the home (MASTER §5.4 lists it first; Q-ui-calendar-dashboard-2). */
+export const homeRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/",
+  component: DashboardPage,
+});

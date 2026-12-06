@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { monthParts } from "@/lib/period";
@@ -10,6 +12,11 @@ type WeekdayKey = `${0 | 1 | 2 | 3 | 4 | 5 | 6}`;
  */
 export function usePeriodNames() {
   const { t } = useTranslation();
+  // Stable while the language is: callers may list it as a dependency.
+  return useMemo(() => periodNames(t), [t]);
+}
+
+function periodNames(t: TFunction) {
   const month = (ym: string) => String(monthParts(ym).month) as MonthKey;
   const year = (ym: string) => String(monthParts(ym).year);
   return {
