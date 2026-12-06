@@ -88,6 +88,9 @@ pub struct CategoryMergeWrite {
     pub from: String,
     pub into: String,
     pub reparent: Vec<String>,
+    /// Re-parented children whose own archived flag gets set: `from` was archived in effect
+    /// (DEC-63).
+    pub archive: Vec<String>,
     pub move_budget_lines: Vec<String>,
     /// `(target line id, new amount in minor units, absorbed line id)`.
     pub sum_budget_lines: Vec<(String, i64, String)>,
@@ -223,6 +226,9 @@ impl Store {
         };
         for child in &m.reparent {
             set(&tx, "category", "parent_id", child, &m.into)?;
+        }
+        for child in &m.archive {
+            set(&tx, "category", "is_archived", child, &true)?;
         }
         for line in &m.move_budget_lines {
             set(&tx, "budget_line", "category_id", line, &m.into)?;

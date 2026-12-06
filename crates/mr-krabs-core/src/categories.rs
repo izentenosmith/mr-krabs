@@ -185,6 +185,12 @@ impl App {
     /// moves there first (postings, budget lines with colliding slots summed, sub-categories,
     /// payee defaults, rules, recurring templates, staged rows). Without it, the category must
     /// be unused. Every row it touches is stamped by the local clock and logged (ADR-0010).
+    ///
+    /// A `merge_into` archived in effect (its own flag or an ancestor's) is refused with
+    /// `VALIDATION`, `mergeIntoId` = `archived` (X-29). An unknown category or target
+    /// (`NOT_FOUND`) and a merge into itself, the other kind or a descendant are answered
+    /// first. When the deleted category is archived in effect, the sub-categories it hands to
+    /// the target get their own archived flag, so they stay archived there (DEC-63).
     pub fn category_delete(&mut self, id: &str, merge_into: Option<&str>) -> Result<(), ApiError> {
         command("category_delete", || {
             let rows = self.store.category_rows()?;
@@ -219,7 +225,8 @@ impl App {
                 .map_err(|e| category_error("mergeIntoId", e))?;
             // Archived categories keep their history but take no new uses, and a merge is one
             // (DEC-30 Q10, X-29).
-            if category_tree_of(&rows)?.archived_in_effect(into) {
+            let tree = category_tree_of(&rows)?;
+            if tree.archived_in_effect(into) {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "mergeIntoId",
@@ -227,10 +234,18 @@ impl App {
                     "the merge target is archived",
                 ));
             }
+            // Sub-categories of an archived category stay archived under the target (DEC-63).
+            let archive = if tree.archived_in_effect(id) {
+                let own_flag = |child: &String| rows.iter().any(|r| &r.id == child && r.is_archived);
+                plan.reparent.iter().filter(|c| !own_flag(c)).cloned().collect()
+            } else {
+                Vec::new()
+            };
             let write = CategoryMergeWrite {
                 from: plan.from,
                 into: plan.into,
                 reparent: plan.reparent,
+                archive,
                 move_budget_lines: plan.move_budget_lines,
                 sum_budget_lines: plan
                     .sum_budget_lines

@@ -289,7 +289,9 @@ export type CategoryArchiveInput = {
  *  `category_delete`: without `mergeIntoId` the category must be unused (else
  *  `VALIDATION`); with it, its entries, budget lines and sub-categories move there first. A
  *  `mergeIntoId` archived in effect (its own flag or an ancestor's) is refused with
- *  `VALIDATION`, `fields.mergeIntoId = "errors.field.archived"` (X-29).
+ *  `VALIDATION`, `fields.mergeIntoId = "errors.field.archived"` (X-29), after `NOT_FOUND` and
+ *  the self, kind and descendant refusals. Deleting a category archived in effect leaves its
+ *  sub-categories archived under the target (DEC-63).
  */
 export type CategoryDeleteInput = {
 	id: string,

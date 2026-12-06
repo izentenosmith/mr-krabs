@@ -720,6 +720,58 @@ fn x29_delete_refuses_a_merge_target_archived_in_effect_writing_nothing() {
 }
 
 #[test]
+fn dec63_merging_an_archived_category_keeps_its_subcategories_archived() {
+    let mut env = Env::new("merge-archived-from");
+    let food = seed_id("expense.food");
+    let raw_archived = |env: &Env, id: &str| {
+        env.int(&format!(
+            "SELECT is_archived FROM category WHERE id = '{id}'"
+        ))
+    };
+
+    // Contrast: merging a live category leaves its children live.
+    let live = env.create(CategoryKind::Expense, None, "Vigente");
+    let live_child = env.create(CategoryKind::Expense, Some(&live), "Hija vigente");
+    env.app.cat_delete(&live, Some(&food)).unwrap();
+    assert_eq!(env.node(&live_child).parent_id.as_deref(), Some(food.as_str()));
+    assert!(!env.node(&live_child).is_archived);
+
+    // Archived on its own flag: each re-parented child gets its own flag; a grandchild stays
+    // archived through it, and a child already archived is not written again.
+    let old = env.create(CategoryKind::Expense, None, "Antigua");
+    let child = env.create(CategoryKind::Expense, Some(&old), "Hija");
+    let grandchild = env.create(CategoryKind::Expense, Some(&child), "Nieta");
+    let shelved = env.create(CategoryKind::Expense, Some(&old), "Guardada");
+    env.app.cat_archive(&shelved, true).unwrap();
+    env.app.cat_archive(&old, true).unwrap();
+    let shelved_log = env.category_log(&shelved).len();
+    env.app.cat_delete(&old, Some(&food)).unwrap();
+    for id in [&child, &grandchild, &shelved] {
+        assert!(env.node(id).is_archived, "{id}");
+    }
+    assert_eq!(env.node(&child).parent_id.as_deref(), Some(food.as_str()));
+    assert_eq!(raw_archived(&env, &child), 1);
+    assert_eq!(raw_archived(&env, &grandchild), 0, "archived through its parent");
+    let shelved_log = &env.category_log(&shelved)[shelved_log..];
+    assert_eq!(shelved_log.len(), 1, "the re-parenting only");
+    assert!(shelved_log[0].1.get("is_archived").is_none());
+    assert_eq!(
+        env.category_log(&child).last().unwrap().1["is_archived"]["new"],
+        1
+    );
+    assert!(!env.node(&food).is_archived);
+
+    // Archived through an ancestor.
+    let group = env.create(CategoryKind::Expense, None, "Grupo");
+    let from = env.create(CategoryKind::Expense, Some(&group), "Origen");
+    let orphan = env.create(CategoryKind::Expense, Some(&from), "Huérfana");
+    env.app.cat_archive(&group, true).unwrap();
+    env.app.cat_delete(&from, Some(&food)).unwrap();
+    assert!(env.node(&orphan).is_archived);
+    assert_eq!(raw_archived(&env, &orphan), 1);
+}
+
+#[test]
 fn req19_merge_moves_postings_and_sums_colliding_budget_lines() {
     let mut env = Env::new("merge");
     let sup = seed_id("expense.food.supermarket");
