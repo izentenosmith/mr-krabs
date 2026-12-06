@@ -682,6 +682,44 @@ fn req19_delete_unused_and_used_needs_a_merge_target() {
 }
 
 #[test]
+fn x29_delete_refuses_a_merge_target_archived_in_effect_writing_nothing() {
+    let mut env = Env::new("merge-archived");
+    let sup = seed_id("expense.food.supermarket");
+    let delivery = seed_id("expense.food.delivery");
+    let cinema = seed_id("expense.leisure.cinema");
+    let account = env.account();
+    env.expense(&account, &sup).unwrap();
+
+    // Contrast: a live target is accepted.
+    let spare = env.create(
+        CategoryKind::Expense,
+        Some(&seed_id("expense.food")),
+        "Extra",
+    );
+    env.expense(&account, &spare).unwrap();
+    env.app.cat_delete(&spare, Some(&delivery)).unwrap();
+    assert!(find(&env.tree(), &spare).is_none());
+
+    // Archived itself, and archived through an ancestor.
+    env.app.cat_archive(&delivery, true).unwrap();
+    env.app
+        .cat_archive(&seed_id("expense.leisure"), true)
+        .unwrap();
+    for target in [&delivery, &cinema] {
+        let before = env.log_count();
+        let e = env.app.cat_delete(&sup, Some(target)).unwrap_err();
+        field(
+            &e,
+            ErrorCode::Validation,
+            "mergeIntoId",
+            "errors.field.archived",
+        );
+        assert_eq!(env.log_count(), before);
+        assert!(find(&env.tree(), &sup).is_some());
+    }
+}
+
+#[test]
 fn req19_merge_moves_postings_and_sums_colliding_budget_lines() {
     let mut env = Env::new("merge");
     let sup = seed_id("expense.food.supermarket");

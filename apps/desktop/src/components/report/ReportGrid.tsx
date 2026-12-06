@@ -14,6 +14,7 @@ import { Archive, ChevronDown, ChevronRight } from "lucide-react";
 import type { ReportCategoryDto } from "@mr-krabs/api-client";
 
 import { GridRegion } from "@/components/treegrid/GridRegion";
+import { ROW_RING_STYLE, rowRing } from "@/components/treegrid/rowRing";
 import { TREEGRID_ROW_HEIGHT, useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
@@ -213,15 +214,6 @@ export function ReportGrid<R>({
   };
 
   const ring = "outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50";
-  // A focused row draws MASTER §5's ring on its cells: cell backgrounds (sticky ones included)
-  // paint over anything drawn on the <tr> (F10). `--row-ring` is the ring color at 50%.
-  const rowRing = (edge: "first" | "middle" | "last" | "only") =>
-    ({
-      first: "group-focus-visible/row:shadow-[inset_3px_0_0_0_var(--row-ring),inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
-      middle: "group-focus-visible/row:shadow-[inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
-      last: "group-focus-visible/row:shadow-[inset_-3px_0_0_0_var(--row-ring),inset_0_3px_0_0_var(--row-ring),inset_0_-3px_0_0_var(--row-ring)]",
-      only: "group-focus-visible/row:shadow-[inset_0_0_0_3px_var(--row-ring)]",
-    })[edge];
   const surface = (r: ReportGridRow<R>) =>
     r.type === "category" && r.category.isGroup ? "bg-muted font-medium" : "bg-card";
   const minWidth = (c: ReportGridColumn<R>): CSSProperties => ({ minWidth: c.minWidth });
@@ -336,7 +328,7 @@ export function ReportGrid<R>({
         role="treegrid"
         aria-label={label}
         aria-rowcount={rowsView.ariaRowCount}
-        style={{ ["--row-ring" as string]: "color-mix(in oklab, var(--color-ring) 50%, transparent)" }}
+        style={ROW_RING_STYLE}
         {...kb.gridProps}
         className="w-max min-w-full border-separate border-spacing-0 text-[13px] tabular-nums"
       >

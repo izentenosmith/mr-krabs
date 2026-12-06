@@ -142,3 +142,17 @@ describe("errors.field copy (X-13)", () => {
     }
   });
 });
+
+describe("copy lookup without the i18n singleton (S6 N2)", () => {
+  it("decides from the bundled catalogue: known keys keep their copy, unknown ones fall back", () => {
+    const exists = vi.spyOn(i18n, "exists");
+    const t = i18n.getFixedT("es-CL");
+    expect(errorCopyKey("CONFLICT")).toBe("errors.code.CONFLICT");
+    expect(errorCopyKey("NO_SUCH_CODE")).toBe("errors.code.INTERNAL");
+    expect(fieldMessage(t, "errors.field.duplicate")).toBe("Ya existe una categoría con ese nombre en este nivel.");
+    expect(fieldMessage(t, "errors.field.noSuchKey")).toBe("Revisa este campo");
+    expect(fieldMessage(t, "tx.title")).toBe("Revisa este campo");
+    expect(exists).not.toHaveBeenCalled();
+    exists.mockRestore();
+  });
+});

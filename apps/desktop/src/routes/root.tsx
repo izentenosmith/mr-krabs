@@ -1,7 +1,7 @@
 import { Outlet } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ApiError, api } from "@mr-krabs/api-client";
+import { api } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -10,7 +10,7 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { OnboardingForm } from "@/features/onboarding/OnboardingForm";
 import { bootstrapKey, useBootstrap } from "@/features/shell/bootstrap";
 import { StatusScreen } from "@/features/shell/StatusScreen";
-import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { errorCopyKey, failureState } from "@/lib/api-errors";
 
 /**
  * Root: gates the app on `app_bootstrap`. No household → onboarding; otherwise the layout
@@ -38,7 +38,8 @@ function BootstrapGate() {
     );
   }
   if (bootstrap.isError) {
-    if (isNotImplemented(bootstrap.error)) {
+    const failure = failureState(bootstrap.error);
+    if (failure.status === "notAvailable") {
       return (
         <StatusScreen>
           <NotAvailable />
@@ -49,7 +50,7 @@ function BootstrapGate() {
       <StatusScreen>
         <ErrorAlert>
           <p className="font-medium">{t("shell.bootstrapError")}</p>
-          <p>{t(errorCopyKey(ApiError.from(bootstrap.error).code))}</p>
+          <p>{t(errorCopyKey(failure.code))}</p>
         </ErrorAlert>
         <Button variant="outline" size="sm" className="mt-4" onClick={() => void bootstrap.refetch()}>
           {t("shell.retry")}

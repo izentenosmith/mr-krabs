@@ -22,6 +22,10 @@ Categorías                                [Gastos | Ingresos]   [+ Nueva catego
 - **Header row:** MASTER §5.4. Controls: the kind `ToggleGroup` "Gastos | Ingresos" (default
   Gastos); the page's one primary button "Nueva categoría" (`Plus`).
 - One `Card` (border, no shadow) holds the selected kind's tree, max width 720px.
+- **Override of MASTER §5 (DEC-54): the card fits its rows.** Categorías is a grid page
+  (DEC-48), but its card is `flex min-h-0 flex-col` without `flex-1`: a short list ends where
+  its last row does, a long one is bounded by the window and scrolls inside the card's grid
+  region, and "Mostrar archivadas" sits right under the card. Other grid pages keep §5.
 - Under the card, right-aligned: the ghost small toggle "Mostrar archivadas" / "Ocultar
   archivadas" with `aria-pressed`, as MASTER §5.1.
 
@@ -78,6 +82,21 @@ keeps the input open with focus and MASTER §7.2's cell error popover; `NOT_IMPL
 it with the not-available toast; other errors close it with `toast.error`. A rename shows
 everywhere at once, past periods included (FR-BU-07).
 
+Results that arrive after the user moved on (DEC-57):
+- **Saving:** from the commit until Rust answers, the input is read-only with `aria-busy`
+  (budget.md "Saving"). Esc, Enter and typing do nothing, and no rename can start on any row:
+  `Pencil` and Enter on a name cell do nothing. So only one rename is ever in flight.
+- **Focus on success:** after Enter, focus is on the row's name cell. After a blur commit,
+  saved or unchanged, the input closes and focus is wherever the user put it (budget.md).
+- **`VALIDATION` after a blur commit:** the input gets focus back with its error (budget.md).
+  Enter with the same text sends nothing and leaves the input, error and popover as they are.
+  **Override of budget.md:** leaving it again with the same text sends nothing and closes it as
+  Esc does. The name shows its saved value, and the grid's keys work from wherever focus went
+  (page-level exception, DEC-57 and DEC-58: an open rename suspends the grid's keys).
+- **Row no longer shown** (kind switched, row hidden by a refetch): success changes nothing
+  beyond the refetch; `VALIDATION` shows its message as `toast.error`; no input reopens and
+  focus does not move.
+
 ## Move and reorder
 
 - **Keyboard:** ⌥↑ / ⌥↓ on a focused row or its name cell move the row past the previous/next
@@ -123,6 +142,11 @@ in history and reports. "Desarchivar" restores without a toast.
   `mergeIntoId` or carries no field — the message shows under Mover a: "Esta categoría está en
   uso (puede ser por movimientos eliminados): elige dónde mover lo que la usa." (cross-slice ask to C0/K1: attach the error to
   `mergeIntoId`).
+- When Rust answers `VALIDATION` with `fields.mergeIntoId = "errors.field.archived"` (the
+  target was archived meanwhile, X-29), "Está archivada; elige otra opción" shows under Mover a
+  and the dialog stays open.
+- A choice that leaves Mover a's list while the dialog is open reads as empty and is not sent
+  (the same for Nueva categoría's and Mover…'s "Dentro de").
 - On success: the dialog closes, the tree refetches, focus moves to the previous row (else the
   next, else the "Nueva categoría" button), and a Sonner default toast "Categoría eliminada"
   (no undo).
