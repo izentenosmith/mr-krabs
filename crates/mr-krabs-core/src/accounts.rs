@@ -436,10 +436,7 @@ fn remove_opening(w: &Write<'_>, row: &AccountRow, s: StoredOpening) -> Result<(
 /// before anything is read or written, rather than being ignored.
 fn card_fields_pending(input: &AccountInput) -> Result<(), ApiError> {
     if input.has_card_fields() {
-        return Err(ApiError::new(
-            ErrorCode::NotImplemented,
-            "card fields are not implemented yet",
-        ));
+        return Err(ApiError::not_implemented("card fields"));
     }
     Ok(())
 }

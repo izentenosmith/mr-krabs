@@ -583,13 +583,11 @@ fn api_status(s: LegStatus) -> api::LegStatus {
 /// K1, FX exchange: F1, recurring link: R1) answer `NOT_IMPLEMENTED` before anything is read
 /// or written, rather than being ignored.
 fn pending_m4(input: &NewTxInput) -> Option<ApiError> {
-    input.pending_m4_part().map(|part| {
-        ApiError::new(
-            ErrorCode::NotImplemented,
-            format!("{part} is not implemented yet"),
-        )
-    })
+    input.pending_m4_part().map(ApiError::not_implemented)
 }
+
+/// `tx_create` and `tx_update` refuse the M4 types with `pending_m4` before checking.
+const UNCHECKED_M4: &str = "an M4 transaction type reached check_input";
 
 /// Checks the header and amount, then expands the input into its legs.
 fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
@@ -599,7 +597,7 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
         NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
-            return Err(pending_m4(input).unwrap_or_else(|| ApiError::internal("M4 input")));
+            return Err(ApiError::internal(UNCHECKED_M4));
         }
     };
     let mut f = Fields::default();
@@ -630,7 +628,7 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             amount,
         },
         NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
-            return Err(ApiError::internal("M4 input"));
+            return Err(ApiError::internal(UNCHECKED_M4));
         }
     };
     Ok(Checked {
