@@ -1744,7 +1744,11 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     await act(async () => qc.setQueryData(["categories", "tree", "all"], fixture({ transporte: true })));
     await waitFor(() => expect(screen.queryByRole("rowheader", { name: /^Transporte/ })).toBeNull());
     const before = document.activeElement;
+    const fetches = api.category.tree.mock.calls.length;
     await act(async () => x.resolve({}));
+    // The success's refetch has answered and rendered before focus is read (X-31).
+    await waitFor(() => expect(api.category.tree.mock.calls.length).toBeGreaterThan(fetches));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
     await act(async () => {});
     expect(page().getByRole("button", { name: "Nueva categoría" })).not.toHaveFocus();
     expect(document.activeElement).toBe(before);

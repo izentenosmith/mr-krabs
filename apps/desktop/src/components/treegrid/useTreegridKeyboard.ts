@@ -287,7 +287,13 @@ export function useTreegridKeyboard({
   // After the rows change (refetch, collapse), keep focus on the same row, else the nearest.
   useLayoutEffect(() => {
     const { focus, suspended } = latest.current;
-    if (!focus || suspended) return;
+    if (suspended) {
+      // An open edit owns focus: when these rows take its element away, focus is lost with the
+      // edit, not "inside the grid", so a later refetch must not bring it back (X-31).
+      if (lastFocused.current && !lastFocused.current.isConnected) lastFocused.current = null;
+      return;
+    }
+    if (!focus) return;
     const next = treegridRefocus(rows, focus, lastIndex.current);
     if (!next) return;
     const moved = next.rowKey !== focus.rowKey || next.col !== focus.col;
