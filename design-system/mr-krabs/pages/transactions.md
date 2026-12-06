@@ -32,10 +32,11 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
 - **Action:** a ghost small button "Quitar filtro" (MASTER §5: ghost for secondary actions;
   not the page primary) right after the text. It removes `categoryId` and the period from the
   URL and keeps `accountId`, so the account filter the user chose survives. It replaces the
-  current history entry, so Back goes to the page the user came from, not to the filtered list
-  (DEC-65). Focus moves to the page title (`h2`, `tabIndex=-1`) so it isn't lost when the line
-  disappears; the title shows no focus ring (`outline-none`), since it is not actionable, and
-  MASTER §5's ring stays for controls (DEC-66).
+  current history entry instead of adding one, so Back skips the cleared list: straight from a
+  drill-down, Back goes to the page the user came from (DEC-65); an account chosen on the
+  drill-down was its own entry, so Back returns there. Focus moves to the page title (`h2`,
+  `tabIndex=-1`) so it isn't lost when the line disappears; the title shows no focus ring
+  (`outline-hidden`, which keeps the forced-colors outline), as MASTER §5's exception (DEC-66).
 - **Account filter:** the account select keeps working with the line shown; choosing an
   account narrows within the drill-down (the line stays).
 - **Not a warning:** information, like budget.md's excluded-currency line: never `warning` or

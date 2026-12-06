@@ -193,7 +193,7 @@ export function TransactionsPage({
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold outline-none">
+        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold outline-hidden">
           {t("tx.title")}
         </h2>
         <label htmlFor="tx-filter" className="sr-only">

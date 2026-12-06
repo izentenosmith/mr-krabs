@@ -382,11 +382,36 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
       focusManager.setFocused(false);
       focusManager.setFocused(true);
     });
+    try {
+      await waitFor(() => expect(expenseCalls).toBe(2));
+      await act(async () => {});
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(within(dialog).getByLabelText("Monto")).toHaveValue("2.000");
+    } finally {
+      act(() => focusManager.setFocused(undefined));
+    }
+  });
+
+  it("F32 (DEC-64): a quick-add asked for while a failed tree is fetched again waits for it and keeps its preset", async () => {
+    let expenseCalls = 0;
+    let answer!: (v: unknown) => void;
+    api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
+      kind !== "expense"
+        ? Promise.resolve(tree(kind))
+        : ++expenseCalls === 1
+          ? Promise.reject(new ApiError("INTERNAL", "x"))
+          : new Promise((r) => (answer = r)),
+    );
+    renderApp("/calendar");
+    await grid();
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
     await waitFor(() => expect(expenseCalls).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Supermercado/ }));
     await act(async () => {});
-    expect(screen.getByRole("dialog")).toBe(dialog);
-    expect(within(dialog).getByLabelText("Monto")).toHaveValue("2.000");
-    act(() => focusManager.setFocused(undefined));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => answer(tree("expense")));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("Supermercado");
   });
 
   it("F60: a failed accounts list shows the alert with a retry too", async () => {

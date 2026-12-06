@@ -128,7 +128,7 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     renderAt("/transactions?categoryId=g1");
     await screen.findByText("Filtrado por Comida");
     const title = screen.getByRole("heading", { name: "Transacciones" });
-    expect(title).toHaveClass("outline-none");
+    expect(title).toHaveClass("outline-hidden"); // forced-colors still draws an outline
     expect(title.className).not.toMatch(/ring/);
   });
 
