@@ -42,6 +42,8 @@ export function useTxDialogData() {
     accounts,
     accountOptions,
     categories,
+    // The raw trees (archived nodes included), for naming a category by id.
+    trees: { expense: expenseTree, income: incomeTree },
     // A dialog opens only once the trees have answered, so its category defaults and the
     // type-switch rule see the real lists (X-13 F2).
     treesSettled: !expenseTree.isPending && !incomeTree.isPending,

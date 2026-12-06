@@ -1,8 +1,7 @@
-# Page: Transacciones — drill-down filter line (proposed); category picker (DEC-55)
+# Page: Transacciones — drill-down filter line (DEC-61); category picker (DEC-55)
 
-> **Status of the filter line: proposed by U3 (X-22), pending owner approval. Not built.** (The
-> category picker section at the end is approved, DEC-55.) Until the filter line is approved,
-> a drill-down narrows the list with nothing on screen saying so (budget.md "Drill-down").
+> **Status:** the filter line is approved (DEC-61, X-22) and built; the category picker is
+> approved (DEC-55).
 
 Overrides and extends [MASTER.md](../MASTER.md) for the transactions page. Everything not
 stated here follows MASTER and the M1 transactions page as built.
@@ -10,9 +9,9 @@ stated here follows MASTER and the M1 transactions page as built.
 ## Why
 
 A report cell's drill-down (budget.md "Drill-down", calendar.md, dashboard.md) opens
-Transacciones with `categoryId` and one period (`day`, `month` or `year`). Today the list is
-silently filtered: a user who arrives from "Comida, noviembre 2026" sees fewer rows and has no
-way to tell why, or to widen the list again, except by leaving the page.
+Transacciones with `categoryId` and one period (`day`, `month` or `year`). Without this line the
+list would be silently filtered: a user who arrives from "Comida, noviembre 2026" would see fewer
+rows with no way to tell why, or to widen the list again, except by leaving the page.
 
 ## The filter line
 
@@ -22,7 +21,12 @@ way to tell why, or to widen the list again, except by leaving the page.
   `text-muted-foreground`: "Filtrado por {categoría} · {período}". Either part alone when the
   link carries only one of them: "Filtrado por Comida" or "Filtrado por noviembre 2026".
   - `{categoría}`: the category's name from `category_tree` (with descendants, as `tx_list`
-    filters). An unknown id reads "una categoría que ya no existe".
+    filters). An id that neither tree (expense, income) contains, once both have answered,
+    reads "una categoría que ya no existe". While either tree can't answer (failed or not
+    available) and the other doesn't name it, it reads "una categoría", and the line still
+    shows the period and "Quitar filtro" (Q-u3-filterline-1, answered A under M1/DEC-6). On a
+    tree's first load the whole line waits, period included, so it never shows words the tree
+    is about to change; a tree being fetched again keeps the line it showed.
   - `{período}`: a month "noviembre 2026", a day "12 de noviembre de 2026", a year "2026".
     Names come from the i18n catalogue (MASTER §5.4), never hand formatting.
 - **Action:** a ghost small button "Quitar filtro" (MASTER §5: ghost for secondary actions;
@@ -43,6 +47,7 @@ way to tell why, or to widen the list again, except by leaving the page.
 | filtered by both | Filtrado por {categoría} · {período} | Filtered by {category} · {period} |
 | filtered by one | Filtrado por {categoría o período} | Filtered by {category or period} |
 | unknown category | una categoría que ya no existe | a category that no longer exists |
+| category unreadable (Q-u3-filterline-1) | una categoría | a category |
 | clear | Quitar filtro | Clear filter |
 
 ## Category picker (DEC-55, approved)

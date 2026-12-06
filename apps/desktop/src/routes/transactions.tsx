@@ -65,9 +65,11 @@ function TransactionsRoutePage() {
     <TransactionsPage
       accountId={search.accountId}
       filter={filterOf(search)}
+      drillDown={{ categoryId: search.categoryId, day: search.day, month: search.month, year: search.year }}
       onAccountIdChange={(id, options) =>
         void navigate({ search: (prev) => ({ ...prev, accountId: id }), replace: options?.replace })
       }
+      onClearDrillDown={() => void navigate({ search: (prev) => ({ accountId: prev.accountId }) })}
     />
   );
 }

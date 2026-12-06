@@ -84,6 +84,8 @@ export const esCL = {
     range: "{{from}} – {{to}}",
     rangeInText: "{{from}} a {{to}}",
     dayOfMonth: "{{day}} de {{month}}",
+    /** A day inside running text: "12 de noviembre de 2026". */
+    dayInText: "{{day}} de {{month}} de {{year}}",
   },
   report: {
     credit: "crédito",
@@ -197,6 +199,13 @@ export const esCL = {
     new: "Nuevo",
     filterLabel: "Filtrar por cuenta",
     allAccounts: "Todas las cuentas",
+    // pages/transactions.md "The filter line" (DEC-61)
+    filteredBoth: "Filtrado por {{category}} · {{period}}",
+    filteredOne: "Filtrado por {{what}}",
+    unknownCategory: "una categoría que ya no existe",
+    // The category trees can't answer (failed or not available): the id may still exist.
+    someCategory: "una categoría",
+    clearFilter: "Quitar filtro",
     emptyTitle: "Aún no hay transacciones",
     emptyBody: "Registra la primera con «Nuevo».",
     openingBalance: "Saldo inicial",

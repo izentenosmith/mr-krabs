@@ -13,10 +13,13 @@ import {
 } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 
+import { categoryName } from "./categoryOptions";
+import { DrillDownLine } from "./DrillDownLine";
 import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
@@ -30,10 +33,21 @@ export interface TxFilter {
   to?: string;
 }
 
+/** The drill-down as the link gave it, for the filter line's words (at most one period). */
+export interface DrillDown {
+  categoryId?: string;
+  day?: string;
+  month?: string;
+  year?: string;
+}
+
 export interface TransactionsPageProps {
   accountId?: string;
   filter?: TxFilter;
+  drillDown?: DrillDown;
   onAccountIdChange: (accountId: string | undefined, options?: { replace?: boolean }) => void;
+  /** Removes the drill-down from the URL, keeping the account filter (DEC-61). */
+  onClearDrillDown?: () => void;
 }
 
 const NO_FILTER: TxFilter = {};
@@ -47,14 +61,26 @@ const UNDO_MS = 8000; // MASTER §7.2 undo toast
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
 
-export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdChange }: TransactionsPageProps) {
+/** A query that has never answered: pending, and no failure behind it (a refetch after a
+ * failure is pending again in TanStack Query v5, but it has already answered once). */
+const firstLoad = (q: { isPending: boolean; errorUpdateCount: number }) => q.isPending && q.errorUpdateCount === 0;
+
+export function TransactionsPage({
+  accountId,
+  filter = NO_FILTER,
+  drillDown,
+  onAccountIdChange,
+  onClearDrillDown,
+}: TransactionsPageProps) {
   const { t } = useTranslation();
+  const names = usePeriodNames();
+  const title = useRef<HTMLHeadingElement>(null);
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
   const close = (key: number) => setDialog((d) => (d?.key === key ? null : d));
-  const { accounts, accountOptions, categories, treesSettled, support, supportFailure } = useTxDialogData();
+  const { accounts, accountOptions, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { accountId, ...filter }],
     queryFn: ({ pageParam }) =>
@@ -66,6 +92,35 @@ export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdCha
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [list.data]);
   // Q12: the core answers NOT_IMPLEMENTED until the transactions slice lands.
   const notAvailable = list.isError && isNotImplemented(list.error);
+
+  // The filter line's words (pages/transactions.md, DEC-61). The category is named from the
+  // trees; an id both trees answered without "no longer exists"; while a tree can't answer
+  // (failed or not available) it is "una categoría", so the filter is never silent
+  // (Q-u3-filterline-1). Only a tree's first load holds the line back: a failed tree being
+  // fetched again is pending once more, but the line it showed stays.
+  const period = drillDown?.day
+    ? names.dayInText(drillDown.day)
+    : drillDown?.month
+      ? names.inText(drillDown.month)
+      : drillDown?.year;
+  const categoryId = drillDown?.categoryId;
+  const named =
+    categoryId === undefined
+      ? undefined
+      : (categoryName(trees.expense.data ?? [], categoryId) ?? categoryName(trees.income.data ?? [], categoryId));
+  const category =
+    categoryId === undefined || named !== undefined
+      ? named
+      : trees.expense.isSuccess && trees.income.isSuccess
+        ? t("tx.unknownCategory")
+        : firstLoad(trees.expense) || firstLoad(trees.income)
+          ? undefined
+          : t("tx.someCategory");
+  const lineShown = !!onClearDrillDown && (categoryId !== undefined ? category !== undefined : period !== undefined);
+  const clearDrillDown = () => {
+    onClearDrillDown?.();
+    title.current?.focus(); // the line goes away: focus isn't lost with it
+  };
 
   // Lists, balances and reports change with every write; one page refetched per list (F8).
   const refresh = () => refreshAfterTxWrite(queryClient);
@@ -142,7 +197,9 @@ export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdCha
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
-        <h2 className="text-xl font-semibold">{t("tx.title")}</h2>
+        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold">
+          {t("tx.title")}
+        </h2>
         <label htmlFor="tx-filter" className="sr-only">
           {t("tx.filterLabel")}
         </label>
@@ -160,6 +217,7 @@ export function TransactionsPage({ accountId, filter = NO_FILTER, onAccountIdCha
           {t("tx.new")}
         </Button>
       </header>
+      {lineShown && <DrillDownLine category={category} period={period} onClear={clearDrillDown} />}
       {supportFailure && !notAvailable && (
         // One alert for every failed load; its retry retries them all (F43).
         <LoadError
