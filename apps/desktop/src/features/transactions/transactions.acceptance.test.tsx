@@ -80,6 +80,10 @@ function summary(id: string, name: string, currency = "CLP"): AccountSummaryDto 
       numberMask: null,
       isArchived: false,
       sortOrder: 0,
+      creditLimit: null,
+      statementDay: null,
+      dueDay: null,
+      linkedAccountId: null,
     },
     balance: { minor: "1", currency, display: "$1" },
   };
@@ -166,6 +170,9 @@ const expenseDetail: TxDetailDto = {
   amount: { minor: "4599000", currency: "CLP", display: "$45.990" },
   status: "cleared",
   deleted: false,
+  recurringRuleId: null,
+  installment: null,
+  toAmount: null,
 };
 
 function page(items: TxRowDto[], nextCursor: string | null = null): Page<TxRowDto> {

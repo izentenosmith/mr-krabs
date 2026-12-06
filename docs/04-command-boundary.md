@@ -53,17 +53,18 @@ Implemented today: `VALIDATION`, `NOT_FOUND`, `UNKNOWN_COMMAND`, `NOT_IMPLEMENTE
 
 ## Command catalogue (v1)
 
-Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemented so far (the live list is `COMMANDS` in `crates/mr-krabs-core/src/commands.rs`): `app_health` and `money_parse` (M0), and the 15 M1 commands `app_bootstrap`, `household_create`, `settings_get`, `account_list`, `account_get`, `account_create`, `account_update`, `account_archive`, `category_tree`, `tx_create`, `tx_get`, `tx_list`, `tx_update`, `tx_delete`, `tx_restore`. M2 adds 11 more (DEC-30, DEC-31), all implemented: `category_create`, `category_update`, `category_move`, `category_archive`, `category_delete`, `budget_set`, `budget_copy_month`, `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` takes an optional `categoryId` (the category and its descendants, for drill-down). No command answers `NOT_IMPLEMENTED` today. M2 reports total the base currency only and count other currencies in `excluded`; everything they show arrives ready from Rust (X-17): percentages as `PercentDto { bp, display }`, chart coordinates as signed `plot` money values (outflows negative). The table below is the full target catalogue; signatures of the implemented commands follow the generated `packages/api-client/src/bindings.ts` where they differ from this sketch.
+Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemented so far (the live list is `COMMANDS` in `crates/mr-krabs-core/src/commands.rs`): `app_health` and `money_parse` (M0), and the 15 M1 commands `app_bootstrap`, `household_create`, `settings_get`, `account_list`, `account_get`, `account_create`, `account_update`, `account_archive`, `category_tree`, `tx_create`, `tx_get`, `tx_list`, `tx_update`, `tx_delete`, `tx_restore`. M2 adds 11 more (DEC-30, DEC-31), all implemented: `category_create`, `category_update`, `category_move`, `category_archive`, `category_delete`, `budget_set`, `budget_copy_month`, `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` takes an optional `categoryId` (the category and its descendants, for drill-down). M4 registers 19 more as contract stubs (REQ-35, DEC-105) that answer `NOT_IMPLEMENTED` until their slice lands: `settings_update`, `card_summary`, `installment_plan_preview`, `recurring_list`, `recurring_upsert`, `recurring_delete`, `recurring_post`, `recurring_skip`, `recurring_link`, `recurring_candidates`, `recurring_since_last_run`, `recurring_detect`, `recurring_dismiss`, `report_upcoming`, `report_net_worth`, `fx_rate_list`, `fx_rate_upsert`, `fx_rate_delete`, `fx_rate_import_csv`. Existing commands answer `NOT_IMPLEMENTED` for the M4 parts of their input until built: `tx_create`/`tx_update` for the `installment_purchase` and `fx_exchange` types and for `recurringLink`, `account_create`/`account_update` for the card fields. Report DTOs carry `converted` beside `excluded` (empty until conversion lands). M2 reports total the base currency only and count other currencies in `excluded`; everything they show arrives ready from Rust (X-17): percentages as `PercentDto { bp, display }`, chart coordinates as signed `plot` money values (outflows negative). The table below is the full target catalogue; signatures of the implemented commands follow the generated `packages/api-client/src/bindings.ts` where they differ from this sketch.
 
 | Area | Command | Input | Output |
 |---|---|---|---|
 | **App** | `app_health` | – | `HealthDto` (status, version, schema version, DB path) |
 | | `app_bootstrap` | – | `BootstrapDto` (household, members, me, settings, schema version) |
 | | `household_create` | `{ name, my_name, base_currency }` | `HouseholdDto` |
-| | `settings_get` / `settings_update` | `SettingsPatch` | `SettingsDto` |
+| | `settings_get` / `settings_update` | – / `SettingsUpdateInput { budget_mode? }` | `SettingsDto` |
 | **Money** | `money_parse` | `MoneyInput` | `MoneyDto` |
 | | `currency_list` / `currency_upsert` | `CurrencyInput` | `CurrencyDto[]` |
-| | `fx_rate_list` / `fx_rate_upsert` / `fx_rate_import_csv` | … | `FxRateDto[]` |
+| | `fx_rate_list` / `fx_rate_upsert` / `fx_rate_delete` | `{ base?, quote?, from?, to? }` / `{ base, quote, date, rate }` (es-CL text) / `{ id }` | `FxRateDto[]` / `FxRateDto` / `()` |
+| | `fx_rate_import_csv` | `{ path, base, quote, overwrite }` (`fecha;valor`, all-or-nothing) | `{ added, replaced, unchanged }` |
 | **Accounts** | `account_list` | `{ view: Scope, include_archived }` | `AccountSummaryDto[]` (with balance) |
 | | `account_get` | `{ id }` | `AccountDetailDto` |
 | | `account_create` / `account_update` / `account_archive` | `AccountInput` | `AccountDto` |
@@ -77,10 +78,13 @@ Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemente
 | | `tx_update` | `{ id, patch }` | `TxDetailDto` |
 | | `tx_delete` / `tx_restore` | `{ id }` | `()` |
 | | `tx_set_status` | `{ ids, status }` | `()` |
-| | `installment_plan_preview` | `{ total, n, rate, first_due_month }` | `InstallmentDto[]` |
-| **Recurring** | `recurring_list` / `recurring_upsert` / `recurring_post_due` | … | `RecurringDto[]` |
-| | `recurring_detect` | `{ from?, to? }` | `RecurringSuggestionDto[]` |
-| | `recurring_since_last_run` | – | `DueOccurrenceDto[]` |
+| | `card_summary` | `{ account_id, as_of? }` | `CardSummaryDto` (limit, used, available, closed and open cycle, linked section) |
+| | `installment_plan_preview` | `{ account_id, price, installments, installment_amount, first_due_month }` | `InstallmentPreviewDto` (schedule, total, interest, default interest category) |
+| **Recurring** | `recurring_list` / `recurring_upsert` / `recurring_delete` | – / `RecurringRuleInput` / `{ id }` | `RecurringRuleDto[]` / `RecurringRuleDto` / `()` |
+| | `recurring_post` / `recurring_skip` / `recurring_link` | `{ rule_id, occurrence_date, amount, date? }` / `{ rule_id, occurrence_date }` / `{ …, entry_id }` | `TxDetailDto` / `RecurringRuleDto` / `TxDetailDto` |
+| | `recurring_candidates` | `{ rule_id, occurrence_date }` | `TxRowDto[]` (unlinked entries in the window) |
+| | `recurring_detect` / `recurring_dismiss` | `{ from?, to? }` / `{ key }` | `RecurringSuggestionDto[]` / `()` |
+| | `recurring_since_last_run` | – | `OccurrenceDto[]` |
 | **Rules** | `payee_rule_list` / `payee_rule_upsert` / `payee_rule_test` | … | … |
 | | `payee_rule_apply` | `{ rule_id, query: TxQuery }` (bulk edit of existing transactions) | `{ updated }` |
 | **Learning** | `learned_list` / `learned_forget` | … | `LearnedMappingDto[]` (rules, remembered category mappings, categorizer associations) |
@@ -89,7 +93,7 @@ Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemente
 | | `budget_copy_month` | `{ from, to, overwrite? }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; household lines and my personal lines; archived or deleted categories skipped) | lines written (`number`) |
 | **Reports** | `report_month_calendar` | `{ month, view }` | `CalendarDto` (days × categories) |
 | | `report_cash_flow` | `{ from, to, view }` (months; monthly only in M2) | `CashFlowDto` |
-| | `report_net_worth` | `{ from, to, view }` | `NetWorthSeriesDto` |
+| | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |
 | | `report_spending` | `{ from, to, view }` (months; by category in M2, `by` payee/member later) | `BreakdownDto` |
 | | `report_upcoming` | `{ days }` | `UpcomingDto` (bills, installments, card due dates, expected income) |
 | | `settle_up_summary` | – | `SettleUpDto` |

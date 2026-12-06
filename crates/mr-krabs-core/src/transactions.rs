@@ -43,6 +43,9 @@ struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
+            if let Some(e) = pending_m4(&input) {
+                return Err(e);
+            }
             let c = check_input(&input)?;
             let row = EntryRow {
                 id: new_id(),
@@ -113,6 +116,9 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            if let Some(e) = pending_m4(&input) {
+                return Err(e);
+            }
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
@@ -475,6 +481,9 @@ impl App {
             },
             amount: MoneyDto::from_money(amount),
             status: entry_status(&legs),
+            recurring_rule_id: None,
+            installment: None,
+            to_amount: None,
             deleted: entry.deleted,
         })
     }
@@ -570,6 +579,18 @@ fn api_status(s: LegStatus) -> api::LegStatus {
     }
 }
 
+/// The M4 parts of a transaction input whose slices have not landed (installment purchase:
+/// K1, FX exchange: F1, recurring link: R1) answer `NOT_IMPLEMENTED` before anything is read
+/// or written, rather than being ignored.
+fn pending_m4(input: &NewTxInput) -> Option<ApiError> {
+    input.pending_m4_part().map(|part| {
+        ApiError::new(
+            ErrorCode::NotImplemented,
+            format!("{part} is not implemented yet"),
+        )
+    })
+}
+
 /// Checks the header and amount, then expands the input into its legs.
 fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     let (amount, date, description, memo) = match input {
@@ -577,6 +598,9 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             (&c.amount, &c.date, &c.description, &c.memo)
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
+            return Err(pending_m4(input).unwrap_or_else(|| ApiError::internal("M4 input")));
+        }
     };
     let mut f = Fields::default();
     // The ledger's one date rule for every entry_date written (X-6 F19).
@@ -605,6 +629,9 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             to: checked_id(&t.to_account_id)?,
             amount,
         },
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
+            return Err(ApiError::internal("M4 input"));
+        }
     };
     Ok(Checked {
         entry: tx.expand().map_err(|e| tx_error(Some(input), e))?,
@@ -746,6 +773,10 @@ mod tests {
                 institution: None,
                 number_mask: None,
                 opening_balance: None,
+                credit_limit: None,
+                statement_day: None,
+                due_day: None,
+                linked_account_id: None,
             })
             .unwrap()
             .id;

@@ -57,6 +57,10 @@ export function account(
       numberMask: null,
       isArchived: false,
       sortOrder: 0,
+      creditLimit: null,
+      statementDay: null,
+      dueDay: null,
+      linkedAccountId: null,
       ...extra,
     },
     // `minor` deliberately disagrees with `display`: the UI must show `display` verbatim.

@@ -11,9 +11,12 @@ use serde_json::Value;
 
 use crate::api::{
     AccountInput, AccountListQuery, BudgetCopyInput, BudgetMatrixQuery, BudgetSetInput,
-    CashFlowQuery, CategoryArchiveInput, CategoryDeleteInput, CategoryInput, CategoryMoveInput,
-    CategoryTreeQuery, CategoryUpdateInput, HouseholdInput, MonthCalendarQuery, NewTxInput,
-    SpendingQuery, TxQuery,
+    CardSummaryQuery, CashFlowQuery, CategoryArchiveInput, CategoryDeleteInput, CategoryInput,
+    CategoryMoveInput, CategoryTreeQuery, CategoryUpdateInput, FxImportInput, FxRateInput,
+    FxRateQuery, HouseholdInput, InstallmentPreviewInput, MonthCalendarQuery, NetWorthQuery,
+    NewTxInput, OccurrenceRef, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
+    RecurringPostInput, RecurringRuleInput, SettingsUpdateInput, SpendingQuery, TxQuery,
+    UpcomingQuery,
 };
 use crate::{ApiError, App, ErrorCode};
 
@@ -47,6 +50,26 @@ pub const COMMANDS: &[&str] = &[
     "report_month_calendar",
     "report_cash_flow",
     "report_spending",
+    // M4 (DEC-105, REQ-35): NOT_IMPLEMENTED until each slice lands.
+    "settings_update",
+    "card_summary",
+    "installment_plan_preview",
+    "recurring_list",
+    "recurring_upsert",
+    "recurring_delete",
+    "recurring_post",
+    "recurring_skip",
+    "recurring_link",
+    "recurring_candidates",
+    "recurring_since_last_run",
+    "recurring_detect",
+    "recurring_dismiss",
+    "report_upcoming",
+    "report_net_worth",
+    "fx_rate_list",
+    "fx_rate_upsert",
+    "fx_rate_delete",
+    "fx_rate_import_csv",
 ];
 
 #[derive(serde::Deserialize)]
@@ -176,6 +199,76 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "report_spending" => {
             let a: Query<SpendingQuery> = from_args(args)?;
             to_value(app.report_spending(a.query)?)
+        }
+        "settings_update" => {
+            let a: Input<SettingsUpdateInput> = from_args(args)?;
+            to_value(app.settings_update(a.input)?)
+        }
+        "card_summary" => {
+            let a: Query<CardSummaryQuery> = from_args(args)?;
+            to_value(app.card_summary(a.query)?)
+        }
+        "installment_plan_preview" => {
+            let a: Input<InstallmentPreviewInput> = from_args(args)?;
+            to_value(app.installment_plan_preview(a.input)?)
+        }
+        "recurring_list" => to_value(app.recurring_list()?),
+        "recurring_upsert" => {
+            let a: Input<RecurringRuleInput> = from_args(args)?;
+            to_value(app.recurring_upsert(a.input)?)
+        }
+        "recurring_delete" => {
+            let a: Id = from_args(args)?;
+            to_value(app.recurring_delete(a.id)?)
+        }
+        "recurring_post" => {
+            let a: Input<RecurringPostInput> = from_args(args)?;
+            to_value(app.recurring_post(a.input)?)
+        }
+        "recurring_skip" => {
+            let a: Input<OccurrenceRef> = from_args(args)?;
+            to_value(app.recurring_skip(a.input)?)
+        }
+        "recurring_link" => {
+            let a: Input<RecurringLinkInput> = from_args(args)?;
+            to_value(app.recurring_link(a.input)?)
+        }
+        "recurring_candidates" => {
+            let a: Input<OccurrenceRef> = from_args(args)?;
+            to_value(app.recurring_candidates(a.input)?)
+        }
+        "recurring_since_last_run" => to_value(app.recurring_since_last_run()?),
+        "recurring_detect" => {
+            let a: Query<RecurringDetectQuery> = from_args(args)?;
+            to_value(app.recurring_detect(a.query)?)
+        }
+        "recurring_dismiss" => {
+            let a: Input<RecurringDismissInput> = from_args(args)?;
+            to_value(app.recurring_dismiss(a.input)?)
+        }
+        "report_upcoming" => {
+            let a: Query<UpcomingQuery> = from_args(args)?;
+            to_value(app.report_upcoming(a.query)?)
+        }
+        "report_net_worth" => {
+            let a: Query<NetWorthQuery> = from_args(args)?;
+            to_value(app.report_net_worth(a.query)?)
+        }
+        "fx_rate_list" => {
+            let a: Query<FxRateQuery> = from_args(args)?;
+            to_value(app.fx_rate_list(a.query)?)
+        }
+        "fx_rate_upsert" => {
+            let a: Input<FxRateInput> = from_args(args)?;
+            to_value(app.fx_rate_upsert(a.input)?)
+        }
+        "fx_rate_delete" => {
+            let a: Id = from_args(args)?;
+            to_value(app.fx_rate_delete(a.id)?)
+        }
+        "fx_rate_import_csv" => {
+            let a: Input<FxImportInput> = from_args(args)?;
+            to_value(app.fx_rate_import_csv(a.input)?)
         }
         other => Err(ApiError::new(
             ErrorCode::UnknownCommand,
@@ -343,11 +436,246 @@ mod tests {
         ]
     }
 
+    /// Valid documented arguments for every M4 command (REQ-35, the shapes in bindings.ts).
+    fn m4_calls() -> Vec<(&'static str, Value)> {
+        let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
+        let rule = json!({
+            "name": "Luz", "kind": "bill",
+            "template": { "type": "expense", "accountId": "a", "categoryId": "c" },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": -1 },
+            "startDate": "2026-12-31", "windowDays": 5,
+            "amount": { "mode": "approximate", "amount": clp("35.000"), "tolerancePct": 10 },
+            "description": "Enel"
+        });
+        let occurrence = json!({ "ruleId": "r", "occurrenceDate": "2026-12-31" });
+        vec![
+            (
+                "settings_update",
+                json!({ "input": { "budgetMode": "at_purchase" } }),
+            ),
+            (
+                "card_summary",
+                json!({ "query": { "accountId": "a", "asOf": "2026-12-06" } }),
+            ),
+            (
+                "installment_plan_preview",
+                json!({ "input": {
+                    "accountId": "a", "price": clp("300.000"), "installments": 3,
+                    "installmentAmount": clp("105.000"), "firstDueMonth": "2027-01"
+                } }),
+            ),
+            ("recurring_list", json!({})),
+            ("recurring_upsert", json!({ "input": rule })),
+            ("recurring_delete", json!({ "id": "r" })),
+            (
+                "recurring_post",
+                json!({ "input": {
+                    "ruleId": "r", "occurrenceDate": "2026-12-31",
+                    "amount": clp("36.200"), "date": "2027-01-02"
+                } }),
+            ),
+            ("recurring_skip", json!({ "input": occurrence })),
+            (
+                "recurring_link",
+                json!({ "input": { "ruleId": "r", "occurrenceDate": "2026-12-31", "entryId": "t" } }),
+            ),
+            ("recurring_candidates", json!({ "input": occurrence })),
+            ("recurring_since_last_run", json!({})),
+            (
+                "recurring_detect",
+                json!({ "query": { "from": "2025-12-01", "to": "2026-11-30" } }),
+            ),
+            ("recurring_dismiss", json!({ "input": { "key": "k" } })),
+            ("report_upcoming", json!({ "query": { "days": 30 } })),
+            (
+                "report_net_worth",
+                json!({ "query": { "from": "2026-01", "to": "2026-12", "view": "combined" } }),
+            ),
+            (
+                "fx_rate_list",
+                json!({ "query": { "base": "USD", "quote": "CLP", "from": "2026-01-01", "to": "2026-12-31" } }),
+            ),
+            (
+                "fx_rate_upsert",
+                json!({ "input": { "base": "USD", "quote": "CLP", "date": "2026-12-05", "rate": "950,12" } }),
+            ),
+            ("fx_rate_delete", json!({ "id": "x" })),
+            (
+                "fx_rate_import_csv",
+                json!({ "input": { "path": "/tmp/dolar.csv", "base": "USD", "quote": "CLP", "overwrite": false } }),
+            ),
+        ]
+    }
+
+    /// The M4 commands that take no arguments.
+    const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
+
+    fn change_log_len(app: &App) -> i64 {
+        app.store
+            .connection()
+            .query_row("SELECT count(*) FROM change_log", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// REQ-35: every M4 command answers NOT_IMPLEMENTED to its documented arguments and writes
+    /// nothing, until its slice lands.
     #[test]
-    fn catalogue_lists_every_m1_and_m2_command() {
+    fn m4_commands_answer_not_implemented_and_write_nothing() {
+        let mut app = household_app();
+        let before = change_log_len(&app);
+        for (name, args) in m4_calls() {
+            let e = dispatch(&mut app, name, args).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+        }
+        assert_eq!(change_log_len(&app), before);
+    }
+
+    /// REQ-35: commands without arguments ignore what they are sent, and a stub answers before
+    /// any lookup (an unknown id is NOT_IMPLEMENTED, not NOT_FOUND) — also before onboarding.
+    #[test]
+    fn m4_stubs_answer_before_any_lookup() {
+        let mut app = app();
+        for name in M4_NO_ARGS {
+            let e = dispatch(&mut app, name, json!({ "anything": 1 })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}");
+        }
+        for (name, args) in m4_calls() {
+            let e = dispatch(&mut app, name, args).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+        }
+    }
+
+    fn checking_account(app: &mut App) -> Value {
+        dispatch(
+            app,
+            "account_create",
+            json!({ "input": { "name": "Cuenta", "kind": "checking", "currency": "CLP" } }),
+        )
+        .unwrap()["id"]
+            .clone()
+    }
+
+    /// REQ-35: the new transaction types and a recurring link answer NOT_IMPLEMENTED in
+    /// `tx_create` and `tx_update` and write nothing; without them nothing changes.
+    #[test]
+    fn m4_transaction_inputs_answer_not_implemented() {
+        let mut app = household_app();
+        let account = checking_account(&mut app);
+        let food = crate::seed::seed_id("expense.food.supermarket");
+        let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
+        let expense = json!({
+            "type": "expense", "accountId": account, "categoryId": food,
+            "amount": clp("5.000"), "date": "2026-12-01"
+        });
+        let tx = dispatch(&mut app, "tx_create", json!({ "input": expense })).unwrap();
+        assert_eq!(tx["recurringRuleId"], Value::Null);
+        assert_eq!(tx["installment"], Value::Null);
+        assert_eq!(tx["toAmount"], Value::Null);
+        let id = tx["id"].clone();
+        let mut linked = expense.clone();
+        linked["recurringLink"] = json!({ "ruleId": "r" });
+        let mut unlinked = expense.clone();
+        unlinked["recurringLink"] = json!({ "ruleId": null });
+        let pending = [
+            json!({
+                "type": "installment_purchase", "accountId": account, "categoryId": food,
+                "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
+                "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
+                "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
+            }),
+            json!({
+                "type": "fx_exchange", "fromAccountId": account,
+                "fromAmount": clp("950.000"), "toAccountId": "usd",
+                "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
+            }),
+            linked,
+            unlinked,
+            json!({
+                "type": "transfer", "fromAccountId": account, "toAccountId": "b",
+                "amount": clp("1.000"), "date": "2026-12-01", "recurringLink": { "ruleId": "r" }
+            }),
+        ];
+        let before = change_log_len(&app);
+        for input in pending {
+            let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "create {input}: {e}");
+            let e =
+                dispatch(&mut app, "tx_update", json!({ "id": id, "input": input })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "update {input}: {e}");
+        }
+        assert_eq!(change_log_len(&app), before);
+        // Without the M4 parts, M1 behaviour is unchanged.
+        let mut edited = expense.clone();
+        edited["amount"] = clp("6.000");
+        let tx = dispatch(&mut app, "tx_update", json!({ "id": id, "input": edited })).unwrap();
+        assert_eq!(tx["amount"]["minor"], "6000");
+    }
+
+    /// REQ-35: card fields answer NOT_IMPLEMENTED in `account_create`/`account_update` and
+    /// write nothing; accounts show them as `null`.
+    #[test]
+    fn m4_card_fields_answer_not_implemented() {
+        let mut app = household_app();
+        let account = checking_account(&mut app);
+        let base = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP" });
+        let fields = [
+            (
+                "creditLimit",
+                json!({ "amount": "2.000.000", "currency": "CLP" }),
+            ),
+            ("statementDay", json!(25)),
+            ("dueDay", json!(5)),
+            ("linkedAccountId", json!("usd")),
+        ];
+        let before = change_log_len(&app);
+        for (field, value) in fields {
+            let mut input = base.clone();
+            input[field] = value;
+            let e = dispatch(&mut app, "account_create", json!({ "input": input })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "create {field}: {e}");
+            let e = dispatch(
+                &mut app,
+                "account_update",
+                json!({ "id": account, "input": input }),
+            )
+            .unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "update {field}: {e}");
+        }
+        assert_eq!(change_log_len(&app), before);
+        let got = dispatch(&mut app, "account_get", json!({ "id": account })).unwrap();
+        for field in ["creditLimit", "statementDay", "dueDay", "linkedAccountId"] {
+            assert_eq!(got["account"][field], Value::Null, "{field}");
+        }
+        let card = dispatch(&mut app, "account_create", json!({ "input": base })).unwrap();
+        assert_eq!(card["kind"], "credit_card");
+        assert_eq!(card["creditLimit"], Value::Null);
+    }
+
+    /// REQ-35: the M2 reports answer `converted: []` until F2.
+    #[test]
+    fn m2_reports_carry_an_empty_converted_list() {
+        let mut app = household_app();
+        for (name, args) in m2_calls().into_iter().filter(|(n, _)| {
+            [
+                "budget_matrix",
+                "report_month_calendar",
+                "report_cash_flow",
+                "report_spending",
+            ]
+            .contains(n)
+        }) {
+            let v = dispatch(&mut app, name, args).unwrap();
+            assert_eq!(v["converted"], json!([]), "{name}");
+            assert!(v["excluded"].is_array(), "{name}");
+        }
+    }
+
+    #[test]
+    fn catalogue_lists_every_m1_m2_and_m4_command() {
         let mut expected: Vec<&str> = vec!["app_health", "money_parse"];
         expected.extend(m1_stub_calls().iter().map(|(n, _)| *n));
         expected.extend(m2_calls().iter().map(|(n, _)| *n));
+        expected.extend(m4_calls().iter().map(|(n, _)| *n));
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -357,8 +685,12 @@ mod tests {
     #[test]
     fn commands_with_malformed_args_are_validation_errors() {
         let mut app = app();
-        for (name, _) in m1_stub_calls().into_iter().chain(m2_calls()) {
-            if ["app_bootstrap", "settings_get"].contains(&name) {
+        for (name, _) in m1_stub_calls()
+            .into_iter()
+            .chain(m2_calls())
+            .chain(m4_calls())
+        {
+            if ["app_bootstrap", "settings_get"].contains(&name) || M4_NO_ARGS.contains(&name) {
                 continue; // take no arguments
             }
             let e = dispatch(
@@ -586,6 +918,35 @@ mod tests {
         assert_eq!(ids(all).len(), 2, "{fuel} and {food}");
     }
 
+    /// The Tauri shell registers exactly the catalogue (its crate is not built in CI, so the
+    /// list in `generate_handler!` is read from source and compared here).
+    #[test]
+    fn tauri_shell_registers_the_catalogue() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apps/desktop/src-tauri/src/lib.rs");
+        let source = std::fs::read_to_string(&path).unwrap();
+        let list = source
+            .split("generate_handler![")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .unwrap();
+        let mut handlers: Vec<&str> = list
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect();
+        handlers.sort_unstable();
+        let mut listed = COMMANDS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(handlers, listed);
+        for name in COMMANDS {
+            assert!(
+                source.contains(&format!("#[tauri::command]\nfn {name}(")),
+                "{name} has no #[tauri::command]"
+            );
+        }
+    }
+
     /// Generates `packages/api-client/src/bindings.ts` from the DTOs (design Q4).
     /// Fails when the committed file is stale; `MRK_UPDATE_BINDINGS=1` rewrites it.
     #[test]
@@ -628,7 +989,31 @@ mod tests {
             .register::<CashFlowQuery>()
             .register::<CashFlowDto>()
             .register::<SpendingQuery>()
-            .register::<BreakdownDto>();
+            .register::<BreakdownDto>()
+            // M4 (REQ-35)
+            .register::<SettingsUpdateInput>()
+            .register::<CardSummaryQuery>()
+            .register::<CardSummaryDto>()
+            .register::<InstallmentPreviewInput>()
+            .register::<InstallmentPreviewDto>()
+            .register::<RecurringRuleInput>()
+            .register::<RecurringRuleDto>()
+            .register::<OccurrenceRef>()
+            .register::<OccurrenceDto>()
+            .register::<RecurringPostInput>()
+            .register::<RecurringLinkInput>()
+            .register::<RecurringDetectQuery>()
+            .register::<RecurringSuggestionDto>()
+            .register::<RecurringDismissInput>()
+            .register::<UpcomingQuery>()
+            .register::<UpcomingDto>()
+            .register::<NetWorthQuery>()
+            .register::<NetWorthDto>()
+            .register::<FxRateQuery>()
+            .register::<FxRateInput>()
+            .register::<FxRateDto>()
+            .register::<FxImportInput>()
+            .register::<FxImportResultDto>();
         let generated = specta_typescript::Typescript::default()
             .header(
                 "// Generated from crates/mr-krabs-core/src/api.rs by the `bindings_are_fresh` test.\n\
