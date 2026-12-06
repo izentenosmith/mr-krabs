@@ -1,6 +1,7 @@
 // REQ-29 (calendar.md): the month's day grid with quick-add, through the whole App at
 // /calendar against a mocked `api`. Fixtures follow R1's real shapes (zero days are
 // {minor: "0", display: "$0"}; amounts arrive formatted).
+import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type CalendarDto, type MoneyDto, type ReportCategoryDto } from "@mr-krabs/api-client";
 
@@ -361,6 +362,31 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+  });
+
+  it("F32 (DEC-64): a failed tree fetched again on window focus keeps the open quick-add and what was typed", async () => {
+    let expenseCalls = 0;
+    api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
+      kind !== "expense"
+        ? Promise.resolve(tree(kind))
+        : ++expenseCalls === 1
+          ? Promise.reject(new ApiError("INTERNAL", "x"))
+          : new Promise(() => {}),
+    );
+    renderApp("/calendar");
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "2.000" } });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(expenseCalls).toBe(2));
+    await act(async () => {});
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(within(dialog).getByLabelText("Monto")).toHaveValue("2.000");
+    act(() => focusManager.setFocused(undefined));
   });
 
   it("F60: a failed accounts list shows the alert with a retry too", async () => {
