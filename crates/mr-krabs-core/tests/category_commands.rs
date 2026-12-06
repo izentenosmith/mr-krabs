@@ -733,7 +733,10 @@ fn dec63_merging_an_archived_category_keeps_its_subcategories_archived() {
     let live = env.create(CategoryKind::Expense, None, "Vigente");
     let live_child = env.create(CategoryKind::Expense, Some(&live), "Hija vigente");
     env.app.cat_delete(&live, Some(&food)).unwrap();
-    assert_eq!(env.node(&live_child).parent_id.as_deref(), Some(food.as_str()));
+    assert_eq!(
+        env.node(&live_child).parent_id.as_deref(),
+        Some(food.as_str())
+    );
     assert!(!env.node(&live_child).is_archived);
 
     // Archived on its own flag: each re-parented child gets its own flag; a grandchild stays
@@ -751,7 +754,11 @@ fn dec63_merging_an_archived_category_keeps_its_subcategories_archived() {
     }
     assert_eq!(env.node(&child).parent_id.as_deref(), Some(food.as_str()));
     assert_eq!(raw_archived(&env, &child), 1);
-    assert_eq!(raw_archived(&env, &grandchild), 0, "archived through its parent");
+    assert_eq!(
+        raw_archived(&env, &grandchild),
+        0,
+        "archived through its parent"
+    );
     let shelved_log = &env.category_log(&shelved)[shelved_log..];
     assert_eq!(shelved_log.len(), 1, "the re-parenting only");
     assert!(shelved_log[0].1.get("is_archived").is_none());

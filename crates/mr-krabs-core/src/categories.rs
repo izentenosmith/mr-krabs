@@ -236,8 +236,13 @@ impl App {
             }
             // Sub-categories of an archived category stay archived under the target (DEC-63).
             let archive = if tree.archived_in_effect(id) {
-                let own_flag = |child: &String| rows.iter().any(|r| &r.id == child && r.is_archived);
-                plan.reparent.iter().filter(|c| !own_flag(c)).cloned().collect()
+                let own_flag =
+                    |child: &String| rows.iter().any(|r| &r.id == child && r.is_archived);
+                plan.reparent
+                    .iter()
+                    .filter(|c| !own_flag(c))
+                    .cloned()
+                    .collect()
             } else {
                 Vec::new()
             };
