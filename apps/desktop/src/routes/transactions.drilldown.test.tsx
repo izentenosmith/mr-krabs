@@ -54,15 +54,26 @@ beforeEach(() => {
 });
 afterEach(() => vi.clearAllMocks());
 
+let client: QueryClient;
 function renderAt(url: string) {
   const history = createMemoryHistory({ initialEntries: [url] });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <App history={history} />
     </QueryClientProvider>,
   );
   return history;
 }
+
+/** Each category tree answers with what `answers[kind]` returns (default: the fixture tree). */
+function treesAnswer(answers: Partial<Record<"expense" | "income", () => Promise<unknown>>>) {
+  api.category.tree.mockImplementation(({ kind }: { kind: "expense" | "income" }) =>
+    (answers[kind] ?? (() => Promise.resolve(trees[kind])))(),
+  );
+}
+const fail = (code: "INTERNAL" | "NOT_IMPLEMENTED") => () => Promise.reject(new ApiError(code, "x"));
+const expenseCalls = () => api.category.tree.mock.calls.filter(([a]) => a.kind === "expense").length;
 
 describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
   it("names the category and the month", async () => {
@@ -125,30 +136,60 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     expect(line.closest("[role=alert],[role=status],[aria-live]")).toBeNull();
   });
 
-  it.each(["INTERNAL", "NOT_IMPLEMENTED"] as const)(
-    "F1/F2: a tree that can't answer (%s) still shows the period and Quitar filtro",
-    async (code) => {
-      api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
-        kind === "expense" ? Promise.reject(new ApiError(code, "x")) : Promise.resolve(trees[kind]),
-      );
-      renderAt("/transactions?categoryId=g1&month=2026-11");
-      expect(await screen.findByText("Filtrado por una categoría · noviembre 2026")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Quitar filtro" })).toBeInTheDocument();
-      expect(screen.queryByText(/ya no existe/)).toBeNull(); // it may exist: the tree didn't say
-    },
-  );
-
-  it("F5: while the trees load, a valid category is never called missing", async () => {
-    let answer!: (v: unknown[]) => void;
-    api.category.tree.mockImplementation(({ kind }: { kind: string }) =>
-      kind === "expense" ? new Promise((r) => (answer = r)) : Promise.resolve(trees[kind]),
-    );
-    renderAt("/transactions?categoryId=g1&month=2026-11");
-    await screen.findByText("Aún no hay transacciones");
+  // F1/F2, F3, F11: an id the answering trees don't hold, while another tree can't answer, is
+  // "una categoría", never "ya no existe"; the period and Quitar filtro stay.
+  it.each([
+    ["expense INTERNAL", "g1", { expense: fail("INTERNAL") }],
+    ["expense NOT_IMPLEMENTED", "g1", { expense: fail("NOT_IMPLEMENTED") }],
+    ["income INTERNAL, id not in expense", "i1", { income: fail("INTERNAL") }],
+    ["both NOT_IMPLEMENTED", "g1", { expense: fail("NOT_IMPLEMENTED"), income: fail("NOT_IMPLEMENTED") }],
+  ] as const)("a tree that can't answer (%s) still shows the period and Quitar filtro", async (_, id, answers) => {
+    treesAnswer(answers);
+    renderAt(`/transactions?categoryId=${id}&month=2026-11`);
+    expect(await screen.findByText("Filtrado por una categoría · noviembre 2026")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quitar filtro" })).toBeInTheDocument();
     expect(screen.queryByText(/ya no existe/)).toBeNull();
-    expect(screen.queryByText(/^Filtrado por\s*$/)).toBeNull();
-    act(() => answer(trees.expense!));
-    expect(await screen.findByText("Filtrado por Comida · noviembre 2026")).toBeInTheDocument();
+  });
+
+  // F5, F4, F7: while either tree is still loading the whole line waits, period included, so
+  // it never says something the tree is about to contradict.
+  it.each([
+    ["expense loading", "g1", "expense", {}, "Filtrado por Comida · noviembre 2026"],
+    ["income loading, id not in expense", "i1", "income", {}, "Filtrado por Sueldo · noviembre 2026"],
+    ["expense loading, income failed", "g1", "expense", { income: fail("INTERNAL") }, "Filtrado por Comida · noviembre 2026"],
+  ] as const)("waits while a tree loads (%s)", async (_, id, slow, others, settled) => {
+    let answer!: (v: unknown) => void;
+    treesAnswer({ ...others, [slow]: () => new Promise((r) => (answer = r)) });
+    renderAt(`/transactions?categoryId=${id}&month=2026-11`);
+    await screen.findByText("Aún no hay transacciones");
+    expect(screen.queryByText(/^Filtrado por/)).toBeNull();
+    act(() => answer(trees[slow]));
+    expect(await screen.findByText(settled)).toBeInTheDocument();
+  });
+
+  it("F5: a failed tree being fetched again keeps the line it had", async () => {
+    let calls = 0;
+    treesAnswer({ expense: () => (++calls === 1 ? fail("INTERNAL")() : new Promise(() => {})) });
+    renderAt("/transactions?categoryId=g1&month=2026-11");
+    await screen.findByText("Filtrado por una categoría · noviembre 2026");
+    act(() => void client.refetchQueries());
+    await waitFor(() => expect(expenseCalls()).toBe(2));
+    expect(screen.getByText("Filtrado por una categoría · noviembre 2026")).toBeInTheDocument();
+  });
+
+  it("F6: a failed refetch keeps naming the category from the tree it already has", async () => {
+    let calls = 0;
+    treesAnswer({ expense: () => (++calls === 1 ? Promise.resolve(trees.expense) : fail("INTERNAL")()) });
+    const history = renderAt("/transactions?categoryId=g1&month=2026-11");
+    await screen.findByText("Filtrado por Comida · noviembre 2026");
+    await act(() => client.refetchQueries());
+    expect(expenseCalls()).toBe(2);
+    expect(client.getQueryState(["categories", "tree", "expense"])?.status).toBe("error");
+    // An account choice re-renders the page over the failed tree.
+    const accounts = screen.getByLabelText("Filtrar por cuenta");
+    fireEvent.change(accounts, { target: { value: "a2" } });
+    await waitFor(() => expect(history.location.search).toContain("accountId=a2"));
+    expect(screen.getByText("Filtrado por Comida · noviembre 2026")).toBeInTheDocument();
   });
 
   it.each(["day=2026-11-12", "year=2026"])("F6: Quitar filtro drops a %s period too", async (period) => {

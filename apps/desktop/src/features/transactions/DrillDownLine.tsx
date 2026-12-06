@@ -4,7 +4,7 @@ import { Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export interface DrillDownLineProps {
-  /** The category's name (or the "no longer exists" copy); omitted when the link has none. */
+  /** The category's name, or the "no longer exists" / "a category" copy; omitted when the link has none. */
   category?: string;
   /** The period in words ("noviembre 2026"); omitted when the link has none. */
   period?: string;

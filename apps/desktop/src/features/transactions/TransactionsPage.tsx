@@ -61,6 +61,10 @@ const UNDO_MS = 8000; // MASTER §7.2 undo toast
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
 
+/** A query that has never answered: pending, and no failure behind it (a refetch after a
+ * failure is pending again in TanStack Query v5, but it has already answered once). */
+const firstLoad = (q: { isPending: boolean; errorUpdateCount: number }) => q.isPending && q.errorUpdateCount === 0;
+
 export function TransactionsPage({
   accountId,
   filter = NO_FILTER,
@@ -92,7 +96,8 @@ export function TransactionsPage({
   // The filter line's words (pages/transactions.md, DEC-61). The category is named from the
   // trees; an id both trees answered without "no longer exists"; while a tree can't answer
   // (failed or not available) it is "una categoría", so the filter is never silent
-  // (Q-u3-filterline-1). Only a tree still loading holds the line back.
+  // (Q-u3-filterline-1). Only a tree's first load holds the line back: a failed tree being
+  // fetched again is pending once more, but the line it showed stays.
   const period = drillDown?.day
     ? names.dayInText(drillDown.day)
     : drillDown?.month
@@ -108,7 +113,7 @@ export function TransactionsPage({
       ? named
       : trees.expense.isSuccess && trees.income.isSuccess
         ? t("tx.unknownCategory")
-        : trees.expense.isPending || trees.income.isPending
+        : firstLoad(trees.expense) || firstLoad(trees.income)
           ? undefined
           : t("tx.someCategory");
   const lineShown = !!onClearDrillDown && (categoryId !== undefined ? category !== undefined : period !== undefined);

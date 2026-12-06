@@ -21,9 +21,12 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   `text-muted-foreground`: "Filtrado por {categoría} · {período}". Either part alone when the
   link carries only one of them: "Filtrado por Comida" or "Filtrado por noviembre 2026".
   - `{categoría}`: the category's name from `category_tree` (with descendants, as `tx_list`
-    filters). An id the tree doesn't contain reads "una categoría que ya no existe". While the
-    trees can't answer (failed or not available), it reads "una categoría", and the line still
-    shows the period and "Quitar filtro" (Q-u3-filterline-1, answered A under M1/DEC-6).
+    filters). An id that neither tree (expense, income) contains, once both have answered,
+    reads "una categoría que ya no existe". While either tree can't answer (failed or not
+    available) and the other doesn't name it, it reads "una categoría", and the line still
+    shows the period and "Quitar filtro" (Q-u3-filterline-1, answered A under M1/DEC-6). On a
+    tree's first load the whole line waits, period included, so it never shows words the tree
+    is about to change; a tree being fetched again keeps the line it showed.
   - `{período}`: a month "noviembre 2026", a day "12 de noviembre de 2026", a year "2026".
     Names come from the i18n catalogue (MASTER §5.4), never hand formatting.
 - **Action:** a ghost small button "Quitar filtro" (MASTER §5: ghost for secondary actions;
