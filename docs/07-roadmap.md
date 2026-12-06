@@ -69,8 +69,8 @@ gantt
 - `budget_set`, `budget_copy_month`, `budget_matrix` (annual plan vs real, group subtotals, monthly cash flow, total expenses).
 - `report_month_calendar` (day grid), `report_cash_flow`, `report_spending`.
 - UI: Budget matrix page, Month calendar page, Dashboard (cash flow, spending by group).
-- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. ✅ (every M2 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below; a refund has no command until M5, X-30, so the journey writes that one entry into the file)
-- **Delivered** (PRs #37–#50 into `dev`; design review 2026-11-23, DEC-29–DEC-31):
+- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. ✅ (every M2 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below). One gap: no command records a refund yet (an income entry refuses an expense category), so the journey writes that one entry into the file; how a refund is classified and shown (X-30) is ruled before M5's import writes refunds.
+- **Delivered** (PRs #37–#50 into `dev`, except #44, which is not M2; design review 2026-11-23, DEC-29–DEC-31):
   - Contract (#37): every M2 DTO and command in the specta bindings; `TxQuery.categoryId`; percentages as `PercentDto { bp, display }` and chart coordinates as signed `plot` money values, all from Rust (X-17). ✅
   - `mrk-domain` reports (#40): one category tree for every report (orphans and cycles placed as roots, X-16), additive roll-up, actual = net of category legs, saved = net transfers into savings/investment accounts, free cash flow, base currency only with other currencies counted in `excluded` (DEC-29); `budget_matrix`, `month_calendar`, `cash_flow`, `spending` (largest-remainder shares summing to 10000 bp); property tests. ✅
   - Categories (#38, #43): `category_create` / `update` / `move` (any depth, root index per kind, X-20) / `archive` (cascades at read time, X-19) / `delete` with merge, each with its change-log row. ✅
@@ -78,9 +78,9 @@ gantt
   - Report commands (#42): `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` drill-down by category with descendants. ✅
   - UI: M2 design-system pages and chart palette (#39); report kit — period stepper, treegrid keyboard, virtual rows, `ReportGrid`, drill-down (#46); grid pages scroll in their own bounded region (#47, DEC-48); Presupuesto with in-cell budgets and copy month (#45); Calendario and Resumen, with M1's transaction follow-ups (#48); Categorías — tree by kind with create, rename, move, archive and delete-with-merge, merges into an archived-in-effect target refused (X-29), and M1's S6 smells N1–N4 (#50). ✅
   - **Journey (#49):** `apps/devserver/src/journey_m2.rs` (`jrn2_m2_month_over_http_on_a_file_db`) runs a month over HTTP on a file-backed database — household in CLP; rename Supermercado, create Mascota under Gastos variables, move Restaurantes under Ocio; November budgets (one on the Comida group) copied into December around a pre-filled slot (5 lines); salary 2.450.000, expenses on leaves and on the group, a 10.500 refund, 300.000 to savings, one USD expense → matrix Comida 450.000 planned / 210.000 actual / 240.000 left, expenses 960.990, saved 300.000, free cash flow 1.189.010, the USD expense counted in `excluded`; calendar day totals; savings rate 12,2 %; spending shares 72,8 / 21,9 / 3,3 / 2,0 % summing to 10000 bp; the group drill-down lists its descendants' entries; the same matrix after reopening the file. A refund has no command in M2, so the journey writes that one entry into the file.
-- **Follow-ups (open, after M2's done-when):**
-  - Categories (U1): merging an archived category keeps its subcategories archived (DEC-63); with #50's minors F19, F21 and F34.
-  - Transactions (U3): the drill-down filter line "Filtrado por … · Quitar filtro" (X-22, DEC-61), then the quick-add fix for a failed category-tree refetch (F32, DEC-64) with DEC-65 and DEC-66.
+- **Follow-ups (open; M2 is done without them):**
+  - Categories (U1): merging an archived category keeps its subcategories archived (DEC-63), a wording fix (Q-13), and #50's minors F19, F21 and F34.
+  - Transactions and calendar (U3): the drill-down filter line "Filtrado por … · Quitar filtro" with the budget page's focus rule made spec (#51; X-22, DEC-61, DEC-60); then quick-add keeping its input when a category-tree refetch fails (F32, DEC-64), with "Quitar filtro" replacing the history entry (DEC-65) and the focused page title showing no ring (DEC-66).
 - **Deferred to M5:** a refund lists as "income +" under an expense category in `tx_list` / `tx_get` while every report nets it as a negative expense (X-30); it needs a ruling before import writes refunds.
 
 ### M3 · Household features
@@ -99,6 +99,7 @@ gantt
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history and planned budgets in through staging.
 - Rules engine with stages + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08).
 - Synthetic fixtures generator (statements and a synthetic workbook).
+- Before import writes refunds: rule how a refund is classified and shown, since `tx_list` / `tx_get` list it as "income +" under an expense category while reports net it as a negative expense (X-30, deferred from M2).
 
 ### M6 · Import II (PDF + AI)
 - Built-in PDF parsers for the household's banks (golden tests on synthetic PDFs).
