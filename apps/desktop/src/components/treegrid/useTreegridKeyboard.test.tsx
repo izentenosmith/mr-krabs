@@ -1,7 +1,7 @@
 // X-23: the shared treegrid keyboard (budget.md "Keyboard", WAI-ARIA APG treegrid).
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { DropdownMenu } from "radix-ui";
 
@@ -182,6 +182,41 @@ describe("useTreegridKeyboard (DOM)", () => {
     fireEvent.click(screen.getByRole("button", { name: "drop g" }), { detail: 0 });
     g.blur();
     expect(screen.getByRole("row", { name: "l" })).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("an open edit (suspended)", () => {
+  function EditGrid() {
+    const [model, setModel] = useState(rows);
+    const [editing, setEditing] = useState(true);
+    const kb = useTreegridKeyboard({ rows: model, suspended: editing, onToggle: () => {} });
+    return (
+      <>
+        <div role="treegrid" aria-label="g" {...kb.gridProps}>
+          {model.map((r) => (
+            <div key={r.key} role="row" aria-label={r.key} {...(r.header ? {} : kb.rowProps(r.key))}>
+              {r.key === "g" && editing && <input aria-label="edit" />}
+            </div>
+          ))}
+        </div>
+        <button onClick={() => setModel((m) => m.filter((r) => r.key !== "g"))}>drop g</button>
+        <button onClick={() => setEditing(false)}>end edit</button>
+        <button onClick={() => setModel([...rows])}>refetch</button>
+      </>
+    );
+  }
+
+  it("focus lost with an edit's row stays lost: a later refetch moves none into the grid (X-31)", () => {
+    render(<EditGrid />);
+    act(() => screen.getByRole("textbox", { name: "edit" }).focus());
+    // A refetch hides the edited row while the edit is open; the edit then ends with it.
+    fireEvent.click(screen.getByRole("button", { name: "drop g" }), { detail: 0 });
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(screen.getByRole("button", { name: "end edit" }), { detail: 0 });
+    // A later refetch, the row back.
+    fireEvent.click(screen.getByRole("button", { name: "refetch" }), { detail: 0 });
+    expect(screen.getByRole("row", { name: "g" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
   });
 });
 
