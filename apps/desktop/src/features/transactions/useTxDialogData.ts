@@ -50,9 +50,9 @@ export function useTxDialogData() {
     // The raw trees (archived nodes included), for naming a category by id.
     trees: { expense: expenseTree, income: incomeTree },
     // A dialog opens only once the trees have answered, so its category defaults and the
-    // type-switch rule see the real lists (X-13 F2). A failed tree being fetched again has
-    // answered: an open quick-add stays, with what was typed (F32, DEC-64).
-    treesSettled: !firstLoad(expenseTree) && !firstLoad(incomeTree),
+    // type-switch rule see the real lists (X-13 F2); a failed tree being fetched again is
+    // unsettled too. A dialog already open stays (F32, DEC-64): CalendarPage keeps it.
+    treesSettled: !expenseTree.isPending && !incomeTree.isPending,
     support,
     // A failure that leaves a select empty (not NOT_IMPLEMENTED, which isn't an error) shows
     // one alert; a failed refetch with the data still on hand changes nothing (F53).
