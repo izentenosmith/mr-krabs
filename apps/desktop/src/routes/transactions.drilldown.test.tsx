@@ -55,8 +55,8 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks());
 
 let client: QueryClient;
-function renderAt(url: string) {
-  const history = createMemoryHistory({ initialEntries: [url] });
+function renderAt(url: string, from?: string) {
+  const history = createMemoryHistory({ initialEntries: from ? [from, url] : [url], initialIndex: from ? 1 : 0 });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -112,6 +112,24 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     expect(history.location.search).not.toContain("month");
     await waitFor(() => expect(screen.getByRole("heading", { name: "Transacciones" })).toHaveFocus());
     expect(api.tx.list).toHaveBeenLastCalledWith({ view: "combined", accountId: "a1", limit: 100, cursor: null });
+  });
+
+  it("DEC-65: Quitar filtro replaces the history entry, so Back goes to the page the user came from", async () => {
+    const history = renderAt("/transactions?categoryId=g1&month=2026-11", "/calendar");
+    await screen.findByText("Filtrado por Comida · noviembre 2026");
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" })));
+    await waitFor(() => expect(screen.queryByText(/^Filtrado por/)).toBeNull());
+    expect(history.location.search).toBe("");
+    act(() => history.back());
+    await waitFor(() => expect(history.location.pathname).toBe("/calendar"));
+  });
+
+  it("DEC-66: the title takes focus without a focus ring", async () => {
+    renderAt("/transactions?categoryId=g1");
+    await screen.findByText("Filtrado por Comida");
+    const title = screen.getByRole("heading", { name: "Transacciones" });
+    expect(title).toHaveClass("outline-none");
+    expect(title.className).not.toMatch(/ring/);
   });
 
   it("choosing an account narrows within the drill-down; the line stays", async () => {

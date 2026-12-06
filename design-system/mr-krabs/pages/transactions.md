@@ -31,8 +31,11 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
     Names come from the i18n catalogue (MASTER §5.4), never hand formatting.
 - **Action:** a ghost small button "Quitar filtro" (MASTER §5: ghost for secondary actions;
   not the page primary) right after the text. It removes `categoryId` and the period from the
-  URL and keeps `accountId`, so the account filter the user chose survives. Focus moves to the
-  page title (`h2`, `tabIndex=-1`) so it isn't lost when the line disappears.
+  URL and keeps `accountId`, so the account filter the user chose survives. It replaces the
+  current history entry, so Back goes to the page the user came from, not to the filtered list
+  (DEC-65). Focus moves to the page title (`h2`, `tabIndex=-1`) so it isn't lost when the line
+  disappears; the title shows no focus ring (`outline-none`), since it is not actionable, and
+  MASTER §5's ring stays for controls (DEC-66).
 - **Account filter:** the account select keeps working with the line shown; choosing an
   account narrows within the drill-down (the line stays).
 - **Not a warning:** information, like budget.md's excluded-currency line: never `warning` or
