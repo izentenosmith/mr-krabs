@@ -187,9 +187,9 @@ impl App {
     /// be unused. Every row it touches is stamped by the local clock and logged (ADR-0010).
     ///
     /// A `merge_into` archived in effect (its own flag or an ancestor's) is refused with
-    /// `VALIDATION`, `mergeIntoId` = `archived` (X-29). An unknown category or target
-    /// (`NOT_FOUND`) and a merge into itself, the other kind or a descendant are answered
-    /// first. When the deleted category is archived in effect, the sub-categories it hands to
+    /// `VALIDATION`, `mergeIntoId` = `archived` (X-29). Errors found while planning the merge
+    /// answer before it: among them an unknown category or target (`NOT_FOUND`), a merge into
+    /// itself, the other kind or a descendant, and budget amounts that can't be summed. When the deleted category is archived in effect, the sub-categories it hands to
     /// the target get their own archived flag, so they stay archived there (DEC-63).
     pub fn category_delete(&mut self, id: &str, merge_into: Option<&str>) -> Result<(), ApiError> {
         command("category_delete", || {
@@ -234,18 +234,15 @@ impl App {
                     "the merge target is archived",
                 ));
             }
-            // Sub-categories of an archived category stay archived under the target (DEC-63).
-            let archive = if tree.archived_in_effect(id) {
-                let own_flag =
-                    |child: &String| rows.iter().any(|r| &r.id == child && r.is_archived);
-                plan.reparent
-                    .iter()
-                    .filter(|c| !own_flag(c))
-                    .cloned()
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            // Sub-categories archived in effect stay archived under the target (DEC-63): each
+            // gets its own flag, read from the tree as it is before the merge. The store logs
+            // nothing for a child whose flag is already set.
+            let archive = plan
+                .reparent
+                .iter()
+                .filter(|c| tree.archived_in_effect(c))
+                .cloned()
+                .collect();
             let write = CategoryMergeWrite {
                 from: plan.from,
                 into: plan.into,

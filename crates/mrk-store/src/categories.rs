@@ -88,8 +88,8 @@ pub struct CategoryMergeWrite {
     pub from: String,
     pub into: String,
     pub reparent: Vec<String>,
-    /// Re-parented children whose own archived flag gets set: `from` was archived in effect
-    /// (DEC-63).
+    /// Re-parented children whose own archived flag gets set: they were archived in effect
+    /// before the merge (DEC-63).
     pub archive: Vec<String>,
     pub move_budget_lines: Vec<String>,
     /// `(target line id, new amount in minor units, absorbed line id)`.

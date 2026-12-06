@@ -766,6 +766,15 @@ fn dec63_merging_an_archived_category_keeps_its_subcategories_archived() {
         env.category_log(&child).last().unwrap().1["is_archived"]["new"],
         1
     );
+    // Household-visible, as every category write is (docs/05 "Visibility filtering").
+    assert_eq!(
+        env.int(&format!(
+            "SELECT count(*) FROM change_log WHERE entity = 'category' AND entity_id = '{child}'
+             AND fields_json LIKE '%is_archived%' AND visibility = 'household'"
+        )),
+        2,
+        "its creation and the merge's flag"
+    );
     assert!(!env.node(&food).is_archived);
 
     // Archived through an ancestor.
@@ -776,6 +785,22 @@ fn dec63_merging_an_archived_category_keeps_its_subcategories_archived() {
     env.app.cat_delete(&from, Some(&food)).unwrap();
     assert!(env.node(&orphan).is_archived);
     assert_eq!(raw_archived(&env, &orphan), 1);
+
+    // A raw child the placed tree shows live stays live: a sync-made cycle B -> A -> B is cut
+    // at the smallest id, B (created first), so B is a live root while A is archived.
+    let b = env.create(CategoryKind::Expense, None, "Ciclo B");
+    let a = env.create(CategoryKind::Expense, None, "Ciclo A");
+    env.exec(&format!(
+        "UPDATE category SET parent_id = '{a}' WHERE id = '{b}'"
+    ));
+    env.exec(&format!(
+        "UPDATE category SET parent_id = '{b}' WHERE id = '{a}'"
+    ));
+    env.app.cat_archive(&a, true).unwrap();
+    assert!(!env.node(&b).is_archived);
+    env.app.cat_delete(&a, Some(&food)).unwrap();
+    assert!(!env.node(&b).is_archived);
+    assert_eq!(raw_archived(&env, &b), 0);
 }
 
 #[test]
