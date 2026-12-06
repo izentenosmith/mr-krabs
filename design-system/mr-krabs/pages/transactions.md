@@ -36,7 +36,8 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   drill-down, Back goes to the page the user came from (DEC-65); an account chosen on the
   drill-down was its own entry, so Back returns there. Focus moves to the page title (`h2`,
   `tabIndex=-1`) so it isn't lost when the line disappears; the title shows no focus ring
-  (`outline-hidden`, which keeps the forced-colors outline), as MASTER §5's exception (DEC-66).
+  (`focus-visible:outline-hidden`; forced-colors mode still draws its outline), as MASTER §5 says
+  (DEC-66).
 - **Account filter:** the account select keeps working with the line shown; choosing an
   account narrows within the drill-down (the line stays).
 - **Not a warning:** information, like budget.md's excluded-currency line: never `warning` or

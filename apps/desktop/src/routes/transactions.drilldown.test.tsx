@@ -124,11 +124,24 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     await waitFor(() => expect(history.location.pathname).toBe("/calendar"));
   });
 
+  it("DEC-65: after an account was chosen on the drill-down, Back returns to the drill-down", async () => {
+    const history = renderAt("/transactions?categoryId=g1&month=2026-11", "/calendar");
+    await screen.findByText("Filtrado por Comida · noviembre 2026");
+    const accounts = screen.getByLabelText("Filtrar por cuenta");
+    await within(accounts).findByRole("option", { name: "Corriente Prueba" });
+    fireEvent.change(accounts, { target: { value: "a1" } });
+    await waitFor(() => expect(history.location.search).toContain("accountId=a1"));
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" })));
+    await waitFor(() => expect(history.location.search).toBe("?accountId=a1"));
+    act(() => history.back());
+    await waitFor(() => expect(history.location.search).toBe("?categoryId=g1&month=2026-11"));
+  });
+
   it("DEC-66: the title takes focus without a focus ring", async () => {
     renderAt("/transactions?categoryId=g1");
     await screen.findByText("Filtrado por Comida");
     const title = screen.getByRole("heading", { name: "Transacciones" });
-    expect(title).toHaveClass("outline-hidden"); // forced-colors still draws an outline
+    expect(title).toHaveClass("focus-visible:outline-hidden"); // forced-colors draws one only while focused
     expect(title.className).not.toMatch(/ring/);
   });
 
