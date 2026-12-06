@@ -93,6 +93,15 @@ Results that arrive after the user moved on (DEC-57):
   **Override of budget.md:** leaving it again with the same text sends nothing and closes it as
   Esc does. The name shows its saved value, and the grid's keys work from wherever focus went
   (page-level exception, DEC-57 and DEC-58: an open rename suspends the grid's keys).
+  Two more cases of a failed blur rename:
+  - **A dialog opened by the committing click** (on "Nueva categoría" or a row's `Plus`) holds
+    focus, so the input can't take it back: the rename closes and the `VALIDATION` message
+    shows as `toast.error` (DEC-58: leaving a failed rename discards it). Focus stays in the
+    dialog; when the dialog is cancelled it goes where "Cancelling a dialog" says.
+  - **Switching apps** is not leaving the input (DEC-60, budget.md: a window blur is not
+    leaving), so the override above does not apply: the failed rename stays open with its
+    error, whichever order the engine reports the window's focus loss and the input's blur. A
+    click on the page's blank area leaves it, as above.
 - **Row no longer shown** (kind switched, row hidden by a refetch): success changes nothing
   beyond the refetch; `VALIDATION` shows its message as `toast.error`; no input reopens and
   focus does not move.
@@ -117,6 +126,14 @@ Results that arrive after the user moved on (DEC-57):
   the chosen parent, default "Al final"; `index` is then the unfiltered position just after
   that sibling, or 0, or the unfiltered count). "Mover" (primary). A rejected move (`VALIDATION`) is the
   form-level message.
+
+## Cancelling a dialog
+
+"Cancelar", Esc or a click outside closes Nueva categoría, Mover… or Eliminar… without a
+command. Focus goes to the row the dialog was opened from (the row itself, whether it was
+opened from the row's `Plus` or its actions menu), else to the "Nueva categoría" button; never
+the page body. A row no longer shown falls back to "Nueva categoría" as well (F21,
+DEC-70).
 
 ## Archive and unarchive
 
@@ -145,6 +162,8 @@ in history and reports. "Desarchivar" restores without a toast.
 - When Rust answers `VALIDATION` with `fields.mergeIntoId = "errors.field.archived"` (the
   target was archived meanwhile, X-29), "Está archivada; elige otra opción" shows under Mover a
   and the dialog stays open.
+- Deleting an archived category (shown with "Mostrar archivadas") keeps its subcategories
+  archived under the category chosen in Mover a (DEC-63).
 - A choice that leaves Mover a's list while the dialog is open reads as empty and is not sent
   (the same for Nueva categoría's and Mover…'s "Dentro de").
 - On success: the dialog closes, the tree refetches, focus moves to the previous row (else the

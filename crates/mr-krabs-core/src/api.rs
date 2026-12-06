@@ -397,7 +397,10 @@ pub struct CategoryArchiveInput {
 /// `category_delete`: without `mergeIntoId` the category must be unused (else
 /// `VALIDATION`); with it, its entries, budget lines and sub-categories move there first. A
 /// `mergeIntoId` archived in effect (its own flag or an ancestor's) is refused with
-/// `VALIDATION`, `fields.mergeIntoId = "errors.field.archived"` (X-29).
+/// `VALIDATION`, `fields.mergeIntoId = "errors.field.archived"` (X-29); errors found while
+/// planning the merge (`NOT_FOUND`, the self, kind and descendant refusals, budget amounts that
+/// can't be summed) answer first. Deleting a category archived in effect leaves its
+/// sub-categories archived under the target (DEC-63).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryDeleteInput {
