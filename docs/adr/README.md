@@ -14,5 +14,7 @@
 | [0010](0010-change-log-from-m1.md) | Change log written from M1 | Accepted |
 | [0011](0011-opening-balance-fx-leg.md) | Opening balances balance against an FX-trading leg | Accepted |
 | [0012](0012-sync-visibility-decided-at-send-time.md) | Sync visibility is decided at send time | Accepted |
+| [0013](0013-installment-purchase-one-entry.md) | An installment purchase is one entry; budget mode attributes at report time | Accepted |
+| [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at its date's rate, then sum | Accepted |
 
 Template: Context → Decision → Consequences.

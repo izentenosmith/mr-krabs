@@ -1,0 +1,49 @@
+# ADR-0013 · An installment purchase is one entry; budget mode attributes at report time
+
+**Status:** Accepted (2026-12-06, owner decisions DEC-100 Q2 and DEC-102 Q5 during M4)
+
+## Context
+Chilean cards sell in *cuotas*: a purchase of 600.000 in 6 installments of 104.500. The bank owes
+the store the full price on the purchase day, and the card's statement shows one installment per
+month, sometimes with interest (n × installment > price). The household budgets either way: some
+months they want the whole purchase in the month it was made, other plans spread it across the
+installments. Schema v3 already has `installment_plan` (with its own `budget_mode`),
+`installment` rows and the entry kind `installment_purchase`.
+
+## Decision
+- An installment purchase is **one** journal entry, `kind = installment_purchase`, linked to its
+  `installment_plan`:
+  - the card leg owes the full amount to be paid: −(n × installment);
+  - the purchase category leg carries the price: +price;
+  - when n × installment > price, a second category leg — a user-picked interest category,
+    defaulting to the last one used — carries the interest: +(n × installment − price), which is
+    never negative.
+- The installment amount is typed from the bank's statement; the `installment` rows are that
+  amount n times (`Money::allocate` only when the plan is given as a total). `interest_rate` is
+  display only.
+- The plan's own `budget_mode` (preset from the household's setting when the plan is created)
+  decides how **reports** attribute the category legs: `at_purchase` on the purchase date;
+  `per_installment` to each installment's due month and amount, both legs spread, the calendar on
+  the purchase's day of the month clamped to the month. Calendar month totals equal matrix
+  actuals in both modes. This is computed in `report::flows` (Rust); the ledger never changes
+  with the mode.
+- No migration.
+
+## Alternatives
+- **One entry per installment.** Each month's entry would match a statement line, but the card
+  balance would not match the bank's (the bank owes the whole price on day one), and switching
+  the budget mode would rewrite entries. Rejected.
+- **Interest folded into the purchase category.** One leg fewer, but interest would be invisible
+  in reports. Rejected.
+- **Monthly interest entries.** Contradicts one entry per purchase. Rejected.
+
+## Consequences
+- ✅ The card's balance and "used" limit match the bank's from the purchase day; the ledger is the
+  bank's truth and reports are the household's view of it.
+- ✅ Changing the household default never touches existing plans or entries.
+- ❌ Reports must look through `installment_plan` to place category amounts; every month-based
+  report (matrix, cash flow, spending, calendar) goes through the same `report::flows` function.
+- ❌ An installment purchase has no update path in M4; the UI offers delete and record again.
+- What would change our mind: statement import (M5) needs per-installment ledger lines to
+  reconcile, or the household asks to change a plan's mode after the fact (then a plan-level
+  command, still not an entry rewrite).

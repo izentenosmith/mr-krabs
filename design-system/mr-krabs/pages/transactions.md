@@ -1,7 +1,9 @@
-# Page: Transacciones — drill-down filter line (DEC-61); category picker (DEC-55)
+# Page: Transacciones — drill-down filter line (DEC-61); category picker (DEC-55); M4 dialog types
 
 > **Status:** the filter line is approved (DEC-61, X-22) and built; the category picker is
-> approved (DEC-55).
+> approved (DEC-55). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
+> pending the owner's content approval (DEC-104 Q11); their single builder is U1
+> `feat/ui-cards-dialog` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for the transactions page. Everything not
 stated here follows MASTER and the M1 transactions page as built.
@@ -40,7 +42,7 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   (DEC-66).
 - **Account filter:** the account select keeps working with the line shown; choosing an
   account narrows within the drill-down (the line stays).
-- **Not a warning:** information, like budget.md's excluded-currency line: never `warning` or
+- **Not a warning:** information, like budget.md's other-currency notes: never `warning` or
   `destructive`.
 - **Screen readers:** the line is plain text above the table (no live region): it is read in
   order when the page opens. "Quitar filtro" has no extra name.
@@ -61,3 +63,174 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   an `<optgroup>` whose **first option is the group itself**, named after it, then its
   descendants; any category takes transactions (FR-BU-01), so a group is pickable and a
   transaction stored on one opens with it selected.
+
+---
+
+# M4: transaction dialog types "En cuotas" and "Cambio de moneda"
+
+DEC-100 Q2, DEC-102 Q5 (installment purchases), DEC-104 Q10 (FX exchange); ADR-0013. Data:
+`tx_create` with `NewTxInput::InstallmentPurchase` and `NewTxInput::FxExchange`,
+`installment_plan_preview`, `settings_get` (`budgetMode`), `account_list`, `category_tree`
+(C0 contract; field names are C0's). Everything not stated here is the M1 dialog as built
+(`TxDialog`): fields, MASTER §7.1 errors, `NOT_IMPLEMENTED` as the dialog's form-level message.
+
+## Layout
+
+```
+Nueva transacción
+[ Gasto | Ingreso | Transferencia | En cuotas | Cambio de moneda ]
+
+En cuotas                                    Cambio de moneda
+Tarjeta        [Visa Banco ▾]                Desde            [Cuenta USD ▾]
+Categoría      [Hogar ▾]                     Monto que sale   [     100,00] USD
+Precio         [   600.000] CLP              Hacia            [Cuenta corriente ▾]
+Cuotas [ 6]    Valor cuota [ 104.500] CLP    Monto que entra  [     95.000] CLP
+               Como aparece en tu estado de cuenta.
+Categoría de intereses [Intereses ▾]         Fecha            [2026-11-12]
+Imputación  [En cada cuota ▾]                Descripción      [           ]
+Fecha de compra [2026-11-12]                 Nota             [           ]
+Descripción [           ]
+┌ Cuotas ─────────────────────────────┐
+│ 1  dic 2026          $104.500       │  preview region (scrolls inside)
+│ 2  ene 2027          $104.500       │
+│ …                                   │
+└─────────────────────────────────────┘
+Total $627.000 · Intereses $27.000
+                                  [Cancelar] [Guardar]
+```
+
+- **Type group:** the M1 segmented radio group gains two items, "En cuotas" and "Cambio de
+  moneda", in that order after "Transferencia". The dialog is `sm:max-w-xl` (576px) so the five
+  labels fit on one line at 1024×700. Both types are **create only** (see Edit below).
+- **En cuotas** fields, in this order (MASTER §7.1):
+  - **Tarjeta** — native `<select>` of live `credit_card` accounts (CLP or USD sections). With
+    none, the select is empty and a `text-xs text-muted-foreground` line under it reads "Crea una
+    tarjeta de crédito para registrar compras en cuotas." (no link: the dialog stays the task).
+  - **Categoría** — the expense picker (DEC-55 groups included).
+  - **Precio** (`MoneyInput`, the card's currency) and, on one row, **Cuotas** (text input,
+    `inputMode="numeric"`, width 5rem; 1–72 is Rust's check) and **Valor cuota** (`MoneyInput`)
+    with the hint "Como aparece en tu estado de cuenta." (DEC-102 Q5: typed from the bank).
+  - **Categoría de intereses** — the expense picker, preset to the last interest category used
+    (C0's field, DEC-102 Q5), else empty. Rust decides whether it is required (interest > 0).
+  - **Imputación** — native `<select>`: "En cada cuota" (`per_installment`) / "Al comprar"
+    (`at_purchase`), preset to the household's `budgetMode` (`settings_get`, pages/settings.md).
+    Hint: "Cómo se reparte en el presupuesto; el saldo de la tarjeta no cambia."
+  - **Fecha de compra**, **Descripción**, **Nota** as M1.
+  - **Preview** (below the fields): a bordered region titled "Cuotas" listing
+    `installment_plan_preview`'s rows — number, due month (`usePeriodNames().shortWithYear`),
+    amount `display` — then one `text-sm` line "Total {total} · Intereses {interés}" from the
+    same DTO's `display` strings (no arithmetic in TS, CLAUDE.md rule 5). The first due month
+    is Rust's (derived from the card's cycle, DEC-102 Q4); the dialog has no field for it.
+- **Cambio de moneda** fields: **Desde** (account), **Monto que sale** (`MoneyInput` in Desde's
+  currency), **Hacia** (account), **Monto que entra** (`MoneyInput` in Hacia's currency),
+  **Fecha**, **Descripción**, **Nota**. Both selects list every live account; equal currencies
+  or a non-positive amount are Rust's `VALIDATION` (shown under the field Rust names). No rate
+  is shown: it would be TS arithmetic, and the rates page owns rates.
+- Switching type keeps the values of fields both types share (account → Tarjeta/Desde when the
+  account is allowed there, Fecha, Descripción, Nota) and clears the rest, as M1's F15 rule.
+
+## Preview (installment_plan_preview)
+
+- Asked when Tarjeta, Precio, Cuotas, Valor cuota and Fecha de compra all have text, 300ms after
+  the last change to any of them; never on each keystroke.
+- **Before the first answer** the region shows `text-sm text-muted-foreground` "Completa precio,
+  cuotas y valor cuota para ver el calendario." `VALIDATION` on the preview shows that same line
+  (the fields show their errors only on Guardar); `NOT_IMPLEMENTED` shows "Vista previa aún no
+  disponible." with the Hourglass icon (MASTER §7.2, never an error); other errors show "No se
+  pudo calcular el calendario." with `CircleAlert` in `muted-foreground` (it is not the user's
+  form error) and do not block Guardar.
+- It is information: Guardar never waits for it, and Rust recomputes the schedule on save.
+
+## Edit (proposed, pending owner approval)
+
+Opening an `installment_purchase` or `fx_exchange` transaction from the list shows the dialog in
+a read-only summary: the type's fields as text (no inputs), the preview from the stored
+installments for a purchase, one `text-sm text-muted-foreground` line "Para cambiarla, elimínala
+y regístrala de nuevo.", and the footer "Eliminar" (ghost destructive, left) + "Cerrar" (outline).
+Eliminar is M1's delete with its undo toast. (The design resolves no update path for these kinds
+in M4.)
+
+## List rows
+
+- **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
+  category, amount = the card leg's `display`; after the description a `text-xs
+  text-muted-foreground` "{n} cuotas". The interest leg is in the same entry; the row does not
+  split it.
+- **FX exchange:** as a transfer between own accounts (MASTER §2: `muted-foreground`, `⇄`, no
+  sign), description defaulting to "Cambio de moneda", the amount cell "{sale} → {entra}" with
+  both `display` strings as received.
+
+## Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| type installment | En cuotas | Installments |
+| type fx | Cambio de moneda | Currency exchange |
+| card | Tarjeta | Card |
+| no card | Crea una tarjeta de crédito para registrar compras en cuotas. | Create a credit card to record installment purchases. |
+| price | Precio | Price |
+| count | Cuotas | Installments |
+| installment amount | Valor cuota | Installment amount |
+| installment hint | Como aparece en tu estado de cuenta. | As it appears on your statement. |
+| interest category | Categoría de intereses | Interest category |
+| budget mode | Imputación | Budget as |
+| per installment | En cada cuota | Each installment |
+| at purchase | Al comprar | At purchase |
+| budget mode hint | Cómo se reparte en el presupuesto; el saldo de la tarjeta no cambia. | How it is spread in the budget; the card balance is the same. |
+| purchase date | Fecha de compra | Purchase date |
+| preview title | Cuotas | Installments |
+| preview empty | Completa precio, cuotas y valor cuota para ver el calendario. | Fill in price, installments and installment amount to see the schedule. |
+| preview n/a | Vista previa aún no disponible. | Preview not available yet. |
+| preview error | No se pudo calcular el calendario. | The schedule could not be calculated. |
+| preview total | Total {total} · Intereses {interés} | Total {total} · Interest {interest} |
+| from | Desde | From |
+| out amount | Monto que sale | Amount out |
+| to | Hacia | To |
+| in amount | Monto que entra | Amount in |
+| read-only hint | Para cambiarla, elimínala y regístrala de nuevo. | To change it, delete it and record it again. |
+| close | Cerrar | Close |
+| n installments | {n} cuotas | {n} installments |
+| fx default description | Cambio de moneda | Currency exchange |
+
+## Keyboard
+
+- The type group is one radio group (← → move and select, as M1); the new items are part of it.
+- The preview region is `role="region"` with `aria-label` "Cuotas" and `tabIndex=0` only when
+  its content overflows, so a keyboard user can scroll it with the arrow keys.
+- ⌘Enter is not a submit shortcut (M1); Enter in a field submits as M1.
+
+## Focus (MASTER §7.3)
+
+- Opening, closing and saving follow M1: on save the dialog closes and focus returns to its
+  opener (Nuevo, the calendar cell, the edited row) (R11 b).
+- Switching type keeps focus on the type radio; fields that appear or disappear never take it.
+- Late presets never move focus and never overwrite a value the user already set: if the last
+  interest category or the household's `budgetMode` arrives after the user chose a value in that
+  field, the user's value stays (R9).
+- A preview answer never moves focus and never announces (it is read when the user reaches it).
+- Guardar with a required field empty: the first such field takes focus (the form's shape
+  check, as M1). Rust's `VALIDATION`: the fields it names show their errors (MASTER §7.1) and
+  focus stays on Guardar, as M1.
+- Read-only summary: focus starts on "Cerrar"; after Eliminar the dialog closes and focus goes
+  to the next row in the list, else the previous, else "Nuevo" (R11 a, c).
+
+## Scrolling
+
+- The window scrolls the page (R1, Transacciones is not a grid page; its list virtualizes with
+  the window, R3).
+- The dialog is bounded to the window (`max-h-[calc(100vh-4rem)]`): header and footer stay, the
+  fields scroll between them. At 1024×700 the En cuotas form scrolls; Guardar stays visible.
+- The preview region has `max-h-36` (about five rows) and scrolls inside; a 72-installment plan
+  never grows the dialog.
+
+## Late results
+
+- **Preview out of order:** only the answer for the current field values is shown; the previous
+  preview stays visible with `aria-busy` until it arrives (R9).
+- **Save in flight:** the dialog cannot be closed and Guardar is `aria-disabled` + `aria-busy`
+  (R4); a second Guardar does nothing (R5).
+- **A list the dialog uses changes while it is open** (a card or category archived on the other
+  device, a tree refetched): the chosen value is kept and sent; Rust's `VALIDATION`
+  `errors.field.archived` shows under that field (as M1 / DEC-55).
+- **Delete from the read-only summary** answers after the list refetched without the row: the
+  undo toast still shows (M1); focus follows R11 as above.
