@@ -166,11 +166,14 @@ export function CategoriesPage() {
   };
 
   /** A cancelled dialog gives focus back to the row it was opened from, else "Nueva categoría",
-   *  never the page body (F21). */
+   *  never the page body (F21). A click outside dismisses on pointerdown, and that press's
+   *  mousedown could still move focus to the body: the focus waits for it, as Radix's own
+   *  close focus does (F15). */
   const cancelDialog = () => {
     const from = dialog === null ? null : dialog.type === "create" ? dialog.parentId : dialog.node.id;
+    const forKind = kind;
     setDialog(null);
-    focusRowOrNew(from ?? undefined, kind);
+    setTimeout(() => focusRowOrNew(from ?? undefined, forKind), 0);
   };
 
   const startRename = (node: CategoryNodeDto) => {

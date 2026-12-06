@@ -202,6 +202,8 @@ describe("an open edit (suspended)", () => {
         <button onClick={() => setModel((m) => m.filter((r) => r.key !== "g"))}>drop g</button>
         <button onClick={() => setEditing(false)}>end edit</button>
         <button onClick={() => setModel([...rows])}>refetch</button>
+        <button onClick={() => setModel((m) => [...m])}>touch</button>
+        <button onClick={() => setModel((m) => m.filter((r) => r.key !== "s"))}>drop s</button>
       </>
     );
   }
@@ -217,6 +219,19 @@ describe("an open edit (suspended)", () => {
     fireEvent.click(screen.getByRole("button", { name: "refetch" }), { detail: 0 });
     expect(screen.getByRole("row", { name: "g" })).toBeInTheDocument();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("focus still in the page during an edit stays tracked: a later re-render that removes it restores focus (X-31 F2)", () => {
+    render(<EditGrid />);
+    const s = screen.getByRole("row", { name: "s" });
+    act(() => s.focus());
+    // Rows change while the edit is open; the focused row is still there.
+    fireEvent.click(screen.getByRole("button", { name: "touch" }), { detail: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "end edit" }), { detail: 0 });
+    // A refetch with no edit open removes the focused row: focus moves to the row in its place.
+    fireEvent.click(screen.getByRole("button", { name: "drop s" }), { detail: 0 });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toHaveAttribute("role", "row");
   });
 });
 

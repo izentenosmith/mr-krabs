@@ -93,14 +93,15 @@ Results that arrive after the user moved on (DEC-57):
   **Override of budget.md:** leaving it again with the same text sends nothing and closes it as
   Esc does. The name shows its saved value, and the grid's keys work from wherever focus went
   (page-level exception, DEC-57 and DEC-58: an open rename suspends the grid's keys).
-  Two more page-level exceptions to budget.md's refocus (DEC-57, DEC-58, DEC-60):
-  - **A dialog opened by the committing click** (the click on "Nueva categoría" or a row action
-    that blurred the input) holds focus, so the input can't take it back: the rename closes
-    and the `VALIDATION` message shows as `toast.error`. Focus stays in the dialog; when the
-    dialog is cancelled it goes where "Cancelling a dialog" says.
-  - **Switching apps** is not leaving the input (budget.md: a window blur is not leaving): a
-    failed rename stays open with its error, whichever order the engine reports the window's
-    focus loss and the input's blur. A click on the page's blank area leaves it, as above.
+  Two more cases of a failed blur rename:
+  - **A dialog opened by the committing click** (on "Nueva categoría" or a row's `Plus`) holds
+    focus, so the input can't take it back: the rename closes and the `VALIDATION` message
+    shows as `toast.error` (DEC-58: leaving a failed rename discards it). Focus stays in the
+    dialog; when the dialog is cancelled it goes where "Cancelling a dialog" says.
+  - **Switching apps** is not leaving the input (DEC-60, budget.md: a window blur is not
+    leaving), so the override above does not apply: the failed rename stays open with its
+    error, whichever order the engine reports the window's focus loss and the input's blur. A
+    click on the page's blank area leaves it, as above.
 - **Row no longer shown** (kind switched, row hidden by a refetch): success changes nothing
   beyond the refetch; `VALIDATION` shows its message as `toast.error`; no input reopens and
   focus does not move.
@@ -129,9 +130,10 @@ Results that arrive after the user moved on (DEC-57):
 ## Cancelling a dialog
 
 "Cancelar", Esc or a click outside closes Nueva categoría, Mover… or Eliminar… without a
-command, and focus goes back to the row it was opened from (its `Plus` or actions menu), else
-the "Nueva categoría" button; never the page body (F21). A row no longer shown falls back to
-"Nueva categoría" as well.
+command. Focus goes to the row the dialog was opened from (the row itself, whether it was
+opened from the row's `Plus` or its actions menu), else to the "Nueva categoría" button; never
+the page body. A row no longer shown falls back to "Nueva categoría" as well (F21,
+Q-ui-categories-15).
 
 ## Archive and unarchive
 
