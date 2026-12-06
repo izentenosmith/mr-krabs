@@ -133,7 +133,7 @@ Results that arrive after the user moved on (DEC-57):
 command. Focus goes to the row the dialog was opened from (the row itself, whether it was
 opened from the row's `Plus` or its actions menu), else to the "Nueva categoría" button; never
 the page body. A row no longer shown falls back to "Nueva categoría" as well (F21,
-Q-ui-categories-15).
+DEC-70).
 
 ## Archive and unarchive
 
