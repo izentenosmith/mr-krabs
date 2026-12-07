@@ -512,7 +512,7 @@ mod tests {
 
     /// Row counts of the change log and of every table an M4 stub's slice would write
     /// through the existing paths (C0 F15).
-    fn change_log_len(app: &App) -> Vec<i64> {
+    fn row_counts(app: &App) -> Vec<i64> {
         [
             "change_log",
             "account",
@@ -540,12 +540,12 @@ mod tests {
     #[test]
     fn m4_commands_answer_not_implemented_and_write_nothing() {
         let mut app = household_app();
-        let before = change_log_len(&app);
+        let before = row_counts(&app);
         for (name, args) in m4_calls() {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
-        assert_eq!(change_log_len(&app), before);
+        assert_eq!(row_counts(&app), before);
     }
 
     /// REQ-35: commands without arguments ignore what they are sent, and a stub answers before
@@ -645,7 +645,7 @@ mod tests {
                 "amount": clp("1.000"), "date": "2026-12-01", "recurringLink": { "ruleId": "r" }
             }),
         ];
-        let before = change_log_len(&app);
+        let before = row_counts(&app);
         for input in pending {
             let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "create {input}: {e}");
@@ -653,7 +653,7 @@ mod tests {
                 dispatch(&mut app, "tx_update", json!({ "id": id, "input": input })).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "update {input}: {e}");
         }
-        assert_eq!(change_log_len(&app), before);
+        assert_eq!(row_counts(&app), before);
         // Without the M4 parts, M1 behaviour is unchanged.
         let mut edited = expense.clone();
         edited["amount"] = clp("6.000");
@@ -677,7 +677,7 @@ mod tests {
             ("dueDay", json!(5)),
             ("linkedAccountId", json!("usd")),
         ];
-        let before = change_log_len(&app);
+        let before = row_counts(&app);
         for (field, value) in fields {
             let mut input = base.clone();
             input[field] = value;
@@ -691,7 +691,7 @@ mod tests {
             .unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "update {field}: {e}");
         }
-        assert_eq!(change_log_len(&app), before);
+        assert_eq!(row_counts(&app), before);
         let got = dispatch(&mut app, "account_get", json!({ "id": account })).unwrap();
         for field in ["creditLimit", "statementDay", "dueDay", "linkedAccountId"] {
             assert_eq!(got["account"][field], Value::Null, "{field}");
