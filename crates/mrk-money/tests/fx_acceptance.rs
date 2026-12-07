@@ -93,6 +93,40 @@ proptest! {
     }
 }
 
+proptest! {
+    /// Ledger F1: the same rule for the inverse pair (quote → base divides by the rate).
+    #[test]
+    fn ac3_inverse_result_is_nearest_with_ties_to_even(
+        pesos in -1_000_000_000_000i64..1_000_000_000_000,
+        mantissa in 1i64..100_000_000,
+        scale in 0u32..=6,
+    ) {
+        let r = FxRate::new(USD, CLP, Decimal::new(mantissa, scale)).unwrap();
+        let got = convert(money(pesos, CLP), &r, USD, HE).unwrap().minor;
+        // Exact result in cents = pesos × 10^scale × 100 / mantissa = n / d.
+        let n = i128::from(pesos) * 10i128.pow(scale) * 100;
+        let d = i128::from(mantissa);
+        let twice_err = (2 * (n - i128::from(got) * d)).abs();
+        prop_assert!(twice_err <= d, "not nearest: {got} for {n}/{d}");
+        if twice_err == d {
+            prop_assert_eq!(got % 2, 0, "tie not to even: {} for {}/{}", got, n, d);
+        }
+    }
+}
+
+#[test]
+fn ac3_inverse_ties_go_to_even() {
+    // 1 USD = 200 CLP: $1 = US$0,005 → 0,5 cent ties to 0; $3 = 1,5 cents → 2; $5 = 2,5 → 2.
+    let r = rate(USD, CLP, "200");
+    for (pesos, cents) in [(1, 0), (3, 2), (5, 2), (7, 4), (-1, 0), (-3, -2), (-5, -2)] {
+        assert_eq!(
+            convert(money(pesos, CLP), &r, USD, HE),
+            Ok(money(cents, USD)),
+            "${pesos}"
+        );
+    }
+}
+
 // AC4 — inverse pair: only quote→base is stored, base→quote… divides.
 #[test]
 fn ac4_inverse_pair_divides() {
