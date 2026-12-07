@@ -510,11 +510,29 @@ mod tests {
     /// The M4 commands that take no arguments.
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
-    fn change_log_len(app: &App) -> i64 {
-        app.store
-            .connection()
-            .query_row("SELECT count(*) FROM change_log", [], |r| r.get(0))
-            .unwrap()
+    /// Row counts of the change log and of every table an M4 stub's slice would write
+    /// through the existing paths (C0 F15).
+    fn change_log_len(app: &App) -> Vec<i64> {
+        [
+            "change_log",
+            "account",
+            "journal_entry",
+            "posting",
+            "household",
+            "installment_plan",
+            "installment",
+            "recurring_rule",
+            "fx_rate",
+            "local_setting",
+        ]
+        .iter()
+        .map(|table| {
+            app.store
+                .connection()
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap()
+        })
+        .collect()
     }
 
     /// REQ-35: every M4 command answers NOT_IMPLEMENTED to its documented arguments and writes
@@ -540,6 +558,34 @@ mod tests {
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}");
         }
         for (name, args) in m4_calls() {
+            let e = dispatch(&mut app, name, args).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+        }
+        // The tracer call: every filter omitted (C0 F18).
+        let e = dispatch(&mut app, "fx_rate_list", json!({ "query": {} })).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotImplemented);
+        // The M4 parts of existing commands are refused before any lookup too (C0 F14): an
+        // unknown id, and before onboarding.
+        let card = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP", "dueDay": 5 });
+        let fx = json!({
+            "type": "fx_exchange", "fromAccountId": "a",
+            "fromAmount": { "amount": "950.000", "currency": "CLP" }, "toAccountId": "b",
+            "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
+        });
+        for (name, args) in [
+            ("account_create", json!({ "input": card })),
+            ("account_update", json!({ "id": "unknown", "input": card })),
+            ("tx_create", json!({ "input": fx })),
+            ("tx_update", json!({ "id": "unknown", "input": fx })),
+        ] {
+            let e = dispatch(&mut app, name, args).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+        }
+        let mut app = household_app();
+        for (name, args) in [
+            ("account_update", json!({ "id": "unknown", "input": card })),
+            ("tx_update", json!({ "id": "unknown", "input": fx })),
+        ] {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
@@ -576,6 +622,9 @@ mod tests {
         linked["recurringLink"] = json!({ "ruleId": "r" });
         let mut unlinked = expense.clone();
         unlinked["recurringLink"] = json!({ "ruleId": null });
+        let mut income = linked.clone();
+        income["type"] = json!("income");
+        income["categoryId"] = json!(crate::seed::seed_id("income.salary"));
         let pending = [
             json!({
                 "type": "installment_purchase", "accountId": account, "categoryId": food,
@@ -590,6 +639,7 @@ mod tests {
             }),
             linked,
             unlinked,
+            income,
             json!({
                 "type": "transfer", "fromAccountId": account, "toAccountId": "b",
                 "amount": clp("1.000"), "date": "2026-12-01", "recurringLink": { "ruleId": "r" }
@@ -918,8 +968,9 @@ mod tests {
         assert_eq!(ids(all).len(), 2, "{fuel} and {food}");
     }
 
-    /// The Tauri shell registers exactly the catalogue (its crate is not built in CI, so the
-    /// list in `generate_handler!` is read from source and compared here).
+    /// The Tauri shell registers exactly the catalogue, each handler taking its arguments under
+    /// the keys `dispatch` reads (C0 F17). CI's `desktop` job compiles the shell on macOS but is
+    /// not a required check, so this reads the source to guard the required `rust` job too.
     #[test]
     fn tauri_shell_registers_the_catalogue() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -944,6 +995,32 @@ mod tests {
                 source.contains(&format!("#[tauri::command]\nfn {name}(")),
                 "{name} has no #[tauri::command]"
             );
+        }
+        let calls = m1_stub_calls()
+            .into_iter()
+            .chain(m2_calls())
+            .chain(m4_calls())
+            .chain([("money_parse", json!({ "input": {} }))]);
+        for (name, args) in calls {
+            let signature = source
+                .split(&format!("fn {name}("))
+                .nth(1)
+                .and_then(|rest| rest.split(") ->").next())
+                .unwrap_or_else(|| panic!("{name}: no handler"));
+            let mut params: Vec<&str> = signature
+                .split(',')
+                .filter_map(|p| p.split_once(':').map(|(name, _)| name.trim()))
+                .filter(|p| *p != "core")
+                .collect();
+            params.sort_unstable();
+            let mut keys: Vec<&str> = args
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(params, keys, "{name}: Tauri parameters vs dispatch keys");
         }
     }
 

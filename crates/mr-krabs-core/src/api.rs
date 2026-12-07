@@ -795,11 +795,17 @@ impl NewTxInput {
     }
 }
 
-/// Sets or clears the recurring rule an entry pays (DEC-103 Q7). Omitted on the input =
-/// the link is left as it is; `{ ruleId: null }` clears it.
+/// Sets or clears the recurring rule an entry pays (DEC-103 Q7). `recurringLink` omitted or
+/// `null` on the input = the link is left as it is; `{ ruleId: "r" }` sets it and
+/// `{ ruleId: null }` clears it. `ruleId` must be present and no other key is accepted, so a
+/// typo or `{}` is `VALIDATION`, never a silent clear (C0 F2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecurringLinkPatch {
+    /// Required on the wire (`Option::deserialize` reads it present-or-error, never defaulted);
+    /// the wire type is unchanged: `string | null`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<String>)]
     pub rule_id: Option<String>,
 }
 
@@ -1327,6 +1333,8 @@ pub struct OccurrenceDto {
     pub kind: RecurringKind,
     pub date: String,
     pub window_end: String,
+    /// The rule's currency: what `recurring_post`'s amount is typed in.
+    pub currency: String,
     pub expected: Option<AmountExpectationDto>,
     /// `windowEnd` is before today.
     pub overdue: bool,
@@ -1384,6 +1392,9 @@ pub struct RecurringSuggestionDto {
     pub account_name: String,
     pub category_id: Option<String>,
     pub category_name: Option<String>,
+    /// A transfer suggestion's destination account; `null` otherwise.
+    pub to_account_id: Option<String>,
+    pub to_account_name: Option<String>,
     pub description: String,
     pub recurrence: RecurrenceDto,
     /// The next expected occurrence.
@@ -1446,11 +1457,14 @@ pub enum UpcomingItemDto {
     CardDue(UpcomingCardDueDto),
 }
 
-/// Items overdue first, then by date.
+/// Items overdue first, then by date. Amounts are in their own currency; `excluded` and
+/// `converted` count the items in another currency than the base, as the reports do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingDto {
     pub items: Vec<UpcomingItemDto>,
+    pub excluded: Vec<ExcludedDto>,
+    pub converted: Vec<ConvertedDto>,
 }
 
 /// `report_net_worth`: one point per month end, `from`..=`to` (both `YYYY-MM`).
@@ -2531,6 +2545,42 @@ mod tests {
         assert_eq!(k.key, "k");
     }
 
+    /// C0 F2: only `{ruleId}` (a string or null) is a link patch; `{}` or a misspelled key is
+    /// refused rather than read as "clear"; an omitted or null `recurringLink` is no patch.
+    #[test]
+    fn recurring_link_patch_needs_exactly_rule_id() {
+        let expense = |link: serde_json::Value| {
+            let mut v = json!({
+                "type": "expense", "accountId": "a", "categoryId": "c", "amount": clp_json("1"),
+                "date": "2026-12-01"
+            });
+            v["recurringLink"] = link;
+            serde_json::from_value::<NewTxInput>(v)
+        };
+        let link = |tx: NewTxInput| match tx {
+            NewTxInput::Expense(c) => c.recurring_link,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            link(expense(json!({ "ruleId": "r" })).unwrap()),
+            Some(RecurringLinkPatch {
+                rule_id: Some("r".into())
+            })
+        );
+        assert_eq!(
+            link(expense(json!({ "ruleId": null })).unwrap()),
+            Some(RecurringLinkPatch { rule_id: None })
+        );
+        assert_eq!(link(expense(json!(null)).unwrap()), None);
+        for bad in [
+            json!({}),
+            json!({ "rule_id": "r" }),
+            json!({ "ruleId": "r", "extra": 1 }),
+        ] {
+            assert!(expense(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
     /// M4 optionals may be omitted; patches and filters refuse unknown keys; bounded integers
     /// refuse out-of-range values at the wire.
     #[test]
@@ -2785,6 +2835,7 @@ mod tests {
             kind: RecurringKind::Bill,
             date: "2026-11-30".into(),
             window_end: "2026-12-05".into(),
+            currency: "CLP".into(),
             expected: Some(expectation()),
             overdue: true,
         }
@@ -2793,7 +2844,8 @@ mod tests {
     fn occurrence_json() -> serde_json::Value {
         json!({
             "ruleId": "r", "ruleName": "Luz", "kind": "bill", "date": "2026-11-30",
-            "windowEnd": "2026-12-05", "expected": expectation_json(), "overdue": true
+            "windowEnd": "2026-12-05", "currency": "CLP", "expected": expectation_json(),
+            "overdue": true
         })
     }
 
@@ -2883,6 +2935,8 @@ mod tests {
             account_name: "Cuenta corriente".into(),
             category_id: None,
             category_name: None,
+            to_account_id: None,
+            to_account_name: None,
             description: "Netflix".into(),
             recurrence: RecurrenceDto {
                 freq: Frequency::Monthly,
@@ -2902,7 +2956,7 @@ mod tests {
             json!({
                 "key": "k", "kind": "subscription", "accountId": "acc-1",
                 "accountName": "Cuenta corriente", "categoryId": null, "categoryName": null,
-                "description": "Netflix",
+                "toAccountId": null, "toAccountName": null, "description": "Netflix",
                 "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 10 },
                 "startDate": "2026-12-10", "windowDays": 2,
                 "amount": { "mode": "exact", "amount": m("9990", "$9.990") },
@@ -2934,6 +2988,11 @@ mod tests {
                     billed: money("350000", "$350.000"),
                 }),
             ],
+            excluded: vec![ExcludedDto {
+                currency: "USD".into(),
+                count: 1,
+            }],
+            converted: vec![],
         };
         let mut occ = occurrence_json();
         occ["type"] = json!("occurrence");
@@ -2951,7 +3010,9 @@ mod tests {
                     "type": "card_due", "date": "2026-12-05", "accountId": "card",
                     "accountName": "Visa", "billed": m("350000", "$350.000")
                 }
-            ] })
+            ],
+            "excluded": [{ "currency": "USD", "count": 1 }],
+            "converted": [] })
         );
     }
 

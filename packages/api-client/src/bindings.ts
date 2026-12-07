@@ -784,6 +784,8 @@ export type OccurrenceDto = {
 	kind: RecurringKind,
 	date: string,
 	windowEnd: string,
+	/**  The rule's currency: what `recurring_post`'s amount is typed in. */
+	currency: string,
 	expected: AmountExpectationDto | null,
 	/**  `windowEnd` is before today. */
 	overdue: boolean,
@@ -888,10 +890,16 @@ export type RecurringLinkInput = {
 };
 
 /**
- *  Sets or clears the recurring rule an entry pays (DEC-103 Q7). Omitted on the input =
- *  the link is left as it is; `{ ruleId: null }` clears it.
+ *  Sets or clears the recurring rule an entry pays (DEC-103 Q7). `recurringLink` omitted or
+ *  `null` on the input = the link is left as it is; `{ ruleId: "r" }` sets it and
+ *  `{ ruleId: null }` clears it. `ruleId` must be present and no other key is accepted, so a
+ *  typo or `{}` is `VALIDATION`, never a silent clear (C0 F2).
  */
 export type RecurringLinkPatch = {
+	/**
+	 *  Required on the wire (`Option::deserialize` reads it present-or-error, never defaulted);
+	 *  the wire type is unchanged: `string | null`.
+	 */
 	ruleId: string | null,
 };
 
@@ -951,6 +959,9 @@ export type RecurringSuggestionDto = {
 	accountName: string,
 	categoryId: string | null,
 	categoryName: string | null,
+	/**  A transfer suggestion's destination account; `null` otherwise. */
+	toAccountId: string | null,
+	toAccountName: string | null,
 	description: string,
 	recurrence: RecurrenceDto,
 	/**  The next expected occurrence. */
@@ -1133,9 +1144,14 @@ export type UpcomingCardDueDto = {
 	billed: MoneyDto,
 };
 
-/**  Items overdue first, then by date. */
+/**
+ *  Items overdue first, then by date. Amounts are in their own currency; `excluded` and
+ *  `converted` count the items in another currency than the base, as the reports do.
+ */
 export type UpcomingDto = {
 	items: UpcomingItemDto[],
+	excluded: ExcludedDto[],
+	converted: ConvertedDto[],
 };
 
 /**  An installment due in the horizon. */
