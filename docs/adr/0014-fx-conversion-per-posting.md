@@ -1,4 +1,4 @@
-# ADR-0014 · Reports convert each posting at its date's rate, then sum
+# ADR-0014 · Reports convert each posting at the latest rate on or before its date, then sum
 
 **Status:** Accepted (2026-12-06, owner decision DEC-100 Q3 during M4). Supersedes M2/DEC-29 Q8
 from M4 on.

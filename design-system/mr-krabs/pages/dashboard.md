@@ -170,7 +170,10 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 - `days` = 30 *(proposed, pending owner approval)*; the card does not follow the period stepper
   (it is always "from today"), and says so by its title.
 - Rows (36px, `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
-  (a window shows "{d1}–{d2} {mes}"), name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
+  (a window shows "{d1}–{d2} {mes}", or "{d1} {mes1}–{d2} {mes2}" across months). An occurrence
+  whose date has passed but whose window is still open is **due**, not overdue: it is listed with
+  its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching
+  Recurrentes' overdue rule); name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
   `RefreshCw`, Ingreso `HandCoins`, Tarjeta `CreditCard` for a card's next due date with its
   billed amount, Cuota `CalendarClock` for an installment due — named "{compra} {k} de {n}"),
   amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
@@ -197,6 +200,8 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 | days | · {n} días | · {n} days |
 | overdue | Atrasado | Overdue |
 | kind card / installment | Tarjeta / Cuota | Card / Installment |
+| kind bill / subscription / income | Gasto fijo / Suscripción / Ingreso | Bill / Subscription / Income |
+| window date | {d1}–{d2} {mes} / {d1} {mes1}–{d2} {mes2} | {month} {d1}–{d2} / {month1} {d1}–{month2} {d2} |
 | card due name | {tarjeta} — pago | {card} — payment |
 | installment name | {compra} {k} de {n} | {purchase} {k} of {n} |
 | more | y {n} más | and {n} more |
@@ -211,7 +216,8 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 
 - The card never takes focus by itself. A refetch (after a post on Recurrentes, sync) keeps focus
   on the same row's link by its item id if focus was inside the card, else the nearest row, else
-  "Ver recurrentes" (R10, R11 a).
+  "Ver recurrentes" (R10, R11 a); with no rows left, "Ver recurrentes" stays and takes it.
+- Its links navigate from content: focus lands on the new page's title (MASTER §7.3 R13).
 - When the card swaps to "Reintentar" while focus was in it, focus moves to "Reintentar" (as
   dashboard.md's chart rule).
 
@@ -221,6 +227,6 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 
 ## Late results
 
-- The card is independent of the stepper, so a step never refetches it; an answer from before a
-  write (Recurrentes, the dialog) is replaced by the next refetch; only the latest answer is shown
-  (R9), with the previous rows kept under `aria-busy` while it loads.
+- The card is independent of the stepper, so a step never refetches it; every refetch has the same
+  input (`days`), so the previous rows stay under `aria-busy` while it loads (R9 a), and only the
+  latest answer is shown.

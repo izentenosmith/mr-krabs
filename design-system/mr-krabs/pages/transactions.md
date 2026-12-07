@@ -114,7 +114,9 @@ Total $627.000 · Intereses $27.000
     (C0's field, DEC-102 Q5), else empty. Rust decides whether it is required (interest > 0).
   - **Imputación** — native `<select>`: "En cada cuota" (`per_installment`) / "Al comprar"
     (`at_purchase`), preset to the household's `budgetMode` (`settings_get`, pages/settings.md).
-    Hint: "Cómo se reparte en el presupuesto; el saldo de la tarjeta no cambia."
+    Hint: "Cómo se reparte en el presupuesto; el saldo de la tarjeta no cambia." While
+    `settings_get` has not answered, or has failed, the select shows "En cada cuota" (the
+    schema's default) and nothing else changes: the field is the user's to set either way.
   - **Fecha de compra**, **Descripción**, **Nota** as M1.
   - **Preview** (below the fields): a bordered region titled "Cuotas" listing
     `installment_plan_preview`'s rows — number, due month (`usePeriodNames().shortWithYear`),
@@ -126,22 +128,28 @@ Total $627.000 · Intereses $27.000
   **Fecha**, **Descripción**, **Nota**. Both selects list every live account; equal currencies
   or a non-positive amount are Rust's `VALIDATION` (shown under the field Rust names). No rate
   is shown: it would be TS arithmetic, and the rates page owns rates.
-- Switching type keeps the values of fields both types share (account → Tarjeta/Desde when the
-  account is allowed there, Fecha, Descripción, Nota) and clears the rest, as M1's F15 rule.
+- Switching type never clears what was typed: fields both types share (Fecha, Descripción, Nota;
+  the account → Tarjeta/Desde when it is allowed there) carry over, and a field the new type
+  hides keeps its value in the form and shows it again on switching back (as M1 keeps a
+  transfer's hidden category, F41). Only the visible fields are sent. So arrowing across the
+  type group loses nothing. (This replaces M1's F15 clearing for the two M4 types; M1's rule that
+  a category the new list doesn't offer is dropped still holds.)
 
 ## Preview (installment_plan_preview)
 
 - Asked when Tarjeta, Precio, Cuotas, Valor cuota and Fecha de compra all have text, 300ms after
-  the last change to any of them; never on each keystroke.
+  the last change to any of them; never on each keystroke. When one of them is emptied, the
+  region goes back to the "Completa…" line at once (no stale schedule is shown).
 - **Before the first answer** the region shows `text-sm text-muted-foreground` "Completa precio,
-  cuotas y valor cuota para ver el calendario." `VALIDATION` on the preview shows that same line
-  (the fields show their errors only on Guardar); `NOT_IMPLEMENTED` shows "Vista previa aún no
+  cuotas y valor cuota para ver el calendario." `VALIDATION` on the preview (all filled, but Rust
+  rejects a value) shows "Revisa precio, cuotas y valor cuota para ver el calendario." (the
+  fields show their errors only on Guardar); `NOT_IMPLEMENTED` shows "Vista previa aún no
   disponible." with the Hourglass icon (MASTER §7.2, never an error); other errors show "No se
   pudo calcular el calendario." with `CircleAlert` in `muted-foreground` (it is not the user's
   form error) and do not block Guardar.
 - It is information: Guardar never waits for it, and Rust recomputes the schedule on save.
 
-## Edit (proposed, pending owner approval)
+## Edit (pending owner: Q-nexus-m4-3)
 
 Opening an `installment_purchase` or `fx_exchange` transaction from the list shows the dialog in
 a read-only summary: the type's fields as text (no inputs), the preview from the stored
@@ -155,10 +163,15 @@ in M4.)
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
   category, amount = the card leg's `display`; after the description a `text-xs
   text-muted-foreground` "{n} cuotas". The interest leg is in the same entry; the row does not
-  split it.
+  split it. When the list is filtered by a category (a drill-down) that is the entry's interest
+  category, the row shows that category and the interest leg's `display` instead (a requirement
+  on C0's `TxRowDto`: the row carries the category and amount of the leg that matched the
+  filter).
 - **FX exchange:** as a transfer between own accounts (MASTER §2: `muted-foreground`, `⇄`, no
   sign), description defaulting to "Cambio de moneda", the amount cell "{sale} → {entra}" with
-  both `display` strings as received.
+  both `display` strings as received. A requirement on C0's `TxRowDto`: an FX exchange carries
+  both amounts **unsigned**, the amount that left and the amount that arrived, the same whichever
+  account the list is filtered by; the UI never strips a sign.
 
 ## Copy (es-CL / en)
 
@@ -191,6 +204,8 @@ in M4.)
 | close | Cerrar | Close |
 | n installments | {n} cuotas | {n} installments |
 | fx default description | Cambio de moneda | Currency exchange |
+| fx amounts | {sale} → {entra} | {out} → {in} |
+| preview invalid | Revisa precio, cuotas y valor cuota para ver el calendario. | Check price, installments and installment amount to see the schedule. |
 
 ## Keyboard
 
@@ -201,8 +216,10 @@ in M4.)
 
 ## Focus (MASTER §7.3)
 
-- Opening, closing and saving follow M1: on save the dialog closes and focus returns to its
-  opener (Nuevo, the calendar cell, the edited row) (R11 b).
+- Opening, closing and saving follow M1: on save or cancel the dialog closes and focus returns
+  to its opener at once (Nuevo, the calendar cell, the edited row) (R11 b; dialogs do not wait for
+  the refetch, R6). If the refetch then removes the opener row (its date moved out of the
+  filter), focus goes to the next row, else the previous, else "Nuevo" (R11 a, c).
 - Switching type keeps focus on the type radio; fields that appear or disappear never take it.
 - Late presets never move focus and never overwrite a value the user already set: if the last
   interest category or the household's `budgetMode` arrives after the user chose a value in that
@@ -212,7 +229,9 @@ in M4.)
   check, as M1). Rust's `VALIDATION`: the fields it names show their errors (MASTER §7.1) and
   focus stays on Guardar, as M1.
 - Read-only summary: focus starts on "Cerrar"; after Eliminar the dialog closes and focus goes
-  to the next row in the list, else the previous, else "Nuevo" (R11 a, c).
+  to the next row of the list it was opened from, else the previous, else that page's primary
+  ("Nuevo" on Transacciones, "Nueva compra en cuotas" on the card page) (R11 a, c). The dialog
+  takes that fallback from its opener; it has none of its own.
 
 ## Scrolling
 

@@ -18,21 +18,30 @@ occurrence counts as paid only when an entry carries its rule (DEC-103 Q7).
 ```
 Recurrentes                                        [Buscar patrones] [+ Nueva regla]
 ┌ Desde la última vez ───────────────────────────────────────────────────────────┐
-│ ⏱ Atrasado  5 nov   Arriendo      Gasto fijo  $650.000      [Registrar] [Omitir] │
-│             10 nov  Netflix       Suscripción $9.990        [Registrar] [Omitir] │
-│             10 dic  Netflix       Primero registra u omite el 10 nov.          │
+│ ⏱ Atrasado 10 oct Netflix · Suscripción          $9.990  [Registrar] [Omitir] │
+│              Tarjeta Visa · Suscripciones                                       │
+│ ⏱ Atrasado 5 nov  Arriendo · Gasto fijo         $650.000  [Registrar] [Omitir] │
+│              Cuenta corriente · Vivienda                                        │
+│ ⏱ Atrasado 10 nov Netflix · Suscripción          $9.990  Primero registra u    │
+│                                                           omite el 10 oct.      │
 └────────────────────────────────────────────────────────────────────────────────┘
 ┌ Reglas ─────────────────────────────────────────────────────────────────────────┐
-│ Nombre    Tipo         Frecuencia             Próxima  Monto esperado   Último          │
-│ Arriendo  Gasto fijo   Mensual, día 5         5 dic    $650.000         $650.000        │
-│ Luz       Gasto fijo   Mensual, día 12 (+3)   12 dic   $35.000 – $60.000 ⚠ $72.400 Fuera de rango │
-│ Sueldo    Ingreso      Mensual, día 20 (+5)   20 dic   ≈ $3.000.000 ± 5 %  $3.010.000   │
+│ Nombre            Frecuencia            Próxima  Monto esperado       Último     ⋯ │
+│ Arriendo          Mensual, día 5        5 nov    $650.000             $650.000   ⋯ │
+│ Gasto fijo · Cuenta corriente · Vivienda                                        │
+│ Luz               Mensual, día 12 (+3)  12 dic   $35.000 – $60.000  ⚠ $72.400  ⋯ │
+│ Gasto fijo · Cuenta corriente · Servicios básicos            Fuera de rango     │
+│ Sueldo            Mensual, día 20 (+5)  20 dic   ≈ $3.000.000 ± 5 %  $3.010.000 ⋯ │
 └─────────────────────────────────────────────────────────────────────────────────┘
 ┌ Sugerencias · últimos 12 meses ─────────────────────────────────────────────────┐   (after "Buscar patrones")
 │ SPOTIFY  Cuenta corriente · Suscripciones  Mensual, día 3  $5.990  8 movimientos │
 │                                                     [Crear regla] [Descartar]   │
 └─────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+(The sketch is on 12 nov: Netflix's 10 oct and 10 nov and Arriendo's 5 nov are unpaid, so
+Arriendo's Próxima is still 5 nov; posting or skipping moves it, DEC-102 Q6. Rows are oldest
+first; each pending row past its window shows its own "Atrasado".)
 
 - **Header row** (MASTER §5.4): outline "Buscar patrones" and the page's one primary button
   "Nueva regla" (`Plus`). No period stepper.
@@ -52,11 +61,12 @@ Recurrentes                                        [Buscar patrones] [+ Nueva re
 ## Desde la última vez (since last run)
 
 - Rows from `recurring_since_last_run`: every unpaid occurrence from each rule's next date to
-  today (DEC-103 Q7), oldest first. Row (40px): the occurrence date (`usePeriodNames`), the rule
-  name, kind, expected amount, `text-xs text-muted-foreground` "{cuenta} · {categoría}", then the
-  actions.
-- **Overdue** (Rust's state: past the window's last day): before the date, `Clock` (14px) +
-  visible "Atrasado" in `warning` (MASTER §2 uses `warning` for a bill outside expectations; it
+  today (DEC-103 Q7), oldest first. Two-line row (52px): line 1 — the overdue badge if any, the
+  occurrence date (`usePeriodNames`), "{nombre} · {tipo}", the expected amount right-aligned, then
+  the actions; line 2 — `text-xs text-muted-foreground` "{cuenta} · {categoría}" (truncate with
+  `title`). This fits the ~720px content column at 1024×700.
+- **Overdue** (Rust's state per occurrence: past the window's last day), on each such row: before
+  the date, `Clock` (14px) + visible "Atrasado" in `warning` (MASTER §2 uses `warning` for a bill outside expectations; it
   is never `destructive`: nothing failed).
 - **Actions:** outline small "Registrar" and ghost small "Omitir". **Only each rule's oldest
   pending occurrence has them**; a rule's later rows show `text-xs text-muted-foreground`
@@ -84,7 +94,9 @@ Cuenta corriente · Servicios básicos — de la regla
   the template's account and category, DEC-103 Q7): a radio group "¿Ya está registrado?" with
   "Registrar un movimiento nuevo" (default) and one item per candidate, "{fecha} · {descripción}
   · {monto}". With no candidates the group is not shown. While candidates load, the group shows
-  "Buscando movimientos…" (`aria-busy`) and the form below already works.
+  "Buscando movimientos…" (`aria-busy`) and the form below already works. If candidates fail or
+  answer `NOT_IMPLEMENTED`, the group is replaced by one `text-xs text-muted-foreground` line "No
+  pudimos buscar movimientos ya registrados." and posting a new one still works.
 - **New entry:** **Monto** (`MoneyInput`, the template's currency) preset to the expected amount
   for exact and approximate rules (Rust's text of `expected`), empty for a range; **Fecha** preset
   to the occurrence date. Account and category are the template's, shown as text with "— de la
@@ -94,9 +106,18 @@ Cuenta corriente · Servicios básicos — de la regla
   `recurring_link` (the entry gains the rule; its amount is not changed).
 - On success the dialog closes, the occurrence leaves the list, the rules list refetches (Próxima
   and Último change). No toast: the row leaving and the rule's "Último" are the feedback.
-- `VALIDATION` on Monto/Fecha shows under them; a candidate linked meanwhile on the other device
-  answers `VALIDATION` as the form-level message "Ese movimiento ya está vinculado. Elige otro."
-  (C0's code; the candidates refetch).
+- **Answers to Registrar / Vincular**, first match wins:
+  1. `VALIDATION` whose `fields` names the amount or the date → under Monto / Fecha; the dialog
+     stays open.
+  2. Any other `VALIDATION` → the since-last-run list and the candidates refetch. If the
+     occurrence is no longer in the list (posted, linked or skipped elsewhere), the dialog closes
+     and the message shows as `toast.error` (MASTER §7.3 R7). Otherwise the dialog stays open with
+     the form-level message: for a candidate already linked, "Ese movimiento ya está vinculado.
+     Elige otro."; for anything else, Rust's message (MASTER §7.1).
+  3. `NOT_IMPLEMENTED` → the dialog's not-available message; other errors → the form-level
+     message (MASTER §7.1).
+  Rust rejects posting or linking an occurrence that is no longer open (a cross-slice requirement
+  on R1 and C0's error contract); the UI never relies on its own list to prevent a double post.
 
 ### Omitir
 
@@ -108,14 +129,17 @@ success the dialog closes and the row leaves the list.
 ## Reglas
 
 - Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-[13px]`,
-  rows 36px, amounts right-aligned `tabular-nums`. Columns: **Nombre** (a button "Editar
-  {nombre}" whose text is the name, opening the editor), **Tipo**, **Frecuencia**, **Próxima**
-  (next date), **Monto esperado**, **Cuenta · Categoría** (`text-xs`, truncate with `title`),
-  **Último** (the last paid occurrence's amount `display`, or "—").
+  two-line rows (52px), amounts right-aligned `tabular-nums`. Columns: **Nombre** (line 1: a
+  button "Editar {nombre}" whose text is the name, opening the editor; line 2: `text-xs
+  text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with `title`, the kind's
+  icon before it), **Frecuencia**, **Próxima** (next date), **Monto esperado**, **Último** (the last
+  paid occurrence's amount `display`, or "—"; the flag text on line 2), and the menu cell. At
+  1024×700 this fits the content column; if a long amount text still overflows, the table scrolls
+  horizontally inside its card (`overflow-x-auto` on the card's content), never the window.
 - **FR-BU-06 flag** (computed on read in Rust, DEC-103 Q7: exact = equal; approximate = expected
   ± tolerance; range = min ≤ x ≤ max, all inclusive): when the last paid amount is outside,
-  the Último cell shows `TriangleAlert` (12px) + the amount + visible `text-xs` "Fuera de rango",
-  all `warning` (MASTER §2 "Out-of-range bill"); its `title` reads "Esperado: {monto esperado}".
+  the Último cell shows `TriangleAlert` (12px) + the amount on line 1 and visible `text-xs` "Fuera de
+  rango" on line 2, all `warning` (MASTER §2 "Out-of-range bill"); its `title` reads "Esperado: {monto esperado}".
   Inside or no flag: the amount in `foreground`, no icon.
 - A last row-action cell holds a ghost icon `MoreHorizontal` "Más acciones para {nombre}" menu:
   "Editar…", separator, "Eliminar…" in `destructive` text (MASTER §5).
@@ -142,7 +166,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 
 - **Nombre** (required). **Tipo**: native `<select>` Gasto fijo (`bill`), Suscripción
   (`subscription`), Ingreso (`income`). The schema's `transfer` kind is not offered in M4 (a
-  template is an account + a category, DEC-102 Q6). *(proposed, pending owner approval)*
+  template is an account + a category, DEC-102 Q6). *(pending owner: Q-nexus-m4-2, X-100 — C0's
+  contract has a transfer template; if the owner keeps `transfer`, the editor gains "Transferencia"
+  with Desde/Hacia in place of Cuenta/Categoría)*
 - **Cuenta** (live accounts) and **Categoría** (the expense picker for Gasto fijo and
   Suscripción, the income picker for Ingreso; switching Tipo between them clears Categoría).
 - **Descripción** (optional, the posted entry's description), hint "Se usa al registrar."
@@ -195,15 +221,18 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   `muted-foreground`), "Tienes {n} pagos o ingresos recurrentes pendientes desde la última vez."
   (singular "1 pago o ingreso recurrente pendiente"), a link-styled ghost small "Revisar" (a
   TanStack `Link` to Recurrentes), and a ghost icon `X` "Ocultar aviso".
-- It is `role="status"` (announced once, politely, when it appears). Information, never
-  `warning`.
+- Its text sits in a visually hidden `role="status"` region that is filled once, when the banner
+  first appears in a launch, so it is announced once; later count changes update the visible text
+  only. Information, never `warning`.
 - "Ocultar aviso" hides it for the rest of this launch (kept in memory, never stored or synced).
   Visiting Recurrentes also hides it for the launch. It reappears on the next launch if
   occurrences are still pending.
-- The count follows the since-last-run data: posting or skipping on another page (or the other
-  device, via sync) updates it; at 0 the banner disappears.
+- The count follows the latest since-last-run answer (a refetch after sync, or after the date
+  changes while the app is open): at 0 the banner disappears; going from 0 to more later in the
+  launch shows it, unless the user hid it or visited Recurrentes in this launch.
 - On a grid page the banner is outside the grid region, above the header row (the region still
-  fills the rest, R1).
+  fills the rest, R1). On a window-scrolled page with a virtualized list (Transacciones), the list
+  re-measures its offset when the banner appears or disappears (R3).
 
 ## States (MASTER §7.2)
 
@@ -214,7 +243,10 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   never shows for `NOT_IMPLEMENTED`.
 - **Load error:** per card, `ErrorAlert` + outline "Reintentar". The banner never shows an error;
   it just doesn't appear.
-- **Errors outside a form** (Descartar): `toast.error` per MASTER §7.2.
+- **Errors outside a form:** Descartar → `toast.error`, or for `NOT_IMPLEMENTED` the not-available
+  toast, and the suggestion stays. Buscar patrones → `toast.error` (or the not-available toast);
+  an existing Sugerencias card stays as it was. (MASTER §7.2.)
+- **Candidates** fail or are not available: the Registrar dialog's line above.
 
 ## Copy (es-CL / en)
 
@@ -245,7 +277,14 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | expected | Esperado: {monto} | Expected: {amount} |
 | approx | ≈ {monto} ± {tolerancia} | ≈ {amount} ± {tolerance} |
 | range | {mín} – {máx} | {min} – {max} |
+| frequency options | Semanal / Mensual / Anual | Weekly / Monthly / Yearly |
 | weekly / every n weeks | Semanal / Cada {n} semanas | Weekly / Every {n} weeks |
+| every n months last day | Cada {n} meses, último día | Every {n} months, last day |
+| every n years | Cada {n} años, {d} de {mes} / Cada {n} años, último día de {mes} | Every {n} years, {month} {d} / Every {n} years, last day of {month} |
+| date field (Registrar) | Fecha | Date |
+| candidate | {fecha} · {descripción} · {monto} | {date} · {description} · {amount} |
+| name and kind | {nombre} · {tipo} | {name} · {type} |
+| candidates failed | No pudimos buscar movimientos ya registrados. | We couldn't look for transactions already recorded. |
 | monthly day / every n months | Mensual, día {d} / Cada {n} meses, día {d} | Monthly, day {d} / Every {n} months, day {d} |
 | monthly last | Mensual, último día | Monthly, last day |
 | yearly | Anual, {d} de {mes} / Anual, último día de {mes} | Yearly, {month} {d} / Yearly, last day of {month} |
@@ -281,22 +320,30 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 
 ## Focus (MASTER §7.3)
 
-- **Registrar / Omitir done:** the row leaves the list; focus goes to the next row's first
-  action ("Registrar" of the next actionable row), else the previous row's, else "Nueva regla"
-  (R11 a, c) — only once the refetched list shows the change (R6). When the next row of the same
-  rule becomes actionable (its predecessor was done), it is that row.
+- **Registrar / Omitir done:** once the refetched list shows the change (R6), focus goes to the
+  "Registrar" of the first actionable row at or after the done row's former position, else the
+  last actionable row before it, else "Nueva regla" (R11 a, c). (A rule's next row that just
+  became actionable is reached the same way, by position, never by jumping to it.)
 - **Registrar / Omitir cancelled:** focus returns to the button that opened it (R11 b).
+- **Eliminar… from the row menu, cancelled:** focus goes to that row's menu button (R11 b, plain
+  table). **Eliminar from the editor:** the confirmation opens over the editor; cancelling it
+  returns focus to the editor's "Eliminar"; confirming closes both and focus follows "Rule
+  deleted".
 - **Editor saved or cancelled:** focus returns to its opener ("Nueva regla", the rule's name
-  button, the menu's row → its name button, or "Crear regla" — when "Crear regla"'s suggestion
+  button, the row's menu button when opened from "Editar…", or "Crear regla" — when "Crear regla"'s suggestion
   left the card on save, to the next suggestion's "Crear regla", else "Buscar patrones").
 - **Rule deleted:** focus goes to the next rule's name button, else the previous, else "Nueva
   regla" (R11 a, c).
 - **Descartar:** the next suggestion's "Crear regla", else the previous, else "Buscar patrones".
 - **Buscar patrones answered:** focus stays on the button; the new card is announced by its
   heading when reached (no live region; R10: an answer never pulls focus).
-- **Banner:** never takes focus. "Revisar" navigates (focus follows the router's default).
-  "Ocultar aviso" or the count reaching 0 while focus is in the banner: focus goes to the page
-  title without a ring (R11 d).
+- **Banner:** never takes focus. "Revisar" navigates from content: focus lands on Recurrentes'
+  title (MASTER §7.3 R13). "Ocultar aviso", or the count reaching 0 while focus is in the banner:
+  focus goes to the current page's title without a ring (R11 d; a banner action is not the page's
+  primary).
+- **A banner appearing or disappearing** never moves focus; if it pushes the focused element out
+  of view (a grid cell near the region's bottom), that element is scrolled back into view on the
+  block axis only (budget.md's rule).
 
 ## Scrolling
 

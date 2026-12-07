@@ -36,14 +36,15 @@ Ajustes
   suya." (DEC-100 Q2: each plan keeps its own `budget_mode`; the household setting is the default
   for new plans, which the transaction dialog presets, `pages/transactions.md`).
 - **Saving:** choosing an option sends `settings_update {budgetMode}` at once (no Save button).
-  While it is in flight the group is `aria-busy` but stays usable (an override of MASTER §7.3 R4,
-  see Late results). Saved: a
+  While it is in flight the group is `aria-busy` and read-only (MASTER §7.3 R4): arrow keys and
+  clicks do nothing until Rust answers. Saved: a
   `text-xs text-muted-foreground` `role="status"` line "Guardado" with a `Check` icon at the end
   of the card, kept until the next change. `NOT_IMPLEMENTED`: the choice returns to the saved
   value and the not-available toast shows. Other errors: the choice returns to the saved value
   and `toast.error` (MASTER §7.2).
-- **Hogar → Moneda base:** read-only text "{código} — {nombre}" (the base currency is fixed at
-  onboarding; changing it is not in M4).
+- **Hogar → Moneda base:** read-only text "{código} — {nombre}", the name from the existing
+  currency names in the i18n catalogue (the account form's currency list) (the base currency is
+  fixed at onboarding; changing it is not in M4).
 
 ## States (MASTER §7.2)
 
@@ -69,14 +70,14 @@ Ajustes
 
 ## Keyboard
 
-- The radio group is one tab stop; ↑ ↓ / ← → move **and select** (native radios), so each arrow
-  press saves. That is the platform's radio behaviour and the save is cheap and reversible.
+- The radio group is one tab stop; ↑ ↓ / ← → move **and select** (native radios), so an arrow
+  press saves; further presses do nothing until that save answers (R4).
 
 ## Focus (MASTER §7.3)
 
 - Focus stays on the chosen radio through the save; a failure returns the selection, and focus
   stays on the group (on the radio now checked).
-- Arriving from the footer button: the router's default (no move).
+- Arriving from the footer button: focus stays on it (the sidebar is not unmounted, MASTER §7.3 R13).
 
 ## Scrolling
 
@@ -84,10 +85,9 @@ Ajustes
 
 ## Late results
 
-- **Two quick changes** (arrow presses): only one `settings_update` is in flight at a time (R5);
-  a change while one is in flight is applied after it answers, with the latest choice, so the
-  stored value is always the last one chosen. The "Guardado" line shows only after the last
-  answer. *(proposed, pending owner approval: "latest choice wins" instead of locking the group
-  between presses.)*
-- **Changed on the other device** (sync): the next `settings_get` refetch shows its value unless a
-  local change is in flight (the local one answers last and wins, as LWW).
+- **One save at a time (R4, R5):** while a `settings_update` is in flight the group is read-only,
+  so there is never a second change to order. On failure the selection returns to the saved
+  value, then the group is usable again.
+- **Changed on the other device** (sync): the next `settings_get` refetch shows its value; a
+  refetch that answers while a local save is in flight is ignored, and the group refetches after
+  the save answers.

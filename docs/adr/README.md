@@ -15,6 +15,6 @@
 | [0011](0011-opening-balance-fx-leg.md) | Opening balances balance against an FX-trading leg | Accepted |
 | [0012](0012-sync-visibility-decided-at-send-time.md) | Sync visibility is decided at send time | Accepted |
 | [0013](0013-installment-purchase-one-entry.md) | An installment purchase is one entry; budget mode attributes at report time | Accepted |
-| [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at its date's rate, then sum | Accepted |
+| [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at the latest rate on or before its date, then sum | Accepted |
 
 Template: Context → Decision → Consequences.

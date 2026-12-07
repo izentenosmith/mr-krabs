@@ -28,11 +28,16 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
 ```
 
 - **Header row** (MASTER §5.4): the currency `ToggleGroup` (the built-in currencies other than
-  the base: USD, EUR, and CLF labelled "UF"; built-ins only, DEC-104 Q10), outline "Importar CSV"
+  the household's base, in the order CLP, USD, EUR, CLF, each labelled by its code except CLF,
+  labelled "UF"; with the usual CLP base that is USD | EUR | UF; built-ins only, DEC-104 Q10), outline "Importar CSV"
   (`Upload`), and the page's one primary button "Nueva tasa" (`Plus`). The chosen currency is in
-  the URL as `?currency=USD` (budget.md's "Agregar tasas" link preselects it); default USD.
-  Choosing another currency replaces the history entry (it is a view setting, not a place, as
-  MASTER §7.3 R12 treats filters). *(proposed, pending owner approval)*
+  the URL as `?currency=USD` (budget.md's "Agregar tasas" link preselects it); with none, or one
+  that is not offered, the first item. Choosing another currency replaces the history entry: it is
+  a view setting, not a place. *(proposed, pending owner approval; MASTER §7.3 R12 covers clearing
+  filters, not this)*
+- The page needs the base currency (`settings_get`) to build its read and its labels: until it
+  answers the page shows "Cargando…"; if it fails, `ErrorAlert` + "Reintentar" (which retries it)
+  replaces the table, and "Nueva tasa" and "Importar CSV" are disabled.
 - **Table:** `fx_rate_list {base: moneda, quote: base}`, newest first (Rust's order). Columns:
   **Fecha** (`usePeriodNames` day + year, `tabular-nums`), **Valor** ("1 {moneda} = {display}",
   right-aligned `tabular-nums`, the rate's Rust display), **Origen** (Manual / Importada, from
@@ -57,9 +62,13 @@ A `Dialog` "Nueva tasa {moneda}" / "Editar tasa del {fecha}" (MASTER §7.1):
 
 ## Eliminar
 
-No confirmation: "Eliminar" calls `fx_rate_delete` and shows MASTER §7.2's undo toast "Tasa del
-{fecha} eliminada" with `Deshacer` = `fx_rate_upsert` with the same date and the deleted row's
-Rust display text (Rust parses its own es-CL output). 8 s.
+"Eliminar" opens a small `Dialog` "¿Eliminar la tasa del {fecha}?", body "Los informes usarán la
+tasa anterior más cercana para esa fecha." Footer "Cancelar" (outline, default focus) and
+"Eliminar" (`destructive`) → `fx_rate_delete`. No undo: a deleted rate cannot be restored exactly
+from its display (precision and origin), so it is confirmed instead. On success the dialog
+closes, the list refetches and a Sonner default toast says "Tasa del {fecha} eliminada".
+`NOT_FOUND` (deleted meanwhile on the other device) is treated as success; other errors are the
+dialog's form-level message.
 
 ## Importar CSV
 
@@ -89,7 +98,11 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 - **Rejected file** (`VALIDATION`, nothing imported): the dialog stays open with a form-level
   `role="alert"` block (MASTER §7.1): "Línea {n}: {motivo}. No se importó nada." — `{n}` and the
   reason key come from C0's error; reasons: invalid date, invalid value, value ≤ 0, a date
-  repeated in the file, wrong number of columns. File-level reasons have no line: "El archivo
+  repeated in the file, wrong number of columns. Whether a header line ("fecha;valor") is skipped
+  and whether a repeated date is an error are the `fecha;valor` parser's rules (X0), and whether a
+  kept rate that differs from the file counts as `unchanged` is F1's: the copy here assumes
+  "header skipped, repeated date rejected, differing kept rate = unchanged". *(proposed, pending
+  owner approval; cross-slice requirement on X0/F1)* File-level reasons have no line: "El archivo
   supera 1 MB.", "El archivo tiene más de 10.000 líneas.", "El archivo no es texto." The user can
   pick another file at once.
 - `NOT_IMPLEMENTED`: the dialog's not-available message.
@@ -102,7 +115,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 - **Not yet available:** the Hourglass block replaces the table; "Nueva tasa" and "Importar CSV"
   are disabled.
 - **Load error:** `ErrorAlert` + outline "Reintentar".
-- **Errors outside a form** (Eliminar, Deshacer): `toast.error` per MASTER §7.2.
+- **Base currency unknown:** as above (Layout).
 
 ## Copy (es-CL / en)
 
@@ -119,6 +132,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 | edit / delete | Editar… / Eliminar | Edit… / Delete |
 | new title / edit title | Nueva tasa {moneda} / Editar tasa del {fecha} | New {currency} rate / Edit rate of {date} |
 | replace hint | Si ya hay una tasa para esa fecha, se reemplaza. | A rate for that date is replaced. |
+| delete title / body | ¿Eliminar la tasa del {fecha}? / Los informes usarán la tasa anterior más cercana para esa fecha. | Delete the rate of {date}? / Reports will use the closest earlier rate for that date. |
 | deleted | Tasa del {fecha} eliminada | Rate of {date} deleted |
 | import title | Importar tasas {moneda} → {base} | Import {currency} → {base} rates |
 | import body | Un archivo de texto con una línea por fecha: fecha;valor | A text file with one line per date: date;rate |
@@ -143,8 +157,9 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 - **Nueva tasa saved or cancelled:** focus returns to "Nueva tasa" (R11 b).
 - **Editar saved or cancelled:** focus returns to that row's menu button, found by date in the
   refetched list (R6, R11 b).
-- **Eliminar:** focus goes to the next row's menu button, else the previous, else "Nueva tasa"
-  (R11 a, c). **Deshacer** does not move focus.
+- **Eliminar confirmed:** focus goes to the next row's menu button, else the previous, else
+  "Nueva tasa" (R11 a, c). **Cancelled**, or any dialog opened from a row's menu closed: focus
+  returns to that row's menu button (R11 b, plain table).
 - **Import success:** the dialog closes and focus returns to "Importar CSV" (R11 b). **Import
   rejected:** focus moves to "Elegir archivo…" (the error block is `role="alert"`, so it is read).
 - **Currency switched:** focus stays on the toggle; the table swaps under it.
@@ -159,9 +174,9 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 
 - **A list answer for a currency no longer chosen** is dropped (R9); while the new one loads the
   previous table stays with `aria-busy` if focus is in it, else "Cargando…".
-- **Delete or edit of a row that is already gone** (deleted or replaced on the other device):
-  Rust's answer is applied; if the row is no longer in the refetched list, focus follows Eliminar's
-  rule (R7, R11 a).
+- **Delete or edit of a row that is already gone** (deleted or replaced on the other device): a
+  delete's `NOT_FOUND` counts as success; an edit re-creates the rate for that date (upsert). If
+  the row is no longer in the refetched list, focus follows Eliminar's rule (R7, R11 a).
 - **Import in flight:** the dialog cannot close (R4); a second "Elegir archivo…" does nothing
   (R5). The import runs in one SQL transaction (all or nothing), so a late answer is always the
   whole truth: the list refetches only on success.

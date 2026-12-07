@@ -18,13 +18,16 @@ installments. Schema v3 already has `installment_plan` (with its own `budget_mod
   - when n × installment > price, a second category leg — a user-picked interest category,
     defaulting to the last one used — carries the interest: +(n × installment − price), which is
     never negative.
-- The installment amount is typed from the bank's statement; the `installment` rows are that
-  amount n times (`Money::allocate` only when the plan is given as a total). `interest_rate` is
-  display only.
+- The installment amount is typed from the bank's statement and the `installment` rows are that
+  amount n times (DEC-102 Q5). `interest_rate` is display only. (How a bank's unequal
+  installments — a rounding remainder on the first or last — are recorded is open with the M4
+  nexus; until it is ruled, n × the typed amount is the rule.)
 - The plan's own `budget_mode` (preset from the household's setting when the plan is created)
   decides how **reports** attribute the category legs: `at_purchase` on the purchase date;
-  `per_installment` to each installment's due month and amount, both legs spread, the calendar on
-  the purchase's day of the month clamped to the month. Calendar month totals equal matrix
+  `per_installment` to each installment's due month, both legs spread over the installments (how
+  each month's amount splits between the price leg and the interest leg is defined and tested in
+  `report::flows` by the budget-mode slice, B1), the calendar on the purchase's day of the month
+  clamped to the month. Calendar month totals equal matrix
   actuals in both modes. This is computed in `report::flows` (Rust); the ledger never changes
   with the mode.
 - No migration.

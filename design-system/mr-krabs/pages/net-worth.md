@@ -19,7 +19,7 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 │ $48.200.000          │ $31.900.000          │ $16.300.000          │  tiles (shown month)
 └──────────────────────┴──────────────────────┴──────────────────────┘
 ┌ Patrimonio neto · dic 2025 – nov 2026 ─────────────── [Gráfico | Tabla] ┐
-│ ⓘ 2 cuentas en USD convertidas con la tasa de cada fecha.              │
+│ ⓘ 2 cuentas en USD convertidas con la última tasa a cada fecha.        │
 │        ●───●───●──●───●───●───●──●───●───●───●───●                    │
 │ ───────────────────────────────────────────────────── 0               │
 │ dic  ene  feb  mar  abr  may  jun  jul  ago  sep  oct  nov             │
@@ -33,7 +33,8 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 - **Range:** the 12 month-end points ending with the shown month (`from`/`to` from the period
   helper's `monthWindow`, MASTER §5.4). *(proposed, pending owner approval: 12 points, as
   Resumen's cash flow.)*
-- **Tiles** (three `Card`s in one row at 1024px, two + one under 1024 — as Resumen's tile grid):
+- **Tiles** (three `Card`s on Resumen's tile grid: two columns while the content area is under
+  1280px wide, so two + one at 1024×700; three in one row from 1280px):
   Activos, Pasivos, Patrimonio neto of the shown month's point, MASTER §3 hero figure,
   `foreground`, `display` as received. Liabilities arrive as Rust signs them; the UI adds no sign.
   A negative net worth is shown as received in `foreground` (it is a fact, not an error: MASTER
@@ -58,18 +59,19 @@ Patrimonio                                            ‹ Noviembre 2026 ›
     months oldest first (`th scope="row"`), columns Mes · Activos · Pasivos · Patrimonio neto,
     amounts right-aligned (MASTER §3).
 - **Notes:** budget.md's other-currency notes, above the plot, in their **account** wording (net
-  worth converts balances, not postings, DEC-103 Q9): "{n} cuentas en {moneda} sin tasa en {mes}.
-  No se incluyen en los totales." + "Agregar tasas", and "{n} cuentas en {moneda} convertidas con
-  la tasa de cada fecha." The no-rate line names the latest month that lacks a rate (C0: the DTO
-  says which months; when several, "en {n} meses").
+  worth converts balances, not postings, DEC-103 Q9), each `{n}` being the DTO's count of
+  accounts for that currency over the whole range: "{n} cuentas en {moneda} sin convertir en
+  algunos meses del período (sin tasa). No se incluyen en esos totales." + "Agregar tasas", and
+  "{n} cuentas en {moneda} convertidas con la última tasa a cada fecha." One wording each; the
+  table view shows which months they affect only through their totals.
 - What counts (shown nowhere as text; for the reviewer): archived accounts keep their history;
   cards owe their future installments (DEC-103 Q9).
 
 ## States (MASTER §7.2)
 
 - **Loading:** "Cargando…" with `aria-busy` in the tiles and the chart card.
-- **No accounts with a balance** (every point's three amounts have `minor` 0 and `excluded` is
-  empty): `Inbox` block "Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial."
+- **No accounts with a balance** (Rust's empty flag on the DTO, a requirement on C0/F2; the UI
+  never compares amounts): `Inbox` block "Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial."
   with an outline small "Nueva cuenta" (opens the M1 account dialog; there is no page primary).
 - **Not yet available:** the Hourglass block replaces tiles and chart; the stepper is disabled.
 - **Load error:** `ErrorAlert` + outline "Reintentar".
@@ -86,9 +88,9 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 | aria label | Patrimonio neto de {desde} a {hasta}. {mes}: activos {x}, pasivos {y}, patrimonio neto {z}. Usa las flechas para recorrer los meses o abre la vista de tabla. | Net worth from {from} to {to}. {month}: assets {x}, liabilities {y}, net worth {z}. Use the arrow keys to move between months or open the table view. |
 | caption | Patrimonio, {desde} a {hasta} | Net worth, {from} to {to} |
 | col month | Mes | Month |
-| no rate (accounts) | {n} cuentas en {moneda} sin tasa en {mes}. No se incluyen en los totales. | {n} {currency} accounts with no rate in {month}. They are not in the totals. |
-| no rate, several months | {n} cuentas en {moneda} sin tasa en {m} meses. No se incluyen en esos totales. | {n} {currency} accounts with no rate in {m} months. They are not in those totals. |
-| converted (accounts) | {n} cuentas en {moneda} convertidas con la tasa de cada fecha. | {n} {currency} accounts converted at each date's rate. |
+| not converted (accounts) | {n} cuentas en {moneda} sin convertir en algunos meses del período (sin tasa). No se incluyen en esos totales. | {n} {currency} accounts not converted in some months of the period (no rate). They are not in those totals. |
+| converted (accounts) | {n} cuentas en {moneda} convertidas con la última tasa a cada fecha. | {n} {currency} accounts converted at the latest rate on or before each date. |
+| add rates | Agregar tasas | Add rates |
 | empty | Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial. | No balances to show yet. Create an account with its opening balance. |
 | new account | Nueva cuenta | New account |
 
@@ -99,7 +101,9 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 ## Focus (MASTER §7.3)
 
 - Enter on the plot: as dashboard.md (focus stays on the plot; on failure it moves to
-  "Reintentar", or for `NOT_IMPLEMENTED` to the stepper).
+  "Reintentar"). For `NOT_IMPLEMENTED` the stepper is disabled here, so focus goes to the page
+  title (R11 d) — an override of dashboard.md's "to the stepper", which stays enabled on Resumen.
+- "Agregar tasas" navigates from content: focus lands on Tasas de cambio's title (R13).
 - Toggling Gráfico / Tabla keeps focus on the toggle.
 - "Nueva cuenta" from the empty state: on save or cancel focus returns to it, or, when the page
   leaves the empty state on save, to the page title (R11 b, d).

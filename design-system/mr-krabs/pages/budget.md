@@ -11,7 +11,7 @@ Sections marked **(shared)** are the report-grid rules that `calendar.md`, `dash
 
 ```
 Presupuesto                     [Mes | Año]   ‹ Noviembre 2026 ›   [Copiar mes anterior]
-ⓘ 3 movimientos en USD convertidos a CLP con la tasa de su fecha en noviembre 2026.
+ⓘ 3 movimientos en USD convertidos a CLP con la última tasa a su fecha en noviembre 2026.
 ┌──────────────────────────┬─────────────┬──────────────────┬──────────────────────┐
 │ Categoría                │ Planificado │             Real │           Diferencia │
 ├──────────────────────────┼─────────────┼──────────────────┼──────────────────────┤
@@ -106,43 +106,51 @@ formats them, sign included.)
   de {categoría}, {periodo}". A page that names a link differently says so.
 - Transacciones lists every entry, transfers and other currencies included; a drill-down
   total can therefore differ from the cell.
+- **Installment purchases (M4, ADR-0013):** in `per_installment` mode a report places a purchase's
+  category amounts in each installment's month (and, on Calendario, on the purchase's day of
+  that month), where no transaction exists; the entry itself is dated on the purchase day. So a
+  cell's drill-down list may be empty, or show the whole purchase in its own month, and its
+  total differs from the cell. This is expected and not marked in the cell.
 
 ### Other currencies: converted and no-rate notes (shared; DEC-100 Q3, ADR-0014)
 
-From M4 (F2) reports convert every non-base posting with the latest rate on or before its date
-and then sum (ADR-0014). Every report DTO carries two lists, each `{currency, count}`:
-`converted` (postings included after conversion) and `excluded` (postings with **no rate** on
-or before their date, left out). Before F2 lands, `converted` is empty and `excluded` keeps its
-M2 meaning (every non-base posting); the copy below is the M4 copy and is shipped with F2.
+**M2 meaning (DEC-29 Q8), live until F2 lands:** reports total the base currency only; every
+non-base posting is left out and counted in `excluded`. **M4 meaning (from F2):** every non-base
+posting is converted with the latest rate on or before its date, then summed (ADR-0014);
+`excluded` now counts only those with **no rate** on or before their date, and `converted`
+counts the ones converted. Both lists are `{currency, count}`; `count` is a number of
+**movimientos** as Transacciones lists them (entries, not legs: a cross-slice requirement on F2's
+counting). Before F2, `converted` is always empty.
 
-One notice block above the region it covers (where M2's excluded line was), at most two lines,
-each Lucide icon (14px) + `text-xs text-muted-foreground`, entries for several currencies joined
-with " · ", then the period the DTO covers ("en noviembre 2026", "en 2026", "de dic 2025 a nov
-2026"):
+One notice block above the region it covers, at most two lines, each Lucide `Info` (14px) +
+`text-xs text-muted-foreground`, entries for several currencies joined with " · ", then the
+period the DTO covers ("en noviembre 2026", "en 2026", "de dic 2025 a nov 2026"):
 
-| Line | When | Icon | es-CL | en |
-|---|---|---|---|---|
-| No rate | `excluded` not empty | `Info` | "{n} movimientos en {moneda} sin tasa {período}. No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} with no rate {period}. They are not in the totals." + link "Add rates" |
-| Converted | `converted` not empty | `Info` | "{n} movimientos en {moneda} convertidos a {base} con la tasa de su fecha {período}." | "{n} entries in {currency} converted to {base} at their date's rate {period}." |
+| Line | When | es-CL | en |
+|---|---|---|---|
+| Not converted | `excluded` not empty | "{n} movimientos en {moneda} sin convertir {período}. No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} not converted {period}. They are not in the totals." + link "Add rates" |
+| Converted | `converted` not empty | "{n} movimientos en {moneda} convertidos a {base} con la última tasa a su fecha {período}." | "{n} entries in {currency} converted to {base} at the latest rate on or before their date {period}." |
 
-- Singular: "1 movimiento … sin tasa", "1 movimiento … convertido". `{base}` is the household's
-  base currency code as `settings_get` returns it.
-- "Agregar tasas" is a TanStack `Link` to Tasas de cambio (`pages/rates.md`) with the pair
+- The not-converted wording is M2's and stays true in both meanings (before F2 nothing is
+  converted; after F2 what is left out has no rate), so the kit ships one string and nothing
+  switches when F2 lands. Singular: "1 movimiento … sin convertir", "1 movimiento … convertido".
+  `{base}` is the household's base currency code as `settings_get` returns it.
+- "Agregar tasas" is a TanStack `Link` to Tasas de cambio (`pages/rates.md`) with the currency
   preselected (`/rates?currency={moneda}`; the first currency when several), `text-foreground`,
-  underlined. It is the only link in the notice and has no extra name.
-- Both lines are information, never `warning` or `destructive`: a missing rate is something to
-  add, not an error. The no-rate line comes first.
-- No live region: the notice is read in order above the region. It changes only with the
-  region's data (MASTER §7.3 R9: an answer for a period no longer shown is dropped, so the notice
-  never describes another period).
+  underlined, no extra name. Before F2 it leads to a page where rates can be entered but do not
+  yet change the totals; that interim exists only on `dev`, since M4 is released with F2.
+- Both lines are information, never `warning` or `destructive`. The not-converted line comes
+  first.
+- No live region: the notice is read in order above the region.
 - Kit: `ExcludedNotice` gains the converted line and the link (one owner: U3's
   `feat/ui-fx-networth`, DEC-105); its call sites keep passing the DTO and the period text.
 - Calendario, Resumen (each card), Patrimonio and Presupuesto use this block; a page that
-  places it differently says so.
+  places it differently or words it differently says so (Patrimonio counts accounts).
 
 #### Focus (MASTER §7.3)
 - "Agregar tasas" is an ordinary tab stop between the page header row and the region. Following
-  it navigates (R6 does not apply: nothing is written). Back returns to the report with its period.
+  it navigates from content, so focus lands on Tasas de cambio's title (R13). Back returns to the
+  report with its period.
 - When a refetch removes the notice while its link has focus (rates were added on another device,
   sync), focus goes to the page title without a ring (R11 d).
 
@@ -151,8 +159,10 @@ with " · ", then the period the DTO covers ("en noviembre 2026", "en 2026", "de
   scrolls (R1, as M2's line). On window-scrolled pages it scrolls with its card.
 
 #### Late results
-- The notice belongs to the DTO it is drawn from: it appears, changes or disappears only with that
-  region's data, and an answer for a period no longer shown is dropped (R9).
+- The notice belongs to the DTO it is drawn from: it appears, changes or disappears only with the
+  data its region shows, and describes that data's period. While a region keeps old data under
+  `aria-busy` (R9), its notice is kept with it; an answer for inputs no longer current is
+  dropped (R9).
 
 ### Keyboard (MASTER §5, NFR-11, WAI-ARIA treegrid)
 
