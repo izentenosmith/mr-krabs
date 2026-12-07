@@ -3,8 +3,17 @@
 //! * Amounts are `i64` **minor units** (CLP has 0 decimals, USD 2, UF/CLF 4).
 //! * No floating point anywhere (enforced by clippy, see `clippy.toml`).
 //! * Arithmetic is checked: currency mismatches and overflows are errors, never silent.
+//! * Exchange rates are exact decimals ([`Decimal`]); [`convert`] rounds once (module `fx`).
 
 use std::fmt;
+
+mod fx;
+
+pub use fx::{
+    FxRate, RoundingMode, convert, format_rate_stored, parse_rate_es_cl, parse_rate_stored,
+};
+/// Exact decimal used for exchange rates (ADR-0003), re-exported so callers share one version.
+pub use rust_decimal::Decimal;
 
 /// Errors produced by money operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -24,6 +33,12 @@ pub enum MoneyError {
     InvalidAmount(String),
     #[error("too many decimals (currency allows {allowed})")]
     TooManyDecimals { allowed: u8 },
+    /// An exchange rate that is unparsable, too precise or not greater than zero.
+    #[error("invalid exchange rate: {0:?}")]
+    InvalidRate(String),
+    /// An exchange rate whose base and quote are the same currency.
+    #[error("exchange rate needs two different currencies, got {0} twice")]
+    SameCurrencyPair(CurrencyCode),
 }
 
 /// ISO-4217-like currency code (3–8 uppercase ASCII letters), stored inline (`Copy`).
