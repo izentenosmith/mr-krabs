@@ -9,7 +9,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+mrk-domain.workspace = true
 mrk-money.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true
