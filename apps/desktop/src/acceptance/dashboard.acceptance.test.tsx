@@ -62,7 +62,7 @@ function cashFlowFor(from: string, to: string, overrides: Partial<CashFlowDto> =
     months.push(monthOf(m, i));
     if (m === to) break;
   }
-  return { view: "combined", baseCurrency: "CLP", months, excluded: [], ...overrides };
+  return { view: "combined", baseCurrency: "CLP", months, excluded: [], converted: [], ...overrides };
 }
 
 const cat = (id: string, depth: number, parentId: string | null): ReportCategoryDto => ({
@@ -81,6 +81,7 @@ function spendingFor(): BreakdownDto {
     baseCurrency: "CLP",
     total: money(80_000, "$800"),
     excluded: [],
+    converted: [],
     rows: [
       { category: cat("Comida", 0, null), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: { bp: 7500, display: "75,0 %" } },
       { category: cat("Supermercado", 1, "Comida"), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: { bp: 7500, display: "75,0 %" } },

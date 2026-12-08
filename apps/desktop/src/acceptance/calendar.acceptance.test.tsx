@@ -50,6 +50,7 @@ function calendarFor(month: string, overrides: Partial<CalendarDto> = {}): Calen
       income: daysWith({ 30: money(300_000_000, "$3.000.000") }),
     },
     excluded: [],
+    converted: [],
     ...overrides,
   };
 }

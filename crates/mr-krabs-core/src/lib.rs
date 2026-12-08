@@ -7,9 +7,12 @@
 mod accounts;
 pub mod api;
 mod budgets;
+mod cards;
 mod categories;
 pub mod commands;
+mod fx;
 mod household;
+mod recurring;
 mod reports;
 pub mod seed;
 mod support;

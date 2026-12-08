@@ -22,6 +22,14 @@ export type AccountDto = {
 	numberMask: string | null,
 	isArchived: boolean,
 	sortOrder: number,
+	/**  Credit cards (DEC-102 Q4): the limit, in the account's currency; `null` when unset. */
+	creditLimit: MoneyDto | null,
+	/**  Day of the month the statement closes (1–31, clamped to the month's end). */
+	statementDay: number | null,
+	/**  Day of the month after the statement the bill is due (1–31, clamped). */
+	dueDay: number | null,
+	/**  A card's other-currency section (e.g. its USD account), linked from the CLP account. */
+	linkedAccountId: string | null,
 };
 
 /**
@@ -37,6 +45,17 @@ export type AccountInput = {
 	institution?: string | null,
 	numberMask?: string | null,
 	openingBalance?: OpeningBalanceInput | null,
+	/**
+	 *  Card fields (DEC-102 Q4), meaningful on `credit_card` accounts. Until K1 lands, an
+	 *  input carrying any of them answers `NOT_IMPLEMENTED` and writes nothing.
+	 *  The limit, in the account's currency (else `CURRENCY_MISMATCH`).
+	 */
+	creditLimit?: MoneyInput | null,
+	/**  1–31. */
+	statementDay?: number | null,
+	/**  1–31. */
+	dueDay?: number | null,
+	linkedAccountId?: string | null,
 };
 
 export type AccountKind = "checking" | "savings" | "cuenta_vista" | "cash" | "credit_card" | "loan" | "mortgage" | "investment" | "other_asset" | "other_liability";
@@ -55,12 +74,43 @@ export type AccountSummaryDto = {
 	balance: MoneyDto,
 };
 
+export type AmountExpectationDto = {
+	mode: "exact",
+} & ExactAmountDto | {
+	mode: "approximate",
+} & ApproximateAmountDto | {
+	mode: "range",
+} & RangeAmountDto;
+
+/**  What a rule expects to be paid (FR-BU-06), in the template account's currency. */
+export type AmountExpectationInput = {
+	mode: "exact",
+} & ExactAmountInput | 
+/**  `amount` ± `tolerancePct` (0–100). */
+{
+	mode: "approximate",
+} & ApproximateAmountInput | 
+/**  `min` ≤ amount ≤ `max`. */
+{
+	mode: "range",
+} & RangeAmountInput;
+
 export type ApiError = {
 	code: ErrorCode,
 	/**  Developer message (English); the UI shows i18n text, not this. */
 	message: string,
 	/**  Field → i18n key, for forms. `null` when the error is not about specific fields. */
 	fields: { [key in string]: string } | null,
+};
+
+export type ApproximateAmountDto = {
+	amount: MoneyDto,
+	tolerancePct: number,
+};
+
+export type ApproximateAmountInput = {
+	amount: MoneyInput,
+	tolerancePct: number,
 };
 
 /**  What the app needs at start: `household` is `null` until onboarding creates it. */
@@ -83,6 +133,8 @@ export type BreakdownDto = {
 	rows: BreakdownRowDto[],
 	total: MoneyDto,
 	excluded: ExcludedDto[],
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	converted: ConvertedDto[],
 };
 
 /**  One category's spending (rolled up) and its share of `total`. */
@@ -142,6 +194,8 @@ export type BudgetMatrixDto = {
 	rows: BudgetMatrixRowDto[],
 	summary: BudgetMatrixSummaryDto,
 	excluded: ExcludedDto[],
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	converted: ConvertedDto[],
 };
 
 /**  `budget_matrix`: one calendar year. */
@@ -216,6 +270,8 @@ export type CalendarDto = {
 	rows: CalendarRowDto[],
 	dayTotals: CalendarDayTotalsDto,
 	excluded: ExcludedDto[],
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	converted: ConvertedDto[],
 };
 
 /**  One category row of the calendar: an actual per day of the month. */
@@ -226,12 +282,64 @@ export type CalendarRowDto = {
 	total: MoneyDto,
 };
 
+/**
+ *  One statement cycle: `from`..=`to` (the statement date), due on `dueDate`. `billed` = the
+ *  cycle's non-installment card postings + installments due in `dueDate`'s month − payments.
+ */
+export type CardCycleDto = {
+	from: string,
+	to: string,
+	dueDate: string,
+	billed: MoneyDto,
+};
+
+/**  A card's other-currency section (its linked `credit_card` account, e.g. USD). */
+export type CardSectionDto = {
+	accountId: string,
+	currency: string,
+	/**  What the section owes in its own currency, future installments included. */
+	used: MoneyDto,
+	closed: CardCycleDto | null,
+	open: CardCycleDto | null,
+};
+
+export type CardSummaryDto = {
+	accountId: string,
+	currency: string,
+	creditLimit: MoneyDto | null,
+	statementDay: number | null,
+	dueDay: number | null,
+	/**
+	 *  What the card owes in total, future installments included; the linked section counts
+	 *  converted at today's rate once FX lands (F2), else it is in `excluded`.
+	 */
+	used: MoneyDto,
+	/**  `creditLimit − used`; `null` without a limit. */
+	available: MoneyDto | null,
+	/**  The last closed cycle (what is due next); `null` until statement and due days are set. */
+	closed: CardCycleDto | null,
+	/**  The cycle in progress at `asOf`, billed so far; `null` until the days are set. */
+	open: CardCycleDto | null,
+	linked: CardSectionDto | null,
+	excluded: ExcludedDto[],
+	converted: ConvertedDto[],
+};
+
+/**  `card_summary`: a `credit_card` account as of a date. */
+export type CardSummaryQuery = {
+	accountId: string,
+	/**  Defaults to today. */
+	asOf?: string | null,
+};
+
 export type CashFlowDto = {
 	view: View,
 	baseCurrency: string,
 	/**  One entry per month, `from` first. */
 	months: CashFlowMonthDto[],
 	excluded: ExcludedDto[],
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	converted: ConvertedDto[],
 };
 
 /**
@@ -366,6 +474,8 @@ export type CategoryTxInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
+	/**  Built by R1; until then an input carrying it answers `NOT_IMPLEMENTED`. */
+	recurringLink?: RecurringLinkPatch | null,
 };
 
 /**
@@ -378,6 +488,15 @@ export type CategoryUpdateInput = {
 	icon?: string | null,
 };
 
+/**
+ *  Postings converted into the base currency with the latest rate on or before their date
+ *  (DEC-100 Q3), counted by their own currency.
+ */
+export type ConvertedDto = {
+	currency: string,
+	count: number,
+};
+
 export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" | 
 /**  The command is registered but its slice has not landed yet (a contract stub). */
 "NOT_IMPLEMENTED" | 
@@ -388,11 +507,84 @@ export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" |
 /**  The change collides with existing state (e.g. editing a reconciled leg). */
 "CONFLICT" | "INTERNAL";
 
+export type ExactAmountDto = {
+	amount: MoneyDto,
+};
+
+export type ExactAmountInput = {
+	amount: MoneyInput,
+};
+
 /**  Postings left out of a report because they are not in the base currency. */
 export type ExcludedDto = {
 	currency: string,
 	count: number,
 };
+
+export type Frequency = "weekly" | "monthly" | "yearly";
+
+/**
+ *  `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
+ *  (different currencies); the four-leg entry of docs/03, a transfer (DEC-104 Q10).
+ */
+export type FxExchangeInput = {
+	fromAccountId: string,
+	fromAmount: MoneyInput,
+	toAccountId: string,
+	toAmount: MoneyInput,
+	date: string,
+	description?: string | null,
+	memo?: string | null,
+};
+
+/**
+ *  `fx_rate_import_csv`: `fecha;valor` rows from a file the shell's dialog picked;
+ *  all-or-nothing. Existing rates are kept unless `overwrite`.
+ */
+export type FxImportInput = {
+	path: string,
+	base: string,
+	quote: string,
+	overwrite: boolean,
+};
+
+export type FxImportResultDto = {
+	added: number,
+	replaced: number,
+	unchanged: number,
+};
+
+export type FxRateDto = {
+	id: string,
+	base: string,
+	quote: string,
+	date: string,
+	/**  es-CL text, e.g. `"950,12"`; what `fx_rate_upsert` takes back. */
+	rate: string,
+	source: FxRateSource,
+};
+
+/**  `fx_rate_upsert`: one rate per (base, quote, date). */
+export type FxRateInput = {
+	base: string,
+	quote: string,
+	date: string,
+	/**  es-CL text, > 0. */
+	rate: string,
+};
+
+/**
+ *  `fx_rate_list`: every filter optional; dates inclusive. Unknown keys are refused, as
+ *  `TxQuery`'s.
+ */
+export type FxRateQuery = {
+	base?: string | null,
+	quote?: string | null,
+	from?: string | null,
+	to?: string | null,
+};
+
+export type FxRateSource = "manual" | "import" | "fetched";
 
 export type HealthDto = {
 	status: string,
@@ -416,6 +608,80 @@ export type HouseholdInput = {
 	baseCurrency: string,
 	/**  Defaults to es-CL. */
 	locale?: Locale | null,
+};
+
+/**  One installment of a schedule. */
+export type InstallmentDto = {
+	/**  1-based. */
+	number: number,
+	/**  `YYYY-MM`. */
+	dueMonth: string,
+	amount: MoneyDto,
+};
+
+/**  An installment purchase's plan, as `TxDetailDto.installment`. */
+export type InstallmentPlanDto = {
+	id: string,
+	price: MoneyDto,
+	installments: number,
+	installmentAmount: MoneyDto,
+	total: MoneyDto,
+	interest: MoneyDto,
+	interestCategoryId: string | null,
+	/**  As typed (es-CL), display only. */
+	interestRate: string | null,
+	budgetMode: BudgetMode,
+	firstDueMonth: string,
+	schedule: InstallmentDto[],
+};
+
+export type InstallmentPreviewDto = {
+	schedule: InstallmentDto[],
+	/**  installments × installmentAmount. */
+	total: MoneyDto,
+	/**  total − price (≥ 0). */
+	interest: MoneyDto,
+	/**  The interest category of the household's last installment purchase, if any. */
+	defaultInterestCategoryId: string | null,
+};
+
+/**  `installment_plan_preview`: the schedule an `installment_purchase` would write. */
+export type InstallmentPreviewInput = {
+	accountId: string,
+	price: MoneyInput,
+	/**  1–72. */
+	installments: number,
+	installmentAmount: MoneyInput,
+	/**  `YYYY-MM`. */
+	firstDueMonth: string,
+};
+
+/**
+ *  `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
+ *  category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
+ */
+export type InstallmentPurchaseInput = {
+	/**  A `credit_card` account. */
+	accountId: string,
+	/**  The purchase category. */
+	categoryId: string,
+	/**  The cash price. */
+	price: MoneyInput,
+	/**  1–72. */
+	installments: number,
+	/**  Each installment as the bank states it; installments × it ≥ price. */
+	installmentAmount: MoneyInput,
+	/**  Required when there is interest; the preview suggests the last one used. */
+	interestCategoryId?: string | null,
+	/**  The bank's monthly rate as typed (es-CL), display only. */
+	interestRate?: string | null,
+	/**  Defaults to the household's budget mode. */
+	budgetMode?: BudgetMode | null,
+	/**  `YYYY-MM`. */
+	firstDueMonth: string,
+	date: string,
+	description?: string | null,
+	memo?: string | null,
 };
 
 /**  Status of an account leg (ADR-0009); a reconciled leg can't be edited (`CONFLICT`). */
@@ -451,14 +717,94 @@ export type MonthCalendarQuery = {
 	view: View,
 };
 
-/**  A new (or edited) two-leg transaction; core expands it into balanced postings (design Q1). */
+export type NetWorthDto = {
+	view: View,
+	baseCurrency: string,
+	points: NetWorthPointDto[],
+	/**  Accounts with no rate on or before a point's date, by currency. */
+	excluded: ExcludedDto[],
+	converted: ConvertedDto[],
+};
+
+/**  A point as chart coordinates: liabilities negative. */
+export type NetWorthPlotDto = {
+	assets: MoneyDto,
+	liabilities: MoneyDto,
+	netWorth: MoneyDto,
+};
+
+/**
+ *  Balances at `date` (the month's end, or today for the current month), in the base
+ *  currency; `liabilities` positive; `netWorth` = assets − liabilities (DEC-103 Q9).
+ */
+export type NetWorthPointDto = {
+	/**  `YYYY-MM`. */
+	month: string,
+	date: string,
+	assets: MoneyDto,
+	liabilities: MoneyDto,
+	netWorth: MoneyDto,
+	plot: NetWorthPlotDto,
+};
+
+/**  `report_net_worth`: one point per month end, `from`..=`to` (both `YYYY-MM`). */
+export type NetWorthQuery = {
+	from: string,
+	to: string,
+	view: View,
+};
+
+/**
+ *  A new two-leg transaction, or the replacement for an existing expense, income or transfer;
+ *  core expands it into balanced postings (design Q1). Installment purchases and FX exchanges
+ *  are create-only: once saved they are read-only (DEC-109).
+ */
 export type NewTxInput = {
 	type: "expense",
 } & CategoryTxInput | {
 	type: "income",
 } & CategoryTxInput | {
 	type: "transfer",
-} & TransferInput;
+} & TransferInput | 
+/**
+ *  A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109): once K1
+ *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
+ *  both answer `NOT_IMPLEMENTED` and write nothing.
+ */
+{
+	type: "installment_purchase",
+} & InstallmentPurchaseInput | 
+/**
+ *  A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
+ *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
+ *  both answer `NOT_IMPLEMENTED`.
+ */
+{
+	type: "fx_exchange",
+} & FxExchangeInput;
+
+/**  An unpaid occurrence of a rule: due on `date`, payable until `windowEnd`. */
+export type OccurrenceDto = {
+	ruleId: string,
+	ruleName: string,
+	kind: RecurringKind,
+	date: string,
+	windowEnd: string,
+	/**  The rule's currency: what `recurring_post`'s amount is typed in. */
+	currency: string,
+	expected: AmountExpectationDto | null,
+	/**  `windowEnd` is before today. */
+	overdue: boolean,
+};
+
+/**  FR-BU-06: whether a paid amount met the rule's expectation (bounds inclusive). */
+export type OccurrenceFlag = "in_range" | "out_of_range";
+
+/**  Names one occurrence of a rule by its scheduled date. */
+export type OccurrenceRef = {
+	ruleId: string,
+	occurrenceDate: string,
+};
 
 export type OpeningBalanceDto = {
 	amount: MoneyDto,
@@ -477,6 +823,16 @@ export type Page<T> = {
 	nextCursor: string | null,
 };
 
+/**  The latest paid occurrence of a rule and how its amount compares. */
+export type PaidOccurrenceDto = {
+	/**  The occurrence's scheduled date. */
+	date: string,
+	entryId: string,
+	amount: MoneyDto,
+	/**  `null` when the rule has no expectation. */
+	flag: OccurrenceFlag | null,
+};
+
 /**
  *  A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
  *  with one decimal, e.g. `"12,7 %"` (half away from zero; the space before `%` is a
@@ -493,6 +849,152 @@ export type PlanActualDto = {
 	actual: MoneyDto,
 	diff: MoneyDto,
 };
+
+export type RangeAmountDto = {
+	min: MoneyDto,
+	max: MoneyDto,
+};
+
+export type RangeAmountInput = {
+	min: MoneyInput,
+	max: MoneyInput,
+};
+
+/**
+ *  Every `interval` weeks/months/years from the rule's start date. `monthDay` (monthly and
+ *  yearly): 1–31 or −1 = the last day, clamped to the month's end; `null` = the start
+ *  date's day.
+ */
+export type RecurrenceDto = {
+	freq: Frequency,
+	/**  ≥ 1. */
+	interval: number,
+	monthDay: number | null,
+};
+
+/**
+ *  `recurring_detect`: civil dates; defaults to the last 12 months up to today. Unknown keys
+ *  are refused, as `TxQuery`'s.
+ */
+export type RecurringDetectQuery = {
+	from?: string | null,
+	to?: string | null,
+};
+
+/**  `recurring_dismiss`: hides a suggestion on this device. */
+export type RecurringDismissInput = {
+	key: string,
+};
+
+export type RecurringKind = "bill" | "income" | "subscription" | "transfer";
+
+/**  `recurring_link`: marks an existing unlinked entry as the occurrence's payment. */
+export type RecurringLinkInput = {
+	ruleId: string,
+	occurrenceDate: string,
+	entryId: string,
+};
+
+/**
+ *  Sets or clears the recurring rule an entry pays (DEC-103 Q7). `recurringLink` omitted or
+ *  `null` on the input = the link is left as it is; `{ ruleId: "r" }` sets it and
+ *  `{ ruleId: null }` clears it. `ruleId` must be present and no other key is accepted, so a
+ *  typo or `{}` is `VALIDATION`, never a silent clear (C0 F2).
+ */
+export type RecurringLinkPatch = {
+	/**
+	 *  Required on the wire (`Option::deserialize` reads it present-or-error, never defaulted);
+	 *  the wire type is unchanged: `string | null`.
+	 */
+	ruleId: string | null,
+};
+
+/**
+ *  `recurring_post`: posts the occurrence from the rule's template with the confirmed amount
+ *  and moves the rule's `nextDate` past it.
+ */
+export type RecurringPostInput = {
+	ruleId: string,
+	occurrenceDate: string,
+	amount: MoneyInput,
+	/**  The entry's date; defaults to `occurrenceDate`. */
+	date?: string | null,
+};
+
+export type RecurringRuleDto = {
+	id: string,
+	name: string,
+	kind: RecurringKind,
+	template: RecurringTemplateDto,
+	recurrence: RecurrenceDto,
+	/**  The first occurrence not yet paid or skipped. */
+	nextDate: string,
+	windowDays: number,
+	amount: AmountExpectationDto | null,
+	currency: string,
+	description: string,
+	lastPaid: PaidOccurrenceDto | null,
+};
+
+/**  `recurring_upsert`: without `id` creates a rule, with it replaces that rule. */
+export type RecurringRuleInput = {
+	id?: string | null,
+	name: string,
+	kind: RecurringKind,
+	template: RecurringTemplateInput,
+	recurrence: RecurrenceDto,
+	/**  The first occurrence (the rule's `nextDate` when created). */
+	startDate: string,
+	/**
+	 *  Days after each occurrence it may be paid (e.g. a salary "20th–25th" = day 20 + 5);
+	 *  0 by default, less than the period.
+	 */
+	windowDays?: number | null,
+	/**  `null` or omitted: no expectation (no flag). */
+	amount?: AmountExpectationInput | null,
+	/**  The posted entry's description; defaults to `name`. */
+	description?: string | null,
+};
+
+/**  A pattern `recurring_detect` found in unlinked entries (DEC-103 Q8). */
+export type RecurringSuggestionDto = {
+	/**  Stable for the same group of entries; `recurring_dismiss` takes it. */
+	key: string,
+	kind: RecurringKind,
+	accountId: string,
+	accountName: string,
+	categoryId: string | null,
+	categoryName: string | null,
+	/**  A transfer suggestion's destination account; `null` otherwise. */
+	toAccountId: string | null,
+	toAccountName: string | null,
+	description: string,
+	recurrence: RecurrenceDto,
+	/**  The next expected occurrence. */
+	startDate: string,
+	windowDays: number,
+	amount: AmountExpectationDto,
+	/**  Entries in the pattern. */
+	count: number,
+	lastDate: string,
+};
+
+export type RecurringTemplateDto = {
+	type: "expense",
+} & TemplateCategoryDto | {
+	type: "income",
+} & TemplateCategoryDto | {
+	type: "transfer",
+} & TemplateTransferDto;
+
+/**  The transaction a rule posts: an expense or income against a category, or a transfer. */
+export type RecurringTemplateInput = {
+	type: "expense",
+} & TemplateCategoryInput | {
+	type: "income",
+} & TemplateCategoryInput | {
+	type: "transfer",
+} & TemplateTransferInput;
 
 /**  A category row of a report: where it sits in the tree. */
 export type ReportCategoryDto = {
@@ -517,11 +1019,44 @@ export type SettingsDto = {
 	budgetMode: BudgetMode,
 };
 
+/**
+ *  `settings_update` (docs/04 `SettingsPatch`): an omitted field is left unchanged. Unknown
+ *  keys are refused (`VALIDATION`), so a misspelled field never answers a silent no-op.
+ */
+export type SettingsUpdateInput = {
+	/**  The default for new installment plans (DEC-100 Q2); existing plans keep their own. */
+	budgetMode?: BudgetMode | null,
+};
+
 /**  `report_spending`: expense by category, `from`..=`to` (both `YYYY-MM`). */
 export type SpendingQuery = {
 	from: string,
 	to: string,
 	view: View,
+};
+
+export type TemplateCategoryDto = {
+	accountId: string,
+	accountName: string,
+	categoryId: string,
+	categoryName: string,
+};
+
+export type TemplateCategoryInput = {
+	accountId: string,
+	categoryId: string,
+};
+
+export type TemplateTransferDto = {
+	fromAccountId: string,
+	fromAccountName: string,
+	toAccountId: string,
+	toAccountName: string,
+};
+
+export type TemplateTransferInput = {
+	fromAccountId: string,
+	toAccountId: string,
 };
 
 /**  Money moved between two of the household's accounts in the same currency. */
@@ -532,6 +1067,8 @@ export type TransferInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
+	/**  Built by R1; until then an input carrying it answers `NOT_IMPLEMENTED`. */
+	recurringLink?: RecurringLinkPatch | null,
 };
 
 /**  A transaction shaped for the edit dialog (mirrors `NewTxInput`). */
@@ -550,9 +1087,19 @@ export type TxDetailDto = {
 	amount: MoneyDto,
 	status: LegStatus,
 	deleted: boolean,
+	/**  The recurring rule this entry pays (DEC-103 Q7). */
+	recurringRuleId: string | null,
+	/**  Set on an installment purchase: its plan and schedule (`amount` is the total owed). */
+	installment: InstallmentPlanDto | null,
+	/**  Set on an FX exchange: what arrived in `toAccountId` (`amount` is what left). */
+	toAmount: MoneyDto | null,
 };
 
-/**  What an entry is, derived in core from its legs. */
+/**
+ *  What an entry is, derived in core from its legs. An installment purchase is an expense
+ *  and an FX exchange a transfer (`classify`, ADR-0009); `TxDetailDto.installment` and
+ *  `toAmount` tell them apart.
+ */
 export type TxKind = "expense" | "income" | "transfer" | "opening_balance";
 
 /**
@@ -593,6 +1140,53 @@ export type TxRowDto = {
 	/**  Signed, as seen from `accountId` (an expense is negative). */
 	amount: MoneyDto,
 	status: LegStatus,
+};
+
+/**  A card's next due date and what it bills. */
+export type UpcomingCardDueDto = {
+	date: string,
+	accountId: string,
+	accountName: string,
+	billed: MoneyDto,
+};
+
+/**
+ *  Items overdue first, then by date. Amounts are in their own currency; `excluded` and
+ *  `converted` count the items in another currency than the base, as the reports do.
+ */
+export type UpcomingDto = {
+	items: UpcomingItemDto[],
+	excluded: ExcludedDto[],
+	converted: ConvertedDto[],
+};
+
+/**  An installment due in the horizon. */
+export type UpcomingInstallmentDto = {
+	/**  The card's due date in the installment's month. */
+	date: string,
+	planId: string,
+	entryId: string,
+	description: string,
+	accountId: string,
+	accountName: string,
+	number: number,
+	installments: number,
+	amount: MoneyDto,
+};
+
+export type UpcomingItemDto = 
+/**  An unpaid occurrence (bills, subscriptions, expected income with its window). */
+{
+	type: "occurrence",
+} & OccurrenceDto | {
+	type: "installment",
+} & UpcomingInstallmentDto | {
+	type: "card_due",
+} & UpcomingCardDueDto;
+
+/**  `report_upcoming`: what is due from today to today + `days` (DEC-103 Q7). */
+export type UpcomingQuery = {
+	days: number,
 };
 
 /**  Which accounts and entries a screen shows (Personal / Household / Combined tabs). */

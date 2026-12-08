@@ -118,6 +118,7 @@ function matrix(overrides: Partial<BudgetMatrixDto> = {}): BudgetMatrixDto {
       freeCashFlow: summaryRow(pa(zero, m("-340000", "-$340.000"), zero)),
     },
     excluded: [],
+    converted: [],
     ...overrides,
   };
 }

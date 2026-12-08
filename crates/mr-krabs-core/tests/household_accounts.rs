@@ -978,7 +978,15 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
         );
     }
     for name in COMMANDS {
-        if ["app_health", "app_bootstrap", "settings_get"].contains(name) {
+        if [
+            "app_health",
+            "app_bootstrap",
+            "settings_get",
+            "recurring_list",
+            "recurring_since_last_run",
+        ]
+        .contains(name)
+        {
             continue; // take no arguments
         }
         let e = env.err(

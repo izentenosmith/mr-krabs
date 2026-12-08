@@ -11,6 +11,13 @@ use mr_krabs_core::api::{
     CategoryTreeQuery, CategoryUpdateInput, HouseholdDto, HouseholdInput, MonthCalendarQuery,
     NewTxInput, Page, SettingsDto, SpendingQuery, TxDetailDto, TxQuery, TxRowDto,
 };
+use mr_krabs_core::api::{
+    CardSummaryDto, CardSummaryQuery, FxImportInput, FxImportResultDto, FxRateDto, FxRateInput,
+    FxRateQuery, InstallmentPreviewDto, InstallmentPreviewInput, NetWorthDto, NetWorthQuery,
+    OccurrenceDto, OccurrenceRef, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
+    RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
+    SettingsUpdateInput, UpcomingDto, UpcomingQuery,
+};
 use mr_krabs_core::{ApiError, App, HealthDto, MoneyDto, MoneyInput};
 use tauri::{Manager, State};
 
@@ -210,6 +217,133 @@ fn report_spending(core: State<'_, Core>, query: SpendingQuery) -> Result<Breakd
     with_core(&core, |app| app.report_spending(query))
 }
 
+// ───── M4 (REQ-35): NOT_IMPLEMENTED in core until each slice lands ─────
+
+#[tauri::command]
+fn settings_update(
+    core: State<'_, Core>,
+    input: SettingsUpdateInput,
+) -> Result<SettingsDto, ApiError> {
+    with_core_mut(&core, |app| app.settings_update(input))
+}
+
+#[tauri::command]
+fn card_summary(
+    core: State<'_, Core>,
+    query: CardSummaryQuery,
+) -> Result<CardSummaryDto, ApiError> {
+    with_core(&core, |app| app.card_summary(query))
+}
+
+#[tauri::command]
+fn installment_plan_preview(
+    core: State<'_, Core>,
+    input: InstallmentPreviewInput,
+) -> Result<InstallmentPreviewDto, ApiError> {
+    with_core(&core, |app| app.installment_plan_preview(input))
+}
+
+#[tauri::command]
+fn recurring_list(core: State<'_, Core>) -> Result<Vec<RecurringRuleDto>, ApiError> {
+    with_core(&core, App::recurring_list)
+}
+
+#[tauri::command]
+fn recurring_upsert(
+    core: State<'_, Core>,
+    input: RecurringRuleInput,
+) -> Result<RecurringRuleDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_upsert(input))
+}
+
+#[tauri::command]
+fn recurring_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.recurring_delete(id))
+}
+
+#[tauri::command]
+fn recurring_post(
+    core: State<'_, Core>,
+    input: RecurringPostInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_post(input))
+}
+
+#[tauri::command]
+fn recurring_skip(
+    core: State<'_, Core>,
+    input: OccurrenceRef,
+) -> Result<RecurringRuleDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_skip(input))
+}
+
+#[tauri::command]
+fn recurring_link(
+    core: State<'_, Core>,
+    input: RecurringLinkInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_link(input))
+}
+
+#[tauri::command]
+fn recurring_candidates(
+    core: State<'_, Core>,
+    input: OccurrenceRef,
+) -> Result<Vec<TxRowDto>, ApiError> {
+    with_core(&core, |app| app.recurring_candidates(input))
+}
+
+#[tauri::command]
+fn recurring_since_last_run(core: State<'_, Core>) -> Result<Vec<OccurrenceDto>, ApiError> {
+    with_core(&core, App::recurring_since_last_run)
+}
+
+#[tauri::command]
+fn recurring_detect(
+    core: State<'_, Core>,
+    query: RecurringDetectQuery,
+) -> Result<Vec<RecurringSuggestionDto>, ApiError> {
+    with_core(&core, |app| app.recurring_detect(query))
+}
+
+#[tauri::command]
+fn recurring_dismiss(core: State<'_, Core>, input: RecurringDismissInput) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.recurring_dismiss(input))
+}
+
+#[tauri::command]
+fn report_upcoming(core: State<'_, Core>, query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
+    with_core(&core, |app| app.report_upcoming(query))
+}
+
+#[tauri::command]
+fn report_net_worth(core: State<'_, Core>, query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
+    with_core(&core, |app| app.report_net_worth(query))
+}
+
+#[tauri::command]
+fn fx_rate_list(core: State<'_, Core>, query: FxRateQuery) -> Result<Vec<FxRateDto>, ApiError> {
+    with_core(&core, |app| app.fx_rate_list(query))
+}
+
+#[tauri::command]
+fn fx_rate_upsert(core: State<'_, Core>, input: FxRateInput) -> Result<FxRateDto, ApiError> {
+    with_core_mut(&core, |app| app.fx_rate_upsert(input))
+}
+
+#[tauri::command]
+fn fx_rate_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.fx_rate_delete(id))
+}
+
+#[tauri::command]
+fn fx_rate_import_csv(
+    core: State<'_, Core>,
+    input: FxImportInput,
+) -> Result<FxImportResultDto, ApiError> {
+    with_core_mut(&core, |app| app.fx_rate_import_csv(input))
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -279,6 +413,25 @@ pub fn run() {
             report_month_calendar,
             report_cash_flow,
             report_spending,
+            settings_update,
+            card_summary,
+            installment_plan_preview,
+            recurring_list,
+            recurring_upsert,
+            recurring_delete,
+            recurring_post,
+            recurring_skip,
+            recurring_link,
+            recurring_candidates,
+            recurring_since_last_run,
+            recurring_detect,
+            recurring_dismiss,
+            report_upcoming,
+            report_net_worth,
+            fx_rate_list,
+            fx_rate_upsert,
+            fx_rate_delete,
+            fx_rate_import_csv,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mr Krabs");
