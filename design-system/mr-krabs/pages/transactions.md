@@ -149,14 +149,14 @@ Total $627.000 · Intereses $27.000
   form error) and do not block Guardar.
 - It is information: Guardar never waits for it, and Rust recomputes the schedule on save.
 
-## Edit (pending owner: Q-nexus-m4-3)
+## Edit (DEC-109)
 
 Opening an `installment_purchase` or `fx_exchange` transaction from the list shows the dialog in
 a read-only summary: the type's fields as text (no inputs), the preview from the stored
 installments for a purchase, one `text-sm text-muted-foreground` line "Para cambiarla, elimínala
 y regístrala de nuevo.", and the footer "Eliminar" (ghost destructive, left) + "Cerrar" (outline).
-Eliminar is M1's delete with its undo toast. (The design resolves no update path for these kinds
-in M4.)
+Eliminar is M1's delete with its undo toast. To change one, the user deletes it and enters it
+again (DEC-109: there is no update path for these kinds in M4).
 
 ## List rows
 

@@ -56,7 +56,11 @@ first; each pending row past its window shows its own "Atrasado".)
   "Anual, último día de {mes}"; a window adds " (+{n})" with `title` "Puede llegar hasta {n} días
   después". Month names from the i18n catalogue (MASTER §5.4).
 - **Kind** shows as icon + label (`text-sm`): Gasto fijo (`Receipt`), Suscripción (`RefreshCw`),
-  Ingreso (`HandCoins`); color `muted-foreground` for the icon, label `foreground`.
+  Ingreso (`HandCoins`), Transferencia (`ArrowLeftRight`, MASTER §2's `⇄`); color
+  `muted-foreground` for the icon, label `foreground`.
+- **Account text** of a rule or occurrence: "{cuenta} · {categoría}" for Gasto fijo, Suscripción
+  and Ingreso; "{desde} → {hacia}" for Transferencia (DEC-108). Wherever this page or Próximos
+  writes "{cuenta} · {categoría}" below, a transfer rule shows its "{desde} → {hacia}".
 
 ## Desde la última vez (since last run)
 
@@ -91,7 +95,8 @@ Cuenta corriente · Servicios básicos — de la regla
 ```
 
 - **Candidates** (`recurring_candidates` for this occurrence: unlinked entries in its window with
-  the template's account and category, DEC-103 Q7): a radio group "¿Ya está registrado?" with
+  the template's account and category, DEC-103 Q7; for a transfer rule, unlinked transfers
+  between its Desde and Hacia accounts, a requirement on R1's candidate search, DEC-108): a radio group "¿Ya está registrado?" with
   "Registrar un movimiento nuevo" (default) and one item per candidate, "{fecha} · {descripción}
   · {monto}". With no candidates the group is not shown. While candidates load, the group shows
   "Buscando movimientos…" (`aria-busy`) and the form below already works. If candidates fail or
@@ -99,7 +104,7 @@ Cuenta corriente · Servicios básicos — de la regla
   pudimos buscar movimientos ya registrados." and posting a new one still works.
 - **New entry:** **Monto** (`MoneyInput`, the template's currency) preset to the expected amount
   for exact and approximate rules (Rust's text of `expected`), empty for a range; **Fecha** preset
-  to the occurrence date. Account and category are the template's, shown as text with "— de la
+  to the occurrence date. Account and category (Desde → Hacia for a transfer, DEC-108) are the template's, shown as text with "— de la
   regla" (change them by editing the rule). Submit "Registrar" → `recurring_post` with the
   confirmed amount and date.
 - **A candidate chosen:** Monto and Fecha are hidden, and the submit button reads "Vincular" →
@@ -165,10 +170,14 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 ```
 
 - **Nombre** (required). **Tipo**: native `<select>` Gasto fijo (`bill`), Suscripción
-  (`subscription`), Ingreso (`income`). The schema's `transfer` kind is not offered in M4 (a
-  template is an account + a category, DEC-102 Q6). *(pending owner: Q-nexus-m4-2, X-100 — C0's
-  contract has a transfer template; if the owner keeps `transfer`, the editor gains "Transferencia"
-  with Desde/Hacia in place of Cuenta/Categoría)*
+  (`subscription`), Ingreso (`income`), Transferencia (`transfer`, DEC-108).
+- **Transferencia** (DEC-108): **Desde** and **Hacia** (live accounts, as the M1 transfer form)
+  take the place of Cuenta and Categoría; a posted occurrence is a transfer like the M1 one (it
+  counts as saved when Hacia is a savings or investment account, M2/DEC-29 Q7, computed in Rust).
+  Monto is in Desde's currency. Which account pairs are allowed (the same account twice, two
+  currencies) is Rust's `VALIDATION`, shown under the field it names. Switching Tipo to or from
+  Transferencia keeps the hidden fields' values for switching back; only the shown fields are
+  sent.
 - **Cuenta** (live accounts) and **Categoría** (the expense picker for Gasto fijo and
   Suscripción, the income picker for Ingreso; switching Tipo between them clears Categoría).
 - **Descripción** (optional, the posted entry's description), hint "Se usa al registrar."
@@ -272,7 +281,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | skip body | No se registrará nada para esta fecha; la regla sigue con la próxima. | Nothing will be recorded for this date; the rule continues with the next one. |
 | rules | Reglas | Rules |
 | col name / kind / freq / next / expected / account / last | Nombre / Tipo / Frecuencia / Próxima / Monto esperado / Cuenta · Categoría / Último | Name / Type / Frequency / Next / Expected amount / Account · Category / Last |
-| kind bill / subscription / income | Gasto fijo / Suscripción / Ingreso | Bill / Subscription / Income |
+| kind bill / subscription / income / transfer | Gasto fijo / Suscripción / Ingreso / Transferencia | Bill / Subscription / Income / Transfer |
+| transfer accounts | {desde} → {hacia} | {from} → {to} |
+| transfer fields | Desde / Hacia | From / To |
 | out of range | Fuera de rango | Out of range |
 | expected | Esperado: {monto} | Expected: {amount} |
 | approx | ≈ {monto} ± {tolerancia} | ≈ {amount} ± {tolerance} |
