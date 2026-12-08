@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type AccountDto } from "@mr-krabs/api-client";
 
+import { categoryOptions } from "./categoryOptions";
 import { TxDialog, type TxDialogProps } from "./TxDialog";
 
 const account: AccountDto = {
@@ -15,6 +16,10 @@ const account: AccountDto = {
   numberMask: null,
   isArchived: false,
   sortOrder: 0,
+  creditLimit: null,
+  statementDay: null,
+  dueDay: null,
+  linkedAccountId: null,
 };
 
 function renderDialog(props: Partial<TxDialogProps> = {}) {
@@ -154,6 +159,9 @@ describe("TxDialog", () => {
         amount: { minor: "1", currency: "CLP", display: "$1" },
         status: "pending",
         deleted: false,
+        recurringRuleId: null,
+        installment: null,
+        toAmount: null,
       },
     });
     expect(d.getByLabelText("Categoría")).toHaveValue("");
@@ -187,6 +195,9 @@ describe("TxDialog", () => {
     amount: { minor: "1", currency: "CLP", display: "$1" },
     status: "pending" as const,
     deleted: false,
+    recurringRuleId: null,
+    installment: null,
+    toAmount: null,
   });
 
   it("with the expense tree unavailable, an edit keeps its category as the current one and saves (X-13 F10)", async () => {
@@ -207,5 +218,129 @@ describe("TxDialog", () => {
     const { d } = renderDialog({ mode: "edit", initial: editExpense("cx-archived") });
     expect(d.getByText("Está archivada; elige otra opción")).toBeInTheDocument();
     expect(d.getByLabelText("Categoría")).toHaveAttribute("aria-invalid", "true");
+  });
+});
+
+describe("TxDialog preset (calendar quick-add, calendar.md)", () => {
+  it("opens in create mode with the preset date, kind and category", () => {
+    const { d } = renderDialog({ preset: { date: "2026-11-12", kind: "income", categoryId: "c2" } });
+    expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-12");
+    expect(d.getByRole("radio", { name: "Ingreso" })).toBeChecked();
+    expect(d.getByLabelText("Categoría")).toHaveValue("c2");
+  });
+
+  it("drops a preset category the kind's list doesn't offer (an archived row passes none)", () => {
+    const { d } = renderDialog({ preset: { date: "2026-11-03", kind: "expense", categoryId: "gone" } });
+    expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-03");
+    expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
+    expect(d.getByLabelText("Categoría")).toHaveValue("");
+  });
+
+  it("a date-only preset keeps the expense default", () => {
+    const { d } = renderDialog({ preset: { date: "2026-11-01" } });
+    expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-01");
+    expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
+  });
+});
+
+describe("M1 follow-ups in the dialog (X-14)", () => {
+  const detailOf = (categoryId: string | null) => ({
+    id: "t1",
+    kind: "expense" as const,
+    date: "2026-11-20",
+    description: "",
+    memo: "",
+    accountId: "a1",
+    toAccountId: null,
+    categoryId,
+    amount: { minor: "100000", currency: "CLP", display: "1.000" },
+    status: "pending" as const,
+  });
+
+  it("#33 F18: picking a valid category clears the dropped-category message", () => {
+    const { d } = renderDialog({ mode: "edit", initial: detailOf("archived-one") as never });
+    const select = d.getByLabelText("Categoría");
+    expect(select).toHaveAttribute("aria-invalid", "true");
+    expect(d.getByText("Está archivada; elige otra opción")).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "c1" } });
+    expect(d.queryByText("Está archivada; elige otra opción")).toBeNull();
+    expect(select).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("#33 F18: switching type clears the dropped-category message too", () => {
+    const { d } = renderDialog({ mode: "edit", initial: detailOf("archived-one") as never });
+    fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
+    expect(d.queryByText("Está archivada; elige otra opción")).toBeNull();
+  });
+
+  it("#33 F19: when the tree recovers mid-dialog the select shows the stored category it will send", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      open: true,
+      onOpenChange: () => {},
+      mode: "edit" as const,
+      initial: detailOf("c1") as never,
+      accounts: [account],
+      onSubmit,
+    };
+    const { rerender } = render(<TxDialog {...props} categories={{ expense: undefined, income: undefined }} />);
+    const d = within(screen.getByRole("dialog"));
+    expect(d.getByLabelText("Categoría")).toHaveValue("c1"); // "Categoría actual"
+    rerender(<TxDialog {...props} categories={{ expense: [{ id: "c1", name: "Supermercado" }], income: [] }} />);
+    expect(d.getByLabelText("Categoría")).toHaveValue("c1");
+    expect(d.getByRole("option", { name: "Supermercado" })).toHaveProperty("selected", true);
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" })));
+  });
+
+  it("#31 F22: a save whose account isn't listed is stopped at the account field, never sent with currency \"\"", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const { d } = renderDialog({ mode: "edit", initial: { ...detailOf("c1"), accountId: "gone" } as never, accounts: [account], onSubmit });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    // The select can't show an account the list doesn't have: the user is asked to pick one.
+    expect(await d.findByText("Este campo es obligatorio")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("#31 F42: Cancel and Escape do nothing while a save is in flight", async () => {
+    let finish!: () => void;
+    const onSubmit = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const onOpenChange = vi.fn();
+    const { d } = renderDialog({ onSubmit, onOpenChange });
+    fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    finish();
+    await waitFor(() => expect(d.getByRole("button", { name: "Cancelar" })).toBeEnabled());
+  });
+});
+
+describe("root groups are pickable (DEC-55)", () => {
+  const tree = [
+    {
+      id: "g1", parentId: null, kind: "expense", name: "Comida", icon: null, isArchived: false, sortOrder: 0,
+      children: [{ id: "c1", parentId: "g1", kind: "expense", name: "Supermercado", icon: null, isArchived: false, sortOrder: 0, children: [] }],
+    },
+  ] as never;
+
+  it("F67: a transaction stored on a live root group opens in edit with that group selected", () => {
+    const { d } = renderDialog({
+      mode: "edit",
+      categories: { expense: categoryOptions(tree), income: [] },
+      initial: {
+        id: "t1", kind: "expense", date: "2026-11-20", description: "", memo: "", accountId: "a1", toAccountId: null,
+        categoryId: "g1", amount: { minor: "100000", currency: "CLP", display: "1.000" }, status: "pending",
+      } as never,
+    });
+    expect(d.queryByText("Está archivada; elige otra opción")).toBeNull();
+    expect(d.getByLabelText("Categoría")).toHaveValue("g1");
+    // The group is the first option inside its own optgroup.
+    const group = d.getByRole("group", { name: "Comida" });
+    expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual(["Comida", "Supermercado"]);
   });
 });

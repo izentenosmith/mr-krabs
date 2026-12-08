@@ -57,6 +57,10 @@ export function account(
       numberMask: null,
       isArchived: false,
       sortOrder: 0,
+      creditLimit: null,
+      statementDay: null,
+      dueDay: null,
+      linkedAccountId: null,
       ...extra,
     },
     // `minor` deliberately disagrees with `display`: the UI must show `display` verbatim.
@@ -68,10 +72,11 @@ export function detail(summary: AccountSummaryDto, opening: AccountDetailDto["op
   return { account: summary.account, balance: summary.balance, openingBalance: opening };
 }
 
-export function renderApp(path = "/") {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+export const testQueryClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+/** Renders the whole app at `path`; pass `qc` to inspect or seed the query cache. */
+export function renderApp(path = "/", qc: QueryClient = testQueryClient()) {
   return render(
     <QueryClientProvider client={qc}>
       <App history={createMemoryHistory({ initialEntries: [path] })} />

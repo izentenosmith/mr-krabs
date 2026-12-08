@@ -42,6 +42,8 @@ pub struct EntryFilter {
     pub to: Option<String>,
     /// Only entries with a live account leg on an account of this scope (and owner).
     pub scope: Option<ScopeFilter>,
+    /// Only entries with a live category leg on one of these categories.
+    pub category_ids: Option<Vec<String>>,
     /// Keyset: only entries strictly after `(entry_date, id)` in page order.
     pub after: Option<(String, String)>,
     pub limit: u32,
@@ -70,7 +72,7 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
 const POSTING_COLS: &str = "id, entry_id, leg, account_id, category_id, amount_minor, \
                             currency_code, status, deleted";
 
-fn posting_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PostingRow> {
+pub(crate) fn posting_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PostingRow> {
     Ok(PostingRow {
         id: r.get(0)?,
         entry_id: r.get(1)?,
@@ -105,21 +107,29 @@ impl Store {
             .clone()
             .map(|s| (s.scope, s.owner_member_id))
             .unzip();
-        let mut stmt = self.conn.prepare(&page_sql(f.account_id.is_some()))?;
+        let categories = f.category_ids.as_deref();
+        let mut stmt = self.conn.prepare(&page_sql(
+            f.account_id.is_some(),
+            categories.map(<[String]>::len),
+        ))?;
+        let fixed: [&dyn rusqlite::ToSql; 8] = [
+            &f.from,
+            &f.to,
+            &after_date,
+            &after_id,
+            &f.account_id,
+            &scope,
+            &owner.flatten(),
+            &f.limit,
+        ];
+        let params = fixed.into_iter().chain(
+            categories
+                .unwrap_or_default()
+                .iter()
+                .map(|c| c as &dyn rusqlite::ToSql),
+        );
         let rows = stmt
-            .query_map(
-                rusqlite::params![
-                    f.from,
-                    f.to,
-                    after_date,
-                    after_id,
-                    f.account_id,
-                    scope,
-                    owner.flatten(),
-                    f.limit
-                ],
-                entry_row,
-            )?
+            .query_map(rusqlite::params_from_iter(params), entry_row)?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
     }
@@ -171,17 +181,28 @@ impl Store {
 }
 
 /// The page query. With an account, the candidates come from that account's live legs
-/// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6).
-fn page_sql(by_account: bool) -> String {
+/// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6); with
+/// categories, from those categories' live legs (`ix_posting_category`), bound as `?9…`.
+fn page_sql(by_account: bool, categories: Option<usize>) -> String {
     let account = if by_account {
         "e.id IN (SELECT p.entry_id FROM posting p \
              WHERE p.account_id = ?5 AND p.deleted = 0 AND p.leg = 'account')"
     } else {
         "?5 IS NULL"
     };
+    let category = if let Some(n) = categories {
+        let marks: Vec<String> = (9..9 + n).map(|i| format!("?{i}")).collect();
+        format!(
+            "e.id IN (SELECT p.entry_id FROM posting p \
+                 WHERE p.category_id IN ({}) AND p.deleted = 0 AND p.leg = 'category')",
+            marks.join(", ")
+        )
+    } else {
+        "1 = 1".to_owned()
+    };
     format!(
         "SELECT {ENTRY_COLS} FROM journal_entry e \
-         WHERE e.deleted = 0 AND {account} \
+         WHERE e.deleted = 0 AND {account} AND {category} \
            AND (?1 IS NULL OR e.entry_date >= ?1) \
            AND (?2 IS NULL OR e.entry_date <= ?2) \
            AND (?3 IS NULL OR (e.entry_date, e.id) < (?3, ?4)) \
@@ -255,7 +276,7 @@ mod tests {
     use super::page_sql;
     use crate::Store;
 
-    fn plan(sql: &str) -> String {
+    fn plan(sql: &str, categories: &[&str]) -> String {
         let mut s = Store::open_in_memory().unwrap();
         s.migrate().unwrap();
         let mut stmt = s
@@ -264,16 +285,20 @@ mod tests {
             .unwrap();
         let rows: Vec<String> = stmt
             .query_map(
-                rusqlite::params![
-                    None::<String>,
-                    None::<String>,
-                    None::<String>,
-                    None::<String>,
-                    "acc",
-                    None::<String>,
-                    None::<String>,
-                    101
-                ],
+                rusqlite::params_from_iter(
+                    [
+                        &None::<String> as &dyn rusqlite::ToSql,
+                        &None::<String>,
+                        &None::<String>,
+                        &None::<String>,
+                        &"acc",
+                        &None::<String>,
+                        &None::<String>,
+                        &101,
+                    ]
+                    .into_iter()
+                    .chain(categories.iter().map(|c| c as &dyn rusqlite::ToSql)),
+                ),
                 |r| r.get::<_, String>(3),
             )
             .unwrap()
@@ -284,9 +309,15 @@ mod tests {
 
     #[test]
     fn an_account_page_reads_that_accounts_legs_through_its_index_instead_of_scanning_entries() {
-        let p = plan(&page_sql(true));
+        let p = plan(&page_sql(true, None), &[]);
         // Candidates come from the account's legs; no walk over every entry by date.
         assert!(!p.contains("SCAN e"), "{p}");
         assert!(p.contains("ix_posting_account"), "{p}");
+    }
+
+    #[test]
+    fn a_category_page_reads_those_categories_legs_through_their_index() {
+        let p = plan(&page_sql(false, Some(2)), &["c1", "c2"]);
+        assert!(p.contains("ix_posting_category"), "{p}");
     }
 }

@@ -2,83 +2,17 @@
 //! file: onboarding in CLP, a checking account, two expenses and a transfer to savings, then
 //! the balances, the transfer's shape, the change log, and the same balances after a reopen.
 //!
-//! Every step is an HTTP request to [`router`]; the file is read back directly only to check
-//! what was persisted (the change log has no command).
-
-use std::path::{Path as FsPath, PathBuf};
-use std::sync::{Arc, Mutex};
+//! Every step is an HTTP request to [`crate::router`]; the file is read back directly only to
+//! check what was persisted (the change log has no command).
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use mr_krabs_core::App;
 use mr_krabs_core::seed::seed_id;
 use serde_json::{Value, json};
-use tower::ServiceExt;
 
-use super::router;
+use crate::journey_support::{TempDir, clp, find_category, post, serve, str_of};
 
 /// U+2212, the expense sign of MASTER §2.
 const MINUS: char = '\u{2212}';
-
-/// A fresh directory for the database file, removed when the test ends.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("mrk-devserver-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The devserver as `main` builds it, on the database file at `path`.
-fn serve(path: &FsPath) -> Router {
-    router(Arc::new(Mutex::new(App::open(path).unwrap())))
-}
-
-/// `POST /api/invoke/<command>`; panics unless the shell answers 200.
-async fn post(app: &Router, command: &str, args: Value) -> Value {
-    let req = Request::post(format!("/api/invoke/{command}"))
-        .header("content-type", "application/json")
-        .body(Body::from(args.to_string()))
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(status, StatusCode::OK, "{command} {args} → {body}");
-    body
-}
-
-fn clp(amount: &str) -> Value {
-    json!({ "amount": amount, "currency": "CLP" })
-}
-
-fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
-    v[key]
-        .as_str()
-        .unwrap_or_else(|| panic!("{key} missing in {v}"))
-}
-
-/// Depth-first search of `category_tree`'s nodes by name.
-fn find_category<'a>(nodes: &'a Value, name: &str) -> Option<&'a Value> {
-    nodes.as_array()?.iter().find_map(|n| {
-        if n["name"] == name {
-            Some(n)
-        } else {
-            find_category(&n["children"], name)
-        }
-    })
-}
 
 /// `(account id, balance minor, balance display)` of every listed account, sorted by id.
 async fn balances(app: &Router) -> Vec<(String, String, String)> {

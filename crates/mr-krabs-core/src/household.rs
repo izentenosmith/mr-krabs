@@ -5,6 +5,7 @@ use mrk_store::{HouseholdRow, MemberRow};
 
 use crate::api::{
     BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberDto, SettingsDto,
+    SettingsUpdateInput,
 };
 use crate::support::{Fields, command, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, seed_catalogue};
@@ -77,6 +78,16 @@ impl App {
 
     pub fn settings_get(&self) -> Result<SettingsDto, ApiError> {
         command("settings_get", || settings_dto(&self.household_row()?))
+    }
+
+    /// Contract stub (REQ-35) until B1 lands.
+    pub fn settings_update(
+        &mut self,
+        _input: SettingsUpdateInput,
+    ) -> Result<SettingsDto, ApiError> {
+        command("settings_update", || {
+            Err(ApiError::not_implemented("settings_update"))
+        })
     }
 
     /// The household, or `NOT_FOUND` before onboarding.

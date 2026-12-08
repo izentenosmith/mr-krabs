@@ -6,19 +6,59 @@ import type {
   AccountListQuery,
   AccountSummaryDto,
   BootstrapDto,
+  BreakdownDto,
+  BudgetCellDto,
+  BudgetCopyInput,
+  BudgetMatrixDto,
+  BudgetMatrixQuery,
+  BudgetSetInput,
+  CalendarDto,
+  CardSummaryDto,
+  CardSummaryQuery,
+  CashFlowDto,
+  CashFlowQuery,
+  CategoryArchiveInput,
+  CategoryDeleteInput,
+  CategoryDto,
+  CategoryInput,
+  CategoryMoveInput,
   CategoryNodeDto,
   CategoryTreeQuery,
+  CategoryUpdateInput,
+  FxImportInput,
+  FxImportResultDto,
+  FxRateDto,
+  FxRateInput,
+  FxRateQuery,
   HealthDto,
   HouseholdDto,
   HouseholdInput,
+  InstallmentPreviewDto,
+  InstallmentPreviewInput,
   MoneyDto,
   MoneyInput,
+  MonthCalendarQuery,
+  NetWorthDto,
+  NetWorthQuery,
   NewTxInput,
+  OccurrenceDto,
+  OccurrenceRef,
   Page,
+  RecurringDetectQuery,
+  RecurringDismissInput,
+  RecurringLinkInput,
+  RecurringPostInput,
+  RecurringRuleDto,
+  RecurringRuleInput,
+  RecurringSuggestionDto,
   SettingsDto,
+  SettingsUpdateInput,
+  SpendingQuery,
   TxDetailDto,
   TxQuery,
   TxRowDto,
+  UpcomingDto,
+  UpcomingQuery,
 } from "./types";
 
 export * from "./types";
@@ -27,7 +67,11 @@ export { createHttpInvoke, detectTransport, type Invoke, type TransportKind } fr
 
 export function createApi(invoke: Invoke) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
-  // keys are the Tauri parameter names. M1 commands answer NOT_IMPLEMENTED until built.
+  // keys are the Tauri parameter names. A command registered before its slice lands answers
+  // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4
+  // commands (card, installment, recurring, fx, settings.update, report.upcoming/netWorth) and
+  // the M4 transaction types, recurring links and card fields answer NOT_IMPLEMENTED until
+  // their slice lands (REQ-35).
   return {
     app: {
       health: () => invoke<HealthDto>("app_health"),
@@ -38,6 +82,7 @@ export function createApi(invoke: Invoke) {
     },
     settings: {
       get: () => invoke<SettingsDto>("settings_get"),
+      update: (input: SettingsUpdateInput) => invoke<SettingsDto>("settings_update", { input }),
     },
     money: {
       parse: (input: MoneyInput) => invoke<MoneyDto>("money_parse", { input }),
@@ -52,6 +97,53 @@ export function createApi(invoke: Invoke) {
     },
     category: {
       tree: (query: CategoryTreeQuery) => invoke<CategoryNodeDto[]>("category_tree", { query }),
+      create: (input: CategoryInput) => invoke<CategoryDto>("category_create", { input }),
+      update: (input: CategoryUpdateInput) => invoke<CategoryDto>("category_update", { input }),
+      move: (input: CategoryMoveInput) => invoke<CategoryDto>("category_move", { input }),
+      archive: (input: CategoryArchiveInput) => invoke<CategoryDto>("category_archive", { input }),
+      delete: (input: CategoryDeleteInput) => invoke<null>("category_delete", { input }),
+    },
+    budget: {
+      /** `null` when an empty or zero amount deleted the line. */
+      set: (input: BudgetSetInput) => invoke<BudgetCellDto | null>("budget_set", { input }),
+      /** Resolves to the number of lines written. */
+      copyMonth: (input: BudgetCopyInput) => invoke<number>("budget_copy_month", { input }),
+      matrix: (query: BudgetMatrixQuery) => invoke<BudgetMatrixDto>("budget_matrix", { query }),
+    },
+    report: {
+      monthCalendar: (query: MonthCalendarQuery) =>
+        invoke<CalendarDto>("report_month_calendar", { query }),
+      cashFlow: (query: CashFlowQuery) => invoke<CashFlowDto>("report_cash_flow", { query }),
+      spending: (query: SpendingQuery) => invoke<BreakdownDto>("report_spending", { query }),
+      upcoming: (query: UpcomingQuery) => invoke<UpcomingDto>("report_upcoming", { query }),
+      netWorth: (query: NetWorthQuery) => invoke<NetWorthDto>("report_net_worth", { query }),
+    },
+    card: {
+      summary: (query: CardSummaryQuery) => invoke<CardSummaryDto>("card_summary", { query }),
+    },
+    installment: {
+      preview: (input: InstallmentPreviewInput) =>
+        invoke<InstallmentPreviewDto>("installment_plan_preview", { input }),
+    },
+    recurring: {
+      list: () => invoke<RecurringRuleDto[]>("recurring_list"),
+      /** Creates the rule when `input.id` is omitted. */
+      upsert: (input: RecurringRuleInput) => invoke<RecurringRuleDto>("recurring_upsert", { input }),
+      delete: (id: string) => invoke<null>("recurring_delete", { id }),
+      post: (input: RecurringPostInput) => invoke<TxDetailDto>("recurring_post", { input }),
+      skip: (input: OccurrenceRef) => invoke<RecurringRuleDto>("recurring_skip", { input }),
+      link: (input: RecurringLinkInput) => invoke<TxDetailDto>("recurring_link", { input }),
+      candidates: (input: OccurrenceRef) => invoke<TxRowDto[]>("recurring_candidates", { input }),
+      sinceLastRun: () => invoke<OccurrenceDto[]>("recurring_since_last_run"),
+      detect: (query: RecurringDetectQuery) =>
+        invoke<RecurringSuggestionDto[]>("recurring_detect", { query }),
+      dismiss: (input: RecurringDismissInput) => invoke<null>("recurring_dismiss", { input }),
+    },
+    fx: {
+      list: (query: FxRateQuery) => invoke<FxRateDto[]>("fx_rate_list", { query }),
+      upsert: (input: FxRateInput) => invoke<FxRateDto>("fx_rate_upsert", { input }),
+      delete: (id: string) => invoke<null>("fx_rate_delete", { id }),
+      importCsv: (input: FxImportInput) => invoke<FxImportResultDto>("fx_rate_import_csv", { input }),
     },
     tx: {
       create: (input: NewTxInput) => invoke<TxDetailDto>("tx_create", { input }),

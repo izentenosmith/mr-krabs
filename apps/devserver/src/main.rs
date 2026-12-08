@@ -122,6 +122,10 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod journey;
+#[cfg(test)]
+mod journey_m2;
+#[cfg(test)]
+mod journey_support;
 
 #[cfg(test)]
 mod tests {
@@ -201,6 +205,18 @@ mod tests {
         assert_eq!(page["nextCursor"], Value::Null);
     }
 
+    /// REQ-35: an M4 contract stub is served over HTTP as 501 NOT_IMPLEMENTED.
+    #[tokio::test]
+    async fn m4_stub_is_501_over_http() {
+        let req = Request::post("/api/invoke/fx_rate_list")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"query":{"base":"USD"}}"#))
+            .unwrap();
+        let resp = test_router().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body_json(resp).await["code"], "NOT_IMPLEMENTED");
+    }
+
     #[tokio::test]
     async fn lists_every_command() {
         let resp = test_router()
@@ -211,6 +227,12 @@ mod tests {
         let listed = body_json(resp).await;
         assert_eq!(listed.as_array().unwrap().len(), commands::COMMANDS.len());
         assert!(listed.as_array().unwrap().contains(&Value::from("tx_list")));
+        assert!(
+            listed
+                .as_array()
+                .unwrap()
+                .contains(&Value::from("report_net_worth"))
+        );
     }
 
     #[test]

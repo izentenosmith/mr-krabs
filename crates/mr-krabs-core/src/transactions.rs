@@ -5,14 +5,16 @@
 use std::collections::BTreeMap;
 
 use mrk_domain::{
-    AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegStatus, NewTx,
-    Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles, validate_civil_date,
+    AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegField, LegStatus,
+    NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles,
+    validate_civil_date,
 };
 use mrk_money::Money;
 use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{self, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View};
+use crate::categories::category_tree_of;
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
@@ -41,6 +43,9 @@ struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
+            if let Some(e) = pending_m4(&input) {
+                return Err(e);
+            }
             let c = check_input(&input)?;
             let row = EntryRow {
                 id: new_id(),
@@ -111,6 +116,9 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            if let Some(e) = pending_m4(&input) {
+                return Err(e);
+            }
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
@@ -123,7 +131,10 @@ impl App {
             let ctx = self.ledger_context(&c.entry.postings())?;
             let plan = plan_update(&legs, &c.tx, &ctx).map_err(|e| tx_error(Some(&input), e))?;
             if !plan.counter_leg.changes.is_empty() {
-                self.check_category(&plan.entry)?;
+                // An entry already in a category archived since keeps it (REQ-18): only a
+                // new target must be unarchived.
+                let retargeted = plan.counter_leg.changes.contains(&LegField::Target);
+                self.check_category(&plan.entry, retargeted)?;
             }
             let vis = self.visibility(&plan.entry.postings())?;
             self.store.write(|w| {
@@ -190,7 +201,7 @@ impl App {
             journal
                 .validate(&self.ledger_context(&journal.postings())?)
                 .map_err(|e| tx_error(None, e))?;
-            self.check_category(&journal)?;
+            self.check_category(&journal, true)?;
             self.set_deleted(&entry, &legs, false)
         })
     }
@@ -270,6 +281,10 @@ impl App {
                 ));
             }
         }
+        let category_ids = match &query.category_id {
+            Some(id) => Some(self.category_subtree(id)?),
+            None => None,
+        };
         let scope = match query.view {
             View::Combined => None,
             View::Household => Some(ScopeFilter {
@@ -289,10 +304,29 @@ impl App {
             from: query.from.clone(),
             to: query.to.clone(),
             scope,
+            category_ids,
             after: after.flatten(),
             // One more than the page: its presence says there is a next page.
             limit: limit + 1,
         }))
+    }
+
+    /// A category and every live category placed under it in the report tree (X-16): the
+    /// drill-down set of a report cell (REQ-26). `VALIDATION` on a malformed id, `NOT_FOUND`
+    /// when no live category has it.
+    fn category_subtree(&self, id: &str) -> Result<Vec<String>, ApiError> {
+        if check_id(id).is_err() {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "categoryId",
+                "invalid",
+                "categoryId is not a UUID",
+            ));
+        }
+        category_tree_of(&self.store.category_rows()?)?
+            .subtree(id)
+            .map(|ids| ids.into_iter().map(str::to_owned).collect())
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no category {id}")))
     }
 
     /// Validates `entry` against the live accounts and categories it posts to and writes it,
@@ -307,7 +341,7 @@ impl App {
         entry
             .validate(&self.ledger_context(&postings)?)
             .map_err(|e| tx_error(input, e))?;
-        self.check_category(entry)?;
+        self.check_category(entry, true)?;
         let rows: Vec<PostingRow> = postings
             .iter()
             .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
@@ -352,8 +386,9 @@ impl App {
         Ok(ctx)
     }
 
-    /// An expense or income posts to a live, unarchived category of its own kind.
-    fn check_category(&self, entry: &JournalEntry) -> Result<(), ApiError> {
+    /// An expense or income posts to a live category of its own kind; with `refuse_archived`,
+    /// one not archived itself or through an ancestor (REQ-18).
+    fn check_category(&self, entry: &JournalEntry, refuse_archived: bool) -> Result<(), ApiError> {
         let Leg::Category(id) = &entry.counter_leg.leg else {
             return Ok(());
         };
@@ -371,7 +406,7 @@ impl App {
                         "wrongKind",
                         format!("the category is not an {expected} category"),
                     ))
-                } else if c.is_archived {
+                } else if refuse_archived && self.category_archived_in_effect(id)? {
                     Err(field_error(
                         ErrorCode::Validation,
                         "categoryId",
@@ -446,6 +481,9 @@ impl App {
             },
             amount: MoneyDto::from_money(amount),
             status: entry_status(&legs),
+            recurring_rule_id: None,
+            installment: None,
+            to_amount: None,
             deleted: entry.deleted,
         })
     }
@@ -541,6 +579,16 @@ fn api_status(s: LegStatus) -> api::LegStatus {
     }
 }
 
+/// The M4 parts of a transaction input whose slices have not landed (installment purchase:
+/// K1, FX exchange: F1, recurring link: R1) answer `NOT_IMPLEMENTED` before anything is read
+/// or written, rather than being ignored.
+fn pending_m4(input: &NewTxInput) -> Option<ApiError> {
+    input.pending_m4_part().map(ApiError::not_implemented)
+}
+
+/// `tx_create` and `tx_update` refuse the M4 types with `pending_m4` before checking.
+const UNCHECKED_M4: &str = "an M4 transaction type reached check_input";
+
 /// Checks the header and amount, then expands the input into its legs.
 fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     let (amount, date, description, memo) = match input {
@@ -548,6 +596,9 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             (&c.amount, &c.date, &c.description, &c.memo)
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
+            return Err(ApiError::internal(UNCHECKED_M4));
+        }
     };
     let mut f = Fields::default();
     // The ledger's one date rule for every entry_date written (X-6 F19).
@@ -576,6 +627,9 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             to: checked_id(&t.to_account_id)?,
             amount,
         },
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
+            return Err(ApiError::internal(UNCHECKED_M4));
+        }
     };
     Ok(Checked {
         entry: tx.expand().map_err(|e| tx_error(Some(input), e))?,
@@ -717,6 +771,10 @@ mod tests {
                 institution: None,
                 number_mask: None,
                 opening_balance: None,
+                credit_limit: None,
+                statement_day: None,
+                due_day: None,
+                linked_account_id: None,
             })
             .unwrap()
             .id;

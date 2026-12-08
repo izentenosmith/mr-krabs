@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { ApiError, type ErrorCode } from "@mr-krabs/api-client";
 import type { FieldValues, Path, UseFormSetError } from "react-hook-form";
 
-import i18n from "@/i18n";
+import { esCL } from "@/i18n/es-CL";
 
 /** Form-level server error, kept under react-hook-form's `root.server` with the code as type. */
 export const SERVER_ERROR = "root.server" as const;
@@ -11,10 +11,23 @@ export function isNotImplemented(error: unknown): boolean {
   return ApiError.from(error).code === "NOT_IMPLEMENTED";
 }
 
+/**
+ * Whether the UI has copy for a dotted i18n key. Read from the bundled catalogue, not the
+ * i18n instance (S6 N2): every language has the same keys, as `en.ts`'s type enforces.
+ */
+function hasCopy(key: string): boolean {
+  let at: unknown = esCL;
+  for (const part of key.split(".")) {
+    if (typeof at !== "object" || at === null || !Object.hasOwn(at, part)) return false;
+    at = (at as Record<string, unknown>)[part];
+  }
+  return typeof at === "string";
+}
+
 /** i18n key of the user-facing copy for an error code (MASTER §9: never the raw code). */
 export function errorCopyKey(code: ErrorCode | string) {
   const key = `errors.code.${code}`;
-  return (i18n.exists(key) ? key : "errors.code.INTERNAL") as "errors.code.INTERNAL";
+  return (hasCopy(key) ? key : "errors.code.INTERNAL") as "errors.code.INTERNAL";
 }
 
 /**
@@ -29,7 +42,7 @@ export function fieldMessage(t: TFunction, key: string | undefined) {
 
 /** Only `errors.field.*` keys with copy: a value naming any other key reads as generic. */
 function hasFieldCopy(key: string) {
-  return key.startsWith("errors.field.") && i18n.exists(key);
+  return key.startsWith("errors.field.") && hasCopy(key);
 }
 
 /**
@@ -47,7 +60,9 @@ export function applyServerErrors<T extends FieldValues>(
   let unmapped = false;
   let generic = false;
   for (const [path, key] of Object.entries(error.fields ?? {})) {
-    const field = fieldMap[path];
+    // An exact wire path first; a dotted path (`description.length`) falls back to its first
+    // segment, so the message still lands under its field (#31 F48).
+    const field = fieldMap[path] ?? fieldMap[path.split(".")[0] ?? ""];
     if (field && key) {
       setError(field, { type: "server", message: key });
       if (!hasFieldCopy(key)) generic = true;

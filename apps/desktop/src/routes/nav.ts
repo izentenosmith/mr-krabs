@@ -1,4 +1,4 @@
-import { ArrowLeftRight, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, CalendarDays, FolderTree, LayoutDashboard, Table2, type LucideIcon } from "lucide-react";
 import type { LinkProps } from "@tanstack/react-router";
 
 import type { esCL } from "@/i18n/es-CL";
@@ -15,5 +15,9 @@ export interface NavItem {
  * (ui-transactions adds "Transacciones").
  */
 export const navItems: NavItem[] = [
+  { to: "/", labelKey: "shell.dashboard", icon: LayoutDashboard },
   { to: "/transactions", labelKey: "shell.transactions", icon: ArrowLeftRight },
+  { to: "/budget", labelKey: "shell.budget", icon: Table2 },
+  { to: "/calendar", labelKey: "shell.calendar", icon: CalendarDays },
+  { to: "/categories", labelKey: "shell.categories", icon: FolderTree },
 ];

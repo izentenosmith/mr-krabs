@@ -63,6 +63,8 @@ pub struct CategoryRow {
     pub parent_id: Option<String>,
     pub kind: String,
     pub name: String,
+    /// `mrk_domain::normalize_name(name)`; live siblings' keys are unique.
+    pub name_key: String,
     pub icon: Option<String>,
     pub is_archived: bool,
     pub sort_order: i64,
@@ -86,12 +88,16 @@ pub struct CategoryMergeWrite {
     pub from: String,
     pub into: String,
     pub reparent: Vec<String>,
+    /// Re-parented children whose own archived flag gets set: they were archived in effect
+    /// before the merge (DEC-63).
+    pub archive: Vec<String>,
     pub move_budget_lines: Vec<String>,
     /// `(target line id, new amount in minor units, absorbed line id)`.
     pub sum_budget_lines: Vec<(String, i64, String)>,
 }
 
-const CATEGORY_COLS: &str = "id, parent_id, kind, name, icon, is_archived, sort_order, deleted";
+const CATEGORY_COLS: &str =
+    "id, parent_id, kind, name, name_key, icon, is_archived, sort_order, deleted";
 
 fn category_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CategoryRow> {
     Ok(CategoryRow {
@@ -99,10 +105,11 @@ fn category_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CategoryRow> {
         parent_id: r.get(1)?,
         kind: r.get(2)?,
         name: r.get(3)?,
-        icon: r.get(4)?,
-        is_archived: r.get(5)?,
-        sort_order: r.get(6)?,
-        deleted: r.get(7)?,
+        name_key: r.get(4)?,
+        icon: r.get(5)?,
+        is_archived: r.get(6)?,
+        sort_order: r.get(7)?,
+        deleted: r.get(8)?,
     })
 }
 
@@ -166,10 +173,17 @@ impl Store {
         Ok(out)
     }
 
-    /// How many live postings, budget lines and child categories reference a category.
+    /// How many rows a merge would re-point (`apply_category_merge`): postings and recurring
+    /// postings (soft-deleted ones too, so a deleted transaction stays restorable), payee
+    /// defaults, payee rules and staged import rows, plus live budget lines and live children.
+    /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT count(*) FROM posting     WHERE deleted = 0 AND category_id = ?1)
+            "SELECT (SELECT count(*) FROM posting                WHERE category_id = ?1)
+                  + (SELECT count(*) FROM recurring_rule_posting WHERE category_id = ?1)
+                  + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
+                  + (SELECT count(*) FROM payee_rule             WHERE set_category_id = ?1)
+                  + (SELECT count(*) FROM import_row             WHERE suggested_category_id = ?1)
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
             [id],
@@ -212,6 +226,9 @@ impl Store {
         };
         for child in &m.reparent {
             set(&tx, "category", "parent_id", child, &m.into)?;
+        }
+        for child in &m.archive {
+            set(&tx, "category", "is_archived", child, &true)?;
         }
         for line in &m.move_budget_lines {
             set(&tx, "budget_line", "category_id", line, &m.into)?;
@@ -268,6 +285,22 @@ impl Store {
 }
 
 impl Write<'_> {
+    /// Inserts a user category and logs it (ADR-0010).
+    pub fn insert_category(&self, c: &CategoryRow) -> Result<()> {
+        self.insert("category", &c.id, Visibility::Household, &category_cols(c))
+    }
+
+    /// Writes a category's editable fields (parent, name, icon, archive flag, position) and
+    /// logs the ones that changed; kind and deletion are never changed here.
+    pub fn update_category(&self, c: &CategoryRow) -> Result<()> {
+        self.update(
+            "category",
+            &c.id,
+            Visibility::Household,
+            &category_cols(c)[2..],
+        )
+    }
+
     /// Inserts the default categories and accounts. Idempotent: a row whose id exists, live
     /// or deleted, is left alone, so deleted seed rows are never resurrected (ADR-0008). Seeds are never logged.
     pub fn seed_defaults(
@@ -319,6 +352,20 @@ impl Write<'_> {
         }
         Ok(report)
     }
+}
+
+/// `id`, `kind`, then the editable columns.
+fn category_cols(c: &CategoryRow) -> [crate::write::Col<'_>; 8] {
+    [
+        ("id", &c.id),
+        ("kind", &c.kind),
+        ("parent_id", &c.parent_id),
+        ("name", &c.name),
+        ("name_key", &c.name_key),
+        ("icon", &c.icon),
+        ("is_archived", &c.is_archived),
+        ("sort_order", &c.sort_order),
+    ]
 }
 
 /// Rows of `table` whose `category_id` is `category`, each with whether a sibling row (same

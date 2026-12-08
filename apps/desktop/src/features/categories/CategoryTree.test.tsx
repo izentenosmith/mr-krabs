@@ -1,0 +1,54 @@
+// Ledger F57: the keyboard model handed to the kit keeps its identity while the rows do.
+import { render } from "@testing-library/react";
+import type { CategoryNodeDto } from "@mr-krabs/api-client";
+import { describe, expect, it, vi } from "vitest";
+
+import * as kit from "@/components/treegrid/useTreegridKeyboard";
+
+import { CategoryTree, type CategoryTreeProps } from "./CategoryTree";
+import { visibleRows } from "./tree";
+
+vi.mock("@/components/treegrid/useTreegridKeyboard", async (actual) => {
+  const real = await actual<typeof kit>();
+  return { ...real, useTreegridKeyboard: vi.fn(real.useTreegridKeyboard) };
+});
+
+const node = (id: string, name: string): CategoryNodeDto => ({
+  id,
+  parentId: null,
+  kind: "expense",
+  name,
+  icon: null,
+  isArchived: false,
+  sortOrder: 0,
+  children: [],
+});
+
+describe("CategoryTree", () => {
+  it("F57: re-rendering with the same rows passes the kit the same model", () => {
+    const rows = visibleRows([node("a", "Alfa"), node("b", "Beta")], "expense", { showArchived: false, collapsed: new Set() });
+    const noop = () => {};
+    const props: CategoryTreeProps = {
+      rows,
+      renaming: null,
+      focusRequest: null,
+      onFocused: noop,
+      onToggle: noop,
+      onAdd: noop,
+      onStartRename: noop,
+      onRename: noop,
+      onCancelRename: noop,
+      onReorder: noop,
+      onMove: noop,
+      onArchive: noop,
+      onDelete: noop,
+    };
+    const hook = vi.mocked(kit.useTreegridKeyboard);
+    const { rerender } = render(<CategoryTree {...props} />);
+    const first = hook.mock.lastCall![0].rows;
+    rerender(<CategoryTree {...props} onFocused={() => {}} />);
+    expect(hook.mock.lastCall![0].rows).toBe(first);
+    rerender(<CategoryTree {...props} rows={[...rows]} />);
+    expect(hook.mock.lastCall![0].rows).not.toBe(first);
+  });
+});

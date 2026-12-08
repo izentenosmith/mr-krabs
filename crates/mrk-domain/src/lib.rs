@@ -5,15 +5,21 @@
 //! grows here milestone by milestone.
 
 pub mod balance;
+pub mod budget;
 pub mod category;
 mod date;
 pub mod entry;
 pub mod ledger;
+pub mod report;
 
 pub use balance::{BalanceRow, account_balances};
+pub use budget::{
+    BudgetChange, BudgetError, parse_budget_amount, plan_copy, plan_set, validate_period,
+};
 pub use category::{
-    BudgetLineRow, BudgetSum, CategoryError, CategoryKind, CategoryNode, MergePlan, normalize_name,
-    plan_merge, validate_kind_change, validate_parent,
+    BudgetLineRow, BudgetSum, CategoryError, CategoryKind, CategoryNode, MergePlan, lineage,
+    move_position, normalize_name, plan_merge, sibling_key, tree_parents, validate_kind_change,
+    validate_parent,
 };
 pub use date::validate_civil_date;
 pub use entry::{
@@ -21,3 +27,9 @@ pub use entry::{
     TxType, UpdatePlan, ensure_unlocked, plan_update, roles,
 };
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
+pub use report::{
+    AccountKind, BudgetMatrix, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth, CategoryTree,
+    Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar, ReportAccount,
+    ReportBudgetLine, ReportCategory, ReportData, ReportError, ReportPosting, Scope, Spending,
+    SpendingRow, TreeRow, View, Viewer, budget_matrix, cash_flow, month_calendar, spending,
+};

@@ -48,7 +48,7 @@ So Mr Krabs is also a project we build together — shaped around our own needs 
 
 ## Status
 
-🏗️ **M0 — foundation ✅.** Workspace, Docker dev environment, CI, first tested core crates and the [UI design system](design-system/mr-krabs/MASTER.md) are in place, along with the libraries M1 builds on. Next: the [M1 vertical slice](docs/07-roadmap.md).
+🏗️ **M0 — foundation ✅ · M1 — vertical slice ✅ · M2 — categories, budgets, plan-vs-real ✅.** Accounts, transactions, editable categories, budgets with plan-vs-real, a month calendar and a dashboard run on one device; see the [roadmap](docs/07-roadmap.md) for what comes next.
 
 ## Quick start (Docker)
 
