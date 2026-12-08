@@ -17,11 +17,28 @@ use crate::api::{
     BreakdownDto, BreakdownRowDto, BudgetMatrixDto, BudgetMatrixQuery, BudgetMatrixRowDto,
     BudgetMatrixSummaryDto, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto, CalendarRowDto,
     CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind, ExcludedDto,
-    MonthCalendarQuery, PercentDto, PlanActualDto, ReportCategoryDto, SpendingQuery, View,
+    MonthCalendarQuery, NetWorthDto, NetWorthQuery, PercentDto, PlanActualDto, ReportCategoryDto,
+    SpendingQuery, UpcomingDto, UpcomingQuery, View,
 };
 use crate::categories::live_categories;
 use crate::support::{command, currency_code, field_error, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
+
+/// M4 reports: contract stubs (REQ-35) until their slices land — `report_upcoming` by P1
+/// (DEC-103 Q7), `report_net_worth` by F2 (DEC-103 Q9).
+impl App {
+    pub fn report_upcoming(&self, _query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
+        command("report_upcoming", || {
+            Err(ApiError::not_implemented("report_upcoming"))
+        })
+    }
+
+    pub fn report_net_worth(&self, _query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
+        command("report_net_worth", || {
+            Err(ApiError::not_implemented("report_net_worth"))
+        })
+    }
+}
 
 impl App {
     pub fn budget_matrix(&self, query: BudgetMatrixQuery) -> Result<BudgetMatrixDto, ApiError> {
@@ -61,6 +78,7 @@ impl App {
                 rows,
                 summary,
                 excluded: excluded_dtos(&m.excluded),
+                converted: Vec::new(),
             })
         })
     }
@@ -98,6 +116,7 @@ impl App {
                     expense: money_dtos(&c.expense_by_day),
                 },
                 excluded: excluded_dtos(&c.excluded),
+                converted: Vec::new(),
             })
         })
     }
@@ -140,6 +159,7 @@ impl App {
                 base_currency: base.to_string(),
                 months,
                 excluded: excluded_dtos(&cf.excluded),
+                converted: Vec::new(),
             })
         })
     }
@@ -179,6 +199,7 @@ impl App {
                 rows,
                 total: MoneyDto::from_money(s.total),
                 excluded: excluded_dtos(&s.excluded),
+                converted: Vec::new(),
             })
         })
     }

@@ -16,6 +16,10 @@ const account: AccountDto = {
   numberMask: null,
   isArchived: false,
   sortOrder: 0,
+  creditLimit: null,
+  statementDay: null,
+  dueDay: null,
+  linkedAccountId: null,
 };
 
 function renderDialog(props: Partial<TxDialogProps> = {}) {
@@ -155,6 +159,9 @@ describe("TxDialog", () => {
         amount: { minor: "1", currency: "CLP", display: "$1" },
         status: "pending",
         deleted: false,
+        recurringRuleId: null,
+        installment: null,
+        toAmount: null,
       },
     });
     expect(d.getByLabelText("Categoría")).toHaveValue("");
@@ -188,6 +195,9 @@ describe("TxDialog", () => {
     amount: { minor: "1", currency: "CLP", display: "$1" },
     status: "pending" as const,
     deleted: false,
+    recurringRuleId: null,
+    installment: null,
+    toAmount: null,
   });
 
   it("with the expense tree unavailable, an edit keeps its category as the current one and saves (X-13 F10)", async () => {

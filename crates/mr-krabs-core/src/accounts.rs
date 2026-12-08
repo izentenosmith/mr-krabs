@@ -66,6 +66,7 @@ impl StoredOpening {
 impl App {
     pub fn account_create(&mut self, input: AccountInput) -> Result<AccountDto, ApiError> {
         command("account_create", || {
+            card_fields_pending(&input)?;
             let me = self.me()?;
             let (row, opening) = account_from_input(None, &input, &me)?;
             self.store.write(|w| {
@@ -86,6 +87,7 @@ impl App {
         input: AccountInput,
     ) -> Result<AccountDto, ApiError> {
         command("account_update", || {
+            card_fields_pending(&input)?;
             let me = self.me()?;
             let existing = self.live_account(&id)?;
             let (row, opening) = account_from_input(Some(&existing), &input, &me)?;
@@ -430,6 +432,15 @@ fn remove_opening(w: &Write<'_>, row: &AccountRow, s: StoredOpening) -> Result<(
     Ok(())
 }
 
+/// Card fields are built by K1: until then an input carrying any answers `NOT_IMPLEMENTED`
+/// before anything is read or written, rather than being ignored.
+fn card_fields_pending(input: &AccountInput) -> Result<(), ApiError> {
+    if input.has_card_fields() {
+        return Err(ApiError::not_implemented("card fields"));
+    }
+    Ok(())
+}
+
 fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
     Ok(AccountDto {
         id: a.id.clone(),
@@ -443,5 +454,10 @@ fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
         number_mask: a.number_mask.clone(),
         is_archived: a.is_archived,
         sort_order: sort_order(a.sort_order)?,
+        // Written and read by K1 (DEC-102 Q4); nothing writes them before it.
+        credit_limit: None,
+        statement_day: None,
+        due_day: None,
+        linked_account_id: None,
     })
 }
