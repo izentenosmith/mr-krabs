@@ -45,9 +45,10 @@ Sección en dólares [Visa Banco USD ▾]
 
 Route `/cards/{accountId}` for a CLP card or a USD card linked to no CLP card, reached from the
 card's row in the sidebar (MASTER §5.1; a linked USD section's row opens its CLP card's page).
-`/cards/{id}` with the id of a linked USD section (a Próximos or Cuotas link carrying the
-section's id) redirects, replacing history, to its CLP card's page. *(proposed, pending owner
-approval; a requirement on K1/P1 to say which card an item belongs to)*
+Links to a card page carry the CLP card's id (a requirement on K1/P1: an item on a linked USD
+section names its CLP card). As a fallback for an old or hand-typed URL, `/cards/{id}` with the
+id of a linked USD section redirects, replacing history, to its CLP card's page. *(proposed,
+pending owner approval)*
 Not a grid page: the window scrolls.
 
 ```
@@ -62,7 +63,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 └────────────────────────────┴─────────────────────────────┘
 ┌ Sección en dólares · Visa Banco USD ────────────────────────┐
 │ Facturado US$120,00 · Ciclo actual US$35,00                  │
-│ ⓘ Incluida en el cupo utilizado, con la última tasa hasta hoy.│
+│ ⓘ Incluida en el cupo utilizado, convertida con la última tasa hasta hoy.│
 └──────────────────────────────────────────────────────────────┘
 ┌ Cuotas pendientes ───────────────────────────────────────────┐
 │ Compra              Categoría  Cuota    Valor cuota  Restante │
@@ -192,14 +193,20 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 - Arriving from the sidebar link: focus stays on the link (MASTER §7.3 R13: sidebar links keep
   focus). "Ver movimientos", "Ir a Resumen" and "Agregar tasas" navigate from content: focus
   lands on the new page's title (R13).
-- "Editar tarjeta" saved or cancelled: focus returns to the "Editar tarjeta" that opened it
-  (R11 b). Opened from the no-cycle tile, whose button unmounts once a statement day is saved:
-  focus goes to the header's "Editar tarjeta" (R11 a). The page refetches `card_summary` (a changed day or limit changes every tile).
-- "Nueva compra en cuotas" saved or cancelled: focus returns to that button (R11 b); the
-  Cuotas card and tiles refetch and gain the new plan; focus does not move into the list (R10).
-- "Ver compra" dialog closed: focus returns to its "Ver compra" button; after Eliminar the
-  plan leaves the list and focus goes to the next row's button, else the previous, else "Nueva
-  compra en cuotas" (R11 a, c).
+Dialog targets (MASTER §7.3 R6, M4/DEC-112: after a success focus moves once the refetch shows
+the result, unless the user moved focus meanwhile, R10; a cancel returns to the opener):
+- **Editar tarjeta saved:** the header's "Editar tarjeta" (whichever of the two opened it: the
+  no-cycle tile's button unmounts once a statement day is saved). **Cancelled:** the button that
+  opened it (R11 b). The page refetches `card_summary` (a changed day or limit changes every
+  tile).
+- **Nueva compra en cuotas saved:** the new plan's "Ver compra" button in Cuotas pendientes,
+  found by the entry id Rust returned; if the plan is not listed (nothing still due), "Nueva
+  compra en cuotas". **Cancelled:** that button.
+- **Ver compra closed** (Cerrar, Esc): its "Ver compra" button. **Eliminar confirmed:** the next
+  row's "Ver compra", else the previous, else "Nueva compra en cuotas" (R11 c).
+- **Rows that vanish without a dialog** (a USD section unlinked on the other device takes its
+  plans out of Cuotas pendientes): focus on one of them goes to the next remaining row's "Ver
+  compra", else the previous, else "Nueva compra en cuotas" (R11 a, c).
 - The card disappears while the page is open (archived on the other device): the "no longer
   available" block replaces the content; if focus was inside the content it goes to the page
   title (R11 d; with the controls hidden there is no primary).

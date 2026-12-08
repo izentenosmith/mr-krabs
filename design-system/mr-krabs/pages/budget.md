@@ -110,10 +110,13 @@ formats them, sign included.)
   category amounts in each installment's month (and, on Calendario, on the purchase's day of
   that month), where no transaction exists; the entry itself is dated on the purchase day. So a
   cell's drill-down list may be empty, or show the whole purchase in its own month, and its
-  total differs from the cell. In either mode the purchase's list row shows what the card owes
-  for it (price + interest, `pages/transactions.md` List rows), while the cell counts the price
-  in the purchase category and the interest in the interest category, so the row's amount is
-  larger than the cell's share. This is expected and not marked in the cell.
+  total differs from the cell. A drill-down row shows **the leg that matched** the filter, its
+  category and amount, through `TxRowDto`'s existing category and amount fields (choosing that
+  leg is K1's `tx_list` behaviour): from the purchase category, the price leg; from the interest
+  category, the interest leg; a zero-interest purchase has no interest leg. Unfiltered, the row
+  shows the card leg (price + interest, `pages/transactions.md` List rows). So in `at_purchase`
+  mode a drill-down total matches its cell, and in `per_installment` mode it differs as above.
+  This is expected and not marked in the cell.
 
 ### Other currencies: converted and no-rate notes (shared; DEC-100 Q3, ADR-0014)
 

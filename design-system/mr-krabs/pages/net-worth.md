@@ -105,8 +105,9 @@ Patrimonio                                            ‹ Noviembre 2026 ›
   title (R11 d) — an override of dashboard.md's "to the stepper", which stays enabled on Resumen.
 - "Agregar tasas" navigates from content: focus lands on Tasas de cambio's title (R13).
 - Toggling Gráfico / Tabla keeps focus on the toggle.
-- "Nueva cuenta" from the empty state: on save or cancel focus returns to it, or, when the page
-  leaves the empty state on save, to the page title (R11 b, d).
+- "Nueva cuenta" from the empty state: cancel → back to it (R11 b). Saved (R6, DEC-112): once
+  the refetch answers, the page title when the page left the empty state (R11 d: the new account
+  has no row here), else back to "Nueva cuenta".
 - A refetch (sync, a new rate) never moves focus (R10); with focus on the plot, the focused month
   stays the same month.
 
@@ -118,7 +119,10 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 
 - **Stepper moved again before the answer:** only the shown month's window is drawn (R9). A new
   window asked by Enter on the plot (inside the region) keeps the previous data with `aria-busy`
-  until it arrives (R9 b); one asked by the stepper (outside) shows "Cargando…" (R9).
+  until it arrives (R9 b), and so do the tiles, which follow the same shown month: one Enter
+  changes both, and neither flashes *(an override of MASTER §7.3 R9 for the tiles, which are
+  outside the plot; proposed, pending owner approval)*; a month asked by the stepper (outside)
+  shows "Cargando…" in both (R9).
 - **Rates added while the page is open** (Tasas de cambio in another window, sync): the next
   refetch moves accounts from the no-rate line to the converted one and changes the totals;
   nothing else moves (R10).

@@ -343,10 +343,14 @@ these rules apply. A page rule that departs from one says "override of MASTER §
 - **R6 — After an inline edit or row action, focus moves only once the screen shows the result
   (budget.md "Saving").** Focus moves to its next target only once the refetched list shows the
   new state; a row target is found by id in the new list, and when it is gone the page's R11
-  target applies. A commit by blur leaves focus wherever the user put it. **Dialogs** follow R11 b
-  at close, not R6: focus returns to the opener at once, without waiting for the refetch. A page
-  target for a dialog applies only when the refetch removes the opener while focus is still on
-  it (R11 a); if the user has moved focus elsewhere meanwhile, nothing moves (R10).
+  target applies. A commit by blur leaves focus wherever the user put it. **Dialogs (M4/DEC-112,
+  following categories.md):** a **cancelled** dialog returns focus to its opener (R11 b,
+  M2/DEC-70). After a **successful** save or delete the dialog closes, focus rests on the opener
+  while the refetch runs (or, if the opener is already gone, on the target as soon as it is
+  shown), and once the refetched list shows the result focus moves to the target the page spec
+  names: the created or saved row (by the id Rust returned); after a delete, the next row, else
+  the previous, else R11 c–d. If the user has moved focus elsewhere meanwhile, nothing moves
+  (R10). Every M4 page names these targets in its **Focus** section.
 
 **Results that arrive after the user moved on**
 
@@ -354,8 +358,9 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   row, cell or dialog that sent it is **no longer shown** — no longer in the page's data (filtered
   out, removed by a refetch, the page or tab changed); a row only scrolled out of a virtualized
   list is still shown — success changes nothing but the refetch; a `VALIDATION` shows its field
-  message as `toast.error`; no input reopens, no dialog reopens, and focus does not move —
-  unless the origin that disappeared held focus, in which case R11 applies (never the body). A
+  message as `toast.error`; no input reopens, no dialog reopens, and focus does not move.
+  *(proposed, pending owner approval)*: when the origin that disappeared held focus, R11 applies
+  (never the body). A
   dialog still open when its answer arrives is shown: R7 does not apply to it, and the page
   says how it closes.
 - **R8 — Leaving a failed edit (M2/DEC-58).** An inline edit that failed `VALIDATION` and that the
@@ -384,8 +389,8 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   DEC-60 ruled this for the report grid; *(proposed, pending owner approval)*: the same for every
   list and card region on M4 pages.
 - **R11 — When the focused element disappears.** In order: (a) the target the page spec names
-  for that action (for example the next row's first control); (b) for a cancelled or closed
-  dialog, the control it was opened from, except that a dialog opened from a treegrid row (its
+  for that action (for example the next row's first control; after a dialog's success, R6); (b)
+  for a cancelled dialog, the control it was opened from, except that a dialog opened from a treegrid row (its
   `Plus` or its actions menu) returns to the row itself (categories.md, M2/DEC-70); in a plain
   table, a dialog opened from a row's menu returns to the row's first focusable control or the
   one the page names; (c) the page's primary button, when it is shown

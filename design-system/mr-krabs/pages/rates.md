@@ -39,8 +39,8 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
   answers the page shows "Cargando…"; if it fails, `ErrorAlert` + "Reintentar" (which retries it)
   replaces the table, and "Nueva tasa" and "Importar CSV" are disabled.
 - **Table:** `fx_rate_list {base: moneda, quote: base}`, newest first (Rust's order). Columns:
-  **Fecha** (`usePeriodNames` day + year, `tabular-nums`), **Valor** ("1 {moneda} = {display}",
-  right-aligned `tabular-nums`, the rate's Rust display), **Origen** (Manual / Importada, from
+  **Fecha** (`usePeriodNames` day + year, `tabular-nums`), **Valor** ("1 {moneda} = {tasa}",
+  right-aligned `tabular-nums`, `FxRateDto.rate`: Rust's es-CL text, shown as received), **Origen** (Manual / Importada, from
   `source`; `fetched` does not occur in M4), and a row-actions cell with a ghost icon
   `MoreHorizontal` "Más acciones para la tasa del {fecha}": "Editar…", separator, "Eliminar" in
   `destructive` text (MASTER §5).
@@ -56,9 +56,8 @@ A `Dialog` "Nueva tasa {moneda}" / "Editar tasa del {fecha}" (MASTER §7.1):
 - **Valor** — text, `inputMode="decimal"`, right-aligned `tabular-nums`, with the prefix
   "1 {moneda} =" and the suffix "{base}" in `muted-foreground`; sent as typed (es-CL decimals,
   "950,12"). Hint "Si ya hay una tasa para esa fecha, se reemplaza." (create only). In edit,
-  Valor starts with the rate's editable text as Rust gives it (full precision, no currency
-  prefix; a requirement on C0's rate row DTO), never with `display`, so saving unchanged keeps
-  the rate exactly.
+  Valor starts with `FxRateDto.rate` (C0: the es-CL text `fx_rate_upsert` takes back), so saving
+  unchanged keeps the rate exactly.
 - Footer "Cancelar" / "Guardar" → `fx_rate_upsert`. `VALIDATION` (rate ≤ 0 or unparsable,
   unknown currency, bad date) under the field Rust names; others the form-level message.
 - Success: the dialog closes, the list refetches; no toast (the row is the feedback).
@@ -67,8 +66,8 @@ A `Dialog` "Nueva tasa {moneda}" / "Editar tasa del {fecha}" (MASTER §7.1):
 
 "Eliminar" opens a small `Dialog` "¿Eliminar la tasa del {fecha}?", body "Los informes usarán la
 tasa anterior más cercana, o ninguna, en las fechas hasta la siguiente tasa." Footer "Cancelar" (outline, default focus) and
-"Eliminar" (`destructive`) → `fx_rate_delete`. No undo: a deleted rate cannot be restored exactly
-from its display (precision and origin), so it is confirmed instead. On success the dialog
+"Eliminar" (`destructive`) → `fx_rate_delete`. No undo: re-creating a deleted rate would record it as
+Manual and lose an Importada origin, so it is confirmed instead. On success the dialog
 closes, the list refetches and a Sonner default toast says "Tasa del {fecha} eliminada".
 `NOT_FOUND` (deleted meanwhile on the other device) is treated as success; other errors are the
 dialog's form-level message.
@@ -157,13 +156,15 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 
 ## Focus (MASTER §7.3)
 
-- **Nueva tasa saved or cancelled:** focus returns to "Nueva tasa" (R11 b).
-- **Editar saved or cancelled:** focus returns to that row's menu button at once (R11 b; R6:
-  dialogs do not wait for the refetch). If the refetch then removes that row while focus is still
-  on its button, focus follows Eliminar's rule (R11 a); if the user moved on, nothing moves (R10).
-- **Eliminar confirmed:** focus goes to the next row's menu button, else the previous, else
-  "Nueva tasa" (R11 a, c). **Cancelled**, or any dialog opened from a row's menu closed: focus
-  returns to that row's menu button (R11 b, plain table).
+Dialog targets (MASTER §7.3 R6, M4/DEC-112: after a success focus moves once the refetched list
+shows the result, unless the user moved focus meanwhile, R10; a cancel returns to the opener):
+- **Nueva tasa saved:** the saved rate's row menu button, found by its date in the refetched list
+  (when the rate is for another currency than the one shown, the list doesn't show it: focus
+  stays on "Nueva tasa"). **Cancelled:** "Nueva tasa" (R11 b).
+- **Editar saved:** that row's menu button, found by date. **Cancelled:** the same button (R11 b).
+- **Eliminar confirmed:** the next row's menu button, else the previous, else "Nueva tasa" if it
+  is enabled, else the page title (R11 c, d). **Cancelled**, or any dialog opened from a row's
+  menu closed without a write: that row's menu button (R11 b, plain table).
 - **Import success:** the dialog closes and focus returns to "Importar CSV" (R11 b). **Import
   rejected:** focus moves to "Elegir archivo…" (the error block is `role="alert"`, so it is read).
 - **Currency switched:** focus stays on the toggle; the table swaps under it.
@@ -180,8 +181,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
   table shows "Cargando…" (the toggle is outside the region, R9).
 - **Delete or edit of a row that is already gone** (deleted or replaced on the other device): a
   delete's `NOT_FOUND` counts as success; an edit re-creates the rate for that date (upsert). If
-  the row is no longer in the refetched list and focus was on it, focus follows Eliminar's rule
-  (R7 → R11 a); otherwise focus does not move (R7).
+  the row is no longer in the refetched list, focus follows Eliminar's targets (R6).
 - **Import in flight:** the dialog cannot close (R4); a second "Elegir archivo…" does nothing
   (R5). The import runs in one SQL transaction (all or nothing), so a late answer is always the
   whole truth: the list refetches only on success.

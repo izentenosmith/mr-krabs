@@ -39,7 +39,9 @@ Ajustes
   *(proposed, pending owner approval)*. While it is in flight the group is `aria-busy` +
   `aria-disabled` and locked (MASTER §7.3 R4): radios have no read-only state and native
   `disabled` would drop focus, so the group ignores its `change` events and arrow keys (the
-  checked radio stays the one being saved) until Rust answers; focus stays on the checked radio. Saved: a
+  checked radio stays the one being saved) until Rust answers; focus stays on the checked radio,
+  and a mouse click on the other radio during the save is ignored too: if the engine moves focus
+  to the clicked radio (Chromium does; WebKit does not), focus is put back on the checked one. Saved: a
   `text-xs text-muted-foreground` `role="status"` line "Guardado" with a `Check` icon at the end
   of the card, kept until the next change. `NOT_IMPLEMENTED`: the choice returns to the saved
   value and the not-available toast shows. Other errors: the choice returns to the saved value

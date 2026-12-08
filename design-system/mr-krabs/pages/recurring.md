@@ -50,6 +50,10 @@ first; each pending row past its window shows its own "Atrasado".)
 - **Amount text** (everywhere on this page and in Próximos): each amount is a Rust `display`;
   the UI only places them in i18n templates — exact "{monto}", approximate "≈ {monto} ± {tolerancia}"
   (the tolerance as Rust's `PercentDto.display`), range "{mín} – {máx}". Never computed in TS.
+- **Prefilled inputs** (Registrar, Editar regla, Crear regla): an amount input starts with the
+  `MoneyDto.display` Rust sent, which Rust's `parse_es_cl` accepts back (M1 #28; TxDialog's
+  edit does the same); Tolerancia starts with the integer `ApproximateAmountDto.tolerancePct`
+  (0–100, C0) as text, never with `PercentDto.display`. TS never strips or reformats either.
 - **Frequency text** comes from C0's structured fields of the rule (frequency, interval, day,
   window), never by parsing the `rrule` string in TS: "Semanal" / "Cada {n} semanas",
   "Mensual, día {d}" / "Cada {n} meses, día {d}" / "Mensual, último día", "Anual, {d} de {mes}" /
@@ -73,16 +77,17 @@ first; each pending row past its window shows its own "Atrasado".)
   the date, `Clock` (14px) + visible "Atrasado" in `warning` (MASTER §2 uses `warning` for a bill outside expectations; it
   is never `destructive`: nothing failed).
 - **Actions:** outline small "Registrar" and ghost small "Omitir". **Only each rule's oldest
-  pending occurrence has them**; a rule's later rows show `text-xs text-muted-foreground`
+  pending occurrence has them** (Rust marks it on each occurrence, a requirement on R1/C0; the UI
+  never groups rows by rule or compares dates); a rule's later rows show `text-xs text-muted-foreground`
   "Primero registra u omite el {fecha}." in the actions cell, because posting or skipping moves
   the rule's next date past that occurrence (DEC-102 Q6). *(proposed, pending owner approval;
   cross-slice ask to R1: confirm that acting on a later occurrence is rejected.)*
-- **Empty:** the card shows one `text-sm text-muted-foreground` line "Todo al día: no hay pagos
-  ni ingresos pendientes." (not the Inbox block: the page's content is the rules list).
+- **Empty:** the card shows one `text-sm text-muted-foreground` line "Todo al día: no hay
+  movimientos recurrentes pendientes." (not the Inbox block: the page's content is the rules list).
 
 ### Registrar (post or link)
 
-"Registrar" opens a `Dialog` "Registrar {nombre}" (MASTER §7.1):
+"Registrar" opens a `Dialog` "Registrar {nombre} · {fecha}" (the occurrence date, MASTER §7.1):
 
 ```
 Registrar Luz · 12 nov
@@ -103,27 +108,34 @@ Cuenta corriente · Servicios básicos — de la regla
   answer `NOT_IMPLEMENTED`, the group is replaced by one `text-xs text-muted-foreground` line "No
   pudimos buscar movimientos ya registrados." and posting a new one still works.
 - **New entry:** **Monto** (`MoneyInput`, the template's currency) preset to the expected amount
-  for exact and approximate rules (Rust's text of `expected`), empty for a range; **Fecha** preset
+  for exact and approximate rules (the expected amount's `display`, "Prefilled inputs" above),
+  empty for a range; **Fecha** preset
   to the occurrence date. Account and category (Desde → Hacia for a transfer, DEC-108) are the template's, shown as text with "— de la
   regla" (change them by editing the rule). Submit "Registrar" → `recurring_post` with the
   confirmed amount and date.
 - **A candidate chosen:** Monto and Fecha are hidden, and the submit button reads "Vincular" →
   `recurring_link` (the entry gains the rule; its amount is not changed).
-- **The chosen candidate is no longer offered** (a candidates refetch without it, or a failed
-  refetch that replaces the group with the "No pudimos…" line): the choice returns to "Registrar
-  un movimiento nuevo", Monto and Fecha show with their presets (or the values typed before), the
-  button reads "Registrar", and focus goes to the group (or, with no group, to Monto).
+- **The chosen candidate is no longer offered** (a candidates refetch without it): the choice
+  returns to "Registrar un movimiento nuevo", Monto and Fecha show with their presets (or the
+  values typed before), the button reads "Registrar", and a form-level message reads "Ese
+  movimiento ya no está disponible." (replacing "Elige otro." if shown). Focus moves to the
+  group only if it was inside the group (R10); otherwise it stays where the user put it. A
+  candidates **refetch** that fails keeps the group as it was, choice included (R9 a); only a
+  first load that fails shows the "No pudimos…" line.
 - On success the dialog closes, the occurrence leaves the list, the rules list refetches (Próxima
   and Último change). No toast: the row leaving and the rule's "Último" are the feedback.
-- **Answers to Registrar / Vincular**, first match wins:
-  1. `VALIDATION` whose `fields` names the amount or the date → under Monto / Fecha; the dialog
+- **Answers to Registrar / Vincular** (the same rules as Omitir's), first match wins:
+  1. `NOT_FOUND`, or a `VALIDATION` after whose refetch the occurrence is no longer in the
+     since-last-run list (posted, linked or skipped elsewhere) → the dialog closes and the message
+     shows as `toast.error` ("Esta fecha ya no está pendiente." for `NOT_FOUND`, else Rust's).
+     Every `VALIDATION` first refetches the list and the candidates; the dialog stays locked (R4)
+     until the refetch answers.
+  2. `VALIDATION` whose `fields` names the amount or the date → under Monto / Fecha; the dialog
      stays open.
-  2. Any other `VALIDATION` → the since-last-run list and the candidates refetch. If the
-     occurrence is no longer in the list (posted, linked or skipped elsewhere), the dialog closes
-     and the message shows as `toast.error` (MASTER §7.3 R7). Otherwise the dialog stays open with
-     the form-level message: for a candidate already linked, "Ese movimiento ya está vinculado.
-     Elige otro."; for anything else, Rust's message (MASTER §7.1).
-  3. `NOT_IMPLEMENTED` → the dialog's not-available message; other errors → the form-level
+  3. Any other `VALIDATION` → the dialog stays open with the form-level message: for a candidate
+     already linked, "Ese movimiento ya está vinculado. Elige otro."; for anything else, Rust's
+     message (MASTER §7.1).
+  4. `NOT_IMPLEMENTED` → the dialog's not-available message; other errors → the form-level
      message (MASTER §7.1).
   Rust rejects posting or linking an occurrence that is no longer open (a cross-slice requirement
   on R1 and C0's error contract); the UI never relies on its own list to prevent a double post.
@@ -134,11 +146,11 @@ Cuenta corriente · Servicios básicos — de la regla
 nada para esta fecha; la regla sigue con la próxima." Footer "Cancelar" (outline, default focus)
 and "Omitir" (primary) → `recurring_skip`. No undo (there is no un-skip command in M4). On
 success the dialog closes and the row leaves the list. While it is in flight the dialog cannot
-close (R4). Answers: `VALIDATION` or `NOT_FOUND` (the occurrence was posted, linked or skipped on
-the other device) → the list refetches, the dialog closes and the message shows as `toast.error`
-(Rust's message; for `NOT_FOUND`, "Esta fecha ya no está pendiente."); `NOT_IMPLEMENTED` → the
-dialog's not-available message, the dialog stays; other errors → the form-level message, the
-dialog stays (MASTER §7.1). Focus after a close follows "Focus" below.
+close (R4). Answers follow Registrar's list (items 1, 3 and 4): `NOT_FOUND`, or a `VALIDATION`
+after whose refetch the occurrence is gone → the dialog closes with `toast.error`; any other
+`VALIDATION` (for example a later occurrence that R1 rejects) → the form-level message, the
+dialog stays; `NOT_IMPLEMENTED` → the dialog's not-available message; other errors → the
+form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 
 ## Reglas
 
@@ -184,11 +196,16 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   take the place of Cuenta and Categoría; a posted occurrence is a transfer like the M1 one (it
   counts as saved when Hacia is a savings or investment account, M2/DEC-29 Q7, computed in Rust).
   Monto is in Desde's currency. Which account pairs are allowed (the same account twice, two
-  currencies) is Rust's `VALIDATION`, shown under the field it names. Switching Tipo to or from
-  Transferencia keeps the hidden fields' values for switching back; only the shown fields are
-  sent.
+  currencies) is Rust's `VALIDATION`, shown under the field it names.
+- **Switching Tipo**, in this order: (1) hidden fields keep their values for switching back
+  (Cuenta and Categoría while Transferencia shows; Desde and Hacia otherwise); (2) Categoría is
+  cleared whenever the picker it shows in changes kind — expense (Gasto fijo, Suscripción) ↔
+  income (Ingreso) — counted from the last kind that showed it, so Ingreso → Transferencia →
+  Gasto fijo clears it and Gasto fijo ↔ Suscripción keeps it; (3) Monto, Mínimo and Máximo are
+  cleared when the amount's currency changes (Cuenta's vs Desde's), because a typed amount means
+  nothing in another currency. Only the shown fields are sent.
 - **Cuenta** (live accounts) and **Categoría** (the expense picker for Gasto fijo and
-  Suscripción, the income picker for Ingreso; switching Tipo between them clears Categoría).
+  Suscripción, the income picker for Ingreso; Switching Tipo above).
 - **Descripción** (optional, the posted entry's description), hint "Se usa al registrar."
 - **Frecuencia**: native `<select>` Semanal / Mensual / Anual (`WEEKLY|MONTHLY|YEARLY`, the
   DEC-102 Q6 subset); **Cada** (text, `inputMode="numeric"`, width 4rem; INTERVAL ≥ 1 is Rust's
@@ -232,6 +249,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 - **Crear regla** opens the editor in create mode prefilled from the suggestion (name =
   description, kind Gasto fijo for an expense category or Ingreso for income, account, category,
   frequency, day, window, amount mode and amounts, Próxima fecha = Rust's next expected date).
+  Detection proposes expense and income patterns only (DEC-103 Q8 scans category legs); a
+  transfer rule is created from "Nueva regla" (a requirement on R1: `recurring_detect` returns no
+  transfer pattern).
   Saving creates the rule and removes the suggestion from the card.
 - **Descartar** calls `recurring_dismiss` (kept on this device only, DEC-103 Q8) and removes the
   row. No toast, no undo.
@@ -242,8 +262,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 - Once per app launch, after `recurring_since_last_run` answers with at least one occurrence, a
   banner sits at the top of the content column, above the page header row, on every page except
   Recurrentes: a bordered `Card` row (`bg-card`, `p-3`, `text-sm`), Lucide `Repeat` (16px,
-  `muted-foreground`), "Tienes {n} pagos o ingresos recurrentes pendientes desde la última vez."
-  (singular "1 pago o ingreso recurrente pendiente"), a link-styled ghost small "Revisar" (a
+  `muted-foreground`), "Tienes {n} movimientos recurrentes pendientes desde la última vez."
+  (singular "Tienes 1 movimiento recurrente pendiente desde la última vez.", DEC-108: transfers
+  count too), a link-styled ghost small "Revisar" (a
   TanStack `Link` to Recurrentes), and a ghost icon `X` "Ocultar aviso".
 - Its text sits in a visually hidden `role="status"` region that is filled once, when the banner
   first appears in a launch, so it is announced once; later count changes update the visible text
@@ -287,8 +308,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | post | Registrar | Record |
 | skip | Omitir | Skip |
 | act on oldest first | Primero registra u omite el {fecha}. | First record or skip {date}. |
-| all clear | Todo al día: no hay pagos ni ingresos pendientes. | All caught up: nothing pending. |
-| post title | Registrar {nombre} | Record {name} |
+| all clear | Todo al día: no hay movimientos recurrentes pendientes. | All caught up: no recurring transactions pending. |
+| post title | Registrar {nombre} · {fecha} | Record {name} · {date} |
 | already recorded | ¿Ya está registrado? | Already recorded? |
 | post new | Registrar un movimiento nuevo | Record a new transaction |
 | searching | Buscando movimientos… | Looking for transactions… |
@@ -328,6 +349,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | fields | Nombre / Tipo / Cuenta / Categoría / Descripción / Frecuencia / Cada / Día / Próxima fecha / Ventana / Monto / Tolerancia / Mínimo / Máximo | Name / Type / Account / Category / Description / Frequency / Every / Day / Next date / Window / Amount / Tolerance / Minimum / Maximum |
 | description hint | Se usa al registrar. | Used when recording. |
 | units | semanas / meses / años / días | weeks / months / years / days |
+| units (1) | semana / mes / año / día | week / month / year / day |
 | last day | Último día | Last day |
 | day hint | Si el mes es más corto, se usa su último día. | In shorter months, the last day is used. |
 | weekly hint | Se repite el mismo día de la semana que la próxima fecha. | Repeats on the next date's weekday. |
@@ -339,7 +361,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | n entries | {n} movimientos | {n} transactions |
 | create rule / dismiss | Crear regla / Descartar | Create rule / Dismiss |
 | no suggestions | No encontramos patrones nuevos en los últimos 12 meses. | No new patterns in the last 12 months. |
-| banner | Tienes {n} pagos o ingresos recurrentes pendientes desde la última vez. | You have {n} recurring payments or income pending since last time. |
+| banner | Tienes {n} movimientos recurrentes pendientes desde la última vez. | You have {n} recurring transactions pending since last time. |
+| banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
 | banner one | Tienes 1 pago o ingreso recurrente pendiente desde la última vez. | You have 1 recurring payment or income pending since last time. |
 | review / hide | Revisar / Ocultar aviso | Review / Hide notice |
 
@@ -352,27 +375,33 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 
 ## Focus (MASTER §7.3)
 
-- **Registrar / Omitir done:** the dialog closes and focus returns to the button that opened it
-  at once (R6: dialogs follow R11 b). When the refetch then removes that row and focus is still on
-  that button, focus goes to the "Registrar" of the first actionable row at or after the row's
-  former position, else the last actionable row before it, else "Nueva regla" if it is enabled,
-  else the page title (R11 a, c, d). If the user has moved focus meanwhile, nothing moves (R10).
-  (A rule's next row that just became actionable is reached the same way, by position, never by
-  jumping to it.)
-- **Registrar / Omitir cancelled:** focus returns to the button that opened it (R11 b); if a sync
-  refetch removed that row while the dialog was open, focus follows "done".
+Dialog targets follow MASTER §7.3 R6 (M4/DEC-112): after a success, focus moves once the
+refetched list shows the result, unless the user moved focus meanwhile (R10); a cancel returns to
+the opener. "**The since-last-run target**" below means: the "Registrar" of the first actionable
+row at or after the done row's former position, else the last actionable row before it, else
+"Nueva regla" if it is enabled, else the page title (R11 c, d). (A rule's next row that just
+became actionable is reached the same way, by position, never by jumping to it.)
+- **Registrar / Omitir done** (success, or a close for an occurrence that is gone): the
+  since-last-run target. When the opener row is already gone at close (removed by a sync refetch
+  while the dialog was open), focus goes to that target at once, since there is no opener to rest
+  on.
+- **Registrar / Omitir cancelled:** the button that opened it (R11 b); if that row is gone, the
+  since-last-run target.
 - **Eliminar… from the row menu, cancelled:** focus goes to that row's menu button (R11 b, plain
   table). **Eliminar from the editor:** the confirmation opens over the editor; cancelling it
   returns focus to the editor's "Eliminar"; confirming closes both and focus follows "Rule
   deleted".
-- **Editor saved or cancelled:** focus returns to its opener ("Nueva regla", the rule's name
-  button, the row's menu button when opened from "Editar…", or "Crear regla" — when "Crear regla"'s suggestion
-  left the card on save, to the next suggestion's "Crear regla", else the previous one's, else
-  "Buscar patrones", as Descartar). A Sugerencias card whose last suggestion was used or discarded
+- **Editor saved:** from "Nueva regla", the new rule's name button (by the id Rust returned);
+  from a rule's name button or "Editar…", that rule's name button; from "Crear regla", the next
+  suggestion's "Crear regla", else the previous one's, else "Buscar patrones", as Descartar. When
+  the Sugerencias card the editor came from was replaced meanwhile (a second Buscar patrones),
+  "Buscar patrones" wins: the old card's rows no longer exist. **Cancelled:** its opener ("Nueva
+  regla", the name button, the row's menu button, or "Crear regla"); if that opener is gone,
+  "Buscar patrones" for a suggestion, else "Nueva regla" if enabled, else the title. A Sugerencias card whose last suggestion was used or discarded
   shows one `text-sm text-muted-foreground` line "No quedan sugerencias por revisar." *(proposed,
   pending owner approval)*
-- **Rule deleted:** focus goes to the next rule's name button, else the previous, else "Nueva
-  regla" if it is enabled, else the page title (R11 a, c, d).
+- **Rule deleted** (after the refetch, R6): the next rule's name button, else the previous, else
+  "Nueva regla" if it is enabled, else the page title (R11 c, d).
 - **Descartar:** the next suggestion's "Crear regla", else the previous, else "Buscar patrones".
 - **Buscar patrones answered:** focus stays on the button; the new card is announced by its
   heading when reached (no live region; R10: an answer never pulls focus).

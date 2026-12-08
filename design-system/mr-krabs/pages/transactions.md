@@ -161,21 +161,21 @@ Total $627.000 · Intereses $27.000
 
 Opening an `installment_purchase` or `fx_exchange` transaction from the list shows the dialog in
 a read-only summary: the type's fields as text (no inputs), the preview from the stored
-installments for a purchase, one `text-sm text-muted-foreground` line "Para cambiarla, elimínala
-y regístrala de nuevo.", and the footer "Eliminar" (ghost destructive, left) + "Cerrar" (outline).
+installments for a purchase, one `text-sm text-muted-foreground` line "Para cambiar este
+movimiento, elimínalo y regístralo de nuevo.", and the footer "Eliminar" (ghost destructive, left) + "Cerrar" (outline).
 Eliminar is M1's delete with its undo toast. To change one, the user deletes it and enters it
 again (DEC-109: there is no update path for these kinds in M4).
 
 ## List rows
 
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
-  category, amount = the card leg's `display` (what the card owes for it: price + interest, larger
-  than the purchase category's share in reports, budget.md Drill-down); after the description a
+  category, amount = the card leg's `display` (what the card owes for it: price + interest; a
+  drill-down row shows the matched leg instead, budget.md Drill-down); after the description a
   `text-xs text-muted-foreground` "{n} cuotas". The interest leg is in the same entry; the row does not
-  split it. When the list is filtered by a category (a drill-down) that is the entry's interest
-  category, the row shows that category and the interest leg's `display` instead (a requirement
-  on C0's `TxRowDto`: the row carries the category and amount of the leg that matched the
-  filter).
+  split it. When the list is filtered by a category (a drill-down), the row shows the leg that
+  matched — the purchase category with the price leg, or the interest category with the interest
+  leg — through `TxRowDto`'s existing category and amount fields; choosing that leg is K1's
+  `tx_list` behaviour.
 - **FX exchange:** as a transfer between own accounts (MASTER §2: `muted-foreground`, `⇄`, no
   sign), description defaulting to "Cambio de moneda", the amount cell "{sale} → {entra}" with
   both `display` strings as received. A requirement on C0's `TxRowDto`: an FX exchange carries
@@ -210,7 +210,7 @@ again (DEC-109: there is no update path for these kinds in M4).
 | out amount | Monto que sale | Amount out |
 | to | Hacia | To |
 | in amount | Monto que entra | Amount in |
-| read-only hint | Para cambiarla, elimínala y regístrala de nuevo. | To change it, delete it and record it again. |
+| read-only hint | Para cambiar este movimiento, elimínalo y regístralo de nuevo. | To change this transaction, delete it and record it again. |
 | close | Cerrar | Close |
 | n installments | {n} cuotas | {n} installments |
 | fx default description | Cambio de moneda | Currency exchange |
@@ -226,10 +226,12 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 ## Focus (MASTER §7.3)
 
-- Opening, closing and saving follow M1: on save or cancel the dialog closes and focus returns
-  to its opener at once (Nuevo, the calendar cell, the edited row) (R11 b; dialogs do not wait for
-  the refetch, R6). If the refetch then removes the opener row (its date moved out of the
-  filter), focus goes to the next row, else the previous, else "Nuevo" (R11 a, c).
+- Opening, closing and saving keep M1's built rule, which M4 extends rather than rebuilds: on
+  save or cancel the dialog closes and focus returns to its opener (Nuevo, the calendar cell, the
+  edited row). *(Override of MASTER §7.3 R6 / M4-DEC-112 for the M1 transaction dialog: its save
+  target is the opener, which is the page target it names; proposed, pending owner approval.)* If the refetch then removes the
+  opener row (its date moved out of the filter) while focus is on it, focus goes to the next row,
+  else the previous, else "Nuevo" (R11 a, c).
 - Switching type keeps focus on the type radio; fields that appear or disappear never take it.
 - Late presets never move focus and never overwrite a value the user already set: if the last
   interest category or the household's `budgetMode` arrives after the user chose a value in that
@@ -238,8 +240,9 @@ again (DEC-109: there is no update path for these kinds in M4).
 - Guardar with a required field empty: the first such field takes focus (the form's shape
   check, as M1). Rust's `VALIDATION`: the fields it names show their errors (MASTER §7.1) and
   focus stays on Guardar, as M1.
-- Read-only summary: focus starts on "Cerrar"; after Eliminar the dialog closes and focus goes
-  to the next row of the list it was opened from, else the previous, else that page's primary
+- Read-only summary: focus starts on "Cerrar"; after Eliminar the dialog closes and, once the
+  refetch shows the row gone (R6, DEC-112), focus goes to the next row of the list it was opened
+  from, else the previous, else that page's primary
   ("Nuevo" on Transacciones, "Nueva compra en cuotas" on the card page) (R11 a, c). The dialog
   takes that fallback from its opener; it has none of its own.
 
@@ -255,7 +258,8 @@ again (DEC-109: there is no update path for these kinds in M4).
 ## Late results
 
 - **Preview out of order:** only the answer for the current field values is shown; the previous
-  preview stays visible with `aria-busy` until it arrives — an override of MASTER §7.3 R9: the
+  preview stays visible with `aria-busy` until it arrives — an override of MASTER §7.3 R9
+  *(proposed, pending owner approval)*: the
   fields are outside the region, but swapping to "Cargando…" after every debounce would flash
   the schedule while the user types.
 - **Save in flight:** the dialog cannot be closed and Guardar is `aria-disabled` + `aria-busy`

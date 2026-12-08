@@ -182,7 +182,8 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 - **A card installment is part of that card's payment** (the billed amount includes the
   installments due that month, DEC-102 Q4), so a Cuota row whose card's payment is also listed
   shows, under its name, `text-xs text-muted-foreground` "Incluida en el pago de {tarjeta}." and
-  its amount in `muted-foreground`, so the list is not read as two debts. Which card a Cuota
+  its amount in `muted-foreground` (an override of MASTER §2's report rule below, proposed with
+  the rest of this bullet), so the list is not read as two debts. Which card a Cuota
   belongs to and whether its payment is in the list come from P1's item (a requirement on P1);
   the UI never compares amounts or dates. *(proposed, pending owner approval)*
 - At most 8 rows *(proposed, pending owner approval)*; when Rust returns more items, a last line `text-xs text-muted-foreground` "y {n}
