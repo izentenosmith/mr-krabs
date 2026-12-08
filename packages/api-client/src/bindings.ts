@@ -754,7 +754,11 @@ export type NetWorthQuery = {
 	view: View,
 };
 
-/**  A new (or edited) two-leg transaction; core expands it into balanced postings (design Q1). */
+/**
+ *  A new two-leg transaction, or the replacement for an existing expense, income or transfer;
+ *  core expands it into balanced postings (design Q1). Installment purchases and FX exchanges
+ *  are create-only: once saved they are read-only (DEC-109).
+ */
 export type NewTxInput = {
 	type: "expense",
 } & CategoryTxInput | {
@@ -763,15 +767,17 @@ export type NewTxInput = {
 	type: "transfer",
 } & TransferInput | 
 /**
- *  A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Built by K1; until then
- *  `tx_create`/`tx_update` answer `NOT_IMPLEMENTED` and write nothing.
+ *  A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109): once K1
+ *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
+ *  both answer `NOT_IMPLEMENTED` and write nothing.
  */
 {
 	type: "installment_purchase",
 } & InstallmentPurchaseInput | 
 /**
- *  A currency exchange between two accounts (DEC-104 Q10). Built by F1; until then
- *  `NOT_IMPLEMENTED`.
+ *  A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
+ *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
+ *  both answer `NOT_IMPLEMENTED`.
  */
 {
 	type: "fx_exchange",
