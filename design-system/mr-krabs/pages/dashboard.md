@@ -18,7 +18,7 @@ Resumen                                              ‹ Noviembre 2026 ›
 │ 12,7 % de los ingresos   │                          │
 └──────────────────────────┴──────────────────────────┘
 ┌ Flujo de caja · dic 2025 – nov 2026 ──────────── [Gráfico | Tabla] ┐
-│ ⓘ excluded-currency line for dic 2025 – nov 2026, if any            │
+│ ⓘ other-currency notes for dic 2025 – nov 2026, if any              │
 │ ■ Ingresos  ■ Gastos  ■ Ahorro e inversión  ─● Flujo libre         │
 │   ▮   ▮   ▮   ▮ …                                       above zero │
 │ ──────────────────────────────────────────────────── 0             │
@@ -37,7 +37,7 @@ Resumen                                              ‹ Noviembre 2026 ›
   (`report_cash_flow {from, to}`, the window from the period helper, MASTER §5.4).
 - Sections stack vertically, 24px apart, each a `Card` (border, no shadow, `p-4`); title
   `text-base font-semibold`, the period after it in `text-sm text-muted-foreground`.
-- **Excluded currencies (shared):** the cash-flow card shows its DTO's notice naming its
+- **Other-currency notes (shared, budget.md):** the cash-flow card shows its DTO's notice naming its
   12-month window; "Gastos por grupo" shows its own, naming the month. The tiles show none (the
   cash-flow DTO's count spans 12 months, not the tile's month).
 
@@ -140,3 +140,102 @@ Per card: "Cargando…" with `aria-busy`. **No amounts** (every amount in that c
 with an outline small link-button "Ir a Transacciones" (there is no page primary to point at).
 `NOT_IMPLEMENTED`: the Hourglass block. Load error: `ErrorAlert` + "Reintentar". One card
 failing does not hide the others; the tiles follow the cash-flow card's state.
+
+---
+
+# M4: "Próximos" (report_upcoming)
+
+> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U2
+> `feat/ui-recurring` (DEC-105).
+
+DEC-103 Q7. Data: `report_upcoming {days}` → C0's upcoming DTO (field names are C0's). Kit:
+`usePeriodNames`, `notAvailableToast`. Amount text follows `pages/recurring.md` ("Amount text":
+exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
+
+## Layout
+
+```
+┌ Próximos · 30 días ───────────────────────────────────────────────┐
+│ ⏱ Atrasado  5 nov   Arriendo             Gasto fijo  $650.000      │
+│             12 dic  Luz                  Gasto fijo  $35.000 – $60.000 │
+│             15 dic  Visa Banco — pago    Tarjeta     $412.300      │
+│             15 dic  Refrigerador 3 de 6  Cuota       $104.500      │
+│             20–25 dic Sueldo             Ingreso     ≈ $3.000.000 ± 5 % │
+│                                              Ver recurrentes →     │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+- A `Card` placed **after the stat tiles and before the cash-flow chart** (it is about what to do
+  now) *(proposed, pending owner approval)*. Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
+- `days` = 30 *(proposed, pending owner approval)*; the card does not follow the period stepper
+  (it is always "from today"), and says so by its title.
+- Rows (36px, `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
+  (a window shows "{d1}–{d2} {mes}", or "{d1} {mes1}–{d2} {mes2}" across months). An occurrence
+  whose date has passed but whose window is still open is **due**, not overdue: it is listed with
+  its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching
+  Recurrentes' overdue rule); name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
+  `RefreshCw`, Ingreso `HandCoins`, Transferencia `ArrowLeftRight` (DEC-108), Tarjeta
+  `CreditCard` for a card's next due date with its billed amount, Cuota `CalendarClock` for an
+  installment due — named "{compra} {k} de {n}"),
+  amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
+  Recurrentes.
+- **A card installment is part of that card's payment** (the billed amount includes the
+  installments due that month, DEC-102 Q4), so a Cuota row whose card's payment is also listed
+  shows, under its name, `text-xs text-muted-foreground` "Incluida en el pago de {tarjeta}." and
+  its amount in `muted-foreground` (an override of MASTER §2's report rule below, proposed with
+  the rest of this bullet), so the list is not read as two debts. Which card a Cuota
+  belongs to and whether its payment is in the list come from P1's item (a requirement on P1);
+  the UI never compares amounts or dates. *(proposed, pending owner approval)*
+- At most 8 rows *(proposed, pending owner approval)*; when Rust returns more items, a last line `text-xs text-muted-foreground` "y {n}
+  más", n being the items not shown (a count of list items, not money).
+- Each row's name is a link: rules → Recurrentes, a card's due date and installments → that
+  card's page (`pages/cards.md`). Under the list, a ghost small link "Ver recurrentes".
+- **Not money in a report grid:** amounts are `foreground` as MASTER §2's report rule; income is
+  not colored.
+
+## States (MASTER §7.2)
+
+- Loading: "Cargando…" with `aria-busy` in the card. Empty: `text-sm text-muted-foreground`
+  "Nada pendiente en los próximos {n} días." (no Inbox block: the card is not the page's main
+  content). `NOT_IMPLEMENTED`: the Hourglass block in the card. Load error: `ErrorAlert` +
+  "Reintentar". One card failing never hides the others (as M2's cards).
+
+## Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| title | Próximos | Upcoming |
+| days | · {n} días | · {n} days |
+| overdue | Atrasado | Overdue |
+| kind card / installment / transfer | Tarjeta / Cuota / Transferencia | Card / Installment / Transfer |
+| installment in card payment | Incluida en el pago de {tarjeta}. | Included in the {card} payment. |
+| kind bill / subscription / income | Gasto fijo / Suscripción / Ingreso | Bill / Subscription / Income |
+| window date | {d1}–{d2} {mes} / {d1} {mes1}–{d2} {mes2} | {month} {d1}–{d2} / {month1} {d1}–{month2} {d2} |
+| card due name | {tarjeta} — pago | {card} — payment |
+| installment name | {compra} {k} de {n} | {purchase} {k} of {n} |
+| more | y {n} más | and {n} more |
+| see recurring | Ver recurrentes | See recurring |
+| empty | Nada pendiente en los próximos {n} días. | Nothing pending in the next {n} days. |
+
+## Keyboard
+
+- Plain list: each row's link is a tab stop, then "Ver recurrentes". No roving focus.
+
+## Focus (MASTER §7.3)
+
+- The card never takes focus by itself. A refetch (after a post on Recurrentes, sync) keeps focus
+  on the same row's link by its item id if focus was inside the card, else the nearest row, else
+  "Ver recurrentes" (R10, R11 a); with no rows left, "Ver recurrentes" stays and takes it.
+- Its links navigate from content: focus lands on the new page's title (MASTER §7.3 R13).
+- When the card swaps to "Reintentar" while focus was in it, focus moves to "Reintentar" (as
+  dashboard.md's chart rule).
+
+## Scrolling
+
+- Window scroll, as the rest of Resumen (R1); the card never scrolls inside (8 rows at most).
+
+## Late results
+
+- The card is independent of the stepper, so a step never refetches it; every refetch has the same
+  input (`days`), so the previous rows stay under `aria-busy` while it loads (R9 a), and only the
+  latest answer is shown.

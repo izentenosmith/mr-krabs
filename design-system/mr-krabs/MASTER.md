@@ -178,6 +178,15 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   A personal account shows the `User` icon in `scope-personal` with a visually hidden
   "Personal" label. An edit button (ghost icon `Pencil`, `aria-label` "Editar {name}") is
   in the tab order and visible on row hover or focus.
+- **Card rows (M4, `pages/cards.md`):** a `credit_card` row's name is a link to its card page
+  (`/cards/{accountId}`), `text-foreground`, underline on hover and focus, with §5's active style
+  on the row while that page is shown. A card's USD section (its own USD `credit_card` account,
+  the two linked by `linkedAccountId`, DEC-102 Q4) keeps its own row, right under its card; its
+  link opens **the CLP card's page** (`/cards/{clpAccountId}`), where the section is shown. A
+  USD card linked to no CLP card is a card of its own and opens its own page. Other account rows
+  are unchanged (they have no page in M4). While the CLP card's page is shown only the CLP row
+  takes the active style and `aria-current="page"`; the USD row stays plain. *(proposed, pending
+  owner approval)*
 - Archived toggle: ghost small button at the end of the section, "Mostrar archivadas" /
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
@@ -201,8 +210,13 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 ### 5.4 Pages and period stepper (M2)
 - **Sidebar order** (Lucide icon): Resumen (`LayoutDashboard`) · Transacciones
   (`ArrowLeftRight`) · Presupuesto (`Table2`) · Calendario (`CalendarDays`) · Categorías
-  (`FolderTree`). Importar and Reportes join when their milestones land. Items use §5's
-  active style.
+  (`FolderTree`) · Recurrentes (`Repeat`, M4) · Patrimonio (`Landmark`, M4) · Tasas de cambio
+  (`Coins`, M4). Ajustes (`Settings`, M4) is not in this list: it is a ghost icon button on the
+  sidebar footer's sync-status line, before the language toggle (§5.3), with `aria-label`
+  "Ajustes"; while its page is shown it takes §5's active style as far as an icon button can:
+  the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav rows).
+  Importar and Reportes join when their milestones land. Items use §5's active style.
+  *(The three M4 items and the Ajustes button are proposed, pending owner approval.)*
 - **Period stepper** (Presupuesto, Calendario, Resumen): in the page's header row, a
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
   ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
@@ -224,8 +238,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   still validates every period and date. It never touches money and never formats a
   percentage (those arrive as `PercentDto.display`).
 - **Shared page rules** (matrix, calendar and dashboard pages in `pages/`): row semantics,
-  sticky rules, section rows, drill-down, credits and the excluded-currency notice
-  (DEC-29 Q8) are specified once in `pages/budget.md` and reused.
+  sticky rules, section rows, drill-down, credits and the other-currency notes
+  (converted / no rate, DEC-100 Q3) are specified once in `pages/budget.md` and reused.
 
 ## 6. Motion
 
@@ -280,6 +294,118 @@ Lists over 50 rows are virtualized (NFR-05).
 - **Not yet available from an action outside a form** (an in-cell edit, a copy, a keyboard move answering `NOT_IMPLEMENTED`): Sonner default toast (never `toast.error`) with the `Hourglass` icon and "Aún no disponible" + "Esta función llega en una próxima versión."
 - **Cell error popover** (an in-cell edit answering `VALIDATION`): a popover anchored under the cell (`bg-popover`, border, `shadow-md`, `text-xs`) with `CircleAlert` + the field message in `text-destructive`. It never takes focus (the input keeps it). The input has `aria-invalid` and `aria-describedby` pointing at it (as §7.1), so the message is read whenever focus returns to the input; the popover is `role="alert"` only when focus never left the input (Enter commit), so it is announced once either way. It closes when the edit is committed, cancelled, or its text changes.
 - **Undo toast:** Sonner default toast. The text says what happened ("Transacción eliminada"), with one `Deshacer` action and an 8 s duration.
+
+### 7.3 Async results and focus (M4)
+
+Every answer from Rust arrives later than the action that asked for it, and by then the user
+may have typed, moved, closed or navigated. These rules say where focus goes and what the screen
+shows when an answer arrives. They generalise M2's rulings and the M2 specs built on them, each
+cited. A rule or part marked *(proposed, pending owner approval)* is a generalisation no ruling
+makes. **Scope:** pages and page additions specified from M4 on have three mandatory sections —
+**Focus**, **Scrolling**, **Late results** — that apply these rules by number (R1…R13) and state
+every page-specific case. The M2 pages (Presupuesto, Calendario, Categorías, Resumen's M2 cards,
+Transacciones' M1/M2 parts) keep the rules their own specs state; where those specs are silent
+these rules apply. A page rule that departs from one says "override of MASTER §7.3 Rn" and why.
+
+**Scrolling**
+
+- **R1 — Who scrolls (M2/DEC-48).** The grid pages listed in §5 (Presupuesto, Calendario,
+  Categorías) are bounded to the window and their grid scrolls inside its own region on both
+  axes (`GridPage` + `GridRegion`). Every other page scrolls with the window. M4 adds no grid
+  page. Each page's **Scrolling** section names which it is.
+- **R2 — A grid card may fit its rows (M2/DEC-54, Categorías).** DEC-54 made Categorías' card fit
+  its rows (`flex min-h-0 flex-col` without `flex-1`). *(proposed, pending owner approval)*: any
+  later grid page whose grid is usually short may do the same, saying so in its spec.
+- **R3 — Long lists virtualize in their scroll region (§7, NFR-05).** Over 50 rows: a list in a
+  window-scrolled page uses the window as its scroll element (as Transacciones); a list in a
+  bounded region uses `useTreegridVirtualRows`, which keeps the roving-stop row rendered at any
+  scroll position (kit interface §6a). *(proposed, pending owner approval)*: a window-scrolled
+  list on a page specified from M4 on keeps the row holding focus rendered too, and re-measures
+  its offset when content above it changes height (a banner).
+
+**Writes in flight**
+
+- **R4 — A pending write locks what sent it (categories.md "Saving", from M2/DEC-57).** From the
+  moment an inline edit is committed until Rust answers, its input is read-only with `aria-busy`,
+  and Esc, Enter and typing do nothing to it. *(proposed, pending owner approval, following
+  §5.4's period-label button)*: a button that started a write keeps focus and is `aria-disabled`
+  + `aria-busy` (never native `disabled`, which drops focus); a control that cannot be made
+  read-only natively (a radio group) ignores its change and arrow keys instead. *(proposed,
+  pending owner approval, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
+  its overlay or "Cancelar". Other parts of the page stay usable.
+- **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** categories.md
+  rules that no rename starts on any row while one is in flight. *(proposed, pending owner
+  approval)*: on a page specified from M4 on, while one inline edit or row action is in flight,
+  no other that sends **the same command** can start on that page (its triggers do nothing,
+  without an error); different commands do not block each other unless the page says so. A
+  dialog may open while a row action is still in flight; the row action's
+  answer then follows R7 for its row and never moves focus out of the dialog.
+- **R6 — After an inline edit or row action, focus moves only once the screen shows the result
+  (budget.md "Saving").** Focus moves to its next target only once the refetched list shows the
+  new state; a row target is found by id in the new list, and when it is gone the page's R11
+  target applies. A commit by blur leaves focus wherever the user put it. **Dialogs (M4/DEC-112,
+  following categories.md):** a **cancelled** dialog returns focus to its opener (R11 b,
+  M2/DEC-70). After a **successful** save or delete the dialog closes, focus rests on the opener
+  while the refetch runs (or, if the opener is already gone, on the target as soon as it is
+  shown), and once the refetched list shows the result focus moves to the target the page spec
+  names: the created or saved row (by the id Rust returned); after a delete, the next row, else
+  the previous, else R11 c–d. If the user has moved focus elsewhere meanwhile, nothing moves
+  (R10). Every M4 page names these targets in its **Focus** section.
+
+**Results that arrive after the user moved on**
+
+- **R7 — The origin is gone (categories.md, from M2/DEC-57).** When an answer arrives and the
+  row, cell or dialog that sent it is **no longer shown** — no longer in the page's data (filtered
+  out, removed by a refetch, the page or tab changed); a row only scrolled out of a virtualized
+  list is still shown — success changes nothing but the refetch; a `VALIDATION` shows its field
+  message as `toast.error`; no input reopens, no dialog reopens, and focus does not move.
+  *(proposed, pending owner approval)*: when the origin that disappeared held focus, R11 applies
+  (never the body). A
+  dialog still open when its answer arrives is shown: R7 does not apply to it, and the page
+  says how it closes.
+- **R8 — Leaving a failed edit (M2/DEC-58).** An inline edit that failed `VALIDATION` and that the
+  user leaves again with the text unchanged is discarded as Esc would, when the open edit
+  suspends its region's keys (categories.md). budget.md's matrix keeps its own rule (the input
+  stays open). *(proposed, pending owner approval)*: every inline edit added after M2 follows
+  DEC-58's behaviour. M4's pages have no inline edits; their writes are dialogs and row actions.
+- **R9 — Reads answer only the question still asked; regions don't flash (proposed, pending owner
+  approval; generalises dashboard.md's plot rule).** A read answer is shown only if its inputs
+  (period, filter, currency, form values) are still the current ones; an answer for inputs the
+  user has since changed is dropped silently. A region that already shows data **keeps it** with
+  `aria-busy` while the next answer loads when (a) the inputs are unchanged (a refetch after a
+  write, sync or a retry of the same read) or (b) the inputs were changed from inside the region
+  (Enter on a plot). It swaps to "Cargando…" only when the inputs were changed from a control
+  outside it (a stepper, a toggle). A page that keeps data in other cases says so. Reads and
+  writes never pause offline (M2/DEC-69).
+
+**Focus that a refetch, a removal or a navigation would lose**
+
+- **R10 — Focus returns only to a region it was in (M2/DEC-60, budget.md).** After a refetch,
+  focus returns to the same row/cell (by id), or the nearest remaining one, **only if focus was
+  inside that region** and no edit is open. "Inside" is budget.md's definition: the last element
+  in the page to take focus was in the region; a click on blank page area leaves it; switching
+  apps (window blur) does not. A refetch started elsewhere (another card, sync, a launch banner)
+  never pulls focus into a region. ⌘/Ctrl+Enter inside a grid does nothing and is not stopped.
+  DEC-60 ruled this for the report grid; *(proposed, pending owner approval)*: the same for every
+  list and card region on M4 pages.
+- **R11 — When the focused element disappears.** In order: (a) the target the page spec names
+  for that action (for example the next row's first control; after a dialog's success, R6); (b)
+  for a cancelled dialog, the control it was opened from, except that a dialog opened from a treegrid row (its
+  `Plus` or its actions menu) returns to the row itself (categories.md, M2/DEC-70); in a plain
+  table, a dialog opened from a row's menu returns to the row's first focusable control or the
+  one the page names; (c) the page's primary button, when it is shown
+  and enabled; (d) the page title, `h2 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
+  the page body. (a), (b) for treegrid rows and (d) are M2's; *(proposed, pending owner
+  approval)*: the order, and (b) for plain tables, on every M4 page.
+- **R12 — Clearing URL state replaces history (M2/DEC-65).** An action that removes a filter or a
+  drill-down the page was opened with ("Quitar filtro") replaces the current history entry, so
+  Back goes to where the user came from. *(proposed, pending owner approval)*: the same for any
+  later page that offers a clear-filter action.
+- **R13 — Navigation from content lands on the new page's title (proposed, pending owner
+  approval).** When a link or button inside the content (not the sidebar) navigates to another
+  page — and so unmounts the element that had focus — focus moves to the new page's title (`h2
+  tabIndex=-1`, no ring, R11 d) once it renders, so it never stays on the body. Sidebar links keep
+  focus on the link (the sidebar is not unmounted). Back and Forward follow the same rule.
 
 ## 8. Charts
 
