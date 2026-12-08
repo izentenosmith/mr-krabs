@@ -25,10 +25,11 @@ Decisions are recorded in `docs/adr/`. If a change contradicts an ADR, write a n
 
 ```
 crates/
-  mrk-money/       Money, CurrencyCode, es-CL parse/format, allocation (only dep: thiserror)
+  mrk-money/       Money, CurrencyCode, es-CL parse/format, allocation, FX rate + convert
+                   (deps: thiserror, rust_decimal)
   mrk-domain/      Pure ledger rules (balanced double entry, classify)
   mrk-store/       rusqlite Store + embedded migrations
-  mrk-import/      Statement import helpers
+  mrk-import/      Statement import helpers, rate CSV (`fecha;valor`) parser
   mrk-ai/          Optional AI provider types (off by default)
   mrk-sync/        HLC (change log/protocol later)
   mr-krabs-core/   App facade, DTOs (api.rs), command catalogue (commands.rs)
