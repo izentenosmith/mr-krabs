@@ -45,13 +45,16 @@ Sección en dólares [Visa Banco USD ▾]
 
 Route `/cards/{accountId}` for a CLP card or a USD card linked to no CLP card, reached from the
 card's row in the sidebar (MASTER §5.1; a linked USD section's row opens its CLP card's page).
+`/cards/{id}` with the id of a linked USD section (a Próximos or Cuotas link carrying the
+section's id) redirects, replacing history, to its CLP card's page. *(proposed, pending owner
+approval; a requirement on K1/P1 to say which card an item belongs to)*
 Not a grid page: the window scrolls.
 
 ```
 Visa Banco · ••4242                         [Ver movimientos] [Editar tarjeta] [+ Nueva compra en cuotas]
 ┌ Facturado ─────────────────┬ Ciclo actual ───────────────┐
 │ $412.300                   │ $96.000                     │  tiles
-│ Pagar antes del 5 de dic.  │ 21 nov – 20 dic · cierra    │
+│ Pagar hasta el 5 de dic.   │ 21 nov – 20 dic · cierra    │
 │ Ciclo 21 oct – 20 nov      │ el 20 de dic.               │
 ├ Cupo utilizado ────────────┼ Cupo disponible ────────────┤
 │ $1.240.000                 │ $760.000                    │
@@ -59,7 +62,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 └────────────────────────────┴─────────────────────────────┘
 ┌ Sección en dólares · Visa Banco USD ────────────────────────┐
 │ Facturado US$120,00 · Ciclo actual US$35,00                  │
-│ ⓘ Incluida en el cupo utilizado, convertida con la tasa de hoy.│
+│ ⓘ Incluida en el cupo utilizado, con la última tasa hasta hoy.│
 └──────────────────────────────────────────────────────────────┘
 ┌ Cuotas pendientes ───────────────────────────────────────────┐
 │ Compra              Categoría  Cuota    Valor cuota  Restante │
@@ -81,7 +84,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 
 | Tile | Value | Extra lines |
 |---|---|---|
-| Facturado | the last closed cycle's billed amount, as Rust computes it (DEC-102 Q4) | "Pagar antes del {fecha de pago}"; "Ciclo {desde} – {hasta}" |
+| Facturado | the last closed cycle's billed amount, as Rust computes it (DEC-102 Q4) | "Pagar hasta el {fecha de pago}"; "Ciclo {desde} – {hasta}" |
 | Ciclo actual | the open cycle's billed amount so far, as Rust computes it | "{desde} – {hasta} · cierra el {fecha}" |
 | Cupo utilizado | used: everything the card owes, future installments included | a meter (below) and its `PercentDto.display` |
 | Cupo disponible | available = limit − used | "de {cupo}" |
@@ -99,12 +102,14 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
   and Ciclo actual (`display` in USD), and one note line chosen by the section's state on
   `card_summary` (a requirement on C0/K1; DEC-102 Q4): **not included** (before FX conversion
   lands) "No está incluida en el cupo utilizado hasta que haya conversión de monedas.";
-  **included** "Incluida en el cupo utilizado, convertida con la tasa de hoy."; **no rate** "Sin
-  tasa para hoy: no está incluida en el cupo utilizado." + "Agregar tasas" link (budget.md
+  **included** "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy." (DEC-102
+  Q4's today's rate is the latest rate on or before today, DEC-100 Q3); **no rate** "Sin tasa
+  hasta hoy: no está incluida en el cupo utilizado." + "Agregar tasas" link (budget.md
   notes). The UI never infers the state from amounts.
 - **Cuotas pendientes:** a `Card` with a table (`text-[13px]`, rows 36px, amounts right-aligned
-  `tabular-nums`) of the card's installment plans with installments still due, in Rust's order
-  (next due first). Columns: **Compra** (description, then the purchase date `text-xs
+  `tabular-nums`) of the card's installment plans with installments still due, **including
+  those of its linked USD section** (their amounts in USD, as received), in Rust's order (next
+  due first). *(proposed, pending owner approval; a requirement on K1's plan list)* Columns: **Compra** (description, then the purchase date `text-xs
   text-muted-foreground`; a button whose name is "Ver compra {descripción}, {fecha}" opening the
   purchase's read-only summary, `pages/transactions.md` Edit), **Categoría**, **Cuota** ("{k} de
   {n}", the next one due, and its month `text-xs`), **Valor cuota**, **Restante** (what is left,
@@ -148,7 +153,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 | edit card | Editar tarjeta | Edit card |
 | new installment purchase | Nueva compra en cuotas | New installment purchase |
 | billed | Facturado | Billed |
-| pay before | Pagar antes del {fecha} | Pay by {date} |
+| pay before | Pagar hasta el {fecha} | Pay by {date} |
 | cycle | Ciclo {desde} – {hasta} | Cycle {from} – {to} |
 | current cycle | Ciclo actual | Current cycle |
 | closes | {desde} – {hasta} · cierra el {fecha} | {from} – {to} · closes on {date} |
@@ -158,8 +163,8 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 | near limit | Cerca del límite | Near the limit |
 | over limit | Sobre el cupo | Over the limit |
 | usd not included | No está incluida en el cupo utilizado hasta que haya conversión de monedas. | Not included in the limit used until currency conversion is available. |
-| usd included | Incluida en el cupo utilizado, convertida con la tasa de hoy. | Included in the limit used, converted at today's rate. |
-| usd no rate | Sin tasa para hoy: no está incluida en el cupo utilizado. | No rate for today: not included in the limit used. |
+| usd included | Incluida en el cupo utilizado, convertida con la última tasa hasta hoy. | Included in the limit used, converted at the latest rate up to today. |
+| usd no rate | Sin tasa hasta hoy: no está incluida en el cupo utilizado. | No rate up to today: not included in the limit used. |
 | installments | Cuotas pendientes | Pending installments |
 | col purchase | Compra | Purchase |
 | col category | Categoría | Category |
@@ -187,8 +192,9 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 - Arriving from the sidebar link: focus stays on the link (MASTER §7.3 R13: sidebar links keep
   focus). "Ver movimientos", "Ir a Resumen" and "Agregar tasas" navigate from content: focus
   lands on the new page's title (R13).
-- "Editar tarjeta" saved or cancelled: focus returns to "Editar tarjeta" (R11 b); the page
-  refetches `card_summary` (a changed day or limit changes every tile).
+- "Editar tarjeta" saved or cancelled: focus returns to the "Editar tarjeta" that opened it
+  (R11 b). Opened from the no-cycle tile, whose button unmounts once a statement day is saved:
+  focus goes to the header's "Editar tarjeta" (R11 a). The page refetches `card_summary` (a changed day or limit changes every tile).
 - "Nueva compra en cuotas" saved or cancelled: focus returns to that button (R11 b); the
   Cuotas card and tiles refetch and gain the new plan; focus does not move into the list (R10).
 - "Ver compra" dialog closed: focus returns to its "Ver compra" button; after Eliminar the

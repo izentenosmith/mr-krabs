@@ -116,9 +116,9 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 
 ## Late results
 
-- **Stepper moved again before the answer:** only the shown month's window is drawn (R9); with
-  focus in the plot the previous data stays with `aria-busy` until the new window arrives
-  (dashboard.md's rule), otherwise "Cargando…".
+- **Stepper moved again before the answer:** only the shown month's window is drawn (R9). A new
+  window asked by Enter on the plot (inside the region) keeps the previous data with `aria-busy`
+  until it arrives (R9 b); one asked by the stepper (outside) shows "Cargando…" (R9).
 - **Rates added while the page is open** (Tasas de cambio in another window, sync): the next
   refetch moves accounts from the no-rate line to the converted one and changes the totals;
   nothing else moves (R10).

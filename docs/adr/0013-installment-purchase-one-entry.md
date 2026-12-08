@@ -46,7 +46,8 @@ installments. Schema v3 already has `installment_plan` (with its own `budget_mod
 - ✅ Changing the household default never touches existing plans or entries.
 - ❌ Reports must look through `installment_plan` to place category amounts; every month-based
   report (matrix, cash flow, spending, calendar) goes through the same `report::flows` function.
-- ❌ An installment purchase has no update path in M4; the UI offers delete and record again.
+- ❌ An installment purchase has no update path in M4; the UI opens it read-only and offers
+  delete (undoable) and record again (DEC-109).
 - What would change our mind: statement import (M5) needs per-installment ledger lines to
   reconcile, or the household asks to change a plan's mode after the fact (then a plan-level
   command, still not an entry rewrite).

@@ -55,7 +55,10 @@ A `Dialog` "Nueva tasa {moneda}" / "Editar tasa del {fecha}" (MASTER §7.1):
 - **Fecha** (date, default today; read-only text in edit, since a rate is keyed by its date).
 - **Valor** — text, `inputMode="decimal"`, right-aligned `tabular-nums`, with the prefix
   "1 {moneda} =" and the suffix "{base}" in `muted-foreground`; sent as typed (es-CL decimals,
-  "950,12"). Hint "Si ya hay una tasa para esa fecha, se reemplaza." (create only).
+  "950,12"). Hint "Si ya hay una tasa para esa fecha, se reemplaza." (create only). In edit,
+  Valor starts with the rate's editable text as Rust gives it (full precision, no currency
+  prefix; a requirement on C0's rate row DTO), never with `display`, so saving unchanged keeps
+  the rate exactly.
 - Footer "Cancelar" / "Guardar" → `fx_rate_upsert`. `VALIDATION` (rate ≤ 0 or unparsable,
   unknown currency, bad date) under the field Rust names; others the form-level message.
 - Success: the dialog closes, the list refetches; no toast (the row is the feedback).
@@ -63,7 +66,7 @@ A `Dialog` "Nueva tasa {moneda}" / "Editar tasa del {fecha}" (MASTER §7.1):
 ## Eliminar
 
 "Eliminar" opens a small `Dialog` "¿Eliminar la tasa del {fecha}?", body "Los informes usarán la
-tasa anterior más cercana para esa fecha." Footer "Cancelar" (outline, default focus) and
+tasa anterior más cercana, o ninguna, en las fechas hasta la siguiente tasa." Footer "Cancelar" (outline, default focus) and
 "Eliminar" (`destructive`) → `fx_rate_delete`. No undo: a deleted rate cannot be restored exactly
 from its display (precision and origin), so it is confirmed instead. On success the dialog
 closes, the list refetches and a Sonner default toast says "Tasa del {fecha} eliminada".
@@ -132,7 +135,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 | edit / delete | Editar… / Eliminar | Edit… / Delete |
 | new title / edit title | Nueva tasa {moneda} / Editar tasa del {fecha} | New {currency} rate / Edit rate of {date} |
 | replace hint | Si ya hay una tasa para esa fecha, se reemplaza. | A rate for that date is replaced. |
-| delete title / body | ¿Eliminar la tasa del {fecha}? / Los informes usarán la tasa anterior más cercana para esa fecha. | Delete the rate of {date}? / Reports will use the closest earlier rate for that date. |
+| delete title / body | ¿Eliminar la tasa del {fecha}? / Los informes usarán la tasa anterior más cercana, o ninguna, en las fechas hasta la siguiente tasa. | Delete the rate of {date}? / Reports will use the closest earlier rate, or none, on the dates up to the next rate. |
 | deleted | Tasa del {fecha} eliminada | Rate of {date} deleted |
 | import title | Importar tasas {moneda} → {base} | Import {currency} → {base} rates |
 | import body | Un archivo de texto con una línea por fecha: fecha;valor | A text file with one line per date: date;rate |
@@ -155,8 +158,9 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 ## Focus (MASTER §7.3)
 
 - **Nueva tasa saved or cancelled:** focus returns to "Nueva tasa" (R11 b).
-- **Editar saved or cancelled:** focus returns to that row's menu button, found by date in the
-  refetched list (R6, R11 b).
+- **Editar saved or cancelled:** focus returns to that row's menu button at once (R11 b; R6:
+  dialogs do not wait for the refetch). If the refetch then removes that row while focus is still
+  on its button, focus follows Eliminar's rule (R11 a); if the user moved on, nothing moves (R10).
 - **Eliminar confirmed:** focus goes to the next row's menu button, else the previous, else
   "Nueva tasa" (R11 a, c). **Cancelled**, or any dialog opened from a row's menu closed: focus
   returns to that row's menu button (R11 b, plain table).
@@ -173,10 +177,11 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 ## Late results
 
 - **A list answer for a currency no longer chosen** is dropped (R9); while the new one loads the
-  previous table stays with `aria-busy` if focus is in it, else "Cargando…".
+  table shows "Cargando…" (the toggle is outside the region, R9).
 - **Delete or edit of a row that is already gone** (deleted or replaced on the other device): a
   delete's `NOT_FOUND` counts as success; an edit re-creates the rate for that date (upsert). If
-  the row is no longer in the refetched list, focus follows Eliminar's rule (R7, R11 a).
+  the row is no longer in the refetched list and focus was on it, focus follows Eliminar's rule
+  (R7 → R11 a); otherwise focus does not move (R7).
 - **Import in flight:** the dialog cannot close (R4); a second "Elegir archivo…" does nothing
   (R5). The import runs in one SQL transaction (all or nothing), so a late answer is always the
   whole truth: the list refetches only on success.

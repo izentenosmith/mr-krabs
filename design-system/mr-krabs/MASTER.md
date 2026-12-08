@@ -184,7 +184,9 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   the two linked by `linkedAccountId`, DEC-102 Q4) keeps its own row, right under its card; its
   link opens **the CLP card's page** (`/cards/{clpAccountId}`), where the section is shown. A
   USD card linked to no CLP card is a card of its own and opens its own page. Other account rows
-  are unchanged (they have no page in M4). *(proposed, pending owner approval)*
+  are unchanged (they have no page in M4). While the CLP card's page is shown only the CLP row
+  takes the active style and `aria-current="page"`; the USD row stays plain. *(proposed, pending
+  owner approval)*
 - Archived toggle: ghost small button at the end of the section, "Mostrar archivadas" /
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
@@ -317,27 +319,34 @@ these rules apply. A page rule that departs from one says "override of MASTER §
 - **R3 — Long lists virtualize in their scroll region (§7, NFR-05).** Over 50 rows: a list in a
   window-scrolled page uses the window as its scroll element (as Transacciones); a list in a
   bounded region uses `useTreegridVirtualRows`, which keeps the roving-stop row rendered at any
-  scroll position (kit interface §6a). A window-scrolled list keeps the row holding focus
-  rendered too, and re-measures its offset when content above it changes height (a banner).
+  scroll position (kit interface §6a). *(proposed, pending owner approval)*: a window-scrolled
+  list on a page specified from M4 on keeps the row holding focus rendered too, and re-measures
+  its offset when content above it changes height (a banner).
 
 **Writes in flight**
 
 - **R4 — A pending write locks what sent it (categories.md "Saving", from M2/DEC-57).** From the
   moment an inline edit is committed until Rust answers, its input is read-only with `aria-busy`,
-  and Esc, Enter and typing do nothing to it. A button that started a write keeps focus and is
-  `aria-disabled` + `aria-busy` (never native `disabled`, §5.4). *(proposed, pending owner
-  approval, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
+  and Esc, Enter and typing do nothing to it. *(proposed, pending owner approval, following
+  §5.4's period-label button)*: a button that started a write keeps focus and is `aria-disabled`
+  + `aria-busy` (never native `disabled`, which drops focus); a control that cannot be made
+  read-only natively (a radio group) ignores its change and arrow keys instead. *(proposed,
+  pending owner approval, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
   its overlay or "Cancelar". Other parts of the page stay usable.
-- **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** On a page
-  specified from M4 on, while one inline edit or row action is in flight, no other of the same
-  kind can start on that page: its triggers do nothing, without an error. *(proposed, pending
-  owner approval)*: a dialog may open while a row action is still in flight; the row action's
+- **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** categories.md
+  rules that no rename starts on any row while one is in flight. *(proposed, pending owner
+  approval)*: on a page specified from M4 on, while one inline edit or row action is in flight,
+  no other that sends **the same command** can start on that page (its triggers do nothing,
+  without an error); different commands do not block each other unless the page says so. A
+  dialog may open while a row action is still in flight; the row action's
   answer then follows R7 for its row and never moves focus out of the dialog.
 - **R6 — After an inline edit or row action, focus moves only once the screen shows the result
   (budget.md "Saving").** Focus moves to its next target only once the refetched list shows the
   new state; a row target is found by id in the new list, and when it is gone the page's R11
-  target applies. A commit by blur leaves focus wherever the user put it. Dialogs follow R11 b at
-  close, not R6.
+  target applies. A commit by blur leaves focus wherever the user put it. **Dialogs** follow R11 b
+  at close, not R6: focus returns to the opener at once, without waiting for the refetch. A page
+  target for a dialog applies only when the refetch removes the opener while focus is still on
+  it (R11 a); if the user has moved focus elsewhere meanwhile, nothing moves (R10).
 
 **Results that arrive after the user moved on**
 
@@ -345,7 +354,10 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   row, cell or dialog that sent it is **no longer shown** — no longer in the page's data (filtered
   out, removed by a refetch, the page or tab changed); a row only scrolled out of a virtualized
   list is still shown — success changes nothing but the refetch; a `VALIDATION` shows its field
-  message as `toast.error`; no input reopens, no dialog reopens, and focus does not move.
+  message as `toast.error`; no input reopens, no dialog reopens, and focus does not move —
+  unless the origin that disappeared held focus, in which case R11 applies (never the body). A
+  dialog still open when its answer arrives is shown: R7 does not apply to it, and the page
+  says how it closes.
 - **R8 — Leaving a failed edit (M2/DEC-58).** An inline edit that failed `VALIDATION` and that the
   user leaves again with the text unchanged is discarded as Esc would, when the open edit
   suspends its region's keys (categories.md). budget.md's matrix keeps its own rule (the input
@@ -373,9 +385,10 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   list and card region on M4 pages.
 - **R11 — When the focused element disappears.** In order: (a) the target the page spec names
   for that action (for example the next row's first control); (b) for a cancelled or closed
-  dialog, the control it was opened from; when that control was inside a row's menu, the row
-  itself if the row takes focus (a treegrid row, categories.md, M2/DEC-70), else the row's first
-  focusable control or the one the page names; (c) the page's primary button, when it is shown
+  dialog, the control it was opened from, except that a dialog opened from a treegrid row (its
+  `Plus` or its actions menu) returns to the row itself (categories.md, M2/DEC-70); in a plain
+  table, a dialog opened from a row's menu returns to the row's first focusable control or the
+  one the page names; (c) the page's primary button, when it is shown
   and enabled; (d) the page title, `h2 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
   the page body. (a), (b) for treegrid rows and (d) are M2's; *(proposed, pending owner
   approval)*: the order, and (b) for plain tables, on every M4 page.

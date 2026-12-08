@@ -166,7 +166,7 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 ```
 
 - A `Card` placed **after the stat tiles and before the cash-flow chart** (it is about what to do
-  now). Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
+  now) *(proposed, pending owner approval)*. Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
 - `days` = 30 *(proposed, pending owner approval)*; the card does not follow the period stepper
   (it is always "from today"), and says so by its title.
 - Rows (36px, `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
@@ -174,11 +174,18 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   whose date has passed but whose window is still open is **due**, not overdue: it is listed with
   its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching
   Recurrentes' overdue rule); name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
-  `RefreshCw`, Ingreso `HandCoins`, Tarjeta `CreditCard` for a card's next due date with its
-  billed amount, Cuota `CalendarClock` for an installment due — named "{compra} {k} de {n}"),
+  `RefreshCw`, Ingreso `HandCoins`, Transferencia `ArrowLeftRight` (DEC-108), Tarjeta
+  `CreditCard` for a card's next due date with its billed amount, Cuota `CalendarClock` for an
+  installment due — named "{compra} {k} de {n}"),
   amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
   Recurrentes.
-- At most 8 rows; when Rust returns more items, a last line `text-xs text-muted-foreground` "y {n}
+- **A card installment is part of that card's payment** (the billed amount includes the
+  installments due that month, DEC-102 Q4), so a Cuota row whose card's payment is also listed
+  shows, under its name, `text-xs text-muted-foreground` "Incluida en el pago de {tarjeta}." and
+  its amount in `muted-foreground`, so the list is not read as two debts. Which card a Cuota
+  belongs to and whether its payment is in the list come from P1's item (a requirement on P1);
+  the UI never compares amounts or dates. *(proposed, pending owner approval)*
+- At most 8 rows *(proposed, pending owner approval)*; when Rust returns more items, a last line `text-xs text-muted-foreground` "y {n}
   más", n being the items not shown (a count of list items, not money).
 - Each row's name is a link: rules → Recurrentes, a card's due date and installments → that
   card's page (`pages/cards.md`). Under the list, a ghost small link "Ver recurrentes".
@@ -199,7 +206,8 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 | title | Próximos | Upcoming |
 | days | · {n} días | · {n} days |
 | overdue | Atrasado | Overdue |
-| kind card / installment | Tarjeta / Cuota | Card / Installment |
+| kind card / installment / transfer | Tarjeta / Cuota / Transferencia | Card / Installment / Transfer |
+| installment in card payment | Incluida en el pago de {tarjeta}. | Included in the {card} payment. |
 | kind bill / subscription / income | Gasto fijo / Suscripción / Ingreso | Bill / Subscription / Income |
 | window date | {d1}–{d2} {mes} / {d1} {mes1}–{d2} {mes2} | {month} {d1}–{d2} / {month1} {d1}–{month2} {d2} |
 | card due name | {tarjeta} — pago | {card} — payment |

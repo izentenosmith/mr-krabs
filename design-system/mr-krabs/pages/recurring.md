@@ -109,6 +109,10 @@ Cuenta corriente · Servicios básicos — de la regla
   confirmed amount and date.
 - **A candidate chosen:** Monto and Fecha are hidden, and the submit button reads "Vincular" →
   `recurring_link` (the entry gains the rule; its amount is not changed).
+- **The chosen candidate is no longer offered** (a candidates refetch without it, or a failed
+  refetch that replaces the group with the "No pudimos…" line): the choice returns to "Registrar
+  un movimiento nuevo", Monto and Fecha show with their presets (or the values typed before), the
+  button reads "Registrar", and focus goes to the group (or, with no group, to Monto).
 - On success the dialog closes, the occurrence leaves the list, the rules list refetches (Próxima
   and Último change). No toast: the row leaving and the rule's "Último" are the feedback.
 - **Answers to Registrar / Vincular**, first match wins:
@@ -129,7 +133,12 @@ Cuenta corriente · Servicios básicos — de la regla
 "Omitir" opens a small `Dialog`: title "¿Omitir {nombre} del {fecha}?", body "No se registrará
 nada para esta fecha; la regla sigue con la próxima." Footer "Cancelar" (outline, default focus)
 and "Omitir" (primary) → `recurring_skip`. No undo (there is no un-skip command in M4). On
-success the dialog closes and the row leaves the list.
+success the dialog closes and the row leaves the list. While it is in flight the dialog cannot
+close (R4). Answers: `VALIDATION` or `NOT_FOUND` (the occurrence was posted, linked or skipped on
+the other device) → the list refetches, the dialog closes and the message shows as `toast.error`
+(Rust's message; for `NOT_FOUND`, "Esta fecha ya no está pendiente."); `NOT_IMPLEMENTED` → the
+dialog's not-available message, the dialog stays; other errors → the form-level message, the
+dialog stays (MASTER §7.1). Focus after a close follows "Focus" below.
 
 ## Reglas
 
@@ -197,13 +206,19 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   `MoneyInput` in the account's currency, sent as text.
 - Footer: (edit only) ghost destructive "Eliminar" on the left; "Cancelar" (outline) and
   "Guardar" (primary) → `recurring_upsert`. Errors under the fields Rust names; others are the
-  form-level message.
+  form-level message. `NOT_FOUND` on an edit (the rule was deleted on the other device): the
+  editor closes, the rules list refetches and `toast.error` reads "Esta regla ya no existe."; focus
+  follows "Rule deleted" below. `NOT_IMPLEMENTED` → the editor's not-available message.
 - **Eliminar** (from the editor or the menu) opens a confirmation `Dialog` "Eliminar «{nombre}»",
   body "Los movimientos ya registrados se mantienen; dejarán de contar como pagos de esta regla."
   *(proposed text, pending owner approval; cross-slice ask to R1: what `recurring_delete` does
   to `recurring_rule_id` on posted entries — the body follows R1's answer)*. Footer "Cancelar"
   (default focus) and "Eliminar" (`destructive`) → `recurring_delete`. Toast "Regla eliminada",
-  no undo.
+  no undo. While it is in flight the confirmation cannot close (R4). `NOT_FOUND` (deleted on the
+  other device) counts as success: both dialogs close, the rules list refetches, and the toast
+  reads "Regla eliminada". `NOT_IMPLEMENTED` → the confirmation's not-available message; other
+  errors → the confirmation's form-level message (MASTER §7.1); the confirmation stays open, and
+  an editor under it stays as it was.
 
 ## Sugerencias (detection)
 
@@ -256,6 +271,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   toast, and the suggestion stays. Buscar patrones → `toast.error` (or the not-available toast);
   an existing Sugerencias card stays as it was. (MASTER §7.2.)
 - **Candidates** fail or are not available: the Registrar dialog's line above.
+- **A refetch fails while a card shows data** (after a write, sync or the date changing): the
+  rows stay as they were (R9 a) and the failure shows once as `toast.error`; focus does not move.
+  Only a first load that fails shows `ErrorAlert`. (Próximos keeps its own rule: dashboard.md.)
 
 ## Copy (es-CL / en)
 
@@ -295,6 +313,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | date field (Registrar) | Fecha | Date |
 | candidate | {fecha} · {descripción} · {monto} | {date} · {description} · {amount} |
 | name and kind | {nombre} · {tipo} | {name} · {type} |
+| no suggestions left | No quedan sugerencias por revisar. | No suggestions left to review. |
+| occurrence not pending | Esta fecha ya no está pendiente. | This date is no longer pending. |
+| rule gone | Esta regla ya no existe. | This rule no longer exists. |
 | candidates failed | No pudimos buscar movimientos ya registrados. | We couldn't look for transactions already recorded. |
 | monthly day / every n months | Mensual, día {d} / Cada {n} meses, día {d} | Monthly, day {d} / Every {n} months, day {d} |
 | monthly last | Mensual, último día | Monthly, last day |
@@ -331,20 +352,27 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 
 ## Focus (MASTER §7.3)
 
-- **Registrar / Omitir done:** once the refetched list shows the change (R6), focus goes to the
-  "Registrar" of the first actionable row at or after the done row's former position, else the
-  last actionable row before it, else "Nueva regla" (R11 a, c). (A rule's next row that just
-  became actionable is reached the same way, by position, never by jumping to it.)
-- **Registrar / Omitir cancelled:** focus returns to the button that opened it (R11 b).
+- **Registrar / Omitir done:** the dialog closes and focus returns to the button that opened it
+  at once (R6: dialogs follow R11 b). When the refetch then removes that row and focus is still on
+  that button, focus goes to the "Registrar" of the first actionable row at or after the row's
+  former position, else the last actionable row before it, else "Nueva regla" if it is enabled,
+  else the page title (R11 a, c, d). If the user has moved focus meanwhile, nothing moves (R10).
+  (A rule's next row that just became actionable is reached the same way, by position, never by
+  jumping to it.)
+- **Registrar / Omitir cancelled:** focus returns to the button that opened it (R11 b); if a sync
+  refetch removed that row while the dialog was open, focus follows "done".
 - **Eliminar… from the row menu, cancelled:** focus goes to that row's menu button (R11 b, plain
   table). **Eliminar from the editor:** the confirmation opens over the editor; cancelling it
   returns focus to the editor's "Eliminar"; confirming closes both and focus follows "Rule
   deleted".
 - **Editor saved or cancelled:** focus returns to its opener ("Nueva regla", the rule's name
   button, the row's menu button when opened from "Editar…", or "Crear regla" — when "Crear regla"'s suggestion
-  left the card on save, to the next suggestion's "Crear regla", else "Buscar patrones").
+  left the card on save, to the next suggestion's "Crear regla", else the previous one's, else
+  "Buscar patrones", as Descartar). A Sugerencias card whose last suggestion was used or discarded
+  shows one `text-sm text-muted-foreground` line "No quedan sugerencias por revisar." *(proposed,
+  pending owner approval)*
 - **Rule deleted:** focus goes to the next rule's name button, else the previous, else "Nueva
-  regla" (R11 a, c).
+  regla" if it is enabled, else the page title (R11 a, c, d).
 - **Descartar:** the next suggestion's "Crear regla", else the previous, else "Buscar patrones".
 - **Buscar patrones answered:** focus stays on the button; the new card is announced by its
   heading when reached (no live region; R10: an answer never pulls focus).
@@ -370,15 +398,20 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 - **One write per kind (R5):** while a Registrar, Vincular or Omitir is in flight, the other rows'
   "Registrar"/"Omitir" do nothing; the dialog in flight cannot close (R4).
 - **The occurrence is gone when the answer arrives** (posted or skipped on the other device and
-  synced, or the list refetched without it): success → only the refetch; `VALIDATION` → its
-  message as `toast.error` and the dialog closes, focus as "done" above (R7).
+  synced, or the list refetched without it): the Registrar or Omitir dialog is still shown, so
+  R7 does not apply to it. A success closes it as any success; a `VALIDATION` or `NOT_FOUND`
+  closes it with its message as `toast.error` (answers above). Focus after the close follows
+  "Registrar / Omitir done".
 - **Candidates answer after the user chose "Registrar un movimiento nuevo" and typed:** the
   group appears without changing the choice or the typed values (R9: a late answer never
-  overwrites input).
+  overwrites input). The one exception is a chosen candidate that the answer no longer offers
+  (Registrar above).
 - **Candidates for an occurrence no longer open:** dropped (R9).
 - **Detection answers after the user left the page:** dropped; nothing is shown on return (the
   card lives only for the visit).
 - **A second "Buscar patrones"** while one runs does nothing (R4); the card shows only the latest
-  answer.
+  answer. When that answer replaces a card that holds focus, focus goes to "Buscar patrones"
+  (R11 a). An editor opened from a replaced card's "Crear regla" stays open; when it closes,
+  focus goes to "Buscar patrones" (its opener is gone, R11 a).
 - **Banner count:** follows the latest since-last-run answer only; an answer that arrives after
   the user hid the banner changes nothing visible.

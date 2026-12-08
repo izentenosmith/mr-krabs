@@ -110,7 +110,10 @@ formats them, sign included.)
   category amounts in each installment's month (and, on Calendario, on the purchase's day of
   that month), where no transaction exists; the entry itself is dated on the purchase day. So a
   cell's drill-down list may be empty, or show the whole purchase in its own month, and its
-  total differs from the cell. This is expected and not marked in the cell.
+  total differs from the cell. In either mode the purchase's list row shows what the card owes
+  for it (price + interest, `pages/transactions.md` List rows), while the cell counts the price
+  in the purchase category and the interest in the interest category, so the row's amount is
+  larger than the cell's share. This is expected and not marked in the cell.
 
 ### Other currencies: converted and no-rate notes (shared; DEC-100 Q3, ADR-0014)
 
@@ -152,7 +155,8 @@ period the DTO covers ("en noviembre 2026", "en 2026", "de dic 2025 a nov 2026")
   it navigates from content, so focus lands on Tasas de cambio's title (R13). Back returns to the
   report with its period.
 - When a refetch removes the notice while its link has focus (rates were added on another device,
-  sync), focus goes to the page title without a ring (R11 d).
+  sync), focus goes to the page title without a ring (R11 d; the report pages have no primary
+  button, so R11 c does not apply).
 
 #### Scrolling
 - On grid pages the notice sits outside the `GridRegion`, so it stays put while the grid

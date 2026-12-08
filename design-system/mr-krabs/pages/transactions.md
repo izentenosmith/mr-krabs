@@ -101,22 +101,29 @@ Total $627.000 · Intereses $27.000
 
 - **Type group:** the M1 segmented radio group gains two items, "En cuotas" and "Cambio de
   moneda", in that order after "Transferencia". The dialog is `sm:max-w-xl` (576px) so the five
-  labels fit on one line at 1024×700. Both types are **create only** (see Edit below).
+  labels fit on one line at 1024×700 *(proposed, pending owner approval)*. Both types are **create only** (see Edit below).
 - **En cuotas** fields, in this order (MASTER §7.1):
   - **Tarjeta** — native `<select>` of live `credit_card` accounts (CLP or USD sections). With
     none, the select is empty and a `text-xs text-muted-foreground` line under it reads "Crea una
     tarjeta de crédito para registrar compras en cuotas." (no link: the dialog stays the task).
   - **Categoría** — the expense picker (DEC-55 groups included).
   - **Precio** (`MoneyInput`, the card's currency) and, on one row, **Cuotas** (text input,
-    `inputMode="numeric"`, width 5rem; 1–72 is Rust's check) and **Valor cuota** (`MoneyInput`)
+    `inputMode="numeric"`, width 5rem; the allowed count is Rust's check, C0) and **Valor cuota** (`MoneyInput`)
     with the hint "Como aparece en tu estado de cuenta." (DEC-102 Q5: typed from the bank).
+    Cuotas × Valor cuota below the price is Rust's `VALIDATION` on Valor cuota (interest is never
+    negative, ADR-0013; a requirement on C0's `fields`).
   - **Categoría de intereses** — the expense picker, preset to the last interest category used
     (C0's field, DEC-102 Q5), else empty. Rust decides whether it is required (interest > 0).
   - **Imputación** — native `<select>`: "En cada cuota" (`per_installment`) / "Al comprar"
     (`at_purchase`), preset to the household's `budgetMode` (`settings_get`, pages/settings.md).
     Hint: "Cómo se reparte en el presupuesto; el saldo de la tarjeta no cambia." While
-    `settings_get` has not answered, or has failed, the select shows "En cada cuota" (the
-    schema's default) and nothing else changes: the field is the user's to set either way.
+    `settings_get` has not answered, or has failed, the select shows a first option "Como en
+    Ajustes" (no value) and a purchase saved with it is sent **without** `budgetMode`, so Rust
+    applies the household's setting (a requirement on C0: `budgetMode` optional, defaulting to
+    the household's; DEC-100 Q2). TS holds no default. When `settings_get` answers, the select
+    takes the household's value only if the user has not touched it (a touched flag set by any
+    choice, including choosing the value already shown); a choice of the user's is never
+    overwritten. *(proposed, pending owner approval)*
   - **Fecha de compra**, **Descripción**, **Nota** as M1.
   - **Preview** (below the fields): a bordered region titled "Cuotas" listing
     `installment_plan_preview`'s rows — number, due month (`usePeriodNames().shortWithYear`),
@@ -140,9 +147,10 @@ Total $627.000 · Intereses $27.000
 - Asked when Tarjeta, Precio, Cuotas, Valor cuota and Fecha de compra all have text, 300ms after
   the last change to any of them; never on each keystroke. When one of them is emptied, the
   region goes back to the "Completa…" line at once (no stale schedule is shown).
-- **Before the first answer** the region shows `text-sm text-muted-foreground` "Completa precio,
-  cuotas y valor cuota para ver el calendario." `VALIDATION` on the preview (all filled, but Rust
-  rejects a value) shows "Revisa precio, cuotas y valor cuota para ver el calendario." (the
+- **Before the first answer** the region shows `text-sm text-muted-foreground` "Completa
+  tarjeta, precio, cuotas, valor cuota y fecha para ver el calendario." `VALIDATION` on the
+  preview (all filled, but Rust rejects a value) shows "Revisa los datos de la compra para ver el
+  calendario." (the
   fields show their errors only on Guardar); `NOT_IMPLEMENTED` shows "Vista previa aún no
   disponible." with the Hourglass icon (MASTER §7.2, never an error); other errors show "No se
   pudo calcular el calendario." with `CircleAlert` in `muted-foreground` (it is not the user's
@@ -161,8 +169,9 @@ again (DEC-109: there is no update path for these kinds in M4).
 ## List rows
 
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
-  category, amount = the card leg's `display`; after the description a `text-xs
-  text-muted-foreground` "{n} cuotas". The interest leg is in the same entry; the row does not
+  category, amount = the card leg's `display` (what the card owes for it: price + interest, larger
+  than the purchase category's share in reports, budget.md Drill-down); after the description a
+  `text-xs text-muted-foreground` "{n} cuotas". The interest leg is in the same entry; the row does not
   split it. When the list is filtered by a category (a drill-down) that is the entry's interest
   category, the row shows that category and the interest leg's `display` instead (a requirement
   on C0's `TxRowDto`: the row carries the category and amount of the leg that matched the
@@ -186,13 +195,14 @@ again (DEC-109: there is no update path for these kinds in M4).
 | installment amount | Valor cuota | Installment amount |
 | installment hint | Como aparece en tu estado de cuenta. | As it appears on your statement. |
 | interest category | Categoría de intereses | Interest category |
-| budget mode | Imputación | Budget as |
+| budget mode | Imputación | Budget mode |
 | per installment | En cada cuota | Each installment |
 | at purchase | Al comprar | At purchase |
 | budget mode hint | Cómo se reparte en el presupuesto; el saldo de la tarjeta no cambia. | How it is spread in the budget; the card balance is the same. |
 | purchase date | Fecha de compra | Purchase date |
 | preview title | Cuotas | Installments |
-| preview empty | Completa precio, cuotas y valor cuota para ver el calendario. | Fill in price, installments and installment amount to see the schedule. |
+| preview empty | Completa tarjeta, precio, cuotas, valor cuota y fecha para ver el calendario. | Fill in card, price, installments, installment amount and date to see the schedule. |
+| budget mode unknown | Como en Ajustes | As in Settings |
 | preview n/a | Vista previa aún no disponible. | Preview not available yet. |
 | preview error | No se pudo calcular el calendario. | The schedule could not be calculated. |
 | preview total | Total {total} · Intereses {interés} | Total {total} · Interest {interest} |
@@ -205,7 +215,7 @@ again (DEC-109: there is no update path for these kinds in M4).
 | n installments | {n} cuotas | {n} installments |
 | fx default description | Cambio de moneda | Currency exchange |
 | fx amounts | {sale} → {entra} | {out} → {in} |
-| preview invalid | Revisa precio, cuotas y valor cuota para ver el calendario. | Check price, installments and installment amount to see the schedule. |
+| preview invalid | Revisa los datos de la compra para ver el calendario. | Check the purchase details to see the schedule. |
 
 ## Keyboard
 
@@ -245,7 +255,9 @@ again (DEC-109: there is no update path for these kinds in M4).
 ## Late results
 
 - **Preview out of order:** only the answer for the current field values is shown; the previous
-  preview stays visible with `aria-busy` until it arrives (R9).
+  preview stays visible with `aria-busy` until it arrives — an override of MASTER §7.3 R9: the
+  fields are outside the region, but swapping to "Cargando…" after every debounce would flash
+  the schedule while the user types.
 - **Save in flight:** the dialog cannot be closed and Guardar is `aria-disabled` + `aria-busy`
   (R4); a second Guardar does nothing (R5).
 - **A list the dialog uses changes while it is open** (a card or category archived on the other

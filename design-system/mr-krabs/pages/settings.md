@@ -35,9 +35,11 @@ Ajustes
   Under the group: "Se aplica a las compras en cuotas nuevas; las ya registradas mantienen la
   suya." (DEC-100 Q2: each plan keeps its own `budget_mode`; the household setting is the default
   for new plans, which the transaction dialog presets, `pages/transactions.md`).
-- **Saving:** choosing an option sends `settings_update {budgetMode}` at once (no Save button).
-  While it is in flight the group is `aria-busy` and read-only (MASTER §7.3 R4): arrow keys and
-  clicks do nothing until Rust answers. Saved: a
+- **Saving:** choosing an option sends `settings_update {budgetMode}` at once (no Save button)
+  *(proposed, pending owner approval)*. While it is in flight the group is `aria-busy` +
+  `aria-disabled` and locked (MASTER §7.3 R4): radios have no read-only state and native
+  `disabled` would drop focus, so the group ignores its `change` events and arrow keys (the
+  checked radio stays the one being saved) until Rust answers; focus stays on the checked radio. Saved: a
   `text-xs text-muted-foreground` `role="status"` line "Guardado" with a `Check` icon at the end
   of the card, kept until the next change. `NOT_IMPLEMENTED`: the choice returns to the saved
   value and the not-available toast shows. Other errors: the choice returns to the saved value
@@ -58,7 +60,7 @@ Ajustes
 |---|---|---|
 | title / nav label | Ajustes | Settings |
 | budget card | Presupuesto | Budget |
-| budget mode | Imputación de cuotas | Installment purchases in the budget |
+| budget mode | Imputación de cuotas | Budget mode |
 | per installment | En cada cuota | Each installment |
 | per installment desc | Cada mes cuenta solo la cuota de ese mes. | Each month counts only that month's installment. |
 | at purchase | Al comprar | At purchase |
