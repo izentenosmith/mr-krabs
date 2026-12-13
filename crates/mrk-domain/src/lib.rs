@@ -6,6 +6,7 @@
 
 pub mod balance;
 pub mod budget;
+pub mod card;
 pub mod category;
 mod date;
 pub mod entry;
@@ -15,6 +16,10 @@ pub mod report;
 pub use balance::{BalanceRow, account_balances};
 pub use budget::{
     BudgetChange, BudgetError, parse_budget_amount, plan_copy, plan_set, validate_period,
+};
+pub use card::{
+    CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, ScheduledInstallment,
+    billed, installment_plan, used,
 };
 pub use category::{
     BudgetLineRow, BudgetSum, CategoryError, CategoryKind, CategoryNode, MergePlan, lineage,
