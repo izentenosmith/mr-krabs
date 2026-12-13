@@ -777,9 +777,9 @@ pub enum NewTxInput {
     /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
     /// both answer `NOT_IMPLEMENTED` and write nothing.
     InstallmentPurchase(InstallmentPurchaseInput),
-    /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
-    /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
-    /// both answer `NOT_IMPLEMENTED`.
+    /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109):
+    /// `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
+    /// `VALIDATION`.
     FxExchange(FxExchangeInput),
 }
 
@@ -789,7 +789,6 @@ impl NewTxInput {
     pub fn pending_m4_part(&self) -> Option<&'static str> {
         match self {
             Self::InstallmentPurchase(_) => Some("installment_purchase"),
-            Self::FxExchange(_) => Some("fx_exchange"),
             Self::Expense(i) | Self::Income(i) if i.recurring_link.is_some() => {
                 Some("recurringLink")
             }

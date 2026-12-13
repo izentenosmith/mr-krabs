@@ -95,6 +95,9 @@ pub enum DomainError {
     NonPositiveAmount,
     #[error("a transfer needs two different accounts")]
     SameAccountTransfer,
+    /// An FX exchange between two amounts of the same currency (DEC-104 Q10).
+    #[error("an FX exchange needs two different currencies")]
+    SameCurrencyExchange,
     /// FR-AC-06: an entry with a reconciled leg is locked against edits.
     #[error("the entry is reconciled (posting {posting_id}) and cannot be edited")]
     ReconciledEntryLocked { posting_id: String },

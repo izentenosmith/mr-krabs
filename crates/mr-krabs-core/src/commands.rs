@@ -507,6 +507,23 @@ mod tests {
         ]
     }
 
+    /// M4 commands whose slice has landed; their acceptance tests live with the slice
+    /// (F1: tests/fx_commands.rs).
+    const M4_LANDED: [&str; 4] = [
+        "fx_rate_list",
+        "fx_rate_upsert",
+        "fx_rate_delete",
+        "fx_rate_import_csv",
+    ];
+
+    /// The M4 calls still answering NOT_IMPLEMENTED.
+    fn m4_stub_calls() -> Vec<(&'static str, Value)> {
+        m4_calls()
+            .into_iter()
+            .filter(|(name, _)| !M4_LANDED.contains(name))
+            .collect()
+    }
+
     /// The M4 commands that take no arguments.
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
@@ -541,7 +558,7 @@ mod tests {
     fn m4_commands_answer_not_implemented_and_write_nothing() {
         let mut app = household_app();
         let before = row_counts(&app);
-        for (name, args) in m4_calls() {
+        for (name, args) in m4_stub_calls() {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
@@ -557,38 +574,24 @@ mod tests {
             let e = dispatch(&mut app, name, json!({ "anything": 1 })).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}");
         }
-        for (name, args) in m4_calls() {
+        for (name, args) in m4_stub_calls() {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
-        // The tracer call: every filter omitted (C0 F18).
-        let e = dispatch(&mut app, "fx_rate_list", json!({ "query": {} })).unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented);
         // The M4 parts of existing commands are refused before any lookup too (C0 F14): an
         // unknown id, and before onboarding.
         let card = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP", "dueDay": 5 });
-        let fx = json!({
-            "type": "fx_exchange", "fromAccountId": "a",
-            "fromAmount": { "amount": "950.000", "currency": "CLP" }, "toAccountId": "b",
-            "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
-        });
         for (name, args) in [
             ("account_create", json!({ "input": card })),
             ("account_update", json!({ "id": "unknown", "input": card })),
-            ("tx_create", json!({ "input": fx })),
-            ("tx_update", json!({ "id": "unknown", "input": fx })),
         ] {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
         let mut app = household_app();
-        for (name, args) in [
-            ("account_update", json!({ "id": "unknown", "input": card })),
-            ("tx_update", json!({ "id": "unknown", "input": fx })),
-        ] {
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-        }
+        let args = json!({ "id": "unknown", "input": card });
+        let e = dispatch(&mut app, "account_update", args).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotImplemented, "account_update: {e}");
     }
 
     fn checking_account(app: &mut App) -> Value {
@@ -631,11 +634,6 @@ mod tests {
                 "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
                 "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
                 "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
-            }),
-            json!({
-                "type": "fx_exchange", "fromAccountId": account,
-                "fromAmount": clp("950.000"), "toAccountId": "usd",
-                "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
             }),
             linked,
             unlinked,

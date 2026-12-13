@@ -775,9 +775,9 @@ export type NewTxInput = {
 	type: "installment_purchase",
 } & InstallmentPurchaseInput | 
 /**
- *  A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
- *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
- *  both answer `NOT_IMPLEMENTED`.
+ *  A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109):
+ *  `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
+ *  `VALIDATION`.
  */
 {
 	type: "fx_exchange",

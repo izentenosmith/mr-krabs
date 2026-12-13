@@ -208,9 +208,12 @@ mod tests {
     /// REQ-35: an M4 contract stub is served over HTTP as 501 NOT_IMPLEMENTED.
     #[tokio::test]
     async fn m4_stub_is_501_over_http() {
-        let req = Request::post("/api/invoke/fx_rate_list")
+        // F1 built fx_rate_list; report_net_worth stays a stub until F2.
+        let req = Request::post("/api/invoke/report_net_worth")
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"query":{"base":"USD"}}"#))
+            .body(Body::from(
+                r#"{"query":{"from":"2026-01","to":"2026-12","view":"combined"}}"#,
+            ))
             .unwrap();
         let resp = test_router().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
