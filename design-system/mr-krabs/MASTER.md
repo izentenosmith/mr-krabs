@@ -345,12 +345,13 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   new state; a row target is found by id in the new list, and when it is gone the page's R11
   target applies. A commit by blur leaves focus wherever the user put it. **Dialogs (M4/DEC-112,
   following categories.md):** a **cancelled** dialog returns focus to its opener (R11 b,
-  M2/DEC-70). After a **successful** save or delete the dialog closes, focus rests on the opener
-  while the refetch runs (or, if the opener is already gone, on the target as soon as it is
-  shown), and once the refetched list shows the result focus moves to the target the page spec
-  names: the created or saved row (by the id Rust returned); after a delete, the next row, else
-  the previous, else R11 c–d. If the user has moved focus elsewhere meanwhile, nothing moves
-  (R10). Every M4 page names these targets in its **Focus** section.
+  M2/DEC-70). After a **successful** save or delete the dialog closes and focus rests on the
+  opener while the refetch runs — or, if the opener is already gone, on the page title (R11 d) —
+  and once the refetched list shows the result focus moves to the target the page spec names:
+  the created or saved row (by the id Rust returned); after a delete, the next row, else the
+  previous, else R11 c–d. When the saved row is not shown (filtered out, another period), focus
+  stays where it rests. If the user has moved focus elsewhere meanwhile, nothing moves (R10).
+  Every M4 page names these targets in its **Focus** section.
 
 **Results that arrive after the user moved on**
 
@@ -385,12 +386,13 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   inside that region** and no edit is open. "Inside" is budget.md's definition: the last element
   in the page to take focus was in the region; a click on blank page area leaves it; switching
   apps (window blur) does not. A refetch started elsewhere (another card, sync, a launch banner)
-  never pulls focus into a region. ⌘/Ctrl+Enter inside a grid does nothing and is not stopped.
+  never pulls focus into a region; a dialog's success target (R6) is not such a refetch: the
+  user's own save asked for it. ⌘/Ctrl+Enter inside a grid does nothing and is not stopped.
   DEC-60 ruled this for the report grid; *(proposed, pending owner approval)*: the same for every
   list and card region on M4 pages.
 - **R11 — When the focused element disappears.** In order: (a) the target the page spec names
   for that action (for example the next row's first control; after a dialog's success, R6); (b)
-  for a cancelled dialog, the control it was opened from, except that a dialog opened from a treegrid row (its
+  for a dialog closed without a write (Cancelar, Esc, the overlay, "Cerrar"), the control it was opened from, except that a dialog opened from a treegrid row (its
   `Plus` or its actions menu) returns to the row itself (categories.md, M2/DEC-70); in a plain
   table, a dialog opened from a row's menu returns to the row's first focusable control or the
   one the page names; (c) the page's primary button, when it is shown

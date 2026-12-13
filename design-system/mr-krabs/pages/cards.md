@@ -196,14 +196,18 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 Dialog targets (MASTER §7.3 R6, M4/DEC-112: after a success focus moves once the refetch shows
 the result, unless the user moved focus meanwhile, R10; a cancel returns to the opener):
 - **Editar tarjeta saved:** the header's "Editar tarjeta" (whichever of the two opened it: the
-  no-cycle tile's button unmounts once a statement day is saved). **Cancelled:** the button that
+  no-cycle tile's button unmounts once a statement day is saved). If the save makes the page leave
+  the card view (Tipo changed away from a card, or the account archived), the "Not a card / not
+  found" block replaces the content and focus goes to the page title (R11 d). **Cancelled:** the button that
   opened it (R11 b). The page refetches `card_summary` (a changed day or limit changes every
   tile).
 - **Nueva compra en cuotas saved:** the new plan's "Ver compra" button in Cuotas pendientes,
   found by the entry id Rust returned; if the plan is not listed (nothing still due), "Nueva
   compra en cuotas". **Cancelled:** that button.
-- **Ver compra closed** (Cerrar, Esc): its "Ver compra" button. **Eliminar confirmed:** the next
-  row's "Ver compra", else the previous, else "Nueva compra en cuotas" (R11 c).
+- **Ver compra closed** (Cerrar, Esc): its "Ver compra" button. **Eliminar** (M1's undoable delete,
+  no confirmation, `pages/transactions.md` Edit): once the refetch drops the plan, the next row's
+  "Ver compra", else the previous, else "Nueva compra en cuotas" (R11 c). "Deshacer" brings the row
+  back and moves no focus (R10).
 - **Rows that vanish without a dialog** (a USD section unlinked on the other device takes its
   plans out of Cuotas pendientes): focus on one of them goes to the next remaining row's "Ver
   compra", else the previous, else "Nueva compra en cuotas" (R11 a, c).

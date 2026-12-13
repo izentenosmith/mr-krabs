@@ -109,14 +109,17 @@ formats them, sign included.)
 - **Installment purchases (M4, ADR-0013):** in `per_installment` mode a report places a purchase's
   category amounts in each installment's month (and, on Calendario, on the purchase's day of
   that month), where no transaction exists; the entry itself is dated on the purchase day. So a
-  cell's drill-down list may be empty, or show the whole purchase in its own month, and its
-  total differs from the cell. A drill-down row shows **the leg that matched** the filter, its
+  cell's drill-down list may be empty, or show the purchase's matched leg in its own month, and
+  its total differs from the cell. A drill-down row shows **the leg that matched** the filter, its
   category and amount, through `TxRowDto`'s existing category and amount fields (choosing that
   leg is K1's `tx_list` behaviour): from the purchase category, the price leg; from the interest
   category, the interest leg; a zero-interest purchase has no interest leg. Unfiltered, the row
-  shows the card leg (price + interest, `pages/transactions.md` List rows). So in `at_purchase`
-  mode a drill-down total matches its cell, and in `per_installment` mode it differs as above.
-  This is expected and not marked in the cell.
+  shows the card leg (price + interest, `pages/transactions.md` List rows). A drill-down total
+  can still differ from its cell in either mode: when both legs fall under the drilled category
+  (an interest category equal to, or inside, the purchase's), the row shows one leg while the
+  cell counts both; a purchase on a USD card shows its USD leg while the cell counts the converted
+  amount; and, as above, transfers and other currencies are listed. This is expected and not
+  marked in the cell.
 
 ### Other currencies: converted and no-rate notes (shared; DEC-100 Q3, ADR-0014)
 

@@ -39,7 +39,7 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
   answers the page shows "Cargando…"; if it fails, `ErrorAlert` + "Reintentar" (which retries it)
   replaces the table, and "Nueva tasa" and "Importar CSV" are disabled.
 - **Table:** `fx_rate_list {base: moneda, quote: base}`, newest first (Rust's order). Columns:
-  **Fecha** (`usePeriodNames` day + year, `tabular-nums`), **Valor** ("1 {moneda} = {tasa}",
+  **Fecha** (`usePeriodNames` day + year, `tabular-nums`), **Valor** ("1 {moneda} = {valor}",
   right-aligned `tabular-nums`, `FxRateDto.rate`: Rust's es-CL text, shown as received), **Origen** (Manual / Importada, from
   `source`; `fetched` does not occur in M4), and a row-actions cell with a ghost icon
   `MoreHorizontal` "Más acciones para la tasa del {fecha}": "Editar…", separator, "Eliminar" in
@@ -66,8 +66,9 @@ A `Dialog` "Nueva tasa {moneda}" / "Editar tasa del {fecha}" (MASTER §7.1):
 
 "Eliminar" opens a small `Dialog` "¿Eliminar la tasa del {fecha}?", body "Los informes usarán la
 tasa anterior más cercana, o ninguna, en las fechas hasta la siguiente tasa." Footer "Cancelar" (outline, default focus) and
-"Eliminar" (`destructive`) → `fx_rate_delete`. No undo: re-creating a deleted rate would record it as
-Manual and lose an Importada origin, so it is confirmed instead. On success the dialog
+"Eliminar" (`destructive`) → `fx_rate_delete`. No undo: C0 has no command that restores a deleted rate
+(`tx_restore` exists for entries only, and re-creating it would record it as Manual), so it is
+confirmed instead. On success the dialog
 closes, the list refetches and a Sonner default toast says "Tasa del {fecha} eliminada".
 `NOT_FOUND` (deleted meanwhile on the other device) is treated as success; other errors are the
 dialog's form-level message.
@@ -158,9 +159,8 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 
 Dialog targets (MASTER §7.3 R6, M4/DEC-112: after a success focus moves once the refetched list
 shows the result, unless the user moved focus meanwhile, R10; a cancel returns to the opener):
-- **Nueva tasa saved:** the saved rate's row menu button, found by its date in the refetched list
-  (when the rate is for another currency than the one shown, the list doesn't show it: focus
-  stays on "Nueva tasa"). **Cancelled:** "Nueva tasa" (R11 b).
+- **Nueva tasa saved:** the saved rate's row menu button, found by its date in the refetched
+  list. **Cancelled:** "Nueva tasa" (R11 b).
 - **Editar saved:** that row's menu button, found by date. **Cancelled:** the same button (R11 b).
 - **Eliminar confirmed:** the next row's menu button, else the previous, else "Nueva tasa" if it
   is enabled, else the page title (R11 c, d). **Cancelled**, or any dialog opened from a row's

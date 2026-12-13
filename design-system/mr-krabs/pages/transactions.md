@@ -175,7 +175,9 @@ again (DEC-109: there is no update path for these kinds in M4).
   split it. When the list is filtered by a category (a drill-down), the row shows the leg that
   matched — the purchase category with the price leg, or the interest category with the interest
   leg — through `TxRowDto`'s existing category and amount fields; choosing that leg is K1's
-  `tx_list` behaviour.
+  `tx_list` behaviour. A requirement on K1/C0: in such a row `amount` is that leg signed as an
+  expense (negative, as any expense row) and `accountId` stays the card; C0's doc comment on
+  `TxRowDto.amount` is updated to say so.
 - **FX exchange:** as a transfer between own accounts (MASTER §2: `muted-foreground`, `⇄`, no
   sign), description defaulting to "Cambio de moneda", the amount cell "{sale} → {entra}" with
   both `display` strings as received. A requirement on C0's `TxRowDto`: an FX exchange carries
@@ -226,12 +228,14 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 ## Focus (MASTER §7.3)
 
-- Opening, closing and saving keep M1's built rule, which M4 extends rather than rebuilds: on
-  save or cancel the dialog closes and focus returns to its opener (Nuevo, the calendar cell, the
-  edited row). *(Override of MASTER §7.3 R6 / M4-DEC-112 for the M1 transaction dialog: its save
-  target is the opener, which is the page target it names; proposed, pending owner approval.)* If the refetch then removes the
-  opener row (its date moved out of the filter) while focus is on it, focus goes to the next row,
-  else the previous, else "Nuevo" (R11 a, c).
+- **Cancel** (Cancelar, Esc, overlay): focus returns to the opener (Nuevo, the calendar cell, the
+  row) (R11 b). **Save** follows MASTER §7.3 R6 (M4/DEC-112) for every type, M1's included: focus
+  rests on the opener, and once the refetch shows the entry it moves to the saved entry's row in
+  the list the dialog was opened from — on Transacciones, that row by the id Rust returned (an
+  edit whose date left the filter: the next row, else the previous, else "Nuevo"); from a
+  Calendario cell, the cell stays focused (the cell is the entry's place there); from the card
+  page, cards.md's target. If the user moved focus meanwhile, nothing moves (R10). This replaces
+  M1's opener-return on save for new entries (a change for U1, which owns the dialog).
 - Switching type keeps focus on the type radio; fields that appear or disappear never take it.
 - Late presets never move focus and never overwrite a value the user already set: if the last
   interest category or the household's `budgetMode` arrives after the user chose a value in that

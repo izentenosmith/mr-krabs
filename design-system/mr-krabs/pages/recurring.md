@@ -94,7 +94,7 @@ Registrar Luz · 12 nov
 ¿Ya está registrado?
 (•) Registrar un movimiento nuevo
 ( ) 13 nov · ENEL PAGO EN LINEA · $58.200
-Monto   [   58.200] CLP        Fecha [2026-11-12]
+Monto   [         ] CLP        Fecha [2026-11-12]
 Cuenta corriente · Servicios básicos — de la regla
                                           [Cancelar] [Registrar]
 ```
@@ -118,7 +118,9 @@ Cuenta corriente · Servicios básicos — de la regla
 - **The chosen candidate is no longer offered** (a candidates refetch without it): the choice
   returns to "Registrar un movimiento nuevo", Monto and Fecha show with their presets (or the
   values typed before), the button reads "Registrar", and a form-level message reads "Ese
-  movimiento ya no está disponible." (replacing "Elige otro." if shown). Focus moves to the
+  movimiento ya no está disponible." When the refetch follows a Vincular `VALIDATION` (item 3,
+  "ya está vinculado"), that answer's message is the one shown, and the candidate-gone message
+  is not added. Focus moves to the
   group only if it was inside the group (R10); otherwise it stays where the user put it. A
   candidates **refetch** that fails keeps the group as it was, choice included (R9 a); only a
   first load that fails shows the "No pudimos…" line.
@@ -128,8 +130,10 @@ Cuenta corriente · Servicios básicos — de la regla
   1. `NOT_FOUND`, or a `VALIDATION` after whose refetch the occurrence is no longer in the
      since-last-run list (posted, linked or skipped elsewhere) → the dialog closes and the message
      shows as `toast.error` ("Esta fecha ya no está pendiente." for `NOT_FOUND`, else Rust's).
-     Every `VALIDATION` first refetches the list and the candidates; the dialog stays locked (R4)
-     until the refetch answers.
+     Every `NOT_FOUND` and `VALIDATION` first refetches the list and the candidates; the dialog
+     stays locked (R4) until the refetch answers, so the stale row is gone before focus moves
+     ("Registrar / Omitir done"). If that refetch fails, the answer is handled with the data
+     shown: `NOT_FOUND` still closes with its toast; a `VALIDATION` goes on to items 2–3.
   2. `VALIDATION` whose `fields` names the amount or the date → under Monto / Fecha; the dialog
      stays open.
   3. Any other `VALIDATION` → the dialog stays open with the form-level message: for a candidate
@@ -252,7 +256,9 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   Detection proposes expense and income patterns only (DEC-103 Q8 scans category legs); a
   transfer rule is created from "Nueva regla" (a requirement on R1: `recurring_detect` returns no
   transfer pattern).
-  Saving creates the rule and removes the suggestion from the card.
+  Saving creates the rule and removes the suggestion from the card shown, whether or not it was
+  the card the editor came from. A requirement on R1: `recurring_detect` returns no pattern that
+  an existing rule already covers, so a later search never offers it again.
 - **Descartar** calls `recurring_dismiss` (kept on this device only, DEC-103 Q8) and removes the
   row. No toast, no undo.
 - **Empty answer:** the card shows "No encontramos patrones nuevos en los últimos 12 meses."
@@ -341,7 +347,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | monthly day / every n months | Mensual, día {d} / Cada {n} meses, día {d} | Monthly, day {d} / Every {n} months, day {d} |
 | monthly last | Mensual, último día | Monthly, last day |
 | yearly | Anual, {d} de {mes} / Anual, último día de {mes} | Yearly, {month} {d} / Yearly, last day of {month} |
-| window title | Puede llegar hasta {n} días después | May arrive up to {n} days later |
+| window title | Puede llegar hasta {n} días después / Puede llegar hasta 1 día después | May arrive up to {n} days later / May arrive up to 1 day later |
 | more actions | Más acciones para {nombre} | More actions for {name} |
 | edit / delete | Editar… / Eliminar… | Edit… / Delete… |
 | empty rules | Aún no hay reglas. Crea una con «Nueva regla» o busca patrones en tus movimientos. | No rules yet. Create one with “New rule” or find patterns in your transactions. |
@@ -353,17 +359,18 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | last day | Último día | Last day |
 | day hint | Si el mes es más corto, se usa su último día. | In shorter months, the last day is used. |
 | weekly hint | Se repite el mismo día de la semana que la próxima fecha. | Repeats on the next date's weekday. |
-| window hint | Puede llegar hasta {n} días después. Para un sueldo que llega entre el 20 y el 25: día 20 y 5 días. | May arrive up to {n} days later. For pay that arrives between the 20th and 25th: day 20 and 5 days. |
+| window hint | Puede llegar hasta {n} días después (1: "1 día"). Para un sueldo que llega entre el 20 y el 25: día 20 y 5 días. | May arrive up to {n} days later (1: "1 day"). For pay that arrives between the 20th and 25th: day 20 and 5 days. |
 | amount modes | Exacto / Aproximado / Rango | Exact / Approximate / Range |
 | delete title / body | Eliminar «{nombre}» / Los movimientos ya registrados se mantienen; dejarán de contar como pagos de esta regla. | Delete “{name}” / Recorded transactions stay; they no longer count as payments of this rule. |
 | deleted | Regla eliminada | Rule deleted |
 | suggestions | Sugerencias · últimos 12 meses | Suggestions · last 12 months |
-| n entries | {n} movimientos | {n} transactions |
+| n entries | {n} movimientos / 1 movimiento | {n} transactions / 1 transaction |
+| candidate gone | Ese movimiento ya no está disponible. | That transaction is no longer available. |
+| edit rule name | Editar {nombre} | Edit {name} |
 | create rule / dismiss | Crear regla / Descartar | Create rule / Dismiss |
 | no suggestions | No encontramos patrones nuevos en los últimos 12 meses. | No new patterns in the last 12 months. |
 | banner | Tienes {n} movimientos recurrentes pendientes desde la última vez. | You have {n} recurring transactions pending since last time. |
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
-| banner one | Tienes 1 pago o ingreso recurrente pendiente desde la última vez. | You have 1 recurring payment or income pending since last time. |
 | review / hide | Revisar / Ocultar aviso | Review / Hide notice |
 
 ## Keyboard
@@ -391,11 +398,9 @@ became actionable is reached the same way, by position, never by jumping to it.)
   table). **Eliminar from the editor:** the confirmation opens over the editor; cancelling it
   returns focus to the editor's "Eliminar"; confirming closes both and focus follows "Rule
   deleted".
-- **Editor saved:** from "Nueva regla", the new rule's name button (by the id Rust returned);
-  from a rule's name button or "Editar…", that rule's name button; from "Crear regla", the next
-  suggestion's "Crear regla", else the previous one's, else "Buscar patrones", as Descartar. When
-  the Sugerencias card the editor came from was replaced meanwhile (a second Buscar patrones),
-  "Buscar patrones" wins: the old card's rows no longer exist. **Cancelled:** its opener ("Nueva
+- **Editor saved** (R6, M4/DEC-112: the created or saved row): from "Nueva regla" or "Crear
+  regla", the new rule's name button in Reglas (by the id Rust returned); from a rule's name button
+  or "Editar…", that rule's name button. The used suggestion leaves the Sugerencias card. **Cancelled:** its opener ("Nueva
   regla", the name button, the row's menu button, or "Crear regla"); if that opener is gone,
   "Buscar patrones" for a suggestion, else "Nueva regla" if enabled, else the title. A Sugerencias card whose last suggestion was used or discarded
   shows one `text-sm text-muted-foreground` line "No quedan sugerencias por revisar." *(proposed,
@@ -440,7 +445,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
   card lives only for the visit).
 - **A second "Buscar patrones"** while one runs does nothing (R4); the card shows only the latest
   answer. When that answer replaces a card that holds focus, focus goes to "Buscar patrones"
-  (R11 a). An editor opened from a replaced card's "Crear regla" stays open; when it closes,
-  focus goes to "Buscar patrones" (its opener is gone, R11 a).
+  (R11 a). An editor opened from a replaced card's "Crear regla" stays open; saved, focus
+  goes to the new rule (Focus, "Editor saved"); cancelled, to "Buscar patrones" (its opener is
+  gone, R11 a).
 - **Banner count:** follows the latest since-last-run answer only; an answer that arrives after
   the user hid the banner changes nothing visible.
