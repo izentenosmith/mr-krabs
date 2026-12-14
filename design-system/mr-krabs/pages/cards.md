@@ -35,8 +35,8 @@ Sección en dólares [Visa Banco USD ▾]
   "Ninguna" (default). It sends `linkedAccountId` on the CLP card, pointing at the USD account.
   A USD card that is already some card's section is still listed; Rust rejects a second link
   with `VALIDATION` under this field. *(approved, M4/DEC-115: the link lives on the
-  CLP card and the USD section uses the CLP card's limit and days; DEC-102 Q4 leaves the
-  direction open — cross-slice requirement on K1/C0.)*
+  CLP card and the USD section uses the CLP card's limit and days; DEC-102 Q4 left the
+  direction open and DEC-115 fixes it — cross-slice requirement on K1/C0.)*
 - `VALIDATION` on a card field shows under it (`statementDay`/`dueDay` outside 1–31, limit < 0,
   link to itself or to a non-card), as MASTER §7.1. Changing **Tipo** away from card clears the
   four fields.
