@@ -19,14 +19,14 @@ pub use budget::{
 };
 pub use card::{
     CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, ScheduledInstallment,
-    billed, installment_plan, used,
+    billed, installment_pending, installment_plan, used,
 };
 pub use category::{
     BudgetLineRow, BudgetSum, CategoryError, CategoryKind, CategoryNode, MergePlan, lineage,
     move_position, normalize_name, plan_merge, sibling_key, tree_parents, validate_kind_change,
     validate_parent,
 };
-pub use date::validate_civil_date;
+pub use date::{civil_from_unix_days, validate_civil_date};
 pub use entry::{
     AccountInfo, JournalEntry, LedgerContext, LegField, LegStatus, LegUpdate, NewTx, StoredLeg,
     TxType, UpdatePlan, ensure_unlocked, plan_update, roles,

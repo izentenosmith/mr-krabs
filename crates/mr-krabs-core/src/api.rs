@@ -298,9 +298,9 @@ pub struct AccountInput {
     pub number_mask: Option<String>,
     #[specta(optional)]
     pub opening_balance: Option<OpeningBalanceInput>,
-    /// Card fields (DEC-102 Q4), meaningful on `credit_card` accounts. Until K1 lands, an
-    /// input carrying any of them answers `NOT_IMPLEMENTED` and writes nothing.
-    /// The limit, in the account's currency (else `CURRENCY_MISMATCH`).
+    /// Card fields (DEC-102 Q4), `credit_card` accounts only (else `VALIDATION`). An update
+    /// replaces them: an omitted field is cleared. The limit, in the account's currency (else
+    /// `CURRENCY_MISMATCH`), ≥ 0.
     #[specta(optional)]
     pub credit_limit: Option<MoneyInput>,
     /// 1–31.
@@ -309,12 +309,14 @@ pub struct AccountInput {
     /// 1–31.
     #[specta(optional)]
     pub due_day: Option<u8>,
+    /// The card's other-currency section: a live `credit_card` in another currency that is no
+    /// other card's section and has none of its own.
     #[specta(optional)]
     pub linked_account_id: Option<String>,
 }
 
 impl AccountInput {
-    /// Whether the input sets any card field (built by K1).
+    /// Whether the input sets any card field.
     pub fn has_card_fields(&self) -> bool {
         self.credit_limit.is_some()
             || self.statement_day.is_some()
@@ -773,9 +775,8 @@ pub enum NewTxInput {
     Expense(CategoryTxInput),
     Income(CategoryTxInput),
     Transfer(TransferInput),
-    /// A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109): once K1
-    /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
-    /// both answer `NOT_IMPLEMENTED` and write nothing.
+    /// A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109):
+    /// `tx_update` refuses it, and any edit of a saved one, with `VALIDATION` (`type`).
     InstallmentPurchase(InstallmentPurchaseInput),
     /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
     /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
@@ -788,7 +789,6 @@ impl NewTxInput {
     /// Returns the part's name, for the `NOT_IMPLEMENTED` message.
     pub fn pending_m4_part(&self) -> Option<&'static str> {
         match self {
-            Self::InstallmentPurchase(_) => Some("installment_purchase"),
             Self::FxExchange(_) => Some("fx_exchange"),
             Self::Expense(i) | Self::Income(i) if i.recurring_link.is_some() => {
                 Some("recurringLink")
@@ -837,8 +837,10 @@ pub struct InstallmentPurchaseInput {
     /// Defaults to the household's budget mode.
     #[specta(optional)]
     pub budget_mode: Option<BudgetMode>,
-    /// `YYYY-MM`.
-    pub first_due_month: String,
+    /// `YYYY-MM`. Omitted: the due month of the card's cycle holding `date` (DEC-102 Q4);
+    /// required when the card has no statement or due day (Q-cards-installments-1).
+    #[specta(optional)]
+    pub first_due_month: Option<String>,
     pub date: String,
     #[specta(optional)]
     pub description: Option<String>,
@@ -1036,12 +1038,24 @@ pub struct CardCycleDto {
     pub billed: MoneyDto,
 }
 
-/// A card's other-currency section (its linked `credit_card` account, e.g. USD).
+/// Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
+/// conversion lands (F2), which adds `included` and `noRate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CardSectionState {
+    NotIncluded,
+    Included,
+    NoRate,
+}
+
+/// A card's other-currency section (its linked `credit_card` account, e.g. USD). Its cycles
+/// follow the card's statement and due days.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CardSectionDto {
     pub account_id: String,
     pub currency: String,
+    pub state: CardSectionState,
     /// What the section owes in its own currency, future installments included.
     pub used: MoneyDto,
     pub closed: Option<CardCycleDto>,
@@ -1056,8 +1070,8 @@ pub struct CardSummaryDto {
     pub credit_limit: Option<MoneyDto>,
     pub statement_day: Option<u8>,
     pub due_day: Option<u8>,
-    /// What the card owes in total, future installments included; the linked section counts
-    /// converted at today's rate once FX lands (F2), else it is in `excluded`.
+    /// What the card owes in total, future installments included, in its own currency. The
+    /// linked section is not counted until FX conversion lands (F2; `linked.state`).
     pub used: MoneyDto,
     /// `creditLimit − used`; `null` without a limit.
     pub available: Option<MoneyDto>,
@@ -1068,6 +1082,29 @@ pub struct CardSummaryDto {
     pub linked: Option<CardSectionDto>,
     pub excluded: Vec<ExcludedDto>,
     pub converted: Vec<ConvertedDto>,
+    /// Installment plans with installments due after `asOf`'s month, the linked section's
+    /// included (X-102), next due first.
+    pub plans: Vec<CardPlanDto>,
+}
+
+/// An installment plan still owing, as the card page lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CardPlanDto {
+    /// The purchase entry (opens it read-only, DEC-109).
+    pub entry_id: String,
+    /// The card or its linked section.
+    pub account_id: String,
+    pub description: String,
+    pub purchase_date: String,
+    pub category_id: Option<String>,
+    /// The next installment due (1-based) and its month `YYYY-MM`.
+    pub next_number: u8,
+    pub next_due_month: String,
+    pub installments: u8,
+    pub installment_amount: MoneyDto,
+    /// What is still due, the next installment included.
+    pub remaining: MoneyDto,
 }
 
 /// One installment of a schedule.
@@ -1090,8 +1127,12 @@ pub struct InstallmentPreviewInput {
     /// 1–72.
     pub installments: u8,
     pub installment_amount: MoneyInput,
-    /// `YYYY-MM`.
-    pub first_due_month: String,
+    /// `YYYY-MM`. Omitted: derived from the card's cycle holding `date`, as on save.
+    #[specta(optional)]
+    pub first_due_month: Option<String>,
+    /// The purchase date; required when `firstDueMonth` is omitted.
+    #[specta(optional)]
+    pub date: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -2378,7 +2419,7 @@ mod tests {
                 interest_category_id: Some("i".into()),
                 interest_rate: Some("1,5".into()),
                 budget_mode: Some(BudgetMode::AtPurchase),
-                first_due_month: "2027-01".into(),
+                first_due_month: Some("2027-01".into()),
                 date: "2026-12-01".into(),
                 description: Some("Notebook".into()),
                 memo: Some("m".into()),
@@ -2508,8 +2549,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            (pv.installments, pv.first_due_month.as_str()),
-            (3, "2027-01")
+            (pv.installments, pv.first_due_month.as_deref(), pv.date),
+            (3, Some("2027-01"), None)
         );
         let d: RecurringDetectQuery =
             serde_json::from_value(json!({ "from": "2025-12-01", "to": "2026-11-30" })).unwrap();
@@ -2702,6 +2743,7 @@ mod tests {
             linked: Some(CardSectionDto {
                 account_id: "card-usd".into(),
                 currency: "USD".into(),
+                state: CardSectionState::NotIncluded,
                 used: usd("4500", "US$45,00"),
                 closed: None,
                 open: None,
@@ -2711,6 +2753,18 @@ mod tests {
                 count: 1,
             }],
             converted: vec![],
+            plans: vec![CardPlanDto {
+                entry_id: "tx-1".into(),
+                account_id: "card".into(),
+                description: "Refrigerador".into(),
+                purchase_date: "2026-11-12".into(),
+                category_id: Some("cat-1".into()),
+                next_number: 2,
+                next_due_month: "2027-01".into(),
+                installments: 6,
+                installment_amount: money("104500", "$104.500"),
+                remaining: money("522500", "$522.500"),
+            }],
         };
         assert_eq!(
             serde_json::to_value(&dto).unwrap(),
@@ -2723,12 +2777,19 @@ mod tests {
                 "closed": cycle_json(),
                 "open": null,
                 "linked": {
-                    "accountId": "card-usd", "currency": "USD",
+                    "accountId": "card-usd", "currency": "USD", "state": "notIncluded",
                     "used": { "minor": "4500", "currency": "USD", "display": "US$45,00" },
                     "closed": null, "open": null
                 },
                 "excluded": [{ "currency": "USD", "count": 1 }],
-                "converted": []
+                "converted": [],
+                "plans": [{
+                    "entryId": "tx-1", "accountId": "card", "description": "Refrigerador",
+                    "purchaseDate": "2026-11-12", "categoryId": "cat-1",
+                    "nextNumber": 2, "nextDueMonth": "2027-01", "installments": 6,
+                    "installmentAmount": m("104500", "$104.500"),
+                    "remaining": m("522500", "$522.500")
+                }]
             })
         );
     }

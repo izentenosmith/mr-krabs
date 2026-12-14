@@ -5,7 +5,7 @@ use rusqlite::OptionalExtension;
 
 use crate::{Result, Store, Visibility, Write};
 
-/// An account as M1 reads and writes it (credit-card attributes arrive with M4).
+/// An account as stored; the card fields are set on `credit_card` accounts only (M4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountRow {
     pub id: String,
@@ -17,6 +17,11 @@ pub struct AccountRow {
     pub visibility: String,
     pub institution: Option<String>,
     pub number_mask: Option<String>,
+    pub credit_limit_minor: Option<i64>,
+    pub statement_day: Option<u8>,
+    pub due_day: Option<u8>,
+    /// A card's other-currency section (DEC-102 Q4).
+    pub linked_account_id: Option<String>,
     pub is_archived: bool,
     pub sort_order: i64,
 }
@@ -33,7 +38,8 @@ pub struct AccountLegRow {
 }
 
 const ACCOUNT_COLS: &str = "id, name, kind, currency_code, scope, owner_member_id, visibility, \
-                            institution, number_mask, is_archived, sort_order";
+                            institution, number_mask, is_archived, sort_order, \
+                            credit_limit_minor, statement_day, due_day, linked_account_id";
 
 fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountRow> {
     Ok(AccountRow {
@@ -48,6 +54,10 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountRow> {
         number_mask: r.get(8)?,
         is_archived: r.get::<_, i64>(9)? == 1,
         sort_order: r.get(10)?,
+        credit_limit_minor: r.get(11)?,
+        statement_day: r.get(12)?,
+        due_day: r.get(13)?,
+        linked_account_id: r.get(14)?,
     })
 }
 
@@ -134,7 +144,7 @@ impl Write<'_> {
     }
 }
 
-fn account_cols(a: &AccountRow) -> [crate::write::Col<'_>; 11] {
+fn account_cols(a: &AccountRow) -> [crate::write::Col<'_>; 15] {
     [
         ("id", &a.id),
         ("name", &a.name),
@@ -147,5 +157,9 @@ fn account_cols(a: &AccountRow) -> [crate::write::Col<'_>; 11] {
         ("number_mask", &a.number_mask),
         ("is_archived", &a.is_archived),
         ("sort_order", &a.sort_order),
+        ("credit_limit_minor", &a.credit_limit_minor),
+        ("statement_day", &a.statement_day),
+        ("due_day", &a.due_day),
+        ("linked_account_id", &a.linked_account_id),
     ]
 }

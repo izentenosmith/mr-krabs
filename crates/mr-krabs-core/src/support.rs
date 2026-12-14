@@ -214,3 +214,12 @@ pub(crate) fn posting_row(
         deleted: false,
     }
 }
+
+/// Today's civil date in UTC: the default `asOf` of commands that take one. (A local-time
+/// "today" needs the household's offset: Cross-slice finding from K1.)
+pub(crate) fn today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    mrk_domain::civil_from_unix_days(i64::try_from(secs / 86_400).unwrap_or(0))
+}

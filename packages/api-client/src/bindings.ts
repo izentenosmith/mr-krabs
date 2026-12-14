@@ -46,15 +46,19 @@ export type AccountInput = {
 	numberMask?: string | null,
 	openingBalance?: OpeningBalanceInput | null,
 	/**
-	 *  Card fields (DEC-102 Q4), meaningful on `credit_card` accounts. Until K1 lands, an
-	 *  input carrying any of them answers `NOT_IMPLEMENTED` and writes nothing.
-	 *  The limit, in the account's currency (else `CURRENCY_MISMATCH`).
+	 *  Card fields (DEC-102 Q4), `credit_card` accounts only (else `VALIDATION`). An update
+	 *  replaces them: an omitted field is cleared. The limit, in the account's currency (else
+	 *  `CURRENCY_MISMATCH`), ≥ 0.
 	 */
 	creditLimit?: MoneyInput | null,
 	/**  1–31. */
 	statementDay?: number | null,
 	/**  1–31. */
 	dueDay?: number | null,
+	/**
+	 *  The card's other-currency section: a live `credit_card` in another currency that is no
+	 *  other card's section and has none of its own.
+	 */
 	linkedAccountId?: string | null,
 };
 
@@ -293,15 +297,43 @@ export type CardCycleDto = {
 	billed: MoneyDto,
 };
 
-/**  A card's other-currency section (its linked `credit_card` account, e.g. USD). */
+/**  An installment plan still owing, as the card page lists it. */
+export type CardPlanDto = {
+	/**  The purchase entry (opens it read-only, DEC-109). */
+	entryId: string,
+	/**  The card or its linked section. */
+	accountId: string,
+	description: string,
+	purchaseDate: string,
+	categoryId: string | null,
+	/**  The next installment due (1-based) and its month `YYYY-MM`. */
+	nextNumber: number,
+	nextDueMonth: string,
+	installments: number,
+	installmentAmount: MoneyDto,
+	/**  What is still due, the next installment included. */
+	remaining: MoneyDto,
+};
+
+/**
+ *  A card's other-currency section (its linked `credit_card` account, e.g. USD). Its cycles
+ *  follow the card's statement and due days.
+ */
 export type CardSectionDto = {
 	accountId: string,
 	currency: string,
+	state: CardSectionState,
 	/**  What the section owes in its own currency, future installments included. */
 	used: MoneyDto,
 	closed: CardCycleDto | null,
 	open: CardCycleDto | null,
 };
+
+/**
+ *  Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
+ *  conversion lands (F2), which adds `included` and `noRate`.
+ */
+export type CardSectionState = "notIncluded" | "included" | "noRate";
 
 export type CardSummaryDto = {
 	accountId: string,
@@ -310,8 +342,8 @@ export type CardSummaryDto = {
 	statementDay: number | null,
 	dueDay: number | null,
 	/**
-	 *  What the card owes in total, future installments included; the linked section counts
-	 *  converted at today's rate once FX lands (F2), else it is in `excluded`.
+	 *  What the card owes in total, future installments included, in its own currency. The
+	 *  linked section is not counted until FX conversion lands (F2; `linked.state`).
 	 */
 	used: MoneyDto,
 	/**  `creditLimit − used`; `null` without a limit. */
@@ -323,6 +355,11 @@ export type CardSummaryDto = {
 	linked: CardSectionDto | null,
 	excluded: ExcludedDto[],
 	converted: ConvertedDto[],
+	/**
+	 *  Installment plans with installments due after `asOf`'s month, the linked section's
+	 *  included (X-102), next due first.
+	 */
+	plans: CardPlanDto[],
 };
 
 /**  `card_summary`: a `credit_card` account as of a date. */
@@ -652,8 +689,10 @@ export type InstallmentPreviewInput = {
 	/**  1–72. */
 	installments: number,
 	installmentAmount: MoneyInput,
-	/**  `YYYY-MM`. */
-	firstDueMonth: string,
+	/**  `YYYY-MM`. Omitted: derived from the card's cycle holding `date`, as on save. */
+	firstDueMonth?: string | null,
+	/**  The purchase date; required when `firstDueMonth` is omitted. */
+	date?: string | null,
 };
 
 /**
@@ -677,8 +716,11 @@ export type InstallmentPurchaseInput = {
 	interestRate?: string | null,
 	/**  Defaults to the household's budget mode. */
 	budgetMode?: BudgetMode | null,
-	/**  `YYYY-MM`. */
-	firstDueMonth: string,
+	/**
+	 *  `YYYY-MM`. Omitted: the due month of the card's cycle holding `date` (DEC-102 Q4);
+	 *  required when the card has no statement or due day (Q-cards-installments-1).
+	 */
+	firstDueMonth?: string | null,
 	date: string,
 	description?: string | null,
 	memo?: string | null,
@@ -767,9 +809,8 @@ export type NewTxInput = {
 	type: "transfer",
 } & TransferInput | 
 /**
- *  A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109): once K1
- *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
- *  both answer `NOT_IMPLEMENTED` and write nothing.
+ *  A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109):
+ *  `tx_update` refuses it, and any edit of a saved one, with `VALIDATION` (`type`).
  */
 {
 	type: "installment_purchase",

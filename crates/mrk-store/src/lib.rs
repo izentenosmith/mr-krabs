@@ -15,12 +15,14 @@ mod categories;
 mod change_log;
 mod entries;
 mod households;
+mod installments;
 mod reports;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use households::{HouseholdRow, MemberRow};
+pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use reports::DatedPosting;
 pub use write::Write;
 

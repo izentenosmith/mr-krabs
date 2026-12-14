@@ -233,6 +233,25 @@ pub fn used(legs: &[CardLeg], as_of: &str, currency: CurrencyCode) -> Result<Mon
     Ok(total)
 }
 
+/// Whether an installment due in `due_month` is still to pay on `as_of`: its month is later,
+/// or it is `as_of`'s month and the card's due date in it has not passed (without days, the
+/// whole month counts as pending).
+pub fn installment_pending(
+    due_month: &str,
+    as_of: &str,
+    days: Option<CardDays>,
+) -> Result<bool, CardError> {
+    let today = Day::parse(as_of)?;
+    let this = today.month_key();
+    Ok(match due_month.cmp(this.as_str()) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => {
+            days.is_none_or(|d| Day::clamped(today.year, today.month, d.due_day) >= today)
+        }
+    })
+}
+
 /// An installment purchase's amounts and schedule (DEC-102 Q5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallmentPlan {
@@ -267,8 +286,8 @@ pub fn installment_plan(
     if price.minor <= 0 || installment.minor <= 0 {
         return Err(CardError::NotPositive);
     }
-    let first =
-        Month::parse(first_due_month).map_err(|_| CardError::InvalidMonth(first_due_month.into()))?;
+    let first = Month::parse(first_due_month)
+        .map_err(|_| CardError::InvalidMonth(first_due_month.into()))?;
     let total_minor = installment
         .minor
         .checked_mul(i64::from(n))
@@ -446,6 +465,16 @@ mod tests {
     }
 
     #[test]
+    fn an_installment_is_pending_until_its_due_date_passes() {
+        let d = Some(CardDays::new(20, 5).unwrap());
+        assert!(installment_pending("2026-12", "2026-11-25", d).unwrap());
+        assert!(installment_pending("2026-11", "2026-11-05", d).unwrap());
+        assert!(!installment_pending("2026-11", "2026-11-06", d).unwrap());
+        assert!(!installment_pending("2026-10", "2026-11-01", d).unwrap());
+        assert!(installment_pending("2026-11", "2026-11-30", None).unwrap());
+    }
+
+    #[test]
     fn a_plan_owes_n_times_the_installment_and_interest_is_the_difference() {
         let p = installment_plan(clp(600_000), 6, clp(104_500), "2026-12").unwrap();
         assert_eq!(p.total, clp(627_000));
@@ -453,7 +482,9 @@ mod tests {
         let months: Vec<_> = p.schedule.iter().map(|s| s.due_month.as_str()).collect();
         assert_eq!(
             months,
-            ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05"]
+            [
+                "2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05"
+            ]
         );
         assert!(p.schedule.iter().all(|s| s.amount == clp(104_500)));
         assert_eq!(p.schedule[5].number, 6);

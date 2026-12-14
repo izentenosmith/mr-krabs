@@ -246,7 +246,7 @@ impl Write<'_> {
     }
 }
 
-fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 6] {
+pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 6] {
     [
         ("id", &e.id),
         ("entry_date", &e.entry_date),
@@ -257,7 +257,7 @@ fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 6] {
     ]
 }
 
-fn posting_cols(p: &PostingRow) -> [crate::write::Col<'_>; 9] {
+pub(crate) fn posting_cols(p: &PostingRow) -> [crate::write::Col<'_>; 9] {
     [
         ("id", &p.id),
         ("entry_id", &p.entry_id),
