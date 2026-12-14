@@ -9,7 +9,7 @@ use mrk_domain::{
     LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, fx_exchange_legs,
     plan_update, roles, validate_civil_date,
 };
-use mrk_money::Money;
+use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
 
 use crate::accounts::OPENING_BALANCE;
@@ -241,29 +241,8 @@ impl App {
         let (from_currency, to_currency) = from_currency
             .zip(to_currency)
             .ok_or_else(|| ApiError::internal("currencies checked"))?;
-        let mut amounts = [
-            ("fromAmount", &x.from_amount.amount, from_currency),
-            ("toAmount", &x.to_amount.amount, to_currency),
-        ]
-        .into_iter()
-        .map(|(field, text, currency)| {
-            let m = parse_amount(field, text, currency)?;
-            if m.minor <= 0 {
-                return Err(field_error(
-                    ErrorCode::Validation,
-                    field,
-                    "invalidAmount",
-                    DomainError::NonPositiveAmount,
-                ));
-            }
-            Ok(m)
-        });
-        let from_amount = amounts
-            .next()
-            .ok_or_else(|| ApiError::internal("two amounts"))??;
-        let to_amount = amounts
-            .next()
-            .ok_or_else(|| ApiError::internal("two amounts"))??;
+        let from_amount = positive_amount("fromAmount", &x.from_amount.amount, from_currency)?;
+        let to_amount = positive_amount("toAmount", &x.to_amount.amount, to_currency)?;
         if from_amount.currency == to_amount.currency {
             return Err(field_error(
                 ErrorCode::Validation,
@@ -760,6 +739,20 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
         description: description.unwrap_or_default(),
         memo: memo.unwrap_or_default(),
     })
+}
+
+/// User-typed money in `currency` that must be greater than zero; `invalidAmount` on `field`.
+fn positive_amount(field: &str, text: &str, currency: Currency) -> Result<Money, ApiError> {
+    let m = parse_amount(field, text, currency)?;
+    if m.minor <= 0 {
+        return Err(field_error(
+            ErrorCode::Validation,
+            field,
+            "invalidAmount",
+            DomainError::NonPositiveAmount,
+        ));
+    }
+    Ok(m)
 }
 
 fn checked_id(id: &str) -> Result<String, ApiError> {
