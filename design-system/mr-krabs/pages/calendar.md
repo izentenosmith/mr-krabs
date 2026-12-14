@@ -28,7 +28,7 @@ Calendario                                          ‹ Noviembre 2026 ›
 
 - **Header row:** MASTER §5.4 with the period stepper (months; default the current month).
   `view: "combined"` (as budget.md).
-- The excluded-currency line (shared) names the month.
+- The other-currency notes (shared, budget.md) name the month.
 
 ## The grid
 
