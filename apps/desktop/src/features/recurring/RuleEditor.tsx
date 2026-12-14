@@ -403,7 +403,7 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
                 <input {...register("windowDays")} inputMode="numeric" className={`${controlClass} w-16`} aria-description={t("recurring.editor.days")} />
               </Field>
               <p className="text-muted-foreground text-xs">
-                {t("recurring.editor.windowHint", { n: present(windowDays) ? windowDays : "0" })}
+                {t("recurring.editor.windowHint", { count: wholeNumber(windowDays) ? Number(windowDays) : 0 })}
               </p>
             </div>
             <fieldset className="grid gap-3">

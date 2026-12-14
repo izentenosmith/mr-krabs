@@ -317,6 +317,35 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     expect(api.recurring.post).not.toHaveBeenCalled();
   });
 
+  it("a Vincular VALIDATION says 'ya está vinculado' even when the refetch drops that candidate (a940d86)", async () => {
+    api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "linked"));
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[1]!);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    expect(await within(dialog).findByText("Ese movimiento ya está vinculado. Elige otro.")).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument());
+    expect(within(dialog).queryByText("Ese movimiento ya no está disponible.")).not.toBeInTheDocument();
+  });
+
+  it("NOT_FOUND refetches the list before the dialog closes (a940d86)", async () => {
+    await page();
+    const before = api.recurring.sinceLastRun.mock.calls.length;
+    api.recurring.post.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.recurring.sinceLastRun.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("a one-day window says '1 día' (DEC-115 copy)", async () => {
+    rules = [{ ...light, windowDays: 1 }];
+    await page();
+    expect(await within(rulesCard()).findByText("(+1)", { exact: false })).toHaveAttribute("title", "Puede llegar hasta 1 día después");
+  });
+
   it("candidates that fail leave posting usable", async () => {
     api.recurring.candidates.mockRejectedValue(NA());
     await page();
@@ -387,7 +416,8 @@ describe("REQ-52 step 2: dismiss a detection suggestion (AC8)", () => {
     expect(within(dialog).getByLabelText("Próxima fecha")).toHaveValue("2026-12-03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(within(card).getByText("No quedan sugerencias por revisar.")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("button", { name: "Buscar patrones" })).toHaveFocus());
+    // a940d86 / DEC-112: a rule created from a suggestion takes focus in Reglas.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Editar NETFLIX" })).toHaveFocus());
   });
 
   it("not available: a toast, no card; an empty answer says so", async () => {

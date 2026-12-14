@@ -34,7 +34,7 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss }: Suggestion
             <div className="text-[13px] whitespace-nowrap">
               {freq}
               {s.windowDays > 0 && (
-                <span title={t("recurring.freq.windowTitle", { n: s.windowDays })}>
+                <span title={t("recurring.freq.windowTitle", { count: s.windowDays })}>
                   {t("recurring.freq.window", { n: s.windowDays })}
                 </span>
               )}

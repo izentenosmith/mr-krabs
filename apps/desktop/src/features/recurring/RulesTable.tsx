@@ -27,7 +27,7 @@ export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
       <table className="w-full text-[13px]">
         <thead className="text-muted-foreground text-xs">
           <tr className="border-b text-left">
-            <th className="py-2 pr-3 font-medium">{t("recurring.rules.name")}</th>
+            <th className="w-[34%] py-2 pr-3 font-medium">{t("recurring.rules.name")}</th>
             <th className="py-2 pr-3 font-medium">{t("recurring.rules.frequency")}</th>
             <th className="py-2 pr-3 font-medium">{t("recurring.rules.next")}</th>
             <th className="py-2 pr-3 text-right font-medium">{t("recurring.rules.expected")}</th>
@@ -49,6 +49,7 @@ export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
                   <button
                     type="button"
                     data-rule-name={rule.id}
+                    title={rule.name}
                     aria-label={t("recurring.rules.edit", { name: rule.name })}
                     className="focus-visible:ring-ring/50 max-w-full truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
                     onClick={(e) => onEdit(rule, e.currentTarget)}
@@ -63,7 +64,7 @@ export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
                 <td className="py-1.5 pr-3 whitespace-nowrap">
                   {text.frequency(rule.recurrence, rule.nextDate)}
                   {rule.windowDays > 0 && (
-                    <span title={t("recurring.freq.windowTitle", { n: rule.windowDays })}>
+                    <span title={t("recurring.freq.windowTitle", { count: rule.windowDays })}>
                       {t("recurring.freq.window", { n: rule.windowDays })}
                     </span>
                   )}

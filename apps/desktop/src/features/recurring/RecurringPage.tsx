@@ -33,11 +33,11 @@ import { SinceLastRunList } from "./SinceLastRunList";
 import { SuggestionsList } from "./SuggestionsList";
 import { accountText } from "./text";
 
-type Editor = { source: EditorSource; opener: HTMLElement; generation?: number };
+type Editor = { source: EditorSource; opener: HTMLElement };
 type Confirm = { rule: RecurringRuleDto; opener: HTMLElement };
 type OccurrenceDialog = { type: "post" | "skip"; occurrence: OccurrenceDto; index: number; opener: HTMLElement };
 /** `hadItems`: the answer had suggestions (an emptied card says none are left). */
-type Suggestions = { generation: number; items: RecurringSuggestionDto[]; hadItems: boolean };
+type Suggestions = { items: RecurringSuggestionDto[]; hadItems: boolean };
 
 /** A focus move waiting for the screen to show the result (MASTER §7.3 R6, R10). */
 type FocusRequest = { target: () => HTMLElement | null; opener: HTMLElement | null };
@@ -121,7 +121,6 @@ export function RecurringPage() {
   // ---- detection ----
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [detecting, setDetecting] = useState(false);
-  const generation = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -137,8 +136,7 @@ export function RecurringPage() {
       const items = await api.recurring.detect({});
       if (!mounted.current) return; // left the page: dropped
       const hadFocus = !!suggestionsCard.current?.contains(document.activeElement);
-      generation.current += 1;
-      setSuggestions({ generation: generation.current, items, hadItems: items.length > 0 });
+      setSuggestions({ items, hadItems: items.length > 0 });
       if (hadFocus) requestFocus(() => detectButton.current, null);
     } catch (raw) {
       if (!mounted.current) return;
@@ -169,7 +167,7 @@ export function RecurringPage() {
 
   // ---- editor ----
   const openEditor = (source: EditorSource, opener: HTMLElement) =>
-    setEditor({ source, opener, generation: source.type === "suggestion" ? suggestions?.generation : undefined });
+    setEditor({ source, opener });
   const cancelEditor = () => {
     if (!editor) return;
     const { opener, source } = editor;
@@ -181,27 +179,24 @@ export function RecurringPage() {
   };
   const saveRule = async (input: RecurringRuleInput) => {
     if (!editor) return;
-    const { source, opener, generation: from } = editor;
+    const { source, opener } = editor;
     try {
       const saved = await api.recurring.upsert(input);
       setEditor(null);
-      if (source.type === "suggestion") {
-        const index = suggestions?.items.findIndex((x) => x.key === source.suggestion.key) ?? -1;
-        const replaced = from !== suggestions?.generation;
-        if (!replaced) removeSuggestion(source.suggestion.key);
-        requestFocus(replaced ? () => detectButton.current : suggestionTarget(index), opener);
-      } else {
-        requestFocus(() => document.querySelector<HTMLElement>(`[data-rule-name="${CSS.escape(saved.id)}"]`), opener);
-      }
+      // Focus moves once the refetched list shows the result (R6); it rests on the opener meanwhile.
       await refreshRecurring();
+      // The used suggestion leaves the card shown, whichever search it came from; focus goes to
+      // the saved rule's name in Reglas, from Nueva regla and Crear regla alike (DEC-112, DEC-115).
+      if (source.type === "suggestion") removeSuggestion(source.suggestion.key);
+      requestFocus(() => document.querySelector<HTMLElement>(`[data-rule-name="${CSS.escape(saved.id)}"]`), opener);
     } catch (raw) {
       if (source.type === "rule" && ApiError.from(raw).code === "NOT_FOUND") {
         // Deleted on the other device: close, refetch, say so; focus as after a delete.
         setEditor(null);
         toast.error(t("recurring.editor.gone"));
         const index = rules.data?.findIndex((r) => r.id === source.rule.id) ?? 0;
-        requestFocus(ruleAfterDelete(index), opener);
         await refreshRecurring();
+        requestFocus(ruleAfterDelete(index), opener);
         return;
       }
       throw raw;
@@ -227,8 +222,8 @@ export function RecurringPage() {
     setConfirm(null);
     setEditor(null);
     toast(t("recurring.deleteDialog.done"));
-    requestFocus(ruleAfterDelete(index), opener);
     await refreshRecurring();
+    requestFocus(ruleAfterDelete(index), opener);
   };
   const cancelDelete = () => {
     if (!confirm) return;
@@ -267,8 +262,8 @@ export function RecurringPage() {
     const done = async (message?: string) => {
       setOccurrenceDialog(null);
       if (message) toast.error(message);
+      await Promise.all([refreshRecurring(), message ? null : writesTx ? refreshAfterTxWrite(qc) : null]);
       requestFocus(sinceTarget(index), opener);
-      await Promise.all([refreshRecurring(), writesTx ? refreshAfterTxWrite(qc) : null]);
     };
     occurrenceWriting.current = true;
     try {
@@ -276,16 +271,16 @@ export function RecurringPage() {
       await done();
     } catch (raw) {
       const error = ApiError.from(raw);
+      if (error.code !== "NOT_FOUND" && error.code !== "VALIDATION") throw raw;
+      // Refetch first: the dialog stays locked until the list answers, so the stale row is gone
+      // before focus moves. A failed refetch leaves the data shown (R9 a).
+      const [fresh] = await Promise.all([
+        since.refetch(),
+        qc.invalidateQueries({ queryKey: [...recurringKey, "candidates"] }),
+      ]);
       if (error.code === "NOT_FOUND") return await done(t("recurring.postDialog.notPending"));
-      if (error.code === "VALIDATION") {
-        // Refetch first; the dialog stays locked until the list answers.
-        const [fresh] = await Promise.all([
-          since.refetch(),
-          qc.invalidateQueries({ queryKey: [...recurringKey, "candidates"] }),
-        ]);
-        if (fresh.data && !fresh.data.some((o) => occurrenceId(o) === id)) {
-          return await done(t(errorCopyKey("VALIDATION")));
-        }
+      if (fresh.data && !fresh.data.some((o) => occurrenceId(o) === id)) {
+        return await done(t(errorCopyKey("VALIDATION")));
       }
       throw raw;
     } finally {

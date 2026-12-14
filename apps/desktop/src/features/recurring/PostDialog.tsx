@@ -60,7 +60,8 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
     if (!chosenGone) return;
     const inside = !!group.current?.contains(document.activeElement);
     setChoice(NEW);
-    setMessage({ key: "candidateGone" });
+    // After a Vincular VALIDATION ("ya está vinculado") that answer's message stays (a940d86).
+    setMessage((m) => (m && "key" in m && m.key === "alreadyLinked" ? m : { key: "candidateGone" }));
     if (inside) queueMicrotask(() => group.current?.querySelector<HTMLInputElement>("input:checked")?.focus());
   }, [chosenGone]);
 
