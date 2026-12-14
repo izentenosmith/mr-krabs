@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -53,6 +54,12 @@ function useRefetchFailureToast(q: UseQueryResult) {
     seen.current = q.errorUpdatedAt;
     if (q.isError && q.data !== undefined) toast.error(t(errorCopyKey(ApiError.from(q.error).code)));
   }, [q.errorUpdatedAt, q.isError, q.data, q.error, t]);
+}
+
+/** An action outside a form failed (MASTER §7.2): the not-available toast, else its error copy. */
+function actionErrorToast(t: TFunction, raw: unknown) {
+  if (isNotImplemented(raw)) notAvailableToast(t);
+  else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
 }
 
 /** pages/recurring.md: Recurrentes — since last run, rules and detection (REQ-52). */
@@ -140,8 +147,7 @@ export function RecurringPage() {
       if (hadFocus) requestFocus(() => detectButton.current, null);
     } catch (raw) {
       if (!mounted.current) return;
-      if (isNotImplemented(raw)) notAvailableToast(t);
-      else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+      actionErrorToast(t, raw);
     } finally {
       if (mounted.current) setDetecting(false);
     }
@@ -160,8 +166,7 @@ export function RecurringPage() {
       removeSuggestion(s.key);
       requestFocus(suggestionTarget(index), document.activeElement as HTMLElement | null);
     } catch (raw) {
-      if (isNotImplemented(raw)) notAvailableToast(t);
-      else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+      actionErrorToast(t, raw);
     }
   };
 
