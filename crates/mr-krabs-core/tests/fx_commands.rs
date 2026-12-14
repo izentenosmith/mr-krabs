@@ -386,10 +386,13 @@ fn ac8_second_import_unchanged_and_overwrite_rules() {
 fn ac9_bad_row_seven_names_its_line_and_writes_nothing() {
     let mut env = Env::new("ac9");
     env.upsert("USD", "CLP", "2026-01-01", "1");
-    let cases: [(&str, &str); 4] = [
-        ("01-01-2026;abc", "invalidRate"),
-        ("31-02-2026;950", "invalidDate"),
-        ("01-01-2026;950;x", "fieldCount"),
+    // The wire shape agreed with U3 (DEC-114 round, M1/DEC-6): fields {file, line}.
+    let cases: [(&str, &str); 6] = [
+        ("01-01-2026;abc", "value"),
+        ("01-01-2026;-950,12", "nonPositive"),
+        ("01-01-2026;0", "nonPositive"),
+        ("31-02-2026;950", "date"),
+        ("01-01-2026;950;x", "columns"),
         ("2026-01-01;950", "duplicateDate"),
     ];
     for (bad, reason) in cases {
@@ -402,11 +405,8 @@ fn ac9_bad_row_seven_names_its_line_and_writes_nothing() {
         let e = env.import(&path, true).unwrap_err();
         assert_eq!(e.code, ErrorCode::Validation, "{bad}");
         assert_eq!(field(&e, "line"), Some("7".into()), "{bad}: {:?}", e.fields);
-        assert_eq!(
-            field(&e, "path"),
-            Some(format!("errors.rateCsv.{reason}")),
-            "{bad}"
-        );
+        assert_eq!(field(&e, "file"), Some(reason.to_owned()), "{bad}");
+        assert_eq!(e.fields.as_ref().map(|f| f.len()), Some(2), "{bad}");
         assert_eq!(env.counts(), before, "{bad}");
     }
 }
@@ -420,7 +420,7 @@ fn ac10_file_over_one_mib_is_refused_before_reading() {
     let before = env.counts();
     let e = env.import(&path, false).unwrap_err();
     assert_eq!(e.code, ErrorCode::Validation);
-    assert_eq!(field(&e, "path"), Some("errors.rateCsv.tooLarge".into()));
+    assert_eq!(field(&e, "file"), Some("tooLarge".into()));
     assert_eq!(field(&e, "line"), None);
     assert_eq!(env.counts(), before);
     // Exactly 1 MiB is accepted (trailing spaces trim to a blank line).
@@ -433,6 +433,49 @@ fn ac10_file_over_one_mib_is_refused_before_reading() {
 }
 
 #[test]
+fn ac10_more_than_ten_thousand_rows_is_file_level() {
+    let mut env = Env::new("ac10rows");
+    let mut text = String::from("fecha;valor\n");
+    let mut day = mrk_day(2000, 1, 1);
+    for _ in 0..10_001 {
+        text.push_str(&format!("{};950\n", day.0));
+        day = day.next();
+    }
+    let path = env.file("rows.csv", text.as_bytes());
+    let before = env.counts();
+    let e = env.import(&path, false).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert_eq!(field(&e, "file"), Some("tooManyRows".into()));
+    assert_eq!(field(&e, "line"), None);
+    assert_eq!(env.counts(), before);
+}
+
+/// A civil date for synthetic files, stepping one day at a time.
+struct Day(String, u32, u32, u32);
+
+fn mrk_day(y: u32, m: u32, d: u32) -> Day {
+    Day(format!("{y:04}-{m:02}-{d:02}"), y, m, d)
+}
+
+impl Day {
+    fn next(&self) -> Day {
+        let (y, m, d) = (self.1, self.2, self.3);
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let len = match m {
+            2 if leap => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        match (d < len, m < 12) {
+            (true, _) => mrk_day(y, m, d + 1),
+            (false, true) => mrk_day(y, m + 1, 1),
+            (false, false) => mrk_day(y + 1, 1, 1),
+        }
+    }
+}
+
+#[test]
 fn ac11_non_utf8_is_refused_naming_the_encoding() {
     let mut env = Env::new("ac11");
     // Windows-1252 "fecha;valor (dólar)": 0xF3 is not UTF-8.
@@ -442,7 +485,8 @@ fn ac11_non_utf8_is_refused_naming_the_encoding() {
     let before = env.counts();
     let e = env.import(&path, false).unwrap_err();
     assert_eq!(e.code, ErrorCode::Validation);
-    assert_eq!(field(&e, "encoding"), Some("errors.rateCsv.notUtf8".into()));
+    assert_eq!(field(&e, "file"), Some("encoding".into()));
+    assert_eq!(field(&e, "line"), None);
     assert!(e.message.contains("not UTF-8"), "{}", e.message);
     assert_eq!(env.counts(), before);
 }
@@ -455,11 +499,7 @@ fn ac12_unreadable_path_and_bad_pair() {
     for path in [missing.as_str(), dir.as_str(), ""] {
         let e = env.import(path, false).unwrap_err();
         assert_eq!(e.code, ErrorCode::Validation, "{path}");
-        assert_eq!(
-            field(&e, "path"),
-            Some("errors.rateCsv.unreadable".into()),
-            "{path}"
-        );
+        assert_eq!(field(&e, "file"), Some("unreadable".into()), "{path}");
     }
     // The pair is checked before the file is opened.
     let e = env.err(
@@ -729,4 +769,35 @@ fn ac18_read_only_but_deletable_and_restorable() {
     fx.env.ok("account_archive", json!({ "id": fx.card_usd }));
     let e = fx.env.err("tx_restore", json!({ "id": id }));
     assert_eq!(e.code, ErrorCode::Validation);
+}
+
+/// REQ-47 step 2 (DEC-114): an exchange into a USD saving account counts as saved, in CLP,
+/// by its CLP side; nothing is excluded.
+#[test]
+fn ac16b_into_usd_savings_counts_as_saved_in_clp() {
+    let mut fx = fx_env("ac16b");
+    let usd_savings = fx.env.account("Ahorro USD", "savings", "USD");
+    let args = exchange(
+        &fx.checking,
+        money("950.000", "CLP"),
+        &usd_savings,
+        money("1.000", "USD"),
+    );
+    fx.env.ok("tx_create", args);
+    let cf = fx.env.ok(
+        "report_cash_flow",
+        json!({ "query": { "from": "2026-12", "to": "2026-12", "view": "combined" } }),
+    );
+    assert_eq!(cf["months"][0]["saved"]["minor"], "950000");
+    assert_eq!(cf["months"][0]["saved"]["currency"], "CLP");
+    assert_eq!(cf["excluded"], json!([]));
+    let m = fx.env.ok(
+        "budget_matrix",
+        json!({ "query": { "year": 2026, "view": "combined" } }),
+    );
+    assert_eq!(
+        m["summary"]["saved"]["months"][11]["actual"]["minor"],
+        "950000"
+    );
+    assert_eq!(m["excluded"], json!([]));
 }

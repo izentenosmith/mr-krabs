@@ -192,10 +192,10 @@ fn rate_dto(row: &FxRateRow) -> Result<FxRateDto, ApiError> {
     })
 }
 
-/// An import refusal on `field` with an `errors.rateCsv.*` key and, for a line, its number.
-fn import_error(field: &str, reason: &str, line: Option<usize>, message: String) -> ApiError {
-    let e = ApiError::new(ErrorCode::Validation, message)
-        .with_field(field, format!("errors.rateCsv.{reason}"));
+/// A rejected file (DEC-114 wire shape, agreed with U3): `VALIDATION` with
+/// `fields {file: <reasonKey>, line: "<n>"}`; `line` only for a reason on one line.
+fn import_error(reason: &str, line: Option<usize>, message: String) -> ApiError {
+    let e = ApiError::new(ErrorCode::Validation, message).with_field("file", reason);
     match line {
         Some(n) => e.with_field("line", n.to_string()),
         None => e,
@@ -205,10 +205,9 @@ fn import_error(field: &str, reason: &str, line: Option<usize>, message: String)
 /// The file's text: its size is checked before anything is read (and the read stops past the
 /// cap anyway, should it grow meanwhile), and it must be UTF-8 (X-101, no Latin-1 guess).
 fn read_rate_file(path: &str) -> Result<String, ApiError> {
-    let unreadable = || import_error("path", "unreadable", None, "the file cannot be read".into());
+    let unreadable = || import_error("unreadable", None, "the file cannot be read".into());
     let too_large = || {
         import_error(
-            "path",
             "tooLarge",
             None,
             format!("the file is larger than {MAX_RATE_CSV_BYTES} bytes"),
@@ -235,7 +234,6 @@ fn read_rate_file(path: &str) -> Result<String, ApiError> {
     String::from_utf8(bytes).map_err(|_| {
         import_error(
             "encoding",
-            "notUtf8",
             None,
             "the file is not UTF-8 (save it as UTF-8)".into(),
         )
@@ -245,18 +243,17 @@ fn read_rate_file(path: &str) -> Result<String, ApiError> {
 fn csv_error(e: RateCsvError) -> ApiError {
     let message = e.to_string();
     match e {
-        RateCsvError::TooLarge { .. } => import_error("path", "tooLarge", None, message),
-        RateCsvError::TooManyRows { line, .. } => {
-            import_error("path", "tooManyRows", Some(line), message)
-        }
+        RateCsvError::TooLarge { .. } => import_error("tooLarge", None, message),
+        RateCsvError::TooManyRows { .. } => import_error("tooManyRows", None, message),
         RateCsvError::Line { line, problem } => {
             let reason = match problem {
-                RateCsvProblem::FieldCount { .. } => "fieldCount",
-                RateCsvProblem::InvalidDate(_) => "invalidDate",
-                RateCsvProblem::InvalidRate(_) => "invalidRate",
+                RateCsvProblem::FieldCount { .. } => "columns",
+                RateCsvProblem::InvalidDate(_) => "date",
+                RateCsvProblem::InvalidRate(_) => "value",
+                RateCsvProblem::NonPositiveRate(_) => "nonPositive",
                 RateCsvProblem::DuplicateDate { .. } => "duplicateDate",
             };
-            import_error("path", reason, Some(line), message)
+            import_error(reason, Some(line), message)
         }
     }
 }
