@@ -1,6 +1,6 @@
 # Page: Ajustes (household settings)
 
-> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U3
+> **Status:** approved (M4/DEC-115; DEC-104 Q11). Builder: U3
 > `feat/ui-fx-networth` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for household settings (DEC-104 Q11, DEC-100 Q2,
@@ -36,7 +36,7 @@ Ajustes
   suya." (DEC-100 Q2: each plan keeps its own `budget_mode`; the household setting is the default
   for new plans, which the transaction dialog presets, `pages/transactions.md`).
 - **Saving:** choosing an option sends `settings_update {budgetMode}` at once (no Save button)
-  *(proposed, pending owner approval)*. While it is in flight the group is `aria-busy` +
+  *(approved, M4/DEC-115)*. While it is in flight the group is `aria-busy` +
   `aria-disabled` and locked (MASTER §7.3 R4): radios have no read-only state and native
   `disabled` would drop focus, so the group ignores its `change` events and arrow keys (the
   checked radio stays the one being saved) until Rust answers; focus stays on the checked radio,
