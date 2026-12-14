@@ -4,6 +4,9 @@ import { budgetRoute } from "@/routes/budget";
 import { calendarRoute } from "@/routes/calendar";
 import { categoriesRoute } from "@/routes/categories";
 import { homeRoute } from "@/routes/home";
+import { netWorthRoute } from "@/routes/net-worth";
+import { ratesRoute } from "@/routes/rates";
+import { settingsRoute } from "@/routes/settings";
 import { transactionsRoute } from "@/routes/transactions";
 import { appLayoutRoute, rootRoute } from "@/routes/tree";
 
@@ -11,7 +14,16 @@ import { appLayoutRoute, rootRoute } from "@/routes/tree";
  * Screens inside the app shell. ui-transactions (S7) adds its route here; its nav item goes
  * in `navItems` (routes/nav.ts).
  */
-const appChildRoutes = [homeRoute, transactionsRoute, budgetRoute, calendarRoute, categoriesRoute];
+const appChildRoutes = [
+  homeRoute,
+  transactionsRoute,
+  budgetRoute,
+  calendarRoute,
+  categoriesRoute,
+  netWorthRoute,
+  ratesRoute,
+  settingsRoute,
+];
 
 const routeTree = rootRoute.addChildren([appLayoutRoute.addChildren(appChildRoutes)]);
 

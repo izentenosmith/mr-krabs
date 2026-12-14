@@ -1,5 +1,6 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { Settings } from "lucide-react";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
@@ -41,7 +42,19 @@ export function AppLayout() {
           </ul>
         </nav>
         <AccountsSidebarContainer />
-        <LanguageToggle className="mt-auto self-end" />
+        {/* MASTER §5.4: Ajustes is a ghost icon button on the footer line, before the language toggle. */}
+        <div className="mt-auto flex items-center justify-end gap-1">
+          <Link
+            to="/settings"
+            aria-label={t("shell.settings")}
+            title={t("shell.settings")}
+            className="hover:bg-accent text-muted-foreground inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            activeProps={{ className: "bg-accent text-foreground" }}
+          >
+            <Settings aria-hidden className="size-4" />
+          </Link>
+          <LanguageToggle />
+        </div>
       </aside>
       <main
         data-layout={gridPage ? "grid-page" : "page"}

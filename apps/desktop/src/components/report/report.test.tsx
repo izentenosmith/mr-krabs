@@ -6,26 +6,38 @@ import { ReportAmount } from "./ReportAmount";
 
 const money = (minor: string, display: string) => ({ minor, currency: "CLP", display });
 
-describe("ExcludedNotice (DEC-29 Q8)", () => {
-  it("counts each currency, singular and plural, and names the period", () => {
+describe("ExcludedNotice (budget.md other-currency notes)", () => {
+  // The no-rate line carries a router Link: it is proved through the App (u3-notes A1, budget AC9).
+  it("converted only: one line per notice, singular and plural, naming the base and the period", () => {
     render(
       <ExcludedNotice
-        excluded={[
-          { currency: "USD", count: 1 },
-          { currency: "EUR", count: 3 },
-        ]}
+        report={{
+          excluded: [],
+          converted: [
+            { currency: "USD", count: 1 },
+            { currency: "EUR", count: 3 },
+          ],
+          baseCurrency: "CLP",
+        }}
         period="noviembre 2026"
       />,
     );
     expect(
       screen.getByText(
-        "1 movimiento en USD sin convertir · 3 movimientos en EUR sin convertir en noviembre 2026 · No se incluyen en los totales.",
+        "1 movimiento en USD convertido · 3 movimientos en EUR convertidos a CLP con la última tasa a su fecha en noviembre 2026.",
       ),
     ).toBeInTheDocument();
   });
 
-  it("renders nothing when no currency was left out", () => {
-    const { container } = render(<ExcludedNotice excluded={[]} period="2026" />);
+  it("account wording (Patrimonio) names no period", () => {
+    render(
+      <ExcludedNotice report={{ excluded: [], converted: [{ currency: "USD", count: 1 }], baseCurrency: "CLP" }} unit="accounts" />,
+    );
+    expect(screen.getByText("1 cuenta en USD convertida con la última tasa a cada fecha.")).toBeInTheDocument();
+  });
+
+  it("renders nothing when nothing was left out or converted", () => {
+    const { container } = render(<ExcludedNotice report={{ excluded: [], converted: [], baseCurrency: "CLP" }} period="2026" />);
     expect(container).toBeEmptyDOMElement();
   });
 });

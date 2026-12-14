@@ -47,3 +47,37 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
     throw ApiError.from(e);
   }
 };
+
+/** A filter for the shell's file dialog, e.g. `{ name: "CSV", extensions: ["csv", "txt"] }`. */
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
+
+/**
+ * `dialog_open_file` (docs/04 "Shell-only"): the path of one file the user picked, or `null`
+ * when they cancelled. Only a path the user chose reaches a command (design Security).
+ */
+export type OpenFile = (options?: { filters?: FileFilter[] }) => Promise<string | null>;
+
+/** Inside the Tauri app: the native open dialog (`tauri-plugin-dialog`, `dialog:allow-open`). */
+export const tauriOpenFile: OpenFile = async (options = {}) => {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  try {
+    const picked = await open({ multiple: false, directory: false, filters: options.filters });
+    return typeof picked === "string" ? picked : null;
+  } catch (e) {
+    throw ApiError.from(e);
+  }
+};
+
+/**
+ * Dev only (devserver over HTTP, Q-ui-fx-networth-2): a browser cannot hand a path to the
+ * server, so the developer types a path on the devserver's machine. Empty or cancelled → null.
+ */
+export function createPromptOpenFile(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): OpenFile {
+  return async () => {
+    const path = prompt("Path of the file on the dev server's machine")?.trim();
+    return path ? path : null;
+  };
+}

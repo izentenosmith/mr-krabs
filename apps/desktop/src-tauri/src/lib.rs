@@ -375,6 +375,9 @@ fn init_logging(dir: &std::path::Path) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // `dialog_open_file` (docs/04 "Shell-only"): the file picker the rate CSV import uses
+        // (Q-ui-fx-networth-2). The capability allows `open` only.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             init_logging(&app.path().app_log_dir()?);
             let data_dir = app.path().app_data_dir()?;

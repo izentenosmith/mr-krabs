@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, createApi, createHttpInvoke, detectTransport } from "./index";
+import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, detectTransport } from "./index";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -53,5 +53,22 @@ describe("ApiError.from", () => {
     const e = ApiError.from('{"code":"NOT_FOUND","message":"nope"}');
     expect(e.code).toBe("NOT_FOUND");
     expect(e.message).toBe("nope");
+  });
+});
+
+describe("dialog_open_file (Q-ui-fx-networth-2)", () => {
+  it("createApi's dialog.openFile is the transport's picker, not a core command", async () => {
+    const invoke = vi.fn();
+    const openFile = vi.fn().mockResolvedValue("/data/usd.csv");
+    const api = createApi(invoke, openFile);
+    await expect(api.dialog.openFile({ filters: [{ name: "CSV", extensions: ["csv"] }] })).resolves.toBe("/data/usd.csv");
+    expect(openFile).toHaveBeenCalledWith({ filters: [{ name: "CSV", extensions: ["csv"] }] });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("the dev prompt returns the trimmed path, and null when cancelled or empty", async () => {
+    await expect(createPromptOpenFile(() => "  /tmp/usd.csv ")()).resolves.toBe("/tmp/usd.csv");
+    await expect(createPromptOpenFile(() => null)()).resolves.toBeNull();
+    await expect(createPromptOpenFile(() => "   ")()).resolves.toBeNull();
   });
 });

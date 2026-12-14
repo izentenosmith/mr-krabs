@@ -1,4 +1,12 @@
-import { createHttpInvoke, detectTransport, tauriInvoke, type Invoke } from "./transport";
+import {
+  createHttpInvoke,
+  createPromptOpenFile,
+  detectTransport,
+  tauriInvoke,
+  tauriOpenFile,
+  type Invoke,
+  type OpenFile,
+} from "./transport";
 import type {
   AccountDetailDto,
   AccountDto,
@@ -63,9 +71,17 @@ import type {
 
 export * from "./types";
 export { ApiError, type FieldErrors } from "./errors";
-export { createHttpInvoke, detectTransport, type Invoke, type TransportKind } from "./transport";
+export {
+  createHttpInvoke,
+  createPromptOpenFile,
+  detectTransport,
+  type FileFilter,
+  type Invoke,
+  type OpenFile,
+  type TransportKind,
+} from "./transport";
 
-export function createApi(invoke: Invoke) {
+export function createApi(invoke: Invoke, openFile: OpenFile = createPromptOpenFile()) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
   // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4
@@ -73,6 +89,10 @@ export function createApi(invoke: Invoke) {
   // the M4 transaction types, recurring links and card fields answer NOT_IMPLEMENTED until
   // their slice lands (REQ-35).
   return {
+    /** Shell-only, not a core command: the user's file pick (`dialog_open_file`). */
+    dialog: {
+      openFile: openFile,
+    },
     app: {
       health: () => invoke<HealthDto>("app_health"),
       bootstrap: () => invoke<BootstrapDto>("app_bootstrap"),
@@ -164,4 +184,7 @@ const baseUrl =
 export const transport = detectTransport();
 
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
-export const api: Api = createApi(transport === "tauri" ? tauriInvoke : createHttpInvoke(baseUrl));
+export const api: Api =
+  transport === "tauri"
+    ? createApi(tauriInvoke, tauriOpenFile)
+    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile());
