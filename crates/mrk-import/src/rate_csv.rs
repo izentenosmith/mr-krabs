@@ -126,6 +126,7 @@ fn parse_row(text: &str) -> Result<RateRow, RateCsvProblem> {
 /// Rate text that is a number, written as es-CL, but zero (`0`, `0,00`) or negative (`-950,12`).
 fn non_positive(text: &str) -> bool {
     let unsigned = text.strip_prefix('-').unwrap_or(text);
+    // A zero is well-formed es-CL when "1" in front of it is (the parser refuses ≤ 0 itself).
     let zero = parse_rate_es_cl(&format!("1{unsigned}")).is_ok()
         && unsigned.bytes().all(|b| matches!(b, b'0' | b'.' | b','))
         && unsigned.starts_with('0');
