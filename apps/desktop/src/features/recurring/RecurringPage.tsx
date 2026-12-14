@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { Inbox, Plus } from "lucide-react";
+import { toast } from "sonner";
+import {
+  api,
+  ApiError,
+  type OccurrenceDto,
+  type RecurringRuleDto,
+  type RecurringRuleInput,
+  type RecurringSuggestionDto,
+} from "@mr-krabs/api-client";
+
+import { LoadError } from "@/components/LoadError";
+import { NotAvailable } from "@/components/NotAvailable";
+import { notAvailableToast } from "@/components/report/notAvailableToast";
+import { Button } from "@/components/ui/button";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { refreshAfterTxWrite } from "@/features/transactions/refresh";
+import { useTxDialogData } from "@/features/transactions/useTxDialogData";
+import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { focusPageTitle, takeTitleFocusRequest } from "@/lib/page-focus";
+
+import { ConfirmDialog } from "./ConfirmDialog";
+import { launchBanner } from "./bannerState";
+import { PostDialog, type CandidatesState } from "./PostDialog";
+import { candidatesQuery, occurrenceId, recurringKey, rulesQuery, sinceLastRunQuery } from "./queries";
+import { RuleEditor, type EditorSource } from "./RuleEditor";
+import { RulesTable } from "./RulesTable";
+import { Loading, Section } from "./Section";
+import { SinceLastRunList } from "./SinceLastRunList";
+import { SuggestionsList } from "./SuggestionsList";
+import { accountText } from "./text";
+
+type Editor = { source: EditorSource; opener: HTMLElement; generation?: number };
+type Confirm = { rule: RecurringRuleDto; opener: HTMLElement };
+type OccurrenceDialog = { type: "post" | "skip"; occurrence: OccurrenceDto; index: number; opener: HTMLElement };
+/** `hadItems`: the answer had suggestions (an emptied card says none are left). */
+type Suggestions = { generation: number; items: RecurringSuggestionDto[]; hadItems: boolean };
+
+/** A focus move waiting for the screen to show the result (MASTER §7.3 R6, R10). */
+type FocusRequest = { target: () => HTMLElement | null; opener: HTMLElement | null };
+
+const byData = (attr: string) => Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`));
+
+/** A failed refetch while a card shows data: the rows stay and it says so once (R9 a). */
+function useRefetchFailureToast(q: UseQueryResult) {
+  const { t } = useTranslation();
+  const seen = useRef(q.errorUpdatedAt);
+  useEffect(() => {
+    if (q.errorUpdatedAt === seen.current) return;
+    seen.current = q.errorUpdatedAt;
+    if (q.isError && q.data !== undefined) toast.error(t(errorCopyKey(ApiError.from(q.error).code)));
+  }, [q.errorUpdatedAt, q.isError, q.data, q.error, t]);
+}
+
+/** pages/recurring.md: Recurrentes — since last run, rules and detection (REQ-52). */
+export function RecurringPage() {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const qc = useQueryClient();
+  const rules = useQuery(rulesQuery);
+  const since = useQuery(sinceLastRunQuery);
+  const txData = useTxDialogData();
+  useRefetchFailureToast(rules);
+  useRefetchFailureToast(since);
+
+  const title = useRef<HTMLHeadingElement>(null);
+  const newRule = useRef<HTMLButtonElement>(null);
+  const detectButton = useRef<HTMLButtonElement>(null);
+  // Visiting Recurrentes hides the launch banner for this launch; content links land here (R13).
+  useEffect(() => {
+    launchBanner.dismiss();
+    if (takeTitleFocusRequest()) title.current?.focus();
+  }, []);
+
+  const rulesNotAvailable = rules.isError && isNotImplemented(rules.error);
+  const sinceNotAvailable = since.isError && isNotImplemented(since.error);
+  const canCreate = !!rules.data;
+
+  // ---- focus after results (R6, R10, R11) ----
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const settled = !rules.isFetching && !since.isFetching;
+  useLayoutEffect(() => {
+    if (!focusRequest || !settled) return;
+    const { target, opener } = focusRequest;
+    setFocusRequest(null);
+    // After Radix's own close focus (it restores in a timeout too, F15).
+    setTimeout(() => {
+      const active = document.activeElement;
+      const untouched = !active || active === document.body || active === opener || !active.isConnected;
+      if (!untouched) return; // the user moved focus meanwhile (R10)
+      const el = target();
+      if (el) el.focus();
+      else focusPageTitle();
+    }, 0);
+  }, [focusRequest, settled]);
+  const requestFocus = useCallback((target: () => HTMLElement | null, opener: HTMLElement | null) => {
+    setFocusRequest({ target, opener });
+  }, []);
+  const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
+
+  // ---- dialogs ----
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [occurrenceDialog, setOccurrenceDialog] = useState<OccurrenceDialog | null>(null);
+  const occurrenceWriting = useRef(false);
+
+  const ruleById = useMemo(() => new Map(rules.data?.map((r) => [r.id, r]) ?? []), [rules.data]);
+  const accountsTextOf = useCallback(
+    (ruleId: string) => {
+      const rule = ruleById.get(ruleId);
+      return rule ? accountText(t, rule.template) : undefined;
+    },
+    [ruleById, t],
+  );
+
+  const refreshRecurring = () => qc.invalidateQueries({ queryKey: recurringKey });
+
+  // ---- detection ----
+  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const suggestionsCard = useRef<HTMLElement>(null);
+  const detect = async () => {
+    if (detecting) return; // R4: a second press does nothing
+    setDetecting(true);
+    try {
+      const items = await api.recurring.detect({});
+      if (!mounted.current) return; // left the page: dropped
+      const hadFocus = !!suggestionsCard.current?.contains(document.activeElement);
+      generation.current += 1;
+      setSuggestions({ generation: generation.current, items, hadItems: items.length > 0 });
+      if (hadFocus) requestFocus(() => detectButton.current, null);
+    } catch (raw) {
+      if (!mounted.current) return;
+      if (isNotImplemented(raw)) notAvailableToast(t);
+      else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+    } finally {
+      if (mounted.current) setDetecting(false);
+    }
+  };
+  /** After a suggestion leaves: the next one's "Crear regla", else the previous, else Buscar patrones. */
+  const suggestionTarget = (index: number) => () => {
+    const buttons = byData("data-create");
+    return buttons[index] ?? buttons[index - 1] ?? detectButton.current;
+  };
+  const removeSuggestion = (key: string) =>
+    setSuggestions((s) => (s ? { ...s, items: s.items.filter((x) => x.key !== key) } : s));
+  const dismiss = async (s: RecurringSuggestionDto) => {
+    const index = suggestions?.items.findIndex((x) => x.key === s.key) ?? -1;
+    try {
+      await api.recurring.dismiss({ key: s.key });
+      removeSuggestion(s.key);
+      requestFocus(suggestionTarget(index), document.activeElement as HTMLElement | null);
+    } catch (raw) {
+      if (isNotImplemented(raw)) notAvailableToast(t);
+      else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+    }
+  };
+
+  // ---- editor ----
+  const openEditor = (source: EditorSource, opener: HTMLElement) =>
+    setEditor({ source, opener, generation: source.type === "suggestion" ? suggestions?.generation : undefined });
+  const cancelEditor = () => {
+    if (!editor) return;
+    const { opener, source } = editor;
+    setEditor(null);
+    requestFocus(
+      () => (opener.isConnected ? opener : source.type === "suggestion" ? detectButton.current : primaryOrTitle()),
+      opener,
+    );
+  };
+  const saveRule = async (input: RecurringRuleInput) => {
+    if (!editor) return;
+    const { source, opener, generation: from } = editor;
+    try {
+      const saved = await api.recurring.upsert(input);
+      setEditor(null);
+      if (source.type === "suggestion") {
+        const index = suggestions?.items.findIndex((x) => x.key === source.suggestion.key) ?? -1;
+        const replaced = from !== suggestions?.generation;
+        if (!replaced) removeSuggestion(source.suggestion.key);
+        requestFocus(replaced ? () => detectButton.current : suggestionTarget(index), opener);
+      } else {
+        requestFocus(() => document.querySelector<HTMLElement>(`[data-rule-name="${CSS.escape(saved.id)}"]`), opener);
+      }
+      await refreshRecurring();
+    } catch (raw) {
+      if (source.type === "rule" && ApiError.from(raw).code === "NOT_FOUND") {
+        // Deleted on the other device: close, refetch, say so; focus as after a delete.
+        setEditor(null);
+        toast.error(t("recurring.editor.gone"));
+        const index = rules.data?.findIndex((r) => r.id === source.rule.id) ?? 0;
+        requestFocus(ruleAfterDelete(index), opener);
+        await refreshRecurring();
+        return;
+      }
+      throw raw;
+    }
+  };
+
+  // ---- delete ----
+  /** The next rule's name, else the previous, else Nueva regla, else the title (R11 c, d). */
+  const ruleAfterDelete = (index: number) => () => {
+    const buttons = byData("data-rule-name");
+    return buttons[index] ?? buttons[index - 1] ?? primaryOrTitle();
+  };
+  const confirmDelete = async () => {
+    if (!confirm) return;
+    const { rule, opener } = confirm;
+    try {
+      await api.recurring.delete(rule.id);
+    } catch (raw) {
+      // Deleted on the other device counts as success.
+      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
+    }
+    const index = rules.data?.findIndex((r) => r.id === rule.id) ?? 0;
+    setConfirm(null);
+    setEditor(null);
+    toast(t("recurring.deleteDialog.done"));
+    requestFocus(ruleAfterDelete(index), opener);
+    await refreshRecurring();
+  };
+  const cancelDelete = () => {
+    if (!confirm) return;
+    const { opener } = confirm;
+    setConfirm(null);
+    requestFocus(() => (opener.isConnected ? opener : primaryOrTitle()), opener);
+  };
+
+  // ---- since last run ----
+  /** The first actionable row at or after `index`, else the last one before it (R11 c, d). */
+  const sinceTarget = (index: number) => () => {
+    const rows = byData("data-occurrence-index").map((li) => ({
+      at: Number(li.dataset.occurrenceIndex),
+      post: li.querySelector<HTMLElement>("[data-post]"),
+    }));
+    const actionable = rows.filter((r) => r.post);
+    const next = actionable.find((r) => r.at >= index) ?? actionable.at(-1);
+    return next?.post ?? primaryOrTitle();
+  };
+  const openOccurrence = (type: "post" | "skip", occurrence: OccurrenceDto, opener: HTMLElement) => {
+    if (occurrenceWriting.current) return; // R5: one write of a kind at a time
+    const index = since.data?.findIndex((o) => occurrenceId(o) === occurrenceId(occurrence)) ?? 0;
+    setOccurrenceDialog({ type, occurrence, index, opener });
+  };
+  const cancelOccurrence = () => {
+    if (!occurrenceDialog) return;
+    const { opener, index } = occurrenceDialog;
+    setOccurrenceDialog(null);
+    requestFocus(opener.isConnected ? () => opener : sinceTarget(index), opener);
+  };
+  /** Runs a post, link or skip; the answers of pages/recurring.md "Registrar", items 1–4. */
+  const occurrenceWrite = async (write: () => Promise<unknown>, writesTx: boolean) => {
+    if (!occurrenceDialog) return;
+    const { occurrence, index, opener } = occurrenceDialog;
+    const id = occurrenceId(occurrence);
+    const done = async (message?: string) => {
+      setOccurrenceDialog(null);
+      if (message) toast.error(message);
+      requestFocus(sinceTarget(index), opener);
+      await Promise.all([refreshRecurring(), writesTx ? refreshAfterTxWrite(qc) : null]);
+    };
+    occurrenceWriting.current = true;
+    try {
+      await write();
+      await done();
+    } catch (raw) {
+      const error = ApiError.from(raw);
+      if (error.code === "NOT_FOUND") return await done(t("recurring.postDialog.notPending"));
+      if (error.code === "VALIDATION") {
+        // Refetch first; the dialog stays locked until the list answers.
+        const [fresh] = await Promise.all([
+          since.refetch(),
+          qc.invalidateQueries({ queryKey: [...recurringKey, "candidates"] }),
+        ]);
+        if (fresh.data && !fresh.data.some((o) => occurrenceId(o) === id)) {
+          return await done(t(errorCopyKey("VALIDATION")));
+        }
+      }
+      throw raw;
+    } finally {
+      occurrenceWriting.current = false;
+    }
+  };
+
+  const postOccurrence = occurrenceDialog?.type === "post" ? occurrenceDialog.occurrence : null;
+  const candidates = useQuery({
+    ...candidatesQuery({ ruleId: postOccurrence?.ruleId ?? "", occurrenceDate: postOccurrence?.date ?? "" }),
+    enabled: !!postOccurrence,
+  });
+  // Only a first load that fails shows the line; a failed refetch keeps the group (R9 a).
+  const candidatesState: CandidatesState = candidates.data
+    ? { status: "ok", items: candidates.data }
+    : candidates.isError
+      ? { status: "failed" }
+      : { status: "loading" };
+
+  return (
+    <section className="flex flex-col gap-6">
+      <header className="flex h-11 items-center gap-3">
+        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+          {t("recurring.title")}
+        </h2>
+        <div className="ml-auto flex gap-2">
+          <Button
+            ref={detectButton}
+            variant="outline"
+            aria-disabled={detecting || undefined}
+            aria-busy={detecting || undefined}
+            onClick={() => void detect()}
+          >
+            {t("recurring.detect")}
+          </Button>
+          <Button ref={newRule} disabled={!canCreate} onClick={(e) => openEditor({ type: "new" }, e.currentTarget)}>
+            <Plus aria-hidden />
+            {t("recurring.newRule")}
+          </Button>
+        </div>
+      </header>
+
+      <Section label={t("recurring.sinceLastRun")} title={t("recurring.sinceLastRun")} busy={since.isFetching && !since.isPending}>
+        {since.data ? (
+          since.data.length === 0 ? (
+            <p className="text-muted-foreground text-sm">{t("recurring.allClear")}</p>
+          ) : (
+            <SinceLastRunList
+              occurrences={since.data}
+              accountsText={accountsTextOf}
+              onPost={(o, opener) => openOccurrence("post", o, opener)}
+              onSkip={(o, opener) => openOccurrence("skip", o, opener)}
+            />
+          )
+        ) : sinceNotAvailable ? (
+          <NotAvailable />
+        ) : since.isError ? (
+          <LoadError error={since.error} onRetry={() => void since.refetch()} />
+        ) : (
+          <Loading />
+        )}
+      </Section>
+
+      <Section label={t("recurring.rules.title")} title={t("recurring.rules.title")} busy={rules.isFetching && !rules.isPending}>
+        {rules.data ? (
+          rules.data.length === 0 ? (
+            <div className="text-muted-foreground flex flex-col items-center gap-2 py-6 text-center">
+              <Inbox aria-hidden className="size-6" />
+              <p className="text-sm">{t("recurring.rules.empty")}</p>
+            </div>
+          ) : (
+            <RulesTable
+              rules={rules.data}
+              onEdit={(rule, opener) => openEditor({ type: "rule", rule }, opener)}
+              onDelete={(rule, opener) => setConfirm({ rule, opener })}
+            />
+          )
+        ) : rulesNotAvailable ? (
+          <NotAvailable />
+        ) : rules.isError ? (
+          <LoadError error={rules.error} onRetry={() => void rules.refetch()} />
+        ) : (
+          <Loading />
+        )}
+      </Section>
+
+      {suggestions && (
+        <section
+          ref={suggestionsCard}
+          aria-label={t("recurring.suggestions.title")}
+          className="bg-card flex flex-col gap-3 rounded-lg border p-4"
+        >
+          <h3 className="text-base font-semibold">
+            {t("recurring.suggestions.title")}
+            <span className="text-muted-foreground ml-2 text-sm font-normal">{t("recurring.suggestions.window")}</span>
+          </h3>
+          {suggestions.items.length > 0 ? (
+            <SuggestionsList
+              suggestions={suggestions.items}
+              onCreate={(s, opener) => openEditor({ type: "suggestion", suggestion: s }, opener)}
+              onDismiss={(s) => void dismiss(s)}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              {t(suggestions.hadItems ? "recurring.suggestions.noneLeft" : "recurring.suggestions.empty")}
+            </p>
+          )}
+        </section>
+      )}
+
+      {editor && (
+        <RuleEditor
+          key={editor.source.type === "rule" ? editor.source.rule.id : editor.source.type}
+          source={editor.source}
+          accounts={txData.accountOptions}
+          categories={txData.categories}
+          onCancel={cancelEditor}
+          onSubmit={saveRule}
+          onDelete={
+            editor.source.type === "rule"
+              ? ((rule) => (opener: HTMLElement) => setConfirm({ rule, opener }))(editor.source.rule)
+              : undefined
+          }
+        />
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title={t("recurring.deleteDialog.title", { name: confirm.rule.name })}
+          body={t("recurring.deleteDialog.body")}
+          cancelLabel={t("recurring.deleteDialog.cancel")}
+          submitLabel={t("recurring.deleteDialog.submit")}
+          destructive
+          onCancel={cancelDelete}
+          onConfirm={confirmDelete}
+        />
+      )}
+      {occurrenceDialog?.type === "post" && (
+        <PostDialog
+          occurrence={occurrenceDialog.occurrence}
+          accountsText={accountsTextOf(occurrenceDialog.occurrence.ruleId)}
+          candidates={candidatesState}
+          onCancel={cancelOccurrence}
+          onPost={(amount, date) =>
+            occurrenceWrite(
+              () =>
+                api.recurring.post({
+                  ruleId: occurrenceDialog.occurrence.ruleId,
+                  occurrenceDate: occurrenceDialog.occurrence.date,
+                  amount: { amount, currency: occurrenceDialog.occurrence.currency },
+                  date,
+                }),
+              true,
+            )
+          }
+          onLink={(entryId) =>
+            occurrenceWrite(
+              () =>
+                api.recurring.link({
+                  ruleId: occurrenceDialog.occurrence.ruleId,
+                  occurrenceDate: occurrenceDialog.occurrence.date,
+                  entryId,
+                }),
+              true,
+            )
+          }
+        />
+      )}
+      {occurrenceDialog?.type === "skip" && (
+        <ConfirmDialog
+          title={t("recurring.skipDialog.title", {
+            name: occurrenceDialog.occurrence.ruleName,
+            date: names.dayShort(occurrenceDialog.occurrence.date),
+          })}
+          body={t("recurring.skipDialog.body")}
+          cancelLabel={t("recurring.skipDialog.cancel")}
+          submitLabel={t("recurring.skipDialog.submit")}
+          onCancel={cancelOccurrence}
+          onConfirm={() =>
+            occurrenceWrite(
+              () =>
+                api.recurring.skip({
+                  ruleId: occurrenceDialog.occurrence.ruleId,
+                  occurrenceDate: occurrenceDialog.occurrence.date,
+                }),
+              false,
+            )
+          }
+        />
+      )}
+    </section>
+  );
+}
+

@@ -1,0 +1,149 @@
+import { useLayoutEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
+import { Clock } from "lucide-react";
+import { api, type UpcomingItemDto } from "@mr-krabs/api-client";
+
+import { LoadError } from "@/components/LoadError";
+import { NotAvailable } from "@/components/NotAvailable";
+import { Button } from "@/components/ui/button";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { KindLabel } from "@/features/recurring/KindLabel";
+import { RECURRING_PATH } from "@/features/recurring/LaunchBanner";
+import { amountText } from "@/features/recurring/text";
+import { isNotImplemented } from "@/lib/api-errors";
+import { requestTitleFocusOnArrival } from "@/lib/page-focus";
+
+/** pages/dashboard.md "Próximos": always from today, 30 days (proposed), at most 8 rows. */
+export const UPCOMING_DAYS = 30;
+const MAX_ROWS = 8;
+
+type MonthKey = `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
+
+const itemKey = (i: UpcomingItemDto) =>
+  i.type === "occurrence" ? `o:${i.ruleId}@${i.date}` : i.type === "installment" ? `i:${i.planId}:${i.number}` : `c:${i.accountId}@${i.date}`;
+
+/** pages/dashboard.md "Próximos" (DEC-103 Q7): Rust's order, overdue first. */
+export function UpcomingCard() {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const upcoming = useQuery({
+    queryKey: ["report", "upcoming", { days: UPCOMING_DAYS }],
+    queryFn: () => api.report.upcoming({ days: UPCOMING_DAYS }),
+  });
+  const notAvailable = upcoming.isError && isNotImplemented(upcoming.error);
+  const items = upcoming.data?.items ?? [];
+  const shown = items.slice(0, MAX_ROWS);
+
+  const short = (ym: string) => t(`period.monthShort.${String(Number(ym.slice(5, 7))) as MonthKey}`);
+  /** A window's dates: "20–25 dic", or "30 nov–2 dic" across months. */
+  const dateText = (i: UpcomingItemDto) => {
+    if (i.type !== "occurrence" || i.windowEnd === i.date) return names.dayShort(i.date);
+    const d1 = Number(i.date.slice(8));
+    const d2 = Number(i.windowEnd.slice(8));
+    return i.date.slice(0, 7) === i.windowEnd.slice(0, 7)
+      ? t("upcoming.windowDate", { d1, d2, month: short(i.date) })
+      : t("upcoming.windowDateAcross", { d1, d2, month1: short(i.date), month2: short(i.windowEnd) });
+  };
+
+  // A refetch keeps focus on the same row's link by its id when focus was in the card; a row
+  // that left passes it to the nearest row, else "Ver recurrentes" (R10, R11 a).
+  const card = useRef<HTMLElement>(null);
+  const seeAll = useRef<HTMLAnchorElement>(null);
+  const focused = useRef<{ key: string; index: number } | null>(null);
+  useLayoutEffect(() => {
+    const f = focused.current;
+    if (!f || card.current?.contains(document.activeElement)) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const links = Array.from(card.current?.querySelectorAll<HTMLElement>("[data-upcoming]") ?? []);
+    (links[f.index] ?? links.at(-1) ?? seeAll.current)?.focus();
+  }, [upcoming.data]);
+
+  return (
+    <section
+      ref={card}
+      aria-label={t("upcoming.title")}
+      aria-busy={upcoming.isFetching || undefined}
+      onFocus={(e) => {
+        const row = (e.target as HTMLElement).closest<HTMLElement>("[data-upcoming]");
+        focused.current = row ? { key: row.dataset.upcoming ?? "", index: Number(row.dataset.index) } : focused.current;
+      }}
+      onBlur={(e) => {
+        if (!card.current?.contains(e.relatedTarget as Node | null) && e.relatedTarget) focused.current = null;
+      }}
+      className="bg-card flex flex-col gap-3 rounded-lg border p-4"
+    >
+      <h3 className="text-base font-semibold">
+        {t("upcoming.title")}
+        <span className="text-muted-foreground ml-2 text-sm font-normal">{t("upcoming.days", { n: UPCOMING_DAYS })}</span>
+      </h3>
+      {upcoming.isError && !notAvailable && (
+        <LoadError error={upcoming.error} onRetry={() => void upcoming.refetch()} />
+      )}
+      {upcoming.data ? (
+        items.length === 0 ? (
+          <p className="text-muted-foreground text-sm">{t("upcoming.empty", { n: UPCOMING_DAYS })}</p>
+        ) : (
+          <ul className="flex flex-col text-[13px]">
+            {shown.map((item, index) => {
+              const key = itemKey(item);
+              const kind = item.type === "occurrence" ? item.kind : item.type === "card_due" ? "card" : "installment";
+              const name =
+                item.type === "occurrence"
+                  ? item.ruleName
+                  : item.type === "card_due"
+                    ? t("upcoming.cardDue", { card: item.accountName })
+                    : t("upcoming.installment", { purchase: item.description, k: item.number, n: item.installments });
+              const amount =
+                item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.billed.display : item.amount.display;
+              const overdue = item.type === "occurrence" && item.overdue;
+              return (
+                <li key={key} className="flex h-9 items-center gap-3">
+                  <span className="text-warning inline-flex w-20 shrink-0 items-center gap-1">
+                    {overdue && (
+                      <>
+                        <Clock aria-hidden className="size-3.5" />
+                        {t("upcoming.overdue")}
+                      </>
+                    )}
+                  </span>
+                  <span className="w-24 shrink-0 whitespace-nowrap">{dateText(item)}</span>
+                  {/* Rules link to Recurrentes; a card's items will link to its page (pages/cards.md,
+                      U1) — until that route exists they link to Recurrentes too. */}
+                  <Link
+                    to={RECURRING_PATH}
+                    data-upcoming={key}
+                    data-index={index}
+                    onClick={() => requestTitleFocusOnArrival()}
+                    className="min-w-0 flex-1 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  >
+                    {name}
+                  </Link>
+                  <KindLabel kind={kind} label={t(`upcoming.kind.${kind}`)} className="w-28 shrink-0" />
+                  <span className="w-36 shrink-0 text-right whitespace-nowrap tabular-nums">{amount}</span>
+                </li>
+              );
+            })}
+            {items.length > MAX_ROWS && (
+              <li className="text-muted-foreground pt-1 text-xs">{t("upcoming.more", { n: items.length - MAX_ROWS })}</li>
+            )}
+          </ul>
+        )
+      ) : notAvailable ? (
+        <NotAvailable />
+      ) : upcoming.isError ? null : (
+        <p aria-busy className="text-muted-foreground text-sm">
+          {t("shell.loading")}
+        </p>
+      )}
+      <div>
+        <Button asChild variant="ghost" size="sm">
+          <Link ref={seeAll} to={RECURRING_PATH} onClick={() => requestTitleFocusOnArrival()}>
+            {t("upcoming.seeRecurring")}
+          </Link>
+        </Button>
+      </div>
+    </section>
+  );
+}

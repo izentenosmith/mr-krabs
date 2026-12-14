@@ -1,0 +1,549 @@
+// REQ-52 (pages/recurring.md, pages/dashboard.md "Próximos" @ D0 9fb334a): Recurrentes — rules,
+// editor (incl. transfer, DEC-108), detection, since last run with post/link/skip — the launch
+// banner and Resumen's "Próximos", through the whole App against a mocked `api`. Amounts are
+// Rust's `display` text: fixtures make `minor` disagree so the UI must show `display` verbatim.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  ApiError,
+  type MoneyDto,
+  type OccurrenceDto,
+  type RecurringRuleDto,
+  type RecurringSuggestionDto,
+  type TxRowDto,
+  type UpcomingDto,
+} from "@mr-krabs/api-client";
+
+import { launchBanner } from "@/features/recurring/bannerState";
+
+import { account, renderApp, withHousehold } from "./harness";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  account: { list: vi.fn() },
+  category: { tree: vi.fn() },
+  report: { cashFlow: vi.fn(), spending: vi.fn(), upcoming: vi.fn() },
+  recurring: {
+    list: vi.fn(),
+    upsert: vi.fn(),
+    delete: vi.fn(),
+    post: vi.fn(),
+    skip: vi.fn(),
+    link: vi.fn(),
+    candidates: vi.fn(),
+    sinceLastRun: vi.fn(),
+    detect: vi.fn(),
+    dismiss: vi.fn(),
+  },
+  tx: { list: vi.fn() },
+}));
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api,
+  transport: "http",
+}));
+
+const toastSpy = vi.hoisted(() => ({ error: vi.fn(), plain: vi.fn() }));
+vi.mock("sonner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("sonner")>();
+  const toast = Object.assign((...a: unknown[]) => toastSpy.plain(...a), actual.toast, { error: toastSpy.error });
+  return { ...actual, toast };
+});
+
+const money = (display: string): MoneyDto => ({ minor: "1", currency: "CLP", display });
+const NA = () => new ApiError("NOT_IMPLEMENTED", "stub");
+
+const checking = account("acc-1", "Cuenta corriente", "checking", "$1.000.000");
+const savings = account("acc-2", "Ahorro", "savings", "$5.000.000");
+
+const tree = (kind: "expense" | "income") =>
+  kind === "expense"
+    ? [
+        { id: "cat-house", name: "Vivienda", kind, parentId: null, sortOrder: 0, isArchived: false, isSystem: false, children: [] },
+        { id: "cat-util", name: "Servicios básicos", kind, parentId: null, sortOrder: 1, isArchived: false, isSystem: false, children: [] },
+      ]
+    : [{ id: "cat-salary", name: "Sueldo", kind, parentId: null, sortOrder: 0, isArchived: false, isSystem: false, children: [] }];
+
+function rule(over: Partial<RecurringRuleDto> = {}): RecurringRuleDto {
+  return {
+    id: "r-rent",
+    name: "Arriendo",
+    kind: "bill",
+    template: { type: "expense", accountId: "acc-1", accountName: "Cuenta corriente", categoryId: "cat-house", categoryName: "Vivienda" },
+    recurrence: { freq: "monthly", interval: 1, monthDay: 5 },
+    nextDate: "2026-11-05",
+    windowDays: 0,
+    amount: { mode: "exact", amount: money("$650.000") },
+    currency: "CLP",
+    description: "Arriendo",
+    lastPaid: null,
+    ...over,
+  };
+}
+
+const light = rule({
+  id: "r-light",
+  name: "Luz",
+  template: { type: "expense", accountId: "acc-1", accountName: "Cuenta corriente", categoryId: "cat-util", categoryName: "Servicios básicos" },
+  recurrence: { freq: "monthly", interval: 1, monthDay: 12 },
+  nextDate: "2026-12-12",
+  windowDays: 3,
+  amount: { mode: "range", min: money("$35.000"), max: money("$60.000") },
+  lastPaid: { date: "2026-11-12", entryId: "tx-9", amount: money("$72.400"), flag: "out_of_range" },
+});
+const salary = rule({
+  id: "r-pay",
+  name: "Sueldo",
+  kind: "income",
+  template: { type: "income", accountId: "acc-1", accountName: "Cuenta corriente", categoryId: "cat-salary", categoryName: "Sueldo" },
+  recurrence: { freq: "monthly", interval: 1, monthDay: -1 },
+  nextDate: "2026-12-31",
+  windowDays: 5,
+  amount: { mode: "approximate", amount: money("$3.000.000"), tolerancePct: 5 },
+});
+const toSavings = rule({
+  id: "r-save",
+  name: "Ahorro mensual",
+  kind: "transfer",
+  template: { type: "transfer", fromAccountId: "acc-1", fromAccountName: "Cuenta corriente", toAccountId: "acc-2", toAccountName: "Ahorro" },
+  recurrence: { freq: "yearly", interval: 2, monthDay: 3 },
+  nextDate: "2027-03-03",
+});
+
+function occ(r: RecurringRuleDto, date: string, over: Partial<OccurrenceDto> = {}): OccurrenceDto {
+  return {
+    ruleId: r.id,
+    ruleName: r.name,
+    kind: r.kind,
+    date,
+    windowEnd: date,
+    currency: "CLP",
+    expected: r.amount,
+    overdue: false,
+    ...over,
+  };
+}
+
+const suggestion = (key: string, description: string): RecurringSuggestionDto => ({
+  key,
+  kind: "subscription",
+  accountId: "acc-1",
+  accountName: "Cuenta corriente",
+  categoryId: "cat-util",
+  categoryName: "Servicios básicos",
+  toAccountId: null,
+  toAccountName: null,
+  description,
+  recurrence: { freq: "monthly", interval: 1, monthDay: 3 },
+  startDate: "2026-12-03",
+  windowDays: 0,
+  amount: { mode: "exact", amount: money("$5.990") },
+  count: 8,
+  lastDate: "2026-11-03",
+});
+
+const candidate: TxRowDto = {
+  id: "tx-enel",
+  date: "2026-11-13",
+  kind: "expense",
+  description: "ENEL PAGO EN LINEA",
+  accountId: "acc-1",
+  accountName: "Cuenta corriente",
+  categoryId: "cat-util",
+  categoryName: "Servicios básicos",
+  counterAccountId: null,
+  counterAccountName: null,
+  amount: money("-$58.200"),
+  status: "cleared",
+};
+
+/** A small stateful fake of R1: rules and pending occurrences. */
+let rules: RecurringRuleDto[];
+let pending: OccurrenceDto[];
+
+beforeEach(() => {
+  launchBanner.reset();
+  rules = [rule(), light, salary];
+  pending = [occ(rule(), "2026-11-05", { overdue: true }), occ(light, "2026-12-12", { windowEnd: "2026-12-15" })];
+  api.app.bootstrap.mockResolvedValue(withHousehold);
+  api.account.list.mockResolvedValue([checking, savings]);
+  api.category.tree.mockImplementation(({ kind }: { kind: "expense" | "income" }) => Promise.resolve(tree(kind)));
+  api.recurring.list.mockImplementation(() => Promise.resolve([...rules]));
+  api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve([...pending]));
+  api.recurring.candidates.mockResolvedValue([]);
+  api.recurring.detect.mockResolvedValue([]);
+  api.recurring.upsert.mockImplementation((input: { name: string }) => {
+    const created = rule({ id: "r-new", name: input.name });
+    rules = [...rules, created];
+    return Promise.resolve(created);
+  });
+  const clear = ({ ruleId, occurrenceDate }: { ruleId: string; occurrenceDate: string }) => {
+    pending = pending.filter((o) => !(o.ruleId === ruleId && o.date === occurrenceDate));
+    return Promise.resolve({});
+  };
+  api.recurring.post.mockImplementation(clear);
+  api.recurring.link.mockImplementation(clear);
+  api.recurring.skip.mockImplementation(clear);
+  api.recurring.dismiss.mockResolvedValue(null);
+  api.recurring.delete.mockImplementation((id: string) => {
+    rules = rules.filter((r) => r.id !== id);
+    return Promise.resolve(null);
+  });
+  api.report.cashFlow.mockRejectedValue(NA());
+  api.report.spending.mockRejectedValue(NA());
+  api.report.upcoming.mockRejectedValue(NA());
+  api.tx.list.mockResolvedValue({ items: [], nextCursor: null });
+});
+afterEach(() => vi.clearAllMocks());
+
+const page = async () => {
+  renderApp("/recurring");
+  return screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+};
+const rulesCard = () => screen.getByRole("region", { name: "Reglas" });
+const sinceCard = () => screen.getByRole("region", { name: "Desde la última vez" });
+
+describe("Recurrentes: rules (AC1, AC2)", () => {
+  it("is in the sidebar and lists each rule with Rust's text only", async () => {
+    await page();
+    expect(screen.getByRole("link", { name: "Recurrentes" })).toBeInTheDocument();
+    const card = rulesCard();
+    await within(card).findByRole("button", { name: "Editar Arriendo" });
+    // Frequency from structured fields; window " (+n)"; amounts verbatim.
+    expect(within(card).getByText("Mensual, día 5")).toBeInTheDocument();
+    expect(within(card).getByText("Mensual, día 12")).toBeInTheDocument();
+    expect(within(card).getByText("(+3)", { exact: false })).toHaveAttribute("title", "Puede llegar hasta 3 días después");
+    expect(within(card).getByText("Mensual, último día")).toBeInTheDocument();
+    expect(within(card).getByText("$650.000")).toBeInTheDocument();
+    expect(within(card).getByText("$35.000 – $60.000")).toBeInTheDocument();
+    expect(within(card).getByText("≈ $3.000.000 ± 5 %")).toBeInTheDocument();
+    expect(within(card).getByText("Gasto fijo · Cuenta corriente · Servicios básicos")).toBeInTheDocument();
+    // FR-BU-06: the last paid amount outside the range is flagged, with what was expected.
+    const flagged = within(card).getByText("Fuera de rango").parentElement!;
+    expect(flagged).toHaveTextContent("$72.400");
+    expect(flagged).toHaveAttribute("title", "Esperado: $35.000 – $60.000");
+  });
+
+  it("shows a transfer rule's accounts and a yearly frequency (DEC-108)", async () => {
+    rules = [toSavings];
+    await page();
+    const card = rulesCard();
+    expect(await within(card).findByText("Transferencia · Cuenta corriente → Ahorro")).toBeInTheDocument();
+    expect(within(card).getByText("Cada 2 años, 3 de marzo")).toBeInTheDocument();
+  });
+
+  it("empty: the Inbox line; not available: Hourglass and Nueva regla disabled", async () => {
+    rules = [];
+    const view = await page();
+    expect(await within(rulesCard()).findByText(/Aún no hay reglas/)).toBeInTheDocument();
+    view.ownerDocument.body.innerHTML = "";
+    api.recurring.list.mockRejectedValue(NA());
+    await page();
+    await waitFor(() => expect(within(rulesCard()).getByText("Aún no disponible")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Nueva regla" })).toBeDisabled();
+  });
+});
+
+describe("REQ-52 step 1: create a rule, post an occurrence from since last run", () => {
+  it("creates a rule with the editor's fields as text, and focus lands on its name", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
+    fireEvent.change(within(dialog).getByLabelText("Día"), { target: { value: "-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-31" } });
+    fireEvent.click(within(dialog).getByLabelText("Aproximado"));
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
+    fireEvent.change(within(dialog).getByLabelText("Tolerancia"), { target: { value: "10" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.recurring.upsert).toHaveBeenCalledWith({
+      name: "Agua",
+      kind: "bill",
+      template: { type: "expense", accountId: "acc-1", categoryId: "cat-util" },
+      recurrence: { freq: "monthly", interval: 1, monthDay: -1 },
+      startDate: "2026-12-31",
+      windowDays: 0,
+      amount: { mode: "approximate", amount: { amount: "18.500", currency: "CLP" }, tolerancePct: 10 },
+      description: null,
+    });
+    // DEC-112: after the refetch, focus is on the created rule's name button.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Editar Agua" })).toHaveFocus());
+  });
+
+  it("posts the oldest occurrence with the confirmed amount; the row leaves and focus moves on", async () => {
+    await page();
+    const card = sinceCard();
+    await within(card).findByText("Arriendo · Gasto fijo");
+    expect(within(card).getByText("Atrasado")).toBeInTheDocument();
+    expect(within(card).getAllByText("Cuenta corriente · Vivienda")).toHaveLength(1);
+    fireEvent.click(within(card).getAllByRole("button", { name: "Registrar" })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "Registrar Arriendo · 5 nov" });
+    // Amount prefilled from Rust's display; date from the occurrence; account text from the rule.
+    expect(within(dialog).getByLabelText("Monto")).toHaveValue("$650.000");
+    expect(within(dialog).getByLabelText("Fecha")).toHaveValue("2026-11-05");
+    expect(within(dialog).getByText("Cuenta corriente · Vivienda — de la regla")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "655.000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.recurring.post).toHaveBeenCalledWith({
+      ruleId: "r-rent",
+      occurrenceDate: "2026-11-05",
+      amount: { amount: "655.000", currency: "CLP" },
+      date: "2026-11-05",
+    });
+    await waitFor(() => expect(within(card).queryByText("Arriendo · Gasto fijo")).not.toBeInTheDocument());
+    // The since-last-run target: the next actionable row's Registrar.
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Registrar" })).toHaveFocus());
+  });
+
+  it("a range rule's amount starts empty; a candidate links instead of posting", async () => {
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    await page();
+    const card = sinceCard();
+    await within(card).findByText("Luz · Gasto fijo");
+    fireEvent.click(within(card).getAllByRole("button", { name: "Registrar" })[1]!);
+    const dialog = await screen.findByRole("dialog", { name: "Registrar Luz · 12 dic" });
+    expect(within(dialog).getByLabelText("Monto")).toHaveValue("");
+    const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
+    fireEvent.click(pick);
+    expect(within(dialog).queryByLabelText("Monto")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    await waitFor(() => expect(api.recurring.link).toHaveBeenCalledWith({ ruleId: "r-light", occurrenceDate: "2026-12-12", entryId: "tx-enel" }));
+    expect(api.recurring.post).not.toHaveBeenCalled();
+  });
+
+  it("candidates that fail leave posting usable", async () => {
+    api.recurring.candidates.mockRejectedValue(NA());
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("No pudimos buscar movimientos ya registrados.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeEnabled();
+  });
+
+  it("NOT_FOUND (posted elsewhere) closes with a toast; a field VALIDATION stays under Monto", async () => {
+    await page();
+    const card = sinceCard();
+    api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "bad", { amount: "errors.field.invalidAmount" }));
+    fireEvent.click((await within(card).findAllByRole("button", { name: "Registrar" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(await within(dialog).findByText("Monto no válido")).toBeInTheDocument();
+    api.recurring.post.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.error).toHaveBeenCalledWith("Esta fecha ya no está pendiente.");
+  });
+
+  it("Omitir asks first (Cancelar focused) and skips", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "¿Omitir Arriendo del 5 nov?" });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveFocus());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(api.recurring.skip).toHaveBeenCalledWith({ ruleId: "r-rent", occurrenceDate: "2026-11-05" }));
+    await waitFor(() => expect(within(sinceCard()).queryByText("Arriendo · Gasto fijo")).not.toBeInTheDocument());
+  });
+
+  it("a rule's later occurrence waits for the oldest (Rust's actionable mark)", async () => {
+    pending = [occ(light, "2026-11-12"), { ...occ(light, "2026-12-12"), actionable: false } as OccurrenceDto];
+    await page();
+    const card = sinceCard();
+    expect(await within(card).findByText("Primero registra u omite el 12 nov.")).toBeInTheDocument();
+    expect(within(card).getAllByRole("button", { name: "Registrar" })).toHaveLength(1);
+  });
+
+  it("all clear", async () => {
+    pending = [];
+    await page();
+    expect(await within(sinceCard()).findByText(/Todo al día/)).toBeInTheDocument();
+  });
+});
+
+describe("REQ-52 step 2: dismiss a detection suggestion (AC8)", () => {
+  it("Buscar patrones shows suggestions; Descartar removes one; Crear regla prefills the editor", async () => {
+    api.recurring.detect.mockResolvedValue([suggestion("s-1", "SPOTIFY"), suggestion("s-2", "NETFLIX")]);
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    const card = await screen.findByRole("region", { name: "Sugerencias" });
+    expect(api.recurring.detect).toHaveBeenCalledWith({});
+    expect(within(card).getByText("SPOTIFY")).toBeInTheDocument();
+    expect(within(card).getAllByText("8 movimientos")).toHaveLength(2);
+    fireEvent.click(within(card).getAllByRole("button", { name: "Descartar" })[0]!);
+    await waitFor(() => expect(within(card).queryByText("SPOTIFY")).not.toBeInTheDocument());
+    expect(api.recurring.dismiss).toHaveBeenCalledWith({ key: "s-1" });
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Crear regla" })).toHaveFocus());
+
+    fireEvent.click(within(card).getByRole("button", { name: "Crear regla" }));
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    expect(within(dialog).getByLabelText("Nombre")).toHaveValue("NETFLIX");
+    expect(within(dialog).getByLabelText("Tipo")).toHaveValue("subscription");
+    expect(within(dialog).getByLabelText("Monto")).toHaveValue("$5.990");
+    expect(within(dialog).getByLabelText("Próxima fecha")).toHaveValue("2026-12-03");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(within(card).getByText("No quedan sugerencias por revisar.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Buscar patrones" })).toHaveFocus());
+  });
+
+  it("not available: a toast, no card; an empty answer says so", async () => {
+    api.recurring.detect.mockRejectedValueOnce(NA());
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await waitFor(() => expect(toastSpy.plain).toHaveBeenCalledWith("Aún no disponible", expect.anything()));
+    expect(screen.queryByRole("region", { name: "Sugerencias" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    expect(await screen.findByText("No encontramos patrones nuevos en los últimos 12 meses.")).toBeInTheDocument();
+  });
+});
+
+describe("editor details (AC3, AC4)", () => {
+  it("a transfer rule takes Desde and Hacia; switching kind clears a category of the other picker", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("option", { name: "Vivienda" });
+    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-house" } });
+    fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "subscription" } });
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("cat-house");
+    fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "transfer" } });
+    expect(within(dialog).getByLabelText("Desde")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "income" } });
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+
+    fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "transfer" } });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Ahorro" } });
+    fireEvent.change(within(dialog).getByLabelText("Desde"), { target: { value: "acc-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Hacia"), { target: { value: "acc-2" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "100.000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() =>
+      expect(api.recurring.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "transfer",
+          template: { type: "transfer", fromAccountId: "acc-1", toAccountId: "acc-2" },
+          amount: { mode: "exact", amount: { amount: "100.000", currency: "CLP" } },
+        }),
+      ),
+    );
+  });
+
+  it("edit prefills from display and tolerancePct; Rust's field errors land under their fields", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Sueldo" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    expect(within(dialog).getByLabelText("Monto")).toHaveValue("$3.000.000");
+    expect(within(dialog).getByLabelText("Tolerancia")).toHaveValue("5");
+    expect(within(dialog).getByLabelText("Día")).toHaveValue("-1");
+    api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { windowDays: "errors.field.outOfRange" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Está fuera del rango permitido")).toBeInTheDocument();
+    expect(api.recurring.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: "r-pay" }));
+  });
+
+  it("deletes from the row menu; focus goes to the next rule's name", async () => {
+    await page();
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Arriendo" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.recurring.delete).toHaveBeenCalledWith("r-rent"));
+    expect(toastSpy.plain).toHaveBeenCalledWith("Regla eliminada");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Editar Luz" })).toHaveFocus());
+  });
+});
+
+describe("launch banner (AC9)", () => {
+  it("shows once per launch on other pages; Revisar goes to Recurrentes and hides it", async () => {
+    renderApp("/");
+    await screen.findByText("Tienes 2 movimientos recurrentes pendientes desde la última vez.", { selector: "p" });
+    // Announced once through a visually hidden status region.
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").some((s) => s.textContent === "Tienes 2 movimientos recurrentes pendientes desde la última vez.")).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Revisar" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus());
+    expect(screen.queryByText(/pendientes desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    expect(screen.queryByText(/pendientes desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
+  });
+
+  it("singular text; Ocultar aviso hides it and focuses the page title", async () => {
+    pending = [occ(rule(), "2026-11-05")];
+    renderApp("/");
+    await screen.findByText("Tienes 1 movimiento recurrente pendiente desde la última vez.", { selector: "p" });
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar aviso" }));
+    expect(screen.queryByText(/pendiente desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus();
+  });
+
+  it("never shows for NOT_IMPLEMENTED or an error", async () => {
+    api.recurring.sinceLastRun.mockRejectedValue(NA());
+    renderApp("/");
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await act(async () => {});
+    expect(screen.queryByRole("link", { name: "Revisar" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Resumen 'Próximos' (AC10)", () => {
+  const upcoming = (n: number): UpcomingDto => ({
+    excluded: [],
+    converted: [],
+    items: [
+      { type: "occurrence", ...occ(rule(), "2026-11-05", { overdue: true }) },
+      { type: "occurrence", ...occ(salary, "2026-12-20", { windowEnd: "2026-12-25" }) },
+      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", billed: money("$412.300") },
+      {
+        type: "installment",
+        date: "2026-12-15",
+        planId: "p-1",
+        entryId: "tx-1",
+        description: "Refrigerador",
+        accountId: "card-1",
+        accountName: "Visa Banco",
+        number: 3,
+        installments: 6,
+        amount: money("$104.500"),
+      },
+      ...Array.from({ length: n }, (_, i) => ({ type: "occurrence" as const, ...occ(light, `2027-01-${String(10 + i)}`) })),
+    ],
+  });
+
+  it("lists Rust's items with their kind, window dates and amounts; at most 8 rows", async () => {
+    api.report.upcoming.mockResolvedValue(upcoming(6));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    expect(await within(card).findByText("Atrasado")).toBeInTheDocument();
+    expect(api.report.upcoming).toHaveBeenCalledWith({ days: 30 });
+    expect(within(card).getByText("20–25 dic")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Visa Banco — pago" })).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Refrigerador 3 de 6" })).toBeInTheDocument();
+    expect(within(card).getByText("≈ $3.000.000 ± 5 %")).toBeInTheDocument();
+    expect(within(card).getByText("Cuota")).toBeInTheDocument();
+    expect(within(card).getAllByRole("listitem").filter((li) => li.querySelector("[data-upcoming]"))).toHaveLength(8);
+    expect(within(card).getByText("y 2 más")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Ver recurrentes" })).toBeInTheDocument();
+  });
+
+  it("not available (P1 not merged): the Hourglass block in the card; empty: its line", async () => {
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    expect(await within(card).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
+  it("empty: Nada pendiente", async () => {
+    api.report.upcoming.mockResolvedValue({ items: [], excluded: [], converted: [] });
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    expect(await within(card).findByText("Nada pendiente en los próximos 30 días.")).toBeInTheDocument();
+  });
+});

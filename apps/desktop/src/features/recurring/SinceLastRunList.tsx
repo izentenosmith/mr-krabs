@@ -1,0 +1,84 @@
+import { useTranslation } from "react-i18next";
+import { Clock } from "lucide-react";
+import type { OccurrenceDto } from "@mr-krabs/api-client";
+
+import { Button } from "@/components/ui/button";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
+
+import { isActionable, occurrenceId } from "./queries";
+import { useRecurringText } from "./text";
+
+export interface SinceLastRunListProps {
+  occurrences: OccurrenceDto[];
+  /** Line 2 of a row: the rule's account text, when the page has the rule (Q-ui-recurring-4). */
+  accountsText: (ruleId: string) => string | undefined;
+  onPost: (o: OccurrenceDto, opener: HTMLElement) => void;
+  onSkip: (o: OccurrenceDto, opener: HTMLElement) => void;
+}
+
+/**
+ * The earliest pending date of a rule, for a later row's "Primero registra u omite el {fecha}":
+ * Rust lists occurrences oldest first and marks the actionable one, so it is the first row of
+ * that rule shown before this one (no date comparison).
+ */
+function firstOfRule(list: OccurrenceDto[], o: OccurrenceDto) {
+  return list.find((x) => x.ruleId === o.ruleId && isActionable(x))?.date ?? o.date;
+}
+
+/** pages/recurring.md "Desde la última vez": two-line rows, oldest first. Presentational. */
+export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip }: SinceLastRunListProps) {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const text = useRecurringText();
+  return (
+    <ul className="flex flex-col">
+      {occurrences.map((o, index) => {
+        const sub = accountsText(o.ruleId);
+        return (
+          <li
+            key={occurrenceId(o)}
+            data-occurrence-index={index}
+            className="flex min-h-[52px] items-center gap-3 border-b py-1.5 text-[13px] last:border-b-0"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2">
+                {o.overdue && (
+                  <span className="text-warning inline-flex items-center gap-1">
+                    <Clock aria-hidden className="size-3.5" />
+                    {t("recurring.overdue")}
+                  </span>
+                )}
+                <span className="whitespace-nowrap">{names.dayShort(o.date)}</span>
+                <span className="truncate font-medium">
+                  {t("recurring.nameAndKind", { name: o.ruleName, kind: text.kind(o.kind) })}
+                </span>
+                <span className="ml-auto pl-3 whitespace-nowrap tabular-nums">{text.amount(o.expected)}</span>
+              </p>
+              {sub && (
+                <p className="text-muted-foreground truncate text-xs" title={sub}>
+                  {sub}
+                </p>
+              )}
+            </div>
+            <div className="flex w-44 shrink-0 justify-end gap-1">
+              {isActionable(o) ? (
+                <>
+                  <Button data-post size="sm" variant="outline" onClick={(e) => onPost(o, e.currentTarget)}>
+                    {t("recurring.post")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={(e) => onSkip(o, e.currentTarget)}>
+                    {t("recurring.skip")}
+                  </Button>
+                </>
+              ) : (
+                <p className="text-muted-foreground text-right text-xs">
+                  {t("recurring.oldestFirst", { date: names.dayShort(firstOfRule(occurrences, o)) })}
+                </p>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
