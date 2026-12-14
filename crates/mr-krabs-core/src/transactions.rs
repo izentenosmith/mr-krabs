@@ -652,6 +652,14 @@ fn tx_row(
         counter_account_id,
         amount: row_amount(kind, seen.posting.amount)?,
         status: api_status(status),
+        fx_amounts: if entry.kind == FX_EXCHANGE {
+            Some(api::FxAmountsDto {
+                out: MoneyDto::from_money(abs(account_leg.posting.amount)?),
+                in_: MoneyDto::from_money(abs(counter.posting.amount)?),
+            })
+        } else {
+            None
+        },
     })
 }
 

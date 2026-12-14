@@ -615,6 +615,12 @@ fn ac15_listed_as_a_transfer_from_either_account() {
     assert_eq!(row["accountId"], fx.checking.as_str());
     assert_eq!(row["counterAccountId"], fx.card_usd.as_str());
     assert_eq!(row["amount"]["minor"], "-23750");
+    // Both amounts, unsigned, whichever account the row is seen from (Q-ui-cards-dialog-2).
+    let both = json!({
+        "out": { "minor": "23750", "currency": "CLP", "display": "$23.750" },
+        "in": { "minor": "2500", "currency": "USD", "display": "US$25,00" }
+    });
+    assert_eq!(row["fxAmounts"], both);
     let seen = fx.env.ok(
         "tx_list",
         json!({ "query": { "view": "combined", "accountId": fx.card_usd } }),
@@ -624,6 +630,19 @@ fn ac15_listed_as_a_transfer_from_either_account() {
     assert_eq!(row["counterAccountId"], fx.checking.as_str());
     assert_eq!(row["amount"]["minor"], "2500");
     assert_eq!(row["amount"]["currency"], "USD");
+    assert_eq!(row["fxAmounts"], both);
+    // Every other row carries null.
+    let food = seed_id("expense.food.supermarket");
+    fx.env.ok(
+        "tx_create",
+        json!({ "input": { "type": "expense", "accountId": fx.checking, "categoryId": food,
+            "amount": money("5.000", "CLP"), "date": "2026-12-06" } }),
+    );
+    let all = fx
+        .env
+        .ok("tx_list", json!({ "query": { "view": "combined" } }));
+    assert_eq!(all["items"][0]["fxAmounts"], Value::Null);
+    assert_eq!(all["items"][1]["fxAmounts"], both);
 }
 
 #[test]

@@ -937,6 +937,20 @@ pub struct TxRowDto {
     /// Signed, as seen from `accountId` (an expense is negative).
     pub amount: MoneyDto,
     pub status: LegStatus,
+    /// An FX exchange's two amounts, unsigned, whichever account the row is seen from
+    /// (Q-ui-cards-dialog-2 → A, M1/DEC-6); `null` on every other row. Always sent; optional
+    /// in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub fx_amounts: Option<FxAmountsDto>,
+}
+
+/// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FxAmountsDto {
+    pub out: MoneyDto,
+    #[serde(rename = "in")]
+    pub in_: MoneyDto,
 }
 
 /// A transaction shaped for the edit dialog (mirrors `NewTxInput`).
@@ -1666,6 +1680,7 @@ mod tests {
                 counter_account_name: Some("Ahorro".into()),
                 amount: money("-100000", "-$100.000"),
                 status: LegStatus::Cleared,
+                fx_amounts: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -1688,7 +1703,8 @@ mod tests {
                 "currency": "CLP",
                 "display": "-$100.000"
               },
-              "status": "cleared"
+              "status": "cleared",
+              "fxAmounts": null
             }
           ],
           "nextCursor": "opaque"
