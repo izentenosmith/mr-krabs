@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { KindLabel } from "@/features/recurring/KindLabel";
 import { RECURRING_PATH } from "@/features/recurring/LaunchBanner";
+import { Loading } from "@/features/recurring/Section";
 import { amountText } from "@/features/recurring/text";
 import { isNotImplemented } from "@/lib/api-errors";
 import { requestTitleFocusOnArrival } from "@/lib/page-focus";
@@ -133,9 +134,7 @@ export function UpcomingCard() {
       ) : notAvailable ? (
         <NotAvailable />
       ) : upcoming.isError ? null : (
-        <p aria-busy className="text-muted-foreground text-sm">
-          {t("shell.loading")}
-        </p>
+        <Loading />
       )}
       <div>
         <Button asChild variant="ghost" size="sm">
