@@ -373,15 +373,12 @@ export function RecurringPage() {
       </Section>
 
       {suggestions && (
-        <section
+        <Section
           ref={suggestionsCard}
-          aria-label={t("recurring.suggestions.title")}
-          className="bg-card flex flex-col gap-3 rounded-lg border p-4"
+          label={t("recurring.suggestions.title")}
+          title={t("recurring.suggestions.title")}
+          aside={t("recurring.suggestions.window")}
         >
-          <h3 className="text-base font-semibold">
-            {t("recurring.suggestions.title")}
-            <span className="text-muted-foreground ml-2 text-sm font-normal">{t("recurring.suggestions.window")}</span>
-          </h3>
           {suggestions.items.length > 0 ? (
             <SuggestionsList
               suggestions={suggestions.items}
@@ -393,7 +390,7 @@ export function RecurringPage() {
               {t(suggestions.hadItems ? "recurring.suggestions.noneLeft" : "recurring.suggestions.empty")}
             </p>
           )}
-        </section>
+        </Section>
       )}
 
       {editor && (

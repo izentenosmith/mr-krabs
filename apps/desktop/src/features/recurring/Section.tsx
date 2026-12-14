@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 /** A page card as Resumen's: bordered, no shadow (MASTER §4), headed by an h3. */
@@ -8,6 +8,7 @@ export function Section({
   busy,
   children,
   label,
+  ref,
 }: {
   title: ReactNode;
   aside?: ReactNode;
@@ -15,9 +16,10 @@ export function Section({
   children: ReactNode;
   /** The region's accessible name. */
   label: string;
+  ref?: Ref<HTMLElement>;
 }) {
   return (
-    <section aria-label={label} aria-busy={busy || undefined} className="bg-card flex min-w-0 flex-col gap-3 rounded-lg border p-4">
+    <section ref={ref} aria-label={label} aria-busy={busy || undefined} className="bg-card flex min-w-0 flex-col gap-3 rounded-lg border p-4">
       <h3 className="text-base font-semibold">
         {title}
         {aside && <span className="text-muted-foreground ml-2 text-sm font-normal">{aside}</span>}
