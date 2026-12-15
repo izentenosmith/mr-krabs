@@ -24,8 +24,8 @@ use crate::api::{
     OccurrenceRef, PaidOccurrenceDto, PercentDto, RangeAmountDto, RecurrenceDto,
     RecurringDetectQuery, RecurringDismissInput, RecurringKind, RecurringLinkInput,
     RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
-    RecurringTemplateDto, RecurringTemplateInput, TemplateCategoryDto, TemplateTransferDto,
-    TransferInput, TxDetailDto, TxRowDto,
+    RecurringTemplateDto, RecurringTemplateInput, TemplateCategoryDto, TemplateCategoryInput,
+    TemplateTransferDto, TemplateTransferInput, TransferInput, TxDetailDto, TxRowDto,
 };
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
@@ -105,52 +105,94 @@ impl Rule {
         let mut s: Vec<_> = [&self.source, &self.dest]
             .into_iter()
             .map(|l| {
-                let target = match (&l.account_id, &l.category_id) {
-                    (Some(a), _) => format!("a:{a}"),
-                    (_, Some(c)) => format!("c:{c}"),
-                    _ => String::new(),
+                let leg = match (&l.account_id, &l.category_id) {
+                    (Some(a), _) => Leg::Account(a.clone()),
+                    (_, Some(c)) => Leg::Category(c.clone()),
+                    _ => Leg::FxTrading,
                 };
-                (target, l.amount_minor.signum())
+                (leg_key(&leg), l.amount_minor.signum())
             })
             .collect();
         s.sort();
         s
     }
 
-    /// The transaction posting `amount` on `date` writes.
-    fn post_input(&self, amount: MoneyInput, date: String) -> Result<NewTxInput, ApiError> {
-        let description = Some(self.row.description.clone()).filter(|d| !d.is_empty());
+    /// The template the rule posts, in its input's shape.
+    fn template(&self) -> Result<RecurringTemplateInput, ApiError> {
         let account_id = self.account_id().to_owned();
         Ok(
             match (self.kind()?, self.category_id(), self.to_account_id()) {
-                (RecurringKind::Transfer, _, Some(to)) => NewTxInput::Transfer(TransferInput {
-                    from_account_id: account_id,
-                    to_account_id: to.to_owned(),
-                    amount,
-                    date,
-                    description,
-                    memo: None,
-                    recurring_link: None,
-                }),
+                (RecurringKind::Transfer, _, Some(to)) => {
+                    RecurringTemplateInput::Transfer(TemplateTransferInput {
+                        from_account_id: account_id,
+                        to_account_id: to.to_owned(),
+                    })
+                }
                 (kind, Some(category), _) => {
-                    let c = CategoryTxInput {
+                    let t = TemplateCategoryInput {
                         account_id,
                         category_id: category.to_owned(),
-                        amount,
-                        date,
-                        description,
-                        memo: None,
-                        recurring_link: None,
                     };
                     if kind == RecurringKind::Income {
-                        NewTxInput::Income(c)
+                        RecurringTemplateInput::Income(t)
                     } else {
-                        NewTxInput::Expense(c)
+                        RecurringTemplateInput::Expense(t)
                     }
                 }
                 _ => return Err(ApiError::internal("malformed recurring template")),
             },
         )
+    }
+
+    /// The transaction posting `amount` on `date` writes.
+    fn post_input(&self, amount: MoneyInput, date: String) -> Result<NewTxInput, ApiError> {
+        let description = Some(self.row.description.clone()).filter(|d| !d.is_empty());
+        Ok(tx_input(&self.template()?, amount, date, description))
+    }
+}
+
+/// The transaction a template writes for `amount` on `date`.
+fn tx_input(
+    template: &RecurringTemplateInput,
+    amount: MoneyInput,
+    date: String,
+    description: Option<String>,
+) -> NewTxInput {
+    match template {
+        RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => {
+            let c = CategoryTxInput {
+                account_id: t.account_id.clone(),
+                category_id: t.category_id.clone(),
+                amount,
+                date,
+                description,
+                memo: None,
+                recurring_link: None,
+            };
+            if matches!(template, RecurringTemplateInput::Income(_)) {
+                NewTxInput::Income(c)
+            } else {
+                NewTxInput::Expense(c)
+            }
+        }
+        RecurringTemplateInput::Transfer(t) => NewTxInput::Transfer(TransferInput {
+            from_account_id: t.from_account_id.clone(),
+            to_account_id: t.to_account_id.clone(),
+            amount,
+            date,
+            description,
+            memo: None,
+            recurring_link: None,
+        }),
+    }
+}
+
+/// A leg's target as a comparable key.
+fn leg_key(leg: &Leg) -> String {
+    match leg {
+        Leg::Account(a) => format!("a:{a}"),
+        Leg::Category(c) => format!("c:{c}"),
+        Leg::FxTrading => "fx".to_owned(),
     }
 }
 
@@ -158,14 +200,7 @@ impl Rule {
 fn signature_of(postings: &[Posting]) -> Vec<(String, i64)> {
     let mut s: Vec<_> = postings
         .iter()
-        .map(|p| {
-            let target = match &p.leg {
-                Leg::Account(a) => format!("a:{a}"),
-                Leg::Category(c) => format!("c:{c}"),
-                Leg::FxTrading => "fx".to_owned(),
-            };
-            (target, p.amount.minor.signum())
-        })
+        .map(|p| (leg_key(&p.leg), p.amount.minor.signum()))
         .collect();
     s.sort();
     s
@@ -806,33 +841,7 @@ impl App {
             amount: "1".into(),
             currency: currency.clone(),
         };
-        let probe = match template {
-            RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => {
-                let c = CategoryTxInput {
-                    account_id: t.account_id.clone(),
-                    category_id: t.category_id.clone(),
-                    amount: one,
-                    date: "2000-01-01".into(),
-                    description: None,
-                    memo: None,
-                    recurring_link: None,
-                };
-                if matches!(template, RecurringTemplateInput::Income(_)) {
-                    NewTxInput::Income(c)
-                } else {
-                    NewTxInput::Expense(c)
-                }
-            }
-            RecurringTemplateInput::Transfer(t) => NewTxInput::Transfer(TransferInput {
-                from_account_id: t.from_account_id.clone(),
-                to_account_id: t.to_account_id.clone(),
-                amount: one,
-                date: "2000-01-01".into(),
-                description: None,
-                memo: None,
-                recurring_link: None,
-            }),
-        };
+        let probe = tx_input(template, one, "2000-01-01".into(), None);
         let c = check_input(&probe).map_err(under_template)?;
         let postings = c.entry.postings();
         c.entry
@@ -944,30 +953,23 @@ impl App {
     fn rule_dto(&self, rule: &Rule, names: &Names) -> Result<RecurringRuleDto, ApiError> {
         let name_of =
             |map: &BTreeMap<String, String>, id: &str| map.get(id).cloned().unwrap_or_default();
-        let account_id = rule.account_id().to_owned();
-        let template = match (rule.kind()?, rule.category_id(), rule.to_account_id()) {
-            (RecurringKind::Transfer, _, Some(to)) => {
+        let template = match rule.template()? {
+            RecurringTemplateInput::Transfer(t) => {
                 RecurringTemplateDto::Transfer(TemplateTransferDto {
-                    from_account_name: name_of(&names.accounts, &account_id),
-                    from_account_id: account_id,
-                    to_account_id: to.to_owned(),
-                    to_account_name: name_of(&names.accounts, to),
+                    from_account_name: name_of(&names.accounts, &t.from_account_id),
+                    to_account_name: name_of(&names.accounts, &t.to_account_id),
+                    from_account_id: t.from_account_id,
+                    to_account_id: t.to_account_id,
                 })
             }
-            (kind, Some(category), _) => {
-                let t = TemplateCategoryDto {
-                    account_name: name_of(&names.accounts, &account_id),
-                    account_id,
-                    category_id: category.to_owned(),
-                    category_name: name_of(&names.categories, category),
-                };
-                if kind == RecurringKind::Income {
-                    RecurringTemplateDto::Income(t)
-                } else {
-                    RecurringTemplateDto::Expense(t)
-                }
+            RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t)
+                if rule.kind()? == RecurringKind::Income =>
+            {
+                RecurringTemplateDto::Income(category_dto(t, names))
             }
-            _ => return Err(ApiError::internal("malformed recurring template")),
+            RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => {
+                RecurringTemplateDto::Expense(category_dto(t, names))
+            }
         };
         Ok(RecurringRuleDto {
             id: rule.row.id.clone(),
@@ -1068,6 +1070,18 @@ impl App {
             count: s.count,
             last_date: s.last.to_string(),
         })
+    }
+}
+
+/// A category template with its account and category names.
+fn category_dto(t: TemplateCategoryInput, names: &Names) -> TemplateCategoryDto {
+    let name_of =
+        |map: &BTreeMap<String, String>, id: &str| map.get(id).cloned().unwrap_or_default();
+    TemplateCategoryDto {
+        account_name: name_of(&names.accounts, &t.account_id),
+        category_name: name_of(&names.categories, &t.category_id),
+        account_id: t.account_id,
+        category_id: t.category_id,
     }
 }
 
