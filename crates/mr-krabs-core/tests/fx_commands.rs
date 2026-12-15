@@ -873,3 +873,50 @@ fn f6_an_fx_exchange_answers_the_not_editable_refusal() {
         (ErrorCode::Validation, NOT_EDITABLE)
     );
 }
+
+/// Marks the entry's legs on `account` reconciled against a statement (as tests/transactions.rs).
+fn reconcile(env: &Env, entry: &str, account: &str) {
+    env.raw()
+        .connection()
+        .execute_batch(&format!(
+            "INSERT INTO reconciliation (id, account_id, statement_date, \
+                 statement_balance_minor, status, hlc, hlc_device) \
+             VALUES ('rec-{entry}', '{account}', '2026-11-30', 0, 'open', 0, ''); \
+             UPDATE posting SET status = 'reconciled', reconciliation_id = 'rec-{entry}' \
+             WHERE entry_id = '{entry}' AND leg = 'account' AND account_id = '{account}';"
+        ))
+        .unwrap();
+}
+
+/// F5: tx_update keeps its order of refusals for an FX exchange: a reconciled one answers
+/// CONFLICT (X-6 F1), an unknown id NOT_FOUND, and only then DEC-109's VALIDATION.
+#[test]
+fn f5_fx_update_refusals_keep_the_lock_and_not_found_first() {
+    let mut fx = fx_env("f5");
+    let again = exchange(
+        &fx.checking,
+        money("24.000", "CLP"),
+        &fx.card_usd,
+        money("25", "USD"),
+    );
+    let unknown = "01890000-0000-7000-8000-000000000000";
+    let e = fx.env.err(
+        "tx_update",
+        json!({ "id": unknown, "input": again["input"] }),
+    );
+    assert_eq!(e.code, ErrorCode::NotFound);
+
+    let id = pay_card(&mut fx)["id"].as_str().unwrap().to_owned();
+    let e = fx
+        .env
+        .err("tx_update", json!({ "id": id, "input": again["input"] }));
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        (ErrorCode::Validation, NOT_EDITABLE)
+    );
+    reconcile(&fx.env, &id, &fx.checking);
+    for input in [expense_edit(&fx), again["input"].clone()] {
+        let e = fx.env.err("tx_update", json!({ "id": id, "input": input }));
+        assert_eq!(e.code, ErrorCode::Conflict, "{input}");
+    }
+}

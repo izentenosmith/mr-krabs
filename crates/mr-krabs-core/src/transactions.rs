@@ -133,20 +133,18 @@ impl App {
             if let Some(e) = pending_m4(&input) {
                 return Err(e);
             }
-            if matches!(input, NewTxInput::FxExchange(_)) {
-                return Err(not_editable());
-            }
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
-            // DEC-109: an FX exchange is deleted and re-entered, never edited.
-            if entry.kind == FX_EXCHANGE {
-                return Err(not_editable());
-            }
             // Locked before anything else: a reconciled entry answers CONFLICT whatever the
             // edit, header-only included (X-6 F1).
             ensure_unlocked(&legs).map_err(domain_error)?;
+            // DEC-109: an FX exchange is deleted and re-entered, never edited, and no entry
+            // becomes one by an edit.
+            if entry.kind == FX_EXCHANGE || matches!(input, NewTxInput::FxExchange(_)) {
+                return Err(not_editable());
+            }
             // The header is checked even when the legs don't change (X-6 F15).
             let c = check_input(&input)?;
             let ctx = self.ledger_context(&c.entry.postings())?;
