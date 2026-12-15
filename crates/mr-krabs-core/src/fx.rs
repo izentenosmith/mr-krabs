@@ -66,6 +66,11 @@ impl App {
             let stored = format_rate_stored(value);
             let source = wire(FxRateSource::Manual);
             let existing = self.store.live_fx_rate(base, quote, &input.date)?;
+            // The same text (scale included, AC3) is no change: nothing written, the row
+            // keeps its source, an imported one too (F22).
+            if let Some(row) = existing.as_ref().filter(|r| r.rate == stored) {
+                return rate_dto(row);
+            }
             let id = self.store.write(|w| -> Result<String, ApiError> {
                 Ok(match &existing {
                     Some(r) => {

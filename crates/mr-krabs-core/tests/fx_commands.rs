@@ -1042,3 +1042,17 @@ fn f11_quote_filter_inclusive_from_and_same_date_order() {
         ["CLF/CLP 2026-12-01"]
     );
 }
+
+/// F22: saving a rate unchanged writes nothing and keeps its source, an imported one too.
+#[test]
+fn f22_an_unchanged_imported_rate_saved_again_keeps_its_source() {
+    let mut env = Env::new("f22");
+    let path = env.file("rates.csv", b"fecha;valor\n01-12-2026;950,10\n");
+    env.import(&path, false).unwrap();
+    let listed = env.list(json!({}))[0].clone();
+    let before = env.counts();
+    let saved = env.upsert("USD", "CLP", "2026-12-01", listed["rate"].as_str().unwrap());
+    assert_eq!(saved, listed);
+    assert_eq!(saved["source"], "import");
+    assert_eq!(env.counts(), before);
+}
