@@ -107,6 +107,15 @@ impl Store {
             .flatten())
     }
 
+    /// Whether any plan, live or deleted, was ever recorded on the account.
+    pub fn account_has_plans(&self, account_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM installment_plan WHERE account_id = ?1)",
+            [account_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Live plans on any of `account_ids`, with the id of their live purchase entry.
     pub fn plans_on(&self, account_ids: &[String]) -> Result<Vec<(InstallmentPlanRow, String)>> {
         if account_ids.is_empty() {

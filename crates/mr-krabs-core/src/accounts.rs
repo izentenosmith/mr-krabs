@@ -242,13 +242,9 @@ impl App {
             }
             _ => None,
         };
-        // A card holding installment purchases stays a card (F5).
-        if !is_card
-            && !self
-                .store
-                .plans_on(std::slice::from_ref(&row.id))?
-                .is_empty()
-        {
+        // A card holding installment purchases, deleted ones included (their delete can be
+        // undone), stays a card (F5, F11).
+        if !is_card && self.store.account_has_plans(&row.id)? {
             f.add("kind", "hasInstallments");
         }
         let accounts = self.store.accounts()?;

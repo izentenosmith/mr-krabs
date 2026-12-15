@@ -596,8 +596,8 @@ fn tx_row(
 
 /// An installment purchase's row (pages/transactions.md): on its card, with the card leg
 /// (what the card owes for it, price + interest) and the purchase category; filtered by
-/// categories, the leg that matched — the price leg, else the interest leg — signed as an
-/// expense (F1).
+/// categories, the legs that matched, signed as an expense, under the first one's category
+/// (F1, F10).
 fn installment_row(
     entry: &EntryRow,
     legs: &[PostingRow],
@@ -607,16 +607,21 @@ fn installment_row(
 ) -> Result<TxRowDto, ApiError> {
     let parts = InstallmentLegs::of(legs)?;
     let account_id = parts.account.account_id.clone().unwrap_or_default();
-    let matched = categories.and_then(|ids| {
-        std::iter::once(parts.price)
+    // The legs the filter matched; when it matches both (a group holding both categories)
+    // the row is their sum, so drill-down rows add up to the report (F10).
+    let matched: Vec<&PostingRow> = match categories {
+        Some(ids) => std::iter::once(parts.price)
             .chain(parts.interest)
-            .find(|l| l.category_id.as_ref().is_some_and(|c| ids.contains(c)))
-    });
-    let (category_id, minor) = match matched {
-        Some(leg) => (
-            leg.category_id.clone(),
-            leg.amount_minor
-                .checked_neg()
+            .filter(|l| l.category_id.as_ref().is_some_and(|c| ids.contains(c)))
+            .collect(),
+        None => Vec::new(),
+    };
+    let (category_id, minor) = match matched.first() {
+        Some(first) => (
+            first.category_id.clone(),
+            matched
+                .iter()
+                .try_fold(0i64, |sum, l| sum.checked_sub(l.amount_minor))
                 .ok_or_else(|| ApiError::internal("amount out of range"))?,
         ),
         None => (parts.price.category_id.clone(), parts.account.amount_minor),

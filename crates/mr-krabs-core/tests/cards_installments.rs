@@ -754,3 +754,41 @@ fn dec115_the_meter_share_and_state_come_from_rust() {
         (&Value::Null, &Value::Null)
     );
 }
+
+/// F10: a drill-down on a group holding both legs shows both (the card leg), so the rows add
+/// up to the report's group total (FR-BU-08).
+#[test]
+fn f10_a_drill_down_matching_both_legs_shows_their_sum() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-11-02"),
+    );
+    let group = seed_id("expense.variable");
+    let rows = list(&mut env, json!({ "view": "combined", "categoryId": group }));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["amount"]["minor"], "-627000");
+    assert_eq!(rows[0]["categoryId"], household().as_str());
+}
+
+/// F11: a deleted purchase still keeps its card a card, so the delete can be undone.
+#[test]
+fn f11_a_deleted_purchase_still_keeps_its_card_a_card() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    let id = env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-11-02"),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    env.ok("tx_delete", json!({ "id": id }));
+    let e = env.err(
+        "account_update",
+        json!({ "id": card, "input": { "name": "Visa", "kind": "checking", "currency": "CLP" } }),
+    );
+    validation_on(&e, "kind");
+    env.ok("tx_restore", json!({ "id": id }));
+}
