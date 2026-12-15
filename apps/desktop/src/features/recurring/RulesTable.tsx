@@ -8,6 +8,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 import { kindIcon } from "./KindLabel";
 import { useRecurringText } from "./text";
+import { useWindowRows } from "./windowRows";
 
 export interface RulesTableProps {
   rules: RecurringRuleDto[];
@@ -16,11 +17,15 @@ export interface RulesTableProps {
   onDelete: (rule: RecurringRuleDto, opener: HTMLElement) => void;
 }
 
+/** Reglas rows are two-line, 52px (pages/recurring.md). */
+const ROW_HEIGHT = 52;
+
 /** pages/recurring.md "Reglas": a plain table in Rust's order, two-line rows. Presentational. */
 export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const text = useRecurringText();
+  const rows = useWindowRows<HTMLTableSectionElement>(rules.length, ROW_HEIGHT);
   return (
     // A long amount scrolls the table inside its card, never the window.
     <div className="overflow-x-auto">
@@ -37,8 +42,10 @@ export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
             </th>
           </tr>
         </thead>
-        <tbody>
-          {rules.map((rule) => {
+        <tbody ref={rows.ref}>
+          {rows.padTop > 0 && <tr aria-hidden style={{ height: rows.padTop }} />}
+          {rows.indices.map((i) => {
+            const rule = rules[i]!;
             const Icon = kindIcon[rule.kind];
             const sub = t("recurring.kindAndAccounts", { kind: text.kind(rule.kind), accounts: text.accounts(rule.template) });
             const out = rule.lastPaid?.flag === "out_of_range";
@@ -115,6 +122,7 @@ export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
               </tr>
             );
           })}
+          {rows.padBottom > 0 && <tr aria-hidden style={{ height: rows.padBottom }} />}
         </tbody>
       </table>
     </div>

@@ -1066,5 +1066,15 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(omitir[omitir.length - 1]!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
+
+  it("F16: past 50 rows, Reglas and Desde la última vez render only the rows near the window (R3)", async () => {
+    rules = Array.from({ length: 60 }, (_, i) => rule({ id: `r-${i}`, name: `Regla ${i}` }));
+    pending = rules.map((r) => occ(r, r.nextDate));
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Regla 0" });
+    expect(within(rulesCard()).getAllByRole("button", { name: /^Editar Regla/ }).length).toBeLessThan(60);
+    await within(sinceCard()).findAllByRole("button", { name: "Omitir" });
+    expect(within(sinceCard()).getAllByRole("button", { name: "Omitir" }).length).toBeLessThan(60);
+  });
 });
 

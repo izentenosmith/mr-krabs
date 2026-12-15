@@ -7,6 +7,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 import { isActionable, occurrenceId } from "./queries";
 import { useRecurringText } from "./text";
+import { useWindowRows } from "./windowRows";
 
 export interface SinceLastRunListProps {
   occurrences: OccurrenceDto[];
@@ -25,14 +26,20 @@ function firstOfRule(list: OccurrenceDto[], o: OccurrenceDto) {
   return list.find((x) => x.ruleId === o.ruleId && isActionable(x))?.date ?? o.date;
 }
 
+/** Since-last-run rows are two-line, 52px (pages/recurring.md). */
+const ROW_HEIGHT = 52;
+
 /** pages/recurring.md "Desde la última vez": two-line rows, oldest first. Presentational. */
 export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip }: SinceLastRunListProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const text = useRecurringText();
+  const rows = useWindowRows<HTMLUListElement>(occurrences.length, ROW_HEIGHT);
   return (
-    <ul className="flex flex-col">
-      {occurrences.map((o, index) => {
+    <ul ref={rows.ref} className="flex flex-col">
+      {rows.padTop > 0 && <li aria-hidden style={{ height: rows.padTop }} />}
+      {rows.indices.map((index) => {
+        const o = occurrences[index]!;
         const sub = accountsText(o.ruleId);
         return (
           <li
@@ -79,6 +86,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip }: 
           </li>
         );
       })}
+      {rows.padBottom > 0 && <li aria-hidden style={{ height: rows.padBottom }} />}
     </ul>
   );
 }
