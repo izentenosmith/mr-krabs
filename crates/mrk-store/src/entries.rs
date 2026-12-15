@@ -14,6 +14,8 @@ pub struct EntryRow {
     pub kind: String,
     pub description: String,
     pub memo: String,
+    /// The recurring rule this entry pays (DEC-103 Q7).
+    pub recurring_rule_id: Option<String>,
     pub deleted: bool,
 }
 
@@ -56,7 +58,8 @@ pub struct ScopeFilter {
     pub owner_member_id: Option<String>,
 }
 
-const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted";
+const ENTRY_COLS: &str =
+    "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, e.recurring_rule_id";
 
 fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
     Ok(EntryRow {
@@ -66,7 +69,21 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
         description: r.get(3)?,
         memo: r.get(4)?,
         deleted: r.get(5)?,
+        recurring_rule_id: r.get(6)?,
     })
+}
+
+/// Live entries linked to `rule_id`, newest first (`ix_entry_recurring`).
+pub(crate) fn entries_paying(conn: &rusqlite::Connection, rule_id: &str) -> Result<Vec<EntryRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ENTRY_COLS} FROM journal_entry e \
+         WHERE e.recurring_rule_id = ?1 AND e.deleted = 0 \
+         ORDER BY e.entry_date DESC, e.id DESC"
+    ))?;
+    let rows = stmt
+        .query_map([rule_id], entry_row)?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
 }
 
 const POSTING_COLS: &str = "id, entry_id, leg, account_id, category_id, amount_minor, \
@@ -246,7 +263,7 @@ impl Write<'_> {
     }
 }
 
-fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 6] {
+fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 7] {
     [
         ("id", &e.id),
         ("entry_date", &e.entry_date),
@@ -254,6 +271,7 @@ fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 6] {
         ("description", &e.description),
         ("memo", &e.memo),
         ("deleted", &e.deleted),
+        ("recurring_rule_id", &e.recurring_rule_id),
     ]
 }
 
