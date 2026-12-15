@@ -1072,7 +1072,11 @@ describe("Iteration 2 minors", () => {
       return Promise.resolve(rules.find((r) => r.id === input.id)!);
     });
     await page();
-    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    // Opened from the row menu, so the opener (the menu button) is not the target (F26).
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Luz" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Editar…" }));
     const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
     fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Luz hogar" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
