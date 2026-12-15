@@ -49,6 +49,8 @@ const schema = z
     freq: z.enum(FREQS),
     interval: z.string(),
     monthDay: z.string(),
+    /** `day@startDate` when the source's monthDay was null (the start date's day); else "". */
+    inheritedDay: z.string(),
     startDate: z.string(),
     windowDays: z.string(),
     mode: z.enum(MODES),
@@ -127,6 +129,7 @@ function recurrenceFields(r: RecurrenceDto, startDate: string) {
     freq: r.freq,
     interval: String(r.interval),
     monthDay: String(r.monthDay ?? Number(startDate.slice(8))),
+    inheritedDay: r.monthDay === null ? `${Number(startDate.slice(8))}@${startDate}` : "",
   };
 }
 
@@ -149,6 +152,7 @@ export function editorDefaults(source: EditorSource): RuleFormValues {
     freq: "monthly",
     interval: "1",
     monthDay: String(Number(start.slice(8))),
+    inheritedDay: "",
     startDate: start,
     windowDays: "0",
     ...amountFields(null),
@@ -209,7 +213,9 @@ export function toRuleInput(v: RuleFormValues, accounts: AccountDto[], id?: stri
     recurrence: {
       freq: v.freq,
       interval: Number(v.interval),
-      monthDay: v.freq === "weekly" ? null : Number(v.monthDay),
+      // A day the user left as the source's "start date's day" stays null (C0 RecurrenceDto).
+      monthDay:
+        v.freq === "weekly" || v.inheritedDay === `${v.monthDay}@${v.startDate}` ? null : Number(v.monthDay),
     },
     startDate: v.startDate,
     windowDays: present(v.windowDays) ? Number(v.windowDays) : 0,

@@ -885,4 +885,15 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(second!);
     expect(api.recurring.dismiss).toHaveBeenCalledTimes(1);
   });
+
+  it("F4: a rule whose day is the start date's keeps monthDay null when Día is left alone", async () => {
+    rules = [rule({ id: "r-31", name: "Fin de mes", recurrence: { freq: "monthly", interval: 1, monthDay: null }, nextDate: "2027-02-28" })];
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Fin de mes" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Fin de mes 2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
+    expect(api.recurring.upsert.mock.calls[0]![0].recurrence).toEqual({ freq: "monthly", interval: 1, monthDay: null });
+  });
 });
