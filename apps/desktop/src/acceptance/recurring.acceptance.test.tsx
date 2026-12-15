@@ -940,6 +940,20 @@ describe("Iteration 2 minors", () => {
     await waitFor(() => expect(within(card).getByRole("link", { name: "Luz" })).toHaveFocus());
   });
 
+  it("F32: switching apps (a window blur) keeps Próximos' focus memory: a removed row hands focus on", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockResolvedValueOnce(upItems(salary));
+    renderApp("/", qc);
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const luz = await within(card).findByRole("link", { name: "Luz" });
+    luz.focus();
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    fireEvent.blur(luz, { relatedTarget: null });
+    hasFocus.mockRestore();
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
+  });
+
   it("F9: a Próximos refetch returns focus by item id, and not after focus left to blank page", async () => {
     const qc = testQueryClient();
     api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockResolvedValueOnce(upItems(rule(), light, salary));
