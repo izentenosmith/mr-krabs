@@ -2,7 +2,7 @@
 // editor (incl. transfer, DEC-108), detection, since last run with post/link/skip — the launch
 // banner and Resumen's "Próximos", through the whole App against a mocked `api`. Amounts are
 // Rust's `display` text: fixtures make `minor` disagree so the UI must show `display` verbatim.
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   ApiError,
   type MoneyDto,
@@ -1198,6 +1198,39 @@ describe("Iteration 2 minors", () => {
       const dialog = await screen.findByRole("dialog", { name: "Eliminar «Regla 40»" });
       fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
       await waitFor(() => expect(within(rulesCard()).getByRole("button", { name: "Editar Regla 41" })).toHaveFocus());
+    });
+
+    it("F33: 50 rules all render; past 50 the spacers keep the list's full length (52px rows)", async () => {
+      rules = Array.from({ length: 50 }, (_, i) => rule({ id: `r-${i}`, name: `Regla ${i}` }));
+      pending = [];
+      await page();
+      await within(rulesCard()).findByRole("button", { name: "Editar Regla 0" });
+      expect(within(rulesCard()).getAllByRole("button", { name: /^Editar Regla/ })).toHaveLength(50);
+      cleanup();
+      rules = Array.from({ length: 60 }, (_, i) => rule({ id: `r-${i}`, name: `Regla ${i}` }));
+      await page();
+      await within(rulesCard()).findByRole("button", { name: "Editar Regla 0" });
+      await scrollTo(1000); // mid-list: rows are cut above and below
+      const body = rulesCard().querySelector("tbody")!;
+      const shown = within(rulesCard()).getAllByRole("button", { name: /^Editar Regla/ });
+      const first = Number(shown[0]!.textContent!.replace(/\D/g, ""));
+      const spacers = Array.from(body.querySelectorAll<HTMLElement>("tr[aria-hidden]")).map((r) => parseFloat(r.style.height));
+      expect(first).toBeGreaterThan(0);
+      expect(spacers).toHaveLength(2);
+      expect(spacers[0]).toBe(first * 52);
+      expect(spacers.reduce((a, b) => a + b, 0) + shown.length * 52).toBe(60 * 52);
+    });
+
+    it("F35: past 50 rows, Reglas and Desde la última vez give assistive tech their full size and each row's place", async () => {
+      rules = Array.from({ length: 60 }, (_, i) => rule({ id: `r-${i}`, name: `Regla ${i}` }));
+      pending = rules.map((r) => occ(r, r.nextDate));
+      await page();
+      const name = await within(rulesCard()).findByRole("button", { name: "Editar Regla 3" });
+      expect(within(rulesCard()).getByRole("table")).toHaveAttribute("aria-rowcount", "61");
+      expect(name.closest("tr")).toHaveAttribute("aria-rowindex", "5");
+      const items = within(sinceCard()).getAllByRole("listitem");
+      expect(items[3]).toHaveAttribute("aria-setsize", "60");
+      expect(items[3]).toHaveAttribute("aria-posinset", "4");
     });
 
     it("F25: a saved rule outside the window is scrolled into view and its name takes focus", async () => {

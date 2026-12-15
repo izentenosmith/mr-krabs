@@ -33,9 +33,10 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
   return (
     // A long amount scrolls the table inside its card, never the window.
     <div className="overflow-x-auto">
-      <table className="w-full text-[13px]">
+      {/* Past 50 rows only some render: the table states its full size and each row its place. */}
+      <table aria-rowcount={rules.length + 1} className="w-full text-[13px]">
         <thead className="text-muted-foreground text-xs">
-          <tr className="border-b text-left">
+          <tr aria-rowindex={1} className="border-b text-left">
             <th className="w-[34%] py-2 pr-3 font-medium">{t("recurring.rules.name")}</th>
             <th className="py-2 pr-3 font-medium">{t("recurring.rules.frequency")}</th>
             <th className="py-2 pr-3 font-medium">{t("recurring.rules.next")}</th>
@@ -55,7 +56,7 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
             const out = rule.lastPaid?.flag === "out_of_range";
             const expected = text.amount(rule.amount);
             return (
-              <tr key={rule.id} data-rule-id={rule.id} data-rule-index={i} className="h-[52px] border-b last:border-b-0">
+              <tr key={rule.id} data-rule-id={rule.id} data-rule-index={i} aria-rowindex={i + 2} className="h-[52px] border-b last:border-b-0">
                 <td className="max-w-0 py-1.5 pr-3 align-middle">
                   <button
                     type="button"

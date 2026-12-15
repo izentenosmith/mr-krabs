@@ -40,6 +40,8 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
           <li
             key={occurrenceId(o)}
             data-occurrence-index={index}
+            aria-setsize={occurrences.length}
+            aria-posinset={index + 1}
             className="flex min-h-[52px] items-center gap-3 border-b py-1.5 text-[13px] last:border-b-0"
           >
             <div className="min-w-0 flex-1">
