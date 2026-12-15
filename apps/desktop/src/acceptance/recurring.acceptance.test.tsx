@@ -1055,5 +1055,16 @@ describe("Iteration 2 minors", () => {
     expect(screen.getAllByRole("status").some((r) => r.textContent === two)).toBe(true);
     expect(screen.getAllByRole("status").some((r) => r.textContent?.includes("Tienes 3"))).toBe(false);
   });
+
+  it("F21: once a post has answered, another row's Omitir works while the list refetches", async () => {
+    await page();
+    const dialog = await openPostAt(0);
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const omitir = within(sinceCard()).getAllByRole("button", { name: "Omitir" });
+    fireEvent.click(omitir[omitir.length - 1]!);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
 });
 

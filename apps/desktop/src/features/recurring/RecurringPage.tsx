@@ -291,6 +291,7 @@ export function RecurringPage() {
     const id = occurrenceId(occurrence);
     const done = async (message?: string) => {
       setOccurrenceDialog(null);
+      occurrenceWriting.current = false; // answered: R5 holds only while the write is in flight
       restAfterClose(opener);
       if (message) toast.error(message);
       // An error answer already refetched the list (answers 1–3): only the rules are left.
