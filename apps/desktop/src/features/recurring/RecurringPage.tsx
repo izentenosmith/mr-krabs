@@ -122,7 +122,9 @@ export function RecurringPage() {
   const restAfterClose = (opener: HTMLElement) =>
     setTimeout(() => {
       const active = document.activeElement;
-      if (!opener.isConnected && (!active || active === document.body || !active.isConnected)) focusPageTitle();
+      if (active && active !== document.body && active.isConnected) return; // the user moved it
+      if (opener.isConnected) opener.focus();
+      else focusPageTitle();
     }, 0);
   const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
 
@@ -294,12 +296,17 @@ export function RecurringPage() {
       occurrenceWriting.current = false; // answered: R5 holds only while the write is in flight
       restAfterClose(opener);
       if (message) toast.error(message);
-      // An error answer already refetched the list (answers 1–3): only the rules are left.
-      await Promise.all([
-        message ? qc.invalidateQueries({ queryKey: rulesQuery.queryKey }) : refreshRecurring(),
-        message ? null : writesTx ? refreshAfterTxWrite(qc) : null,
-      ]);
+      // An error answer already refetched the list (answers 1–3): only the rules are left. A
+      // write that made a transaction refreshes every read it touched, the recurring ones too.
+      const refetched = message
+        ? qc.invalidateQueries({ queryKey: rulesQuery.queryKey })
+        : writesTx
+          ? refreshAfterTxWrite(qc)
+          : refreshRecurring();
+      // Asked for now, held until the reads settle: a later action's request (a Descartar
+      // meanwhile) replaces it (R10).
       requestFocus(sinceTarget(index), opener);
+      await refetched;
     };
     occurrenceWriting.current = true;
     try {

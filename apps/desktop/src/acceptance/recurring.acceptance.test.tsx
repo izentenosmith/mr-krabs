@@ -1111,5 +1111,57 @@ describe("Iteration 2 minors", () => {
     await within(sinceCard()).findAllByRole("button", { name: "Omitir" });
     expect(within(sinceCard()).getAllByRole("button", { name: "Omitir" }).length).toBeLessThan(60);
   });
+
+  it("F30: while the list refetches after Registrar, focus rests on the row's Registrar, never the body", async () => {
+    await page();
+    const reg = (await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!;
+    reg.focus();
+    fireEvent.click(reg);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(reg).toHaveFocus());
+  });
+
+  it("F36: a Descartar pressed while a post's refetch runs keeps focus in Sugerencias (R10)", async () => {
+    api.recurring.dismiss.mockResolvedValue(null);
+    const card = await detectWith(suggestion("k1", "NETFLIX"), suggestion("k2", "SPOTIFY"));
+    const dialog = await openPostAt(0);
+    let release!: () => void;
+    const answer = api.recurring.sinceLastRun.getMockImplementation()!;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (release = () => r(answer()))));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const [first] = await within(card).findAllByRole("button", { name: "Descartar" });
+    first!.focus();
+    fireEvent.click(first!);
+    await waitFor(() => expect(within(card).queryByText("NETFLIX")).not.toBeInTheDocument());
+    await act(async () => release());
+    await waitFor(() => expect(within(card).getByRole("button", { name: /Crear regla/ })).toHaveFocus());
+  });
+
+  it("F39: a Registrar fetches since-last-run and the rules once", async () => {
+    await page();
+    const dialog = await openPostAt(0);
+    const since = api.recurring.sinceLastRun.mock.calls.length;
+    const list = api.recurring.list.mock.calls.length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(api.recurring.sinceLastRun.mock.calls.length - since).toBe(1);
+    expect(api.recurring.list.mock.calls.length - list).toBe(1);
+  });
+
+  it("F31: an error answer (NOT_FOUND) fetches since-last-run once", async () => {
+    await page();
+    const dialog = await openPostAt(0);
+    api.recurring.post.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x", { occurrenceDate: "errors.field.notPending" }));
+    const since = api.recurring.sinceLastRun.mock.calls.length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(api.recurring.sinceLastRun.mock.calls.length - since).toBe(1);
+  });
 });
 
