@@ -241,19 +241,29 @@ fn read_rate_file(path: &str) -> Result<String, ApiError> {
 }
 
 fn csv_error(e: RateCsvError) -> ApiError {
-    let message = e.to_string();
     match e {
-        RateCsvError::TooLarge { .. } => import_error("tooLarge", None, message),
-        RateCsvError::TooManyRows { .. } => import_error("tooManyRows", None, message),
-        RateCsvError::Line { line, problem } => {
-            let reason = match problem {
-                RateCsvProblem::FieldCount { .. } => "columns",
-                RateCsvProblem::InvalidDate(_) => "date",
-                RateCsvProblem::InvalidRate(_) => "value",
-                RateCsvProblem::NonPositiveRate(_) => "nonPositive",
-                RateCsvProblem::DuplicateDate { .. } => "duplicateDate",
+        RateCsvError::TooLarge { .. } | RateCsvError::TooManyRows { .. } => {
+            let reason = match e {
+                RateCsvError::TooLarge { .. } => "tooLarge",
+                _ => "tooManyRows",
             };
-            import_error(reason, Some(line), message)
+            import_error(reason, None, e.to_string())
+        }
+        // The message names the reason and the line, never a field from the file (F4).
+        RateCsvError::Line { line, problem } => {
+            let (reason, what) = match problem {
+                RateCsvProblem::FieldCount { .. } => {
+                    ("columns", "expected 2 fields separated by ';'")
+                }
+                RateCsvProblem::InvalidDate(_) => ("date", "invalid date"),
+                RateCsvProblem::InvalidRate(_) => ("value", "invalid rate"),
+                RateCsvProblem::NonPositiveRate(_) => ("nonPositive", "rate not greater than zero"),
+                RateCsvProblem::DuplicateDate { first_line, .. } => {
+                    let message = format!("line {line}: date already on line {first_line}");
+                    return import_error("duplicateDate", Some(line), message);
+                }
+            };
+            import_error(reason, Some(line), format!("line {line}: {what}"))
         }
     }
 }

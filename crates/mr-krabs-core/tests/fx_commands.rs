@@ -820,3 +820,34 @@ fn ac16b_into_usd_savings_counts_as_saved_in_clp() {
     );
     assert_eq!(m["excluded"], json!([]));
 }
+
+// ─────────────── Remediation round 1 (tyr-verdict iteration 1 slices) ───────────────
+
+/// F4: a rejected file's message names the reason and the line, never text from the file.
+#[test]
+fn f4_a_rejected_rate_file_never_echoes_its_text() {
+    let mut env = Env::new("f4");
+    for (name, text) in [
+        ("date.csv", "SECRET_TOKEN_9;950\n"),
+        ("value.csv", "01-12-2026;SECRET_TOKEN_9\n"),
+        ("nonpositive.csv", "01-12-2026;-9\n"),
+        ("columns.csv", "01-12-2026;950;SECRET_TOKEN_9\n"),
+        ("duplicate.csv", "01-12-2026;950\n2026-12-01;951\n"),
+    ] {
+        let path = env.file(name, text.as_bytes());
+        let e = env.import(&path, false).unwrap_err();
+        assert!(
+            !e.message.contains("SECRET_TOKEN_9"),
+            "{name}: {}",
+            e.message
+        );
+        assert!(!e.message.contains("-9"), "{name}: {}", e.message);
+        assert!(!e.message.contains("2026"), "{name}: {}", e.message);
+        let line = field(&e, "line").unwrap();
+        assert!(
+            e.message.starts_with(&format!("line {line}: ")),
+            "{name}: {}",
+            e.message
+        );
+    }
+}
