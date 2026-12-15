@@ -106,6 +106,8 @@ export type ApiError = {
 export type ApproximateAmountDto = {
 	amount: MoneyDto,
 	tolerancePct: number,
+	/**  `tolerancePct` as display text (`"10,0 %"`), for the amount text (R1, U2). */
+	tolerance: PercentDto,
 };
 
 export type ApproximateAmountInput = {
@@ -474,7 +476,7 @@ export type CategoryTxInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
-	/**  Built by R1; until then an input carrying it answers `NOT_IMPLEMENTED`. */
+	/**  Links the entry to a rule (it pays the rule's next occurrence) or clears the link. */
 	recurringLink?: RecurringLinkPatch | null,
 };
 
@@ -801,6 +803,16 @@ export type OccurrenceDto = {
 	expected: AmountExpectationDto | null,
 	/**  `windowEnd` is before today. */
 	overdue: boolean,
+	/**
+	 *  This is its rule's oldest pending occurrence: the only one that can be posted, skipped
+	 *  or linked now (they move the rule's next date past it, in order).
+	 */
+	actionable: boolean,
+	/**
+	 *  The rule's oldest pending occurrence (its next date): what must be posted or skipped
+	 *  first when this one is not `actionable`.
+	 */
+	ruleNextDate: string,
 };
 
 /**  FR-BU-06: whether a paid amount met the rule's expectation (bounds inclusive). */
@@ -1073,7 +1085,7 @@ export type TransferInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
-	/**  Built by R1; until then an input carrying it answers `NOT_IMPLEMENTED`. */
+	/**  Links the entry to a rule (it pays the rule's next occurrence) or clears the link. */
 	recurringLink?: RecurringLinkPatch | null,
 };
 

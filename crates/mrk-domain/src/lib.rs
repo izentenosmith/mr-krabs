@@ -11,6 +11,7 @@ mod date;
 pub mod entry;
 mod fx_exchange;
 pub mod ledger;
+pub mod recurring;
 pub mod report;
 
 pub use balance::{BalanceRow, account_balances};

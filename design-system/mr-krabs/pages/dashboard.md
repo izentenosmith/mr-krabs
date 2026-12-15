@@ -145,7 +145,7 @@ failing does not hide the others; the tiles follow the cash-flow card's state.
 
 # M4: "Próximos" (report_upcoming)
 
-> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U2
+> **Status:** approved (M4/DEC-115; DEC-104 Q11). Builder: U2
 > `feat/ui-recurring` (DEC-105).
 
 DEC-103 Q7. Data: `report_upcoming {days}` → C0's upcoming DTO (field names are C0's). Kit:
@@ -166,8 +166,8 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 ```
 
 - A `Card` placed **after the stat tiles and before the cash-flow chart** (it is about what to do
-  now) *(proposed, pending owner approval)*. Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
-- `days` = 30 *(proposed, pending owner approval)*; the card does not follow the period stepper
+  now) *(approved, M4/DEC-115)*. Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
+- `days` = 30 *(approved, M4/DEC-115)*; the card does not follow the period stepper
   (it is always "from today"), and says so by its title.
 - Rows (36px, `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
   (a window shows "{d1}–{d2} {mes}", or "{d1} {mes1}–{d2} {mes2}" across months). An occurrence
@@ -182,11 +182,11 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 - **A card installment is part of that card's payment** (the billed amount includes the
   installments due that month, DEC-102 Q4), so a Cuota row whose card's payment is also listed
   shows, under its name, `text-xs text-muted-foreground` "Incluida en el pago de {tarjeta}." and
-  its amount in `muted-foreground` (an override of MASTER §2's report rule below, proposed with
+  its amount in `muted-foreground` (an override of MASTER §2's report rule below, approved with
   the rest of this bullet), so the list is not read as two debts. Which card a Cuota
   belongs to and whether its payment is in the list come from P1's item (a requirement on P1);
-  the UI never compares amounts or dates. *(proposed, pending owner approval)*
-- At most 8 rows *(proposed, pending owner approval)*; when Rust returns more items, a last line `text-xs text-muted-foreground` "y {n}
+  the UI never compares amounts or dates. *(approved, M4/DEC-115)*
+- At most 8 rows *(approved, M4/DEC-115)*; when Rust returns more items, a last line `text-xs text-muted-foreground` "y {n}
   más", n being the items not shown (a count of list items, not money).
 - Each row's name is a link: rules → Recurrentes, a card's due date and installments → that
   card's page (`pages/cards.md`). Under the list, a ghost small link "Ver recurrentes".
