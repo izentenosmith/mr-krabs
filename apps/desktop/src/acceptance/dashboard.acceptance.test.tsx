@@ -21,7 +21,8 @@ import { renderApp, withHousehold } from "./harness";
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
   account: { list: vi.fn() },
-  report: { cashFlow: vi.fn(), spending: vi.fn() },
+  report: { cashFlow: vi.fn(), spending: vi.fn(), upcoming: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -100,6 +101,10 @@ beforeEach(() => {
     Promise.resolve(cashFlowFor(from, to)),
   );
   api.report.spending.mockResolvedValue(spendingFor());
+  // M4's Próximos (its own tests: recurring.acceptance) answers empty here, so the M2 cards'
+  // state counts are theirs alone; the banner's read is a stub, as on dev until R1 lands.
+  api.report.upcoming.mockResolvedValue({ items: [], excluded: [], converted: [] });
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
 });
 afterEach(() => vi.clearAllMocks());
 

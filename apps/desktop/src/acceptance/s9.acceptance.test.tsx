@@ -1,6 +1,7 @@
 // S9 acceptance tests (REQ-14, DEC-16, MASTER §5.3): per-device ES/EN toggle, through the App.
 import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 import { loadLanguagePreference } from "@/i18n/language";
@@ -9,6 +10,9 @@ import { account, household, noHousehold, renderApp, withHousehold } from "./har
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
+  // M4 reads the shell and Resumen make; on dev they answer NOT_IMPLEMENTED (U2 F17).
+  report: { upcoming: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
   household: { create: vi.fn() },
   settings: { get: vi.fn() },
   money: { parse: vi.fn() },
@@ -51,6 +55,8 @@ async function restart() {
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  api.report.upcoming.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "report_upcoming"));
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "recurring_since_last_run"));
   vi.restoreAllMocks();
   localStorage.clear();
   await restart();
@@ -77,6 +83,8 @@ const READS = new Set([
   "account.get",
   "tx.get",
   "tx.list",
+  "report.upcoming",
+  "recurring.sinceLastRun",
 ]);
 
 /** Every mocked api function that is not a known read, so a new write command is covered. */
