@@ -142,28 +142,28 @@ function Plot({
           // A line chart's category axis is a point scale from the left margin to the right one
           // (16px each, as the LineChart's `margin`): the box spans it, the tooltip sits on the point.
           <div className="pointer-events-none absolute inset-y-0 right-4 left-4">
-          <div
-            role="tooltip"
-            className="bg-popover absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
-            style={{ left: points.length > 1 ? `${(active / (points.length - 1)) * 100}%` : "50%" }}
-          >
-            <p className="mb-1 font-medium">
-              {activeMonth.month === thisMonth
-                ? t("netWorth.today", { day: names.dayInText(activeMonth.date) })
-                : names.label(activeMonth.month)}
-            </p>
-            <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5">
-              <dt>{t("netWorth.assets")}</dt>
-              <dd className="text-right tabular-nums">{activeMonth.assets.display}</dd>
-              <dt>{t("netWorth.liabilities")}</dt>
-              <dd className="text-right tabular-nums">{activeMonth.liabilities.display}</dd>
-              <dt className="flex items-center gap-1.5">
-                <span className="h-0.5 w-2.5" style={{ background: config.net.color }} />
-                {t("netWorth.net")}
-              </dt>
-              <dd className="text-right tabular-nums">{activeMonth.netWorth.display}</dd>
-            </dl>
-          </div>
+            <div
+              role="tooltip"
+              className="bg-popover absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
+              style={{ left: points.length > 1 ? `${(active / (points.length - 1)) * 100}%` : "50%" }}
+            >
+              <p className="mb-1 font-medium">
+                {activeMonth.month === thisMonth
+                  ? t("netWorth.today", { day: names.dayInText(activeMonth.date) })
+                  : names.label(activeMonth.month)}
+              </p>
+              <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5">
+                <dt>{t("netWorth.assets")}</dt>
+                <dd className="text-right tabular-nums">{activeMonth.assets.display}</dd>
+                <dt>{t("netWorth.liabilities")}</dt>
+                <dd className="text-right tabular-nums">{activeMonth.liabilities.display}</dd>
+                <dt className="flex items-center gap-1.5">
+                  <span className="h-0.5 w-2.5" style={{ background: config.net.color }} />
+                  {t("netWorth.net")}
+                </dt>
+                <dd className="text-right tabular-nums">{activeMonth.netWorth.display}</dd>
+              </dl>
+            </div>
           </div>
         )}
       </div>

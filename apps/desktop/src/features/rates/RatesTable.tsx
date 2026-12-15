@@ -133,44 +133,44 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
             const gap = gaps[i]!;
             return (
               <Fragment key={rate.id}>
-              {gap > 0 && <tr aria-hidden style={{ height: gap }} />}
-              <tr
-                aria-rowindex={index + 2}
-                className="h-9 border-b last:border-b-0"
-                // Pinned until another row takes focus: the open menu (a portal) and the
-                // dialogs it opens return here.
-                onFocus={() => (focusedDate.current = rate.date)}
-              >
-                <td className="px-3 tabular-nums">{day}</td>
-                <td className="px-3 text-right tabular-nums">{t("rates.value", { currency: currencyLabel, rate: rate.rate })}</td>
-                <td className="px-3">{t(rate.source === "manual" ? "rates.sourceManual" : "rates.sourceImport")}</td>
-                <td className="px-1 text-right">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        ref={(el) => {
-                          if (el) menuButtons.set(rate.date, el);
-                        }}
-                        variant="ghost"
-                        size="icon"
-                        className="size-8"
-                        aria-label={t("rates.moreActions", { date: day })}
-                      >
-                        <MoreHorizontal aria-hidden />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => onEdit(rate)}>
-                        {t("rates.edit")}
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onSelect={() => onDelete(rate)}>
-                        {t("rates.delete")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </td>
-              </tr>
+                {gap > 0 && <tr aria-hidden style={{ height: gap }} />}
+                <tr
+                  aria-rowindex={index + 2}
+                  className="h-9 border-b last:border-b-0"
+                  // Pinned until another row takes focus: the open menu (a portal) and the
+                  // dialogs it opens return here.
+                  onFocus={() => (focusedDate.current = rate.date)}
+                >
+                  <td className="px-3 tabular-nums">{day}</td>
+                  <td className="px-3 text-right tabular-nums">{t("rates.value", { currency: currencyLabel, rate: rate.rate })}</td>
+                  <td className="px-3">{t(rate.source === "manual" ? "rates.sourceManual" : "rates.sourceImport")}</td>
+                  <td className="px-1 text-right">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          ref={(el) => {
+                            if (el) menuButtons.set(rate.date, el);
+                          }}
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          aria-label={t("rates.moreActions", { date: day })}
+                        >
+                          <MoreHorizontal aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => onEdit(rate)}>
+                          {t("rates.edit")}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onSelect={() => onDelete(rate)}>
+                          {t("rates.delete")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </td>
+                </tr>
               </Fragment>
             );
           })}
