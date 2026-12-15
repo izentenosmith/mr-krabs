@@ -1,6 +1,6 @@
 # Page: Recurrentes (rules, since last run, detection) and the launch banner
 
-> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U2
+> **Status:** approved (M4/DEC-115; DEC-104 Q11). Builder: U2
 > `feat/ui-recurring` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for recurring bills, subscriptions and income
@@ -80,7 +80,7 @@ first; each pending row past its window shows its own "Atrasado".)
   pending occurrence has them** (Rust marks it on each occurrence, a requirement on R1/C0; the UI
   never groups rows by rule or compares dates); a rule's later rows show `text-xs text-muted-foreground`
   "Primero registra u omite el {fecha}." in the actions cell, because posting or skipping moves
-  the rule's next date past that occurrence (DEC-102 Q6). *(proposed, pending owner approval;
+  the rule's next date past that occurrence (DEC-102 Q6). *(approved, M4/DEC-115;
   cross-slice ask to R1: confirm that acting on a later occurrence is rejected.)*
 - **Empty:** the card shows one `text-sm text-muted-foreground` line "Todo al día: no hay
   movimientos recurrentes pendientes." (not the Inbox block: the page's content is the rules list).
@@ -232,8 +232,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   follows "Rule deleted" below. `NOT_IMPLEMENTED` → the editor's not-available message.
 - **Eliminar** (from the editor or the menu) opens a confirmation `Dialog` "Eliminar «{nombre}»",
   body "Los movimientos ya registrados se mantienen; dejarán de contar como pagos de esta regla."
-  *(proposed text, pending owner approval; cross-slice ask to R1: what `recurring_delete` does
-  to `recurring_rule_id` on posted entries — the body follows R1's answer)*. Footer "Cancelar"
+  *(approved text, M4/DEC-115; M4/DEC-118 option A: `recurring_delete` soft-deletes the rule and
+  leaves posted entries untouched, so their link to it reads as no link)*. Footer "Cancelar"
   (default focus) and "Eliminar" (`destructive`) → `recurring_delete`. Toast "Regla eliminada",
   no undo. While it is in flight the confirmation cannot close (R4). `NOT_FOUND` (deleted on the
   other device) counts as success: both dialogs close, the rules list refetches, and the toast
@@ -403,8 +403,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
   or "Editar…", that rule's name button. The used suggestion leaves the Sugerencias card. **Cancelled:** its opener ("Nueva
   regla", the name button, the row's menu button, or "Crear regla"); if that opener is gone,
   "Buscar patrones" for a suggestion, else "Nueva regla" if enabled, else the title. A Sugerencias card whose last suggestion was used or discarded
-  shows one `text-sm text-muted-foreground` line "No quedan sugerencias por revisar." *(proposed,
-  pending owner approval)*
+  shows one `text-sm text-muted-foreground` line "No quedan sugerencias por revisar." *(approved,
+  M4/DEC-115)*
 - **Rule deleted** (after the refetch, R6): the next rule's name button, else the previous, else
   "Nueva regla" if it is enabled, else the page title (R11 c, d).
 - **Descartar:** the next suggestion's "Crear regla", else the previous, else "Buscar patrones".

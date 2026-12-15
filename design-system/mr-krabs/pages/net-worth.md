@@ -1,6 +1,6 @@
 # Page: Patrimonio (net worth)
 
-> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U3
+> **Status:** approved (M4/DEC-115; DEC-104 Q11). Builder: U3
 > `feat/ui-fx-networth` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for net worth (FR-RP-04; DEC-103 Q9, DEC-100 Q3,
@@ -31,7 +31,7 @@ Patrimonio                                            ‹ Noviembre 2026 ›
   arrives with FR-HH-03 (M3) and then applies here as on every report (DEC-103 Q9: the M2/DEC-30
   view filter).
 - **Range:** the 12 month-end points ending with the shown month (`from`/`to` from the period
-  helper's `monthWindow`, MASTER §5.4). *(proposed, pending owner approval: 12 points, as
+  helper's `monthWindow`, MASTER §5.4). *(approved, M4/DEC-115: 12 points, as
   Resumen's cash flow.)*
 - **Tiles** (three `Card`s on Resumen's tile grid: two columns while the content area is under
   1280px wide, so two + one at 1024×700; three in one row from 1280px):
@@ -121,7 +121,7 @@ Patrimonio                                            ‹ Noviembre 2026 ›
   window asked by Enter on the plot (inside the region) keeps the previous data with `aria-busy`
   until it arrives (R9 b), and so do the tiles, which follow the same shown month: one Enter
   changes both, and neither flashes *(an override of MASTER §7.3 R9 for the tiles, which are
-  outside the plot; proposed, pending owner approval)*; a month asked by the stepper (outside)
+  outside the plot; approved, M4/DEC-115)*; a month asked by the stepper (outside)
   shows "Cargando…" in both (R9).
 - **Rates added while the page is open** (Tasas de cambio in another window, sync): the next
   refetch moves accounts from the no-rate line to the converted one and changes the totals;

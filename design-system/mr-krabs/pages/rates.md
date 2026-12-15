@@ -1,6 +1,6 @@
 # Page: Tasas de cambio (rates: list, manual entry, CSV import)
 
-> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U3
+> **Status:** approved (M4/DEC-115; DEC-104 Q11). Builder: U3
 > `feat/ui-fx-networth` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for exchange rates (FR-CU-02, FR-CU-04; DEC-104
@@ -33,7 +33,7 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
   (`Upload`), and the page's one primary button "Nueva tasa" (`Plus`). The chosen currency is in
   the URL as `?currency=USD` (budget.md's "Agregar tasas" link preselects it); with none, or one
   that is not offered, the first item. Choosing another currency replaces the history entry: it is
-  a view setting, not a place. *(proposed, pending owner approval; MASTER §7.3 R12 covers clearing
+  a view setting, not a place. *(approved, M4/DEC-115; MASTER §7.3 R12 covers clearing
   filters, not this)*
 - The page needs the base currency (`settings_get`) to build its read and its labels: until it
   answers the page shows "Cargando…"; if it fails, `ErrorAlert` + "Reintentar" (which retries it)
@@ -104,8 +104,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
   repeated in the file, wrong number of columns. Whether a header line ("fecha;valor") is skipped
   and whether a repeated date is an error are the `fecha;valor` parser's rules (X0), and whether a
   kept rate that differs from the file counts as `unchanged` is F1's: the copy here assumes
-  "header skipped, repeated date rejected, differing kept rate = unchanged". *(proposed, pending
-  owner approval; cross-slice requirement on X0/F1)* File-level reasons have no line: "El archivo
+  "header skipped, repeated date rejected, differing kept rate = unchanged". *(approved, M4/DEC-115; cross-slice requirement on X0/F1)* File-level reasons have no line: "El archivo
   supera 1 MB.", "El archivo tiene más de 10.000 líneas.", "El archivo no es texto." The user can
   pick another file at once.
 - `NOT_IMPLEMENTED`: the dialog's not-available message.
