@@ -1056,3 +1056,25 @@ fn f22_an_unchanged_imported_rate_saved_again_keeps_its_source() {
     assert_eq!(saved["source"], "import");
     assert_eq!(env.counts(), before);
 }
+
+/// F28: an exchange that would overflow a balance names the FX input's amount fields.
+#[test]
+fn f28_a_balance_overflow_names_the_exchange_amounts() {
+    let mut fx = fx_env("f28");
+    let (c, u) = (fx.checking.clone(), fx.card_usd.clone());
+    let huge = exchange(
+        &c,
+        money("5.000.000.000.000.000.000", "CLP"),
+        &u,
+        money("50.000.000.000.000.000,00", "USD"),
+    );
+    fx.env.ok("tx_create", huge.clone());
+    let before = fx.env.counts();
+    let e = fx.env.err("tx_create", huge);
+    assert_eq!(e.code, ErrorCode::Validation);
+    let out_of_range = Some("errors.field.outOfRange".to_owned());
+    assert_eq!(field(&e, "fromAmount"), out_of_range);
+    assert_eq!(field(&e, "toAmount"), out_of_range);
+    assert_eq!(field(&e, "amount"), None);
+    assert_eq!(fx.env.counts(), before);
+}

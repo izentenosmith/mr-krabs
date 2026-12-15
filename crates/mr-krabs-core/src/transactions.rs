@@ -305,7 +305,13 @@ impl App {
         let vis = self.visibility(&postings)?;
         self.store.write(|w| {
             w.insert_entry(&row, &rows, vis)?;
-            self.ensure_balances(true)
+            // A balance pushed out of range names the exchange's own amount fields (F28).
+            self.ensure_balances(false).map_err(|e| match e.code {
+                ErrorCode::Validation => e
+                    .with_field("fromAmount", "errors.field.outOfRange")
+                    .with_field("toAmount", "errors.field.outOfRange"),
+                _ => e,
+            })
         })?;
         tracing::debug!(entry = %row.id, "fx exchange created");
         self.detail(&row.id)
