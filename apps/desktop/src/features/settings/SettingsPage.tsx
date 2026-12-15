@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
@@ -87,6 +87,8 @@ function BudgetModeGroup({ saved }: { saved: BudgetMode }) {
   const [pending, setPending] = useState<BudgetMode | null>(null);
   const [savedNote, setSavedNote] = useState(false);
   const radios = useRef<Partial<Record<BudgetMode, HTMLInputElement | null>>>({});
+  /** Set by a failed save; the effect below returns focus to the radio now checked. */
+  const refused = useRef(false);
   const save = useMutation({
     mutationFn: (budgetMode: BudgetMode) => api.settings.update({ budgetMode }),
     onSuccess: (next) => {
@@ -97,6 +99,7 @@ function BudgetModeGroup({ saved }: { saved: BudgetMode }) {
     onError: (error) => {
       if (isNotImplemented(error)) notAvailableToast(t);
       else toast.error(t(errorCopyKey(ApiError.from(error).code)));
+      refused.current = true;
     },
     onSettled: () => {
       setPending(null);
@@ -105,6 +108,16 @@ function BudgetModeGroup({ saved }: { saved: BudgetMode }) {
   });
   const checked = pending ?? saved;
   const busy = pending !== null;
+
+  // A failure returns the selection to what Rust has, and focus with it if it is still in the
+  // group (settings.md Focus, MASTER §7.3 R10): an arrow key had moved it to the refused radio.
+  // Run once the save has ended, so the in-flight focus guard below no longer applies.
+  useEffect(() => {
+    if (busy || !refused.current) return;
+    refused.current = false;
+    const inGroup = Object.values(radios.current).some((el) => el === document.activeElement);
+    if (inGroup) radios.current[checked]?.focus();
+  }, [busy, checked]);
 
   const choose = (mode: BudgetMode) => {
     if (busy || mode === checked) return;

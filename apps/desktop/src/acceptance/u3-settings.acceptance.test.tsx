@@ -108,9 +108,15 @@ describe("U3 D — Ajustes", () => {
     api.settings.update.mockRejectedValue(new ApiError("INTERNAL", "x"));
     renderApp("/settings");
     const g = await group();
-    fireEvent.click(within(g).getByRole("radio", { name: /Al comprar/ }));
-    await waitFor(() => expect(within(g).getByRole("radio", { name: /En cada cuota/ })).toBeChecked());
+    // An arrow key moves focus to the radio it checks, then fires the change (as browsers do).
+    const atPurchase = within(g).getByRole("radio", { name: /Al comprar/ });
+    act(() => atPurchase.focus());
+    fireEvent.click(atPurchase);
+    const perInstallment = within(g).getByRole("radio", { name: /En cada cuota/ });
+    await waitFor(() => expect(perInstallment).toBeChecked());
     expect(spy).toHaveBeenCalled();
+    // settings.md Focus: a failure returns the selection and focus to the radio now checked.
+    expect(perInstallment).toHaveFocus();
     spy.mockRestore();
   });
 
