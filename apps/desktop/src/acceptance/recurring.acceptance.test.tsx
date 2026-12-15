@@ -909,16 +909,25 @@ describe("Iteration 2 minors", () => {
     items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
   });
 
-  it("F8: Próximos failing on refetch swaps to Reintentar, which takes focus that was in the card", async () => {
+  it("F23: a Próximos refetch that fails over shown rows keeps them, with Reintentar; focus stays (R9 a)", async () => {
     const qc = testQueryClient();
     api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockRejectedValue(new ApiError("INTERNAL", "x"));
     renderApp("/", qc);
     const card = await screen.findByRole("region", { name: "Próximos" });
-    (await within(card).findByRole("link", { name: "Luz" })).focus();
+    const luz = await within(card).findByRole("link", { name: "Luz" });
+    luz.focus();
     await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
-    const retry = await within(card).findByRole("button", { name: "Reintentar" });
-    expect(within(card).queryByRole("link", { name: "Luz" })).not.toBeInTheDocument();
-    await waitFor(() => expect(retry).toHaveFocus());
+    await within(card).findByRole("button", { name: "Reintentar" });
+    expect(within(card).getByRole("link", { name: "Luz" })).toBe(luz);
+    expect(luz).toHaveFocus();
+  });
+
+  it("F8: Próximos failing with no rows shown shows Reintentar in place of the rows", async () => {
+    api.report.upcoming.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    await within(card).findByRole("button", { name: "Reintentar" });
+    expect(within(card).queryByText("Cargando…")).not.toBeInTheDocument();
   });
 
   it("F9: a Próximos refetch returns focus by item id, and not after focus left to blank page", async () => {

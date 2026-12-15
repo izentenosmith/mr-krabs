@@ -55,16 +55,19 @@ export function UpcomingCard() {
   const retry = useRef<HTMLButtonElement>(null);
   const focused = useRef<{ key: string; index: number } | null>(null);
   const failed = upcoming.isError && !notAvailable;
+  // A failed refetch keeps the rows shown under the alert (R9 a); only a card with no rows
+  // swaps to "Reintentar".
+  const swapped = failed && !upcoming.data;
   useLayoutEffect(() => {
     const f = focused.current;
     if (!f || card.current?.contains(document.activeElement)) return;
     if (document.activeElement && document.activeElement !== document.body) return;
     // The card swapped to "Reintentar" while focus was in it (dashboard.md Focus).
-    if (failed) return retry.current?.focus();
+    if (swapped) return retry.current?.focus();
     const links = Array.from(card.current?.querySelectorAll<HTMLElement>("[data-upcoming]") ?? []);
     const same = links.find((l) => l.dataset.upcoming === f.key);
     (same ?? links[f.index] ?? links.at(-1) ?? seeAll.current)?.focus();
-  }, [upcoming.data, failed]);
+  }, [upcoming.data, swapped]);
 
   return (
     <section
@@ -87,9 +90,8 @@ export function UpcomingCard() {
         {t("upcoming.title")}
         <span className="text-muted-foreground ml-2 text-sm font-normal">{t("upcoming.days", { n: UPCOMING_DAYS })}</span>
       </h3>
-      {failed ? (
-        <LoadError error={upcoming.error} retryRef={retry} onRetry={() => void upcoming.refetch()} />
-      ) : notAvailable ? (
+      {failed && <LoadError error={upcoming.error} retryRef={retry} onRetry={() => void upcoming.refetch()} />}
+      {swapped ? null : notAvailable ? (
         <NotAvailable />
       ) : upcoming.data ? (
         items.length === 0 ? (
