@@ -164,7 +164,7 @@ export const esCL = {
     overwrite: "Reemplazar las tasas que ya existen",
     chooseFile: "Elegir archivo…",
     importing: "Importando…",
-    imported: "Tasas importadas: {{added}} nuevas, {{replaced}} reemplazadas, {{unchanged}} sin cambios.",
+    imported: "Tasas importadas: {{added, number}} nuevas, {{replaced, number}} reemplazadas, {{unchanged, number}} sin cambios.",
     lineError: "Línea {{line}}: {{reason}}. No se importó nada.",
     reason: {
       date: "la fecha no es válida",

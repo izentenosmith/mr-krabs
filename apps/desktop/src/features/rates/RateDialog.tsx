@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -20,6 +20,8 @@ type FormValues = z.infer<typeof schema>;
 
 /** `ApiError.fields` wire paths of `FxRateInput` → form fields (X-8). */
 const FIELD_MAP = { date: "date", rate: "rate" } as const;
+/** In edit the date is read-only text with no message slot: its errors are form-level. */
+const EDIT_FIELD_MAP = { rate: "rate" } as const;
 
 export interface RateDialogProps {
   /** The foreign currency (the rate's base) and the household's base currency (its quote). */
@@ -55,17 +57,21 @@ export function RateDialog({
     defaultValues: { date: edit?.date ?? defaultDate, rate: edit?.rate ?? "" },
   });
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
-  const submit = handleSubmit(async (v) => {
+  const busy = formState.isSubmitting;
+  const send = handleSubmit(async (v) => {
     try {
       await onSubmit({ base: currency, quote: base, date: v.date, rate: v.rate });
     } catch (raw) {
-      applyServerErrors(raw, setError, FIELD_MAP);
+      applyServerErrors(raw, setError, edit ? EDIT_FIELD_MAP : FIELD_MAP);
     }
   });
+  // R4: while the write is in flight the buttons keep focus (aria-disabled, never native
+  // `disabled`) and a second Enter or click does nothing.
+  const submit = (e: FormEvent) => (busy ? e.preventDefault() : void send(e));
   const rateError = err("rate");
   return (
     // A write in flight cannot be closed (MASTER §7.3 R4).
-    <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
+    <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
@@ -112,10 +118,15 @@ export function RateDialog({
           </div>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>
+            <Button
+              type="button"
+              variant="outline"
+              aria-disabled={busy || undefined}
+              onClick={() => busy || onOpenChange(false)}
+            >
               {t("rates.cancel")}
             </Button>
-            <Button type="submit" disabled={formState.isSubmitting}>
+            <Button type="submit" aria-disabled={busy || undefined} aria-busy={busy || undefined}>
               {t("rates.save")}
             </Button>
           </DialogFooter>

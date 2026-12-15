@@ -4,6 +4,8 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type FxImportResultDto, type FxRateDto, type FxRateQuery } from "@mr-krabs/api-client";
 
+import { createMemoryHistory } from "@tanstack/react-router";
+
 import { today } from "@/lib/period";
 
 import { renderApp, testQueryClient, withHousehold } from "./harness";
@@ -68,7 +70,8 @@ beforeEach(() => {
   });
   api.dialog.openFile.mockResolvedValue("/tmp/usd.csv");
 });
-afterEach(() => vi.clearAllMocks());
+// Reset, not clear: a failed test's queued once-answers must not reach the next test.
+afterEach(() => vi.resetAllMocks());
 
 const table = () => screen.findByRole("table");
 const menuFor = (fecha: string) => screen.findByRole("button", { name: `Más acciones para la tasa del ${fecha}` });
@@ -348,5 +351,280 @@ describe("U3 B — Tasas de cambio", () => {
     await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
     expect(await screen.findByText("1 USD = 960")).toBeInTheDocument();
     expect(opener).toHaveFocus();
+  });
+});
+
+// ---------- round 2: remediation slices from tyr-verdict iteration 1 (ledger F-ids) ----------
+
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+/** `n` USD rates dated the 1st of each month, newest first from 2026-11. */
+function monthly(n: number): FxRateDto[] {
+  return Array.from({ length: n }, (_, i) => {
+    const m = 2026 * 12 + 10 - i; // 2026-11 = index 0
+    const date = `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, "0")}-01`;
+    return rate(`m${i}`, date, `${900 + i}`);
+  });
+}
+const labelOf = (date: string) => `${Number(date.slice(8))} ${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+const ROW = 36;
+
+/** Body rows that hold a rate (spacer rows are aria-hidden). */
+const rateRows = (t: HTMLElement) => within(t).getAllByRole("row").slice(1);
+/** Every body row's height: rendered rows are 36px, spacers carry their own height. */
+function bodyHeight(t: HTMLElement) {
+  const spacers = [...t.querySelectorAll<HTMLElement>("tbody tr[aria-hidden]")];
+  const spacer = spacers.reduce((sum, el) => sum + parseFloat(el.style.height || "0"), 0);
+  return spacer + rateRows(t).length * ROW;
+}
+function scrollWindowTo(y: number) {
+  Object.defineProperty(window, "scrollY", { value: y, configurable: true });
+  fireEvent.scroll(window);
+}
+
+describe("U3 B — Tasas de cambio, round 2", () => {
+  afterEach(() => Object.defineProperty(window, "scrollY", { value: 0, configurable: true }));
+
+  it("F5/F1: above 50 rates the table renders a window; a focused row far from it keeps every row at its real offset", async () => {
+    store.USD = monthly(120);
+    renderApp("/rates");
+    const t = await table();
+    expect(rateRows(t).length).toBeLessThan(60); // virtualized, not all 120
+    expect(bodyHeight(t)).toBe(120 * ROW);
+    const pinned = await menuFor(labelOf(store.USD[5]!.date));
+    act(() => pinned.focus());
+    act(() => scrollWindowTo(90 * ROW));
+    await waitFor(() => expect(screen.queryByRole("button", { name: `Más acciones para la tasa del ${labelOf(store.USD![2]!.date)}` })).toBeNull());
+    expect(pinned).toBeInTheDocument();
+    expect(pinned).toHaveFocus();
+    expect(screen.getByRole("button", { name: `Más acciones para la tasa del ${labelOf(store.USD[95]!.date)}` })).toBeInTheDocument();
+    expect(bodyHeight(t)).toBe(120 * ROW);
+  });
+
+  it("F15: the pinned row is the focused rate even after a refetch adds a newer rate above it", async () => {
+    store.USD = monthly(120);
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    const date = store.USD[5]!.date;
+    act(() => screen.getByRole("button", { name: `Más acciones para la tasa del ${labelOf(date)}` }).focus());
+    store.USD = [rate("new", "2026-12-01", "1.234"), ...store.USD];
+    await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
+    await screen.findByText("1 USD = 1.234");
+    act(() => scrollWindowTo(90 * ROW));
+    await waitFor(() => expect(screen.queryByText("1 USD = 1.234")).toBeNull());
+    expect(screen.getByRole("button", { name: `Más acciones para la tasa del ${labelOf(date)}` })).toHaveFocus();
+  });
+
+  it("F3: a saved rate outside the rendered window is brought in and its own menu focused", async () => {
+    store.USD = monthly(120);
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Fecha"), { target: { value: "2010-01-02" } });
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "500" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(async () => expect(await menuFor("2 ene 2010")).toHaveFocus());
+  });
+
+  it("F4/F6: while a save is in flight Guardar keeps focus, aria-disabled + aria-busy; Esc and Cancelar do nothing", async () => {
+    const pending = deferred<FxRateDto>();
+    api.fx.upsert.mockReturnValueOnce(pending.promise);
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const dialog = await screen.findByRole("dialog");
+    const value = within(dialog).getByLabelText("Valor");
+    expect(value).toHaveAttribute("inputmode", "decimal");
+    expect(within(dialog).getByText("1 USD =")).toBeInTheDocument();
+    expect(within(dialog).getByText("CLP")).toBeInTheDocument();
+    fireEvent.change(value, { target: { value: "951" } });
+    const save = within(dialog).getByRole("button", { name: "Guardar" });
+    act(() => save.focus());
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toBeEnabled(); // never native disabled: it would drop focus
+    expect(save).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(cancel);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.click(save);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(api.fx.upsert).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve(rate("n", today(), "951")));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("F4: while a delete is in flight Eliminar is aria-disabled + aria-busy and keeps focus; Cancelar does nothing", async () => {
+    const pending = deferred<null>();
+    api.fx.delete.mockReturnValueOnce(pending.promise);
+    renderApp("/rates");
+    await table();
+    await openMenuItem("11 nov 2026", "Eliminar");
+    const dialog = await screen.findByRole("dialog");
+    const del = within(dialog).getByRole("button", { name: "Eliminar" });
+    act(() => del.focus());
+    fireEvent.click(del);
+    await waitFor(() => expect(del).toHaveAttribute("aria-busy", "true"));
+    expect(del).toHaveAttribute("aria-disabled", "true");
+    expect(del).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => pending.resolve(null));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("F6: a VALIDATION with no field of its own is said at the form level", async () => {
+    api.fx.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { base: "errors.field.invalid" }));
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("F14: a VALIDATION on the date while editing is said at the form level", async () => {
+    api.fx.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { date: "errors.field.invalid" }));
+    renderApp("/rates");
+    await table();
+    await openMenuItem("10 nov 2026", "Editar…");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("F9: a click on blank page area before the refetch answers keeps focus off the row menus", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    const slow = deferred<FxRateDto[]>();
+    await openMenuItem("12 nov 2026", "Eliminar");
+    api.fx.list.mockImplementationOnce(() => slow.promise);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // The dialog put focus on the 12 nov menu; a blank-area click blurs it to the body.
+    await waitFor(async () => expect(await menuFor("12 nov 2026")).toHaveFocus());
+    act(() => (document.activeElement as HTMLElement).blur());
+    await act(async () => slow.resolve([...store.USD!]));
+    await waitFor(() => expect(screen.queryByText("1 USD = 950,12")).toBeNull());
+    expect(document.body).toHaveFocus();
+  });
+
+  it("F2: after a write whose refetch fails, a later successful refetch moves no focus", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    await openMenuItem("10 nov 2026", "Editar…");
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
+    const importButton = screen.getByRole("button", { name: "Importar CSV" });
+    act(() => importButton.focus());
+    await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull());
+    expect(importButton).toHaveFocus();
+  });
+
+  it("F11: a failed refetch while rates are shown keeps them and shows Reintentar", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
+    expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
+    expect(screen.getByText("1 USD = 950,12")).toBeInTheDocument();
+  });
+
+  it("F12: a failed settings refetch while the table is shown keeps the table and the actions", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    api.settings.get.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    await act(() => qc.invalidateQueries({ queryKey: ["settings"] }));
+    await waitFor(() => expect(api.settings.get).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Nueva tasa" })).toBeEnabled();
+  });
+
+  it("F13: an open rate dialog writes to the pair it was opened for even if the base currency changes", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    await openMenuItem("10 nov 2026", "Editar…");
+    const dialog = await screen.findByRole("dialog");
+    api.settings.get.mockResolvedValue({ ...withHousehold.settings!, baseCurrency: "USD" });
+    await act(() => qc.invalidateQueries({ queryKey: ["settings"] }));
+    // The page now has base USD: its toggle (behind the modal) offers CLP.
+    await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.fx.upsert).toHaveBeenCalled());
+    expect(api.fx.upsert).toHaveBeenCalledWith({ base: "USD", quote: "CLP", date: "2026-11-10", rate: "947,000001" });
+  });
+
+  it("F16: the import toast groups thousands as es-CL writes them", async () => {
+    api.fx.importCsv.mockResolvedValue({ added: 10000, replaced: 1200, unchanged: 0 } satisfies FxImportResultDto);
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Importar CSV" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Elegir archivo…" }));
+    expect(await screen.findByText("Tasas importadas: 10.000 nuevas, 1.200 reemplazadas, 0 sin cambios.")).toBeInTheDocument();
+  });
+
+  it("F36: the picker is opened for CSV and text files", async () => {
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Importar CSV" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Elegir archivo…" }));
+    await waitFor(() =>
+      expect(api.dialog.openFile).toHaveBeenCalledWith({ filters: [{ name: "CSV", extensions: ["csv", "txt"] }] }),
+    );
+  });
+
+  it("F33: switching currency replaces the history entry", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/rates"] });
+    renderApp("/rates", testQueryClient(), history);
+    await table();
+    const before = history.length;
+    const eur = within(screen.getByRole("radiogroup", { name: "Moneda" })).getByRole("radio", { name: "EUR" });
+    fireEvent.click(eur);
+    await screen.findByText(/Aún no hay tasas de EUR/);
+    expect(history.location.search).toContain("currency=EUR");
+    expect(history.length).toBe(before);
+  });
+
+  it("F34: Cargando… with aria-busy while settings and then the rates load", async () => {
+    const s = deferred<typeof withHousehold.settings>();
+    const l = deferred<FxRateDto[]>();
+    api.settings.get.mockReturnValueOnce(s.promise);
+    api.fx.list.mockReturnValueOnce(l.promise);
+    renderApp("/rates");
+    const main = await screen.findByRole("main");
+    expect(await within(main).findByText("Cargando…")).toHaveAttribute("aria-busy", "true");
+    expect(within(main).getByRole("button", { name: "Nueva tasa" })).toBeDisabled();
+    await act(async () => s.resolve(withHousehold.settings));
+    await waitFor(() => expect(api.fx.list).toHaveBeenCalled());
+    expect(within(main).getByText("Cargando…")).toHaveAttribute("aria-busy", "true");
+    await act(async () => l.resolve([...usd]));
+    expect(await table()).toBeInTheDocument();
+  });
+
+  it("F35: deleting the only rate focuses Nueva tasa", async () => {
+    store.EUR = [rate("e1", "2026-11-12", "1.020", "manual", "EUR")];
+    renderApp("/rates?currency=EUR");
+    await table();
+    await openMenuItem("12 nov 2026", "Eliminar");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Eliminar" }));
+    await screen.findByText(/Aún no hay tasas de EUR/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Nueva tasa" })).toHaveFocus());
   });
 });

@@ -1,0 +1,102 @@
+// NetWorthChart's drawing contract (net-worth.md Chart, MASTER §8), with Recharts given a real
+// size: jsdom has no layout, so ResponsiveContainer would otherwise draw nothing.
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { MoneyDto, NetWorthPointDto } from "@mr-krabs/api-client";
+
+import { NetWorthChart, setNetWorthView } from "./NetWorthChart";
+
+vi.mock("recharts", async (importOriginal) => {
+  const recharts = await importOriginal<typeof import("recharts")>();
+  return {
+    ...recharts,
+    ResponsiveContainer: ({ children }: { children: ReactNode }) => (
+      <div style={{ width: 800, height: 256 }}>
+        {isValidElement(children)
+          ? cloneElement(children as ReactElement<{ width: number; height: number }>, { width: 800, height: 256 })
+          : children}
+      </div>
+    ),
+  };
+});
+
+const money = (minor: number, display: string): MoneyDto => ({ minor: String(minor), currency: "CLP", display });
+/** Net worth crosses zero; assets and liabilities follow a different shape, so a wrong series shows. */
+const NET = [-300, -100, 100, 300];
+const points: NetWorthPointDto[] = NET.map((net, i) => {
+  const month = `2026-0${i + 1}`;
+  return {
+    month,
+    date: `${month}-28`,
+    assets: money(1, `a-${month}`),
+    liabilities: money(1, `l-${month}`),
+    netWorth: money(1, `n-${month}`),
+    plot: { assets: money(1000 - i * 200, "x"), liabilities: money(-500, "x"), netWorth: money(net, "x") },
+  };
+});
+
+function renderChart(shownMonth = "2026-03") {
+  return render(
+    <NetWorthChart
+      titleId="t"
+      heading={<h3 id="t">Patrimonio neto</h3>}
+      notice={<p data-testid="notice">nota</p>}
+      points={points}
+      shownMonth={shownMonth}
+      onShowMonth={() => {}}
+    />,
+  );
+}
+const plot = () => screen.getByRole("group", { name: /^Patrimonio neto de/ });
+const dotsY = (svg: Element) =>
+  [...svg.querySelectorAll(".recharts-line-dots circle")].map((c) => Number(c.getAttribute("cy")));
+
+beforeEach(() => setNetWorthView("chart"));
+
+describe("NetWorthChart", () => {
+  it("F37: plots Rust's net-worth coordinates, one dot per month, higher net higher up", () => {
+    renderChart();
+    const svg = plot().querySelector("svg")!;
+    const ys = dotsY(svg);
+    expect(ys).toHaveLength(4);
+    // Net rises month by month, so each dot sits above (smaller y) the one before; plotting
+    // assets (which fall) would invert this.
+    for (let i = 1; i < ys.length; i++) expect(ys[i]!).toBeLessThan(ys[i - 1]!);
+  });
+
+  it("F37: draws the zero line when the values cross zero", () => {
+    renderChart();
+    expect(plot().querySelector(".recharts-reference-line")).not.toBeNull();
+  });
+
+  it("F37: the shown month's tick is semibold, the others regular", () => {
+    renderChart("2026-03");
+    const ticks = [...plot().querySelectorAll("text")].filter((t) => t.getAttribute("font-weight"));
+    expect(ticks.map((t) => t.getAttribute("font-weight"))).toEqual(["400", "400", "600", "400"]);
+  });
+
+  it("F21: the tooltip sits on the active point: the first at the plot's left edge, the last at its right", () => {
+    renderChart();
+    const p = plot();
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "Home" });
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: "0%" });
+    fireEvent.keyDown(p, { key: "End" });
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: "100%" });
+  });
+
+  it("F39: the account notes come before the plot", () => {
+    renderChart();
+    const notice = screen.getByTestId("notice");
+    expect(notice.compareDocumentPosition(plot()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("F38: the table's caption is visually hidden and its figures right-aligned", () => {
+    setNetWorthView("table");
+    renderChart();
+    const table = screen.getByRole("table");
+    expect(table.querySelector("caption")).toHaveClass("sr-only");
+    for (const row of within(table).getAllByRole("row").slice(1))
+      for (const cell of within(row).getAllByRole("cell")) expect(cell).toHaveClass("text-right");
+  });
+});

@@ -8,7 +8,7 @@ import { setNetWorthView } from "@/features/net-worth/NetWorthPage";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
 
-import { renderApp, withHousehold } from "./harness";
+import { renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -49,8 +49,9 @@ function netWorthFor(from: string, to: string, overrides: Partial<NetWorthDto> &
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
-  const promise = new Promise<T>((res) => (resolve = res));
-  return { promise, resolve };
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
 }
 
 beforeEach(() => {
@@ -64,7 +65,8 @@ beforeEach(() => {
     Promise.resolve(netWorthFor(from, to)),
   );
 });
-afterEach(() => vi.clearAllMocks());
+// Reset, not clear: a failed test's queued once-answers must not reach the next test.
+afterEach(() => vi.resetAllMocks());
 
 const plot = () => screen.findByRole("group", { name: /^Patrimonio neto de diciembre 2025 a noviembre 2026/ });
 
@@ -187,7 +189,51 @@ describe("U3 C — Patrimonio", () => {
     const slow = deferred<NetWorthDto>();
     api.report.netWorth.mockImplementationOnce(() => slow.promise);
     fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
-    expect((await screen.findAllByText("Cargando…")).length).toBeGreaterThanOrEqual(1);
+    // Both the tiles and the chart card wait (net-worth.md Loading).
+    expect(await within(screen.getByRole("main")).findAllByText("Cargando…")).toHaveLength(2);
     await act(async () => slow.resolve(netWorthFor("2025-10", "2026-09")));
+  });
+
+  it("F41: a refetch (sync, a new rate) never moves focus off the plot", async () => {
+    const qc = testQueryClient();
+    renderApp("/net-worth", qc);
+    const p = await plot();
+    act(() => p.focus());
+    await act(() => qc.invalidateQueries({ queryKey: ["report"] }));
+    await waitFor(() => expect(api.report.netWorth).toHaveBeenCalledTimes(2));
+    expect(await plot()).toHaveFocus();
+  });
+
+  it("F40: Enter on the plot into a NOT_IMPLEMENTED window gives focus to the page title", async () => {
+    renderApp("/net-worth");
+    const p = await plot();
+    api.report.netWorth.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "x"));
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "ArrowLeft" });
+    fireEvent.keyDown(p, { key: "Enter" });
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+  });
+
+  it("F40: the empty state shows no tiles", async () => {
+    api.report.netWorth.mockImplementation(({ from, to }: { from: string; to: string }) =>
+      Promise.resolve(netWorthFor(from, to, { isEmpty: true } as Partial<NetWorthDto>)),
+    );
+    renderApp("/net-worth");
+    await screen.findByText("Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial.");
+    for (const name of ["Activos", "Pasivos", "Patrimonio neto"])
+      expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
+  });
+
+  it("F22: a stepper arrow holding focus when NOT_IMPLEMENTED arrives hands focus to the page title", async () => {
+    const first = deferred<NetWorthDto>();
+    api.report.netWorth.mockReturnValueOnce(first.promise);
+    renderApp("/net-worth");
+    const prev = await screen.findByRole("button", { name: "Mes anterior" });
+    act(() => prev.focus());
+    await act(async () => first.reject(new ApiError("NOT_IMPLEMENTED", "x")));
+    expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
+    expect(prev).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
   });
 });

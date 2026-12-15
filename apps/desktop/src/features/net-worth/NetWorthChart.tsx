@@ -139,10 +139,13 @@ function Plot({
           </LineChart>
         </ChartContainer>
         {activeMonth && active !== null && (
+          // A line chart's category axis is a point scale from the left margin to the right one
+          // (16px each, as the LineChart's `margin`): the box spans it, the tooltip sits on the point.
+          <div className="pointer-events-none absolute inset-y-0 right-4 left-4">
           <div
             role="tooltip"
-            className="bg-popover pointer-events-none absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
-            style={{ left: `${((active + 0.5) / points.length) * 100}%` }}
+            className="bg-popover absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
+            style={{ left: points.length > 1 ? `${(active / (points.length - 1)) * 100}%` : "50%" }}
           >
             <p className="mb-1 font-medium">
               {activeMonth.month === thisMonth
@@ -160,6 +163,7 @@ function Plot({
               </dt>
               <dd className="text-right tabular-nums">{activeMonth.netWorth.display}</dd>
             </dl>
+          </div>
           </div>
         )}
       </div>

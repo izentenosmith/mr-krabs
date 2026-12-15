@@ -164,7 +164,7 @@ export const en: Messages<typeof esCL> = {
     overwrite: "Replace existing rates",
     chooseFile: "Choose file…",
     importing: "Importing…",
-    imported: "Rates imported: {{added}} new, {{replaced}} replaced, {{unchanged}} unchanged.",
+    imported: "Rates imported: {{added, number}} new, {{replaced, number}} replaced, {{unchanged, number}} unchanged.",
     lineError: "Line {{line}}: {{reason}}. Nothing was imported.",
     reason: {
       date: "the date is not valid",

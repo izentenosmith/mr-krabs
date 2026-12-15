@@ -49,10 +49,22 @@ export function DeleteRateDialog({ dateLabel, onOpenChange, onConfirm, onCloseAu
         </DialogHeader>
         <FormError code={error} />
         <DialogFooter>
-          <Button ref={cancel} type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={running}>
+          <Button
+            ref={cancel}
+            type="button"
+            variant="outline"
+            aria-disabled={running || undefined}
+            onClick={() => running || onOpenChange(false)}
+          >
             {t("rates.cancel")}
           </Button>
-          <Button type="button" variant="destructive" onClick={() => void confirm()} aria-busy={running || undefined}>
+          <Button
+            type="button"
+            variant="destructive"
+            aria-disabled={running || undefined}
+            aria-busy={running || undefined}
+            onClick={() => void confirm()}
+          >
             {t("rates.delete")}
           </Button>
         </DialogFooter>

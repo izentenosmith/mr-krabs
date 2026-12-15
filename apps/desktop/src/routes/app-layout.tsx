@@ -48,8 +48,10 @@ export function AppLayout() {
             to="/settings"
             aria-label={t("shell.settings")}
             title={t("shell.settings")}
-            className="hover:bg-accent text-muted-foreground inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="hover:bg-accent inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            // One text colour per state: two on one element would let CSS order decide.
             activeProps={{ className: "bg-accent text-foreground" }}
+            inactiveProps={{ className: "text-muted-foreground" }}
           >
             <Settings aria-hidden className="size-4" />
           </Link>

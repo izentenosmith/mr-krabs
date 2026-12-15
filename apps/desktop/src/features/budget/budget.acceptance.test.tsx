@@ -428,6 +428,14 @@ describe("U2 budget matrix", () => {
     ).toBeInTheDocument();
   });
 
+  it("F31 (U3): converted entries are said above the matrix for the year", async () => {
+    api.budget.matrix.mockResolvedValue(matrix({ converted: [{ currency: "USD", count: 2 }] }));
+    await openBudget();
+    expect(
+      screen.getByText("2 movimientos en USD convertidos a CLP con la última tasa a su fecha en 2026."),
+    ).toBeInTheDocument();
+  });
+
   it("AC9 contrast: no notice when nothing is excluded", async () => {
     await openBudget();
     expect(screen.queryByText(/sin convertir/)).not.toBeInTheDocument();

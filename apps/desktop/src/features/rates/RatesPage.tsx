@@ -18,18 +18,24 @@ import { today } from "@/lib/period";
 import { DeleteRateDialog } from "./DeleteRateDialog";
 import { ImportRatesDialog } from "./ImportRatesDialog";
 import { RateDialog } from "./RateDialog";
-import { RatesTable } from "./RatesTable";
+import { RatesTable, type RatesTableHandle } from "./RatesTable";
 
 /** The built-in currencies in the toggle's order (rates.md; DEC-104 Q10: built-ins only). */
 const CURRENCIES = ["CLP", "USD", "EUR", "CLF"] as const;
 
 export const ratesKey = (currency: string, base: string) => ["fx", "list", { base: currency, quote: base }] as const;
 
+/** The pair a dialog writes to, fixed when it opens: a base change meanwhile cannot re-target it. */
+interface Pair {
+  currency: string;
+  base: string;
+}
+
 type DialogState =
-  | { type: "new" }
-  | { type: "edit"; rate: FxRateDto }
+  | ({ type: "new" } & Pair)
+  | ({ type: "edit"; rate: FxRateDto } & Pair)
   | { type: "delete"; rate: FxRateDto }
-  | { type: "import" };
+  | ({ type: "import" } & Pair);
 
 /**
  * Where focus goes once the refetched list shows a write's result (MASTER §7.3 R6, DEC-112).
@@ -41,8 +47,6 @@ interface FocusTarget {
   gone: boolean;
   order: string[];
   since: number;
-  /** A rate saved for another currency is not listed here: focus stays where it is. */
-  listed: boolean;
 }
 
 /** rates.md: Tasas de cambio — one currency's rates, manual entry, delete and CSV import. */
@@ -68,10 +72,13 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
   const newButton = useRef<HTMLButtonElement>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const menuButtons = useRef(new Map<string, HTMLButtonElement>());
+  const rows = useRef<RatesTableHandle>(null);
   /** The control a closing dialog gives focus back to: a header button, or a row's menu by date. */
   const opener = useRef<{ el: HTMLElement | null } | { date: string } | null>(null);
   /** Where focus rests after the close; the post-refetch target moves on only from there (R10). */
   const resting = useRef<Element | null>(null);
+  /** The user took focus off `resting` while it was still on the page (a click elsewhere). */
+  const movedAway = useRef(false);
   const [target, setTarget] = useState<FocusTarget | null>(null);
   /** False from a dialog's opening until Radix has handed focus back on close (`closeFocus`). */
   const [focusReturned, setFocusReturned] = useState(true);
@@ -92,41 +99,48 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     const el = from && "date" in from ? menuButtons.current.get(from.date) : from?.el;
     if (el?.isConnected) el.focus();
     else focusPageTitle(); // the opener is gone (R6)
-    resting.current = document.activeElement;
+    const rest = document.activeElement;
+    resting.current = rest;
+    movedAway.current = false;
+    // A control removed by the refetch drops focus to the body too; only a blur while it is
+    // still connected is the user moving on (R10).
+    rest?.addEventListener("blur", () => (movedAway.current ||= rest.isConnected), { once: true });
     setFocusReturned(true);
   };
 
   // Once the refetched list shows the result, move focus to the target — only if it still rests
   // where the dialog put it (R10: the user may have moved on).
   useEffect(() => {
-    if (!target || !focusReturned || list.isFetching || list.dataUpdatedAt <= target.since) return;
+    if (!target || !focusReturned || list.isFetching) return;
+    // The write's refetch failed: the target is dropped, so no later fetch moves focus (R10).
+    if (list.errorUpdatedAt > target.since && list.errorUpdatedAt >= list.dataUpdatedAt) return setTarget(null);
+    if (list.dataUpdatedAt <= target.since) return;
     setTarget(null);
+    // Focus still rests where the dialog put it, or that control was removed by the refetch
+    // (focus fell to the body); anywhere else, the user moved on (R10).
     const active = document.activeElement;
-    if (active !== resting.current && active !== document.body) return;
-    const dates = new Set(order());
-    if (!target.listed) return;
-    const own = menuButtons.current.get(target.date);
-    if (!target.gone && own?.isConnected) return own.focus();
+    const rests = active === resting.current || (active === document.body && !movedAway.current);
+    if (!rests) return;
+    const dates = (list.data ?? []).map((r) => r.date);
+    if (!target.gone && rows.current?.focusRow(target.date)) return;
     const at = target.order.indexOf(target.date);
-    const after = target.order.slice(at + 1).find((d) => dates.has(d));
-    const before = target.order.slice(0, Math.max(at, 0)).reverse().find((d) => dates.has(d));
+    const after = target.order.slice(at + 1).find((d) => dates.includes(d));
+    const before = target.order.slice(0, Math.max(at, 0)).reverse().find((d) => dates.includes(d));
     const row = after ?? before;
-    if (row) menuButtons.current.get(row)?.focus();
-    else if (newButton.current && !newButton.current.disabled) newButton.current.focus();
+    if (row && rows.current?.focusRow(row)) return;
+    if (newButton.current && !newButton.current.disabled) newButton.current.focus();
     else focusPageTitle();
-    // `order` reads list.data, which dataUpdatedAt tracks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, focusReturned, list.isFetching, list.dataUpdatedAt]);
+  }, [target, focusReturned, list.isFetching, list.dataUpdatedAt, list.errorUpdatedAt, list.data]);
 
-  const afterWrite = (date: string, gone: boolean, listed = true) => {
-    setTarget({ date, gone, order: order(), since: Date.now() - 1, listed });
+  const afterWrite = (date: string, gone: boolean) => {
+    setTarget({ date, gone, order: order(), since: Date.now() - 1 });
     void refetch();
   };
 
   const save = async (input: FxRateInput) => {
     await api.fx.upsert(input);
     setDialog(null);
-    afterWrite(input.date, false, input.base === currency);
+    afterWrite(input.date, false);
   };
   const remove = async (rate: FxRateDto) => {
     try {
@@ -139,8 +153,8 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     toast(t("rates.deleted", { date: names.dayShort(rate.date) }));
     afterWrite(rate.date, true);
   };
-  const importCsv = async (path: string, overwrite: boolean) => {
-    const counts = await api.fx.importCsv({ path, base: currency!, quote: base!, overwrite });
+  const importCsv = async ({ currency, base }: Pair, path: string, overwrite: boolean) => {
+    const counts = await api.fx.importCsv({ path, base: currency, quote: base, overwrite });
     setDialog(null);
     toast(t("rates.imported", counts));
     void refetch(); // focus stays on Importar CSV (rates.md)
@@ -172,19 +186,20 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
             ref={importButton}
             variant="outline"
             disabled={!actionsEnabled}
-            onClick={(e) => open({ type: "import" }, { el: e.currentTarget })}
+            onClick={(e) => open({ type: "import", currency: currency!, base: base! }, { el: e.currentTarget })}
           >
             <Upload aria-hidden />
             {t("rates.import")}
           </Button>
-          <Button ref={newButton} disabled={!actionsEnabled} onClick={(e) => open({ type: "new" }, { el: e.currentTarget })}>
+          <Button ref={newButton} disabled={!actionsEnabled} onClick={(e) => open({ type: "new", currency: currency!, base: base! }, { el: e.currentTarget })}>
             <Plus aria-hidden />
             {t("rates.new")}
           </Button>
         </div>
       </header>
 
-      {settings.isError ? (
+      {/* A failed refetch keeps what was shown (R9); the error shows only without data. */}
+      {settings.isError && !settings.data ? (
         <LoadError error={settings.error} onRetry={() => void settings.refetch()} />
       ) : list.data ? (
         list.data.length === 0 ? (
@@ -193,14 +208,20 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
             <p className="text-sm">{t("rates.empty", { currency: label(currency!) })}</p>
           </div>
         ) : (
+          <>
+          {list.isError && !list.isFetching && !listNotAvailable && (
+            <LoadError error={list.error} onRetry={() => void list.refetch()} />
+          )}
           <RatesTable
+            ref={rows}
             rates={list.data}
             currencyLabel={label(currency!)}
             busy={list.isFetching}
             menuButtons={menuButtons.current}
-            onEdit={(rate) => open({ type: "edit", rate }, { date: rate.date })}
+            onEdit={(rate) => open({ type: "edit", rate, currency: currency!, base: base! }, { date: rate.date })}
             onDelete={(rate) => open({ type: "delete", rate }, { date: rate.date })}
           />
+          </>
         )
       ) : listNotAvailable ? (
         <NotAvailable className="rounded-lg border p-4" />
@@ -212,11 +233,11 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
         </p>
       )}
 
-      {dialog && currency && base && (dialog.type === "new" || dialog.type === "edit") && (
+      {dialog && (dialog.type === "new" || dialog.type === "edit") && (
         <RateDialog
-          currency={currency}
-          currencyLabel={label(currency)}
-          base={base}
+          currency={dialog.currency}
+          currencyLabel={label(dialog.currency)}
+          base={dialog.base}
           edit={dialog.type === "edit" ? { date: dialog.rate.date, rate: dialog.rate.rate } : undefined}
           defaultDate={today()}
           onOpenChange={(o) => o || setDialog(null)}
@@ -232,13 +253,13 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
           onCloseAutoFocus={closeFocus}
         />
       )}
-      {dialog?.type === "import" && currency && base && (
+      {dialog?.type === "import" && (
         <ImportRatesDialog
-          currencyLabel={label(currency)}
-          base={base}
+          currencyLabel={label(dialog.currency)}
+          base={dialog.base}
           onOpenChange={(o) => o || setDialog(null)}
           pickFile={() => api.dialog.openFile({ filters: [{ name: "CSV", extensions: ["csv", "txt"] }] })}
-          onImport={importCsv}
+          onImport={(path, overwrite) => importCsv(dialog, path, overwrite)}
           onCloseAutoFocus={closeFocus}
         />
       )}

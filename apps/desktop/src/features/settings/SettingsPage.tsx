@@ -167,12 +167,15 @@ function BudgetModeGroup({ saved }: { saved: BudgetMode }) {
         ))}
       </div>
       <p className="text-muted-foreground text-xs">{t("settings.appliesToNew")}</p>
-      {savedNote && (
-        <p role="status" className="text-muted-foreground ml-auto flex items-center gap-1 text-xs">
-          <Check aria-hidden className="size-3.5" />
-          {t("settings.saved")}
-        </p>
-      )}
+      {/* The live region is on the page before the save, so its text is announced. */}
+      <p role="status" className="text-muted-foreground ml-auto flex items-center gap-1 text-xs">
+        {savedNote && (
+          <>
+            <Check aria-hidden className="size-3.5" />
+            {t("settings.saved")}
+          </>
+        )}
+      </p>
     </div>
   );
 }

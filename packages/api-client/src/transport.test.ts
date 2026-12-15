@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, detectTransport } from "./index";
 
 function fakeFetch(status: number, body: unknown) {
@@ -70,5 +70,39 @@ describe("dialog_open_file (Q-ui-fx-networth-2)", () => {
     await expect(createPromptOpenFile(() => "  /tmp/usd.csv ")()).resolves.toBe("/tmp/usd.csv");
     await expect(createPromptOpenFile(() => null)()).resolves.toBeNull();
     await expect(createPromptOpenFile(() => "   ")()).resolves.toBeNull();
+  });
+});
+
+describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
+  afterEach(() => {
+    vi.doUnmock("@tauri-apps/plugin-dialog");
+    vi.resetModules();
+  });
+
+  it("F50: a plugin that fails to load reaches the caller as an ApiError", async () => {
+    vi.resetModules();
+    vi.doMock("@tauri-apps/plugin-dialog", () => {
+      throw new Error("chunk failed to load");
+    });
+    const { tauriOpenFile: open } = await import("./transport");
+    const { ApiError: Err } = await import("./errors");
+    await expect(open()).rejects.toBeInstanceOf(Err);
+  });
+
+  it("F50: a picker that throws reaches the caller as an ApiError", async () => {
+    vi.resetModules();
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.reject(new Error("denied")) }));
+    const { tauriOpenFile: open } = await import("./transport");
+    const { ApiError: Err } = await import("./errors");
+    await expect(open()).rejects.toBeInstanceOf(Err);
+  });
+
+  it("F51: createApi without a picker never prompts; it answers null", async () => {
+    const prompt = vi.fn(() => "/etc/passwd");
+    vi.stubGlobal("prompt", prompt);
+    const api = createApi(vi.fn());
+    await expect(api.dialog.openFile()).resolves.toBeNull();
+    expect(prompt).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

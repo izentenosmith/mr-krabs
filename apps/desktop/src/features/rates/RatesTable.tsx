@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { defaultRangeExtractor, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { MoreHorizontal } from "lucide-react";
@@ -28,15 +28,31 @@ export interface RatesTableProps {
   onDelete: (rate: FxRateDto) => void;
 }
 
+export interface RatesTableHandle {
+  /**
+   * Brings the rate's row into the rendered window (scrolling to it when virtualized) and
+   * focuses its menu button. False when the list has no such date.
+   */
+  focusRow: (date: string) => boolean;
+}
+
 /** rates.md table: Fecha · Valor · Origen · row menu. Values are Rust's text, as received. */
-export function RatesTable({ rates, currencyLabel, busy, menuButtons, onEdit, onDelete }: RatesTableProps) {
+export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function RatesTable(
+  { rates, currencyLabel, busy, menuButtons, onEdit, onDelete },
+  ref,
+) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const virtual = rates.length > VIRTUALIZE_ABOVE;
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
-  /** The row whose menu holds focus stays rendered at any scroll position (R3). */
-  const focusedIndex = useRef<number | null>(null);
+  /**
+   * The row whose menu holds focus stays rendered at any scroll position (R3). Kept by date, so
+   * a refetch that adds or removes rows above it keeps the same rate rendered.
+   */
+  const focusedDate = useRef<string | null>(null);
+  /** A row `focusRow` asked for: focused once it is rendered. */
+  const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (!virtual) return;
     const measure = () => setScrollMargin((bodyRef.current?.getBoundingClientRect().top ?? 0) + window.scrollY);
@@ -52,16 +68,45 @@ export function RatesTable({ rates, currencyLabel, busy, menuButtons, onEdit, on
     scrollMargin,
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
-      const f = focusedIndex.current;
-      return f === null || indexes.includes(f) || f >= range.count ? indexes : [...indexes, f].sort((a, b) => a - b);
+      const date = pendingFocus ?? focusedDate.current;
+      const f = date === null ? -1 : rates.findIndex((r) => r.date === date);
+      return f < 0 || indexes.includes(f) ? indexes : [...indexes, f].sort((a, b) => a - b);
     },
   });
 
-  const items = virtual ? virtualizer.getVirtualItems() : rates.map((_, index) => ({ index, start: index * ROW_HEIGHT }));
-  const first = items[0];
-  const last = items.at(-1);
-  const top = virtual && first ? first.start - scrollMargin : 0;
-  const bottom = virtual && last ? virtualizer.getTotalSize() - (last.start - scrollMargin) - ROW_HEIGHT : 0;
+  useImperativeHandle(ref, () => ({
+    focusRow: (date) => {
+      const index = rates.findIndex((r) => r.date === date);
+      if (index < 0) return false;
+      if (virtual) virtualizer.scrollToIndex(index, { align: "auto" });
+      setPendingFocus(date);
+      return true;
+    },
+  }));
+  useLayoutEffect(() => {
+    if (pendingFocus === null) return;
+    const el = menuButtons.get(pendingFocus);
+    if (!el?.isConnected) return;
+    setPendingFocus(null);
+    el.focus();
+  }, [pendingFocus, menuButtons]); // the pinned row renders in the same pass as pendingFocus
+  // Only mounted rows' buttons stay in the map (a scrolled-out or deleted row's is dropped).
+  useEffect(() => {
+    for (const [date, el] of menuButtons) if (!el.isConnected) menuButtons.delete(date);
+  });
+
+  const items = virtual
+    ? virtualizer.getVirtualItems().map(({ index, start, size }) => ({ index, start: start - scrollMargin, size }))
+    : rates.map((_, index) => ({ index, start: index * ROW_HEIGHT, size: ROW_HEIGHT }));
+  // A spacer fills every gap before a rendered row, including the one between the visible range
+  // and a pinned row far from it, so each row sits at its real offset.
+  let end = 0;
+  const gaps = items.map(({ start, size }) => {
+    const gap = start - end;
+    end = start + size;
+    return gap;
+  });
+  const bottom = virtual ? virtualizer.getTotalSize() - end : 0;
   const head = "text-muted-foreground px-3 text-xs font-medium";
 
   return (
@@ -82,17 +127,19 @@ export function RatesTable({ rates, currencyLabel, busy, menuButtons, onEdit, on
           </tr>
         </thead>
         <tbody ref={bodyRef}>
-          {top > 0 && <tr aria-hidden style={{ height: top }} />}
-          {items.map(({ index }) => {
+          {items.map(({ index }, i) => {
             const rate = rates[index]!;
             const day = names.dayShort(rate.date);
+            const gap = gaps[i]!;
             return (
+              <Fragment key={rate.id}>
+              {gap > 0 && <tr aria-hidden style={{ height: gap }} />}
               <tr
-                key={rate.id}
                 aria-rowindex={index + 2}
                 className="h-9 border-b last:border-b-0"
-                onFocus={() => (focusedIndex.current = index)}
-                onBlur={() => (focusedIndex.current = null)}
+                // Pinned until another row takes focus: the open menu (a portal) and the
+                // dialogs it opens return here.
+                onFocus={() => (focusedDate.current = rate.date)}
               >
                 <td className="px-3 tabular-nums">{day}</td>
                 <td className="px-3 text-right tabular-nums">{t("rates.value", { currency: currencyLabel, rate: rate.rate })}</td>
@@ -102,7 +149,6 @@ export function RatesTable({ rates, currencyLabel, busy, menuButtons, onEdit, on
                     <DropdownMenuTrigger asChild>
                       <Button
                         ref={(el) => {
-                          // Kept after unmount; the page checks `isConnected` before focusing.
                           if (el) menuButtons.set(rate.date, el);
                         }}
                         variant="ghost"
@@ -125,6 +171,7 @@ export function RatesTable({ rates, currencyLabel, busy, menuButtons, onEdit, on
                   </DropdownMenu>
                 </td>
               </tr>
+              </Fragment>
             );
           })}
           {bottom > 0 && <tr aria-hidden style={{ height: bottom }} />}
@@ -132,4 +179,4 @@ export function RatesTable({ rates, currencyLabel, busy, menuButtons, onEdit, on
       </table>
     </div>
   );
-}
+});

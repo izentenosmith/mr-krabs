@@ -2,6 +2,7 @@ import {
   createHttpInvoke,
   createPromptOpenFile,
   detectTransport,
+  noOpenFile,
   tauriInvoke,
   tauriOpenFile,
   type Invoke,
@@ -75,13 +76,14 @@ export {
   createHttpInvoke,
   createPromptOpenFile,
   detectTransport,
+  noOpenFile,
   type FileFilter,
   type Invoke,
   type OpenFile,
   type TransportKind,
 } from "./transport";
 
-export function createApi(invoke: Invoke, openFile: OpenFile = createPromptOpenFile()) {
+export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
   // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4

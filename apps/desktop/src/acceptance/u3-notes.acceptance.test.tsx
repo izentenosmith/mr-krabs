@@ -86,7 +86,8 @@ beforeEach(() => {
   api.report.monthCalendar.mockImplementation(({ month }: { month: string }) => Promise.resolve(calendarFor(month)));
   api.tx.list.mockResolvedValue({ items: [], nextCursor: null });
 });
-afterEach(() => vi.clearAllMocks());
+// Reset, not clear: a failed test's queued once-answers must not reach the next test.
+afterEach(() => vi.resetAllMocks());
 
 describe("U3 A — other-currency notes on the reports", () => {
   it("A1: the no-rate line keeps M2's wording and adds «Agregar tasas» to the first currency", async () => {
@@ -164,5 +165,44 @@ describe("U3 A — other-currency notes on the reports", () => {
     await act(() => qc.invalidateQueries({ queryKey: ["report", "spending"] }));
     await waitFor(() => expect(screen.queryByRole("link", { name: "Agregar tasas" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus();
+  });
+
+  it("F23: following a focused «Agregar tasas» (the keyboard path) lands on Tasas de cambio's title", async () => {
+    api.report.spending.mockResolvedValue(spending({ excluded: [{ currency: "USD", count: 1 }] }));
+    renderApp("/");
+    const link = await screen.findByRole("link", { name: "Agregar tasas" });
+    act(() => link.focus());
+    fireEvent.click(link);
+    const title = await screen.findByRole("heading", { level: 2, name: "Tasas de cambio" });
+    await waitFor(() => expect(title).toHaveFocus());
+  });
+
+  it("F25: a refetch that removes the notice while focus is elsewhere leaves focus where it is", async () => {
+    api.report.spending.mockResolvedValue(spending({ excluded: [{ currency: "USD", count: 1 }] }));
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    await screen.findByRole("link", { name: "Agregar tasas" });
+    const next = screen.getByRole("button", { name: "Mes siguiente" });
+    act(() => next.focus());
+    api.report.spending.mockResolvedValue(spending());
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "spending"] }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Agregar tasas" })).not.toBeInTheDocument());
+    expect(next).toHaveFocus();
+  });
+
+  it("F32/F24: an empty cash-flow window still shows its converted line; it never carries «Agregar tasas»", async () => {
+    const zero = money(0, "$0");
+    api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) => {
+      const dto = cashFlowFor(from, to, { converted: [{ currency: "USD", count: 2 }] });
+      for (const m of dto.months) Object.assign(m, { income: zero, expense: zero, saved: zero, freeCashFlow: zero });
+      return Promise.resolve(dto);
+    });
+    renderApp("/");
+    const line = await screen.findByText(
+      /^2 movimientos en USD convertidos a CLP con la última tasa a su fecha en dic 2025 – nov 2026\.$/,
+    );
+    // The window is empty (no chart), and with `excluded` empty there is no link to lose.
+    expect(screen.queryByRole("group", { name: /Flujo de caja/ })).not.toBeInTheDocument();
+    expect(within(line.closest("section")!).queryByRole("link", { name: "Agregar tasas" })).toBeNull();
   });
 });

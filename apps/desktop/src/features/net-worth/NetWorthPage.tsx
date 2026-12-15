@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
@@ -94,6 +94,16 @@ export function NetWorthPage() {
     else focusPageTitle();
   }, [fromChart, netWorth.isPlaceholderData, netWorth.isFetching, netWorth.isError, notAvailable, chartShown]);
 
+  // NOT_IMPLEMENTED disables the stepper (native `disabled`, which drops focus): focus that was
+  // on it, or fell to the body, goes to the page title (net-worth.md Focus, R11 d).
+  const stepperDisabled = notAvailable && !netWorth.data;
+  const stepperBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!stepperDisabled) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || stepperBox.current?.contains(active)) focusPageTitle();
+  }, [stepperDisabled]);
+
   const shown = netWorth.data?.points.find((p) => p.month === month) ?? netWorth.data?.points.at(-1);
   const heading = (
     <h3 id={titleId} className="text-base font-semibold">
@@ -124,14 +134,14 @@ export function NetWorthPage() {
     <section className="flex flex-col gap-6">
       <header className="flex h-11 items-center gap-3">
         <PageTitle takeLostFocus>{t("netWorth.title")}</PageTitle>
-        <div className="ml-auto">
+        <div ref={stepperBox} className="ml-auto">
           <PeriodStepper
             month={month}
             onChange={(m) => {
               setFromChart(false); // a stepper change loads as usual
               setMonth(m);
             }}
-            disabled={notAvailable && !netWorth.data}
+            disabled={stepperDisabled}
           />
         </div>
       </header>

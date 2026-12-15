@@ -18,7 +18,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 mr-krabs-core.workspace = true
 tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2.7"
+tauri-plugin-dialog = "~2.7" # minor pinned with the JS half (~2.7.3)
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

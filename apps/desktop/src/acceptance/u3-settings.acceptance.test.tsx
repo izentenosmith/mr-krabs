@@ -36,7 +36,8 @@ beforeEach(() => {
   api.account.list.mockResolvedValue([]);
   api.settings.get.mockResolvedValue(settings("per_installment"));
 });
-afterEach(() => vi.clearAllMocks());
+// Reset, not clear: a failed test's queued once-answers must not reach the next test.
+afterEach(() => vi.resetAllMocks());
 
 const group = () => screen.findByRole("radiogroup", { name: "Imputación de cuotas" });
 
@@ -54,6 +55,78 @@ describe("U3 D — Ajustes", () => {
       screen.getByText("Se aplica a las compras en cuotas nuevas; las ya registradas mantienen la suya."),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Ajustes" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("F29: the footer gear has the active colour on /settings and the muted one elsewhere, never both", async () => {
+    renderApp("/");
+    const gear = await screen.findByRole("link", { name: "Ajustes" });
+    expect(gear).toHaveClass("text-muted-foreground");
+    expect(gear).not.toHaveClass("text-foreground");
+    fireEvent.click(gear);
+    await group();
+    expect(gear).toHaveClass("bg-accent", "text-foreground");
+    expect(gear).not.toHaveClass("text-muted-foreground");
+  });
+
+  it("F30/F44: the status region is there before the save; Guardado with a Check fills it, and clears on the next change", async () => {
+    let stored: SettingsDto["budgetMode"] = "per_installment";
+    api.settings.get.mockImplementation(() => Promise.resolve(settings(stored)));
+    const later = deferred<SettingsDto>();
+    api.settings.update
+      .mockImplementationOnce(({ budgetMode }: { budgetMode: SettingsDto["budgetMode"] }) => {
+        stored = budgetMode;
+        return Promise.resolve(settings(budgetMode));
+      })
+      .mockReturnValueOnce(later.promise);
+    renderApp("/settings");
+    const g = await group();
+    const card = g.closest("section")!;
+    const status = within(card).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    fireEvent.click(within(g).getByRole("radio", { name: /Al comprar/ }));
+    await waitFor(() => expect(status).toHaveTextContent("Guardado"));
+    expect(within(card).getByRole("status")).toBe(status); // the same region, now filled
+    expect(status.querySelector("svg")).not.toBeNull();
+    fireEvent.click(within(g).getByRole("radio", { name: /En cada cuota/ }));
+    await waitFor(() => expect(status).toBeEmptyDOMElement());
+  });
+
+  it("F7: an arrow key during an in-flight save is cancelled; the checked radio and focus stay", async () => {
+    const pending = deferred<SettingsDto>();
+    api.settings.update.mockReturnValueOnce(pending.promise);
+    renderApp("/settings");
+    const g = await group();
+    const atPurchase = within(g).getByRole("radio", { name: /Al comprar/ });
+    act(() => atPurchase.focus());
+    fireEvent.click(atPurchase);
+    await waitFor(() => expect(g).toHaveAttribute("aria-busy", "true"));
+    const delivered = fireEvent.keyDown(atPurchase, { key: "ArrowUp" });
+    expect(delivered).toBe(false); // default prevented: the browser does not move the choice
+    expect(atPurchase).toBeChecked();
+    expect(atPurchase).toHaveFocus();
+    await act(async () => pending.resolve(settings("at_purchase")));
+  });
+
+  it("F43: what Rust saved shows while the follow-up refetch is still out", async () => {
+    api.settings.update.mockResolvedValue(settings("at_purchase"));
+    renderApp("/settings");
+    const g = await group();
+    api.settings.get.mockReturnValue(new Promise<SettingsDto>(() => {})); // the refetch never answers
+    fireEvent.click(within(g).getByRole("radio", { name: /Al comprar/ }));
+    await waitFor(() => expect(screen.getByText("Guardado")).toBeInTheDocument());
+    expect(within(g).getByRole("radio", { name: /Al comprar/ })).toBeChecked();
+  });
+
+  it("F46: the cards show Cargando… with aria-busy while settings load", async () => {
+    const pending = deferred<SettingsDto>();
+    api.settings.get.mockReturnValue(pending.promise);
+    renderApp("/settings");
+    await screen.findByRole("heading", { level: 2, name: "Ajustes" });
+    const loading = within(screen.getByRole("main")).getAllByText("Cargando…");
+    expect(loading).toHaveLength(2);
+    for (const el of loading) expect(el).toHaveAttribute("aria-busy", "true");
+    await act(async () => pending.resolve(settings("per_installment")));
+    expect(await group()).toBeInTheDocument();
   });
 
   it("D2 (REQ-53 step 3): choosing an option saves it at once and says Guardado", async () => {
@@ -91,7 +164,6 @@ describe("U3 D — Ajustes", () => {
 
   it("D2: NOT_IMPLEMENTED returns the choice to the saved value and shows the not-available toast", async () => {
     const spy = vi.spyOn(toast, "error");
-    const plain = vi.spyOn(toast, "message");
     api.settings.update.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
     renderApp("/settings");
     const g = await group();
@@ -99,7 +171,6 @@ describe("U3 D — Ajustes", () => {
     await waitFor(() => expect(within(g).getByRole("radio", { name: /En cada cuota/ })).toBeChecked());
     expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
     expect(spy).not.toHaveBeenCalled();
-    plain.mockRestore();
     spy.mockRestore();
   });
 
