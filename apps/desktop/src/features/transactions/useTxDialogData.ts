@@ -32,6 +32,9 @@ export function useTxDialogData() {
     queryKey: [...accountsKey, "list", { includeArchived: false }],
     queryFn: () => api.account.list({ view: VIEW, includeArchived: false }),
   });
+  // The household's default budget mode for new installment plans (DEC-100 Q2); `undefined`
+  // while unknown, so the dialog offers "Como en Ajustes" and sends none (#31, DEC-115).
+  const settings = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get() });
   const expenseTree = useQuery(treeQuery("expense"));
   const incomeTree = useQuery(treeQuery("income"));
   const accountOptions = useMemo(() => accounts.data?.map((s) => s.account) ?? [], [accounts.data]);
@@ -46,6 +49,7 @@ export function useTxDialogData() {
   return {
     accounts,
     accountOptions,
+    budgetMode: settings.data?.budgetMode,
     categories,
     // The raw trees (archived nodes included), for naming a category by id.
     trees: { expense: expenseTree, income: incomeTree },

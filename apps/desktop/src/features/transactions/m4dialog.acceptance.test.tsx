@@ -210,8 +210,15 @@ async function openInstallments() {
   return d;
 }
 
+/** The form control with that label ("Cuotas" also names the preview region). */
+function control(d: ReturnType<typeof within>, label: string) {
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea"));
+  if (!el) throw new Error(`no form control labelled ${label}`);
+  return el;
+}
+
 function fill(d: ReturnType<typeof within>, label: string, value: string) {
-  fireEvent.change(d.getByLabelText(label), { target: { value } });
+  fireEvent.change(control(d, label), { target: { value } });
 }
 
 function fillPurchase(d: ReturnType<typeof within>) {
@@ -323,7 +330,7 @@ describe("U1 transaction dialog M4 types — acceptance", () => {
     api.installment.preview.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { installments: "errors.field.invalid" }));
     fillPurchase(d);
     expect(await d.findByText("Revisa los datos de la compra para ver el calendario.")).toBeInTheDocument();
-    expect(d.getByLabelText("Cuotas")).not.toHaveAttribute("aria-invalid", "true");
+    expect(control(d, "Cuotas")).not.toHaveAttribute("aria-invalid", "true");
 
     api.installment.preview.mockRejectedValueOnce(notImplemented());
     fill(d, "Cuotas", "7");
@@ -429,10 +436,12 @@ describe("U1 transaction dialog M4 types — acceptance", () => {
     fireEvent.click(d.getByRole("radio", { name: "Gasto" }));
     expect(d.getByLabelText("Descripción")).toHaveValue("Lavadora");
     expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-12");
+    // A real click focuses the radio (jsdom's click doesn't); the fields that appear don't take it.
+    d.getByRole("radio", { name: "En cuotas" }).focus();
     fireEvent.click(d.getByRole("radio", { name: "En cuotas" }));
     expect(d.getByLabelText("Tarjeta")).toHaveValue("k1");
     expect(d.getByLabelText("Precio")).toHaveValue("600.000");
-    expect(d.getByLabelText("Cuotas")).toHaveValue("6");
+    expect(control(d, "Cuotas")).toHaveValue("6");
     expect(d.getByLabelText("Valor cuota")).toHaveValue("104.500");
     expect(d.getByLabelText("Categoría")).toHaveValue("c1");
     expect(d.getByRole("radio", { name: "En cuotas" })).toHaveFocus();

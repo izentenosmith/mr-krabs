@@ -16,7 +16,9 @@ import { LoadError } from "@/components/LoadError";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
+import type { NewTx } from "@/features/cards/wire";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { categoryName } from "./categoryOptions";
 import { DrillDownLine } from "./DrillDownLine";
@@ -24,6 +26,7 @@ import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
+import { createTx, previewInstallments } from "./txCommands";
 import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
 
 /** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
@@ -76,7 +79,7 @@ export function TransactionsPage({
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
   const close = (key: number) => setDialog((d) => (d?.key === key ? null : d));
-  const { accounts, accountOptions, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
+  const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { accountId, ...filter }],
     queryFn: ({ pageParam }) =>
@@ -132,9 +135,27 @@ export function TransactionsPage({
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
   const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));
 
-  const openCreate = () => setDialog({ mode: "create", key: ++lastOpen.current });
+  // Where focus goes once a save or delete shows in the list (DEC-112, transactions.md Focus):
+  // the saved row, else the next row, else the previous, else "Nuevo" (R11 a, c).
+  const section = useRef<HTMLElement>(null);
+  const nuevo = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
+  const rowIds = useMemo(() => rows.map((r) => r.id), [rows]);
+  const focusAfter = useFocusAfterRefetch(rowIds, list.dataUpdatedAt, (id) => {
+    const el = section.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
+    el?.focus();
+    return !!el;
+  });
+  const focusNuevo = () => (nuevo.current?.disabled ? title.current : nuevo.current)?.focus();
+  const rememberOpener = () => (opener.current = document.activeElement);
+
+  const openCreate = () => {
+    rememberOpener();
+    setDialog({ mode: "create", key: ++lastOpen.current });
+  };
 
   const open = async (row: TxRowDto) => {
+    rememberOpener();
     const key = ++lastOpen.current;
     try {
       const [detail] = await Promise.all([
@@ -158,9 +179,11 @@ export function TransactionsPage({
     if (result.isError) toastError(result.error);
   };
 
-  const save = async (target: OpenDialog, input: NewTxInput) => {
-    if (target.mode === "edit") await api.tx.update(target.detail.id, input);
-    else await api.tx.create(input);
+  const save = async (target: OpenDialog, input: NewTx) => {
+    // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
+    const saved =
+      target.mode === "edit" ? await api.tx.update(target.detail.id, input as NewTxInput) : await createTx(input);
+    focusAfter.arm(saved.id, opener.current, focusNuevo);
     close(target.key);
     void refresh();
   };
@@ -182,6 +205,7 @@ export function TransactionsPage({
       toastError(raw); // the dialog stays open, nothing changed
       return;
     }
+    focusAfter.arm(id, opener.current, focusNuevo);
     close(key);
     void refresh();
     toast(t("tx.deleted"), {
@@ -191,7 +215,7 @@ export function TransactionsPage({
   };
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-4">
+    <section ref={section} className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
@@ -208,7 +232,7 @@ export function TransactionsPage({
           <option value="">{t("tx.allAccounts")}</option>
           <AccountOptions accounts={accountOptions} />
         </select>
-        <Button onClick={openCreate} disabled={notAvailable || !treesSettled}>
+        <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}
         </Button>
@@ -254,6 +278,9 @@ export function TransactionsPage({
           initial={dialog.mode === "edit" ? dialog.detail : undefined}
           accounts={accountOptions}
           categories={categories}
+          budgetMode={budgetMode}
+          previewInstallments={previewInstallments}
+          onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           onSubmit={(input) => save(dialog, input)}
           onDelete={dialog.mode === "edit" ? () => remove(dialog.key, dialog.detail.id) : undefined}
         />

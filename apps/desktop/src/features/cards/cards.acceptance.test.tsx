@@ -196,8 +196,15 @@ function renderAt(path: string) {
 const title = () => screen.findByRole("heading", { level: 2, name: "Visa Prueba" });
 const main = () => within(screen.getByRole("main"));
 
+/** The form control with that label ("Cuotas" also names the preview region). */
+function control(d: ReturnType<typeof within>, label: string) {
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea"));
+  if (!el) throw new Error(`no form control labelled ${label}`);
+  return el;
+}
+
 function fill(d: ReturnType<typeof within>, label: string, value: string) {
-  fireEvent.change(d.getByLabelText(label), { target: { value } });
+  fireEvent.change(control(d, label), { target: { value } });
 }
 
 /** A promise the test resolves later (late results). */
