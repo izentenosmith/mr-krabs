@@ -938,3 +938,19 @@ fn f7_a_refused_fx_update_writes_nothing() {
         assert_eq!(fx.env.counts(), before);
     }
 }
+
+/// F8: a restore refused by re-validation (an account archived since) leaves the exchange
+/// deleted, the balances and the change log as they were.
+#[test]
+fn f8_a_refused_fx_restore_leaves_it_deleted() {
+    let mut fx = fx_env("f8");
+    let id = pay_card(&mut fx)["id"].clone();
+    fx.env.ok("tx_delete", json!({ "id": id }));
+    fx.env.ok("account_archive", json!({ "id": fx.card_usd }));
+    let before = fx.env.counts();
+    let e = fx.env.err("tx_restore", json!({ "id": id }));
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert_eq!(fx.env.counts(), before);
+    assert_eq!(fx.env.ok("tx_get", json!({ "id": id }))["deleted"], true);
+    assert_eq!(fx.env.balance(&fx.checking), "0");
+}
