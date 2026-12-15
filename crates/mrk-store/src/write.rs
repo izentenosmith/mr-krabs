@@ -150,6 +150,7 @@ mod tests {
                     description: String::new(),
                     memo: String::new(),
                     deleted: false,
+                    recurring_rule_id: None,
                 },
                 crate::Visibility::Household,
             )
