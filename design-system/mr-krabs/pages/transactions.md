@@ -2,7 +2,7 @@
 
 > **Status:** the filter line is approved (DEC-61, X-22) and built; the category picker is
 > approved (DEC-55). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
-> pending the owner's content approval (DEC-104 Q11); their single builder is U1
+> approved (M4/DEC-115; DEC-104 Q11); their single builder is U1
 > `feat/ui-cards-dialog` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for the transactions page. Everything not
@@ -101,7 +101,7 @@ Total $627.000 · Intereses $27.000
 
 - **Type group:** the M1 segmented radio group gains two items, "En cuotas" and "Cambio de
   moneda", in that order after "Transferencia". The dialog is `sm:max-w-xl` (576px) so the five
-  labels fit on one line at 1024×700 *(proposed, pending owner approval)*. Both types are **create only** (see Edit below).
+  labels fit on one line at 1024×700 *(approved, M4/DEC-115)*. Both types are **create only** (see Edit below).
 - **En cuotas** fields, in this order (MASTER §7.1):
   - **Tarjeta** — native `<select>` of live `credit_card` accounts (CLP or USD sections). With
     none, the select is empty and a `text-xs text-muted-foreground` line under it reads "Crea una
@@ -123,7 +123,7 @@ Total $627.000 · Intereses $27.000
     the household's; DEC-100 Q2). TS holds no default. When `settings_get` answers, the select
     takes the household's value only if the user has not touched it (a touched flag set by any
     choice, including choosing the value already shown); a choice of the user's is never
-    overwritten. *(proposed, pending owner approval)*
+    overwritten. *(approved, M4/DEC-115)*
   - **Fecha de compra**, **Descripción**, **Nota** as M1.
   - **Preview** (below the fields): a bordered region titled "Cuotas" listing
     `installment_plan_preview`'s rows — number, due month (`usePeriodNames().shortWithYear`),
@@ -263,7 +263,7 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 - **Preview out of order:** only the answer for the current field values is shown; the previous
   preview stays visible with `aria-busy` until it arrives — an override of MASTER §7.3 R9
-  *(proposed, pending owner approval)*: the
+  *(approved, M4/DEC-115)*: the
   fields are outside the region, but swapping to "Cargando…" after every debounce would flash
   the schedule while the user types.
 - **Save in flight:** the dialog cannot be closed and Guardar is `aria-disabled` + `aria-busy`

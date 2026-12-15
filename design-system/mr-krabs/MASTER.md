@@ -185,8 +185,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   link opens **the CLP card's page** (`/cards/{clpAccountId}`), where the section is shown. A
   USD card linked to no CLP card is a card of its own and opens its own page. Other account rows
   are unchanged (they have no page in M4). While the CLP card's page is shown only the CLP row
-  takes the active style and `aria-current="page"`; the USD row stays plain. *(proposed, pending
-  owner approval)*
+  takes the active style and `aria-current="page"`; the USD row stays plain. *(approved, M4/DEC-115)*
 - Archived toggle: ghost small button at the end of the section, "Mostrar archivadas" /
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
@@ -216,7 +215,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   "Ajustes"; while its page is shown it takes §5's active style as far as an icon button can:
   the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav rows).
   Importar and Reportes join when their milestones land. Items use §5's active style.
-  *(The three M4 items and the Ajustes button are proposed, pending owner approval.)*
+  *(The three M4 items and the Ajustes button: approved, M4/DEC-115.)*
 - **Period stepper** (Presupuesto, Calendario, Resumen): in the page's header row, a
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
   ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
@@ -300,8 +299,8 @@ Lists over 50 rows are virtualized (NFR-05).
 Every answer from Rust arrives later than the action that asked for it, and by then the user
 may have typed, moved, closed or navigated. These rules say where focus goes and what the screen
 shows when an answer arrives. They generalise M2's rulings and the M2 specs built on them, each
-cited. A rule or part marked *(proposed, pending owner approval)* is a generalisation no ruling
-makes. **Scope:** pages and page additions specified from M4 on have three mandatory sections —
+cited. A rule or part marked *(approved, M4/DEC-115)* is a generalisation no M2 ruling makes,
+approved by the owner with this section. **Scope:** pages and page additions specified from M4 on have three mandatory sections —
 **Focus**, **Scrolling**, **Late results** — that apply these rules by number (R1…R13) and state
 every page-specific case. The M2 pages (Presupuesto, Calendario, Categorías, Resumen's M2 cards,
 Transacciones' M1/M2 parts) keep the rules their own specs state; where those specs are silent
@@ -314,12 +313,12 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   axes (`GridPage` + `GridRegion`). Every other page scrolls with the window. M4 adds no grid
   page. Each page's **Scrolling** section names which it is.
 - **R2 — A grid card may fit its rows (M2/DEC-54, Categorías).** DEC-54 made Categorías' card fit
-  its rows (`flex min-h-0 flex-col` without `flex-1`). *(proposed, pending owner approval)*: any
+  its rows (`flex min-h-0 flex-col` without `flex-1`). *(approved, M4/DEC-115)*: any
   later grid page whose grid is usually short may do the same, saying so in its spec.
 - **R3 — Long lists virtualize in their scroll region (§7, NFR-05).** Over 50 rows: a list in a
   window-scrolled page uses the window as its scroll element (as Transacciones); a list in a
   bounded region uses `useTreegridVirtualRows`, which keeps the roving-stop row rendered at any
-  scroll position (kit interface §6a). *(proposed, pending owner approval)*: a window-scrolled
+  scroll position (kit interface §6a). *(approved, M4/DEC-115)*: a window-scrolled
   list on a page specified from M4 on keeps the row holding focus rendered too, and re-measures
   its offset when content above it changes height (a banner).
 
@@ -327,15 +326,14 @@ these rules apply. A page rule that departs from one says "override of MASTER §
 
 - **R4 — A pending write locks what sent it (categories.md "Saving", from M2/DEC-57).** From the
   moment an inline edit is committed until Rust answers, its input is read-only with `aria-busy`,
-  and Esc, Enter and typing do nothing to it. *(proposed, pending owner approval, following
+  and Esc, Enter and typing do nothing to it. *(approved, M4/DEC-115, following
   §5.4's period-label button)*: a button that started a write keeps focus and is `aria-disabled`
   + `aria-busy` (never native `disabled`, which drops focus); a control that cannot be made
-  read-only natively (a radio group) ignores its change and arrow keys instead. *(proposed,
-  pending owner approval, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
+  read-only natively (a radio group) ignores its change and arrow keys instead. *(approved,
+  M4/DEC-115, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
   its overlay or "Cancelar". Other parts of the page stay usable.
 - **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** categories.md
-  rules that no rename starts on any row while one is in flight. *(proposed, pending owner
-  approval)*: on a page specified from M4 on, while one inline edit or row action is in flight,
+  rules that no rename starts on any row while one is in flight. *(approved, M4/DEC-115)*: on a page specified from M4 on, while one inline edit or row action is in flight,
   no other that sends **the same command** can start on that page (its triggers do nothing,
   without an error); different commands do not block each other unless the page says so. A
   dialog may open while a row action is still in flight; the row action's
@@ -360,17 +358,16 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   out, removed by a refetch, the page or tab changed); a row only scrolled out of a virtualized
   list is still shown — success changes nothing but the refetch; a `VALIDATION` shows its field
   message as `toast.error`; no input reopens, no dialog reopens, and focus does not move.
-  *(proposed, pending owner approval)*: when the origin that disappeared held focus, R11 applies
+  *(approved, M4/DEC-115)*: when the origin that disappeared held focus, R11 applies
   (never the body). A
   dialog still open when its answer arrives is shown: R7 does not apply to it, and the page
   says how it closes.
 - **R8 — Leaving a failed edit (M2/DEC-58).** An inline edit that failed `VALIDATION` and that the
   user leaves again with the text unchanged is discarded as Esc would, when the open edit
   suspends its region's keys (categories.md). budget.md's matrix keeps its own rule (the input
-  stays open). *(proposed, pending owner approval)*: every inline edit added after M2 follows
+  stays open). *(approved, M4/DEC-115)*: every inline edit added after M2 follows
   DEC-58's behaviour. M4's pages have no inline edits; their writes are dialogs and row actions.
-- **R9 — Reads answer only the question still asked; regions don't flash (proposed, pending owner
-  approval; generalises dashboard.md's plot rule).** A read answer is shown only if its inputs
+- **R9 — Reads answer only the question still asked; regions don't flash (approved, M4/DEC-115; generalises dashboard.md's plot rule).** A read answer is shown only if its inputs
   (period, filter, currency, form values) are still the current ones; an answer for inputs the
   user has since changed is dropped silently. A region that already shows data **keeps it** with
   `aria-busy` while the next answer loads when (a) the inputs are unchanged (a refetch after a
@@ -388,7 +385,7 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   apps (window blur) does not. A refetch started elsewhere (another card, sync, a launch banner)
   never pulls focus into a region; a dialog's success target (R6) is not such a refetch: the
   user's own save asked for it. ⌘/Ctrl+Enter inside a grid does nothing and is not stopped.
-  DEC-60 ruled this for the report grid; *(proposed, pending owner approval)*: the same for every
+  DEC-60 ruled this for the report grid; *(approved, M4/DEC-115)*: the same for every
   list and card region on M4 pages.
 - **R11 — When the focused element disappears.** In order: (a) the target the page spec names
   for that action (for example the next row's first control; after a dialog's success, R6); (b)
@@ -397,14 +394,12 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   table, a dialog opened from a row's menu returns to the row's first focusable control or the
   one the page names; (c) the page's primary button, when it is shown
   and enabled; (d) the page title, `h2 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
-  the page body. (a), (b) for treegrid rows and (d) are M2's; *(proposed, pending owner
-  approval)*: the order, and (b) for plain tables, on every M4 page.
+  the page body. (a), (b) for treegrid rows and (d) are M2's; *(approved, M4/DEC-115)*: the order, and (b) for plain tables, on every M4 page.
 - **R12 — Clearing URL state replaces history (M2/DEC-65).** An action that removes a filter or a
   drill-down the page was opened with ("Quitar filtro") replaces the current history entry, so
-  Back goes to where the user came from. *(proposed, pending owner approval)*: the same for any
+  Back goes to where the user came from. *(approved, M4/DEC-115)*: the same for any
   later page that offers a clear-filter action.
-- **R13 — Navigation from content lands on the new page's title (proposed, pending owner
-  approval).** When a link or button inside the content (not the sidebar) navigates to another
+- **R13 — Navigation from content lands on the new page's title (approved, M4/DEC-115).** When a link or button inside the content (not the sidebar) navigates to another
   page — and so unmounts the element that had focus — focus moves to the new page's title (`h2
   tabIndex=-1`, no ring, R11 d) once it renders, so it never stays on the body. Sidebar links keep
   focus on the link (the sidebar is not unmounted). Back and Forward follow the same rule.
