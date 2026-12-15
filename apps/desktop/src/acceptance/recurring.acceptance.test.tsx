@@ -15,7 +15,7 @@ import {
 
 import { launchBanner } from "@/features/recurring/bannerState";
 
-import { account, renderApp, withHousehold } from "./harness";
+import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -614,3 +614,240 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
+
+describe("F7: criteria sub-clauses (AC2–AC10)", () => {
+  const INTERNAL = () => new ApiError("INTERNAL", "x");
+  const SOMETHING = "Algo salió mal. Intenta de nuevo.";
+  const openMenu = async (name: string) => {
+    const trigger = await within(rulesCard()).findByRole("button", { name: `Más acciones para ${name}` });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    return trigger;
+  };
+  const openPost = async (index = 0) => {
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[index]!);
+    return screen.findByRole("dialog");
+  };
+
+  it("AC2: a rules load error offers Reintentar, which loads them", async () => {
+    api.recurring.list.mockRejectedValueOnce(INTERNAL());
+    await page();
+    expect(await within(rulesCard()).findByText(SOMETHING)).toBeInTheDocument();
+    fireEvent.click(within(rulesCard()).getByRole("button", { name: "Reintentar" }));
+    expect(await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" })).toBeInTheDocument();
+  });
+
+  it("AC2: a failed refetch keeps the rows and says so with a toast", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    api.recurring.list.mockRejectedValue(INTERNAL());
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith(SOMETHING));
+    expect(within(rulesCard()).getByRole("button", { name: "Editar Arriendo" })).toBeInTheDocument();
+  });
+
+  it("AC2: the row menu's Editar… opens that rule's editor", async () => {
+    await page();
+    await openMenu("Luz");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Editar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    expect(within(dialog).getByLabelText("Nombre")).toHaveValue("Luz");
+  });
+
+  it("AC3: choosing an account in another currency clears Monto", async () => {
+    api.account.list.mockResolvedValue([checking, savings, account("acc-usd", "Cuenta dólares", "checking", "US$100", { currency: "USD" })]);
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    await within(dialog).findByRole("option", { name: "Cuenta dólares" });
+    expect(within(dialog).getByLabelText("Monto")).toHaveValue("$650.000");
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-usd" } });
+    await waitFor(() => expect(within(dialog).getByLabelText("Monto")).toHaveValue(""));
+  });
+
+  it("AC3: NOT_FOUND on an edit closes the editor, refetches and toasts", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    const calls = api.recurring.list.mock.calls.length;
+    api.recurring.upsert.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.error).toHaveBeenCalledWith("Esta regla ya no existe.");
+    expect(api.recurring.list.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it("AC3: NOT_IMPLEMENTED shows in the editor, which stays open", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    api.recurring.upsert.mockRejectedValueOnce(NA());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
+  it("AC3: Cancelar returns focus to the opener", async () => {
+    await page();
+    const opener = await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("AC4: the delete dialog focuses Cancelar, cancel returns to the menu button, NOT_FOUND counts as deleted", async () => {
+    await page();
+    const trigger = await openMenu("Arriendo");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    let dialog = await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveFocus());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await openMenu("Arriendo");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    dialog = await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });
+    api.recurring.delete.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.plain).toHaveBeenCalledWith("Regla eliminada");
+  });
+
+  it("AC5: since last run not available shows the Hourglass", async () => {
+    api.recurring.sinceLastRun.mockRejectedValue(NA());
+    await page();
+    expect(await within(sinceCard()).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
+  it("AC5: a since-last-run load error offers Reintentar", async () => {
+    api.recurring.sinceLastRun.mockRejectedValueOnce(INTERNAL());
+    await page();
+    expect(await within(sinceCard()).findByText(SOMETHING)).toBeInTheDocument();
+    fireEvent.click(within(sinceCard()).getByRole("button", { name: "Reintentar" }));
+    expect(await within(sinceCard()).findAllByRole("button", { name: "Registrar" })).toHaveLength(2);
+  });
+
+  it("AC6: a VALIDATION after which the occurrence is gone closes Registrar with a toast", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockImplementationOnce(() => {
+      pending = pending.slice(1);
+      return Promise.reject(new ApiError("VALIDATION", "x"));
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.error).toHaveBeenCalledWith("Revisa los datos ingresados.");
+  });
+
+  it("AC6: another VALIDATION stays as the form message; NOT_IMPLEMENTED says not available", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "x"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(await within(dialog).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    api.recurring.post.mockRejectedValueOnce(NA());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(await within(dialog).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
+  it("AC6 (R4): while Registrar is in flight, Esc and Cancelar do not close it", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled());
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("AC6: a chosen candidate that disappears goes back to a new entry and says so", async () => {
+    const qc = testQueryClient();
+    api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
+    renderApp("/recurring", qc);
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    const dialog = await openPost(1);
+    const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
+    fireEvent.click(pick);
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
+    expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument();
+  });
+
+  it("AC7: Omitir NOT_FOUND closes with its toast", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.skip.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.error).toHaveBeenCalledWith("Esta fecha ya no está pendiente.");
+  });
+
+  it("AC8: Buscar patrones is busy while it runs and a second press does nothing", async () => {
+    api.recurring.detect.mockImplementation(() => new Promise(() => {}));
+    await page();
+    const button = screen.getByRole("button", { name: "Buscar patrones" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(button);
+    expect(api.recurring.detect).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC8: a detection error keeps the card shown", async () => {
+    api.recurring.detect.mockResolvedValueOnce([suggestion("k1", "NETFLIX")]).mockRejectedValueOnce(INTERNAL());
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    const card = await screen.findByRole("region", { name: "Sugerencias" });
+    await within(card).findByText("NETFLIX");
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith(SOMETHING));
+    expect(within(screen.getByRole("region", { name: "Sugerencias" })).getByText("NETFLIX")).toBeInTheDocument();
+  });
+
+  it("AC8: a detection answer that arrives after leaving the page is dropped, an error with no toast", async () => {
+    let fail!: (e: unknown) => void;
+    api.recurring.detect.mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await act(async () => fail(new ApiError("INTERNAL", "x")));
+    expect(toastSpy.error).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", { name: "Recurrentes" }));
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await act(async () => {});
+    expect(screen.queryByRole("region", { name: "Sugerencias" })).not.toBeInTheDocument();
+  });
+
+  it("AC8: a Descartar error toasts and keeps the suggestion", async () => {
+    api.recurring.detect.mockResolvedValue([suggestion("k1", "NETFLIX")]);
+    api.recurring.dismiss.mockRejectedValueOnce(INTERNAL());
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    const card = await screen.findByRole("region", { name: "Sugerencias" });
+    fireEvent.click(await within(card).findByRole("button", { name: "Descartar" }));
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith(SOMETHING));
+    expect(within(card).getByText("NETFLIX")).toBeInTheDocument();
+  });
+
+  it("AC9: no pending occurrences, no banner", async () => {
+    pending = [];
+    renderApp("/");
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole("link", { name: "Revisar" })).not.toBeInTheDocument();
+  });
+
+  it("AC10: Próximos shows even when the other Resumen cards fail", async () => {
+    api.report.cashFlow.mockRejectedValue(INTERNAL());
+    api.report.spending.mockRejectedValue(INTERNAL());
+    api.report.upcoming.mockResolvedValue({ excluded: [], converted: [], items: [{ type: "occurrence", ...occ(light, "2026-12-12") }] });
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    expect(await within(card).findByRole("link", { name: "Luz" })).toBeInTheDocument();
+  });
+});
+
