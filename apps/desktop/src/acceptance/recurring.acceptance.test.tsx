@@ -997,5 +997,17 @@ describe("Iteration 2 minors", () => {
     await act(() => new Promise((r) => setTimeout(r, 30)));
     expect(toastSpy.error.mock.calls.map((c) => c[0])).toEqual(["Esta fecha ya no está pendiente.", "Algo salió mal. Intenta de nuevo."]);
   });
+
+  it("F13: a modifier click on Revisar does not navigate and leaves no title-focus request behind", async () => {
+    renderApp("/");
+    const revisar = await screen.findByRole("link", { name: "Revisar" });
+    fireEvent.click(revisar, { metaKey: true });
+    const nav = screen.getByRole("link", { name: "Recurrentes" });
+    nav.focus();
+    fireEvent.click(nav);
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await act(async () => {});
+    expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).not.toHaveFocus();
+  });
 });
 

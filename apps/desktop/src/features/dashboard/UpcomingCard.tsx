@@ -125,7 +125,7 @@ export function UpcomingCard() {
                     to={RECURRING_PATH}
                     data-upcoming={key}
                     data-index={index}
-                    onClick={() => requestTitleFocusOnArrival()}
+                    onClick={(e) => requestTitleFocusOnArrival(e)}
                     className="min-w-0 flex-1 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   >
                     {name}
@@ -145,7 +145,7 @@ export function UpcomingCard() {
       )}
       <div>
         <Button asChild variant="ghost" size="sm">
-          <Link ref={seeAll} to={RECURRING_PATH} onClick={() => requestTitleFocusOnArrival()}>
+          <Link ref={seeAll} to={RECURRING_PATH} onClick={(e) => requestTitleFocusOnArrival(e)}>
             {t("upcoming.seeRecurring")}
           </Link>
         </Button>

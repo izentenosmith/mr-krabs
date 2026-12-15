@@ -60,7 +60,7 @@ export function LaunchBanner() {
           <Repeat aria-hidden className="text-muted-foreground size-4 shrink-0" />
           <p className="min-w-0 flex-1">{text}</p>
           <Button asChild variant="link" size="sm">
-            <Link to={RECURRING_PATH} onClick={() => requestTitleFocusOnArrival()}>
+            <Link to={RECURRING_PATH} onClick={(e) => requestTitleFocusOnArrival(e)}>
               {t("recurring.banner.review")}
             </Link>
           </Button>
