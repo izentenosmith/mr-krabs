@@ -507,15 +507,18 @@ mod tests {
         ]
     }
 
+    /// K1's M4 commands, built (REQ-36–38): no longer stubs.
+    const K1_BUILT: [&str; 2] = ["card_summary", "installment_plan_preview"];
+
     /// The M4 commands that take no arguments (built by R1).
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
     /// The M4 commands still answering NOT_IMPLEMENTED: every M4 call but R1's recurring
-    /// commands (REQ-40–43), which are built.
+    /// commands (REQ-40–43) and K1's card commands, which are built.
     fn m4_stub_calls() -> Vec<(&'static str, Value)> {
         m4_calls()
             .into_iter()
-            .filter(|(name, _)| !name.starts_with("recurring_"))
+            .filter(|(name, _)| !name.starts_with("recurring_") && !K1_BUILT.contains(name))
             .collect()
     }
 
@@ -574,16 +577,13 @@ mod tests {
         let e = dispatch(&mut app, "fx_rate_list", json!({ "query": {} })).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotImplemented);
         // The M4 parts of existing commands are refused before any lookup too (C0 F14): an
-        // unknown id, and before onboarding.
-        let card = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP", "dueDay": 5 });
+        // unknown id, and before onboarding. (Card fields are built by K1.)
         let fx = json!({
             "type": "fx_exchange", "fromAccountId": "a",
             "fromAmount": { "amount": "950.000", "currency": "CLP" }, "toAccountId": "b",
             "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
         });
         for (name, args) in [
-            ("account_create", json!({ "input": card })),
-            ("account_update", json!({ "id": "unknown", "input": card })),
             ("tx_create", json!({ "input": fx })),
             ("tx_update", json!({ "id": "unknown", "input": fx })),
         ] {
@@ -591,13 +591,13 @@ mod tests {
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
         let mut app = household_app();
-        for (name, args) in [
-            ("account_update", json!({ "id": "unknown", "input": card })),
-            ("tx_update", json!({ "id": "unknown", "input": fx })),
-        ] {
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-        }
+        let e = dispatch(
+            &mut app,
+            "tx_update",
+            json!({ "id": "unknown", "input": fx }),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotImplemented, "tx_update: {e}");
     }
 
     fn checking_account(app: &mut App) -> Value {
@@ -635,19 +635,25 @@ mod tests {
         let mut income = linked.clone();
         income["type"] = json!("income");
         income["categoryId"] = json!(crate::seed::seed_id("income.salary"));
-        let pending = [
-            json!({
-                "type": "installment_purchase", "accountId": account, "categoryId": food,
-                "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
-                "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
-                "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
-            }),
-            json!({
-                "type": "fx_exchange", "fromAccountId": account,
-                "fromAmount": clp("950.000"), "toAccountId": "usd",
-                "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
-            }),
-        ];
+        // K1 built installment purchases: create-only, so an edit into one is VALIDATION.
+        let installment = json!({
+            "type": "installment_purchase", "accountId": account, "categoryId": food,
+            "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
+            "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
+            "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
+        });
+        let e = dispatch(
+            &mut app,
+            "tx_update",
+            json!({ "id": id, "input": installment }),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation, "{e}");
+        let pending = [json!({
+            "type": "fx_exchange", "fromAccountId": account,
+            "fromAmount": clp("950.000"), "toAccountId": "usd",
+            "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
+        })];
         let before = row_counts(&app);
         for input in pending {
             let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();
@@ -677,44 +683,25 @@ mod tests {
         assert_eq!(tx["amount"]["minor"], "6000");
     }
 
-    /// REQ-35: card fields answer NOT_IMPLEMENTED in `account_create`/`account_update` and
-    /// write nothing; accounts show them as `null`.
+    /// K1 (REQ-36): card fields are written and read back on `credit_card` accounts (the
+    /// rules are proved in `tests/cards_installments.rs`).
     #[test]
-    fn m4_card_fields_answer_not_implemented() {
+    fn card_fields_round_trip() {
         let mut app = household_app();
-        let account = checking_account(&mut app);
-        let base = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP" });
-        let fields = [
-            (
-                "creditLimit",
-                json!({ "amount": "2.000.000", "currency": "CLP" }),
-            ),
-            ("statementDay", json!(25)),
-            ("dueDay", json!(5)),
-            ("linkedAccountId", json!("usd")),
-        ];
-        let before = row_counts(&app);
-        for (field, value) in fields {
-            let mut input = base.clone();
-            input[field] = value;
-            let e = dispatch(&mut app, "account_create", json!({ "input": input })).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "create {field}: {e}");
-            let e = dispatch(
-                &mut app,
-                "account_update",
-                json!({ "id": account, "input": input }),
-            )
-            .unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "update {field}: {e}");
-        }
-        assert_eq!(row_counts(&app), before);
-        let got = dispatch(&mut app, "account_get", json!({ "id": account })).unwrap();
-        for field in ["creditLimit", "statementDay", "dueDay", "linkedAccountId"] {
-            assert_eq!(got["account"][field], Value::Null, "{field}");
-        }
-        let card = dispatch(&mut app, "account_create", json!({ "input": base })).unwrap();
-        assert_eq!(card["kind"], "credit_card");
-        assert_eq!(card["creditLimit"], Value::Null);
+        let card = dispatch(
+            &mut app,
+            "account_create",
+            json!({ "input": { "name": "Visa", "kind": "credit_card", "currency": "CLP",
+                     "creditLimit": { "amount": "2.000.000", "currency": "CLP" },
+                     "statementDay": 25, "dueDay": 5 } }),
+        )
+        .unwrap();
+        assert_eq!(card["creditLimit"]["minor"], "2000000");
+        assert_eq!(
+            (&card["statementDay"], &card["dueDay"]),
+            (&json!(25), &json!(5))
+        );
+        assert_eq!(card["linkedAccountId"], Value::Null);
     }
 
     /// REQ-35: the M2 reports answer `converted: []` until F2.
