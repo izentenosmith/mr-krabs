@@ -851,3 +851,25 @@ fn f4_a_rejected_rate_file_never_echoes_its_text() {
         );
     }
 }
+
+const NOT_EDITABLE: &str = "an FX exchange cannot be edited: delete it and enter it again";
+
+fn expense_edit(fx: &Fx) -> Value {
+    json!({ "type": "expense", "accountId": fx.checking,
+        "categoryId": seed_id("expense.food.supermarket"),
+        "amount": money("5.000", "CLP"), "date": "2026-12-05" })
+}
+
+/// F6 (DEC-109): editing a saved FX exchange is refused as such, whatever the edit.
+#[test]
+fn f6_an_fx_exchange_answers_the_not_editable_refusal() {
+    let mut fx = fx_env("f6");
+    let id = pay_card(&mut fx)["id"].clone();
+    let e = fx
+        .env
+        .err("tx_update", json!({ "id": id, "input": expense_edit(&fx) }));
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        (ErrorCode::Validation, NOT_EDITABLE)
+    );
+}
