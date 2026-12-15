@@ -30,6 +30,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct App {
     store: Store,
+    /// A fixed "today" (`YYYY-MM-DD`) for tests and journeys; `None` = the local date.
+    today: Option<mrk_domain::recurring::Date>,
 }
 
 impl App {
@@ -48,7 +50,35 @@ impl App {
     fn ready(mut store: Store) -> Result<Self, ApiError> {
         store.migrate().map_err(ApiError::internal)?;
         store.ensure_local_device().map_err(ApiError::internal)?;
-        Ok(Self { store })
+        Ok(Self { store, today: None })
+    }
+
+    /// Fixes the date the app treats as today (`YYYY-MM-DD`), or with `None` returns to the
+    /// device's local date. For tests and devserver journeys; "since last run", upcoming and
+    /// detection read it.
+    pub fn set_today(&mut self, date: Option<&str>) -> Result<(), ApiError> {
+        self.today = date
+            .map(|d| {
+                d.parse()
+                    .map_err(|_| ApiError::validation("today is not a civil date"))
+            })
+            .transpose()?;
+        Ok(())
+    }
+
+    /// Today's civil date: the fixed one, else the device's local date (a household's day
+    /// ends at its own midnight, not UTC's).
+    pub fn today(&self) -> Result<mrk_domain::recurring::Date, ApiError> {
+        if let Some(d) = self.today {
+            return Ok(d);
+        }
+        let now = jiff::Zoned::now().date();
+        mrk_domain::recurring::Date::new(
+            i64::from(now.year()),
+            u32::from(now.month().unsigned_abs()),
+            u32::from(now.day().unsigned_abs()),
+        )
+        .ok_or_else(|| ApiError::internal("the local date is outside 0000–9999"))
     }
 
     pub fn health(&self) -> Result<HealthDto, ApiError> {

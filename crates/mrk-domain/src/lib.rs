@@ -10,6 +10,7 @@ pub mod category;
 mod date;
 pub mod entry;
 pub mod ledger;
+pub mod recurring;
 pub mod report;
 
 pub use balance::{BalanceRow, account_balances};

@@ -366,6 +366,7 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         description: String::new(),
         memo: String::new(),
         deleted: false,
+        recurring_rule_id: None,
     };
     let postings: Vec<PostingRow> = entry
         .postings()
