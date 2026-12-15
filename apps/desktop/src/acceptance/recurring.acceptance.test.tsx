@@ -319,7 +319,8 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
 
   it("a Vincular VALIDATION says 'ya está vinculado' even when the refetch drops that candidate (a940d86)", async () => {
     api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
-    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "linked"));
+    // R1 (#62): "already linked" is the field code on `entryId`.
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "linked", { entryId: "errors.field.alreadyLinked" }));
     await page();
     fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[1]!);
     const dialog = await screen.findByRole("dialog");
@@ -575,5 +576,23 @@ describe("Resumen 'Próximos' (AC10)", () => {
     renderApp("/");
     const card = await screen.findByRole("region", { name: "Próximos" });
     expect(await within(card).findByText("Nada pendiente en los próximos 30 días.")).toBeInTheDocument();
+  });
+});
+
+describe("Iteration 2 remediation (ledger slices)", () => {
+  const openPost = async (index = 1) => {
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[index]!);
+    return screen.findByRole("dialog");
+  };
+
+  it("F1: a Vincular VALIDATION that is not 'already linked' shows the form-level copy, not 'ya está vinculado'", async () => {
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
+    await page();
+    const dialog = await openPost();
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    expect(await within(dialog).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Ese movimiento ya está vinculado. Elige otro.")).not.toBeInTheDocument();
   });
 });

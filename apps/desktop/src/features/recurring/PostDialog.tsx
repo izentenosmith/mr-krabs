@@ -82,7 +82,7 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
       const dateKey = fields.date;
       if (error.code === "VALIDATION" && !linking && (amountKey || dateKey)) {
         setFieldErrors({ amount: amountKey, date: dateKey });
-      } else if (error.code === "VALIDATION" && linking) {
+      } else if (error.code === "VALIDATION" && fields.entryId === "errors.field.alreadyLinked") {
         setMessage({ key: "alreadyLinked" });
       } else {
         setMessage({ code: error.code });
