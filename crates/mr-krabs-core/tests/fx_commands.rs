@@ -920,3 +920,21 @@ fn f5_fx_update_refusals_keep_the_lock_and_not_found_first() {
         assert_eq!(e.code, ErrorCode::Conflict, "{input}");
     }
 }
+
+/// F7: a refused edit of an FX exchange writes nothing: no entry, posting or change log row.
+#[test]
+fn f7_a_refused_fx_update_writes_nothing() {
+    let mut fx = fx_env("f7");
+    let id = pay_card(&mut fx)["id"].clone();
+    let again = exchange(
+        &fx.checking,
+        money("24.000", "CLP"),
+        &fx.card_usd,
+        money("25", "USD"),
+    );
+    let before = fx.env.counts();
+    for input in [expense_edit(&fx), again["input"].clone()] {
+        fx.env.err("tx_update", json!({ "id": id, "input": input }));
+        assert_eq!(fx.env.counts(), before);
+    }
+}
