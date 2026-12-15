@@ -852,6 +852,10 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
 });
 
 describe("Iteration 2 minors", () => {
+  const openPostAt = async (index: number) => {
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[index]!);
+    return screen.findByRole("dialog");
+  };
   const detectWith = async (...items: RecurringSuggestionDto[]) => {
     api.recurring.detect.mockResolvedValue(items);
     await page();
@@ -932,6 +936,44 @@ describe("Iteration 2 minors", () => {
     await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
     await waitFor(() => expect(within(card).queryByRole("link", { name: "Luz" })).not.toBeInTheDocument());
     expect(document.body).toHaveFocus();
+  });
+
+  it("F10: a saved rule the failed refetch cannot show leaves focus where it rests (R6)", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    const opener = screen.getByRole("button", { name: "Nueva regla" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
+    api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(opener).toHaveFocus();
+  });
+
+  it("F11: after NOT_FOUND removes its row, focus rests on the page title, never the body, until the list settles", async () => {
+    await page();
+    const dialog = await openPostAt(0);
+    let calls = 0;
+    api.recurring.sinceLastRun.mockImplementation(() => {
+      calls += 1;
+      return calls === 1 ? Promise.resolve([...pending]) : new Promise(() => {});
+    });
+    api.recurring.post.mockImplementationOnce(() => {
+      pending = pending.slice(1);
+      return Promise.reject(new ApiError("NOT_FOUND", "gone"));
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus();
   });
 });
 

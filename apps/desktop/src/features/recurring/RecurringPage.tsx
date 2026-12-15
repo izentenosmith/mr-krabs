@@ -96,16 +96,27 @@ export function RecurringPage() {
     // After Radix's own close focus (it restores in a timeout too, F15).
     setTimeout(() => {
       const active = document.activeElement;
-      const untouched = !active || active === document.body || active === opener || !active.isConnected;
+      // The page title is where focus rests when the opener is gone (restAfterClose, R11 d).
+      const untouched =
+        !active || active === document.body || active === opener || active === title.current || !active.isConnected;
       if (!untouched) return; // the user moved focus meanwhile (R10)
       const el = target();
       if (el) el.focus();
+      // The target is not shown (a failed refetch): focus rests on the opener, else the title.
+      else if (opener?.isConnected) opener.focus();
       else focusPageTitle();
     }, 0);
   }, [focusRequest, settled]);
   const requestFocus = useCallback((target: () => HTMLElement | null, opener: HTMLElement | null) => {
     setFocusRequest({ target, opener });
   }, []);
+  /** A dialog closed: focus rests on its opener while the refetch runs, or the page title if the
+   *  opener is gone (R6, R11 d); after Radix's own close focus, which runs in a timeout. */
+  const restAfterClose = (opener: HTMLElement) =>
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (!opener.isConnected && (!active || active === document.body || !active.isConnected)) focusPageTitle();
+    }, 0);
   const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
 
   // ---- dialogs ----
@@ -272,6 +283,7 @@ export function RecurringPage() {
     const id = occurrenceId(occurrence);
     const done = async (message?: string) => {
       setOccurrenceDialog(null);
+      restAfterClose(opener);
       if (message) toast.error(message);
       await Promise.all([refreshRecurring(), message ? null : writesTx ? refreshAfterTxWrite(qc) : null]);
       requestFocus(sinceTarget(index), opener);
