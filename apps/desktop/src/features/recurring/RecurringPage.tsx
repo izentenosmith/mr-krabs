@@ -159,14 +159,20 @@ export function RecurringPage() {
   };
   const removeSuggestion = (key: string) =>
     setSuggestions((s) => (s ? { ...s, items: s.items.filter((x) => x.key !== key) } : s));
-  const dismiss = async (s: RecurringSuggestionDto) => {
+  // R5: one Descartar at a time; R10: focus moves only if it is still on the pressed button.
+  const [dismissing, setDismissing] = useState<string | null>(null);
+  const dismiss = async (s: RecurringSuggestionDto, button: HTMLElement) => {
+    if (dismissing) return;
     const index = suggestions?.items.findIndex((x) => x.key === s.key) ?? -1;
+    setDismissing(s.key);
     try {
       await api.recurring.dismiss({ key: s.key });
       removeSuggestion(s.key);
-      requestFocus(suggestionTarget(index), document.activeElement as HTMLElement | null);
+      requestFocus(suggestionTarget(index), button);
     } catch (raw) {
       actionErrorToast(t, raw);
+    } finally {
+      setDismissing(null);
     }
   };
 
@@ -383,7 +389,8 @@ export function RecurringPage() {
             <SuggestionsList
               suggestions={suggestions.items}
               onCreate={(s, opener) => openEditor({ type: "suggestion", suggestion: s }, opener)}
-              onDismiss={(s) => void dismiss(s)}
+              onDismiss={(s, button) => void dismiss(s, button)}
+              dismissing={dismissing}
             />
           ) : (
             <p className="text-muted-foreground text-sm">

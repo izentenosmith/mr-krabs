@@ -851,3 +851,38 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
   });
 });
 
+describe("Iteration 2 minors", () => {
+  const detectWith = async (...items: RecurringSuggestionDto[]) => {
+    api.recurring.detect.mockResolvedValue(items);
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    return screen.findByRole("region", { name: "Sugerencias" });
+  };
+
+  it("F2: focus moved elsewhere while Descartar runs stays there (R10)", async () => {
+    let answer!: () => void;
+    api.recurring.dismiss.mockImplementation(() => new Promise<null>((r) => (answer = () => r(null))));
+    const card = await detectWith(suggestion("k1", "NETFLIX"), suggestion("k2", "SPOTIFY"));
+    const [first] = await within(card).findAllByRole("button", { name: "Descartar" });
+    first!.focus();
+    fireEvent.click(first!);
+    const elsewhere = within(rulesCard()).getByRole("button", { name: "Editar Luz" });
+    elsewhere.focus();
+    await act(async () => answer());
+    await waitFor(() => expect(within(card).queryByText("NETFLIX")).not.toBeInTheDocument());
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("F3: Descartar in flight is busy and a second press sends nothing (R4, R5)", async () => {
+    api.recurring.dismiss.mockImplementation(() => new Promise(() => {}));
+    const card = await detectWith(suggestion("k1", "NETFLIX"), suggestion("k2", "SPOTIFY"));
+    const [first, second] = await within(card).findAllByRole("button", { name: "Descartar" });
+    fireEvent.click(first!);
+    await waitFor(() => expect(first).toHaveAttribute("aria-busy", "true"));
+    expect(first).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(first!);
+    fireEvent.click(second!);
+    expect(api.recurring.dismiss).toHaveBeenCalledTimes(1);
+  });
+});

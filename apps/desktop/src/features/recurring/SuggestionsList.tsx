@@ -8,11 +8,13 @@ import { useRecurringText } from "./text";
 export interface SuggestionsListProps {
   suggestions: RecurringSuggestionDto[];
   onCreate: (s: RecurringSuggestionDto, opener: HTMLElement) => void;
-  onDismiss: (s: RecurringSuggestionDto) => void;
+  onDismiss: (s: RecurringSuggestionDto, button: HTMLElement) => void;
+  /** The suggestion whose Descartar is in flight (R4). */
+  dismissing?: string | null;
 }
 
 /** pages/recurring.md "Sugerencias": rows of 56px. Presentational. */
-export function SuggestionsList({ suggestions, onCreate, onDismiss }: SuggestionsListProps) {
+export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }: SuggestionsListProps) {
   const { t } = useTranslation();
   const text = useRecurringText();
   return (
@@ -47,7 +49,13 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss }: Suggestion
               <Button data-create size="sm" variant="outline" onClick={(e) => onCreate(s, e.currentTarget)}>
                 {t("recurring.suggestions.create")}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => onDismiss(s)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-busy={dismissing === s.key || undefined}
+                aria-disabled={dismissing === s.key || undefined}
+                onClick={(e) => onDismiss(s, e.currentTarget)}
+              >
                 {t("recurring.suggestions.dismiss")}
               </Button>
             </div>
