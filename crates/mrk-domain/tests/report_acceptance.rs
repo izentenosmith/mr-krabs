@@ -1250,9 +1250,9 @@ fn a_parent_of_the_other_kind_makes_the_category_a_root() {
 /// F2, as DEC-114 rules it for FX exchanges with a base side: a transfer touching a saving
 /// account in another currency is never half-counted — savings → foreign savings nets to 0,
 /// checking → foreign savings counts its base side — and nothing is left out. (Without a base
-/// side it is still left out whole: `fx_exchange_into_foreign_savings_counts_its_base_side_as_saved`.)
+/// side it is still left out: `an_exchange_with_no_base_side_stays_out_of_saved_in_every_view`.)
 #[test]
-fn a_transfer_with_a_non_base_saving_leg_is_left_out_whole() {
+fn an_exchange_into_foreign_savings_counts_its_base_side_once() {
     let mut b = book();
     b.data.accounts.push(ReportAccount {
         id: "usav".into(),
@@ -1412,7 +1412,7 @@ fn ranges_before_1970_are_refused() {
 /// F20, as DEC-114 rules it for FX exchanges with a base side: each saving leg counts in its
 /// own scope as ± the base side, so household + personal = combined still holds.
 #[test]
-fn a_foreign_saving_leg_in_any_scope_leaves_saved_out_in_every_view() {
+fn a_foreign_saving_leg_in_another_scope_counts_in_its_own_view_and_views_add_up() {
     let mut b = book();
     b.data.accounts.push(ReportAccount {
         id: "myusd".into(),
@@ -1618,4 +1618,45 @@ fn fx_exchange_into_foreign_savings_counts_its_base_side_as_saved() {
     let cf = cash_flow(&b2.data, &v, "2026-04-01", "2026-04-30").unwrap();
     assert_eq!(cf.total.saved, clp(0));
     assert_eq!(cf.excluded.len(), 2);
+}
+
+/// F20's guard for an exchange with no base side (DEC-114 counts only a base side): a
+/// USD → EUR exchange into a personal saving account stays out of saved in every view, and
+/// each view that sees its saving leg lists it as left out; household + personal = combined.
+#[test]
+fn an_exchange_with_no_base_side_stays_out_of_saved_in_every_view() {
+    let mut b = book();
+    for (id, kind, scope) in [
+        ("uchk", AccountKind::Checking, Scope::Household),
+        ("myeur", AccountKind::Savings, personal(ME)),
+    ] {
+        b.data.accounts.push(ReportAccount {
+            id: id.into(),
+            kind,
+            scope,
+        });
+    }
+    b.entry(
+        "2026-05-04",
+        false,
+        vec![
+            (Leg::Account("uchk".into()), usd(-1_000)),
+            (Leg::FxTrading, usd(1_000)),
+            (Leg::FxTrading, Money::new(-900, EUR)),
+            (Leg::Account("myeur".into()), Money::new(900, EUR)),
+        ],
+    );
+    let eur = [Excluded {
+        currency: EUR,
+        count: 1,
+    }];
+    for (view, excluded) in [
+        (View::Household, &[][..]),
+        (View::Personal, &eur[..]),
+        (View::Combined, &eur[..]),
+    ] {
+        let cf = cash_flow(&b.data, &viewer(view), "2026-05-01", "2026-05-31").unwrap();
+        assert_eq!(cf.total.saved, clp(0), "{view:?}");
+        assert_eq!(cf.excluded, excluded, "{view:?}");
+    }
 }
