@@ -896,4 +896,42 @@ describe("Iteration 2 minors", () => {
     await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
     expect(api.recurring.upsert.mock.calls[0]![0].recurrence).toEqual({ freq: "monthly", interval: 1, monthDay: null });
   });
+
+  const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
+    excluded: [],
+    converted: [],
+    items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
+  });
+
+  it("F8: Próximos failing on refetch swaps to Reintentar, which takes focus that was in the card", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockRejectedValue(new ApiError("INTERNAL", "x"));
+    renderApp("/", qc);
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    (await within(card).findByRole("link", { name: "Luz" })).focus();
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    expect(within(card).queryByRole("link", { name: "Luz" })).not.toBeInTheDocument();
+    await waitFor(() => expect(retry).toHaveFocus());
+  });
+
+  it("F9: a Próximos refetch returns focus by item id, and not after focus left to blank page", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockResolvedValueOnce(upItems(rule(), light, salary));
+    renderApp("/", qc);
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    (await within(card).findByRole("link", { name: "Sueldo" })).focus();
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    await within(card).findByRole("link", { name: "Arriendo" });
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
+    // A click on blank page area leaves the region: the next refetch moves nothing.
+    api.report.upcoming.mockResolvedValueOnce(upItems(salary));
+    const link = within(card).getByRole("link", { name: "Sueldo" });
+    fireEvent.blur(link, { relatedTarget: null });
+    link.blur();
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    await waitFor(() => expect(within(card).queryByRole("link", { name: "Luz" })).not.toBeInTheDocument());
+    expect(document.body).toHaveFocus();
+  });
 });
+

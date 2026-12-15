@@ -52,14 +52,19 @@ export function UpcomingCard() {
   // that left passes it to the nearest row, else "Ver recurrentes" (R10, R11 a).
   const card = useRef<HTMLElement>(null);
   const seeAll = useRef<HTMLAnchorElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
   const focused = useRef<{ key: string; index: number } | null>(null);
+  const failed = upcoming.isError && !notAvailable;
   useLayoutEffect(() => {
     const f = focused.current;
     if (!f || card.current?.contains(document.activeElement)) return;
     if (document.activeElement && document.activeElement !== document.body) return;
+    // The card swapped to "Reintentar" while focus was in it (dashboard.md Focus).
+    if (failed) return retry.current?.focus();
     const links = Array.from(card.current?.querySelectorAll<HTMLElement>("[data-upcoming]") ?? []);
-    (links[f.index] ?? links.at(-1) ?? seeAll.current)?.focus();
-  }, [upcoming.data]);
+    const same = links.find((l) => l.dataset.upcoming === f.key);
+    (same ?? links[f.index] ?? links.at(-1) ?? seeAll.current)?.focus();
+  }, [upcoming.data, failed]);
 
   return (
     <section
@@ -71,7 +76,10 @@ export function UpcomingCard() {
         focused.current = row ? { key: row.dataset.upcoming ?? "", index: Number(row.dataset.index) } : focused.current;
       }}
       onBlur={(e) => {
-        if (!card.current?.contains(e.relatedTarget as Node | null) && e.relatedTarget) focused.current = null;
+        // Focus left the region: to another element, or to blank page area (the window still has
+        // focus). Switching apps (window blur) keeps it (R10).
+        const to = e.relatedTarget as Node | null;
+        if (to ? !card.current?.contains(to) : document.hasFocus()) focused.current = null;
       }}
       className="bg-card flex flex-col gap-3 rounded-lg border p-4"
     >
@@ -79,10 +87,11 @@ export function UpcomingCard() {
         {t("upcoming.title")}
         <span className="text-muted-foreground ml-2 text-sm font-normal">{t("upcoming.days", { n: UPCOMING_DAYS })}</span>
       </h3>
-      {upcoming.isError && !notAvailable && (
-        <LoadError error={upcoming.error} onRetry={() => void upcoming.refetch()} />
-      )}
-      {upcoming.data ? (
+      {failed ? (
+        <LoadError error={upcoming.error} retryRef={retry} onRetry={() => void upcoming.refetch()} />
+      ) : notAvailable ? (
+        <NotAvailable />
+      ) : upcoming.data ? (
         items.length === 0 ? (
           <p className="text-muted-foreground text-sm">{t("upcoming.empty", { n: UPCOMING_DAYS })}</p>
         ) : (
@@ -131,9 +140,7 @@ export function UpcomingCard() {
             )}
           </ul>
         )
-      ) : notAvailable ? (
-        <NotAvailable />
-      ) : upcoming.isError ? null : (
+      ) : (
         <Loading />
       )}
       <div>
