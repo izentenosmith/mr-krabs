@@ -1003,3 +1003,42 @@ fn f10_unknown_to_and_archived_from_are_named_on_their_side() {
     assert_eq!(field(&e, "toAccountId"), None);
     assert_eq!(fx.env.counts(), before);
 }
+
+/// F11: the quote filter leaves other quotes out, `from` is inclusive, and rates of one date
+/// are ordered by base, then quote.
+#[test]
+fn f11_quote_filter_inclusive_from_and_same_date_order() {
+    let mut env = Env::new("f11");
+    env.upsert("USD", "EUR", "2026-12-03", "0,92");
+    env.upsert("USD", "CLP", "2026-12-03", "950");
+    env.upsert("EUR", "CLP", "2026-12-03", "1.010,5");
+    env.upsert("CLF", "CLP", "2026-12-01", "38.123,4567");
+    let keys = |rows: Vec<Value>| -> Vec<String> {
+        rows.iter()
+            .map(|r| {
+                format!(
+                    "{}/{} {}",
+                    r["base"].as_str().unwrap(),
+                    r["quote"].as_str().unwrap(),
+                    r["date"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        keys(env.list(json!({ "quote": "EUR" }))),
+        ["USD/EUR 2026-12-03"]
+    );
+    assert_eq!(
+        keys(env.list(json!({ "from": "2026-12-03" }))),
+        [
+            "EUR/CLP 2026-12-03",
+            "USD/CLP 2026-12-03",
+            "USD/EUR 2026-12-03"
+        ]
+    );
+    assert_eq!(
+        keys(env.list(json!({ "to": "2026-12-01" }))),
+        ["CLF/CLP 2026-12-01"]
+    );
+}
