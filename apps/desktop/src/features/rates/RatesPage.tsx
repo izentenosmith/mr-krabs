@@ -11,7 +11,7 @@ import { PageTitle, focusPageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { useSettings } from "@/features/settings/SettingsPage";
+import { useSettings } from "@/features/settings/useSettings";
 import { isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 

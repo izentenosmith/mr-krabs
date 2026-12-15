@@ -1,32 +1,19 @@
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { NetWorthPointDto } from "@mr-krabs/api-client";
 
 import { usePlotKeyboard } from "@/components/chart/usePlotKeyboard";
+import { createViewModeStore, type ViewMode } from "@/components/chart/useWindowViewMode";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { currentMonth } from "@/lib/period";
 
-type ViewMode = "chart" | "table";
-
 // "Gráfico | Tabla" is kept per window (net-worth.md), like Resumen's.
-let viewMode: ViewMode = "chart";
-const viewListeners = new Set<() => void>();
-
-export function setNetWorthView(next: ViewMode) {
-  viewMode = next;
-  for (const l of viewListeners) l();
-}
-
-function useViewMode(): [ViewMode, (mode: ViewMode) => void] {
-  const mode = useSyncExternalStore(
-    (l) => (viewListeners.add(l), () => viewListeners.delete(l)),
-    () => viewMode,
-  );
-  return [mode, setNetWorthView];
-}
+const viewStore = createViewModeStore();
+export const setNetWorthView = viewStore.set;
+const useViewMode = viewStore.useViewMode;
 
 /** MASTER §8 net worth → one line, `chart-1`. */
 const config = { net: { color: "var(--chart-1)" } } satisfies ChartConfig;

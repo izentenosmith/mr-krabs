@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
@@ -11,12 +11,8 @@ import { PageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-export const settingsKey = ["settings"] as const;
+import { settingsKey, useSettings } from "./useSettings";
 
-/** The household's settings (`settings_get`); shared by every page that needs the base currency. */
-export function useSettings() {
-  return useQuery({ queryKey: settingsKey, queryFn: () => api.settings.get() });
-}
 
 const MODES: { value: BudgetMode; label: "perInstallment" | "atPurchase" }[] = [
   { value: "per_installment", label: "perInstallment" },

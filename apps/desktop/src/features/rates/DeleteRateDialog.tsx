@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ApiError } from "@mr-krabs/api-client";
 
 import { FormError } from "@/components/form/FormError";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ApiError } from "@mr-krabs/api-client";
 
 export interface DeleteRateDialogProps {
   /** The rate's date as shown ("12 nov 2026"). */

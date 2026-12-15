@@ -1,32 +1,19 @@
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { CashFlowMonthDto } from "@mr-krabs/api-client";
 
 import { usePlotKeyboard } from "@/components/chart/usePlotKeyboard";
+import { createViewModeStore, type ViewMode } from "@/components/chart/useWindowViewMode";
 import { ReportAmount, creditSuffix } from "@/components/report/ReportAmount";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
-type ViewMode = "chart" | "table";
-
 // "Gráfico | Tabla" is kept per window (dashboard.md), like the shown month.
-let viewMode: ViewMode = "chart";
-const viewListeners = new Set<() => void>();
-
-export function setCashFlowView(next: ViewMode) {
-  viewMode = next;
-  for (const l of viewListeners) l();
-}
-
-function useViewMode(): [ViewMode, (mode: ViewMode) => void] {
-  const mode = useSyncExternalStore(
-    (l) => (viewListeners.add(l), () => viewListeners.delete(l)),
-    () => viewMode,
-  );
-  return [mode, setCashFlowView];
-}
+const viewStore = createViewModeStore();
+export const setCashFlowView = viewStore.set;
+const useViewMode = viewStore.useViewMode;
 
 /** MASTER §8.1: series colors as tokens, in this order; Flujo libre is a foreground line. */
 const config = {
