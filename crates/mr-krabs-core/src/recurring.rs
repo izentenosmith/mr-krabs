@@ -933,23 +933,6 @@ impl App {
         }
     }
 
-    fn names(&self) -> Result<Names, ApiError> {
-        Ok(Names {
-            accounts: self
-                .store
-                .accounts()?
-                .into_iter()
-                .map(|a| (a.id, a.name))
-                .collect(),
-            categories: self
-                .store
-                .category_rows()?
-                .into_iter()
-                .map(|c| (c.id, c.name))
-                .collect(),
-        })
-    }
-
     fn rule_dto(&self, rule: &Rule, names: &Names) -> Result<RecurringRuleDto, ApiError> {
         let name_of =
             |map: &BTreeMap<String, String>, id: &str| map.get(id).cloned().unwrap_or_default();

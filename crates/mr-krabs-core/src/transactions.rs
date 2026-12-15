@@ -109,20 +109,7 @@ impl App {
                     .or_default()
                     .push(stored_leg(p)?);
             }
-            let names = Names {
-                accounts: self
-                    .store
-                    .accounts()?
-                    .into_iter()
-                    .map(|a| (a.id, a.name))
-                    .collect(),
-                categories: self
-                    .store
-                    .category_rows()?
-                    .into_iter()
-                    .map(|c| (c.id, c.name))
-                    .collect(),
-            };
+            let names = self.names()?;
             let items = entries
                 .iter()
                 .map(|e| {
@@ -367,6 +354,24 @@ impl App {
             .subtree(id)
             .map(|ids| ids.into_iter().map(str::to_owned).collect())
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no category {id}")))
+    }
+
+    /// Display names of every account and category, for rows.
+    pub(crate) fn names(&self) -> Result<Names, ApiError> {
+        Ok(Names {
+            accounts: self
+                .store
+                .accounts()?
+                .into_iter()
+                .map(|a| (a.id, a.name))
+                .collect(),
+            categories: self
+                .store
+                .category_rows()?
+                .into_iter()
+                .map(|c| (c.id, c.name))
+                .collect(),
+        })
     }
 
     /// Validates `entry` against the live accounts and categories it posts to and writes it,
