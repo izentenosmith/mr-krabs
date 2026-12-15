@@ -339,67 +339,14 @@ impl App {
                 Some(id) => Some(self.live_rule(id, "id")?),
                 None => None,
             };
-            let mut f = Fields::default();
-            let name = f.name("name", &input.name, NAME_MAX);
-            let description =
-                f.optional("description", input.description.as_deref(), DESCRIPTION_MAX);
-            let start = input.start_date.parse::<Date>().ok();
-            if start.is_none() {
-                f.add("startDate", "invalidDate");
-            }
-            let rec = Recurrence::new(
-                freq_of(input.recurrence.freq),
-                input.recurrence.interval,
-                input.recurrence.month_day,
-            )
-            .map_err(|e| {
-                let field = match e {
-                    RecurrenceError::Interval => "recurrence.interval",
-                    _ => "recurrence.monthDay",
-                };
-                f.add(field, "outOfRange");
-            })
-            .ok();
-            let window = input.window_days.unwrap_or(0);
-            if rec.is_some_and(|r| r.check_window(u32::from(window)).is_err()) {
-                f.add("windowDays", "outOfRange");
-            }
-            let kind_fits = matches!(
-                (input.kind, &input.template),
-                (
-                    RecurringKind::Bill | RecurringKind::Subscription,
-                    RecurringTemplateInput::Expense(_)
-                ) | (RecurringKind::Income, RecurringTemplateInput::Income(_))
-                    | (RecurringKind::Transfer, RecurringTemplateInput::Transfer(_))
-            );
-            if !kind_fits {
-                f.add("kind", "mismatch");
-            }
-            f.finish()?;
-            let (Some(start), Some(rec)) = (start, rec) else {
-                return Err(ApiError::internal("checked fields"));
-            };
-            let rec = rec.anchored(start);
-            let next = rec
-                .first_on_or_after(start)
-                .ok_or_else(|| ApiError::validation("no occurrence on or after the start"))?;
+            let fields = checked_fields(&input)?;
             let (currency, legs) = self.template_legs(&input.template)?;
             let expectation = match &input.amount {
                 Some(a) => Some(expectation_of(a, &currency)?),
                 None => None,
             };
             let id = existing.as_ref().map_or_else(new_id, |r| r.row.id.clone());
-            let row = rule_row(
-                &id,
-                name,
-                wire(input.kind),
-                rec,
-                window,
-                expectation,
-                &currency,
-                description.unwrap_or_else(|| input.name.trim().to_owned()),
-                next,
-            );
+            let row = rule_row(&id, &fields, expectation, &currency);
             let legs: Vec<TemplateLegRow> = legs
                 .into_iter()
                 .zip([
@@ -1121,33 +1068,93 @@ fn expectation_of(a: &AmountExpectationInput, currency: &str) -> Result<Expectat
     })
 }
 
-/// The row a rule is stored as (`auto_post` stays 0, DEC-100).
-#[allow(clippy::too_many_arguments)]
-fn rule_row(
-    id: &str,
+/// A rule's own fields, checked (each error on the field it concerns).
+struct RuleFields {
     name: String,
     kind: String,
+    description: String,
+    /// Anchored at the start, so a month-end clamp never drifts.
     rec: Recurrence,
     window: u16,
+    /// The first occurrence on or after the start: the rule's `next_date`.
+    next: Date,
+}
+
+fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
+    let mut f = Fields::default();
+    let name = f.name("name", &input.name, NAME_MAX);
+    let description = f.optional("description", input.description.as_deref(), DESCRIPTION_MAX);
+    let start = input.start_date.parse::<Date>().ok();
+    if start.is_none() {
+        f.add("startDate", "invalidDate");
+    }
+    let rec = Recurrence::new(
+        freq_of(input.recurrence.freq),
+        input.recurrence.interval,
+        input.recurrence.month_day,
+    )
+    .map_err(|e| {
+        let field = match e {
+            RecurrenceError::Interval => "recurrence.interval",
+            _ => "recurrence.monthDay",
+        };
+        f.add(field, "outOfRange");
+    })
+    .ok();
+    let window = input.window_days.unwrap_or(0);
+    if rec.is_some_and(|r| r.check_window(u32::from(window)).is_err()) {
+        f.add("windowDays", "outOfRange");
+    }
+    let kind_fits = matches!(
+        (input.kind, &input.template),
+        (
+            RecurringKind::Bill | RecurringKind::Subscription,
+            RecurringTemplateInput::Expense(_)
+        ) | (RecurringKind::Income, RecurringTemplateInput::Income(_))
+            | (RecurringKind::Transfer, RecurringTemplateInput::Transfer(_))
+    );
+    if !kind_fits {
+        f.add("kind", "mismatch");
+    }
+    f.finish()?;
+    let (Some(start), Some(rec)) = (start, rec) else {
+        return Err(ApiError::internal("checked fields"));
+    };
+    let rec = rec.anchored(start);
+    let next = rec
+        .first_on_or_after(start)
+        .ok_or_else(|| ApiError::validation("no occurrence on or after the start"))?;
+    Ok(RuleFields {
+        description: description.unwrap_or_else(|| name.clone()),
+        name,
+        kind: wire(input.kind),
+        rec,
+        window,
+        next,
+    })
+}
+
+/// The row a rule is stored as (`auto_post` stays 0, DEC-100).
+fn rule_row(
+    id: &str,
+    f: &RuleFields,
     expectation: Option<Expectation>,
     currency: &str,
-    description: String,
-    next: Date,
 ) -> RecurringRuleRow {
     let mut row = RecurringRuleRow {
         id: id.to_owned(),
-        name,
-        kind,
-        rrule: rec.to_rrule(),
-        window_days: i64::from(window),
+        name: f.name.clone(),
+        kind: f.kind.clone(),
+        rrule: f.rec.to_rrule(),
+        window_days: i64::from(f.window),
         amount_mode: None,
         expected_minor: None,
         tolerance_pct: None,
         expected_min_minor: None,
         expected_max_minor: None,
         currency_code: Some(currency.to_owned()),
-        description,
-        next_date: next.to_string(),
+        description: f.description.clone(),
+        next_date: f.next.to_string(),
         deleted: false,
     };
     match expectation {
