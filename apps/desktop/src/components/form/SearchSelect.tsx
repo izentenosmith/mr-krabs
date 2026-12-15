@@ -1,0 +1,82 @@
+import { useState, type ComponentPropsWithoutRef } from "react";
+import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
+
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+
+import { controlClass } from "./Field";
+
+export interface SearchSelectOption {
+  value: string;
+  label: string;
+}
+
+export interface SearchSelectProps
+  extends Omit<ComponentPropsWithoutRef<"button">, "value" | "onChange" | "children"> {
+  value: string;
+  onChange: (value: string) => void;
+  options: SearchSelectOption[];
+  /** Shown when `value` matches no option. */
+  placeholder: string;
+  searchPlaceholder: string;
+  emptyText: string;
+}
+
+/**
+ * Searchable select for long lists (MASTER §7.1): shadcn's combobox, a Popover + Command.
+ * The trigger takes `Field`'s `id` and aria props, so the label names it.
+ */
+export function SearchSelect({
+  value,
+  onChange,
+  options,
+  placeholder,
+  searchPlaceholder,
+  emptyText,
+  className,
+  ...trigger
+}: SearchSelectProps) {
+  const [open, setOpen] = useState(false);
+  const selected = options.find((o) => o.value === value);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          className={cn(controlClass, "flex items-center justify-between gap-2 text-left", className)}
+          {...trigger}
+        >
+          <span className={cn("truncate", !selected && "text-muted-foreground")}>
+            {selected?.label ?? placeholder}
+          </span>
+          <ChevronsUpDownIcon aria-hidden className="size-4 shrink-0 opacity-50" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
+        <Command>
+          <CommandInput placeholder={searchPlaceholder} />
+          <CommandList>
+            <CommandEmpty>{emptyText}</CommandEmpty>
+            {options.map((o) => (
+              <CommandItem
+                key={o.value}
+                value={o.value}
+                keywords={[o.label]}
+                onSelect={() => {
+                  onChange(o.value);
+                  setOpen(false);
+                }}
+              >
+                <CheckIcon aria-hidden className={cn("size-4", o.value === value ? "opacity-100" : "opacity-0")} />
+                {o.label}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}

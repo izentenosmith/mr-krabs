@@ -17,6 +17,7 @@ describe("categoryOptions", () => {
       n("z", "Archivada raíz", [], { isArchived: true }),
     ];
     expect(categoryOptions(tree)).toEqual([
+      { id: "h", name: "Hogar", group: "Hogar", groupId: "h" }, // the group itself first (DEC-55)
       { id: "h1", name: "Arriendo", group: "Hogar", groupId: "h" },
       { id: "h2", name: "Servicios", group: "Hogar", groupId: "h" },
       { id: "h21", name: "Servicios › Luz", group: "Hogar", groupId: "h" },
@@ -37,6 +38,6 @@ describe("categoryOptions groups", () => {
       n("r1", "Hogar", [n("a", "Arriendo")]),
       n("r2", "Hogar", [n("b", "Luz")]),
     ]);
-    expect(opts.map((o) => o.groupId)).toEqual(["r1", "r2"]);
+    expect(opts.map((o) => o.groupId)).toEqual(["r1", "r1", "r2", "r2"]);
   });
 });

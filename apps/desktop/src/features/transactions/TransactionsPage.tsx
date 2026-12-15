@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -8,26 +8,49 @@ import {
   ApiError,
   type NewTxInput,
   type TxDetailDto,
-  type CategoryKind,
   type TxRowDto,
   type View,
 } from "@mr-krabs/api-client";
 
-import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
-import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 
+import { categoryName } from "./categoryOptions";
+import { DrillDownLine } from "./DrillDownLine";
+import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { StateBlock } from "./StateBlock";
-import { categoryOptions } from "./categoryOptions";
 import { TransactionsTable } from "./TransactionsTable";
-import { AccountOptions, TxDialog, type CategoryOptions } from "./TxDialog";
+import { AccountOptions, TxDialog } from "./TxDialog";
+import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
+
+/** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
+export interface TxFilter {
+  categoryId?: string;
+  from?: string;
+  to?: string;
+}
+
+/** The drill-down as the link gave it, for the filter line's words (at most one period). */
+export interface DrillDown {
+  categoryId?: string;
+  day?: string;
+  month?: string;
+  year?: string;
+}
 
 export interface TransactionsPageProps {
   accountId?: string;
-  onAccountIdChange: (accountId: string | undefined) => void;
+  filter?: TxFilter;
+  drillDown?: DrillDown;
+  onAccountIdChange: (accountId: string | undefined, options?: { replace?: boolean }) => void;
+  /** Removes the drill-down from the URL, keeping the account filter (DEC-61). */
+  onClearDrillDown?: () => void;
 }
+
+const NO_FILTER: TxFilter = {};
 
 const PAGE_SIZE = 100; // design Q8
 const NO_ROWS: TxRowDto[] = [];
@@ -35,78 +58,76 @@ const NO_ROWS: TxRowDto[] = [];
 const VIEW: View = "combined";
 const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
-/** One kind's live category tree for the picker (REQ-13). */
-const treeQuery = (kind: CategoryKind) => ({
-  queryKey: ["categories", "tree", kind] as const,
-  queryFn: () => api.category.tree({ kind }),
-});
-
-/** A failed load: the code's copy (MASTER §7.1) and a retry. */
-function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <ErrorAlert>
-        <p>{t(errorCopyKey(ApiError.from(error).code))}</p>
-      </ErrorAlert>
-      <Button variant="outline" onClick={onRetry}>
-        {t("shell.retry")}
-      </Button>
-    </div>
-  );
-}
-
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
 
-export function TransactionsPage({ accountId, onAccountIdChange }: TransactionsPageProps) {
+export function TransactionsPage({
+  accountId,
+  filter = NO_FILTER,
+  drillDown,
+  onAccountIdChange,
+  onClearDrillDown,
+}: TransactionsPageProps) {
   const { t } = useTranslation();
+  const names = usePeriodNames();
+  const title = useRef<HTMLHeadingElement>(null);
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
   const close = (key: number) => setDialog((d) => (d?.key === key ? null : d));
-  const accounts = useQuery({
-    // Same key and arguments as the accounts sidebar (S6), so both share one cache entry.
-    queryKey: [...accountsKey, "list", { includeArchived: false }],
-    queryFn: () => api.account.list({ view: VIEW, includeArchived: false }),
-  });
-  const accountOptions = accounts.data?.map((s) => s.account) ?? [];
-  // The category picker's live trees, one per kind (REQ-13).
-  const expenseTree = useQuery(treeQuery("expense"));
-  const incomeTree = useQuery(treeQuery("income"));
-  // A dialog opens only once the trees have answered, so its category defaults and the
-  // type-switch rule see the real lists (X-13 F2).
-  const treesSettled = !expenseTree.isPending && !incomeTree.isPending;
-  const categories = useMemo<CategoryOptions>(
-    () => ({
-      expense: expenseTree.data ? categoryOptions(expenseTree.data) : undefined,
-      income: incomeTree.data ? categoryOptions(incomeTree.data) : undefined,
-    }),
-    [expenseTree.data, incomeTree.data],
-  );
+  const { accounts, accountOptions, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
   const list = useInfiniteQuery({
-    queryKey: ["tx", "list", { accountId }],
+    queryKey: [...txListKey, { accountId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view: VIEW, accountId, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view: VIEW, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
   // Stable across renders that don't change the pages, so the table keeps its row model (F31).
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [list.data]);
-  // What the toolbar and dialog need besides the list; a failure (not NOT_IMPLEMENTED,
-  // which isn't an error) shows one alert instead of silently empty selects.
-  const support = [accounts, expenseTree, incomeTree];
-  const supportFailure = support.find((q) => q.isError && !isNotImplemented(q.error));
   // Q12: the core answers NOT_IMPLEMENTED until the transactions slice lands.
   const notAvailable = list.isError && isNotImplemented(list.error);
 
-  // Balances and lists change with every write (sidebar balances live under "accounts").
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["tx"] }),
-      queryClient.invalidateQueries({ queryKey: accountsKey }),
-    ]);
+  // The filter line's words (pages/transactions.md, DEC-61). The category is named from the
+  // trees; an id both trees answered without "no longer exists"; while a tree can't answer
+  // (failed or not available) it is "una categoría", so the filter is never silent
+  // (Q-u3-filterline-1). Only a tree's first load holds the line back: a failed tree being
+  // fetched again is pending once more, but the line it showed stays.
+  const period = drillDown?.day
+    ? names.dayInText(drillDown.day)
+    : drillDown?.month
+      ? names.inText(drillDown.month)
+      : drillDown?.year;
+  const categoryId = drillDown?.categoryId;
+  const named =
+    categoryId === undefined
+      ? undefined
+      : (categoryName(trees.expense.data ?? [], categoryId) ?? categoryName(trees.income.data ?? [], categoryId));
+  const category =
+    categoryId === undefined || named !== undefined
+      ? named
+      : trees.expense.isSuccess && trees.income.isSuccess
+        ? t("tx.unknownCategory")
+        : firstLoad(trees.expense) || firstLoad(trees.income)
+          ? undefined
+          : t("tx.someCategory");
+  const lineShown = !!onClearDrillDown && (categoryId !== undefined ? category !== undefined : period !== undefined);
+  const clearDrillDown = () => {
+    onClearDrillDown?.();
+    title.current?.focus(); // the line goes away: focus isn't lost with it
+  };
+
+  // Lists, balances and reports change with every write; one page refetched per list (F8).
+  const refresh = () => refreshAfterTxWrite(queryClient);
+
+  // An account id the household doesn't have (deleted, or a stale link) would filter the
+  // list while the select shows "Todas las cuentas": drop it once the accounts are known (F33).
+  const unknownAccount =
+    accountId !== undefined && accounts.isSuccess && !accountOptions.some((a) => a.id === accountId);
+  useEffect(() => {
+    if (unknownAccount) onAccountIdChange(undefined, { replace: true });
+  }, [unknownAccount, onAccountIdChange]);
 
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
   const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));
@@ -172,7 +193,9 @@ export function TransactionsPage({ accountId, onAccountIdChange }: TransactionsP
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
-        <h2 className="text-xl font-semibold">{t("tx.title")}</h2>
+        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+          {t("tx.title")}
+        </h2>
         <label htmlFor="tx-filter" className="sr-only">
           {t("tx.filterLabel")}
         </label>
@@ -190,6 +213,7 @@ export function TransactionsPage({ accountId, onAccountIdChange }: TransactionsP
           {t("tx.new")}
         </Button>
       </header>
+      {lineShown && <DrillDownLine category={category} period={period} onClear={clearDrillDown} />}
       {supportFailure && !notAvailable && (
         // One alert for every failed load; its retry retries them all (F43).
         <LoadError

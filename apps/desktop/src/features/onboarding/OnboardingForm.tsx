@@ -7,16 +7,15 @@ import type { HouseholdInput } from "@mr-krabs/api-client";
 import { Button } from "@/components/ui/button";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { requiredText } from "@/components/form/required";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 
-const required = (s: string) => s.trim().length > 0;
-
 // Shape only; the core validates the values (CLAUDE.md rule 5).
 const schema = z.object({
-  name: z.string().refine(required, "errors.field.required"),
-  myName: z.string().refine(required, "errors.field.required"),
+  name: requiredText(),
+  myName: requiredText(),
   baseCurrency: z.enum(CURRENCIES),
 });
 type FormValues = z.infer<typeof schema>;

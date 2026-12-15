@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 **Mr Krabs** — local-first personal & household finance desktop app for macOS. Tauri v2 shell, Rust core, SQLite storage, React + shadcn/ui frontend, P2P LAN sync between two devices. $0 infrastructure, no servers. Default currency **CLP** (configurable; USD, EUR, UF/CLF built in). UI language es-CL first.
 
-**Status:** M0 (foundation) and M1 (vertical slice: household onboarding, accounts with balances, expense/income/transfer transactions, change log from the first write, ES/EN UI) are done; the M1 journey is proved end to end through the devserver (`apps/devserver/src/journey.rs`). M2 has not started. Follow `docs/07-roadmap.md` in order; do not start a new milestone unless asked.
+**Status:** M0 (foundation) and M1 (vertical slice: household onboarding, accounts with balances, expense/income/transfer transactions, change log from the first write, ES/EN UI) are done; the M1 journey is proved end to end through the devserver (`apps/devserver/src/journey.rs`). M2 (categories, budgets, plan-vs-real) is done: every M2 command and page (budget, calendar, dashboard, categories) is merged, and a month is proved end to end through the devserver (`apps/devserver/src/journey_m2.rs`); its open follow-ups are listed in `docs/07-roadmap.md`. Follow `docs/07-roadmap.md` in order; do not start a new milestone unless asked.
 
 ## Non-negotiable architecture rules
 
@@ -25,10 +25,11 @@ Decisions are recorded in `docs/adr/`. If a change contradicts an ADR, write a n
 
 ```
 crates/
-  mrk-money/       Money, CurrencyCode, es-CL parse/format, allocation (only dep: thiserror)
+  mrk-money/       Money, CurrencyCode, es-CL parse/format, allocation, FX rate + convert
+                   (deps: thiserror, rust_decimal)
   mrk-domain/      Pure ledger rules (balanced double entry, classify)
   mrk-store/       rusqlite Store + embedded migrations
-  mrk-import/      Statement import helpers
+  mrk-import/      Statement import helpers, rate CSV (`fecha;valor`) parser
   mrk-ai/          Optional AI provider types (off by default)
   mrk-sync/        HLC (change log/protocol later)
   mr-krabs-core/   App facade, DTOs (api.rs), command catalogue (commands.rs)

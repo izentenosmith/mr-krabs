@@ -293,12 +293,12 @@ describe("S6 account dialog", () => {
 });
 
 describe("S6 shell", () => {
-  it("renders the existing home page inside the layout outlet, next to the sidebar", async () => {
+  // The home page is Resumen since M2 (Q-ui-calendar-dashboard-2); the M0 health widgets left it.
+  it("renders the home page inside the layout outlet, next to the sidebar", async () => {
     renderApp("/");
     expect(await screen.findByRole("region", { name: "Cuentas" })).toBeInTheDocument();
     const main = screen.getByRole("main");
-    expect(await within(main).findByText("En línea")).toBeInTheDocument();
-    expect(within(main).getByText("en memoria")).toBeInTheDocument();
+    expect(await within(main).findByRole("heading", { name: "Resumen" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Principal" })).toBeInTheDocument();
   });
 });

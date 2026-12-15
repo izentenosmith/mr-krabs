@@ -1,6 +1,13 @@
 //! Statement import (see `docs/06-statement-ingestion.md`).
 //!
-//! M0 ships the description normalizer used for dedup fingerprints and payee rules.
+//! M0 ships the description normalizer used for dedup fingerprints and payee rules;
+//! M4 adds the exchange-rate CSV parser ([`parse_rate_csv`]).
+
+mod rate_csv;
+
+pub use rate_csv::{
+    MAX_RATE_CSV_BYTES, MAX_RATE_CSV_ROWS, RateCsvError, RateCsvProblem, RateRow, parse_rate_csv,
+};
 
 /// Normalizes a bank description for matching: uppercase, accents folded, punctuation
 /// and digit runs (dates, references, cuotas) collapsed, single spaces.

@@ -683,9 +683,8 @@ fn c15_category_tree_has_user_rows_any_depth_flags_archived_and_drops_deleted_an
     let cinema = seed_id("expense.leisure.cinema");
     let delivery = seed_id("expense.food.delivery");
     env.app.category_delete(&cinema, None).unwrap();
-    env.app
-        .category_delete(&delivery, Some(&seed_id("expense.food.restaurants")))
-        .unwrap();
+    // Merged into a live category: an archived one refuses new uses, merges included (X-29).
+    env.app.category_delete(&delivery, Some(&sup)).unwrap();
 
     let nodes = flatten(&env.ok("category_tree", json!({ "query": { "kind": "expense" } })));
     let organic = node(&nodes, "organic").expect("user sub-category at depth 3");
@@ -979,7 +978,15 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
         );
     }
     for name in COMMANDS {
-        if ["app_health", "app_bootstrap", "settings_get"].contains(name) {
+        if [
+            "app_health",
+            "app_bootstrap",
+            "settings_get",
+            "recurring_list",
+            "recurring_since_last_run",
+        ]
+        .contains(name)
+        {
             continue; // take no arguments
         }
         let e = env.err(

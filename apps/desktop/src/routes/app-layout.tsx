@@ -3,14 +3,21 @@ import { useTranslation } from "react-i18next";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
+import { cn } from "@/lib/utils";
+import { useIsGridPage } from "@/routes/grid-page";
 import { navItems } from "@/routes/nav";
 
 /** App shell: 240px sidebar (brand, nav, accounts) and the content outlet (MASTER §5). */
 export function AppLayout() {
   const { t } = useTranslation();
+  // A grid page is bounded to the window: its grid region scrolls inside itself, the window
+  // doesn't (MASTER §5, DEC-48). Other pages keep window scroll.
+  const gridPage = useIsGridPage();
   return (
-    <div className="bg-background text-foreground flex min-h-screen">
-      <aside className="bg-muted z-20 flex w-60 shrink-0 flex-col gap-6 border-r p-3">
+    <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>
+      <aside
+        className={cn("bg-muted z-20 flex w-60 shrink-0 flex-col gap-6 border-r p-3", gridPage && "overflow-y-auto")}
+      >
         <div className="flex items-center gap-2 px-2 pt-1">
           <img src="/favicon.png" alt="" className="size-5" />
           <span className="text-sm font-semibold">{t("shell.brand")}</span>
@@ -23,6 +30,8 @@ export function AppLayout() {
                   to={item.to}
                   className="hover:bg-accent flex h-8 items-center gap-2 rounded-md border-l-[3px] border-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   activeProps={{ className: "bg-accent border-brand font-medium" }}
+                  // "/" (Resumen) is a prefix of every path: it is current only on itself.
+                  activeOptions={{ exact: item.to === "/" }}
                 >
                   <item.icon className="size-4" aria-hidden />
                   {t(item.labelKey)}
@@ -34,7 +43,12 @@ export function AppLayout() {
         <AccountsSidebarContainer />
         <LanguageToggle className="mt-auto self-end" />
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col gap-6 p-8">
+      <main
+        data-layout={gridPage ? "grid-page" : "page"}
+        // `overflow-auto`, not hidden: in a window smaller than the page needs (Tauri allows
+        // 900×600) the content scrolls here instead of being clipped. The window never scrolls.
+        className={cn("flex min-w-0 flex-1 flex-col gap-6 p-8", gridPage && "min-h-0 overflow-auto")}
+      >
         <Outlet />
       </main>
     </div>
