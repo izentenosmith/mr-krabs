@@ -37,8 +37,20 @@ export function errorCopyKey(code: ErrorCode | string) {
  */
 export function fieldMessage(t: TFunction, key: string | undefined) {
   if (!key) return undefined;
+  if (AWAITING_COPY.has(key)) return t("errors.code.VALIDATION");
   return hasFieldCopy(key) ? t(key as "errors.field.unknown") : t("errors.field.unknown");
 }
+
+/**
+ * R1's recurring field codes whose copy the owner has yet to write (Q-ui-recurring-5): until a
+ * DEC gives it, each reads as the generic VALIDATION copy under its field. The owner's copy
+ * goes in `errors.field.*` in both languages and its key leaves this list.
+ */
+const AWAITING_COPY = new Set(
+  ["notActionable", "notOccurrence", "noLaterOccurrence", "notCandidate", "mismatch", "rangeOrder", "invalidRange", "notTemplate"].map(
+    (c) => `errors.field.${c}`,
+  ),
+);
 
 /** Only `errors.field.*` keys with copy: a value naming any other key reads as generic. */
 function hasFieldCopy(key: string) {
