@@ -1030,5 +1030,30 @@ describe("Iteration 2 minors", () => {
     await waitFor(() => expect(within(dialog).getByLabelText("Cuenta")).toHaveValue("acc-1"));
     expect(within(dialog).getByLabelText("Categoría")).toHaveValue("cat-util");
   });
+
+  it("F18: saving an edit of a rule in the middle of the list focuses that rule's name, by its id", async () => {
+    api.recurring.upsert.mockImplementationOnce((input: { id?: string; name: string }) => {
+      rules = rules.map((r) => (r.id === input.id ? { ...r, name: input.name } : r));
+      return Promise.resolve(rules.find((r) => r.id === input.id)!);
+    });
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Luz hogar" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(within(rulesCard()).getByRole("button", { name: "Editar Luz hogar" })).toHaveFocus());
+  });
+
+  it("F20: the banner's status region is filled once per launch, even when the count changes", async () => {
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    const two = "Tienes 2 movimientos recurrentes pendientes desde la última vez.";
+    await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === two)).toBe(true));
+    pending = [...pending, occ(salary, "2026-12-31")];
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring", "sinceLastRun"] }));
+    await screen.findByText("Tienes 3 movimientos recurrentes pendientes desde la última vez.", { selector: "p" });
+    expect(screen.getAllByRole("status").some((r) => r.textContent === two)).toBe(true);
+    expect(screen.getAllByRole("status").some((r) => r.textContent?.includes("Tienes 3"))).toBe(false);
+  });
 });
 
