@@ -972,3 +972,34 @@ fn f9_an_exchange_into_the_same_account_is_refused() {
     );
     assert_eq!(fx.env.counts(), before);
 }
+
+/// F10: a refused account is named on its own side: an unknown `to`, an archived `from`.
+#[test]
+fn f10_unknown_to_and_archived_from_are_named_on_their_side() {
+    let mut fx = fx_env("f10");
+    let unknown = "01890000-0000-7000-8000-000000000000";
+    let (checking, card) = (fx.checking.clone(), fx.card_usd.clone());
+    let e = fx.env.err(
+        "tx_create",
+        exchange(&checking, money("1.000", "CLP"), unknown, money("1", "USD")),
+    );
+    assert_eq!(e.code, ErrorCode::NotFound);
+    assert_eq!(
+        field(&e, "toAccountId"),
+        Some("errors.field.notFound".into())
+    );
+    assert_eq!(field(&e, "fromAccountId"), None);
+    fx.env.ok("account_archive", json!({ "id": checking }));
+    let before = fx.env.counts();
+    let e = fx.env.err(
+        "tx_create",
+        exchange(&checking, money("1.000", "CLP"), &card, money("1", "USD")),
+    );
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert_eq!(
+        field(&e, "fromAccountId"),
+        Some("errors.field.archived".into())
+    );
+    assert_eq!(field(&e, "toAccountId"), None);
+    assert_eq!(fx.env.counts(), before);
+}
