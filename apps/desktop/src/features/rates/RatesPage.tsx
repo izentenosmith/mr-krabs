@@ -132,6 +132,9 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     else focusPageTitle();
   }, [target, focusReturned, list.isFetching, list.dataUpdatedAt, list.errorUpdatedAt, list.data]);
 
+  /** The shown pair; the actions that open a dialog are enabled only once both are known. */
+  const pair = (): Pair => ({ currency: currency!, base: base! });
+
   const afterWrite = (date: string, gone: boolean) => {
     setTarget({ date, gone, order: order(), since: Date.now() - 1 });
     void refetch();
@@ -186,12 +189,12 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
             ref={importButton}
             variant="outline"
             disabled={!actionsEnabled}
-            onClick={(e) => open({ type: "import", currency: currency!, base: base! }, { el: e.currentTarget })}
+            onClick={(e) => open({ type: "import", ...pair() }, { el: e.currentTarget })}
           >
             <Upload aria-hidden />
             {t("rates.import")}
           </Button>
-          <Button ref={newButton} disabled={!actionsEnabled} onClick={(e) => open({ type: "new", currency: currency!, base: base! }, { el: e.currentTarget })}>
+          <Button ref={newButton} disabled={!actionsEnabled} onClick={(e) => open({ type: "new", ...pair() }, { el: e.currentTarget })}>
             <Plus aria-hidden />
             {t("rates.new")}
           </Button>
@@ -209,18 +212,18 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
           </div>
         ) : (
           <>
-          {list.isError && !list.isFetching && !listNotAvailable && (
-            <LoadError error={list.error} onRetry={() => void list.refetch()} />
-          )}
-          <RatesTable
-            ref={rows}
-            rates={list.data}
-            currencyLabel={label(currency!)}
-            busy={list.isFetching}
-            menuButtons={menuButtons.current}
-            onEdit={(rate) => open({ type: "edit", rate, currency: currency!, base: base! }, { date: rate.date })}
-            onDelete={(rate) => open({ type: "delete", rate }, { date: rate.date })}
-          />
+            {list.isError && !list.isFetching && !listNotAvailable && (
+              <LoadError error={list.error} onRetry={() => void list.refetch()} />
+            )}
+            <RatesTable
+              ref={rows}
+              rates={list.data}
+              currencyLabel={label(currency!)}
+              busy={list.isFetching}
+              menuButtons={menuButtons.current}
+              onEdit={(rate) => open({ type: "edit", rate, ...pair() }, { date: rate.date })}
+              onDelete={(rate) => open({ type: "delete", rate }, { date: rate.date })}
+            />
           </>
         )
       ) : listNotAvailable ? (
