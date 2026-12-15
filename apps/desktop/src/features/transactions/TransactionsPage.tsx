@@ -2,10 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
-import { toast } from "sonner";
 import {
   api,
-  ApiError,
   type NewTxInput,
   type TxDetailDto,
   type TxRowDto,
@@ -17,7 +15,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import type { NewTx } from "@/features/cards/wire";
-import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { categoryName } from "./categoryOptions";
@@ -28,6 +26,7 @@ import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
 import { createTx, previewInstallments } from "./txCommands";
 import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
+import { useTxDelete } from "./useTxDelete";
 
 /** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
 export interface TxFilter {
@@ -59,7 +58,6 @@ const PAGE_SIZE = 100; // design Q8
 const NO_ROWS: TxRowDto[] = [];
 // M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
 const VIEW: View = "combined";
-const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
@@ -132,7 +130,8 @@ export function TransactionsPage({
   }, [unknownAccount, onAccountIdChange]);
 
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
-  const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+  const txDelete = useTxDelete();
+  const toastError = txDelete.toastError;
 
   // Where focus goes once a save or delete shows in the list (DEC-112, transactions.md Focus):
   // the saved row, else the next row, else the previous, else "Nuevo" (R11 a, c).
@@ -189,31 +188,11 @@ export function TransactionsPage({
     void refresh();
   };
 
-  const restore = async (id: string) => {
-    try {
-      await api.tx.restore(id);
-    } catch (raw) {
-      toastError(raw);
-      return;
-    }
-    void refresh();
-  };
-
-  const remove = async (key: number, id: string) => {
-    try {
-      await api.tx.delete(id);
-    } catch (raw) {
-      toastError(raw); // the dialog stays open, nothing changed
-      return;
-    }
-    focusAfter.arm(id, focusNuevo);
-    close(key);
-    void refresh();
-    toast(t("tx.deleted"), {
-      duration: UNDO_MS,
-      action: { label: t("tx.undo"), onClick: () => void restore(id) },
+  const remove = (key: number, id: string) =>
+    txDelete.remove(id, () => {
+      focusAfter.arm(id, focusNuevo);
+      close(key);
     });
-  };
 
   return (
     <section ref={section} className="flex min-h-0 flex-1 flex-col gap-4">

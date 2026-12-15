@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
-import { toast } from "sonner";
 import { api, ApiError, type TxDetailDto } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
@@ -14,15 +13,14 @@ import { accountsKey } from "@/features/accounts/queries";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { createTx, previewInstallments } from "@/features/transactions/txCommands";
 import { TxDialog } from "@/features/transactions/TxDialog";
+import { useTxDelete } from "@/features/transactions/useTxDelete";
 import { treeQuery, useTxDialogData } from "@/features/transactions/useTxDialogData";
-import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { today } from "@/lib/period";
 
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
 import type { CardPlanDto, CardSummary, NewTx } from "./wire";
-
-const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
 /** Codes that mean this id is not (or no longer) a card the page can show (cards.md States). */
 const gone = (error: unknown) => {
@@ -85,7 +83,8 @@ export function CardPage({ accountId }: { accountId: string }) {
     setDialog(null);
   };
   const refresh = () => refreshAfterTxWrite(qc);
-  const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+  const txDelete = useTxDelete();
+  const toastError = txDelete.toastError;
 
   const view = async (plan: CardPlanDto) => {
     focusAfter.opened();
@@ -107,28 +106,11 @@ export function CardPage({ accountId }: { accountId: string }) {
     void refresh();
   };
 
-  const restore = async (id: string) => {
-    try {
-      await api.tx.restore(id);
-    } catch (raw) {
-      toastError(raw);
-      return;
-    }
-    void refresh();
-  };
-
-  const remove = async (id: string) => {
-    try {
-      await api.tx.delete(id);
-    } catch (raw) {
-      toastError(raw); // the dialog stays open, nothing changed
-      return;
-    }
-    focusAfter.arm(id, focusNew);
-    close();
-    void refresh();
-    toast(t("tx.deleted"), { duration: UNDO_MS, action: { label: t("tx.undo"), onClick: () => void restore(id) } });
-  };
+  const remove = (id: string) =>
+    txDelete.remove(id, () => {
+      focusAfter.arm(id, focusNew);
+      close();
+    });
 
   const categoryName = (id: string) => dialogData.categories.expense?.find((c) => c.id === id)?.name;
   const linkedName = dialogData.accountOptions.find((a) => a.id === summary.data?.linked?.accountId)?.name ?? "";
