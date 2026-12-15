@@ -937,9 +937,13 @@ pub struct TxRowDto {
     /// A transfer's other account.
     pub counter_account_id: Option<String>,
     pub counter_account_name: Option<String>,
-    /// Signed, as seen from `accountId` (an expense is negative).
+    /// Signed, as seen from `accountId` (an expense is negative). An installment purchase's
+    /// row shows its card leg; filtered by a category, the leg that matched (the price or the
+    /// interest), signed as an expense, still on the card (pages/transactions.md).
     pub amount: MoneyDto,
     pub status: LegStatus,
+    /// The installment count of an installment purchase; `null` on every other row.
+    pub installments: Option<u8>,
 }
 
 /// A transaction shaped for the edit dialog (mirrors `NewTxInput`).
@@ -1038,6 +1042,15 @@ pub struct CardCycleDto {
     pub billed: MoneyDto,
 }
 
+/// How close a card is to its limit (DEC-115): `near` from 90 %, `over` past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CardLimitState {
+    Ok,
+    Near,
+    Over,
+}
+
 /// Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
 /// conversion lands (F2), which adds `included` and `noRate`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -1075,6 +1088,11 @@ pub struct CardSummaryDto {
     pub used: MoneyDto,
     /// `creditLimit − used`; `null` without a limit.
     pub available: Option<MoneyDto>,
+    /// `used / creditLimit` in basis points (may pass 100 %); `null` without a positive limit.
+    pub used_share: Option<PercentDto>,
+    /// Near from 90 % of the limit, over when `available` < 0 (DEC-115, proposal #16);
+    /// `null` without a limit.
+    pub limit_state: Option<CardLimitState>,
     /// The last closed cycle (what is due next); `null` until statement and due days are set.
     pub closed: Option<CardCycleDto>,
     /// The cycle in progress at `asOf`, billed so far; `null` until the days are set.
@@ -1708,6 +1726,7 @@ mod tests {
                 counter_account_name: Some("Ahorro".into()),
                 amount: money("-100000", "-$100.000"),
                 status: LegStatus::Cleared,
+                installments: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -1730,7 +1749,8 @@ mod tests {
                 "currency": "CLP",
                 "display": "-$100.000"
               },
-              "status": "cleared"
+              "status": "cleared",
+              "installments": null
             }
           ],
           "nextCursor": "opaque"
@@ -2738,6 +2758,8 @@ mod tests {
             due_day: Some(5),
             used: money("800000", "$800.000"),
             available: Some(money("1200000", "$1.200.000")),
+            used_share: Some(PercentDto::from_bp(4000)),
+            limit_state: Some(CardLimitState::Ok),
             closed: Some(cycle()),
             open: None,
             linked: Some(CardSectionDto {
@@ -2774,6 +2796,8 @@ mod tests {
                 "statementDay": 25, "dueDay": 5,
                 "used": m("800000", "$800.000"),
                 "available": m("1200000", "$1.200.000"),
+                "usedShare": { "bp": 4000, "display": "40,0\u{a0}%" },
+                "limitState": "ok",
                 "closed": cycle_json(),
                 "open": null,
                 "linked": {

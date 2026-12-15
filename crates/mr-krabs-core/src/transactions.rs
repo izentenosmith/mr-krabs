@@ -121,7 +121,8 @@ impl App {
                 .map(|e| {
                     if e.kind == INSTALLMENT_PURCHASE {
                         let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                        return installment_row(e, legs, &names);
+                        let n = self.installment_count(&e.id)?;
+                        return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
                     }
                     let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
                     tx_row(e, legs, query.account_id.as_deref(), &names)
@@ -589,23 +590,38 @@ fn tx_row(
         counter_account_id,
         amount: row_amount(kind, seen.posting.amount)?,
         status: api_status(status),
+        installments: None,
     })
 }
 
-/// An installment purchase's row: on its card, with the card leg (what the card owes for it,
-/// price + interest) and the purchase category (pages/transactions.md).
+/// An installment purchase's row (pages/transactions.md): on its card, with the card leg
+/// (what the card owes for it, price + interest) and the purchase category; filtered by
+/// categories, the leg that matched — the price leg, else the interest leg — signed as an
+/// expense (F1).
 fn installment_row(
     entry: &EntryRow,
     legs: &[PostingRow],
+    categories: Option<&[String]>,
+    installments: u8,
     names: &Names,
 ) -> Result<TxRowDto, ApiError> {
     let parts = InstallmentLegs::of(legs)?;
     let account_id = parts.account.account_id.clone().unwrap_or_default();
-    let category_id = parts.price.category_id.clone();
-    let amount = Money::new(
-        parts.account.amount_minor,
-        currency_code(&parts.account.currency_code)?,
-    );
+    let matched = categories.and_then(|ids| {
+        std::iter::once(parts.price)
+            .chain(parts.interest)
+            .find(|l| l.category_id.as_ref().is_some_and(|c| ids.contains(c)))
+    });
+    let (category_id, minor) = match matched {
+        Some(leg) => (
+            leg.category_id.clone(),
+            leg.amount_minor
+                .checked_neg()
+                .ok_or_else(|| ApiError::internal("amount out of range"))?,
+        ),
+        None => (parts.price.category_id.clone(), parts.account.amount_minor),
+    };
+    let amount = Money::new(minor, currency_code(&parts.account.currency_code)?);
     Ok(TxRowDto {
         id: entry.id.clone(),
         date: entry.entry_date.clone(),
@@ -621,6 +637,7 @@ fn installment_row(
         counter_account_name: None,
         amount: row_amount(TxKind::Expense, amount)?,
         status: status_of(parts.account)?,
+        installments: Some(installments),
     })
 }
 

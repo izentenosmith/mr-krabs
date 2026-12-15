@@ -242,6 +242,15 @@ impl App {
             }
             _ => None,
         };
+        // A card holding installment purchases stays a card (F5).
+        if !is_card
+            && !self
+                .store
+                .plans_on(std::slice::from_ref(&row.id))?
+                .is_empty()
+        {
+            f.add("kind", "hasInstallments");
+        }
         let accounts = self.store.accounts()?;
         // The card this account is the section of, if any.
         let parent = accounts

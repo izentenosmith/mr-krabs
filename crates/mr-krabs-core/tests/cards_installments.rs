@@ -543,3 +543,214 @@ fn req38_the_budget_mode_defaults_to_the_households_and_can_be_chosen() {
     let created = env.ok("tx_create", args);
     assert_eq!(created["installment"]["budgetMode"], "at_purchase");
 }
+
+// ───────────────────────────── remediation (iteration 1) and DEC-115 ─────────────────────────────
+
+fn list(env: &mut Env, query: Value) -> Vec<Value> {
+    env.ok("tx_list", json!({ "query": query }))["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// F1, F8: a drill-down row shows the leg that matched, signed as an expense, on the card;
+/// every installment row carries its installment count.
+#[test]
+fn f1_a_drill_down_row_shows_the_matched_leg_and_the_row_carries_its_count() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-11-02"),
+    );
+    let all = list(&mut env, json!({ "view": "combined" }));
+    assert_eq!(all[0]["installments"], 6);
+    assert_eq!(all[0]["amount"]["minor"], "-627000");
+    let by_interest = list(
+        &mut env,
+        json!({ "view": "combined", "categoryId": interest() }),
+    );
+    assert_eq!(by_interest.len(), 1);
+    assert_eq!(by_interest[0]["categoryId"], interest().as_str());
+    assert_eq!(by_interest[0]["amount"]["minor"], "-27000");
+    assert_eq!(by_interest[0]["accountId"], card.as_str());
+    let by_price = list(
+        &mut env,
+        json!({ "view": "combined", "categoryId": household() }),
+    );
+    assert_eq!(by_price[0]["categoryId"], household().as_str());
+    assert_eq!(by_price[0]["amount"]["minor"], "-600000");
+    // A plain expense row has no count.
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "expense", "accountId": card, "categoryId": household(),
+                 "amount": clp("1.000"), "date": "2026-11-03" } }),
+    );
+    let all = list(&mut env, json!({ "view": "combined" }));
+    assert_eq!(all[0]["installments"], Value::Null);
+}
+
+/// F2: a first due month before the purchase's month is refused.
+#[test]
+fn f2_a_first_due_month_before_the_purchase_is_refused() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    let mut args = purchase(&card, "600.000", 6, "100.000", "2026-12-30");
+    args["input"]["firstDueMonth"] = json!("2026-11");
+    let e = env.err("tx_create", args);
+    validation_on(&e, "firstDueMonth");
+    let e = env.err(
+        "installment_plan_preview",
+        json!({ "input": { "accountId": card, "price": clp("600.000"), "installments": 6,
+                 "installmentAmount": clp("100.000"), "date": "2026-12-30",
+                 "firstDueMonth": "2026-11" } }),
+    );
+    validation_on(&e, "firstDueMonth");
+    assert_eq!(env.tx_count(), 0);
+}
+
+/// F3: deleting a purchase soft-deletes its plan and installments; restoring brings them back.
+#[test]
+fn f3_delete_and_restore_flip_the_plan_and_installment_rows() {
+    let dir = std::env::temp_dir().join(format!("mrk-k1-f3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("k1.sqlite");
+    let mut env = Env {
+        app: App::open(&path).unwrap(),
+    };
+    env.ok(
+        "household_create",
+        json!({ "input": { "name": "Casa", "myName": "Yo", "baseCurrency": "CLP" } }),
+    );
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    let id = env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-11-02"),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let live = |sql: &str| -> i64 {
+        mrk_store::Store::open(&path)
+            .unwrap()
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    };
+    let plans = "SELECT count(*) FROM installment_plan WHERE deleted = 0";
+    let rows = "SELECT count(*) FROM installment WHERE deleted = 0";
+    assert_eq!((live(plans), live(rows)), (1, 6));
+    env.ok("tx_delete", json!({ "id": id }));
+    assert_eq!((live(plans), live(rows)), (0, 0));
+    env.ok("tx_restore", json!({ "id": id }));
+    assert_eq!((live(plans), live(rows)), (1, 6));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F4: a purchase dated after `asOf` is neither billed nor listed on that date.
+#[test]
+fn f4_a_purchase_after_as_of_is_not_in_that_days_summary() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    // Bought 2026-12-02, first due 2027-01 (cycle 11-21..12-20).
+    env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-12-02"),
+    );
+    let s = env.summary(&card, "2026-12-01");
+    assert_eq!(s["open"]["billed"]["minor"], "0");
+    assert_eq!(s["plans"].as_array().unwrap().len(), 0);
+    assert_eq!(s["used"]["minor"], "0");
+    let s = env.summary(&card, "2026-12-02");
+    assert_eq!(s["open"]["billed"]["minor"], "104500");
+    assert_eq!(s["plans"].as_array().unwrap().len(), 1);
+}
+
+/// F5: a card holding installment purchases cannot stop being a card.
+#[test]
+fn f5_a_card_with_installment_purchases_keeps_its_kind() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-11-02"),
+    );
+    let e = env.err(
+        "account_update",
+        json!({ "id": card, "input": { "name": "Visa", "kind": "checking", "currency": "CLP" } }),
+    );
+    validation_on(&e, "kind");
+    assert_eq!(
+        env.ok("account_get", json!({ "id": card }))["account"]["kind"],
+        "credit_card"
+    );
+}
+
+/// F7: a refused card-field update writes nothing.
+#[test]
+fn f7_a_refused_card_field_update_writes_nothing() {
+    let mut env = Env::new();
+    let checking = env.checking();
+    let before = env.ok("account_get", json!({ "id": checking }));
+    for (field, value) in [
+        ("creditLimit", clp("1.000")),
+        ("statementDay", json!(20)),
+        ("dueDay", json!(5)),
+        ("linkedAccountId", json!(checking)),
+    ] {
+        let mut input = json!({ "name": "Otra", "kind": "checking", "currency": "CLP" });
+        input[field] = value;
+        let e = env.err("account_update", json!({ "id": checking, "input": input }));
+        validation_on(&e, field);
+    }
+    assert_eq!(env.ok("account_get", json!({ "id": checking })), before);
+}
+
+/// F9: an interest category is checked whenever it is sent, even without interest.
+#[test]
+fn f9_an_unknown_interest_category_is_refused_even_without_interest() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    let mut args = purchase(&card, "600.000", 6, "100.000", "2026-11-02");
+    args["input"]["interestCategoryId"] = json!("0190f0f0-0000-7000-8000-000000000000");
+    let e = env.err("tx_create", args);
+    assert!(field(&e, "interestCategoryId"), "{e} {:?}", e.fields);
+    assert_eq!(env.tx_count(), 0);
+}
+
+/// DEC-115 (D0 proposal #16): the used share and the near (≥ 90 %) / over state.
+#[test]
+fn dec115_the_meter_share_and_state_come_from_rust() {
+    let mut env = Env::new();
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "creditLimit": clp("1.000.000"), "statementDay": 20, "dueDay": 5 }),
+    );
+    let spend = |env: &mut Env, amount: &str, date: &str| {
+        env.ok(
+            "tx_create",
+            json!({ "input": { "type": "expense", "accountId": card, "categoryId": household(),
+                     "amount": clp(amount), "date": date } }),
+        );
+    };
+    spend(&mut env, "899.999", "2026-11-01");
+    let s = env.summary(&card, "2026-11-01");
+    assert_eq!(s["limitState"], "ok");
+    assert_eq!(s["usedShare"]["bp"], 8999);
+    spend(&mut env, "1", "2026-11-02");
+    let s = env.summary(&card, "2026-11-02");
+    assert_eq!(s["limitState"], "near");
+    assert_eq!(s["usedShare"]["bp"], 9000);
+    spend(&mut env, "100.001", "2026-11-03");
+    let s = env.summary(&card, "2026-11-03");
+    assert_eq!(s["limitState"], "over");
+    assert_eq!(s["available"]["minor"], "-1");
+    let plain = env.card("Sin cupo", "CLP", json!({}));
+    let s = env.summary(&plain, "2026-11-03");
+    assert_eq!(
+        (&s["usedShare"], &s["limitState"]),
+        (&Value::Null, &Value::Null)
+    );
+}

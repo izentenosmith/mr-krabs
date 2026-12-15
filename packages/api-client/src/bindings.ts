@@ -297,6 +297,9 @@ export type CardCycleDto = {
 	billed: MoneyDto,
 };
 
+/**  How close a card is to its limit (DEC-115): `near` from 90 %, `over` past it. */
+export type CardLimitState = "ok" | "near" | "over";
+
 /**  An installment plan still owing, as the card page lists it. */
 export type CardPlanDto = {
 	/**  The purchase entry (opens it read-only, DEC-109). */
@@ -348,6 +351,13 @@ export type CardSummaryDto = {
 	used: MoneyDto,
 	/**  `creditLimit − used`; `null` without a limit. */
 	available: MoneyDto | null,
+	/**  `used / creditLimit` in basis points (may pass 100 %); `null` without a positive limit. */
+	usedShare: PercentDto | null,
+	/**
+	 *  Near from 90 % of the limit, over when `available` < 0 (DEC-115, proposal #16);
+	 *  `null` without a limit.
+	 */
+	limitState: CardLimitState | null,
 	/**  The last closed cycle (what is due next); `null` until statement and due days are set. */
 	closed: CardCycleDto | null,
 	/**  The cycle in progress at `asOf`, billed so far; `null` until the days are set. */
@@ -1178,9 +1188,15 @@ export type TxRowDto = {
 	/**  A transfer's other account. */
 	counterAccountId: string | null,
 	counterAccountName: string | null,
-	/**  Signed, as seen from `accountId` (an expense is negative). */
+	/**
+	 *  Signed, as seen from `accountId` (an expense is negative). An installment purchase's
+	 *  row shows its card leg; filtered by a category, the leg that matched (the price or the
+	 *  interest), signed as an expense, still on the card (pages/transactions.md).
+	 */
 	amount: MoneyDto,
 	status: LegStatus,
+	/**  The installment count of an installment purchase; `null` on every other row. */
+	installments: number | null,
 };
 
 /**  A card's next due date and what it bills. */

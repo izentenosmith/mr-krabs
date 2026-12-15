@@ -6,17 +6,17 @@
 use std::collections::BTreeMap;
 
 use mrk_domain::card::{
-    self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan,
+    self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
 };
 use mrk_domain::{LegStatus, Posting, validate_balanced, validate_civil_date};
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
 use crate::api::{
-    AccountKind, BudgetMode, CardCycleDto, CardPlanDto, CardSectionDto, CardSectionState,
-    CardSummaryDto, CardSummaryQuery, ExcludedDto, InstallmentDto, InstallmentPlanDto,
-    InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput, MoneyInput,
-    TxDetailDto, TxKind,
+    AccountKind, BudgetMode, CardCycleDto, CardLimitState, CardPlanDto, CardSectionDto,
+    CardSectionState, CardSummaryDto, CardSummaryQuery, ExcludedDto, InstallmentDto,
+    InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
+    MoneyInput, PercentDto, TxDetailDto, TxKind,
 };
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
@@ -61,7 +61,7 @@ impl App {
             let ids: Vec<String> = std::iter::once(card.id.clone())
                 .chain(section.iter().map(|s| s.id.clone()))
                 .collect();
-            let book = CardBook::load(self, &ids)?;
+            let book = CardBook::load(self, &ids, &as_of)?;
             let (used, closed, open) = book.part(&card, days, &as_of)?;
             let currency = currency_code(&card.currency_code)?;
             let available = card
@@ -93,6 +93,20 @@ impl App {
                 }
                 None => None,
             };
+            let (used_share, limit_state) = match card.credit_limit_minor {
+                Some(limit) => {
+                    let (share, state) = card::limit_use(used, Money::new(limit, currency));
+                    (
+                        share.map(PercentDto::from_bp),
+                        Some(match state {
+                            LimitState::Ok => CardLimitState::Ok,
+                            LimitState::Near => CardLimitState::Near,
+                            LimitState::Over => CardLimitState::Over,
+                        }),
+                    )
+                }
+                None => (None, None),
+            };
             Ok(CardSummaryDto {
                 account_id: card.id.clone(),
                 currency: card.currency_code.clone(),
@@ -103,6 +117,8 @@ impl App {
                 due_day: card.due_day,
                 used: MoneyDto::from_money(used),
                 available,
+                used_share,
+                limit_state,
                 closed,
                 open,
                 linked,
@@ -163,6 +179,10 @@ impl App {
             date: Some(&input.date),
         })?;
         self.check_expense_category("categoryId", &input.category_id)?;
+        // A sent interest category is checked even when there is no interest (F9).
+        if let Some(id) = input.interest_category_id.as_deref() {
+            self.check_expense_category("interestCategoryId", id)?;
+        }
         let interest_category = if c.plan.interest.is_zero() {
             None
         } else {
@@ -174,7 +194,6 @@ impl App {
                     "a purchase with interest needs an interest category",
                 )
             })?;
-            self.check_expense_category("interestCategoryId", id)?;
             Some(id.to_owned())
         };
         if c.card.is_archived {
@@ -322,6 +341,17 @@ impl App {
         })
     }
 
+    /// The installment count of an installment purchase's plan.
+    pub(crate) fn installment_count(&self, entry_id: &str) -> Result<u8, ApiError> {
+        let plan = self
+            .store
+            .plan_of_entry(entry_id)?
+            .and_then(|id| self.store.installment_plan(&id).transpose())
+            .transpose()?
+            .ok_or_else(|| ApiError::internal("an installment purchase has no plan"))?;
+        u8::try_from(plan.installments).map_err(ApiError::internal)
+    }
+
     /// Soft-deletes or restores an installment purchase's plan and installments, inside the
     /// write that flips its entry (DEC-109, FR-TX-08).
     pub(crate) fn set_plan_deleted(
@@ -432,23 +462,23 @@ impl App {
         };
         let price = money("price", input.price)?;
         let installment = money("installmentAmount", input.installment_amount)?;
+        if let Some(date) = input.date {
+            validate_civil_date(date)
+                .map_err(|e| field_error(ErrorCode::Validation, "date", "invalidDate", e))?;
+        }
         let first_due_month = match (input.first_due_month, input.date) {
             (Some(m), _) => m.to_owned(),
-            (None, Some(date)) => {
-                validate_civil_date(date)
-                    .map_err(|e| field_error(ErrorCode::Validation, "date", "invalidDate", e))?;
-                match self.card_days(&card)? {
-                    Some(days) => days.first_due_month(date).map_err(plan_error)?,
-                    None => {
-                        return Err(field_error(
-                            ErrorCode::Validation,
-                            "firstDueMonth",
-                            "required",
-                            "the card has no statement and due day",
-                        ));
-                    }
+            (None, Some(date)) => match self.card_days(&card)? {
+                Some(days) => days.first_due_month(date).map_err(plan_error)?,
+                None => {
+                    return Err(field_error(
+                        ErrorCode::Validation,
+                        "firstDueMonth",
+                        "required",
+                        "the card has no statement and due day",
+                    ));
                 }
-            }
+            },
             (None, None) => {
                 return Err(field_error(
                     ErrorCode::Validation,
@@ -460,6 +490,17 @@ impl App {
         };
         let plan = card::installment_plan(price, input.installments, installment, &first_due_month)
             .map_err(plan_error)?;
+        // A plan never owes an installment due before it was bought (F2): checked once the month is.
+        if let Some(date) = input.date {
+            if first_due_month.as_str() < date.get(..7).unwrap_or_default() {
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    "firstDueMonth",
+                    "beforePurchase",
+                    "the first installment is due before the purchase",
+                ));
+            }
+        }
         Ok(CheckedPlan {
             card,
             price,
@@ -567,7 +608,8 @@ struct CardBook {
 }
 
 impl CardBook {
-    fn load(app: &App, ids: &[String]) -> Result<Self, ApiError> {
+    /// Loads what the accounts hold on `as_of`: purchases made after it are left out.
+    fn load(app: &App, ids: &[String], as_of: &str) -> Result<Self, ApiError> {
         let legs = app
             .store
             .card_legs(ids)?
@@ -583,7 +625,12 @@ impl CardBook {
                 ))
             })
             .collect::<Result<_, ApiError>>()?;
-        let plans = app.store.plans_on(ids)?;
+        let plans: Vec<_> = app
+            .store
+            .plans_on(ids)?
+            .into_iter()
+            .filter(|(p, _)| p.purchase_date.as_str() <= as_of)
+            .collect();
         let plan_ids: Vec<String> = plans.iter().map(|(p, _)| p.id.clone()).collect();
         let installments = app
             .store

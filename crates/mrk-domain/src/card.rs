@@ -252,6 +252,33 @@ pub fn installment_pending(
     })
 }
 
+/// How close a card is to its limit (DEC-115, proposal #16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitState {
+    Ok,
+    /// From 90 % of the limit up to the limit itself.
+    Near,
+    /// Past the limit: available < 0.
+    Over,
+}
+
+/// The used share of a limit in basis points (rounded down; `None` for a zero limit) and the
+/// limit state. Integer math only.
+pub fn limit_use(used: Money, limit: Money) -> (Option<i32>, LimitState) {
+    let (u, l) = (i128::from(used.minor), i128::from(limit.minor));
+    let share = (l > 0).then(|| {
+        i32::try_from((u * 10_000).div_euclid(l)).unwrap_or(if u > 0 { i32::MAX } else { i32::MIN })
+    });
+    let state = if u > l {
+        LimitState::Over
+    } else if l > 0 && u * 10 >= l * 9 {
+        LimitState::Near
+    } else {
+        LimitState::Ok
+    };
+    (share, state)
+}
+
 /// An installment purchase's amounts and schedule (DEC-102 Q5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallmentPlan {
@@ -472,6 +499,24 @@ mod tests {
         assert!(!installment_pending("2026-11", "2026-11-06", d).unwrap());
         assert!(!installment_pending("2026-10", "2026-11-01", d).unwrap());
         assert!(installment_pending("2026-11", "2026-11-30", None).unwrap());
+    }
+
+    #[test]
+    fn the_limit_is_near_from_90_percent_and_over_past_it() {
+        let l = clp(1_000_000);
+        assert_eq!(limit_use(clp(899_999), l), (Some(8_999), LimitState::Ok));
+        assert_eq!(limit_use(clp(900_000), l), (Some(9_000), LimitState::Near));
+        assert_eq!(
+            limit_use(clp(1_000_000), l),
+            (Some(10_000), LimitState::Near)
+        );
+        assert_eq!(
+            limit_use(clp(1_000_001), l),
+            (Some(10_000), LimitState::Over)
+        );
+        assert_eq!(limit_use(clp(-5_000), l), (Some(-50), LimitState::Ok));
+        assert_eq!(limit_use(clp(0), clp(0)), (None, LimitState::Ok));
+        assert_eq!(limit_use(clp(1), clp(0)), (None, LimitState::Over));
     }
 
     #[test]

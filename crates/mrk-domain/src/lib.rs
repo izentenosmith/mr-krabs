@@ -18,8 +18,8 @@ pub use budget::{
     BudgetChange, BudgetError, parse_budget_amount, plan_copy, plan_set, validate_period,
 };
 pub use card::{
-    CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, ScheduledInstallment,
-    billed, installment_pending, installment_plan, used,
+    CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
+    ScheduledInstallment, billed, installment_pending, installment_plan, limit_use, used,
 };
 pub use category::{
     BudgetLineRow, BudgetSum, CategoryError, CategoryKind, CategoryNode, MergePlan, lineage,
