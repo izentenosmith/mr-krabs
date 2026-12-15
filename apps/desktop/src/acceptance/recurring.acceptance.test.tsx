@@ -930,6 +930,16 @@ describe("Iteration 2 minors", () => {
     expect(within(card).queryByText("Cargando…")).not.toBeInTheDocument();
   });
 
+  it("F29: Reintentar that loads the rows moves focus to the first row, never the body", async () => {
+    api.report.upcoming.mockRejectedValueOnce(new ApiError("INTERNAL", "x")).mockResolvedValue(upItems(light, salary));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Luz" })).toHaveFocus());
+  });
+
   it("F9: a Próximos refetch returns focus by item id, and not after focus left to blank page", async () => {
     const qc = testQueryClient();
     api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockResolvedValueOnce(upItems(rule(), light, salary));

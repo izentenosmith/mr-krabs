@@ -76,7 +76,11 @@ export function UpcomingCard() {
       aria-busy={upcoming.isFetching || undefined}
       onFocus={(e) => {
         const row = (e.target as HTMLElement).closest<HTMLElement>("[data-upcoming]");
-        focused.current = row ? { key: row.dataset.upcoming ?? "", index: Number(row.dataset.index) } : focused.current;
+        // Focus on another control in the card (Reintentar) still counts as inside it: when that
+        // control goes, the first row takes focus (R11 a).
+        focused.current = row
+          ? { key: row.dataset.upcoming ?? "", index: Number(row.dataset.index) }
+          : (focused.current ?? { key: "", index: 0 });
       }}
       onBlur={(e) => {
         // Focus left the region: to another element, or to blank page area (the window still has
