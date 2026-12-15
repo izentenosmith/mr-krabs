@@ -99,7 +99,7 @@ const salary = rule({
   recurrence: { freq: "monthly", interval: 1, monthDay: -1 },
   nextDate: "2026-12-31",
   windowDays: 5,
-  amount: { mode: "approximate", amount: money("$3.000.000"), tolerancePct: 5 },
+  amount: { mode: "approximate", amount: money("$3.000.000"), tolerancePct: 5, tolerance: { bp: 500, display: "5,0 %" } },
 });
 const toSavings = rule({
   id: "r-save",
@@ -120,6 +120,8 @@ function occ(r: RecurringRuleDto, date: string, over: Partial<OccurrenceDto> = {
     currency: "CLP",
     expected: r.amount,
     overdue: false,
+    actionable: true,
+    ruleNextDate: date,
     ...over,
   };
 }
@@ -216,7 +218,7 @@ describe("Recurrentes: rules (AC1, AC2)", () => {
     expect(within(card).getByText("Mensual, último día")).toBeInTheDocument();
     expect(within(card).getByText("$650.000")).toBeInTheDocument();
     expect(within(card).getByText("$35.000 – $60.000")).toBeInTheDocument();
-    expect(within(card).getByText("≈ $3.000.000 ± 5 %")).toBeInTheDocument();
+    expect(within(card).getByText("≈ $3.000.000 ± 5,0 %")).toBeInTheDocument();
     expect(within(card).getByText("Gasto fijo · Cuenta corriente · Servicios básicos")).toBeInTheDocument();
     // FR-BU-06: the last paid amount outside the range is flagged, with what was expected.
     const flagged = within(card).getByText("Fuera de rango").parentElement!;
@@ -381,7 +383,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
   });
 
   it("a rule's later occurrence waits for the oldest (Rust's actionable mark)", async () => {
-    pending = [occ(light, "2026-11-12"), { ...occ(light, "2026-12-12"), actionable: false } as OccurrenceDto];
+    pending = [occ(light, "2026-11-12"), occ(light, "2026-12-12", { actionable: false, ruleNextDate: "2026-11-12" })];
     await page();
     const card = sinceCard();
     expect(await within(card).findByText("Primero registra u omite el 12 nov.")).toBeInTheDocument();
@@ -558,7 +560,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     expect(within(card).getByText("20–25 dic")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Visa Banco — pago" })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Refrigerador 3 de 6" })).toBeInTheDocument();
-    expect(within(card).getByText("≈ $3.000.000 ± 5 %")).toBeInTheDocument();
+    expect(within(card).getByText("≈ $3.000.000 ± 5,0 %")).toBeInTheDocument();
     expect(within(card).getByText("Cuota")).toBeInTheDocument();
     expect(within(card).getAllByRole("listitem").filter((li) => li.querySelector("[data-upcoming]"))).toHaveLength(8);
     expect(within(card).getByText("y 2 más")).toBeInTheDocument();

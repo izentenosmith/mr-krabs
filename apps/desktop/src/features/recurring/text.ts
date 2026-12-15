@@ -3,24 +3,12 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type {
   AmountExpectationDto,
-  ApproximateAmountDto,
-  PercentDto,
   RecurrenceDto,
   RecurringKind,
   RecurringTemplateDto,
 } from "@mr-krabs/api-client";
 
 type MonthKey = `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
-
-/**
- * The tolerance's text. pages/recurring.md wants Rust's `PercentDto.display`; C0's
- * `ApproximateAmountDto` has only the integer `tolerancePct` (Q-ui-recurring-3). Until Rust
- * sends `tolerance`, the integer is placed in an i18n template as is (no arithmetic).
- */
-function toleranceText(t: TFunction, a: ApproximateAmountDto) {
-  const fromRust = (a as ApproximateAmountDto & { tolerance?: PercentDto }).tolerance;
-  return fromRust?.display ?? t("recurring.amount.pct", { n: a.tolerancePct });
-}
 
 /** pages/recurring.md "Amount text": every amount is Rust's `display` placed in a template. */
 export function amountText(t: TFunction, e: AmountExpectationDto | null): string {
@@ -29,7 +17,7 @@ export function amountText(t: TFunction, e: AmountExpectationDto | null): string
     case "exact":
       return e.amount.display;
     case "approximate":
-      return t("recurring.amount.approx", { amount: e.amount.display, tolerance: toleranceText(t, e) });
+      return t("recurring.amount.approx", { amount: e.amount.display, tolerance: e.tolerance.display });
     case "range":
       return t("recurring.amount.range", { min: e.min.display, max: e.max.display });
   }

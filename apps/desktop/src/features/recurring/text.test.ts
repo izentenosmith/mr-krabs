@@ -33,9 +33,8 @@ describe("frequencyText (pages/recurring.md, from structured fields)", () => {
 describe("amountText: Rust's display in templates, never computed", () => {
   it("exact, approximate, range and none", () => {
     expect(amountText(t, { mode: "exact", amount: money("$9.990") })).toBe("$9.990");
-    expect(amountText(t, { mode: "approximate", amount: money("$3.000.000"), tolerancePct: 5 })).toBe("≈ $3.000.000 ± 5 %");
     expect(
-      amountText(t, { mode: "approximate", amount: money("$1"), tolerancePct: 5, tolerance: { bp: 500, display: "5,0 %" } } as never),
+      amountText(t, { mode: "approximate", amount: money("$1"), tolerancePct: 5, tolerance: { bp: 500, display: "5,0 %" } }),
     ).toBe("≈ $1 ± 5,0 %");
     expect(amountText(t, { mode: "range", min: money("$35.000"), max: money("$60.000") })).toBe("$35.000 – $60.000");
     expect(amountText(t, null)).toBe("—");

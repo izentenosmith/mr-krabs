@@ -5,7 +5,7 @@ import type { OccurrenceDto } from "@mr-krabs/api-client";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
-import { isActionable, occurrenceId } from "./queries";
+import { occurrenceId } from "./queries";
 import { useRecurringText } from "./text";
 import { useWindowRows } from "./windowRows";
 
@@ -15,15 +15,6 @@ export interface SinceLastRunListProps {
   accountsText: (ruleId: string) => string | undefined;
   onPost: (o: OccurrenceDto, opener: HTMLElement) => void;
   onSkip: (o: OccurrenceDto, opener: HTMLElement) => void;
-}
-
-/**
- * The earliest pending date of a rule, for a later row's "Primero registra u omite el {fecha}":
- * Rust lists occurrences oldest first and marks the actionable one, so it is the first row of
- * that rule shown before this one (no date comparison).
- */
-function firstOfRule(list: OccurrenceDto[], o: OccurrenceDto) {
-  return list.find((x) => x.ruleId === o.ruleId && isActionable(x))?.date ?? o.date;
 }
 
 /** Since-last-run rows are two-line, 52px (pages/recurring.md). */
@@ -68,7 +59,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip }: 
               )}
             </div>
             <div className="flex w-44 shrink-0 justify-end gap-1">
-              {isActionable(o) ? (
+              {o.actionable ? (
                 <>
                   <Button data-post size="sm" variant="outline" onClick={(e) => onPost(o, e.currentTarget)}>
                     {t("recurring.post")}
@@ -79,7 +70,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip }: 
                 </>
               ) : (
                 <p className="text-muted-foreground text-right text-xs">
-                  {t("recurring.oldestFirst", { date: names.dayShort(firstOfRule(occurrences, o)) })}
+                  {t("recurring.oldestFirst", { date: names.dayShort(o.ruleNextDate) })}
                 </p>
               )}
             </div>

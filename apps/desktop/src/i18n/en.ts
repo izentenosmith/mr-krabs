@@ -361,7 +361,6 @@ export const en: Messages<typeof esCL> = {
     amount: {
       approx: "≈ {{amount}} ± {{tolerance}}",
       range: "{{min}} – {{max}}",
-      pct: "{{n}} %",
     },
     freq: {
       weekly: "Weekly",
