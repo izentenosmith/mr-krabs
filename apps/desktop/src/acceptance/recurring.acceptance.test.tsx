@@ -595,4 +595,22 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     expect(await within(dialog).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(within(dialog).queryByText("Ese movimiento ya está vinculado. Elige otro.")).not.toBeInTheDocument();
   });
+
+  it("F6: after NOT_FOUND the dialog stays open and locked until the list refetch answers, then closes", async () => {
+    await page();
+    const dialog = await openPost(0);
+    let answer!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(
+      () => new Promise((resolve) => (answer = () => resolve([...pending]))),
+    );
+    api.recurring.post.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve([...pending]));
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
 });
