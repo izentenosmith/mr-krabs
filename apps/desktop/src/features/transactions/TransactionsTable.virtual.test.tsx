@@ -29,6 +29,7 @@ const make = (i: number, extra: Partial<TxRowDto> = {}): TxRowDto => ({
   counterAccountName: null,
   amount: { minor: "1", currency: "CLP", display: "−$1.000" },
   status: "pending",
+  installments: null,
   ...extra,
 });
 
