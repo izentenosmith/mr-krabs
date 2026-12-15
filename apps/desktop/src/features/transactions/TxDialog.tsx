@@ -475,8 +475,9 @@ function TxForm({
           </>
         )}
 
-        <FormError code={formState.errors.root?.server?.type as string | undefined} />
       </div>
+      {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
+      <FormError code={formState.errors.root?.server?.type as string | undefined} />
 
       <DialogFooter>
         {onDelete && (

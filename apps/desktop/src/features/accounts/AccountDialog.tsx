@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -55,8 +56,10 @@ export function AccountDialog({
   const { t } = useTranslation();
   const edit = state.mode === "edit";
   const card = { baseCurrency, cards };
+  // A write in flight: Escape, the overlay and Cancelar can't close the dialog (R4).
+  const [busy, setBusy] = useState(false);
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => (open || !busy) && onOpenChange(open)}>
       {/* Bounded to the window: the fields scroll between header and footer (cards.md Scrolling). */}
       <DialogContent showCloseButton={false} className="flex max-h-[calc(100vh-4rem)] flex-col" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
@@ -68,6 +71,7 @@ export function AccountDialog({
             defaults={emptyValues(state.baseCurrency)}
             card={card}
             onSubmit={onSubmit}
+            onBusy={setBusy}
             onCancel={() => onOpenChange(false)}
           />
         )}
@@ -78,6 +82,7 @@ export function AccountDialog({
             card={card}
             onSubmit={onSubmit}
             onArchive={state.detail.account.isArchived ? undefined : onArchive}
+            onBusy={setBusy}
             onCancel={() => onOpenChange(false)}
           />
         )}
@@ -101,6 +106,7 @@ function AccountForm({
   card,
   onSubmit,
   onArchive,
+  onBusy,
   onCancel,
 }: {
   detail?: AccountDetailDto;
@@ -108,6 +114,7 @@ function AccountForm({
   card: { baseCurrency?: string; cards: AccountDto[] };
   onSubmit: (input: AccountInput) => Promise<unknown>;
   onArchive?: () => Promise<unknown>;
+  onBusy: (busy: boolean) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
@@ -119,6 +126,7 @@ function AccountForm({
     watch,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
+  useEffect(() => onBusy(isSubmitting), [isSubmitting, onBusy]);
 
   const submit = handleSubmit(async (values) => {
     try {
@@ -251,8 +259,9 @@ function AccountForm({
           )}
         </div>
       )}
-      <FormError code={errors.root?.server?.type?.toString()} />
       </div>
+      {/* Outside the scrolling fields: a form-level answer is always in view (cards.md Scrolling). */}
+      <FormError code={errors.root?.server?.type?.toString()} />
       <DialogFooter className="sm:justify-between">
         <div>
           {onArchive && (
@@ -262,10 +271,16 @@ function AccountForm({
           )}
         </div>
         <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>
             {t("accounts.cancel")}
           </Button>
-          <Button type="submit" disabled={isSubmitting}>
+          {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
+          <Button
+            type="submit"
+            aria-disabled={isSubmitting || undefined}
+            aria-busy={isSubmitting || undefined}
+            onClick={(e) => isSubmitting && e.preventDefault()}
+          >
             {t("accounts.save")}
           </Button>
         </div>
