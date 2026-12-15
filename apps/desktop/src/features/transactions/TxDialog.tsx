@@ -136,6 +136,9 @@ export function TxDialog(props: TxDialogProps) {
   const readOnly = mode === "edit" && isReadOnly(initial);
   // A write in flight: Escape, the overlay and Cancelar can't close the dialog (#31 F42, R4).
   const [busy, setBusy] = useState(false);
+  // The read-only summary opens on "Cerrar" (DEC-109). Through Radix's open autofocus, not an
+  // effect in the body: a child's effect would run before Radix records the opener to return to.
+  const closeButton = useRef<HTMLButtonElement>(null);
   return (
     <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent
@@ -145,12 +148,17 @@ export function TxDialog(props: TxDialogProps) {
         // Scrolling); wide enough for the five type labels at 1024×700 (#30, DEC-115).
         className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
         onCloseAutoFocus={props.onCloseAutoFocus}
+        onOpenAutoFocus={(e) => {
+          if (!readOnly) return;
+          e.preventDefault();
+          closeButton.current?.focus();
+        }}
       >
         <DialogHeader>
           <DialogTitle>{t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}</DialogTitle>
         </DialogHeader>
         {readOnly ? (
-          <ReadOnlyBody {...props} detail={initial!} onBusy={setBusy} />
+          <ReadOnlyBody {...props} detail={initial!} onBusy={setBusy} closeRef={closeButton} />
         ) : (
           <TxForm {...props} onBusy={setBusy} />
         )}
@@ -162,12 +170,18 @@ export function TxDialog(props: TxDialogProps) {
 /** DEC-109: the summary, "Eliminar" (M1's undoable delete) and "Cerrar", which takes focus. */
 type BodyProps = TxDialogProps & { onBusy: (busy: boolean) => void };
 
-function ReadOnlyBody({ detail, accounts, categories, onDelete, onOpenChange, onBusy }: BodyProps & { detail: TxDetailDto }) {
+function ReadOnlyBody({
+  detail,
+  accounts,
+  categories,
+  onDelete,
+  onOpenChange,
+  onBusy,
+  closeRef,
+}: BodyProps & { detail: TxDetailDto; closeRef: React.Ref<HTMLButtonElement> }) {
   const { t } = useTranslation();
-  const close = useRef<HTMLButtonElement>(null);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => onBusy(deleting), [deleting, onBusy]);
-  useEffect(() => close.current?.focus(), []);
   const remove = async () => {
     if (!onDelete || deleting) return;
     setDeleting(true);
@@ -194,7 +208,7 @@ function ReadOnlyBody({ detail, accounts, categories, onDelete, onOpenChange, on
             {t("tx.form.delete")}
           </Button>
         )}
-        <Button ref={close} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
+        <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
           {t("tx.form.close")}
         </Button>
       </DialogFooter>

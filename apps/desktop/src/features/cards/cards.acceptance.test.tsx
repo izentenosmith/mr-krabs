@@ -185,6 +185,9 @@ function client() {
 
 function renderAt(path: string) {
   const history = createMemoryHistory({ initialEntries: [path] });
+  // The app runs on hash history (router.tsx): its links render "#/…"; memory history would
+  // render "/…". Only the href text changes; navigation stays the memory history's.
+  history.createHref = (href) => `#${href}`;
   render(
     <QueryClientProvider client={client()}>
       <App history={history} />
@@ -614,6 +617,13 @@ describe("U1 card fields and card page — acceptance", () => {
   });
 
   it("copy: the card page renders in English", async () => {
+    // The household's locale applies at bootstrap (i18n/language.ts), so English comes from it.
+    const boot = await api.app.bootstrap();
+    api.app.bootstrap.mockResolvedValue({
+      ...boot,
+      household: { ...boot.household, locale: "en" },
+      settings: { ...boot.settings, locale: "en" },
+    });
     await i18n.changeLanguage("en");
     renderAt("/cards/k1");
     await title();

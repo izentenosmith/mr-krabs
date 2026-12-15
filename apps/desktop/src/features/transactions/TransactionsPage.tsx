@@ -78,7 +78,6 @@ export function TransactionsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
-  const close = (key: number) => setDialog((d) => (d?.key === key ? null : d));
   const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { accountId, ...filter }],
@@ -139,7 +138,6 @@ export function TransactionsPage({
   // the saved row, else the next row, else the previous, else "Nuevo" (R11 a, c).
   const section = useRef<HTMLElement>(null);
   const nuevo = useRef<HTMLButtonElement>(null);
-  const opener = useRef<Element | null>(null);
   const rowIds = useMemo(() => rows.map((r) => r.id), [rows]);
   const focusAfter = useFocusAfterRefetch(rowIds, list.dataUpdatedAt, (id) => {
     const el = section.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
@@ -147,15 +145,18 @@ export function TransactionsPage({
     return !!el;
   });
   const focusNuevo = () => (nuevo.current?.disabled ? title.current : nuevo.current)?.focus();
-  const rememberOpener = () => (opener.current = document.activeElement);
+  const close = (key: number) => {
+    if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
+    setDialog((d) => (d?.key === key ? null : d));
+  };
 
   const openCreate = () => {
-    rememberOpener();
+    focusAfter.opened();
     setDialog({ mode: "create", key: ++lastOpen.current });
   };
 
   const open = async (row: TxRowDto) => {
-    rememberOpener();
+    focusAfter.opened();
     const key = ++lastOpen.current;
     try {
       const [detail] = await Promise.all([
@@ -183,7 +184,7 @@ export function TransactionsPage({
     // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
     const saved =
       target.mode === "edit" ? await api.tx.update(target.detail.id, input as NewTxInput) : await createTx(input);
-    focusAfter.arm(saved.id, opener.current, focusNuevo);
+    focusAfter.arm(saved.id, focusNuevo);
     close(target.key);
     void refresh();
   };
@@ -205,7 +206,7 @@ export function TransactionsPage({
       toastError(raw); // the dialog stays open, nothing changed
       return;
     }
-    focusAfter.arm(id, opener.current, focusNuevo);
+    focusAfter.arm(id, focusNuevo);
     close(key);
     void refresh();
     toast(t("tx.deleted"), {

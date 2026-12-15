@@ -33,6 +33,9 @@ function periodNames(t: TFunction) {
     /** "12 de noviembre". */
     day: (ym: string, d: number) =>
       t("period.dayOfMonth", { day: d, month: t(`period.monthLower.${month(ym)}`) }),
+    /** "12 de noviembre" for a civil day `YYYY-MM-DD` (inside a sentence). */
+    dayOfMonth: (day: string) =>
+      t("period.dayOfMonth", { day: Number(day.slice(8)), month: t(`period.monthLower.${month(monthOf(day))}`) }),
     /** "12 de noviembre de 2026" for a civil day `YYYY-MM-DD` (inside a sentence). */
     dayInText: (day: string) =>
       t("period.dayInText", {

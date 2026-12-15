@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef } from "react";
 
 /**
- * Focus after a dialog's successful save or delete (MASTER §7.3 R6, M4/DEC-112): the dialog
- * closes and focus rests on its opener while the list refetches; once the refetched list is
- * on screen, focus moves to the target row (by id), else the next row that was below it,
- * else the previous one, else `fallback` (R11 a, c–d). If the user moved focus meanwhile,
- * nothing moves (R10). A cancelled dialog is not armed: the dialog returns focus itself.
+ * Focus around a page's dialogs (MASTER §7.3 R6, M4/DEC-112):
+ * - `opened()` when a dialog opens remembers its opener; `closed()` when it closes, for any
+ *   reason, gives focus back to that opener once the dialog is gone (R11 b) — explicitly, as
+ *   Radix's own return focus does not land when the whole dialog unmounts (as CategoriesPage
+ *   does, F15/F21);
+ * - `arm(target, fallback)` after a successful save or delete: once the refetched list is on
+ *   screen, focus moves from the opener to the target row (by id), else the row that was
+ *   below it, else the one above, else `fallback` (R11 a, c–d).
+ * If the user moved focus meanwhile, nothing moves (R10).
  *
  * `ids` are the list's row ids in order; `updatedAt` changes when a fetch lands (TanStack
  * Query's `dataUpdatedAt`); `focusId` focuses a row and says whether it was on screen.
@@ -15,6 +19,7 @@ export function useFocusAfterRefetch(
   updatedAt: number,
   focusId: (id: string) => boolean,
 ) {
+  const opener = useRef<Element | null>(null);
   const pending = useRef<{
     target?: string;
     order: readonly string[];
@@ -25,21 +30,26 @@ export function useFocusAfterRefetch(
   const latest = useRef({ ids, updatedAt });
   latest.current = { ids, updatedAt };
 
-  /** Call when a save or delete succeeded, before its dialog closes. */
-  const arm = useCallback((target: string | undefined, opener: Element | null, fallback: () => void) => {
-    pending.current = { target, order: latest.current.ids, from: latest.current.updatedAt, opener, fallback };
+  const opened = useCallback(() => {
+    opener.current = document.activeElement;
   }, []);
 
-  /**
-   * The closing dialog's `onCloseAutoFocus`: after a success focus stays on the opener while
-   * the refetch runs (the dialog's own return would land later and steal the moved focus).
-   */
-  const onCloseAutoFocus = useCallback((event: Event) => {
-    const p = pending.current;
-    if (!p) return; // cancelled: the dialog returns focus to its opener
-    event.preventDefault();
-    if (p.opener instanceof HTMLElement && p.opener.isConnected && !userMoved(p.opener)) p.opener.focus();
+  const arm = useCallback((target: string | undefined, fallback: () => void) => {
+    const { ids: order, updatedAt: from } = latest.current;
+    pending.current = { target, order, from, opener: opener.current, fallback };
   }, []);
+
+  const closed = useCallback(() => {
+    const el = opener.current;
+    // After the dialog unmounts and after the press that closed it (a click outside could
+    // still move focus to the body on mousedown).
+    setTimeout(() => {
+      if (el instanceof HTMLElement && el.isConnected && !userMoved(el)) el.focus();
+    }, 0);
+  }, []);
+
+  /** The dialog's `onCloseAutoFocus`: `closed()` owns the return, so Radix's is skipped. */
+  const onCloseAutoFocus = useCallback((event: Event) => event.preventDefault(), []);
 
   useEffect(() => {
     const p = pending.current;
@@ -58,12 +68,12 @@ export function useFocusAfterRefetch(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a fetch lands
   }, [updatedAt]);
 
-  return { arm, onCloseAutoFocus };
+  return { opened, arm, closed, onCloseAutoFocus };
 }
 
 /**
  * Whether focus is somewhere the user put it: not the page body, not the opener, not an
- * element gone with the closed dialog (R10).
+ * element inside a dialog or gone with the closed one (R10).
  */
 function userMoved(opener: Element | null) {
   const active = document.activeElement;

@@ -121,7 +121,9 @@ export function DashboardPage() {
   return (
     <section className="flex flex-col gap-6">
       <header className="flex h-11 items-center gap-3">
-        <h2 className="text-xl font-semibold">{t("dashboard.title")}</h2>
+        <h2 tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+          {t("dashboard.title")}
+        </h2>
         <div className="ml-auto">
           <PeriodStepper
             month={month}
