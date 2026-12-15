@@ -2,7 +2,7 @@
 //! the ledger rules in `mrk-domain` and the store's one entry path (design Q1, Q6, Q8).
 //! Opening-balance entries are listed and read here but belong to their account (S4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
     AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegField, LegStatus,
@@ -16,6 +16,7 @@ use crate::accounts::OPENING_BALANCE;
 use crate::api::{self, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View};
 use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
+use crate::recurring::RuleWrite;
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
@@ -33,9 +34,9 @@ const CURSOR_SEP: char = '~';
 const MINUS: char = '\u{2212}';
 
 /// A checked `NewTxInput`: the transaction, its legs and its header.
-struct Checked {
+pub(crate) struct Checked {
     tx: NewTx,
-    entry: JournalEntry,
+    pub(crate) entry: JournalEntry,
     date: String,
     description: String,
     memo: String,
@@ -51,18 +52,37 @@ impl App {
                 return Err(e);
             }
             let c = check_input(&input)?;
-            let row = EntryRow {
-                id: new_id(),
-                entry_date: c.date,
-                kind: REGULAR.into(),
-                description: c.description,
-                memo: c.memo,
-                deleted: false,
+            // `{ruleId}` pays that rule's next occurrence; `{ruleId: null}` on a new entry
+            // links nothing (DEC-103 Q7).
+            let link = match recurring_link(&input).and_then(|l| l.rule_id.as_deref()) {
+                Some(rule) => Some(self.link_write(rule, &c.entry.postings())?),
+                None => None,
             };
-            self.insert_tx(Some(&input), &row, &c.entry)?;
-            tracing::debug!(entry = %row.id, "transaction created");
-            self.detail(&row.id)
+            let id = self.create_entry(&input, c, link)?;
+            self.detail(&id)
         })
+    }
+
+    /// Writes a checked new entry, linked to the rule `link` moves (if any), in one SQL
+    /// transaction; answers its id.
+    pub(crate) fn create_entry(
+        &self,
+        input: &NewTxInput,
+        c: Checked,
+        link: Option<RuleWrite>,
+    ) -> Result<String, ApiError> {
+        let row = EntryRow {
+            id: new_id(),
+            entry_date: c.date,
+            kind: REGULAR.into(),
+            description: c.description,
+            memo: c.memo,
+            recurring_rule_id: link.as_ref().map(|l| l.rule.id.clone()),
+            deleted: false,
+        };
+        self.insert_tx(Some(input), &row, &c.entry, link.as_ref())?;
+        tracing::debug!(entry = %row.id, "transaction created");
+        Ok(row.id)
     }
 
     pub fn tx_get(&self, id: String) -> Result<TxDetailDto, ApiError> {
@@ -87,26 +107,13 @@ impl App {
                     .unwrap_or_default()
             });
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let installment: BTreeSet<&str> = entries
+                .iter()
+                .filter(|e| e.kind == INSTALLMENT_PURCHASE)
+                .map(|e| e.id.as_str())
+                .collect();
             let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
-            for p in self.store.postings_of(&ids)?.iter().filter(|p| !p.deleted) {
-                legs.entry(p.entry_id.clone())
-                    .or_default()
-                    .push(stored_leg(p)?);
-            }
-            let names = Names {
-                accounts: self
-                    .store
-                    .accounts()?
-                    .into_iter()
-                    .map(|a| (a.id, a.name))
-                    .collect(),
-                categories: self
-                    .store
-                    .category_rows()?
-                    .into_iter()
-                    .map(|c| (c.id, c.name))
-                    .collect(),
-            };
+            // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
             let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
             for p in self
                 .store
@@ -114,8 +121,15 @@ impl App {
                 .into_iter()
                 .filter(|p| !p.deleted)
             {
-                rows.entry(p.entry_id.clone()).or_default().push(p);
+                if installment.contains(p.entry_id.as_str()) {
+                    rows.entry(p.entry_id.clone()).or_default().push(p);
+                } else {
+                    legs.entry(p.entry_id.clone())
+                        .or_default()
+                        .push(stored_leg(&p)?);
+                }
             }
+            let names = self.names()?;
             let items = entries
                 .iter()
                 .map(|e| {
@@ -165,6 +179,24 @@ impl App {
                 let retargeted = plan.counter_leg.changes.contains(&LegField::Target);
                 self.check_category(&plan.entry, retargeted)?;
             }
+            // Omitted or the same rule: the link stays, and changed legs must stay on its
+            // template (ledger F4, F9); `{ruleId: null}` clears it (nothing else moves,
+            // DEC-118); another `{ruleId}` pays that rule's next occurrence.
+            let current = entry.recurring_rule_id.clone();
+            let new_postings = plan.entry.postings();
+            let (rule_id, link) = match recurring_link(&input).map(|l| l.rule_id.clone()) {
+                None => (current, None),
+                Some(None) => (None, None),
+                Some(Some(rule)) if current.as_deref() == Some(&rule) => (current, None),
+                Some(Some(rule)) => {
+                    let write = self.link_write(&rule, &new_postings)?;
+                    (Some(rule), Some(write))
+                }
+            };
+            if let (Some(rule), None) = (&rule_id, &link) {
+                let old: Vec<_> = legs.iter().map(|l| l.posting.clone()).collect();
+                self.keep_link(rule, &old, &new_postings)?;
+            }
             let vis = self.visibility(&plan.entry.postings())?;
             self.store.write(|w| {
                 w.update_entry(
@@ -172,10 +204,14 @@ impl App {
                         entry_date: c.date,
                         description: c.description,
                         memo: c.memo,
+                        recurring_rule_id: rule_id,
                         ..entry.clone()
                     },
                     vis,
                 )?;
+                if let Some(l) = &link {
+                    w.update_recurring_rule(&l.rule, l.vis)?;
+                }
                 // In place, ids kept (Q6). A leg that becomes an account leg is cleared; one
                 // that stops being one loses its status (X-6 F4, `posting_row`).
                 for leg in [&plan.account_leg, &plan.counter_leg] {
@@ -365,6 +401,24 @@ impl App {
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no category {id}")))
     }
 
+    /// Display names of every account and category, for rows.
+    pub(crate) fn names(&self) -> Result<Names, ApiError> {
+        Ok(Names {
+            accounts: self
+                .store
+                .accounts()?
+                .into_iter()
+                .map(|a| (a.id, a.name))
+                .collect(),
+            categories: self
+                .store
+                .category_rows()?
+                .into_iter()
+                .map(|c| (c.id, c.name))
+                .collect(),
+        })
+    }
+
     /// Validates `entry` against the live accounts and categories it posts to and writes it,
     /// with both postings, in one transaction. A refused entry writes nothing.
     fn insert_tx(
@@ -372,6 +426,7 @@ impl App {
         input: Option<&NewTxInput>,
         row: &EntryRow,
         entry: &JournalEntry,
+        link: Option<&RuleWrite>,
     ) -> Result<(), ApiError> {
         let postings = entry.postings();
         entry
@@ -385,6 +440,9 @@ impl App {
         let vis = self.visibility(&postings)?;
         self.store.write(|w| {
             w.insert_entry(row, &rows, vis)?;
+            if let Some(l) = link {
+                w.update_recurring_rule(&l.rule, l.vis)?;
+            }
             self.ensure_balances(input.is_some())
         })
     }
@@ -403,7 +461,7 @@ impl App {
 
     /// The accounts the postings touch, live ones only (X-6): an unknown id stays out, so
     /// validation answers `UnknownAccount`.
-    fn ledger_context(&self, postings: &[Posting]) -> Result<LedgerContext, ApiError> {
+    pub(crate) fn ledger_context(&self, postings: &[Posting]) -> Result<LedgerContext, ApiError> {
         let mut ctx = LedgerContext::default();
         for p in postings {
             if let Leg::Account(id) = &p.leg {
@@ -424,7 +482,11 @@ impl App {
 
     /// An expense or income posts to a live category of its own kind; with `refuse_archived`,
     /// one not archived itself or through an ancestor (REQ-18).
-    fn check_category(&self, entry: &JournalEntry, refuse_archived: bool) -> Result<(), ApiError> {
+    pub(crate) fn check_category(
+        &self,
+        entry: &JournalEntry,
+        refuse_archived: bool,
+    ) -> Result<(), ApiError> {
         let Leg::Category(id) = &entry.counter_leg.leg else {
             return Ok(());
         };
@@ -464,7 +526,7 @@ impl App {
 
     /// Change-log visibility of an entry's rows (DEC-9): private when it touches a private
     /// account, otherwise household.
-    fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
+    pub(crate) fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
         for p in postings {
             if let Leg::Account(id) = &p.leg {
                 if let Some(a) = self.store.account(id)? {
@@ -478,7 +540,7 @@ impl App {
     }
 
     /// An entry by id with the postings that share its liveness.
-    fn stored_entry(&self, id: &str) -> Result<(EntryRow, Vec<StoredLeg>), ApiError> {
+    pub(crate) fn stored_entry(&self, id: &str) -> Result<(EntryRow, Vec<StoredLeg>), ApiError> {
         check_id(id)?;
         let entry = self.store.entry(id)?.ok_or_else(|| not_found(id))?;
         let legs = self
@@ -491,13 +553,14 @@ impl App {
         Ok((entry, legs))
     }
 
-    fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
+    pub(crate) fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
         let (entry, legs) = self.stored_entry(id)?;
         if entry.kind == INSTALLMENT_PURCHASE {
             return self.installment_detail(id);
         }
         let (account, counter) = roles(&legs).map_err(internal)?;
         let kind = tx_kind(&entry, &legs)?;
+        let recurring_rule_id = self.live_link(&entry)?;
         let amount = if kind == TxKind::OpeningBalance {
             account.posting.amount
         } else {
@@ -520,7 +583,7 @@ impl App {
             },
             amount: MoneyDto::from_money(amount),
             status: entry_status(&legs),
-            recurring_rule_id: None,
+            recurring_rule_id,
             installment: None,
             to_amount: None,
             deleted: entry.deleted,
@@ -529,9 +592,9 @@ impl App {
 }
 
 /// Display names for the rows of a page.
-struct Names {
-    accounts: BTreeMap<String, String>,
-    categories: BTreeMap<String, String>,
+pub(crate) struct Names {
+    pub(crate) accounts: BTreeMap<String, String>,
+    pub(crate) categories: BTreeMap<String, String>,
 }
 
 impl Names {
@@ -549,7 +612,7 @@ fn decode_cursor(cursor: &str) -> Option<(String, String)> {
 }
 
 /// One row, seen from `account` when the entry has a leg on it, else from its account leg.
-fn tx_row(
+pub(crate) fn tx_row(
     entry: &EntryRow,
     legs: &[StoredLeg],
     account: Option<&str>,
@@ -682,6 +745,15 @@ fn api_status(s: LegStatus) -> api::LegStatus {
 /// The M4 parts of a transaction input whose slices have not landed (installment purchase:
 /// K1, FX exchange: F1, recurring link: R1) answer `NOT_IMPLEMENTED` before anything is read
 /// or written, rather than being ignored.
+/// The recurring link a new or edited entry carries, if any (`recurringLink`).
+fn recurring_link(input: &NewTxInput) -> Option<&api::RecurringLinkPatch> {
+    match input {
+        NewTxInput::Expense(c) | NewTxInput::Income(c) => c.recurring_link.as_ref(),
+        NewTxInput::Transfer(t) => t.recurring_link.as_ref(),
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => None,
+    }
+}
+
 fn pending_m4(input: &NewTxInput) -> Option<ApiError> {
     input.pending_m4_part().map(ApiError::not_implemented)
 }
@@ -690,7 +762,7 @@ fn pending_m4(input: &NewTxInput) -> Option<ApiError> {
 const UNCHECKED_M4: &str = "an M4 transaction type reached check_input";
 
 /// Checks the header and amount, then expands the input into its legs.
-fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
+pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     let (amount, date, description, memo) = match input {
         NewTxInput::Expense(c) | NewTxInput::Income(c) => {
             (&c.amount, &c.date, &c.description, &c.memo)
@@ -746,7 +818,7 @@ fn checked_id(id: &str) -> Result<String, ApiError> {
 }
 
 /// A ledger refusal as its wire code (design Q6), with the input field it concerns.
-fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
+pub(crate) fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
     let field = |reason: &str, account: &str| {
         let path = match input {
             Some(NewTxInput::Transfer(t)) if t.from_account_id == account => "fromAccountId",
@@ -891,13 +963,14 @@ mod tests {
             description: String::new(),
             memo: String::new(),
             deleted: false,
+            recurring_rule_id: None,
         };
         let before = (
             count(&app, "journal_entry"),
             count(&app, "posting"),
             count(&app, "change_log"),
         );
-        let e = app.insert_tx(None, &row, &unbalanced).unwrap_err();
+        let e = app.insert_tx(None, &row, &unbalanced, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::UnbalancedEntry, "{e}");
         assert_eq!(
             (

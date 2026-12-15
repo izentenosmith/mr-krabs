@@ -1,6 +1,6 @@
 # Page: Tarjeta (card page) and the card fields of the account form
 
-> **Status:** pending the owner's content approval (DEC-104 Q11). Builder: U1
+> **Status:** approved (M4/DEC-115; DEC-104 Q11). Builder: U1
 > `feat/ui-cards-dialog` (DEC-105).
 
 Overrides and extends [MASTER.md](../MASTER.md) for credit cards (FR-AC-02, FR-AC-04; DEC-102
@@ -34,9 +34,9 @@ Sección en dólares [Visa Banco USD ▾]
   `<select>` of the household's live USD `credit_card` accounts (other than this one), plus
   "Ninguna" (default). It sends `linkedAccountId` on the CLP card, pointing at the USD account.
   A USD card that is already some card's section is still listed; Rust rejects a second link
-  with `VALIDATION` under this field. *(proposed, pending owner approval: the link lives on the
-  CLP card and the USD section uses the CLP card's limit and days; DEC-102 Q4 leaves the
-  direction open — cross-slice requirement on K1/C0.)*
+  with `VALIDATION` under this field. *(approved, M4/DEC-115: the link lives on the
+  CLP card and the USD section uses the CLP card's limit and days; DEC-102 Q4 left the
+  direction open and DEC-115 fixes it — cross-slice requirement on K1/C0.)*
 - `VALIDATION` on a card field shows under it (`statementDay`/`dueDay` outside 1–31, limit < 0,
   link to itself or to a non-card), as MASTER §7.1. Changing **Tipo** away from card clears the
   four fields.
@@ -47,8 +47,8 @@ Route `/cards/{accountId}` for a CLP card or a USD card linked to no CLP card, r
 card's row in the sidebar (MASTER §5.1; a linked USD section's row opens its CLP card's page).
 Links to a card page carry the CLP card's id (a requirement on K1/P1: an item on a linked USD
 section names its CLP card). As a fallback for an old or hand-typed URL, `/cards/{id}` with the
-id of a linked USD section redirects, replacing history, to its CLP card's page. *(proposed,
-pending owner approval)*
+id of a linked USD section redirects, replacing history, to its CLP card's page. *(approved,
+M4/DEC-115)*
 Not a grid page: the window scrolls.
 
 ```
@@ -97,7 +97,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
   capped at 100 %, no TS arithmetic), 8px tall, track `bg-muted`, fill `primary`. Near or over
   the limit (Rust's state on the DTO, C0): **near** — fill and text `warning`, `TriangleAlert`
   icon, visible "Cerca del límite" (MASTER §2 "card near limit"); **over** (available < 0) —
-  `destructive`, `CircleAlert`, visible "Sobre el cupo". *(proposed, pending owner approval: the
+  `destructive`, `CircleAlert`, visible "Sobre el cupo". *(approved, M4/DEC-115: the
   near threshold is 90 % of the limit, computed in Rust.)*
 - **Sección en dólares** (only when a USD section is linked): one `Card` with its own Facturado
   and Ciclo actual (`display` in USD), and one note line chosen by the section's state on
@@ -110,7 +110,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 - **Cuotas pendientes:** a `Card` with a table (`text-[13px]`, rows 36px, amounts right-aligned
   `tabular-nums`) of the card's installment plans with installments still due, **including
   those of its linked USD section** (their amounts in USD, as received), in Rust's order (next
-  due first). *(proposed, pending owner approval; a requirement on K1's plan list)* Columns: **Compra** (description, then the purchase date `text-xs
+  due first). *(approved, M4/DEC-115; a requirement on K1's plan list)* Columns: **Compra** (description, then the purchase date `text-xs
   text-muted-foreground`; a button whose name is "Ver compra {descripción}, {fecha}" opening the
   purchase's read-only summary, `pages/transactions.md` Edit), **Categoría**, **Cuota** ("{k} de
   {n}", the next one due, and its month `text-xs`), **Valor cuota**, **Restante** (what is left,

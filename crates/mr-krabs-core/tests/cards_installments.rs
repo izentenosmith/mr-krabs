@@ -792,3 +792,15 @@ fn f11_a_deleted_purchase_still_keeps_its_card_a_card() {
     validation_on(&e, "kind");
     env.ok("tx_restore", json!({ "id": id }));
 }
+
+/// Without `asOf`, the summary is as of the app's today (R1's `App::today`, one clock for M4).
+#[test]
+fn req37_without_as_of_the_summary_is_as_of_the_apps_today() {
+    let mut env = Env::new();
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    // A date whose cycle is not the real today's, so the test fails on any other clock.
+    env.app.set_today(Some("2025-03-05")).unwrap();
+    let s = env.ok("card_summary", json!({ "query": { "accountId": card } }));
+    assert_eq!(s["open"]["from"], "2025-02-21");
+    assert_eq!(s["open"]["to"], "2025-03-20");
+}

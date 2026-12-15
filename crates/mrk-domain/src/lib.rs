@@ -11,6 +11,7 @@ pub mod category;
 mod date;
 pub mod entry;
 pub mod ledger;
+pub mod recurring;
 pub mod report;
 
 pub use balance::{BalanceRow, account_balances};
@@ -26,7 +27,7 @@ pub use category::{
     move_position, normalize_name, plan_merge, sibling_key, tree_parents, validate_kind_change,
     validate_parent,
 };
-pub use date::{civil_from_unix_days, validate_civil_date};
+pub use date::validate_civil_date;
 pub use entry::{
     AccountInfo, JournalEntry, LedgerContext, LegField, LegStatus, LegUpdate, NewTx, StoredLeg,
     TxType, UpdatePlan, ensure_unlocked, plan_update, roles,

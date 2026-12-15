@@ -20,7 +20,7 @@ use crate::api::{
 };
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
-    posting_row, today, wire,
+    posting_row, wire,
 };
 use crate::transactions::{DESCRIPTION_MAX, MEMO_MAX};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
@@ -50,7 +50,10 @@ impl App {
     pub fn card_summary(&self, query: CardSummaryQuery) -> Result<CardSummaryDto, ApiError> {
         command("card_summary", || {
             let card = self.card_account(&query.account_id)?;
-            let as_of = query.as_of.clone().unwrap_or_else(today);
+            let as_of = match query.as_of.clone() {
+                Some(d) => d,
+                None => self.today()?.to_string(),
+            };
             validate_civil_date(&as_of)
                 .map_err(|e| field_error(ErrorCode::Validation, "asOf", "invalidDate", e))?;
             let days = self.card_days(&card)?;
@@ -240,6 +243,8 @@ impl App {
             description: description.unwrap_or_default(),
             memo: memo.unwrap_or_default(),
             deleted: false,
+            // An installment purchase never pays a recurring occurrence (M4).
+            recurring_rule_id: None,
         };
         // In order: the account leg, the price leg, then the interest leg; ids are UUIDv7, so
         // id order tells the price leg from the interest leg (also in the same category).

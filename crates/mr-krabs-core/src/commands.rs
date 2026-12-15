@@ -507,19 +507,20 @@ mod tests {
         ]
     }
 
-    /// M4 commands whose slice has landed: no longer stubs (K1: cards and installments).
-    const M4_BUILT: [&str; 2] = ["card_summary", "installment_plan_preview"];
+    /// K1's M4 commands, built (REQ-36–38): no longer stubs.
+    const K1_BUILT: [&str; 2] = ["card_summary", "installment_plan_preview"];
 
-    /// The M4 commands still answering NOT_IMPLEMENTED.
+    /// The M4 commands that take no arguments (built by R1).
+    const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
+
+    /// The M4 commands still answering NOT_IMPLEMENTED: every M4 call but R1's recurring
+    /// commands (REQ-40–43) and K1's card commands, which are built.
     fn m4_stub_calls() -> Vec<(&'static str, Value)> {
         m4_calls()
             .into_iter()
-            .filter(|(n, _)| !M4_BUILT.contains(n))
+            .filter(|(name, _)| !name.starts_with("recurring_") && !K1_BUILT.contains(name))
             .collect()
     }
-
-    /// The M4 commands that take no arguments.
-    const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
     /// Row counts of the change log and of every table an M4 stub's slice would write
     /// through the existing paths (C0 F15).
@@ -565,8 +566,8 @@ mod tests {
     fn m4_stubs_answer_before_any_lookup() {
         let mut app = app();
         for name in M4_NO_ARGS {
-            let e = dispatch(&mut app, name, json!({ "anything": 1 })).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}");
+            let out = dispatch(&mut app, name, json!({ "anything": 1 })).unwrap();
+            assert_eq!(out, json!([]), "{name}");
         }
         for (name, args) in m4_stub_calls() {
             let e = dispatch(&mut app, name, args).unwrap_err();
@@ -609,8 +610,9 @@ mod tests {
             .clone()
     }
 
-    /// REQ-35: the new transaction types and a recurring link answer NOT_IMPLEMENTED in
-    /// `tx_create` and `tx_update` and write nothing; without them nothing changes.
+    /// REQ-35: the new transaction types answer NOT_IMPLEMENTED in `tx_create` and
+    /// `tx_update` and write nothing; without them nothing changes. A recurring link is built
+    /// (R1): one to an unknown rule is refused and writes nothing.
     #[test]
     fn m4_transaction_inputs_answer_not_implemented() {
         let mut app = household_app();
@@ -647,20 +649,11 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.code, ErrorCode::Validation, "{e}");
-        let pending = [
-            json!({
-                "type": "fx_exchange", "fromAccountId": account,
-                "fromAmount": clp("950.000"), "toAccountId": "usd",
-                "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
-            }),
-            linked,
-            unlinked,
-            income,
-            json!({
-                "type": "transfer", "fromAccountId": account, "toAccountId": "b",
-                "amount": clp("1.000"), "date": "2026-12-01", "recurringLink": { "ruleId": "r" }
-            }),
-        ];
+        let pending = [json!({
+            "type": "fx_exchange", "fromAccountId": account,
+            "fromAmount": clp("950.000"), "toAccountId": "usd",
+            "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
+        })];
         let before = row_counts(&app);
         for input in pending {
             let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();
@@ -669,6 +662,19 @@ mod tests {
                 dispatch(&mut app, "tx_update", json!({ "id": id, "input": input })).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "update {input}: {e}");
         }
+        let unknown_rule = json!({ "ruleId": crate::seed::seed_id("no.such.rule") });
+        for mut input in [linked, income] {
+            input["recurringLink"] = unknown_rule.clone();
+            let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NotFound, "create {input}: {e}");
+        }
+        let tx = dispatch(
+            &mut app,
+            "tx_update",
+            json!({ "id": id, "input": unlinked }),
+        )
+        .unwrap();
+        assert_eq!(tx["recurringRuleId"], Value::Null);
         assert_eq!(row_counts(&app), before);
         // Without the M4 parts, M1 behaviour is unchanged.
         let mut edited = expense.clone();
