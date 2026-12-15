@@ -553,3 +553,90 @@ fn ac8_detection_suggests_and_a_dismissal_sticks() {
     );
     assert_eq!(e.code, ErrorCode::Validation);
 }
+
+// ──────────────────────── Remediation (ledger iteration 1) ────────────────────────
+
+/// F2 — editing a rule never brings a posted or skipped occurrence back (DEC-118): its
+/// next date stays where acting on it left it, on the edited rule's own dates.
+#[test]
+fn f2_an_edit_keeps_settled_occurrences_settled() {
+    let mut env = Env::new("f2", "2026-12-08");
+    let input = bill(&env, "Arriendo", monthly(5), "2026-11-01", Value::Null);
+    let id = env.rule(input.clone())["id"].clone();
+    env.ok(
+        "recurring_post",
+        json!({ "input": { "ruleId": id, "occurrenceDate": "2026-11-05", "amount": clp("1") } }),
+    );
+    env.ok(
+        "recurring_skip",
+        json!({ "input": { "ruleId": id, "occurrenceDate": "2026-12-05" } }),
+    );
+    let mut edit = input;
+    edit["id"] = id.clone();
+    edit["name"] = json!("Arriendo depto");
+    assert_eq!(env.rule(edit.clone())["nextDate"], "2027-01-05");
+    assert!(env.since().is_empty());
+    // A new month day lands on the edited rule's first date after the stored one.
+    edit["recurrence"] = monthly(10);
+    assert_eq!(env.rule(edit.clone())["nextDate"], "2027-01-10");
+    edit["recurrence"] = monthly(1);
+    assert_eq!(env.rule(edit.clone())["nextDate"], "2027-02-01");
+    // A later start still moves it forward.
+    edit["startDate"] = json!("2027-03-01");
+    assert_eq!(env.rule(edit)["nextDate"], "2027-03-01");
+}
+
+/// F4 — a linked entry edited off its rule's template is refused, not left linked.
+#[test]
+fn f4_a_linked_entry_cannot_leave_its_template() {
+    let mut env = Env::new("f4", "2026-12-08");
+    let rule = env.rule(bill(
+        &env,
+        "Arriendo",
+        monthly(5),
+        "2026-12-01",
+        Value::Null,
+    ));
+    let tx = env.ok(
+        "recurring_post",
+        json!({ "input": { "ruleId": rule["id"], "occurrenceDate": "2026-12-05",
+                            "amount": clp("1") } }),
+    );
+    let mut edit = json!({
+        "type": "expense", "accountId": env.checking,
+        "categoryId": seed_id("expense.food.supermarket"), "amount": clp("1"),
+        "date": "2026-12-05"
+    });
+    for link in [None, Some(json!({ "ruleId": rule["id"] }))] {
+        if let Some(l) = link {
+            edit["recurringLink"] = l;
+        }
+        let e = env.err(
+            "tx_update",
+            json!({ "id": tx["id"], "input": edit.clone() }),
+        );
+        assert_eq!(e.code, ErrorCode::Validation);
+        assert_eq!(
+            field(&e, "recurringLink").as_deref(),
+            Some("errors.field.notTemplate")
+        );
+    }
+    // Clearing the link in the same edit is allowed.
+    edit["recurringLink"] = json!({ "ruleId": null });
+    let updated = env.ok("tx_update", json!({ "id": tx["id"], "input": edit }));
+    assert_eq!(updated["recurringRuleId"], Value::Null);
+}
+
+/// F8 — a rule that runs out of dates says so on its occurrence.
+#[test]
+fn f8_running_out_of_dates_names_the_field() {
+    let mut env = Env::new("f8", "2026-12-08");
+    let yearly = json!({ "freq": "yearly", "interval": 1 });
+    let rule = env.rule(bill(&env, "Fin", yearly, "9999-06-01", Value::Null));
+    let e = env.err(
+        "recurring_skip",
+        json!({ "input": { "ruleId": rule["id"], "occurrenceDate": "9999-06-01" } }),
+    );
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert!(field(&e, "occurrenceDate").is_some(), "{:?}", e.fields);
+}

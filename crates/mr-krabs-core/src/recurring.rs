@@ -311,6 +311,33 @@ fn not_found(field: &str, what: &str) -> ApiError {
     field_error(ErrorCode::NotFound, field, "notFound", format!("no {what}"))
 }
 
+/// The rule has no occurrence left in the date range.
+fn no_later(field: &'static str) -> impl FnOnce() -> ApiError {
+    move || {
+        field_error(
+            ErrorCode::Validation,
+            field,
+            "noLaterOccurrence",
+            "the rule has no later occurrence",
+        )
+    }
+}
+
+/// The first of `rec`'s occurrences (`first` is one) on or after `floor`.
+fn first_from(rec: Recurrence, first: Date, floor: Date) -> Result<Date, ApiError> {
+    if first >= floor {
+        return Ok(first);
+    }
+    let near = rec
+        .occurrence_of(first, 0, floor)
+        .ok_or_else(no_later("startDate"))?;
+    if near >= floor {
+        Ok(near)
+    } else {
+        rec.next_after(near).ok_or_else(no_later("startDate"))
+    }
+}
+
 fn not_pending() -> ApiError {
     field_error(
         ErrorCode::Validation,
@@ -339,7 +366,11 @@ impl App {
                 Some(id) => Some(self.live_rule(id, "id")?),
                 None => None,
             };
-            let fields = checked_fields(&input)?;
+            let mut fields = checked_fields(&input)?;
+            if let Some(rule) = &existing {
+                // An edit never brings a posted or skipped occurrence back (DEC-118).
+                fields.next = first_from(fields.rec, fields.next, rule.next)?;
+            }
             let (currency, legs) = self.template_legs(&input.template)?;
             let expectation = match &input.amount {
                 Some(a) => Some(expectation_of(a, &currency)?),
@@ -449,7 +480,10 @@ impl App {
             check_id(&input.entry_id)?;
             let (entry, legs) = self
                 .stored_entry(&input.entry_id)
-                .map_err(|_| not_found("entryId", "transaction"))?;
+                .map_err(|e| match e.code {
+                    ErrorCode::NotFound => not_found("entryId", "transaction"),
+                    _ => e,
+                })?;
             if entry.deleted {
                 return Err(not_found("entryId", "transaction"));
             }
@@ -668,9 +702,6 @@ impl App {
         current: Option<&str>,
     ) -> Result<Option<RuleWrite>, ApiError> {
         let rule = self.live_rule(rule_id, "recurringLink")?;
-        if current == Some(rule_id) {
-            return Ok(None);
-        }
         if signature_of(postings) != rule.signature() {
             return Err(field_error(
                 ErrorCode::Validation,
@@ -678,6 +709,9 @@ impl App {
                 "notTemplate",
                 "the transaction does not use the rule's accounts and category",
             ));
+        }
+        if current == Some(rule_id) {
+            return Ok(None);
         }
         self.advance(&rule).map(Some)
     }
@@ -743,7 +777,7 @@ impl App {
         let next = rule
             .rec
             .next_after(rule.next)
-            .ok_or_else(|| ApiError::validation("the rule has no later occurrence"))?;
+            .ok_or_else(no_later("occurrenceDate"))?;
         Ok(RuleWrite {
             rule: RecurringRuleRow {
                 next_date: next.to_string(),
@@ -1076,7 +1110,8 @@ struct RuleFields {
     /// Anchored at the start, so a month-end clamp never drifts.
     rec: Recurrence,
     window: u16,
-    /// The first occurrence on or after the start: the rule's `next_date`.
+    /// The first occurrence on or after the start: the rule's `next_date` (an edit then
+    /// moves it to the stored one's, never earlier).
     next: Date,
 }
 
@@ -1123,7 +1158,7 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
     let rec = rec.anchored(start);
     let next = rec
         .first_on_or_after(start)
-        .ok_or_else(|| ApiError::validation("no occurrence on or after the start"))?;
+        .ok_or_else(no_later("startDate"))?;
     Ok(RuleFields {
         description: description.unwrap_or_else(|| name.clone()),
         name,

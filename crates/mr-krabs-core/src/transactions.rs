@@ -146,7 +146,13 @@ impl App {
             // Omitted: the link stays; `{ruleId: null}` clears it (nothing else moves,
             // DEC-118); `{ruleId}` pays that rule's next occurrence.
             let (rule_id, link) = match recurring_link(&input) {
-                None => (entry.recurring_rule_id.clone(), None),
+                // The legs must still match a live rule the entry pays (or link `null`).
+                None => {
+                    if let Some(rule) = self.live_link(&entry)? {
+                        self.link_write(&rule, &plan.entry.postings(), Some(&rule))?;
+                    }
+                    (entry.recurring_rule_id.clone(), None)
+                }
                 Some(l) => match &l.rule_id {
                     None => (None, None),
                     Some(rule) => (
