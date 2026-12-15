@@ -1009,5 +1009,26 @@ describe("Iteration 2 minors", () => {
     await act(async () => {});
     expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).not.toHaveFocus();
   });
+
+  it("F15: an editor opened before accounts and categories load shows the rule's once they arrive", async () => {
+    let accountsArrive!: () => void;
+    api.account.list.mockImplementation(() => new Promise((r) => (accountsArrive = () => r([checking, savings]))));
+    let treesArrive!: () => void;
+    const treesReady = new Promise<void>((r) => (treesArrive = r));
+    api.category.tree.mockImplementation(async ({ kind }: { kind: "expense" | "income" }) => {
+      await treesReady;
+      return tree(kind);
+    });
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    await act(async () => {
+      accountsArrive();
+      treesArrive();
+    });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Cuenta")).toHaveValue("acc-1"));
+    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("cat-util");
+  });
 });
 

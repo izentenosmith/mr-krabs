@@ -290,6 +290,14 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
       if (next) lastPicker.current = next;
     },
   });
+  // Options that arrive after the editor opened (accounts, category trees): the uncontrolled
+  // selects show the form's values once their options exist (R9: a late answer keeps input).
+  useEffect(() => {
+    for (const f of ["accountId", "fromAccountId", "toAccountId", "categoryId"] as const) {
+      setValue(f, getValues(f));
+    }
+  }, [accounts, categoryList, setValue, getValues]);
+
   // ... and Monto, Mínimo and Máximo are cleared when the amount's currency changes.
   const lastCurrency = useRef(currency);
   useEffect(() => {
