@@ -784,16 +784,12 @@ pub enum NewTxInput {
 }
 
 impl NewTxInput {
-    /// The M4 parts of an input that are not built yet: the new types and a recurring link.
-    /// Returns the part's name, for the `NOT_IMPLEMENTED` message.
+    /// The M4 parts of an input that are not built yet: the new types (a recurring link is
+    /// built, R1). Returns the part's name, for the `NOT_IMPLEMENTED` message.
     pub fn pending_m4_part(&self) -> Option<&'static str> {
         match self {
             Self::InstallmentPurchase(_) => Some("installment_purchase"),
             Self::FxExchange(_) => Some("fx_exchange"),
-            Self::Expense(i) | Self::Income(i) if i.recurring_link.is_some() => {
-                Some("recurringLink")
-            }
-            Self::Transfer(t) if t.recurring_link.is_some() => Some("recurringLink"),
             _ => None,
         }
     }
@@ -875,7 +871,7 @@ pub struct CategoryTxInput {
     pub description: Option<String>,
     #[specta(optional)]
     pub memo: Option<String>,
-    /// Built by R1; until then an input carrying it answers `NOT_IMPLEMENTED`.
+    /// Links the entry to a rule (it pays the rule's next occurrence) or clears the link.
     #[specta(optional)]
     pub recurring_link: Option<RecurringLinkPatch>,
 }
@@ -892,7 +888,7 @@ pub struct TransferInput {
     pub description: Option<String>,
     #[specta(optional)]
     pub memo: Option<String>,
-    /// Built by R1; until then an input carrying it answers `NOT_IMPLEMENTED`.
+    /// Links the entry to a rule (it pays the rule's next occurrence) or clears the link.
     #[specta(optional)]
     pub recurring_link: Option<RecurringLinkPatch>,
 }
@@ -1258,6 +1254,8 @@ pub struct ExactAmountDto {
 pub struct ApproximateAmountDto {
     pub amount: MoneyDto,
     pub tolerance_pct: u8,
+    /// `tolerancePct` as display text (`"10,0 %"`), for the amount text (R1, U2).
+    pub tolerance: PercentDto,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -1342,6 +1340,12 @@ pub struct OccurrenceDto {
     pub expected: Option<AmountExpectationDto>,
     /// `windowEnd` is before today.
     pub overdue: bool,
+    /// This is its rule's oldest pending occurrence: the only one that can be posted, skipped
+    /// or linked now (they move the rule's next date past it, in order).
+    pub actionable: bool,
+    /// The rule's oldest pending occurrence (its next date): what must be posted or skipped
+    /// first when this one is not `actionable`.
+    pub rule_next_date: String,
 }
 
 /// Names one occurrence of a rule by its scheduled date.
@@ -2412,7 +2416,7 @@ mod tests {
         .unwrap();
         assert!(matches!(&linked, NewTxInput::Expense(c)
             if c.recurring_link == Some(RecurringLinkPatch { rule_id: Some("r".into()) })));
-        assert_eq!(linked.pending_m4_part(), Some("recurringLink"));
+        assert_eq!(linked.pending_m4_part(), None);
         let cleared: NewTxInput = serde_json::from_value(json!({
             "type": "transfer", "fromAccountId": "a", "toAccountId": "b", "amount": clp_json("1"),
             "date": "2026-12-01", "recurringLink": { "ruleId": null }
@@ -2825,11 +2829,15 @@ mod tests {
         AmountExpectationDto::Approximate(ApproximateAmountDto {
             amount: money("35000", "$35.000"),
             tolerance_pct: 10,
+            tolerance: PercentDto::from_bp(1000),
         })
     }
 
     fn expectation_json() -> serde_json::Value {
-        json!({ "mode": "approximate", "amount": m("35000", "$35.000"), "tolerancePct": 10 })
+        json!({
+            "mode": "approximate", "amount": m("35000", "$35.000"), "tolerancePct": 10,
+            "tolerance": { "bp": 1000, "display": "10,0\u{a0}%" }
+        })
     }
 
     fn occurrence() -> OccurrenceDto {
@@ -2842,6 +2850,8 @@ mod tests {
             currency: "CLP".into(),
             expected: Some(expectation()),
             overdue: true,
+            actionable: true,
+            rule_next_date: "2026-11-30".into(),
         }
     }
 
@@ -2849,7 +2859,7 @@ mod tests {
         json!({
             "ruleId": "r", "ruleName": "Luz", "kind": "bill", "date": "2026-11-30",
             "windowEnd": "2026-12-05", "currency": "CLP", "expected": expectation_json(),
-            "overdue": true
+            "overdue": true, "actionable": true, "ruleNextDate": "2026-11-30"
         })
     }
 
