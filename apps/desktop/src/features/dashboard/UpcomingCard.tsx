@@ -53,20 +53,21 @@ export function UpcomingCard() {
   const card = useRef<HTMLElement>(null);
   const seeAll = useRef<HTMLAnchorElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
-  const focused = useRef<{ key: string; index: number } | null>(null);
+  // The focused row's index, while focus is in the card. A refetch keeps the same row's link
+  // mounted by its item key, so focus stays on it; only a removed row needs restoring (R10).
+  const focused = useRef<number | null>(null);
   const failed = upcoming.isError && !notAvailable;
   // A failed refetch keeps the rows shown under the alert (R9 a); only a card with no rows
   // swaps to "Reintentar".
   const swapped = failed && !upcoming.data;
   useLayoutEffect(() => {
     const f = focused.current;
-    if (!f || card.current?.contains(document.activeElement)) return;
+    if (f === null || card.current?.contains(document.activeElement)) return;
     if (document.activeElement && document.activeElement !== document.body) return;
     // The card swapped to "Reintentar" while focus was in it (dashboard.md Focus).
     if (swapped) return retry.current?.focus();
     const links = Array.from(card.current?.querySelectorAll<HTMLElement>("[data-upcoming]") ?? []);
-    const same = links.find((l) => l.dataset.upcoming === f.key);
-    (same ?? links[f.index] ?? links.at(-1) ?? seeAll.current)?.focus();
+    (links[f] ?? links.at(-1) ?? seeAll.current)?.focus();
   }, [upcoming.data, swapped]);
 
   return (
@@ -78,9 +79,7 @@ export function UpcomingCard() {
         const row = (e.target as HTMLElement).closest<HTMLElement>("[data-upcoming]");
         // Focus on another control in the card (Reintentar) still counts as inside it: when that
         // control goes, the first row takes focus (R11 a).
-        focused.current = row
-          ? { key: row.dataset.upcoming ?? "", index: Number(row.dataset.index) }
-          : (focused.current ?? { key: "", index: 0 });
+        focused.current = row ? Number(row.dataset.index) : (focused.current ?? 0);
       }}
       onBlur={(e) => {
         // Focus left the region: to another element, or to blank page area (the window still has
