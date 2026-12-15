@@ -25,6 +25,9 @@ impl FxExchange {
         if a.currency == b.currency {
             return Err(DomainError::SameCurrencyExchange);
         }
+        if self.from == self.to {
+            return Err(DomainError::SameAccountTransfer);
+        }
         Ok([
             Posting::account(&self.from, a.checked_neg()?),
             Posting::fx(a),

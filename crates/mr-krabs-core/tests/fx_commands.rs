@@ -954,3 +954,21 @@ fn f8_a_refused_fx_restore_leaves_it_deleted() {
     assert_eq!(fx.env.ok("tx_get", json!({ "id": id }))["deleted"], true);
     assert_eq!(fx.env.balance(&fx.checking), "0");
 }
+
+/// F9: an exchange from an account to itself is refused as a transfer to itself is.
+#[test]
+fn f9_an_exchange_into_the_same_account_is_refused() {
+    let mut fx = fx_env("f9");
+    let before = fx.env.counts();
+    let c = fx.checking.clone();
+    let e = fx.env.err(
+        "tx_create",
+        exchange(&c, money("1.000", "CLP"), &c, money("1,00", "USD")),
+    );
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert_eq!(
+        field(&e, "toAccountId"),
+        Some("errors.field.sameAccount".into())
+    );
+    assert_eq!(fx.env.counts(), before);
+}

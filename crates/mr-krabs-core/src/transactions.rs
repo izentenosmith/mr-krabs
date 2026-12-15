@@ -886,6 +886,7 @@ fn fx_error(input: Option<&FxExchangeInput>, e: DomainError) -> ApiError {
         DomainError::UnknownAccount(a) => {
             side(a, "fromAccountId", "toAccountId").map(|f| (f, "notFound"))
         }
+        DomainError::SameAccountTransfer => Some(("toAccountId", "sameAccount")),
         _ => None,
     };
     let api = domain_error(e);
