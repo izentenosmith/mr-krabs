@@ -118,6 +118,28 @@ pub(crate) fn flows<'a>(
                     .is_some_and(|a| a.kind.is_saving()),
                 _ => false,
             };
+            // An FX exchange with one side in the base currency (DEC-114): each in-view
+            // saving leg counts in base — a base leg as it is, a foreign one as the base FX
+            // leg's size with the saving leg's sign (into savings +, out −).
+            if let Some(fx) = legs
+                .iter()
+                .find(|p| p.leg == Leg::FxTrading && p.amount.currency == data.base)
+            {
+                for p in legs.iter().filter(|p| saving_leg(p, true)) {
+                    let amount = if p.amount.currency == data.base {
+                        p.amount
+                    } else if (p.amount.minor > 0) == (fx.amount.minor > 0) {
+                        fx.amount
+                    } else {
+                        fx.amount.checked_neg()?
+                    };
+                    out.saved.push(SavedFlow {
+                        month: Month::of_date(&p.entry_date),
+                        amount,
+                    });
+                }
+                continue;
+            }
             let foreign: BTreeSet<CurrencyCode> = legs
                 .iter()
                 .filter(|p| p.amount.currency != data.base && saving_leg(p, false))

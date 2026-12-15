@@ -14,6 +14,7 @@ mod budgets;
 mod categories;
 mod change_log;
 mod entries;
+mod fx_rates;
 mod households;
 mod recurring;
 mod reports;
@@ -21,6 +22,7 @@ mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
+pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
 pub use recurring::{RecurringRuleRow, TemplateLegRow};
 pub use reports::DatedPosting;
