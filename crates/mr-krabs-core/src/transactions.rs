@@ -51,7 +51,7 @@ impl App {
             // `{ruleId}` pays that rule's next occurrence; `{ruleId: null}` on a new entry
             // links nothing (DEC-103 Q7).
             let link = match recurring_link(&input).and_then(|l| l.rule_id.as_deref()) {
-                Some(rule) => self.link_write(rule, &c.entry.postings(), None)?,
+                Some(rule) => Some(self.link_write(rule, &c.entry.postings())?),
                 None => None,
             };
             let id = self.create_entry(&input, c, link)?;
@@ -143,28 +143,24 @@ impl App {
                 let retargeted = plan.counter_leg.changes.contains(&LegField::Target);
                 self.check_category(&plan.entry, retargeted)?;
             }
-            // Omitted: the link stays; `{ruleId: null}` clears it (nothing else moves,
-            // DEC-118); `{ruleId}` pays that rule's next occurrence.
-            let (rule_id, link) = match recurring_link(&input) {
-                // The legs must still match a live rule the entry pays (or link `null`).
-                None => {
-                    if let Some(rule) = self.live_link(&entry)? {
-                        self.link_write(&rule, &plan.entry.postings(), Some(&rule))?;
-                    }
-                    (entry.recurring_rule_id.clone(), None)
+            // Omitted or the same rule: the link stays, and changed legs must stay on its
+            // template (ledger F4, F9); `{ruleId: null}` clears it (nothing else moves,
+            // DEC-118); another `{ruleId}` pays that rule's next occurrence.
+            let current = entry.recurring_rule_id.clone();
+            let new_postings = plan.entry.postings();
+            let (rule_id, link) = match recurring_link(&input).map(|l| l.rule_id.clone()) {
+                None => (current, None),
+                Some(None) => (None, None),
+                Some(Some(rule)) if current.as_deref() == Some(&rule) => (current, None),
+                Some(Some(rule)) => {
+                    let write = self.link_write(&rule, &new_postings)?;
+                    (Some(rule), Some(write))
                 }
-                Some(l) => match &l.rule_id {
-                    None => (None, None),
-                    Some(rule) => (
-                        Some(rule.clone()),
-                        self.link_write(
-                            rule,
-                            &plan.entry.postings(),
-                            entry.recurring_rule_id.as_deref(),
-                        )?,
-                    ),
-                },
             };
+            if let (Some(rule), None) = (&rule_id, &link) {
+                let old: Vec<_> = legs.iter().map(|l| l.posting.clone()).collect();
+                self.keep_link(rule, &old, &new_postings)?;
+            }
             let vis = self.visibility(&plan.entry.postings())?;
             self.store.write(|w| {
                 w.update_entry(

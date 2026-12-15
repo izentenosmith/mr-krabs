@@ -640,3 +640,35 @@ fn f8_running_out_of_dates_names_the_field() {
     assert_eq!(e.code, ErrorCode::Validation);
     assert!(field(&e, "occurrenceDate").is_some(), "{:?}", e.fields);
 }
+
+/// F9 — after its rule's template changes, a paid entry whose legs stay put is still
+/// editable and keeps its link, with the link omitted or restated.
+#[test]
+fn f9_a_paid_entry_stays_editable_after_a_template_edit() {
+    let mut env = Env::new("f9", "2026-12-08");
+    let input = bill(&env, "Arriendo", monthly(5), "2026-12-01", Value::Null);
+    let rule = env.rule(input.clone());
+    let tx = env.ok(
+        "recurring_post",
+        json!({ "input": { "ruleId": rule["id"], "occurrenceDate": "2026-12-05",
+                            "amount": clp("1") } }),
+    );
+    let mut edit_rule = input;
+    edit_rule["id"] = rule["id"].clone();
+    edit_rule["template"]["categoryId"] = json!(seed_id("expense.fixed.gas"));
+    env.rule(edit_rule);
+    let mut edit = json!({
+        "type": "expense", "accountId": env.checking, "categoryId": rent(),
+        "amount": clp("1"), "date": "2026-12-05", "memo": "pagado"
+    });
+    for link in [None, Some(json!({ "ruleId": rule["id"] }))] {
+        if let Some(l) = link {
+            edit["recurringLink"] = l;
+        }
+        let updated = env.ok(
+            "tx_update",
+            json!({ "id": tx["id"], "input": edit.clone() }),
+        );
+        assert_eq!(updated["recurringRuleId"], rule["id"]);
+    }
+}

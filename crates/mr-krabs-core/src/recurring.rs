@@ -187,6 +187,19 @@ fn tx_input(
     }
 }
 
+fn ensure_template(rule: &Rule, postings: &[Posting]) -> Result<(), ApiError> {
+    if signature_of(postings) == rule.signature() {
+        Ok(())
+    } else {
+        Err(field_error(
+            ErrorCode::Validation,
+            "recurringLink",
+            "notTemplate",
+            "the transaction does not use the rule's accounts and category",
+        ))
+    }
+}
+
 /// A leg's target as a comparable key.
 fn leg_key(leg: &Leg) -> String {
     match leg {
@@ -693,27 +706,32 @@ impl App {
     }
 
     /// What linking an entry with `postings` to `rule_id` writes besides the link: the rule
-    /// with its next date moved past the occurrence it pays. `None` when the entry already
-    /// pays that live rule (nothing moves).
+    /// with its next date moved past the occurrence it pays.
     pub(crate) fn link_write(
         &self,
         rule_id: &str,
         postings: &[Posting],
-        current: Option<&str>,
-    ) -> Result<Option<RuleWrite>, ApiError> {
+    ) -> Result<RuleWrite, ApiError> {
         let rule = self.live_rule(rule_id, "recurringLink")?;
-        if signature_of(postings) != rule.signature() {
-            return Err(field_error(
-                ErrorCode::Validation,
-                "recurringLink",
-                "notTemplate",
-                "the transaction does not use the rule's accounts and category",
-            ));
+        ensure_template(&rule, postings)?;
+        self.advance(&rule)
+    }
+
+    /// An entry keeping its link to `rule_id` may change legs only onto the rule's template;
+    /// unchanged legs stay linked even after the rule's template was edited.
+    pub(crate) fn keep_link(
+        &self,
+        rule_id: &str,
+        old: &[Posting],
+        new: &[Posting],
+    ) -> Result<(), ApiError> {
+        if signature_of(old) == signature_of(new) {
+            return Ok(());
         }
-        if current == Some(rule_id) {
-            return Ok(None);
+        match self.store.recurring_rule(rule_id)? {
+            Some(row) if !row.deleted => ensure_template(&self.rule_of(row)?, new),
+            _ => Ok(()),
         }
-        self.advance(&rule).map(Some)
     }
 
     fn live_rules(&self) -> Result<Vec<Rule>, ApiError> {
