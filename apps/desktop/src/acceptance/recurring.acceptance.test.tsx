@@ -961,11 +961,7 @@ describe("Iteration 2 minors", () => {
   it("F11: after NOT_FOUND removes its row, focus rests on the page title, never the body, until the list settles", async () => {
     await page();
     const dialog = await openPostAt(0);
-    let calls = 0;
-    api.recurring.sinceLastRun.mockImplementation(() => {
-      calls += 1;
-      return calls === 1 ? Promise.resolve([...pending]) : new Promise(() => {});
-    });
+    api.recurring.list.mockImplementation(() => new Promise(() => {}));
     api.recurring.post.mockImplementationOnce(() => {
       pending = pending.slice(1);
       return Promise.reject(new ApiError("NOT_FOUND", "gone"));
@@ -974,6 +970,32 @@ describe("Iteration 2 minors", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus();
+  });
+
+  it("F12: a refetch that fails for both cards after an action says so once", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.recurring.sinceLastRun.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(toastSpy.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("F12: NOT_FOUND with failing reads shows its own toast and the failure once", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    const dialog = await openPostAt(0);
+    api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.recurring.sinceLastRun.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.recurring.post.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(toastSpy.error.mock.calls.map((c) => c[0])).toEqual(["Esta fecha ya no está pendiente.", "Algo salió mal. Intenta de nuevo."]);
   });
 });
 

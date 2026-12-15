@@ -45,15 +45,24 @@ type FocusRequest = { target: () => HTMLElement | null; opener: HTMLElement | nu
 
 const byData = (attr: string) => Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`));
 
-/** A failed refetch while a card shows data: the rows stay and it says so once (R9 a). */
-function useRefetchFailureToast(q: UseQueryResult) {
+/**
+ * A failed refetch while a card shows data: the rows stay and it says so once (R9 a) — one
+ * toast for the page's reads, once they have all settled and no dialog is waiting on them.
+ */
+function useRefetchFailureToast(qs: UseQueryResult[], quiet: boolean) {
   const { t } = useTranslation();
-  const seen = useRef(q.errorUpdatedAt);
+  const seen = useRef(qs.map((q) => q.errorUpdatedAt));
+  const latest = useRef(qs);
+  latest.current = qs;
+  const settled = !quiet && qs.every((q) => !q.isFetching);
+  const stamps = qs.map((q) => q.errorUpdatedAt).join();
   useEffect(() => {
-    if (q.errorUpdatedAt === seen.current) return;
-    seen.current = q.errorUpdatedAt;
-    if (q.isError && q.data !== undefined) toast.error(t(errorCopyKey(ApiError.from(q.error).code)));
-  }, [q.errorUpdatedAt, q.isError, q.data, q.error, t]);
+    if (!settled) return;
+    const now = latest.current;
+    const failed = now.filter((q, i) => q.errorUpdatedAt !== seen.current[i] && q.isError && q.data !== undefined);
+    seen.current = now.map((q) => q.errorUpdatedAt);
+    if (failed[0]) toast.error(t(errorCopyKey(ApiError.from(failed[0].error).code)));
+  }, [settled, stamps, t]);
 }
 
 /** An action outside a form failed (MASTER §7.2): the not-available toast, else its error copy. */
@@ -70,8 +79,6 @@ export function RecurringPage() {
   const rules = useQuery(rulesQuery);
   const since = useQuery(sinceLastRunQuery);
   const txData = useTxDialogData();
-  useRefetchFailureToast(rules);
-  useRefetchFailureToast(since);
 
   const title = useRef<HTMLHeadingElement>(null);
   const newRule = useRef<HTMLButtonElement>(null);
@@ -124,6 +131,7 @@ export function RecurringPage() {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [occurrenceDialog, setOccurrenceDialog] = useState<OccurrenceDialog | null>(null);
   const occurrenceWriting = useRef(false);
+  useRefetchFailureToast([rules, since], !!occurrenceDialog);
 
   const ruleById = useMemo(() => new Map(rules.data?.map((r) => [r.id, r]) ?? []), [rules.data]);
   const accountsTextOf = useCallback(
@@ -285,7 +293,11 @@ export function RecurringPage() {
       setOccurrenceDialog(null);
       restAfterClose(opener);
       if (message) toast.error(message);
-      await Promise.all([refreshRecurring(), message ? null : writesTx ? refreshAfterTxWrite(qc) : null]);
+      // An error answer already refetched the list (answers 1–3): only the rules are left.
+      await Promise.all([
+        message ? qc.invalidateQueries({ queryKey: rulesQuery.queryKey }) : refreshRecurring(),
+        message ? null : writesTx ? refreshAfterTxWrite(qc) : null,
+      ]);
       requestFocus(sinceTarget(index), opener);
     };
     occurrenceWriting.current = true;
