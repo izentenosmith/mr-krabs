@@ -9,8 +9,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -25,8 +26,37 @@ pub fn router(app: Shared) -> Router {
         .route("/api/health", get(health))
         .route("/api/commands", get(list_commands))
         .route("/api/invoke/{command}", post(invoke))
+        .layer(middleware::from_fn(local_host_only))
         .layer(TraceLayer::new_for_http())
         .with_state(app)
+}
+
+/// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
+/// target): a page from another name that re-resolves to 127.0.0.1 (DNS rebinding) gets 403
+/// and runs nothing (Q-fx-rates-exchange-3). Browsers always send Host; a request without
+/// one is not a browser's and passes.
+async fn local_host_only(req: Request, next: Next) -> Response {
+    match req.headers().get(header::HOST).map(|h| h.to_str()) {
+        None => next.run(req).await,
+        Some(Ok(host)) if is_local_host(host) => next.run(req).await,
+        Some(_) => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+/// `name` or `name:port`, the name one of this machine's or `back`, any case.
+fn is_local_host(host: &str) -> bool {
+    let (name, rest) = match host.find(']') {
+        Some(end) if host.starts_with('[') => host.split_at(end + 1),
+        _ => host.split_at(host.find(':').unwrap_or(host.len())),
+    };
+    let port_ok = rest.is_empty()
+        || rest
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok
+        && ["localhost", "127.0.0.1", "[::1]", "back"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n))
 }
 
 async fn health(State(app): State<Shared>) -> Response {
@@ -253,5 +283,63 @@ mod tests {
             status_for(ErrorCode::UnbalancedEntry),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+    }
+
+    fn household_create(host: Option<&str>) -> Request<Body> {
+        let mut req = Request::post("/api/invoke/household_create")
+            .header("content-type", "application/json");
+        if let Some(host) = host {
+            req = req.header("host", host);
+        }
+        req.body(Body::from(
+            r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
+        ))
+        .unwrap()
+    }
+
+    /// Q-fx-rates-exchange-3 (F2): a request naming another host (a DNS-rebinding page) is
+    /// refused with 403 and runs nothing; this machine's names and compose's `back` are served.
+    #[tokio::test]
+    async fn a_foreign_host_is_refused_and_runs_nothing() {
+        let app = test_router();
+        for host in [
+            "evil.example",
+            "evil.example:7878",
+            "localhost.evil.example",
+            "back.evil",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(household_create(Some(host)))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{host}");
+        }
+        // Nothing ran: the household is still to be created.
+        let resp = app
+            .clone()
+            .oneshot(household_create(Some("localhost:7878")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        for host in [
+            "localhost",
+            "127.0.0.1:7878",
+            "[::1]:7878",
+            "back:7878",
+            "LOCALHOST:5173",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::get("/api/health")
+                        .header("host", host)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{host}");
+        }
     }
 }
