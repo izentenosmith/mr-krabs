@@ -1,3 +1,4 @@
+import { useImperativeHandle, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Clock } from "lucide-react";
 import type { OccurrenceDto } from "@mr-krabs/api-client";
@@ -10,6 +11,8 @@ import { useRecurringText } from "./text";
 import { useWindowRows } from "./windowRows";
 
 export interface SinceLastRunListProps {
+  /** Brings the occurrence at this index into the window (past 50 rows only some render). */
+  reveal?: Ref<(index: number) => boolean>;
   occurrences: OccurrenceDto[];
   /** Line 2 of a row: the rule's account text, when the page has the rule (Q-ui-recurring-4). */
   accountsText: (ruleId: string) => string | undefined;
@@ -21,11 +24,12 @@ export interface SinceLastRunListProps {
 const ROW_HEIGHT = 52;
 
 /** pages/recurring.md "Desde la última vez": two-line rows, oldest first. Presentational. */
-export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip }: SinceLastRunListProps) {
+export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, reveal }: SinceLastRunListProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const text = useRecurringText();
   const rows = useWindowRows<HTMLUListElement>(occurrences.length, ROW_HEIGHT);
+  useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
     <ul ref={rows.ref} className="flex flex-col">
       {rows.padTop > 0 && <li aria-hidden style={{ height: rows.padTop }} />}

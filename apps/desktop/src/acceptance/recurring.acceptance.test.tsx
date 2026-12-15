@@ -1167,5 +1167,59 @@ describe("Iteration 2 minors", () => {
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(api.recurring.sinceLastRun.mock.calls.length - since).toBe(1);
   });
+
+  describe("past 50 rows (virtualized, R3)", () => {
+    const scrollTo = async (y: number) => {
+      Object.defineProperty(window, "scrollY", { value: y, configurable: true });
+      Object.defineProperty(window, "pageYOffset", { value: y, configurable: true });
+      await act(async () => window.dispatchEvent(new Event("scroll")));
+    };
+    // jsdom has no layout or scrolling: window.scrollTo moves scrollY and fires scroll, as a browser.
+    beforeEach(() => {
+      // ... and the document is as tall as its rows, so a scroll is not clamped to the top.
+      Object.defineProperty(document.documentElement, "scrollHeight", { value: 100_000, configurable: true });
+      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => void scrollTo(opts.top ?? 0)) as never);
+    });
+    afterEach(async () => {
+      await scrollTo(0);
+      Object.defineProperty(document.documentElement, "scrollHeight", { value: 0, configurable: true });
+    });
+
+    it("F24: deleting a scrolled-to rule focuses the next rule's name by its place in the list", async () => {
+      rules = Array.from({ length: 60 }, (_, i) => rule({ id: `r-${i}`, name: `Regla ${i}` }));
+      pending = [];
+      await page();
+      await within(rulesCard()).findByRole("button", { name: "Editar Regla 0" });
+      await scrollTo(2000);
+      const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Regla 40" });
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+      const dialog = await screen.findByRole("dialog", { name: "Eliminar «Regla 40»" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+      await waitFor(() => expect(within(rulesCard()).getByRole("button", { name: "Editar Regla 41" })).toHaveFocus());
+    });
+
+    it("F25: a saved rule outside the window is scrolled into view and its name takes focus", async () => {
+      rules = Array.from({ length: 60 }, (_, i) => rule({ id: `r-${i}`, name: `Regla ${i}` }));
+      pending = [];
+      api.recurring.upsert.mockImplementationOnce((input: { name: string }) => {
+        const saved = rule({ id: "r-new", name: input.name });
+        rules = [...rules, saved];
+        return Promise.resolve(saved);
+      });
+      await page();
+      fireEvent.click(await screen.findByRole("button", { name: "Nueva regla" }));
+      const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+      fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Última" } });
+      await within(dialog).findByRole("option", { name: "Servicios básicos" });
+      fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
+      fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
+      fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-31" } });
+      fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+      await waitFor(() => expect(within(rulesCard()).getByRole("button", { name: "Editar Última" })).toHaveFocus());
+    });
+  });
 });
 

@@ -41,7 +41,14 @@ type OccurrenceDialog = { type: "post" | "skip"; occurrence: OccurrenceDto; inde
 type Suggestions = { items: RecurringSuggestionDto[]; hadItems: boolean };
 
 /** A focus move waiting for the screen to show the result (MASTER §7.3 R6, R10). */
-type FocusRequest = { target: () => HTMLElement | null; opener: HTMLElement | null };
+/**
+ * Where focus goes: `find` once the reads settle; `reveal` first brings an unrendered row in, and
+ * says whether it scrolled.
+ */
+type Target = { find: () => HTMLElement | null; reveal?: () => boolean };
+type FocusRequest = { target: Target; opener: HTMLElement | null };
+/** A row scrolled into view renders a frame or more later: `find` is tried for a few. */
+const FIND_FRAMES = 5;
 
 const byData = (attr: string) => Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`));
 
@@ -107,16 +114,26 @@ export function RecurringPage() {
       const untouched =
         !active || active === document.body || active === opener || active === title.current || !active.isConnected;
       if (!untouched) return; // the user moved focus meanwhile (R10)
-      const el = target();
-      if (el) el.focus();
-      // The target is not shown (a failed refetch): focus rests on the opener, else the title.
-      else if (opener?.isConnected) opener.focus();
-      else focusPageTitle();
+      const scrolled = target.reveal?.() ?? false;
+      const attempt = (left: number) => {
+        const el = target.find();
+        if (el) el.focus();
+        else if (left > 0) requestAnimationFrame(() => attempt(left - 1));
+        // The target is not shown (a failed refetch): focus rests on the opener, else the title.
+        else if (opener?.isConnected) opener.focus();
+        else focusPageTitle();
+      };
+      attempt(scrolled ? FIND_FRAMES : 0);
     }, 0);
   }, [focusRequest, settled]);
-  const requestFocus = useCallback((target: () => HTMLElement | null, opener: HTMLElement | null) => {
-    setFocusRequest({ target, opener });
+  const requestFocus = useCallback((target: Target | (() => HTMLElement | null), opener: HTMLElement | null) => {
+    setFocusRequest({ target: typeof target === "function" ? { find: target } : target, opener });
   }, []);
+  // The lists past 50 rows render only those near the window: targets go by data index.
+  const revealRule = useRef<(index: number) => boolean>(null);
+  const revealSince = useRef<(index: number) => boolean>(null);
+  const latest = useRef({ rules: rules.data, since: since.data });
+  latest.current = { rules: rules.data, since: since.data };
   /** A dialog closed: focus rests on its opener while the refetch runs, or the page title if the
    *  opener is gone (R6, R11 d); after Radix's own close focus, which runs in a timeout. */
   const restAfterClose = (opener: HTMLElement) =>
@@ -220,7 +237,16 @@ export function RecurringPage() {
       // The used suggestion leaves the card shown, whichever search it came from; focus goes to
       // the saved rule's name in Reglas, from Nueva regla and Crear regla alike (DEC-112, DEC-115).
       if (source.type === "suggestion") removeSuggestion(source.suggestion.key);
-      requestFocus(() => document.querySelector<HTMLElement>(`[data-rule-name="${CSS.escape(saved.id)}"]`), opener);
+      requestFocus(
+        {
+          find: () => document.querySelector<HTMLElement>(`[data-rule-name="${CSS.escape(saved.id)}"]`),
+          reveal: () => {
+            const at = latest.current.rules?.findIndex((r) => r.id === saved.id) ?? -1;
+            return at >= 0 && (revealRule.current?.(at) ?? false);
+          },
+        },
+        opener,
+      );
     } catch (raw) {
       if (source.type === "rule" && ApiError.from(raw).code === "NOT_FOUND") {
         // Deleted on the other device: close, refetch, say so; focus as after a delete.
@@ -237,9 +263,13 @@ export function RecurringPage() {
 
   // ---- delete ----
   /** The next rule's name, else the previous, else Nueva regla, else the title (R11 c, d). */
-  const ruleAfterDelete = (index: number) => () => {
-    const buttons = byData("data-rule-name");
-    return buttons[index] ?? buttons[index - 1] ?? primaryOrTitle();
+  const ruleAfterDelete = (index: number): Target => {
+    const at = () => Math.min(index, (latest.current.rules?.length ?? 0) - 1);
+    return {
+      find: () =>
+        at() < 0 ? primaryOrTitle() : document.querySelector<HTMLElement>(`[data-rule-index="${at()}"] [data-rule-name]`),
+      reveal: () => at() >= 0 && (revealRule.current?.(at()) ?? false),
+    };
   };
   const confirmDelete = async () => {
     if (!confirm) return;
@@ -266,14 +296,16 @@ export function RecurringPage() {
 
   // ---- since last run ----
   /** The first actionable row at or after `index`, else the last one before it (R11 c, d). */
-  const sinceTarget = (index: number) => () => {
-    const rows = byData("data-occurrence-index").map((li) => ({
-      at: Number(li.dataset.occurrenceIndex),
-      post: li.querySelector<HTMLElement>("[data-post]"),
-    }));
-    const actionable = rows.filter((r) => r.post);
-    const next = actionable.find((r) => r.at >= index) ?? actionable.at(-1);
-    return next?.post ?? primaryOrTitle();
+  const sinceTarget = (index: number): Target => {
+    const at = () => {
+      const actionable = (latest.current.since ?? []).flatMap((o, i) => (o.actionable ? [i] : []));
+      return actionable.find((i) => i >= index) ?? actionable.at(-1) ?? -1;
+    };
+    return {
+      find: () =>
+        at() < 0 ? primaryOrTitle() : document.querySelector<HTMLElement>(`[data-occurrence-index="${at()}"] [data-post]`),
+      reveal: () => at() >= 0 && (revealSince.current?.(at()) ?? false),
+    };
   };
   const openOccurrence = (type: "post" | "skip", occurrence: OccurrenceDto, opener: HTMLElement) => {
     if (occurrenceWriting.current) return; // R5: one write of a kind at a time
@@ -373,6 +405,7 @@ export function RecurringPage() {
           ) : (
             <SinceLastRunList
               occurrences={since.data}
+              reveal={revealSince}
               accountsText={accountsTextOf}
               onPost={(o, opener) => openOccurrence("post", o, opener)}
               onSkip={(o, opener) => openOccurrence("skip", o, opener)}
@@ -397,6 +430,7 @@ export function RecurringPage() {
           ) : (
             <RulesTable
               rules={rules.data}
+              reveal={revealRule}
               onEdit={(rule, opener) => openEditor({ type: "rule", rule }, opener)}
               onDelete={(rule, opener) => setConfirm({ rule, opener })}
             />

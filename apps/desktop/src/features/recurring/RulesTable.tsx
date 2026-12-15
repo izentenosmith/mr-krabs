@@ -1,3 +1,4 @@
+import { useImperativeHandle, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { MoreHorizontal, TriangleAlert } from "lucide-react";
 import type { RecurringRuleDto } from "@mr-krabs/api-client";
@@ -11,6 +12,8 @@ import { useRecurringText } from "./text";
 import { useWindowRows } from "./windowRows";
 
 export interface RulesTableProps {
+  /** Brings the rule at this index into the window (past 50 rows only some render). */
+  reveal?: Ref<(index: number) => boolean>;
   rules: RecurringRuleDto[];
   /** `opener` is the control that opened it (focus returns there on cancel). */
   onEdit: (rule: RecurringRuleDto, opener: HTMLElement) => void;
@@ -21,11 +24,12 @@ export interface RulesTableProps {
 const ROW_HEIGHT = 52;
 
 /** pages/recurring.md "Reglas": a plain table in Rust's order, two-line rows. Presentational. */
-export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
+export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const text = useRecurringText();
   const rows = useWindowRows<HTMLTableSectionElement>(rules.length, ROW_HEIGHT);
+  useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
     // A long amount scrolls the table inside its card, never the window.
     <div className="overflow-x-auto">
@@ -51,7 +55,7 @@ export function RulesTable({ rules, onEdit, onDelete }: RulesTableProps) {
             const out = rule.lastPaid?.flag === "out_of_range";
             const expected = text.amount(rule.amount);
             return (
-              <tr key={rule.id} data-rule-id={rule.id} className="h-[52px] border-b last:border-b-0">
+              <tr key={rule.id} data-rule-id={rule.id} data-rule-index={i} className="h-[52px] border-b last:border-b-0">
                 <td className="max-w-0 py-1.5 pr-3 align-middle">
                   <button
                     type="button"
