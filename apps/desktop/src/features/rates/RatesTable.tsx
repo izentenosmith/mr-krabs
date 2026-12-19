@@ -129,7 +129,7 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
         <tbody ref={bodyRef}>
           {items.map(({ index }, i) => {
             const rate = rates[index]!;
-            const day = names.dayShort(rate.date);
+            const day = names.dayShortYear(rate.date);
             const gap = gaps[i]!;
             return (
               <Fragment key={rate.id}>

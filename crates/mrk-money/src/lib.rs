@@ -10,7 +10,8 @@ use std::fmt;
 mod fx;
 
 pub use fx::{
-    FxRate, RoundingMode, convert, format_rate_stored, parse_rate_es_cl, parse_rate_stored,
+    FxRate, RoundingMode, convert, format_rate_es_cl, format_rate_stored, parse_rate_es_cl,
+    parse_rate_stored,
 };
 /// Exact decimal used for exchange rates (ADR-0003), re-exported so callers share one version.
 pub use rust_decimal::Decimal;

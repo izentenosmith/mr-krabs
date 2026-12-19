@@ -138,7 +138,8 @@ describe("U3 D — Ajustes", () => {
     const g = await group();
     fireEvent.click(within(g).getByRole("radio", { name: /Al comprar/ }));
     await waitFor(() => expect(api.settings.update).toHaveBeenCalledWith({ budgetMode: "at_purchase" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Guardado");
+    // Scoped to the card: the shell has its own status region (Recurrentes' launch banner).
+    expect(await within(g.closest("section")!).findByRole("status")).toHaveTextContent("Guardado");
     expect(within(g).getByRole("radio", { name: /Al comprar/ })).toBeChecked();
   });
 

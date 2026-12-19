@@ -153,7 +153,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
       if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
     }
     setDialog(null);
-    toast(t("rates.deleted", { date: names.dayShort(rate.date) }));
+    toast(t("rates.deleted", { date: names.dayShortYear(rate.date) }));
     afterWrite(rate.date, true);
   };
   const importCsv = async ({ currency, base }: Pair, path: string, overwrite: boolean) => {
@@ -250,7 +250,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
       )}
       {dialog?.type === "delete" && (
         <DeleteRateDialog
-          dateLabel={names.dayShort(dialog.rate.date)}
+          dateLabel={names.dayShortYear(dialog.rate.date)}
           onOpenChange={(o) => o || setDialog(null)}
           onConfirm={() => remove(dialog.rate)}
           onCloseAutoFocus={closeFocus}

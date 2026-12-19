@@ -76,7 +76,7 @@ export function RateDialog({
         <DialogHeader>
           <DialogTitle>
             {edit
-              ? t("rates.editTitle", { date: names.dayShort(edit.date) })
+              ? t("rates.editTitle", { date: names.dayShortYear(edit.date) })
               : t("rates.newTitle", { currency: currencyLabel })}
           </DialogTitle>
         </DialogHeader>
@@ -84,7 +84,7 @@ export function RateDialog({
           {edit ? (
             <div className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">{t("rates.fieldDate")}</span>
-              <span className="text-sm tabular-nums">{names.dayShort(edit.date)}</span>
+              <span className="text-sm tabular-nums">{names.dayShortYear(edit.date)}</span>
             </div>
           ) : (
             <Field label={t("rates.fieldDate")} error={err("date")}>

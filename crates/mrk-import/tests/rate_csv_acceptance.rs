@@ -175,11 +175,20 @@ fn ac12_invalid_date() {
 
 #[test]
 fn ac12_invalid_rate() {
-    for value in ["abc", "950.12", "0", "0,00", "-950,12", ""] {
+    for value in ["abc", "950.12", "", "-", "-abc", "0,", "00,5x"] {
         let (line, problem) = line_error(&format!("01-01-2026;1\n02-01-2026;{value}\n"));
         assert_eq!(line, 2, "{value:?}");
         assert!(
             matches!(problem, RateCsvProblem::InvalidRate(_)),
+            "{value:?}: {problem:?}"
+        );
+    }
+    // F1 (DEC-114 wire shape): a well-formed number ≤ 0 is its own reason.
+    for value in ["0", "0,00", "-950,12", "-1", "-0"] {
+        let (line, problem) = line_error(&format!("01-01-2026;1\n02-01-2026;{value}\n"));
+        assert_eq!(line, 2, "{value:?}");
+        assert!(
+            matches!(problem, RateCsvProblem::NonPositiveRate(_)),
             "{value:?}: {problem:?}"
         );
     }
@@ -203,7 +212,7 @@ fn ac12_duplicate_date_names_the_later_line_in_either_form() {
 #[test]
 fn ac13_csv_refuses_non_positive_rates() {
     let (_, problem) = line_error("01-01-2026;-1\n");
-    assert!(matches!(problem, RateCsvProblem::InvalidRate(_)));
+    assert!(matches!(problem, RateCsvProblem::NonPositiveRate(_)));
 }
 
 // AC17 — size and row caps.

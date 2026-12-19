@@ -1,0 +1,67 @@
+import { useTranslation } from "react-i18next";
+import type { RecurringSuggestionDto } from "@mr-krabs/api-client";
+
+import { Button } from "@/components/ui/button";
+
+import { useRecurringText } from "./text";
+
+export interface SuggestionsListProps {
+  suggestions: RecurringSuggestionDto[];
+  onCreate: (s: RecurringSuggestionDto, opener: HTMLElement) => void;
+  onDismiss: (s: RecurringSuggestionDto, button: HTMLElement) => void;
+  /** The suggestion whose Descartar is in flight (R4). */
+  dismissing?: string | null;
+}
+
+/** pages/recurring.md "Sugerencias": rows of 56px. Presentational. */
+export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }: SuggestionsListProps) {
+  const { t } = useTranslation();
+  const text = useRecurringText();
+  return (
+    <ul className="flex flex-col">
+      {suggestions.map((s) => {
+        const accounts =
+          s.kind === "transfer"
+            ? t("recurring.transferAccounts", { from: s.accountName, to: s.toAccountName ?? "" })
+            : t("recurring.accountCategory", { account: s.accountName, category: s.categoryName ?? "" });
+        const freq = text.frequency(s.recurrence, s.startDate);
+        return (
+          <li key={s.key} data-suggestion={s.key} className="flex min-h-14 items-center gap-3 border-b py-1.5 last:border-b-0">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{s.description}</p>
+              <p className="text-muted-foreground truncate text-xs" title={accounts}>
+                {accounts}
+              </p>
+            </div>
+            <div className="text-[13px] whitespace-nowrap">
+              {freq}
+              {s.windowDays > 0 && (
+                <span title={t("recurring.freq.windowTitle", { count: s.windowDays })}>
+                  {t("recurring.freq.window", { n: s.windowDays })}
+                </span>
+              )}
+            </div>
+            <div className="text-[13px] whitespace-nowrap tabular-nums">{text.amount(s.amount)}</div>
+            <div className="text-muted-foreground text-xs whitespace-nowrap">
+              {t("recurring.suggestions.count", { count: s.count })}
+            </div>
+            <div className="flex shrink-0 gap-1">
+              <Button data-create size="sm" variant="outline" onClick={(e) => onCreate(s, e.currentTarget)}>
+                {t("recurring.suggestions.create")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-busy={dismissing === s.key || undefined}
+                aria-disabled={dismissing === s.key || undefined}
+                onClick={(e) => onDismiss(s, e.currentTarget)}
+              >
+                {t("recurring.suggestions.dismiss")}
+              </Button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

@@ -40,9 +40,15 @@ function periodNames(t: TFunction) {
         month: t(`period.monthLower.${month(monthOf(day))}`),
         year: year(monthOf(day)),
       }),
-    /** "12 nov 2026" for a civil day `YYYY-MM-DD` (a table cell, a short label). */
+    /** "10 oct" for a civil day `YYYY-MM-DD` (lists: Recurrentes, Próximos). */
     dayShort: (day: string) =>
       t("period.dayShort", {
+        day: Number(day.slice(8)),
+        month: t(`period.monthShort.${month(monthOf(day))}`),
+      }),
+    /** "12 nov 2026" for a civil day `YYYY-MM-DD` (Tasas de cambio's table and labels). */
+    dayShortYear: (day: string) =>
+      t("period.dayShortYear", {
         day: Number(day.slice(8)),
         month: t(`period.monthShort.${month(monthOf(day))}`),
         year: year(monthOf(day)),
