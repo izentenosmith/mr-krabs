@@ -7,6 +7,7 @@ import { StatTile, heroFigure } from "@/components/report/StatTile";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { cn } from "@/lib/utils";
+import { useWindowRows } from "@/lib/windowRows";
 
 import type { CardPlanDto, CardSummary, LimitState } from "./wire";
 
@@ -149,6 +150,9 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummary; name
 }
 
 /** "Cuotas pendientes": Rust's plans in Rust's order; each row's one control is "Ver compra". */
+/** A plan row's height (`h-9`), for the window of rows. */
+const ROW_HEIGHT = 36;
+
 export function PlansCard({
   plans,
   categoryName,
@@ -166,6 +170,8 @@ export function PlansCard({
   const { t } = useTranslation();
   const names = usePeriodNames();
   const titleId = useId();
+  // Past 50 plans only the rows near the window render (cards.md "Scrolling", R3).
+  const rows = useWindowRows<HTMLTableSectionElement>(plans.length, ROW_HEIGHT);
   return (
     <div ref={planRef} className="bg-card flex flex-col gap-3 rounded-lg border p-4" aria-busy={busy || undefined}>
       <h3 id={titleId} className="text-sm font-medium">
@@ -177,9 +183,9 @@ export function PlansCard({
           {t("cards.noInstallments")}
         </p>
       ) : (
-        <table aria-labelledby={titleId} className="w-full text-[13px]">
+        <table aria-labelledby={titleId} aria-rowcount={plans.length + 1} className="w-full text-[13px]">
           <thead className="text-muted-foreground text-xs">
-            <tr className="h-9 border-b text-left">
+            <tr aria-rowindex={1} className="h-9 border-b text-left">
               <th className="px-2 font-normal">{t("cards.colPurchase")}</th>
               <th className="px-2 font-normal">{t("cards.colCategory")}</th>
               <th className="px-2 font-normal">{t("cards.colInstallment")}</th>
@@ -187,11 +193,13 @@ export function PlansCard({
               <th className="px-2 text-right font-normal">{t("cards.colRemaining")}</th>
             </tr>
           </thead>
-          <tbody>
-            {plans.map((plan) => {
+          <tbody ref={rows.ref}>
+            {rows.padTop > 0 && <tr aria-hidden style={{ height: rows.padTop }} />}
+            {rows.indices.map((i) => {
+              const plan = plans[i]!;
               const date = names.dayInText(plan.purchaseDate);
               return (
-                <tr key={plan.entryId} className="h-9 border-b last:border-b-0">
+                <tr key={plan.entryId} aria-rowindex={i + 2} className="h-9 border-b last:border-b-0">
                   <td className="px-2">
                     <button
                       type="button"
@@ -215,6 +223,7 @@ export function PlansCard({
                 </tr>
               );
             })}
+            {rows.padBottom > 0 && <tr aria-hidden style={{ height: rows.padBottom }} />}
           </tbody>
         </table>
       )}

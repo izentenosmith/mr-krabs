@@ -292,7 +292,13 @@ function TxForm({
   }, [budgetMode, setValue]);
   const interestTouched = useRef(false);
 
-  const [price, installments, installmentAmount, date] = watch(["price", "installments", "installmentAmount", "date"]);
+  const [price, installments, installmentAmount, date, chosenMode] = watch([
+    "price",
+    "installments",
+    "installmentAmount",
+    "date",
+    "budgetMode",
+  ]);
   const previewInput = useMemo<PreviewRequest | null>(() => {
     if (type !== "installment_purchase") return null;
     const filled = [cardId, price, installments, installmentAmount, date].every((s) => s.trim() !== "");
@@ -309,10 +315,14 @@ function TxForm({
   }, [type, cardId, price, installments, installmentAmount, date, accounts]);
   const preview = useInstallmentPreview(previewInput, previewInstallments);
   const suggestedInterest = preview.status === "ready" ? preview.data.defaultInterestCategoryId : null;
+  // An untouched value is the last suggestion (or empty), so a newer suggestion replaces it.
+  const lastSuggestion = useRef<string | null>(null);
   useEffect(() => {
-    if (suggestedInterest && !interestTouched.current && !getValues("interestCategoryId")) {
-      setValue("interestCategoryId", suggestedInterest);
-    }
+    if (!suggestedInterest || interestTouched.current) return;
+    const value = getValues("interestCategoryId");
+    if (value && value !== lastSuggestion.current) return;
+    lastSuggestion.current = suggestedInterest;
+    setValue("interestCategoryId", suggestedInterest);
   }, [suggestedInterest, getValues, setValue]);
 
   const { deleting, remove } = useDelete(onDelete);
@@ -437,7 +447,8 @@ function TxForm({
                 {...register("budgetMode", { onChange: () => (budgetTouched.current = true) })}
                 className={controlClass}
               >
-                {!budgetMode && <option value="">{t("tx.form.budgetModeUnknown")}</option>}
+                {/* Kept once chosen: removing the selected option would show another one. */}
+                {(!budgetMode || chosenMode === "") && <option value="">{t("tx.form.budgetModeUnknown")}</option>}
                 <option value="per_installment">{t("tx.form.perInstallment")}</option>
                 <option value="at_purchase">{t("tx.form.atPurchase")}</option>
               </select>

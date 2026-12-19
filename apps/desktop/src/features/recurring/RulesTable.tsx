@@ -9,7 +9,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 import { kindIcon } from "./KindLabel";
 import { useRecurringText } from "./text";
-import { useWindowRows } from "./windowRows";
+import { useWindowRows } from "@/lib/windowRows";
 
 export interface RulesTableProps {
   /** Brings the rule at this index into the window (past 50 rows only some render). */

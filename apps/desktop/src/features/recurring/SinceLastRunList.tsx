@@ -8,7 +8,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 import { occurrenceId } from "./queries";
 import { useRecurringText } from "./text";
-import { useWindowRows } from "./windowRows";
+import { useWindowRows } from "@/lib/windowRows";
 
 export interface SinceLastRunListProps {
   /** Brings the occurrence at this index into the window (past 50 rows only some render). */

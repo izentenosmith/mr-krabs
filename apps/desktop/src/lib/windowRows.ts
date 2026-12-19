@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 
-/** pages/recurring.md "Scrolling": lists over 50 rows virtualize with the window (MASTER R3). */
+/** Lists over 50 rows virtualize with the window (MASTER R3; recurring.md, cards.md "Scrolling"). */
 const VIRTUALIZE_AFTER = 50;
 
 /**

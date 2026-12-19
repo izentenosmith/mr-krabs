@@ -731,6 +731,38 @@ describe("U1 card page — remediation", () => {
     else expect(link).not.toBeInTheDocument();
   });
 
+  it("F4: Cuotas pendientes with more than 50 plans renders a window of rows and states the full count", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => plan(`q${i}`, `Compra ${i + 1}`));
+    api.card.summary.mockResolvedValue(cardSummary({ plans: many }));
+    renderAt("/cards/k1");
+    await title();
+    const table = await screen.findByRole("table", { name: "Cuotas pendientes" });
+    expect(table).toHaveAttribute("aria-rowcount", "61");
+    const buttons = within(table).getAllByRole("button", { name: /^Ver compra / });
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.length).toBeLessThan(60);
+    expect(within(table).getByRole("button", { name: /^Ver compra Compra 1,/ })).toBeInTheDocument();
+  });
+
+  it("F21: after Tipo leaves credit card and comes back, all four card fields are empty; the day selects offer —, 1–31", async () => {
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(main().getByRole("button", { name: "Editar tarjeta" }));
+    const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+    await d.findByLabelText("Cupo total");
+    for (const label of ["Día de facturación", "Día de pago"]) {
+      const days = within(d.getByLabelText(label)).getAllByRole("option").map((o) => o.textContent);
+      expect(days).toEqual(["—", ...Array.from({ length: 31 }, (_, i) => String(i + 1))]);
+    }
+    expect(d.getByLabelText("Día de pago")).not.toHaveValue("");
+    expect(d.getByLabelText("Sección en dólares")).not.toHaveValue("");
+    fill(d, "Tipo", "checking");
+    fill(d, "Tipo", "credit_card");
+    for (const label of ["Cupo total", "Día de facturación", "Día de pago", "Sección en dólares"]) {
+      expect(d.getByLabelText(label)).toHaveValue("");
+    }
+  });
+
   it("F2: a Ver compra answer that arrives after another dialog opened is dropped", async () => {
     const late = deferred<TxDetailDto>();
     api.tx.get.mockReturnValueOnce(late.promise);

@@ -610,3 +610,118 @@ describe("U1 transaction dialog M4 types — acceptance", () => {
     await waitFor(() => expect(screen.getByRole("row", { name: /Cambio de moneda/ })).toHaveFocus());
   });
 });
+
+// ---------- remediation (tyr-verdict iteration 1) ----------
+
+const M4_FIELDS = ["price", "installments", "installmentAmount", "interestCategoryId", "budgetMode"];
+const FX_FIELDS = ["fromAccountId", "fromAmount", "toAccountId", "toAmount"];
+
+describe("U1 transaction dialog M4 types — remediation", () => {
+  it("F5: after typing a purchase, a Gasto saves none of the purchase's fields", async () => {
+    renderPage();
+    const d = await openInstallments();
+    fillPurchase(d);
+    fill(d, "Categoría", "c1");
+    fireEvent.click(d.getByRole("radio", { name: "Gasto" }));
+    fill(d, "Cuenta", "a1");
+    fill(d, "Monto", "1.000");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    const sent = api.tx.create.mock.calls[0]![0] as Record<string, unknown>;
+    expect(sent.type).toBe("expense");
+    for (const f of [...M4_FIELDS, ...FX_FIELDS]) expect(sent).not.toHaveProperty(f);
+  });
+
+  it("F5: after typing a purchase, a Cambio de moneda saves none of the purchase's fields", async () => {
+    renderPage();
+    const d = await openInstallments();
+    fillPurchase(d);
+    fill(d, "Categoría", "c1");
+    fireEvent.click(d.getByRole("radio", { name: "Cambio de moneda" }));
+    fill(d, "Desde", "a3");
+    fill(d, "Monto que sale", "100,00");
+    fill(d, "Hacia", "a1");
+    fill(d, "Monto que entra", "95.000");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    const sent = api.tx.create.mock.calls[0]![0] as Record<string, unknown>;
+    expect(sent.type).toBe("fx_exchange");
+    for (const f of [...M4_FIELDS, "accountId", "categoryId", "amount"]) expect(sent).not.toHaveProperty(f);
+  });
+
+  it("F7: an untouched Imputación open while settings load takes the household's mode and Guardar sends it", async () => {
+    const settings = deferred<unknown>();
+    api.settings.get.mockReturnValue(settings.promise);
+    renderPage();
+    const d = await openInstallments();
+    expect(d.getByLabelText("Imputación")).toHaveValue("");
+    await act(async () => settings.resolve({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" }));
+    await waitFor(() => expect(d.getByLabelText("Imputación")).toHaveValue("at_purchase"));
+    fillPurchase(d);
+    fill(d, "Categoría", "c1");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    expect(api.tx.create.mock.calls[0]![0]).toHaveProperty("budgetMode", "at_purchase");
+  });
+
+  it("F8: the preview waits 300 ms after the last change, and a change inside the window restarts the wait", async () => {
+    renderPage();
+    const d = await openInstallments();
+    fillPurchase(d);
+    await pause(200);
+    expect(api.installment.preview).not.toHaveBeenCalled();
+    fill(d, "Valor cuota", "105.000");
+    await pause(200);
+    expect(api.installment.preview).not.toHaveBeenCalled();
+    await pause(200);
+    expect(api.installment.preview).toHaveBeenCalledTimes(1);
+    expect(api.installment.preview).toHaveBeenCalledWith(
+      expect.objectContaining({ installmentAmount: { amount: "105.000", currency: "CLP" } }),
+    );
+  });
+
+  it("F10: 'Como en Ajustes' chosen before the household's mode arrives stays shown, and Guardar sends no budgetMode", async () => {
+    const settings = deferred<unknown>();
+    api.settings.get.mockReturnValue(settings.promise);
+    renderPage();
+    const d = await openInstallments();
+    fill(d, "Imputación", "");
+    await act(async () => settings.resolve({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" }));
+    await pause(50); // the household's mode reaches the open dialog
+    const mode = d.getByLabelText("Imputación") as HTMLSelectElement;
+    expect(mode).toHaveValue("");
+    expect(mode.selectedOptions[0]?.textContent).toBe("Como en Ajustes");
+    fillPurchase(d);
+    fill(d, "Categoría", "c1");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    expect(api.tx.create.mock.calls[0]![0]).not.toHaveProperty("budgetMode");
+  });
+
+  it("F11: an interest category filled by a suggestion, untouched, follows a later preview's suggestion", async () => {
+    api.installment.preview
+      .mockResolvedValueOnce(preview("$627.000"))
+      .mockResolvedValueOnce({ ...preview("$627.000"), defaultInterestCategoryId: "c1" });
+    renderPage();
+    const d = await openInstallments();
+    fillPurchase(d);
+    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveValue("c3"));
+    fill(d, "Cuotas", "12");
+    await waitFor(() => expect(api.installment.preview).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveValue("c1"));
+  });
+
+  it.each([
+    ["VALIDATION", () => new ApiError("VALIDATION", "x", { installments: "errors.field.invalid" }), "Revisa los datos de la compra para ver el calendario."],
+    ["NOT_IMPLEMENTED", notImplemented, "Vista previa aún no disponible."],
+  ])("F19: with the preview in %s, Guardar still saves", async (_code, error, line) => {
+    api.installment.preview.mockRejectedValue(error());
+    renderPage();
+    const d = await openInstallments();
+    fillPurchase(d);
+    fill(d, "Categoría", "c1");
+    expect(await d.findByText(line)).toBeInTheDocument();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+  });
+});
