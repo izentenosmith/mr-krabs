@@ -804,3 +804,48 @@ fn req37_without_as_of_the_summary_is_as_of_the_apps_today() {
     assert_eq!(s["open"]["from"], "2025-02-21");
     assert_eq!(s["open"]["to"], "2025-03-20");
 }
+
+/// With F1 merged (DEC-120 pass): one page holds an installment purchase, an FX exchange
+/// (4 legs) and a regular expense, each listed by its own rule; the FX exchange paying the
+/// USD section lowers that section's used, not the CLP card's.
+#[test]
+fn merge_installment_fx_and_regular_rows_share_a_page() {
+    let mut env = Env::new();
+    let section = env.card("Visa USD", "USD", json!({}));
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+    );
+    let checking = env.checking();
+    env.ok(
+        "tx_create",
+        purchase(&card, "600.000", 6, "104.500", "2026-11-02"),
+    );
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "fx_exchange", "fromAccountId": checking,
+                 "fromAmount": clp("23.750"), "toAccountId": section,
+                 "toAmount": { "amount": "25,00", "currency": "USD" }, "date": "2026-11-03" } }),
+    );
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "expense", "accountId": card, "categoryId": household(),
+                 "amount": clp("1.000"), "date": "2026-11-04" } }),
+    );
+    let rows = list(&mut env, json!({ "view": "combined" }));
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["amount"]["minor"], "-1000");
+    assert_eq!(
+        (&rows[0]["installments"], &rows[0]["fxAmounts"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(rows[1]["fxAmounts"]["in"]["minor"], "2500");
+    assert_eq!(rows[1]["installments"], Value::Null);
+    assert_eq!(rows[2]["installments"], 6);
+    assert_eq!(rows[2]["fxAmounts"], Value::Null);
+    assert_eq!(rows[2]["amount"]["minor"], "-627000");
+    let s = env.summary(&card, "2026-11-10");
+    assert_eq!(s["used"]["minor"], "628000");
+    assert_eq!(s["linked"]["used"]["minor"], "-2500");
+}
