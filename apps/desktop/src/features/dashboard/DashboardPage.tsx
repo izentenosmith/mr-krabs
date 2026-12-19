@@ -19,6 +19,7 @@ import { monthWindow } from "@/lib/period";
 import { CashFlowChart } from "./CashFlowChart";
 import { SpendingByGroup } from "./SpendingByGroup";
 import { StatTiles } from "./StatTiles";
+import { UpcomingCard } from "./UpcomingCard";
 
 // M2 reads the combined view (budget.md "View and scope"); the lens switcher is M3's.
 const VIEW: View = "combined";
@@ -144,6 +145,9 @@ export function DashboardPage() {
       ) : cashFlow.isPending ? (
         <Loading />
       ) : null}
+
+      {/* M4 "Próximos": after the tiles, before the chart; it ignores the stepper (dashboard.md). */}
+      <UpcomingCard />
 
       <Section busy={cashFlow.isFetching && !cashFlow.isPending}>
         {/* The chart draws the heading beside its view toggle; every other state shows it alone. */}

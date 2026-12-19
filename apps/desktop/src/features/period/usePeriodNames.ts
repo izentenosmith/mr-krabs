@@ -43,6 +43,12 @@ function periodNames(t: TFunction) {
         month: t(`period.monthLower.${month(monthOf(day))}`),
         year: year(monthOf(day)),
       }),
+    /** "10 oct" for a civil day `YYYY-MM-DD` (lists: Recurrentes, Próximos). */
+    dayShort: (day: string) =>
+      t("period.dayShort", {
+        day: Number(day.slice(8)),
+        month: t(`period.monthShort.${month(monthOf(day))}`),
+      }),
     /** "L" for a weekday 0–6 (Sunday first). */
     weekdayInitial: (weekday: number) => t(`period.weekdayInitial.${String(weekday) as WeekdayKey}`),
   };

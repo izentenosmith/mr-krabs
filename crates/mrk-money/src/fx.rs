@@ -124,6 +124,33 @@ pub fn format_rate_stored(value: Decimal) -> String {
     value.to_string()
 }
 
+/// The es-CL text of a rate value, keeping its scale: `.` groups thousands, `,` starts the
+/// decimals (`38123.4567` → `"38.123,4567"`, `950.10` → `"950,10"`). For a positive value it is
+/// exactly what [`parse_rate_es_cl`] reads back, so a listed rate can be saved unchanged.
+pub fn format_rate_es_cl(value: Decimal) -> String {
+    let plain = value.to_string();
+    let (int_part, frac_part) = match plain.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (plain.as_str(), None),
+    };
+    let (sign, digits) = match int_part.strip_prefix('-') {
+        Some(d) => ("-", d),
+        None => ("", int_part),
+    };
+    let mut out = String::from(sign);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    if let Some(f) = frac_part {
+        out.push(',');
+        out.push_str(f);
+    }
+    out
+}
+
 fn is_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -228,6 +255,27 @@ mod tests {
             (i128::MIN, i128::MAX, -1),
         ] {
             assert_eq!(div_half_even(n, d), want, "{n} / {d}");
+        }
+    }
+
+    #[test]
+    fn format_rate_es_cl_table() {
+        for (stored, want) in [
+            ("950.12", "950,12"),
+            ("950.10", "950,10"),
+            ("38123.4567", "38.123,4567"),
+            ("1000", "1.000"),
+            ("1234567.5", "1.234.567,5"),
+            ("0.0012", "0,0012"),
+            ("100", "100"),
+        ] {
+            let v = parse_rate_stored(stored).unwrap();
+            assert_eq!(format_rate_es_cl(v), want, "{stored}");
+            assert_eq!(
+                parse_rate_es_cl(want).unwrap().to_string(),
+                stored,
+                "{want}"
+            );
         }
     }
 

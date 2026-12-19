@@ -507,15 +507,24 @@ mod tests {
         ]
     }
 
+    /// M4 commands whose slice has landed besides R1's recurring commands; their acceptance
+    /// tests live with the slice (F1: tests/fx_commands.rs).
+    const M4_LANDED: [&str; 4] = [
+        "fx_rate_list",
+        "fx_rate_upsert",
+        "fx_rate_delete",
+        "fx_rate_import_csv",
+    ];
+
     /// The M4 commands that take no arguments (built by R1).
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
     /// The M4 commands still answering NOT_IMPLEMENTED: every M4 call but R1's recurring
-    /// commands (REQ-40–43), which are built.
+    /// commands (REQ-40–43) and F1's rate commands (REQ-45/46), which are built.
     fn m4_stub_calls() -> Vec<(&'static str, Value)> {
         m4_calls()
             .into_iter()
-            .filter(|(name, _)| !name.starts_with("recurring_"))
+            .filter(|(name, _)| !name.starts_with("recurring_") && !M4_LANDED.contains(name))
             .collect()
     }
 
@@ -570,34 +579,20 @@ mod tests {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
-        // The tracer call: every filter omitted (C0 F18).
-        let e = dispatch(&mut app, "fx_rate_list", json!({ "query": {} })).unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented);
         // The M4 parts of existing commands are refused before any lookup too (C0 F14): an
         // unknown id, and before onboarding.
         let card = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP", "dueDay": 5 });
-        let fx = json!({
-            "type": "fx_exchange", "fromAccountId": "a",
-            "fromAmount": { "amount": "950.000", "currency": "CLP" }, "toAccountId": "b",
-            "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
-        });
         for (name, args) in [
             ("account_create", json!({ "input": card })),
             ("account_update", json!({ "id": "unknown", "input": card })),
-            ("tx_create", json!({ "input": fx })),
-            ("tx_update", json!({ "id": "unknown", "input": fx })),
         ] {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
         let mut app = household_app();
-        for (name, args) in [
-            ("account_update", json!({ "id": "unknown", "input": card })),
-            ("tx_update", json!({ "id": "unknown", "input": fx })),
-        ] {
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-        }
+        let args = json!({ "id": "unknown", "input": card });
+        let e = dispatch(&mut app, "account_update", args).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotImplemented, "account_update: {e}");
     }
 
     fn checking_account(app: &mut App) -> Value {
@@ -635,19 +630,12 @@ mod tests {
         let mut income = linked.clone();
         income["type"] = json!("income");
         income["categoryId"] = json!(crate::seed::seed_id("income.salary"));
-        let pending = [
-            json!({
-                "type": "installment_purchase", "accountId": account, "categoryId": food,
-                "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
-                "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
-                "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
-            }),
-            json!({
-                "type": "fx_exchange", "fromAccountId": account,
-                "fromAmount": clp("950.000"), "toAccountId": "usd",
-                "toAmount": { "amount": "1.000", "currency": "USD" }, "date": "2026-12-01"
-            }),
-        ];
+        let pending = [json!({
+            "type": "installment_purchase", "accountId": account, "categoryId": food,
+            "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
+            "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
+            "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
+        })];
         let before = row_counts(&app);
         for input in pending {
             let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();

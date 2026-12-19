@@ -7,10 +7,10 @@ import { accountsKey } from "@/features/accounts/queries";
 export const txListKey = ["tx", "list"] as const;
 
 /**
- * After a transaction write: lists, details, balances and reports change. The list on screen
- * keeps its loaded pages, so the user keeps their place and the edited row stays mounted; it
- * refetches them. A list that isn't on screen is cut back to its first page, so it costs one
- * `tx_list` call when it is shown again, not one per page it had loaded (#31 F8).
+ * After a transaction write: lists, details, balances, reports and recurring reads change. The
+ * list on screen keeps its loaded pages, so the user keeps their place and the edited row stays
+ * mounted; it refetches them. A list that isn't on screen is cut back to its first page, so it
+ * costs one `tx_list` call when it is shown again, not one per page it had loaded (#31 F8).
  */
 export function refreshAfterTxWrite(queryClient: QueryClient) {
   const offScreen = { queryKey: txListKey, predicate: (q: { getObserversCount: () => number }) => q.getObserversCount() === 0 };
@@ -25,5 +25,7 @@ export function refreshAfterTxWrite(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: ["report"] }),
     // A card page's tiles and plans follow every write on the card (cards.md).
     queryClient.invalidateQueries({ queryKey: ["card"] }),
+    // A write with `recurringLink` pays an occurrence: since last run and the banner follow (U2).
+    queryClient.invalidateQueries({ queryKey: ["recurring"] }),
   ]);
 }

@@ -3,6 +3,7 @@ import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
+import { LaunchBanner } from "@/features/recurring/LaunchBanner";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 import { cn } from "@/lib/utils";
 import { useIsGridPage } from "@/routes/grid-page";
@@ -68,6 +69,8 @@ export function AppLayout() {
         // 900×600) the content scrolls here instead of being clipped. The window never scrolls.
         className={cn("flex min-w-0 flex-1 flex-col gap-6 p-8", gridPage && "min-h-0 overflow-auto")}
       >
+        {/* Above every page's header row; Recurrentes hides it (pages/recurring.md). */}
+        <LaunchBanner />
         <Outlet />
       </main>
     </div>
