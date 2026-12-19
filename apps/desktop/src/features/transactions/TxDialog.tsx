@@ -167,6 +167,30 @@ export function TxDialog(props: TxDialogProps) {
   );
 }
 
+/** "Eliminar" in edit mode (M1's undoable delete; the caller owns undo): `deleting` while it runs. */
+function useDelete(onDelete: (() => Promise<void>) | undefined) {
+  const [deleting, setDeleting] = useState(false);
+  const remove = async () => {
+    if (!onDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete();
+    } finally {
+      setDeleting(false);
+    }
+  };
+  return { deleting, remove };
+}
+
+function DeleteButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Button type="button" variant="ghost" className="text-destructive sm:mr-auto" disabled={disabled} onClick={onClick}>
+      {t("tx.form.delete")}
+    </Button>
+  );
+}
+
 /** DEC-109: the summary, "Eliminar" (M1's undoable delete) and "Cerrar", which takes focus. */
 type BodyProps = TxDialogProps & { onBusy: (busy: boolean) => void };
 
@@ -180,34 +204,15 @@ function ReadOnlyBody({
   closeRef,
 }: BodyProps & { detail: TxDetailDto; closeRef: React.Ref<HTMLButtonElement> }) {
   const { t } = useTranslation();
-  const [deleting, setDeleting] = useState(false);
+  const { deleting, remove } = useDelete(onDelete);
   useEffect(() => onBusy(deleting), [deleting, onBusy]);
-  const remove = async () => {
-    if (!onDelete || deleting) return;
-    setDeleting(true);
-    try {
-      await onDelete();
-    } finally {
-      setDeleting(false);
-    }
-  };
   return (
     <>
       <div className="min-h-0 overflow-y-auto">
         <TxSummary detail={detail} accounts={accounts} categories={categories} />
       </div>
       <DialogFooter>
-        {onDelete && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="text-destructive sm:mr-auto"
-            disabled={deleting}
-            onClick={() => void remove()}
-          >
-            {t("tx.form.delete")}
-          </Button>
-        )}
+        {onDelete && <DeleteButton disabled={deleting} onClick={() => void remove()} />}
         <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
           {t("tx.form.close")}
         </Button>
@@ -307,19 +312,10 @@ function TxForm({
     }
   }, [suggestedInterest, getValues, setValue]);
 
-  const [deleting, setDeleting] = useState(false);
+  const { deleting, remove } = useDelete(onDelete);
   const saving = formState.isSubmitting;
   const busy = deleting || saving;
   useEffect(() => onBusy(busy), [busy, onBusy]);
-  const remove = async () => {
-    if (!onDelete || busy) return;
-    setDeleting(true);
-    try {
-      await onDelete();
-    } finally {
-      setDeleting(false);
-    }
-  };
 
   // When the picker's list arrives or changes while open (a tree that failed and recovered),
   // the select shows the value that will be sent (#33 F19).
@@ -480,17 +476,7 @@ function TxForm({
       <FormError code={formState.errors.root?.server?.type as string | undefined} />
 
       <DialogFooter>
-        {onDelete && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="text-destructive sm:mr-auto"
-            disabled={busy}
-            onClick={() => void remove()}
-          >
-            {t("tx.form.delete")}
-          </Button>
-        )}
+        {onDelete && <DeleteButton disabled={busy} onClick={() => !busy && void remove()} />}
         <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
         </Button>
