@@ -156,3 +156,23 @@ describe("copy lookup without the i18n singleton (S6 N2)", () => {
     exists.mockRestore();
   });
 });
+
+describe("fieldMessage for R1's recurring codes awaiting copy (Q-ui-recurring-5)", () => {
+  it("each reads as the generic VALIDATION copy under its field, in both languages", async () => {
+    const codes = [
+      "notActionable",
+      "notOccurrence",
+      "noLaterOccurrence",
+      "notCandidate",
+      "mismatch",
+      "rangeOrder",
+      "invalidRange",
+      "notTemplate",
+    ];
+    for (const c of codes) expect(fieldMessage(i18n.t, `errors.field.${c}`)).toBe("Revisa los datos ingresados.");
+    await i18n.changeLanguage("en");
+    expect(fieldMessage(i18n.t, "errors.field.notActionable")).toBe(i18n.t("errors.code.VALIDATION"));
+    expect(fieldMessage(i18n.t, "errors.field.notActionable")).not.toBe("Revisa los datos ingresados.");
+    await i18n.changeLanguage("es-CL");
+  });
+});

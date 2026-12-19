@@ -778,21 +778,10 @@ pub enum NewTxInput {
     /// A card purchase in *cuotas* (DEC-100 Q2, DEC-102 Q5). Create-only (DEC-109):
     /// `tx_update` refuses it, and any edit of a saved one, with `VALIDATION` (`type`).
     InstallmentPurchase(InstallmentPurchaseInput),
-    /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
-    /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
-    /// both answer `NOT_IMPLEMENTED`.
+    /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109):
+    /// `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
+    /// `VALIDATION`.
     FxExchange(FxExchangeInput),
-}
-
-impl NewTxInput {
-    /// The M4 parts of an input that are not built yet: the new types (a recurring link is
-    /// built, R1). Returns the part's name, for the `NOT_IMPLEMENTED` message.
-    pub fn pending_m4_part(&self) -> Option<&'static str> {
-        match self {
-            Self::FxExchange(_) => Some("fx_exchange"),
-            _ => None,
-        }
-    }
 }
 
 /// Sets or clears the recurring rule an entry pays (DEC-103 Q7). `recurringLink` omitted or
@@ -940,6 +929,20 @@ pub struct TxRowDto {
     pub status: LegStatus,
     /// The installment count of an installment purchase; `null` on every other row.
     pub installments: Option<u8>,
+    /// An FX exchange's two amounts, unsigned, whichever account the row is seen from
+    /// (Q-ui-cards-dialog-2 → A, M1/DEC-6); `null` on every other row. Always sent; optional
+    /// in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub fx_amounts: Option<FxAmountsDto>,
+}
+
+/// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FxAmountsDto {
+    pub out: MoneyDto,
+    #[serde(rename = "in")]
+    pub in_: MoneyDto,
 }
 
 /// A transaction shaped for the edit dialog (mirrors `NewTxInput`).
@@ -1731,6 +1734,7 @@ mod tests {
                 amount: money("-100000", "-$100.000"),
                 status: LegStatus::Cleared,
                 installments: None,
+                fx_amounts: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -1754,7 +1758,8 @@ mod tests {
                 "display": "-$100.000"
               },
               "status": "cleared",
-              "installments": null
+              "installments": null,
+              "fxAmounts": null
             }
           ],
           "nextCursor": "opaque"
@@ -2477,7 +2482,6 @@ mod tests {
         .unwrap();
         assert!(matches!(&linked, NewTxInput::Expense(c)
             if c.recurring_link == Some(RecurringLinkPatch { rule_id: Some("r".into()) })));
-        assert_eq!(linked.pending_m4_part(), None);
         let cleared: NewTxInput = serde_json::from_value(json!({
             "type": "transfer", "fromAccountId": "a", "toAccountId": "b", "amount": clp_json("1"),
             "date": "2026-12-01", "recurringLink": { "ruleId": null }
@@ -2664,7 +2668,7 @@ mod tests {
             "date": "2026-12-01"
         }))
         .unwrap();
-        assert_eq!(tx.pending_m4_part(), None);
+        assert!(matches!(&tx, NewTxInput::Expense(c) if c.recurring_link.is_none()));
         let p: InstallmentPurchaseInput = serde_json::from_value(json!({
             "accountId": "a", "categoryId": "c", "price": clp_json("1"), "installments": 1,
             "installmentAmount": clp_json("1"), "firstDueMonth": "2027-01", "date": "2026-12-01"

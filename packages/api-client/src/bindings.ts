@@ -572,6 +572,12 @@ export type ExcludedDto = {
 
 export type Frequency = "weekly" | "monthly" | "yearly";
 
+/**  What left the source account (`out`) and arrived in the other (`in`), both unsigned. */
+export type FxAmountsDto = {
+	out: MoneyDto,
+	in: MoneyDto,
+};
+
 /**
  *  `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
  *  (different currencies); the four-leg entry of docs/03, a transfer (DEC-104 Q10).
@@ -828,9 +834,9 @@ export type NewTxInput = {
 	type: "installment_purchase",
 } & InstallmentPurchaseInput | 
 /**
- *  A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
- *  lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
- *  both answer `NOT_IMPLEMENTED`.
+ *  A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109):
+ *  `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
+ *  `VALIDATION`.
  */
 {
 	type: "fx_exchange",
@@ -1209,6 +1215,12 @@ export type TxRowDto = {
 	status: LegStatus,
 	/**  The installment count of an installment purchase; `null` on every other row. */
 	installments: number | null,
+	/**
+	 *  An FX exchange's two amounts, unsigned, whichever account the row is seen from
+	 *  (Q-ui-cards-dialog-2 → A, M1/DEC-6); `null` on every other row. Always sent; optional
+	 *  in TS only so rows built by hand need not spell it.
+	 */
+	fxAmounts?: FxAmountsDto | null,
 };
 
 /**  A card's next due date and what it bills. */

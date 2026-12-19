@@ -347,3 +347,16 @@ fn ac18_stored_form_is_strict() {
     }
     assert_eq!(parse_rate_stored("0.5"), Ok(Decimal::new(5, 1)));
 }
+
+// F1 (X-102): the listed es-CL text of a rate reads back to the same value and scale.
+proptest! {
+    #[test]
+    fn f1_es_cl_text_round_trips(mantissa in 1u64..=u64::MAX, scale in 0u32..=10) {
+        let value = Decimal::from_i128_with_scale(i128::from(mantissa), scale);
+        let text = mrk_money::format_rate_es_cl(value);
+        let back = parse_rate_es_cl(&text).unwrap();
+        prop_assert_eq!(back, value);
+        prop_assert_eq!(back.scale(), value.scale());
+        prop_assert_eq!(format_rate_stored(back), format_rate_stored(value));
+    }
+}

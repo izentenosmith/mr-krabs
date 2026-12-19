@@ -10,6 +10,7 @@ pub mod card;
 pub mod category;
 mod date;
 pub mod entry;
+mod fx_exchange;
 pub mod ledger;
 pub mod recurring;
 pub mod report;
@@ -32,6 +33,7 @@ pub use entry::{
     AccountInfo, JournalEntry, LedgerContext, LegField, LegStatus, LegUpdate, NewTx, StoredLeg,
     TxType, UpdatePlan, ensure_unlocked, plan_update, roles,
 };
+pub use fx_exchange::{FxExchange, fx_exchange_legs};
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
 pub use report::{
     AccountKind, BudgetMatrix, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth, CategoryTree,

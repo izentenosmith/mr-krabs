@@ -54,3 +54,10 @@ it("invalidates balances and reports too", async () => {
   expect(qc.getQueryState(["accounts", "list", {}])?.isInvalidated).toBe(true);
   expect(qc.getQueryState(["report", "x"])?.isInvalidated).toBe(true);
 });
+
+it("invalidates the recurring reads too: a write can pay an occurrence (R1 recurringLink, U2 F14)", async () => {
+  const { qc } = setup();
+  qc.setQueryData(["recurring", "sinceLastRun"], []);
+  await refreshAfterTxWrite(qc);
+  expect(qc.getQueryState(["recurring", "sinceLastRun"])?.isInvalidated).toBe(true);
+});

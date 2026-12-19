@@ -45,6 +45,9 @@ pub enum RateCsvProblem {
     InvalidDate(String),
     #[error("invalid rate {0:?}")]
     InvalidRate(String),
+    /// A well-formed number that is zero or negative (F1, DEC-114 wire reason `nonPositive`).
+    #[error("rate {0:?} is not greater than zero")]
+    NonPositiveRate(String),
     #[error("date {date} already on line {first_line}")]
     DuplicateDate { date: String, first_line: usize },
 }
@@ -110,9 +113,24 @@ fn parse_row(text: &str) -> Result<RateRow, RateCsvProblem> {
         });
     };
     let date = iso_date(date).ok_or_else(|| RateCsvProblem::InvalidDate(date.to_owned()))?;
-    let rate =
-        parse_rate_es_cl(value).map_err(|_| RateCsvProblem::InvalidRate(value.to_owned()))?;
+    let rate = parse_rate_es_cl(value).map_err(|_| {
+        if non_positive(value) {
+            RateCsvProblem::NonPositiveRate(value.to_owned())
+        } else {
+            RateCsvProblem::InvalidRate(value.to_owned())
+        }
+    })?;
     Ok(RateRow { date, rate })
+}
+
+/// Rate text that is a number, written as es-CL, but zero (`0`, `0,00`) or negative (`-950,12`).
+fn non_positive(text: &str) -> bool {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    // A zero is well-formed es-CL when "1" in front of it is (the parser refuses ≤ 0 itself).
+    let zero = parse_rate_es_cl(&format!("1{unsigned}")).is_ok()
+        && unsigned.bytes().all(|b| matches!(b, b'0' | b'.' | b','))
+        && unsigned.starts_with('0');
+    zero || (text.starts_with('-') && parse_rate_es_cl(unsigned).is_ok())
 }
 
 /// `DD-MM-YYYY` is rewritten to `YYYY-MM-DD`; either way the ledger's date rule decides.
