@@ -133,6 +133,7 @@ function row(id: string, kind: TxKind, extra: Partial<TxRowDto> = {}): TxRowDto 
     // `minor` deliberately disagrees with `display`: the UI must show `display` verbatim.
     amount: { minor: "7", currency: "CLP", display: "$0" },
     status: "pending",
+    installments: null,
     ...extra,
   };
 }

@@ -49,6 +49,11 @@ impl Month {
         format!("{self}-{:02}", self.days())
     }
 
+    /// The month after this one; `None` past 9999-12.
+    pub fn checked_next(self) -> Option<Self> {
+        (self.year < *YEARS.end() || self.month < 12).then(|| self.next())
+    }
+
     fn next(self) -> Self {
         if self.month == 12 {
             Self {

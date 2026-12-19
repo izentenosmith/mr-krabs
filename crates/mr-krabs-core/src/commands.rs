@@ -509,18 +509,22 @@ mod tests {
 
     /// M4 commands whose slice has landed besides R1's recurring commands; their acceptance
     /// tests live with the slice (F1: tests/fx_commands.rs).
-    const M4_LANDED: [&str; 4] = [
+    const M4_LANDED: [&str; 6] = [
         "fx_rate_list",
         "fx_rate_upsert",
         "fx_rate_delete",
         "fx_rate_import_csv",
+        // K1 (REQ-36–38).
+        "card_summary",
+        "installment_plan_preview",
     ];
 
     /// The M4 commands that take no arguments (built by R1).
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
     /// The M4 commands still answering NOT_IMPLEMENTED: every M4 call but R1's recurring
-    /// commands (REQ-40–43) and F1's rate commands (REQ-45/46), which are built.
+    /// commands (REQ-40–43), F1's rate commands (REQ-45/46) and K1's card commands
+    /// (REQ-36–38), which are built.
     fn m4_stub_calls() -> Vec<(&'static str, Value)> {
         m4_calls()
             .into_iter()
@@ -579,20 +583,6 @@ mod tests {
             let e = dispatch(&mut app, name, args).unwrap_err();
             assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
         }
-        // The M4 parts of existing commands are refused before any lookup too (C0 F14): an
-        // unknown id, and before onboarding.
-        let card = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP", "dueDay": 5 });
-        for (name, args) in [
-            ("account_create", json!({ "input": card })),
-            ("account_update", json!({ "id": "unknown", "input": card })),
-        ] {
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-        }
-        let mut app = household_app();
-        let args = json!({ "id": "unknown", "input": card });
-        let e = dispatch(&mut app, "account_update", args).unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented, "account_update: {e}");
     }
 
     fn checking_account(app: &mut App) -> Value {
@@ -605,11 +595,12 @@ mod tests {
             .clone()
     }
 
-    /// REQ-35: the new transaction types answer NOT_IMPLEMENTED in `tx_create` and
-    /// `tx_update` and write nothing; without them nothing changes. A recurring link is built
-    /// (R1): one to an unknown rule is refused and writes nothing.
+    /// REQ-35: every M4 transaction part is built (R1's recurring link, K1's installment
+    /// purchase, F1's FX exchange; their acceptance tests live with the slice). An edit into
+    /// an installment purchase is refused; a link to an unknown rule is refused and writes
+    /// nothing; without the M4 parts M1 behaviour is unchanged.
     #[test]
-    fn m4_transaction_inputs_answer_not_implemented() {
+    fn m4_transaction_inputs_are_built_and_m1_is_unchanged() {
         let mut app = household_app();
         let account = checking_account(&mut app);
         let food = crate::seed::seed_id("expense.food.supermarket");
@@ -630,20 +621,21 @@ mod tests {
         let mut income = linked.clone();
         income["type"] = json!("income");
         income["categoryId"] = json!(crate::seed::seed_id("income.salary"));
-        let pending = [json!({
+        // K1 built installment purchases: create-only, so an edit into one is VALIDATION.
+        let installment = json!({
             "type": "installment_purchase", "accountId": account, "categoryId": food,
             "price": clp("300.000"), "installments": 3, "installmentAmount": clp("105.000"),
             "interestCategoryId": food, "interestRate": "1,5", "budgetMode": "per_installment",
             "firstDueMonth": "2027-01", "date": "2026-12-01", "description": "Notebook"
-        })];
+        });
+        let e = dispatch(
+            &mut app,
+            "tx_update",
+            json!({ "id": id, "input": installment }),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation, "{e}");
         let before = row_counts(&app);
-        for input in pending {
-            let e = dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "create {input}: {e}");
-            let e =
-                dispatch(&mut app, "tx_update", json!({ "id": id, "input": input })).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "update {input}: {e}");
-        }
         let unknown_rule = json!({ "ruleId": crate::seed::seed_id("no.such.rule") });
         for mut input in [linked, income] {
             input["recurringLink"] = unknown_rule.clone();
@@ -665,44 +657,25 @@ mod tests {
         assert_eq!(tx["amount"]["minor"], "6000");
     }
 
-    /// REQ-35: card fields answer NOT_IMPLEMENTED in `account_create`/`account_update` and
-    /// write nothing; accounts show them as `null`.
+    /// K1 (REQ-36): card fields are written and read back on `credit_card` accounts (the
+    /// rules are proved in `tests/cards_installments.rs`).
     #[test]
-    fn m4_card_fields_answer_not_implemented() {
+    fn card_fields_round_trip() {
         let mut app = household_app();
-        let account = checking_account(&mut app);
-        let base = json!({ "name": "Visa", "kind": "credit_card", "currency": "CLP" });
-        let fields = [
-            (
-                "creditLimit",
-                json!({ "amount": "2.000.000", "currency": "CLP" }),
-            ),
-            ("statementDay", json!(25)),
-            ("dueDay", json!(5)),
-            ("linkedAccountId", json!("usd")),
-        ];
-        let before = row_counts(&app);
-        for (field, value) in fields {
-            let mut input = base.clone();
-            input[field] = value;
-            let e = dispatch(&mut app, "account_create", json!({ "input": input })).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "create {field}: {e}");
-            let e = dispatch(
-                &mut app,
-                "account_update",
-                json!({ "id": account, "input": input }),
-            )
-            .unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "update {field}: {e}");
-        }
-        assert_eq!(row_counts(&app), before);
-        let got = dispatch(&mut app, "account_get", json!({ "id": account })).unwrap();
-        for field in ["creditLimit", "statementDay", "dueDay", "linkedAccountId"] {
-            assert_eq!(got["account"][field], Value::Null, "{field}");
-        }
-        let card = dispatch(&mut app, "account_create", json!({ "input": base })).unwrap();
-        assert_eq!(card["kind"], "credit_card");
-        assert_eq!(card["creditLimit"], Value::Null);
+        let card = dispatch(
+            &mut app,
+            "account_create",
+            json!({ "input": { "name": "Visa", "kind": "credit_card", "currency": "CLP",
+                     "creditLimit": { "amount": "2.000.000", "currency": "CLP" },
+                     "statementDay": 25, "dueDay": 5 } }),
+        )
+        .unwrap();
+        assert_eq!(card["creditLimit"]["minor"], "2000000");
+        assert_eq!(
+            (&card["statementDay"], &card["dueDay"]),
+            (&json!(25), &json!(5))
+        );
+        assert_eq!(card["linkedAccountId"], Value::Null);
     }
 
     /// REQ-35: the M2 reports answer `converted: []` until F2.
