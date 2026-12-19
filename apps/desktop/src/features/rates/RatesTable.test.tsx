@@ -1,9 +1,10 @@
-// RatesTable's own contract with the page: the menu-button map it fills holds only rows that are
-// on screen, so a scrolled-out or deleted row's button is never a focus target (rates.md Focus).
+// RatesTable's own contract with the page: it hands out a row's menu button only while the row is
+// rendered, so a scrolled-out or deleted row's button is never a focus target (rates.md Focus).
+import { createRef } from "react";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import type { FxRateDto } from "@mr-krabs/api-client";
 
-import { RatesTable } from "./RatesTable";
+import { RatesTable, type RatesTableHandle } from "./RatesTable";
 
 const ROW = 36;
 const rates: FxRateDto[] = Array.from({ length: 120 }, (_, i) => {
@@ -19,19 +20,18 @@ function scrollWindowTo(y: number) {
 afterEach(() => Object.defineProperty(window, "scrollY", { value: 0, configurable: true }));
 
 describe("RatesTable", () => {
-  it("F62: the menu-button map drops a row's button once the row leaves the rendered window", async () => {
-    const menuButtons = new Map<string, HTMLButtonElement>();
-    const props = { currencyLabel: "USD", busy: false, menuButtons, onEdit: () => {}, onDelete: () => {} };
-    const { rerender } = render(<RatesTable rates={rates} {...props} />);
+  it("F62: a row's menu button is handed out only while the row is rendered", async () => {
+    const ref = createRef<RatesTableHandle>();
+    const props = { currencyLabel: "USD", busy: false, onEdit: () => {}, onDelete: () => {} };
+    const { rerender } = render(<RatesTable ref={ref} rates={rates} {...props} />);
     const first = rates[0]!.date;
-    await waitFor(() => expect(menuButtons.has(first)).toBe(true));
+    await waitFor(() => expect(ref.current?.menuButton(first)).toBeInstanceOf(HTMLButtonElement));
     act(() => scrollWindowTo(90 * ROW));
-    await waitFor(() => expect(menuButtons.has(first)).toBe(false));
-    expect(menuButtons.has(rates[95]!.date)).toBe(true);
-    for (const el of menuButtons.values()) expect(el.isConnected).toBe(true);
+    await waitFor(() => expect(ref.current?.menuButton(first)).toBeNull());
+    expect(ref.current?.menuButton(rates[95]!.date)?.isConnected).toBe(true);
     // A deleted rate's button goes too.
     const gone = rates[95]!.date;
-    rerender(<RatesTable rates={rates.filter((r) => r.date !== gone)} {...props} />);
-    await waitFor(() => expect(menuButtons.has(gone)).toBe(false));
+    rerender(<RatesTable ref={ref} rates={rates.filter((r) => r.date !== gone)} {...props} />);
+    await waitFor(() => expect(ref.current?.menuButton(gone)).toBeNull());
   });
 });

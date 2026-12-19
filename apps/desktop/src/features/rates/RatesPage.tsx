@@ -73,7 +73,6 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const importButton = useRef<HTMLButtonElement>(null);
-  const menuButtons = useRef(new Map<string, HTMLButtonElement>());
   const rows = useRef<RatesTableHandle>(null);
   /** The control a closing dialog gives focus back to: a header button, or a row's menu by date. */
   const opener = useRef<{ el: HTMLElement | null } | { date: string } | null>(null);
@@ -101,7 +100,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     e.preventDefault();
     const from = opener.current;
     // A row's menu button is found by date: a refetch may have re-rendered the row.
-    const el = from && "date" in from ? menuButtons.current.get(from.date) : from?.el;
+    const el = from && "date" in from ? rows.current?.menuButton(from.date) : from?.el;
     if (el?.isConnected) el.focus();
     else focusPageTitle(); // the opener is gone (R6)
     const rest = document.activeElement;
@@ -249,7 +248,6 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
               rates={list.data}
               currencyLabel={label(currency!)}
               busy={list.isFetching}
-              menuButtons={menuButtons.current}
               onEdit={(rate) => open({ type: "edit", rate, ...pair() }, { date: rate.date })}
               onDelete={(rate) => open({ type: "delete", rate }, { date: rate.date })}
             />

@@ -22,8 +22,6 @@ export interface RatesTableProps {
   rates: FxRateDto[];
   currencyLabel: string;
   busy: boolean;
-  /** Each row's menu button by date: the page's focus targets (rates.md Focus). */
-  menuButtons: Map<string, HTMLButtonElement>;
   onEdit: (rate: FxRateDto) => void;
   onDelete: (rate: FxRateDto) => void;
 }
@@ -34,17 +32,21 @@ export interface RatesTableHandle {
    * focuses its menu button. False when the list has no such date.
    */
   focusRow: (date: string) => boolean;
+  /** The rate's menu button while its row is rendered, else null (a dialog's opener, R6). */
+  menuButton: (date: string) => HTMLButtonElement | null;
 }
 
 /** rates.md table: Fecha · Valor · Origen · row menu. Values are Rust's text, as received. */
 export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function RatesTable(
-  { rates, currencyLabel, busy, menuButtons, onEdit, onDelete },
+  { rates, currencyLabel, busy, onEdit, onDelete },
   ref,
 ) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const virtual = rates.length > VIRTUALIZE_ABOVE;
   const bodyRef = useRef<HTMLTableSectionElement>(null);
+  /** Each rendered row's menu button by date (rates.md Focus); only mounted rows are kept. */
+  const menuButtons = useRef(new Map<string, HTMLButtonElement>()).current;
   const [scrollMargin, setScrollMargin] = useState(0);
   /**
    * The row whose menu holds focus stays rendered at any scroll position (R3). Kept by date, so
@@ -81,6 +83,10 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
       if (virtual) virtualizer.scrollToIndex(index, { align: "auto" });
       setPendingFocus(date);
       return true;
+    },
+    menuButton: (date) => {
+      const el = menuButtons.get(date);
+      return el?.isConnected ? el : null;
     },
   }));
   useLayoutEffect(() => {
