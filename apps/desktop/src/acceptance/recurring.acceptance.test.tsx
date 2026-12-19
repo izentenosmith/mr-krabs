@@ -157,6 +157,7 @@ const candidate: TxRowDto = {
   counterAccountName: null,
   amount: money("-$58.200"),
   status: "cleared",
+  installments: null,
 };
 
 /** A small stateful fake of R1: rules and pending occurrences. */
