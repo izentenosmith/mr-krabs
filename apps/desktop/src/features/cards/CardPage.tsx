@@ -75,7 +75,9 @@ export function CardPage({ accountId }: { accountId: string }) {
   // The card went away while the page showed it (an edit to a non-card, an archive, the other
   // device): its controls unmount, and focus left on the body goes to the title (R11 d).
   const wasLive = useRef(false);
-  if (account && !isGone) wasLive.current = true;
+  useEffect(() => {
+    if (account && !isGone) wasLive.current = true;
+  }, [account, isGone]);
   useEffect(() => {
     if (!isGone || !wasLive.current) return;
     const timer = setTimeout(() => {
