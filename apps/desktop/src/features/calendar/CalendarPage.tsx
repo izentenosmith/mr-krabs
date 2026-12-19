@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, type View } from "@mr-krabs/api-client";
+import { api, type NewTxInput, type View } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
 import { GridPage } from "@/components/treegrid/GridRegion";
@@ -13,9 +13,7 @@ import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { TxDialog } from "@/features/transactions/TxDialog";
-import { createTx, previewInstallments } from "@/features/transactions/txCommands";
 import { useTxDialogData } from "@/features/transactions/useTxDialogData";
-import type { NewTx } from "@/features/cards/wire";
 import { isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
@@ -59,8 +57,8 @@ export function CalendarPage() {
     requestAnimationFrame(() => grid.current?.focusCell(target.rowKey, target.columnId));
   };
 
-  const save = async (target: QuickAddTarget, input: NewTx) => {
-    await createTx(input); // a failure stays in the dialog (TxDialog maps it)
+  const save = async (target: QuickAddTarget, input: NewTxInput) => {
+    await api.tx.create(input); // a failure stays in the dialog (TxDialog maps it)
     close(target);
     void refreshAfterTxWrite(queryClient);
   };
@@ -114,7 +112,6 @@ export function CalendarPage() {
           accounts={dialogData.accountOptions}
           categories={dialogData.categories}
           budgetMode={dialogData.budgetMode}
-          previewInstallments={previewInstallments}
           onOpenChange={(isOpen) => !isOpen && close(quickAdd)}
           onSubmit={(input) => save(quickAdd, input)}
         />

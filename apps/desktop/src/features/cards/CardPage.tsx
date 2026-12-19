@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
-import { api, ApiError, type TxDetailDto } from "@mr-krabs/api-client";
+import { api, ApiError, type CardPlanDto, type NewTxInput, type TxDetailDto } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -12,7 +12,6 @@ import { AccountDialogContainer } from "@/features/accounts/AccountDialogContain
 import { accountsKey } from "@/features/accounts/queries";
 import { categoryName as nameIn } from "@/features/transactions/categoryOptions";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
-import { createTx, previewInstallments } from "@/features/transactions/txCommands";
 import { TxDialog } from "@/features/transactions/TxDialog";
 import { useTxDelete } from "@/features/transactions/useTxDelete";
 import { treeQuery, useTxDialogData } from "@/features/transactions/useTxDialogData";
@@ -21,7 +20,6 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { today } from "@/lib/period";
 
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
-import type { CardPlanDto, CardSummary, NewTx } from "./wire";
 
 /** Codes that mean this id is not (or no longer) a card the page can show (cards.md States). */
 const gone = (error: unknown) => {
@@ -48,7 +46,7 @@ export function CardPage({ accountId }: { accountId: string }) {
   });
   const summary = useQuery({
     queryKey: ["card", "summary", accountId],
-    queryFn: () => api.card.summary({ accountId }) as Promise<CardSummary>,
+    queryFn: () => api.card.summary({ accountId }),
   });
 
   const account = detail.data?.account;
@@ -118,8 +116,8 @@ export function CardPage({ accountId }: { accountId: string }) {
     }
   };
 
-  const savePurchase = async (input: NewTx) => {
-    const saved = await createTx(input);
+  const savePurchase = async (input: NewTxInput) => {
+    const saved = await api.tx.create(input);
     focusAfter.arm(saved.id, focusNew);
     close();
     void refresh();
@@ -217,7 +215,6 @@ export function CardPage({ accountId }: { accountId: string }) {
           accounts={dialogData.accountOptions}
           categories={dialogData.categories}
           budgetMode={dialogData.budgetMode}
-          previewInstallments={previewInstallments}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           onOpenChange={(isOpen) => !isOpen && close()}
           onSubmit={savePurchase}

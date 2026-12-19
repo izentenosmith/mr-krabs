@@ -5,7 +5,6 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeftRight, Check, CircleCheck, Clock } from "lucide-react";
 import type { LegStatus, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
-import type { TxRow } from "@/features/cards/wire";
 import { cn } from "@/lib/utils";
 
 export interface TransactionsTableProps {
@@ -81,7 +80,7 @@ const AMOUNT_TONE: Record<TxKind, string> = {
  * Renders the core's `display` strings verbatim (MASTER §2/§7, X-7): no arithmetic here. An
  * FX exchange shows what left and what arrived, both unsigned (transactions.md List rows).
  */
-function AmountCell({ row }: { row: TxRow }) {
+function AmountCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
   const text = row.fxAmounts
     ? t("tx.fxAmounts", { out: row.fxAmounts.out.display, in: row.fxAmounts.in.display })
@@ -90,7 +89,7 @@ function AmountCell({ row }: { row: TxRow }) {
 }
 
 /** The description; an installment purchase adds its number of installments. */
-function DescriptionCell({ row }: { row: TxRow }) {
+function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
   return (
     <>

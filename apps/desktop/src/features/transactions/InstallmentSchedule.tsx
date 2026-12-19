@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlertIcon, HourglassIcon } from "lucide-react";
-import { ApiError, type InstallmentDto, type InstallmentPreviewDto, type MoneyDto } from "@mr-krabs/api-client";
+import { api, ApiError, type InstallmentDto, type InstallmentPreviewDto, type InstallmentPreviewInput, type MoneyDto } from "@mr-krabs/api-client";
 
-import type { PreviewRequest } from "@/features/cards/wire";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 /** pages/transactions.md "Preview": asked 300 ms after the last change, never per keystroke. */
 export const PREVIEW_DEBOUNCE_MS = 300;
+
+/** `installment_plan_preview`; one module-level function, so the debounce sees one identity. */
+export const askPreview = (input: InstallmentPreviewInput) => api.installment.preview(input);
 
 export type PreviewState =
   | { status: "empty" }
@@ -21,8 +23,8 @@ export type PreviewState =
  * current input is shown; the previous one stays with `busy` until it arrives (#32, DEC-115).
  */
 export function useInstallmentPreview(
-  input: PreviewRequest | null,
-  preview: ((input: PreviewRequest) => Promise<InstallmentPreviewDto>) | undefined,
+  input: InstallmentPreviewInput | null,
+  preview: ((input: InstallmentPreviewInput) => Promise<InstallmentPreviewDto>) | undefined,
 ): PreviewState {
   const [state, setState] = useState<PreviewState>({ status: "empty" });
   const key = input && preview ? JSON.stringify(input) : null;
@@ -36,7 +38,7 @@ export function useInstallmentPreview(
     }
     setState((s) => (s.status === "empty" ? s : { ...s, busy: true }));
     const timer = setTimeout(() => {
-      preview(JSON.parse(key) as PreviewRequest).then(
+      preview(JSON.parse(key) as InstallmentPreviewInput).then(
         (data) => {
           if (asked.current === key) setState({ status: "ready", data, busy: false });
         },

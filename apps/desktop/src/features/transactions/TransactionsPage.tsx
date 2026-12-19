@@ -14,7 +14,6 @@ import { LoadError } from "@/components/LoadError";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
-import type { NewTx } from "@/features/cards/wire";
 import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
@@ -24,7 +23,6 @@ import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
-import { createTx, previewInstallments } from "./txCommands";
 import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
 import { useTxDelete } from "./useTxDelete";
 
@@ -179,10 +177,10 @@ export function TransactionsPage({
     if (result.isError) toastError(result.error);
   };
 
-  const save = async (target: OpenDialog, input: NewTx) => {
+  const save = async (target: OpenDialog, input: NewTxInput) => {
     // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
     const saved =
-      target.mode === "edit" ? await api.tx.update(target.detail.id, input as NewTxInput) : await createTx(input);
+      target.mode === "edit" ? await api.tx.update(target.detail.id, input) : await api.tx.create(input);
     focusAfter.arm(saved.id, focusNuevo);
     close(target.key);
     void refresh();
@@ -259,7 +257,6 @@ export function TransactionsPage({
           accounts={accountOptions}
           categories={categories}
           budgetMode={budgetMode}
-          previewInstallments={previewInstallments}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           onSubmit={(input) => save(dialog, input)}
           onDelete={dialog.mode === "edit" ? () => remove(dialog.key, dialog.detail.id) : undefined}

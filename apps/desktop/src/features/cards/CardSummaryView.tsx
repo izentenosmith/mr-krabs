@@ -1,7 +1,7 @@
 import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, InboxIcon, InfoIcon, TriangleAlert } from "lucide-react";
-import type { CardCycleDto } from "@mr-krabs/api-client";
+import type { CardCycleDto, CardLimitState, CardPlanDto, CardSummaryDto } from "@mr-krabs/api-client";
 
 import { StatTile, heroFigure } from "@/components/report/StatTile";
 import { Button } from "@/components/ui/button";
@@ -9,12 +9,11 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { cn } from "@/lib/utils";
 import { useWindowRows } from "@/lib/windowRows";
 
-import type { CardPlanDto, CardSummary, LimitState } from "./wire";
 
 const extra = "text-muted-foreground text-xs";
 
 
-const LIMIT_TONE: Record<LimitState, { text: string; fill: string }> = {
+const LIMIT_TONE: Record<CardLimitState, { text: string; fill: string }> = {
   ok: { text: "", fill: "bg-primary" },
   near: { text: "text-warning", fill: "bg-warning" },
   over: { text: "text-destructive", fill: "bg-destructive" },
@@ -30,7 +29,7 @@ export function CardTiles({
   busy,
   onEditCard,
 }: {
-  summary: CardSummary;
+  summary: CardSummaryDto;
   busy?: boolean;
   onEditCard: () => void;
 }) {
@@ -116,11 +115,11 @@ export function CardTiles({
 const billed = (cycle: CardCycleDto | null) => cycle?.billed.display ?? "—";
 
 /** "Sección en dólares": its own cycles in USD and the note for Rust's `linked.state`. */
-export function UsdSection({ summary, name, busy }: { summary: CardSummary; name: string; busy?: boolean }) {
+export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; name: string; busy?: boolean }) {
   const { t } = useTranslation();
   const linked = summary.linked;
   if (!linked) return null;
-  const state = linked.state ?? "notIncluded";
+  const state = linked.state;
   return (
     <section
       aria-label={t("cards.usdSection", { name })}

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { AccountDto, BudgetMode, NewTxInput, TxDetailDto } from "@mr-krabs/api-client";
 
-import type { NewTx } from "@/features/cards/wire";
 
 import { today } from "@/lib/period";
 
@@ -153,7 +152,7 @@ const optional = (s: string) => (present(s) ? s : null);
  * Builds `NewTxInput` from the fields the type shows. Amounts stay text, in the currency of
  * the account they are typed for. Rust parses and validates everything (design Q1, rule 5).
  */
-export function toInput(v: TxFormValues, accounts: AccountDto[]): NewTx {
+export function toInput(v: TxFormValues, accounts: AccountDto[]): NewTxInput {
   const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? "";
   const text = { date: v.date, description: optional(v.description), memo: optional(v.memo) };
   switch (v.type) {

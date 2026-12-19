@@ -2,17 +2,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
-import type { AccountDto, BudgetMode, InstallmentPreviewDto, TxDetailDto } from "@mr-krabs/api-client";
+import type {
+  AccountDto,
+  BudgetMode,
+  InstallmentPreviewDto,
+  InstallmentPreviewInput,
+  NewTxInput,
+  TxDetailDto,
+} from "@mr-krabs/api-client";
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { NewTx, PreviewRequest } from "@/features/cards/wire";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
-import { InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
+import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
   REQUIRED,
@@ -81,15 +87,15 @@ export interface TxDialogProps {
   accounts: AccountDto[];
   categories: CategoryOptions;
   /** Rejects with the core's error, which the form shows. Resolves to Rust's saved detail. */
-  onSubmit: (input: NewTx) => Promise<TxDetailDto | void>;
+  onSubmit: (input: NewTxInput) => Promise<TxDetailDto | void>;
   /** Create mode only: a quick-add's day and row, or the card page's purchase preset. */
   preset?: TxPreset;
   /** Edit mode only (and the read-only summary's Eliminar); undo is the caller's. */
   onDelete?: () => Promise<void>;
   /** The household's default budget mode (`settings_get`); `undefined` while unknown. */
   budgetMode?: BudgetMode;
-  /** `installment_plan_preview`, for the "En cuotas" schedule. */
-  previewInstallments?: (input: PreviewRequest) => Promise<InstallmentPreviewDto>;
+  /** `installment_plan_preview`, for the "En cuotas" schedule; the real command by default. */
+  previewInstallments?: (input: InstallmentPreviewInput) => Promise<InstallmentPreviewDto>;
   /** The page's focus after a success (DEC-112); without it the dialog returns to its opener. */
   onCloseAutoFocus?: (event: Event) => void;
   /** Names a category by id, archived ones included, for the read-only summary. */
@@ -234,7 +240,7 @@ function TxForm({
   onSubmit,
   onDelete,
   budgetMode,
-  previewInstallments,
+  previewInstallments = askPreview,
   onBusy,
 }: BodyProps) {
   const { t } = useTranslation();
@@ -299,7 +305,7 @@ function TxForm({
     "date",
     "budgetMode",
   ]);
-  const previewInput = useMemo<PreviewRequest | null>(() => {
+  const previewInput = useMemo<InstallmentPreviewInput | null>(() => {
     if (type !== "installment_purchase") return null;
     const filled = [cardId, price, installments, installmentAmount, date].every((s) => s.trim() !== "");
     if (!filled || !/^\d+$/.test(installments.trim())) return null;
