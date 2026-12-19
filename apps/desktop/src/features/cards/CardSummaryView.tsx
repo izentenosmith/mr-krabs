@@ -1,25 +1,17 @@
-import { useId, type ReactNode, type Ref } from "react";
+import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, InboxIcon, InfoIcon, TriangleAlert } from "lucide-react";
 import type { CardCycleDto } from "@mr-krabs/api-client";
 
+import { StatTile, heroFigure } from "@/components/report/StatTile";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { cn } from "@/lib/utils";
 
 import type { CardPlanDto, CardSummary, LimitState } from "./wire";
 
-const hero = "text-[28px] leading-9 font-semibold tabular-nums whitespace-nowrap";
 const extra = "text-muted-foreground text-xs";
 
-function Tile({ caption, children }: { caption: string; children: ReactNode }) {
-  return (
-    <div className="bg-card flex flex-col gap-1 rounded-lg border p-4">
-      <p className="text-muted-foreground text-xs">{caption}</p>
-      {children}
-    </div>
-  );
-}
 
 const LIMIT_TONE: Record<LimitState, { text: string; fill: string }> = {
   ok: { text: "", fill: "bg-primary" },
@@ -48,37 +40,37 @@ export function CardTiles({
   const tone = LIMIT_TONE[state];
   return (
     <div className="grid grid-cols-2 gap-4" aria-busy={busy || undefined}>
-      <Tile caption={t("cards.billed")}>
+      <StatTile caption={t("cards.billed")}>
         {summary.closed ? (
           <>
-            <p className={hero}>{summary.closed.billed.display}</p>
+            <p className={heroFigure}>{summary.closed.billed.display}</p>
             <p className={extra}>{t("cards.payBefore", { date: day(summary.closed.dueDate) })}</p>
             <p className={extra}>{t("cards.cycle", { from: day(summary.closed.from), to: day(summary.closed.to) })}</p>
           </>
         ) : (
           <>
-            <p className={hero}>—</p>
+            <p className={heroFigure}>—</p>
             <p className={extra}>{t("cards.noCycle")}</p>
             <Button variant="ghost" size="sm" className="self-start" onClick={onEditCard}>
               {t("cards.editCard")}
             </Button>
           </>
         )}
-      </Tile>
-      <Tile caption={t("cards.currentCycle")}>
+      </StatTile>
+      <StatTile caption={t("cards.currentCycle")}>
         {summary.open ? (
           <>
-            <p className={hero}>{summary.open.billed.display}</p>
+            <p className={heroFigure}>{summary.open.billed.display}</p>
             <p className={extra}>
               {t("cards.closes", { from: day(summary.open.from), to: day(summary.open.to), date: day(summary.open.to) })}
             </p>
           </>
         ) : (
-          <p className={hero}>—</p>
+          <p className={heroFigure}>—</p>
         )}
-      </Tile>
-      <Tile caption={t("cards.used")}>
-        <p className={hero}>{summary.used.display}</p>
+      </StatTile>
+      <StatTile caption={t("cards.used")}>
+        <p className={heroFigure}>{summary.used.display}</p>
         {summary.usedShare && (
           <>
             <div
@@ -109,13 +101,13 @@ export function CardTiles({
             </p>
           </>
         )}
-      </Tile>
-      <Tile caption={t("cards.available")}>
-        <p className={hero}>{summary.available?.display ?? "—"}</p>
+      </StatTile>
+      <StatTile caption={t("cards.available")}>
+        <p className={heroFigure}>{summary.available?.display ?? "—"}</p>
         <p className={extra}>
           {summary.creditLimit ? t("cards.ofLimit", { limit: summary.creditLimit.display }) : t("cards.noLimit")}
         </p>
-      </Tile>
+      </StatTile>
     </div>
   );
 }
