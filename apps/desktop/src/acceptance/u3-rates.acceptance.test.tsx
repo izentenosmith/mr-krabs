@@ -628,3 +628,194 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Nueva tasa" })).toHaveFocus());
   });
 });
+
+/** The pixel offset of a body row: the heights of every body row before it (spacers included). */
+function offsetOf(row: HTMLElement) {
+  let y = 0;
+  for (let el = row.previousElementSibling; el; el = el.previousElementSibling)
+    y += el.getAttribute("aria-hidden") ? parseFloat((el as HTMLElement).style.height || "0") : ROW;
+  return y;
+}
+
+/**
+ * Chromium fires blur on a focused control while React removes it (it is still connected then);
+ * jsdom fires nothing. This makes jsdom do what the browser does, for the duration of a test.
+ */
+function blurOnRemoval() {
+  const remove = Node.prototype.removeChild;
+  const spy = vi.spyOn(Node.prototype, "removeChild").mockImplementation(function <T extends Node>(this: Node, child: T): T {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && child.contains(active)) active.blur();
+    return remove.call(this, child) as T;
+  });
+  return () => spy.mockRestore();
+}
+
+describe("U3 B — Tasas de cambio, round 3", () => {
+  afterEach(() => Object.defineProperty(window, "scrollY", { value: 0, configurable: true }));
+
+  it("F56: deleting a middle rate focuses the next row's menu even when the removed button fires blur", async () => {
+    const restore = blurOnRemoval();
+    try {
+      renderApp("/rates");
+      await table();
+      await openMenuItem("11 nov 2026", "Eliminar");
+      // As in the browser, the refetch answers after the dialog has handed focus back to the row.
+      const listed = deferred<FxRateDto[]>();
+      api.fx.list.mockReturnValueOnce(listed.promise);
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Eliminar" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(async () => expect(await menuFor("11 nov 2026")).toHaveFocus());
+      await act(async () => listed.resolve([...store.USD!]));
+      await waitFor(async () => expect(await menuFor("10 nov 2026")).toHaveFocus());
+    } finally {
+      restore();
+    }
+  });
+
+  it("F56: deleting the only rate focuses Nueva tasa even when the removed button fires blur", async () => {
+    store.USD = [rate("only", "2026-11-12", "950,12")];
+    const restore = blurOnRemoval();
+    try {
+      renderApp("/rates");
+      await table();
+      await openMenuItem("12 nov 2026", "Eliminar");
+      const listed = deferred<FxRateDto[]>();
+      api.fx.list.mockReturnValueOnce(listed.promise);
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Eliminar" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(async () => expect(await menuFor("12 nov 2026")).toHaveFocus());
+      await act(async () => listed.resolve([]));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Nueva tasa" })).toHaveFocus());
+    } finally {
+      restore();
+    }
+  });
+
+  it("F53: Reintentar over a kept table hands focus to the first row's menu once the retry answers", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull());
+    await waitFor(async () => expect(await menuFor("12 nov 2026")).toHaveFocus());
+  });
+
+  it("F53: Reintentar on a failed first load hands focus to the first row's menu once the retry answers", async () => {
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    renderApp("/rates");
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    await table();
+    await waitFor(async () => expect(await menuFor("12 nov 2026")).toHaveFocus());
+  });
+
+  it("F53: a retry that fails again keeps focus on Reintentar", async () => {
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x")).mockRejectedValueOnce(new ApiError("INTERNAL", "y"));
+    renderApp("/rates");
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    await waitFor(() => expect(api.fx.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reintentar" })).toHaveFocus());
+  });
+
+  it("F54: after a write whose refetch fails, a later refetch that removes the row moves no focus to a neighbour", async () => {
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    await openMenuItem("10 nov 2026", "Editar…");
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await screen.findByRole("button", { name: "Reintentar" });
+    // Focus stays where the dialog put it: the row's own menu.
+    await waitFor(async () => expect(await menuFor("10 nov 2026")).toHaveFocus());
+    store.USD = store.USD!.filter((r) => r.date !== "2026-11-10");
+    await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Más acciones para la tasa del 10 nov 2026" })).toBeNull());
+    // The dropped target never fires: the neighbour (11 nov) does not take focus.
+    expect(await menuFor("11 nov 2026")).not.toHaveFocus();
+  });
+
+  it("F57: Escape while a delete is in flight leaves the dialog open", async () => {
+    const pending = deferred<null>();
+    api.fx.delete.mockReturnValueOnce(pending.promise);
+    renderApp("/rates");
+    await table();
+    await openMenuItem("11 nov 2026", "Eliminar");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Eliminar" })).toHaveAttribute("aria-busy", "true"));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => pending.resolve(null));
+  });
+
+  it("F58: an empty list whose refetch fails shows the load error with Reintentar", async () => {
+    store.USD = [];
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await screen.findByText(/Aún no hay tasas de USD/);
+    api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
+    expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
+    expect(screen.getByText(/Aún no hay tasas de USD/)).toBeInTheDocument();
+  });
+
+  it("F59: a write whose pair is no longer shown moves focus to the title, not a same-date row of another pair", async () => {
+    store.CLP = [rate("c1", "2026-11-10", "0,00105", "manual", "CLP")];
+    const qc = testQueryClient();
+    renderApp("/rates", qc);
+    await table();
+    await openMenuItem("10 nov 2026", "Editar…");
+    const dialog = await screen.findByRole("dialog");
+    api.settings.get.mockResolvedValue({ ...withHousehold.settings!, baseCurrency: "USD" });
+    await act(() => qc.invalidateQueries({ queryKey: ["settings"] }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Tasas de cambio" })).toHaveFocus());
+  });
+
+  it("F60: a pinned far row sits at its own offset, not next to the visible range", async () => {
+    store.USD = monthly(120);
+    renderApp("/rates");
+    const t = await table();
+    const pinned = await menuFor(labelOf(store.USD[5]!.date));
+    act(() => pinned.focus());
+    act(() => scrollWindowTo(90 * ROW));
+    const far = await menuFor(labelOf(store.USD[95]!.date));
+    await waitFor(() => expect(screen.queryByRole("button", { name: `Más acciones para la tasa del ${labelOf(store.USD![2]!.date)}` })).toBeNull());
+    expect(offsetOf(pinned.closest("tr")!)).toBe(5 * ROW);
+    expect(offsetOf(far.closest("tr")!)).toBe(95 * ROW);
+    expect(bodyHeight(t)).toBe(120 * ROW);
+  });
+
+  it("F61: a saved rate outside the rendered window is scrolled into view", async () => {
+    store.USD = monthly(120);
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    // jsdom has no layout: give the page the scroll height its 121 rows would have, which the
+    // virtualizer clamps a scroll to.
+    const root = document.scrollingElement ?? document.documentElement;
+    Object.defineProperty(root, "scrollHeight", { value: 200 * ROW, configurable: true });
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Fecha"), { target: { value: "2010-01-02" } });
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "500" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(async () => expect(await menuFor("2 ene 2010")).toHaveFocus());
+    // The new rate is the last of 121 rows: the window scrolls to it.
+    const tops = scrollTo.mock.calls.map(([arg]) => ((arg as ScrollToOptions | undefined)?.top ?? 0));
+    expect(Math.max(...tops)).toBeGreaterThanOrEqual(100 * ROW);
+    scrollTo.mockRestore();
+    delete (root as { scrollHeight?: number }).scrollHeight;
+  });
+});

@@ -87,6 +87,8 @@ describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
     const { tauriOpenFile: open } = await import("./transport");
     const { ApiError: Err } = await import("./errors");
     await expect(open()).rejects.toBeInstanceOf(Err);
+    // F67: the dialog's own failure, not "cannot reach the core" (TRANSPORT).
+    await expect(open()).rejects.toMatchObject({ code: "INTERNAL" });
   });
 
   it("F50: a picker that throws reaches the caller as an ApiError", async () => {
@@ -95,6 +97,8 @@ describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
     const { tauriOpenFile: open } = await import("./transport");
     const { ApiError: Err } = await import("./errors");
     await expect(open()).rejects.toBeInstanceOf(Err);
+    // F67: the dialog's own failure, not "cannot reach the core" (TRANSPORT).
+    await expect(open()).rejects.toMatchObject({ code: "INTERNAL" });
   });
 
   it("F51: createApi without a picker never prompts; it answers null", async () => {

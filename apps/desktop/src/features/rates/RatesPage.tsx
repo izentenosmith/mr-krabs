@@ -47,6 +47,8 @@ interface FocusTarget {
   gone: boolean;
   order: string[];
   since: number;
+  /** The pair written; if another pair is shown when the list answers, the row is not here. */
+  pair: Pair;
 }
 
 /** rates.md: Tasas de cambio — one currency's rates, manual entry, delete and CSV import. */
@@ -80,6 +82,9 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
   /** The user took focus off `resting` while it was still on the page (a click elsewhere). */
   const movedAway = useRef(false);
   const [target, setTarget] = useState<FocusTarget | null>(null);
+  /** Reintentar was pressed: it unmounts while the retry runs, so focus is placed once it ends. */
+  const [retrying, setRetrying] = useState(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
   /** False from a dialog's opening until Radix has handed focus back on close (`closeFocus`). */
   const [focusReturned, setFocusReturned] = useState(true);
 
@@ -102,9 +107,12 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     const rest = document.activeElement;
     resting.current = rest;
     movedAway.current = false;
-    // A control removed by the refetch drops focus to the body too; only a blur while it is
-    // still connected is the user moving on (R10).
-    rest?.addEventListener("blur", () => (movedAway.current ||= rest.isConnected), { once: true });
+    // A control removed by the refetch drops focus to the body too, and Chromium fires its blur
+    // while it is still being removed; so the check waits for the commit to finish: only a blur
+    // after which the control is still on the page is the user moving on (R10).
+    rest?.addEventListener("blur", () => queueMicrotask(() => (movedAway.current ||= rest.isConnected)), {
+      once: true,
+    });
     setFocusReturned(true);
   };
 
@@ -121,6 +129,8 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     const active = document.activeElement;
     const rests = active === resting.current || (active === document.body && !movedAway.current);
     if (!rests) return;
+    // The base changed under the dialog: the written pair is not the one shown (R11 d).
+    if (target.pair.currency !== currency || target.pair.base !== base) return focusPageTitle();
     const dates = (list.data ?? []).map((r) => r.date);
     if (!target.gone && rows.current?.focusRow(target.date)) return;
     const at = target.order.indexOf(target.date);
@@ -130,20 +140,38 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     if (row && rows.current?.focusRow(row)) return;
     if (newButton.current && !newButton.current.disabled) newButton.current.focus();
     else focusPageTitle();
-  }, [target, focusReturned, list.isFetching, list.dataUpdatedAt, list.errorUpdatedAt, list.data]);
+  }, [target, focusReturned, list.isFetching, list.dataUpdatedAt, list.errorUpdatedAt, list.data, currency, base]);
 
   /** The shown pair; the actions that open a dialog are enabled only once both are known. */
   const pair = (): Pair => ({ currency: currency!, base: base! });
 
-  const afterWrite = (date: string, gone: boolean) => {
-    setTarget({ date, gone, order: order(), since: Date.now() - 1 });
+  const retry = (query: { refetch: () => Promise<unknown> }) => {
+    setRetrying(true);
+    void query.refetch();
+  };
+  // After a retry, focus never rests on the body (R11 d): Reintentar again if it failed, else the
+  // first row's menu, else Nueva tasa, else the title; never if the user moved focus (R10).
+  useEffect(() => {
+    if (!retrying || settings.isFetching || list.isFetching) return;
+    setRetrying(false);
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== retryButton.current) return;
+    if (retryButton.current?.isConnected) return retryButton.current.focus();
+    const first = list.data?.[0];
+    if (first && rows.current?.focusRow(first.date)) return;
+    if (newButton.current && !newButton.current.disabled) newButton.current.focus();
+    else focusPageTitle();
+  }, [retrying, settings.isFetching, list.isFetching, list.data]);
+
+  const afterWrite = (written: Pair, date: string, gone: boolean) => {
+    setTarget({ date, gone, order: order(), since: Date.now() - 1, pair: written });
     void refetch();
   };
 
   const save = async (input: FxRateInput) => {
     await api.fx.upsert(input);
     setDialog(null);
-    afterWrite(input.date, false);
+    afterWrite({ currency: input.base, base: input.quote }, input.date, false);
   };
   const remove = async (rate: FxRateDto) => {
     try {
@@ -154,7 +182,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
     }
     setDialog(null);
     toast(t("rates.deleted", { date: names.dayShortYear(rate.date) }));
-    afterWrite(rate.date, true);
+    afterWrite({ currency: rate.base, base: rate.quote }, rate.date, true);
   };
   const importCsv = async ({ currency, base }: Pair, path: string, overwrite: boolean) => {
     const counts = await api.fx.importCsv({ path, base: currency, quote: base, overwrite });
@@ -203,18 +231,19 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
 
       {/* A failed refetch keeps what was shown (R9); the error shows only without data. */}
       {settings.isError && !settings.data ? (
-        <LoadError error={settings.error} onRetry={() => void settings.refetch()} />
+        <LoadError error={settings.error} onRetry={() => retry(settings)} retryRef={retryButton} />
       ) : list.data ? (
-        list.data.length === 0 ? (
-          <div className="text-muted-foreground flex flex-col items-center gap-2 py-10 text-center">
-            <Inbox aria-hidden className="size-6" />
-            <p className="text-sm">{t("rates.empty", { currency: label(currency!) })}</p>
-          </div>
-        ) : (
-          <>
-            {list.isError && !list.isFetching && !listNotAvailable && (
-              <LoadError error={list.error} onRetry={() => void list.refetch()} />
-            )}
+        <>
+          {/* A failed refetch over a kept list (empty or not) offers Reintentar above it (R9). */}
+          {list.isError && !list.isFetching && !listNotAvailable && (
+            <LoadError error={list.error} onRetry={() => retry(list)} retryRef={retryButton} />
+          )}
+          {list.data.length === 0 ? (
+            <div className="text-muted-foreground flex flex-col items-center gap-2 py-10 text-center">
+              <Inbox aria-hidden className="size-6" />
+              <p className="text-sm">{t("rates.empty", { currency: label(currency!) })}</p>
+            </div>
+          ) : (
             <RatesTable
               ref={rows}
               rates={list.data}
@@ -224,12 +253,12 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
               onEdit={(rate) => open({ type: "edit", rate, ...pair() }, { date: rate.date })}
               onDelete={(rate) => open({ type: "delete", rate }, { date: rate.date })}
             />
-          </>
-        )
+          )}
+        </>
       ) : listNotAvailable ? (
         <NotAvailable className="rounded-lg border p-4" />
       ) : list.isError ? (
-        <LoadError error={list.error} onRetry={() => void list.refetch()} />
+        <LoadError error={list.error} onRetry={() => retry(list)} retryRef={retryButton} />
       ) : (
         <p aria-busy className="text-muted-foreground text-sm">
           {t("shell.loading")}

@@ -68,6 +68,12 @@ export function NetWorthChart({ titleId, heading, notice, points, shownMonth, on
   );
 }
 
+/** The tooltip's place along the plot for month `index` of `count` (see the Plot's tooltip). */
+function tooltipPlacement(index: number, count: number) {
+  const at = count > 1 ? (index / (count - 1)) * 100 : 50;
+  return { left: `${at}%`, transform: `translateX(-${at}%)` };
+}
+
 function Plot({
   points,
   shownMonth,
@@ -140,12 +146,15 @@ function Plot({
         </ChartContainer>
         {activeMonth && active !== null && (
           // A line chart's category axis is a point scale from the left margin to the right one
-          // (16px each, as the LineChart's `margin`): the box spans it, the tooltip sits on the point.
+          // (16px each, as the LineChart's `margin`): the box spans it. The tooltip is anchored on
+          // the point and shifted by the same fraction of its own width, so it always covers the
+          // point and never leaves the plot: left-aligned on the first month, right-aligned on the
+          // last (no horizontal scroll, nothing under the sidebar).
           <div className="pointer-events-none absolute inset-y-0 right-4 left-4">
             <div
               role="tooltip"
-              className="bg-popover absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
-              style={{ left: points.length > 1 ? `${(active / (points.length - 1)) * 100}%` : "50%" }}
+              className="bg-popover absolute top-0 z-40 rounded-md border p-2 text-xs shadow-md"
+              style={tooltipPlacement(active, points.length)}
             >
               <p className="mb-1 font-medium">
                 {activeMonth.month === thisMonth

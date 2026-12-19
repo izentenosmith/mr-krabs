@@ -69,17 +69,19 @@ export const tauriOpenFile: OpenFile = async (options = {}) => {
     const picked = await open({ multiple: false, directory: false, filters: options.filters });
     return typeof picked === "string" ? picked : null;
   } catch (e) {
-    throw ApiError.from(e);
+    // The dialog failed on this machine (a denied permission, a chunk that did not load): not the
+    // core connection, which is what TRANSPORT means. Plugin rejections are strings (INTERNAL).
+    throw e instanceof Error ? new ApiError("INTERNAL", e.message) : ApiError.from(e);
   }
 };
+
+/** No picker: what `createApi` uses unless its transport passes one (it never prompts by default). */
+export const noOpenFile: OpenFile = async () => null;
 
 /**
  * Dev only (devserver over HTTP, Q-ui-fx-networth-2): a browser cannot hand a path to the
  * server, so the developer types a path on the devserver's machine. Empty or cancelled → null.
  */
-/** No picker: what `createApi` uses unless its transport passes one (it never prompts by default). */
-export const noOpenFile: OpenFile = async () => null;
-
 export function createPromptOpenFile(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): OpenFile {
   return async () => {
     const path = prompt("Path of the file on the dev server's machine")?.trim();

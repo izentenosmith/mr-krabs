@@ -85,6 +85,32 @@ describe("NetWorthChart", () => {
     expect(screen.getByRole("tooltip")).toHaveStyle({ left: "100%" });
   });
 
+  it("F55: the tooltip keeps inside the plot: left-aligned on the first month, right-aligned on the last, covering the point between", () => {
+    renderChart();
+    const p = plot();
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "Home" });
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: "0%", transform: "translateX(-0%)" });
+    fireEvent.keyDown(p, { key: "ArrowRight" });
+    // Month 2 of 4: a third of the way, shifted by a third of its own width.
+    const third = `${(1 / 3) * 100}%`;
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: third, transform: `translateX(-${third})` });
+    fireEvent.keyDown(p, { key: "End" });
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: "100%", transform: "translateX(-100%)" });
+  });
+
+  it("F63: the tooltip's box spans the plot between the LineChart's 16px margins", () => {
+    renderChart();
+    const p = plot();
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "Home" });
+    const box = screen.getByRole("tooltip").parentElement!;
+    expect(box).toHaveClass("absolute", "left-4", "right-4"); // 16px each side
+    const xs = [...p.querySelectorAll(".recharts-line-dots circle")].map((c) => Number(c.getAttribute("cx")));
+    expect(xs[0]).toBe(16); // the first point sits at the box's left edge
+    expect(xs.at(-1)).toBe(800 - 16); // the last at its right edge
+  });
+
   it("F39: the account notes come before the plot", () => {
     renderChart();
     const notice = screen.getByTestId("notice");

@@ -204,6 +204,39 @@ describe("U3 C — Patrimonio", () => {
     expect(await plot()).toHaveFocus();
   });
 
+  it("F65: a refetch with new figures keeps focus on the plot and the month it was on", async () => {
+    const qc = testQueryClient();
+    renderApp("/net-worth", qc);
+    const p = await plot();
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "ArrowLeft" });
+    expect(within(await screen.findByRole("tooltip")).getByText("a-2026-10")).toBeInTheDocument();
+    api.report.netWorth.mockImplementation(({ from, to }: { from: string; to: string }) => {
+      const dto = netWorthFor(from, to);
+      for (const pt of dto.points) pt.assets = money(2, `b-${pt.month}`);
+      return Promise.resolve(dto);
+    });
+    await act(() => qc.invalidateQueries({ queryKey: ["report"] }));
+    // The new figures reach the tooltip of the same month, and focus stays on the plot.
+    await waitFor(() => expect(within(screen.getByRole("tooltip")).getByText("b-2026-10")).toBeInTheDocument());
+    expect(within(screen.getByRole("tooltip")).getByText("Octubre 2026")).toBeInTheDocument();
+    expect(await plot()).toHaveFocus();
+  });
+
+  it("F66: Enter on the plot into an empty window gives focus to the page title (the stepper stays enabled)", async () => {
+    renderApp("/net-worth");
+    const p = await plot();
+    api.report.netWorth.mockImplementationOnce(({ from, to }: { from: string; to: string }) =>
+      Promise.resolve(netWorthFor(from, to, { isEmpty: true } as Partial<NetWorthDto>)),
+    );
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "ArrowLeft" });
+    fireEvent.keyDown(p, { key: "Enter" });
+    await screen.findByText("Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial.");
+    expect(screen.getByRole("button", { name: "Mes anterior" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+  });
+
   it("F40: Enter on the plot into a NOT_IMPLEMENTED window gives focus to the page title", async () => {
     renderApp("/net-worth");
     const p = await plot();
