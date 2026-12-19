@@ -5,15 +5,17 @@
 use std::collections::BTreeMap;
 
 use mrk_domain::{
-    AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegField, LegStatus,
-    NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles,
-    validate_civil_date,
+    AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
+    LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, fx_exchange_legs,
+    plan_update, roles, validate_civil_date,
 };
-use mrk_money::Money;
+use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
 
 use crate::accounts::OPENING_BALANCE;
-use crate::api::{self, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View};
+use crate::api::{
+    self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View,
+};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
 use crate::support::{
@@ -25,6 +27,8 @@ use crate::{ApiError, App, ErrorCode, MoneyDto};
 const DESCRIPTION_MAX: usize = 500;
 const MEMO_MAX: usize = 2_000;
 const REGULAR: &str = "regular";
+/// `journal_entry.kind` of an FX exchange (DEC-104 Q10): four legs, read-only once saved.
+const FX_EXCHANGE: &str = "fx_exchange";
 const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
 /// Separates the date and the id in a page cursor.
@@ -46,6 +50,9 @@ impl App {
         command("tx_create", || {
             if let Some(e) = pending_m4(&input) {
                 return Err(e);
+            }
+            if let NewTxInput::FxExchange(x) = &input {
+                return self.create_fx_exchange(x);
             }
             let c = check_input(&input)?;
             // `{ruleId}` pays that rule's next occurrence; `{ruleId: null}` on a new entry
@@ -133,6 +140,11 @@ impl App {
             // Locked before anything else: a reconciled entry answers CONFLICT whatever the
             // edit, header-only included (X-6 F1).
             ensure_unlocked(&legs).map_err(domain_error)?;
+            // DEC-109: an FX exchange is deleted and re-entered, never edited, and no entry
+            // becomes one by an edit.
+            if entry.kind == FX_EXCHANGE || matches!(input, NewTxInput::FxExchange(_)) {
+                return Err(not_editable());
+            }
             // The header is checked even when the legs don't change (X-6 F15).
             let c = check_input(&input)?;
             let ctx = self.ledger_context(&c.entry.postings())?;
@@ -214,6 +226,13 @@ impl App {
                 return Ok(());
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
+            if entry.kind == FX_EXCHANGE {
+                let x = FxExchange::of_legs(&legs).map_err(internal)?;
+                let postings = x.postings().map_err(internal)?;
+                x.validate(&self.ledger_context(&postings)?)
+                    .map_err(|e| fx_error(None, e))?;
+                return self.set_deleted(&entry, &legs, false);
+            }
             // The accounts and category may have changed since: the entry must still be one
             // that could be written today.
             let (account, counter) = roles(&legs).map_err(internal)?;
@@ -233,6 +252,69 @@ impl App {
             self.check_category(&journal, true)?;
             self.set_deleted(&entry, &legs, false)
         })
+    }
+
+    /// Writes an FX exchange: one `fx_exchange` entry of four legs (DEC-104 Q10).
+    fn create_fx_exchange(&self, x: &FxExchangeInput) -> Result<TxDetailDto, ApiError> {
+        let mut f = Fields::default();
+        if validate_civil_date(&x.date).is_err() {
+            f.add("date", "invalidDate");
+        }
+        let description = f.optional("description", x.description.as_deref(), DESCRIPTION_MAX);
+        let memo = f.optional("memo", x.memo.as_deref(), MEMO_MAX);
+        let from_currency = f.currency("fromAmount", &x.from_amount.currency);
+        let to_currency = f.currency("toAmount", &x.to_amount.currency);
+        f.finish()?;
+        let (from_currency, to_currency) = from_currency
+            .zip(to_currency)
+            .ok_or_else(|| ApiError::internal("currencies checked"))?;
+        let from_amount = positive_amount("fromAmount", &x.from_amount.amount, from_currency)?;
+        let to_amount = positive_amount("toAmount", &x.to_amount.amount, to_currency)?;
+        if from_amount.currency == to_amount.currency {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "toAmount",
+                "sameCurrency",
+                DomainError::SameCurrencyExchange,
+            ));
+        }
+        let exchange = FxExchange {
+            from: checked_id(&x.from_account_id)?,
+            from_amount,
+            to: checked_id(&x.to_account_id)?,
+            to_amount,
+        };
+        let postings = exchange.postings().map_err(|e| fx_error(Some(x), e))?;
+        exchange
+            .validate(&self.ledger_context(&postings)?)
+            .map_err(|e| fx_error(Some(x), e))?;
+        let row = EntryRow {
+            id: new_id(),
+            entry_date: x.date.clone(),
+            kind: FX_EXCHANGE.into(),
+            description: description.unwrap_or_default(),
+            memo: memo.unwrap_or_default(),
+            deleted: false,
+            // An FX exchange pays no recurring rule (R1: no link on its input).
+            recurring_rule_id: None,
+        };
+        let rows: Vec<PostingRow> = postings
+            .iter()
+            .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
+            .collect();
+        let vis = self.visibility(&postings)?;
+        self.store.write(|w| {
+            w.insert_entry(&row, &rows, vis)?;
+            // A balance pushed out of range names the exchange's own amount fields (F28).
+            self.ensure_balances(false).map_err(|e| match e.code {
+                ErrorCode::Validation => e
+                    .with_field("fromAmount", "errors.field.outOfRange")
+                    .with_field("toAmount", "errors.field.outOfRange"),
+                _ => e,
+            })
+        })?;
+        tracing::debug!(entry = %row.id, "fx exchange created");
+        self.detail(&row.id)
     }
 
     /// A regular entry the `tx_*` commands may change: opening balances belong to their
@@ -512,6 +594,25 @@ impl App {
 
     pub(crate) fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
         let (entry, legs) = self.stored_entry(id)?;
+        if entry.kind == FX_EXCHANGE {
+            let x = FxExchange::of_legs(&legs).map_err(internal)?;
+            return Ok(TxDetailDto {
+                id: entry.id,
+                kind: TxKind::Transfer,
+                date: entry.entry_date,
+                description: entry.description,
+                memo: entry.memo,
+                account_id: x.from,
+                category_id: None,
+                to_account_id: Some(x.to),
+                amount: MoneyDto::from_money(x.from_amount),
+                status: entry_status(&legs),
+                recurring_rule_id: None,
+                installment: None,
+                to_amount: Some(MoneyDto::from_money(x.to_amount)),
+                deleted: entry.deleted,
+            });
+        }
         let (account, counter) = roles(&legs).map_err(internal)?;
         let kind = tx_kind(&entry, &legs)?;
         let recurring_rule_id = self.live_link(&entry)?;
@@ -572,7 +673,13 @@ pub(crate) fn tx_row(
     account: Option<&str>,
     names: &Names,
 ) -> Result<TxRowDto, ApiError> {
-    let (account_leg, counter) = roles(legs).map_err(internal)?;
+    // An FX exchange's account legs play the roles of a transfer's (from, to).
+    let (account_leg, counter) = if entry.kind == FX_EXCHANGE {
+        fx_exchange_legs(legs)
+    } else {
+        roles(legs)
+    }
+    .map_err(internal)?;
     let seen_from_counter = account.is_some()
         && matches!(&counter.posting.leg, Leg::Account(a) if Some(a.as_str()) == account);
     let (seen, other) = if seen_from_counter {
@@ -607,6 +714,14 @@ pub(crate) fn tx_row(
         counter_account_id,
         amount: row_amount(kind, seen.posting.amount)?,
         status: api_status(status),
+        fx_amounts: if entry.kind == FX_EXCHANGE {
+            Some(api::FxAmountsDto {
+                out: MoneyDto::from_money(abs(account_leg.posting.amount)?),
+                in_: MoneyDto::from_money(abs(counter.posting.amount)?),
+            })
+        } else {
+            None
+        },
     })
 }
 
@@ -705,6 +820,20 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     })
 }
 
+/// User-typed money in `currency` that must be greater than zero; `invalidAmount` on `field`.
+fn positive_amount(field: &str, text: &str, currency: Currency) -> Result<Money, ApiError> {
+    let m = parse_amount(field, text, currency)?;
+    if m.minor <= 0 {
+        return Err(field_error(
+            ErrorCode::Validation,
+            field,
+            "invalidAmount",
+            DomainError::NonPositiveAmount,
+        ));
+    }
+    Ok(m)
+}
+
 fn checked_id(id: &str) -> Result<String, ApiError> {
     check_id(id)?;
     Ok(id.to_owned())
@@ -744,6 +873,41 @@ pub(crate) fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
         (Some(_), Some((path, reason))) => api.with_field(path, format!("errors.field.{reason}")),
         _ => api,
     }
+}
+
+/// An FX exchange refused by the ledger, on the input field it concerns.
+fn fx_error(input: Option<&FxExchangeInput>, e: DomainError) -> ApiError {
+    let side = |account: &str, from: &'static str, to: &'static str| match input {
+        Some(x) if x.from_account_id == account => Some(from),
+        Some(_) => Some(to),
+        None => None,
+    };
+    let target = match &e {
+        DomainError::CurrencyMismatch { account, .. } => {
+            side(account, "fromAmount", "toAmount").map(|f| (f, "currencyMismatch"))
+        }
+        DomainError::ArchivedAccount(a) => {
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, "archived"))
+        }
+        DomainError::UnknownAccount(a) => {
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, "notFound"))
+        }
+        DomainError::SameAccountTransfer => Some(("toAccountId", "sameAccount")),
+        _ => None,
+    };
+    let api = domain_error(e);
+    match target {
+        Some((path, reason)) => api.with_field(path, format!("errors.field.{reason}")),
+        None => api,
+    }
+}
+
+/// DEC-109: installment purchases and FX exchanges are read-only once saved.
+fn not_editable() -> ApiError {
+    ApiError::new(
+        ErrorCode::Validation,
+        "an FX exchange cannot be edited: delete it and enter it again",
+    )
 }
 
 fn not_found(id: &str) -> ApiError {

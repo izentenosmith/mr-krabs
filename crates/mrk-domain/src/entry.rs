@@ -176,7 +176,7 @@ impl NewTx {
     }
 }
 
-fn positive(amount: Money) -> Result<Money, DomainError> {
+pub(crate) fn positive(amount: Money) -> Result<Money, DomainError> {
     if amount.minor > 0 {
         Ok(amount)
     } else {
@@ -230,24 +230,7 @@ impl JournalEntry {
     /// leg is the kind its role needs for that type.
     pub fn validate(&self, ctx: &LedgerContext) -> Result<(), DomainError> {
         let postings = self.postings();
-        for p in &postings {
-            if let Leg::Account(id) = &p.leg {
-                let info = ctx
-                    .accounts
-                    .get(id)
-                    .ok_or_else(|| DomainError::UnknownAccount(id.clone()))?;
-                if info.archived {
-                    return Err(DomainError::ArchivedAccount(id.clone()));
-                }
-                if info.currency != p.amount.currency {
-                    return Err(DomainError::CurrencyMismatch {
-                        account: id.clone(),
-                        expected: info.currency,
-                        found: p.amount.currency,
-                    });
-                }
-            }
-        }
+        check_account_legs(&postings, ctx)?;
         validate_balanced(&postings)?;
         let derived = classify(&postings);
         let expected = self.tx_type.expected_kind();
@@ -264,6 +247,32 @@ impl JournalEntry {
         }
         Ok(())
     }
+}
+
+/// Every account leg's account exists in `ctx`, is not archived and has the leg's currency.
+pub(crate) fn check_account_legs(
+    postings: &[Posting],
+    ctx: &LedgerContext,
+) -> Result<(), DomainError> {
+    for p in postings {
+        if let Leg::Account(id) = &p.leg {
+            let info = ctx
+                .accounts
+                .get(id)
+                .ok_or_else(|| DomainError::UnknownAccount(id.clone()))?;
+            if info.archived {
+                return Err(DomainError::ArchivedAccount(id.clone()));
+            }
+            if info.currency != p.amount.currency {
+                return Err(DomainError::CurrencyMismatch {
+                    account: id.clone(),
+                    expected: info.currency,
+                    found: p.amount.currency,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fails when the entry is locked: any of its legs is reconciled (FR-AC-06; the lock is

@@ -777,19 +777,18 @@ pub enum NewTxInput {
     /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
     /// both answer `NOT_IMPLEMENTED` and write nothing.
     InstallmentPurchase(InstallmentPurchaseInput),
-    /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109): once F1
-    /// lands, `tx_create` builds it and `tx_update` refuses it with `VALIDATION`; until then
-    /// both answer `NOT_IMPLEMENTED`.
+    /// A currency exchange between two accounts (DEC-104 Q10). Create-only (DEC-109):
+    /// `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
+    /// `VALIDATION`.
     FxExchange(FxExchangeInput),
 }
 
 impl NewTxInput {
-    /// The M4 parts of an input that are not built yet: the new types (a recurring link is
-    /// built, R1). Returns the part's name, for the `NOT_IMPLEMENTED` message.
+    /// The M4 parts of an input that are not built yet: the installment purchase (a recurring
+    /// link is built, R1; an FX exchange, F1). Returns the part's name, for the `NOT_IMPLEMENTED` message.
     pub fn pending_m4_part(&self) -> Option<&'static str> {
         match self {
             Self::InstallmentPurchase(_) => Some("installment_purchase"),
-            Self::FxExchange(_) => Some("fx_exchange"),
             _ => None,
         }
     }
@@ -934,6 +933,20 @@ pub struct TxRowDto {
     /// Signed, as seen from `accountId` (an expense is negative).
     pub amount: MoneyDto,
     pub status: LegStatus,
+    /// An FX exchange's two amounts, unsigned, whichever account the row is seen from
+    /// (Q-ui-cards-dialog-2 → A, M1/DEC-6); `null` on every other row. Always sent; optional
+    /// in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub fx_amounts: Option<FxAmountsDto>,
+}
+
+/// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FxAmountsDto {
+    pub out: MoneyDto,
+    #[serde(rename = "in")]
+    pub in_: MoneyDto,
 }
 
 /// A transaction shaped for the edit dialog (mirrors `NewTxInput`).
@@ -1671,6 +1684,7 @@ mod tests {
                 counter_account_name: Some("Ahorro".into()),
                 amount: money("-100000", "-$100.000"),
                 status: LegStatus::Cleared,
+                fx_amounts: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -1693,7 +1707,8 @@ mod tests {
                 "currency": "CLP",
                 "display": "-$100.000"
               },
-              "status": "cleared"
+              "status": "cleared",
+              "fxAmounts": null
             }
           ],
           "nextCursor": "opaque"
