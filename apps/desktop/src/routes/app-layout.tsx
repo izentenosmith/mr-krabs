@@ -24,13 +24,27 @@ export function AppLayout() {
   useEffect(() => {
     if (shown.current === path) return; // the first page: nothing was focused
     shown.current = path;
-    // After the new page has rendered its title.
-    const timer = setTimeout(() => {
+    const box = main.current;
+    if (!box) return;
+    // Done once focus survived or moved, or the title took it.
+    const land = () => {
       const active = document.activeElement;
-      if (active && active !== document.body && active.isConnected) return;
-      main.current?.querySelector<HTMLElement>('h2[tabindex="-1"]')?.focus();
+      if (active && active !== document.body && active.isConnected) return true;
+      const heading = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
+      heading?.focus();
+      return !!heading;
+    };
+    // After the new page has rendered; a page still loading renders its title later.
+    let observer: MutationObserver | undefined;
+    const timer = setTimeout(() => {
+      if (land()) return;
+      observer = new MutationObserver(() => land() && observer?.disconnect());
+      observer.observe(box, { childList: true, subtree: true });
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      observer?.disconnect();
+    };
   }, [path]);
   return (
     <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>

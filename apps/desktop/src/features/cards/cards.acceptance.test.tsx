@@ -675,3 +675,142 @@ describe("U1 card fields and card page — acceptance", () => {
     expect(await screen.findByRole("button", { name: /Ver compra Refrigerador/ })).toBeInTheDocument();
   });
 });
+
+// ---------- remediation (tyr-verdict iteration 1) ----------
+
+describe("U1 card page — remediation", () => {
+  it("F1: a card whose account is archived shows 'no longer available' and hides the controls", async () => {
+    api.account.get.mockImplementation(async () => detailOf({ ...card, isArchived: true }));
+    renderAt("/cards/k1");
+    expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Editar tarjeta" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Nueva compra en cuotas" })).not.toBeInTheDocument();
+  });
+
+  it("F1: Archivar from Editar tarjeta shows the gone block and focus lands on the title", async () => {
+    renderAt("/cards/k1");
+    await title();
+    const edit = main().getByRole("button", { name: "Editar tarjeta" });
+    edit.focus();
+    fireEvent.click(edit);
+    const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+    await d.findByLabelText("Cupo total");
+    api.account.get.mockImplementation(async () => detailOf({ ...card, isArchived: true }));
+    fireEvent.click(d.getByRole("button", { name: "Archivar" }));
+    expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
+    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+  });
+
+  it("F3: Editar tarjeta saved as a non-card shows the gone block and focus lands on the title", async () => {
+    renderAt("/cards/k1");
+    await title();
+    const edit = main().getByRole("button", { name: "Editar tarjeta" });
+    edit.focus();
+    fireEvent.click(edit);
+    const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+    await d.findByLabelText("Cupo total");
+    api.account.get.mockImplementation(async () => detailOf({ ...card, kind: "checking" }));
+    api.card.summary.mockRejectedValue(new ApiError("VALIDATION", "x"));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
+    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+  });
+
+  it.each([
+    ["included", "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy.", false],
+    ["noRate", "Sin tasa hasta hoy: no está incluida en el cupo utilizado.", true],
+    ["notIncluded", "No está incluida en el cupo utilizado hasta que haya conversión de monedas.", false],
+  ])("F6: the USD section with state %s shows its own note", async (state, note, addRates) => {
+    const base = cardSummary();
+    api.card.summary.mockResolvedValue(cardSummary({ linked: { ...base.linked!, state } }));
+    renderAt("/cards/k1");
+    const section = within(await screen.findByRole("region", { name: /Sección en dólares/ }));
+    expect(section.getByText(note)).toBeInTheDocument();
+    const link = section.queryByRole("link", { name: "Agregar tasas" });
+    if (addRates) expect(link).toHaveAttribute("href", "#/rates");
+    else expect(link).not.toBeInTheDocument();
+  });
+
+  it("F2: a Ver compra answer that arrives after another dialog opened is dropped", async () => {
+    const late = deferred<TxDetailDto>();
+    api.tx.get.mockReturnValueOnce(late.promise);
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Nueva compra en cuotas" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
+    fill(d, "Precio", "600.000");
+    late.resolve(purchaseDetail);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
+    expect(control(d, "Precio")).toHaveValue("600.000");
+  });
+
+  it("F2: of two Ver compra clicks, only the later one's answer opens", async () => {
+    const first = deferred<TxDetailDto>();
+    api.tx.get.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ ...purchaseDetail, id: "p2", description: "Hotel Prueba" });
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ver compra Hotel Prueba/ }));
+    const d = within(await screen.findByRole("dialog"));
+    expect(await d.findByText("Hotel Prueba")).toBeInTheDocument();
+    first.resolve(purchaseDetail);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(d.queryByText("Refrigerador")).not.toBeInTheDocument();
+  });
+
+  it("F12: a card whose account detail fails shows the error alert with Reintentar, which asks again", async () => {
+    api.account.get.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    renderAt("/cards/k1");
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    fireEvent.click(retry);
+    expect(await title()).toBeInTheDocument();
+  });
+
+  it("F14: a plan whose category is archived is named by its stored name, on the page and in Ver compra", async () => {
+    api.category.tree.mockImplementation(async (q: { kind?: string }) =>
+      q.kind === "income" ? [] : [node("c1", "Hogar", { isArchived: true }), node("c2", "Viajes"), node("c3", "Intereses")],
+    );
+    renderAt("/cards/k1");
+    await title();
+    const rows = within(screen.getByRole("table", { name: "Cuotas pendientes" })).getAllByRole("row").slice(1);
+    expect(await within(rows[0]!).findByText("Hogar")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Ver compra Refrigerador/ }));
+    const d = within(await screen.findByRole("dialog"));
+    expect(await d.findByText("Hogar")).toBeInTheDocument();
+  });
+
+  it("F16: navigating to a card page whose account list is still loading lands focus on its title", async () => {
+    const list = deferred<ReturnType<typeof summaryOf>[]>();
+    api.account.list.mockReturnValue(list.promise);
+    const history = renderAt("/");
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    (document.activeElement as HTMLElement | null)?.blur();
+    history.push("/cards/k1");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("heading", { level: 2, name: "Visa Prueba" })).not.toBeInTheDocument();
+    list.resolve([card, usdSection, otherUsdCard, checking].map(summaryOf));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Visa Prueba" })).toHaveFocus());
+  });
+
+  it("F20: Eliminar on the last plan focuses the previous one; on the only plan, 'Nueva compra en cuotas'", async () => {
+    renderAt("/cards/k1");
+    await title();
+    api.tx.get.mockResolvedValue({ ...purchaseDetail, id: "p2", description: "Hotel Prueba" });
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Hotel Prueba/ }));
+    let d = within(await screen.findByRole("dialog"));
+    api.card.summary.mockResolvedValue(cardSummary({ plans: [plan("p1", "Refrigerador")] }));
+    fireEvent.click(await d.findByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: /Ver compra Refrigerador/ })).toHaveFocus());
+
+    api.tx.get.mockResolvedValue(purchaseDetail);
+    fireEvent.click(screen.getByRole("button", { name: /Ver compra Refrigerador/ }));
+    d = within(await screen.findByRole("dialog"));
+    api.card.summary.mockResolvedValue(cardSummary({ plans: [] }));
+    fireEvent.click(await d.findByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Nueva compra en cuotas" })).toHaveFocus());
+  });
+});

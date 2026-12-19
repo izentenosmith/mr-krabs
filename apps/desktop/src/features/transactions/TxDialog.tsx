@@ -92,6 +92,8 @@ export interface TxDialogProps {
   previewInstallments?: (input: PreviewRequest) => Promise<InstallmentPreviewDto>;
   /** The page's focus after a success (DEC-112); without it the dialog returns to its opener. */
   onCloseAutoFocus?: (event: Event) => void;
+  /** Names a category by id, archived ones included, for the read-only summary. */
+  categoryName?: (id: string) => string | undefined;
 }
 
 /** Options in order, consecutive ones of the same root inside one `<optgroup>`. */
@@ -198,6 +200,7 @@ function ReadOnlyBody({
   detail,
   accounts,
   categories,
+  categoryName,
   onDelete,
   onOpenChange,
   onBusy,
@@ -209,7 +212,7 @@ function ReadOnlyBody({
   return (
     <>
       <div className="min-h-0 overflow-y-auto">
-        <TxSummary detail={detail} accounts={accounts} categories={categories} />
+        <TxSummary detail={detail} accounts={accounts} categories={categories} categoryName={categoryName} />
       </div>
       <DialogFooter>
         {onDelete && <DeleteButton disabled={deleting} onClick={() => void remove()} />}

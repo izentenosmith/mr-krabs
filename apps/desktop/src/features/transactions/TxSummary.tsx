@@ -18,16 +18,21 @@ export function TxSummary({
   detail,
   accounts,
   categories,
+  categoryName: nameOf,
 }: {
   detail: TxDetailDto;
   accounts: AccountDto[];
   categories: CategoryOptions;
+  /** Archived categories included; the live options are the fallback. */
+  categoryName?: (id: string) => string | undefined;
 }) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? "—";
   const categoryName = (id: string | null) =>
-    [...(categories.expense ?? []), ...(categories.income ?? [])].find((c) => c.id === id)?.name ?? "—";
+    (id && nameOf?.(id)) ??
+    [...(categories.expense ?? []), ...(categories.income ?? [])].find((c) => c.id === id)?.name ??
+    "—";
   const plan = detail.installment;
   const rows: Array<[string, string]> = plan
     ? [

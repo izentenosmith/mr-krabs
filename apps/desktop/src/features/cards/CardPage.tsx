@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { AccountDialogContainer } from "@/features/accounts/AccountDialogContainer";
 import { accountsKey } from "@/features/accounts/queries";
+import { categoryName as nameIn } from "@/features/transactions/categoryOptions";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { createTx, previewInstallments } from "@/features/transactions/txCommands";
 import { TxDialog } from "@/features/transactions/TxDialog";
@@ -53,7 +54,7 @@ export function CardPage({ accountId }: { accountId: string }) {
   const account = detail.data?.account;
   const isGone =
     (detail.isError && gone(detail.error)) ||
-    (account !== undefined && account.kind !== "credit_card") ||
+    (account !== undefined && (account.kind !== "credit_card" || account.isArchived)) ||
     (summary.isError && gone(summary.error));
 
   // Focus after a dialog's success (DEC-112; cards.md Focus): the target once the refetched
@@ -73,12 +74,29 @@ export function CardPage({ accountId }: { accountId: string }) {
   const focusNew = () => (newButton.current ?? title.current)?.focus();
   const focusEdit = () => (editButton.current ?? title.current)?.focus();
 
+  // The card went away while the page showed it (an edit to a non-card, an archive, the other
+  // device): its controls unmount, and focus left on the body goes to the title (R11 d).
+  const wasLive = useRef(false);
+  if (account && !isGone) wasLive.current = true;
+  useEffect(() => {
+    if (!isGone || !wasLive.current) return;
+    const timer = setTimeout(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body || !active.isConnected) title.current?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isGone]);
+
   const [dialog, setDialog] = useState<Dialog>(null);
+  // Every open, close and "Ver compra" counts; a detail answering for an older one is dropped (R9).
+  const latest = useRef(0);
   const open = (next: Exclude<Dialog, null>) => {
+    latest.current++;
     focusAfter.opened();
     setDialog(next);
   };
   const close = () => {
+    latest.current++;
     focusAfter.closed(); // back to the opener (R11 b); a success then moves on (DEC-112)
     setDialog(null);
   };
@@ -87,15 +105,16 @@ export function CardPage({ accountId }: { accountId: string }) {
   const toastError = txDelete.toastError;
 
   const view = async (plan: CardPlanDto) => {
+    const mine = ++latest.current;
     focusAfter.opened();
     try {
       const [tx] = await Promise.all([
         qc.fetchQuery({ queryKey: ["tx", "detail", plan.entryId], queryFn: () => api.tx.get(plan.entryId) }),
         qc.ensureQueryData(treeQuery("expense")).catch(() => undefined),
       ]);
-      setDialog({ kind: "view", detail: tx });
+      if (latest.current === mine) setDialog({ kind: "view", detail: tx });
     } catch (raw) {
-      toastError(raw);
+      if (latest.current === mine) toastError(raw);
     }
   };
 
@@ -112,7 +131,8 @@ export function CardPage({ accountId }: { accountId: string }) {
       close();
     });
 
-  const categoryName = (id: string) => dialogData.categories.expense?.find((c) => c.id === id)?.name;
+  // By id from the whole tree, archived categories included, as Transacciones names them.
+  const categoryName = (id: string) => nameIn(dialogData.trees.expense.data ?? [], id);
   const linkedName = dialogData.accountOptions.find((a) => a.id === summary.data?.linked?.accountId)?.name ?? "";
   const refetching = summary.isFetching && !summary.isPending;
 
@@ -154,6 +174,8 @@ export function CardPage({ accountId }: { accountId: string }) {
             {t("cards.goHome")}
           </Button>
         </div>
+      ) : detail.isError ? (
+        <LoadError error={detail.error} onRetry={() => void detail.refetch()} />
       ) : summary.isPending ? (
         <p className="text-muted-foreground text-sm" aria-busy>
           {t("shell.loading")}
@@ -200,6 +222,7 @@ export function CardPage({ accountId }: { accountId: string }) {
           onOpenChange={(isOpen) => !isOpen && close()}
           onSubmit={savePurchase}
           onDelete={dialog.kind === "view" ? () => remove(dialog.detail.id) : undefined}
+          categoryName={categoryName}
         />
       )}
     </section>
