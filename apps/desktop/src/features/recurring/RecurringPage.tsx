@@ -141,9 +141,18 @@ export function RecurringPage() {
     event.preventDefault(); // Radix would focus a trigger these dialogs do not have: the body
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
+    resting.current = opener;
     if (opener.isConnected) opener.focus();
     else focusPageTitle();
   };
+  /** The opener focus rests on, until focus goes anywhere else. */
+  const resting = useRef<HTMLElement | null>(null);
+  // A read that settles before the other can remove the opener's row (its occurrence posted, its
+  // rule deleted): focus rests on the title then, never the body (R11 d), until the target.
+  useLayoutEffect(() => {
+    const opener = resting.current;
+    if (opener && !opener.isConnected && document.activeElement === document.body) focusPageTitle();
+  }, [rules.data, since.data]);
   const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
 
   // ---- dialogs ----
@@ -376,7 +385,12 @@ export function RecurringPage() {
       : { status: "loading" };
 
   return (
-    <section className="flex flex-col gap-6">
+    <section
+      className="flex flex-col gap-6"
+      onFocus={(e) => {
+        if (e.target !== resting.current) resting.current = null;
+      }}
+    >
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("recurring.title")}
