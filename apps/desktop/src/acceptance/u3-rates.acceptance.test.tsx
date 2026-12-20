@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   fx: { list: vi.fn(), upsert: vi.fn(), delete: vi.fn(), importCsv: vi.fn() },
   dialog: { openFile: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -53,6 +54,8 @@ function deferred<T>() {
 
 beforeEach(() => {
   store = { USD: [...usd], EUR: [], CLF: [rate("u1", "2026-11-12", "39.876,54", "manual", "CLF")] };
+  // LaunchBanner (every shell page) reads this; NOT_IMPLEMENTED hides it, as in the shell suites.
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
   api.app.bootstrap.mockResolvedValue(withHousehold);
   api.account.list.mockResolvedValue([]);
   api.settings.get.mockResolvedValue(withHousehold.settings);
@@ -301,6 +304,8 @@ describe("U3 B — Tasas de cambio", () => {
     [{ file: "tooLarge" }, "El archivo supera 1 MB."],
     [{ file: "tooManyRows" }, "El archivo tiene más de 10.000 líneas."],
     [{ file: "encoding" }, "El archivo no es texto."],
+    // F69: no copy of its own yet (owner's call); the form's VALIDATION copy until it lands.
+    [{ file: "unreadable" }, "Revisa los datos ingresados."],
   ])("B8: rejection %o reads «%s»", async (fields, text) => {
     api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", fields));
     renderApp("/rates");
@@ -707,6 +712,16 @@ describe("U3 B — Tasas de cambio, round 3", () => {
 
   it("F53: Reintentar on a failed first load hands focus to the first row's menu once the retry answers", async () => {
     api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    renderApp("/rates");
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    await table();
+    await waitFor(async () => expect(await menuFor("12 nov 2026")).toHaveFocus());
+  });
+
+  it("F77: Reintentar on a failed settings load hands focus to the first row's menu once both reads answer", async () => {
+    api.settings.get.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
     renderApp("/rates");
     const retry = await screen.findByRole("button", { name: "Reintentar" });
     act(() => retry.focus());

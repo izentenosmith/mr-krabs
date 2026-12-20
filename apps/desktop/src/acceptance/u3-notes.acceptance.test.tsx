@@ -1,7 +1,7 @@
 // U3 (REQ-53) acceptance A1–A5: the reports' other-currency notes (budget.md "Other currencies:
 // converted and no-rate notes", specs @ 9fb334a), through the whole App against a mocked `api`.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { BreakdownDto, CalendarDto, CashFlowDto, MoneyDto } from "@mr-krabs/api-client";
+import { ApiError, type BreakdownDto, CalendarDto, CashFlowDto, MoneyDto } from "@mr-krabs/api-client";
 
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { setShownMonth } from "@/features/period/usePeriod";
@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   fx: { list: vi.fn() },
   report: { cashFlow: vi.fn(), spending: vi.fn(), monthCalendar: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
   tx: { list: vi.fn() },
 }));
 
@@ -74,6 +75,8 @@ function calendarFor(month: string, overrides: Partial<CalendarDto> = {}): Calen
 beforeEach(() => {
   setShownMonth("2026-11");
   setCashFlowView("chart");
+  // LaunchBanner (every shell page) reads this; NOT_IMPLEMENTED hides it, as in the shell suites.
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
   api.app.bootstrap.mockResolvedValue(withHousehold);
   api.account.list.mockResolvedValue([]);
   api.category.tree.mockResolvedValue([]);

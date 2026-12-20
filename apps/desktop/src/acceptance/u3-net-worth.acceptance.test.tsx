@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   fx: { list: vi.fn() },
   report: { netWorth: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -57,6 +58,8 @@ function deferred<T>() {
 beforeEach(() => {
   setShownMonth("2026-11");
   setNetWorthView("chart");
+  // LaunchBanner (every shell page) reads this; NOT_IMPLEMENTED hides it, as in the shell suites.
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
   api.app.bootstrap.mockResolvedValue(withHousehold);
   api.account.list.mockResolvedValue([]);
   api.settings.get.mockResolvedValue(withHousehold.settings);

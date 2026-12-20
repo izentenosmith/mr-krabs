@@ -149,11 +149,12 @@ function Plot({
           // (16px each, as the LineChart's `margin`): the box spans it. The tooltip is anchored on
           // the point and shifted by the same fraction of its own width, so it always covers the
           // point and never leaves the plot: left-aligned on the first month, right-aligned on the
-          // last (no horizontal scroll, nothing under the sidebar).
+          // last (no horizontal scroll, nothing under the sidebar). `w-max` keeps its natural width:
+          // anchored at the right edge, an auto-width box would shrink to the 0px left of it (F74).
           <div className="pointer-events-none absolute inset-y-0 right-4 left-4">
             <div
               role="tooltip"
-              className="bg-popover absolute top-0 z-40 rounded-md border p-2 text-xs shadow-md"
+              className="bg-popover absolute top-0 z-40 w-max max-w-full rounded-md border p-2 text-xs shadow-md"
               style={tooltipPlacement(active, points.length)}
             >
               <p className="mb-1 font-medium">

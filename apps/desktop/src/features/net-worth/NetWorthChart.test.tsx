@@ -99,6 +99,15 @@ describe("NetWorthChart", () => {
     expect(screen.getByRole("tooltip")).toHaveStyle({ left: "100%", transform: "translateX(-100%)" });
   });
 
+  it("F74: the tooltip keeps its natural width (capped at the plot) wherever it is anchored", () => {
+    renderChart();
+    const p = plot();
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "End" });
+    // jsdom has no layout: Chromium measured 158×138 (wrapped) at 100% without these, 198×90 with.
+    expect(screen.getByRole("tooltip")).toHaveClass("w-max", "max-w-full");
+  });
+
   it("F63: the tooltip's box spans the plot between the LineChart's 16px margins", () => {
     renderChart();
     const p = plot();

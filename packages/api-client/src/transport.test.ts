@@ -101,6 +101,13 @@ describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
     await expect(open()).rejects.toMatchObject({ code: "INTERNAL" });
   });
 
+  it("F82: a picker that rejects with a string (the plugin's own shape) reaches the caller as INTERNAL", async () => {
+    vi.resetModules();
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.reject("dialog.open not allowed") }));
+    const { tauriOpenFile: open } = await import("./transport");
+    await expect(open()).rejects.toMatchObject({ code: "INTERNAL", message: "dialog.open not allowed" });
+  });
+
   it("F51: createApi without a picker never prompts; it answers null", async () => {
     const prompt = vi.fn(() => "/etc/passwd");
     vi.stubGlobal("prompt", prompt);

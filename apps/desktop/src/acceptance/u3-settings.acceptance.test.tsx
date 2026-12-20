@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
   account: { list: vi.fn() },
   settings: { get: vi.fn(), update: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -35,6 +36,8 @@ beforeEach(() => {
   api.app.bootstrap.mockResolvedValue(withHousehold);
   api.account.list.mockResolvedValue([]);
   api.settings.get.mockResolvedValue(settings("per_installment"));
+  // LaunchBanner (every shell page) reads this; NOT_IMPLEMENTED hides it, as in the shell suites.
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
 });
 // Reset, not clear: a failed test's queued once-answers must not reach the next test.
 afterEach(() => vi.resetAllMocks());

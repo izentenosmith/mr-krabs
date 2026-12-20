@@ -1,4 +1,4 @@
-import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, Fragment, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { defaultRangeExtractor, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { MoreHorizontal } from "lucide-react";
@@ -84,10 +84,7 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
       setPendingFocus(date);
       return true;
     },
-    menuButton: (date) => {
-      const el = menuButtons.get(date);
-      return el?.isConnected ? el : null;
-    },
+    menuButton: (date) => menuButtons.get(date) ?? null,
   }));
   useLayoutEffect(() => {
     if (pendingFocus === null) return;
@@ -96,10 +93,6 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
     setPendingFocus(null);
     el.focus();
   }, [pendingFocus, menuButtons]); // the pinned row renders in the same pass as pendingFocus
-  // Only mounted rows' buttons stay in the map (a scrolled-out or deleted row's is dropped).
-  useEffect(() => {
-    for (const [date, el] of menuButtons) if (!el.isConnected) menuButtons.delete(date);
-  });
 
   const items = virtual
     ? virtualizer.getVirtualItems().map(({ index, start, size }) => ({ index, start: start - scrollMargin, size }))
@@ -155,7 +148,12 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
                       <DropdownMenuTrigger asChild>
                         <Button
                           ref={(el) => {
-                            if (el) menuButtons.set(rate.date, el);
+                            if (!el) return;
+                            menuButtons.set(rate.date, el);
+                            // A scrolled-out or deleted row's button leaves the map as React detaches it.
+                            return () => {
+                              if (menuButtons.get(rate.date) === el) menuButtons.delete(rate.date);
+                            };
                           }}
                           variant="ghost"
                           size="icon"

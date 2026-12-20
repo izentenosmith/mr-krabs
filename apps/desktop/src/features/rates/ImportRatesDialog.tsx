@@ -9,6 +9,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 const LINE_REASONS = ["date", "value", "nonPositive", "duplicateDate", "columns"] as const;
 const FILE_REASONS = ["tooLarge", "tooManyRows", "encoding"] as const;
+/**
+ * File reasons with no copy of their own yet: they read as the form's VALIDATION copy until the
+ * owner's wording lands (F69, Q-ui-fx-networth-5); then the reason moves to FILE_REASONS with its
+ * `rates.fileError` string.
+ */
+const GENERIC_FILE_REASONS = ["unreadable"] as const;
 
 type Rejection =
   | { kind: "line"; line: string; reason: (typeof LINE_REASONS)[number] }
@@ -28,6 +34,7 @@ function rejection(raw: unknown): Rejection {
       return { kind: "line", line, reason: reason as (typeof LINE_REASONS)[number] };
     if ((FILE_REASONS as readonly string[]).includes(reason))
       return { kind: "file", reason: reason as (typeof FILE_REASONS)[number] };
+    if ((GENERIC_FILE_REASONS as readonly string[]).includes(reason)) return { kind: "code", code: "VALIDATION" };
   }
   return { kind: "code", code: error.code };
 }
