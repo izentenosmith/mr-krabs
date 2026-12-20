@@ -143,10 +143,14 @@ export function RecurringPage() {
   const [occurrenceDialog, setOccurrenceDialog] = useState<OccurrenceDialog | null>(null);
   const occurrenceWriting = useRef(false);
   useRefetchFailureToast([rules, since], !!occurrenceDialog);
+  const refetching = useCallback(
+    () => qc.isFetching({ queryKey: rulesQuery.queryKey }) + qc.isFetching({ queryKey: sinceLastRunQuery.queryKey }) > 0,
+    [qc],
+  );
   const focusRest = useFocusRest(
     [editor?.opener, confirm?.opener, occurrenceDialog?.opener],
     { rules: rules.data, since: since.data, settled },
-    () => qc.isFetching({ queryKey: rulesQuery.queryKey }) + qc.isFetching({ queryKey: sinceLastRunQuery.queryKey }) > 0,
+    refetching,
   );
   const { restOn } = focusRest;
 

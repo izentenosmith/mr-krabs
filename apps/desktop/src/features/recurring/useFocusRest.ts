@@ -9,7 +9,7 @@ import { focusPageTitle } from "@/lib/page-focus";
  *
  * `openers` are the open dialogs' openers, bottom to top (a confirm over the editor last);
  * `reads` the data whose refetch can remove a focused control, with `settled` once neither
- * fetches; `refetching` says whether they fetch now. Returns `restOn`, each dialog's
+ * fetches; `refetching` says whether they fetch now (a stable callback). Returns `restOn`, each dialog's
  * `onCloseAutoFocus`, and `onFocus` for the page root.
  */
 export function useFocusRest(
@@ -50,7 +50,7 @@ export function useFocusRest(
     const focused = tracked.current;
     if (focused && !focused.isConnected && document.activeElement === document.body) focusPageTitle();
     if (!refetching()) armed.current = false;
-  }, [reads.rules, reads.since, reads.settled]);
+  }, [reads.rules, reads.since, reads.settled, refetching]);
 
   return {
     /** A dialog's `onCloseAutoFocus`, which Radix calls in a timeout after the dialog unmounts. */
