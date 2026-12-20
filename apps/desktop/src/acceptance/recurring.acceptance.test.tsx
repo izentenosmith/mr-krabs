@@ -1261,3 +1261,50 @@ describe("Iteration 2 minors", () => {
   });
 });
 
+
+describe("fix/recurring-focus: D2, focus rests on the opener once a dialog closes (R11)", () => {
+  const holdRules = () => api.recurring.list.mockImplementation(() => new Promise(() => {}));
+
+  it("D2: after Guardar in a new rule, focus rests on Nueva regla while the rules refetch, never the body", async () => {
+    await page();
+    const opener = await screen.findByRole("button", { name: "Nueva regla" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
+    fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-28" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
+    holdRules();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("D2: after Eliminar from the row menu, focus rests on that row's menu button while the rules refetch", async () => {
+    await page();
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Luz" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    holdRules();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("D2: after Omitir, focus rests on the row's Omitir while the list refetches", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(skip).toHaveFocus());
+  });
+});

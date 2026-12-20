@@ -258,10 +258,20 @@ export interface RuleEditorProps {
   onSubmit: (input: RecurringRuleInput) => Promise<void>;
   /** Edit only: opens the delete confirmation over the editor. */
   onDelete?: (opener: HTMLElement) => void;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** pages/recurring.md "Editor": Nueva regla / Editar regla. Presentational. */
-export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, onDelete }: RuleEditorProps) {
+export function RuleEditor({
+  source,
+  accounts,
+  categories,
+  onCancel,
+  onSubmit,
+  onDelete,
+  onCloseAutoFocus,
+}: RuleEditorProps) {
   const { t } = useTranslation();
   const rule = source.type === "rule" ? source.rule : undefined;
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } =
@@ -325,7 +335,12 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="flex max-h-[calc(100vh-2rem)] flex-col">
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="flex max-h-[calc(100vh-2rem)] flex-col"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>

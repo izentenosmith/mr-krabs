@@ -110,7 +110,7 @@ export function RecurringPage() {
     // After Radix's own close focus (it restores in a timeout too, F15).
     setTimeout(() => {
       const active = document.activeElement;
-      // The page title is where focus rests when the opener is gone (restAfterClose, R11 d).
+      // The page title is where focus rests when the opener is gone (restOn, R11 d).
       const untouched =
         !active || active === document.body || active === opener || active === title.current || !active.isConnected;
       if (!untouched) return; // the user moved focus meanwhile (R10)
@@ -134,15 +134,16 @@ export function RecurringPage() {
   const revealSince = useRef<(index: number) => boolean>(null);
   const latest = useRef({ rules: rules.data, since: since.data });
   latest.current = { rules: rules.data, since: since.data };
-  /** A dialog closed: focus rests on its opener while the refetch runs, or the page title if the
-   *  opener is gone (R6, R11 d); after Radix's own close focus, which runs in a timeout. */
-  const restAfterClose = (opener: HTMLElement) =>
-    setTimeout(() => {
-      const active = document.activeElement;
-      if (active && active !== document.body && active.isConnected) return; // the user moved it
-      if (opener.isConnected) opener.focus();
-      else focusPageTitle();
-    }, 0);
+  /** A dialog's `onCloseAutoFocus`: Radix calls it once the dialog has unmounted. Focus rests on
+   *  its opener while the refetch runs, or the page title if the opener is gone (R6, R11 d);
+   *  unless focus is already somewhere (a target placed, or the user moved it: R10). */
+  const restOn = (opener: HTMLElement) => (event: Event) => {
+    event.preventDefault(); // Radix would focus a trigger these dialogs do not have: the body
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    if (opener.isConnected) opener.focus();
+    else focusPageTitle();
+  };
   const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
 
   // ---- dialogs ----
@@ -326,7 +327,6 @@ export function RecurringPage() {
     const done = async (message?: string) => {
       setOccurrenceDialog(null);
       occurrenceWriting.current = false; // answered: R5 holds only while the write is in flight
-      restAfterClose(opener);
       if (message) toast.error(message);
       // An error answer already refetched the list (answers 1–3): only the rules are left. A
       // write that made a transaction refreshes every read it touched, the recurring ones too.
@@ -473,6 +473,7 @@ export function RecurringPage() {
           accounts={txData.accountOptions}
           categories={txData.categories}
           onCancel={cancelEditor}
+          onCloseAutoFocus={restOn(editor.opener)}
           onSubmit={saveRule}
           onDelete={
             editor.source.type === "rule"
@@ -489,6 +490,7 @@ export function RecurringPage() {
           submitLabel={t("recurring.deleteDialog.submit")}
           destructive
           onCancel={cancelDelete}
+          onCloseAutoFocus={restOn(confirm.opener)}
           onConfirm={confirmDelete}
         />
       )}
@@ -498,6 +500,7 @@ export function RecurringPage() {
           accountsText={accountsTextOf(occurrenceDialog.occurrence.ruleId)}
           candidates={candidatesState}
           onCancel={cancelOccurrence}
+          onCloseAutoFocus={restOn(occurrenceDialog.opener)}
           onPost={(amount, date) =>
             occurrenceWrite(
               () =>
@@ -533,6 +536,7 @@ export function RecurringPage() {
           cancelLabel={t("recurring.skipDialog.cancel")}
           submitLabel={t("recurring.skipDialog.submit")}
           onCancel={cancelOccurrence}
+          onCloseAutoFocus={restOn(occurrenceDialog.opener)}
           onConfirm={() =>
             occurrenceWrite(
               () =>

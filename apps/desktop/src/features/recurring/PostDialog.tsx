@@ -27,6 +27,8 @@ export interface PostDialogProps {
   /** Each rejects with the core's error when the dialog stays open; the caller closes it. */
   onPost: (amount: string, date: string) => Promise<void>;
   onLink: (entryId: string) => Promise<void>;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 const NEW = "";
@@ -40,7 +42,15 @@ function presetAmount(o: OccurrenceDto) {
 type FormMessage = { code: string } | { key: "alreadyLinked" | "candidateGone" };
 
 /** pages/recurring.md "Registrar (post or link)". Presentational. */
-export function PostDialog({ occurrence, accountsText, candidates, onCancel, onPost, onLink }: PostDialogProps) {
+export function PostDialog({
+  occurrence,
+  accountsText,
+  candidates,
+  onCancel,
+  onPost,
+  onLink,
+  onCloseAutoFocus,
+}: PostDialogProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const groupName = useId();
@@ -94,7 +104,7 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
             {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.dayShort(occurrence.date) })}

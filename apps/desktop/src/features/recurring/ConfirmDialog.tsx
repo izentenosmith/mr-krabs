@@ -17,13 +17,24 @@ export interface ConfirmDialogProps {
    * error the dialog shows as its form-level message.
    */
   onConfirm: () => Promise<void>;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
  * A small confirmation (Eliminar regla, Omitir): Cancelar has the default focus, and while the
  * write is in flight the dialog cannot close (MASTER §7.3 R4).
  */
-export function ConfirmDialog({ title, body, cancelLabel, submitLabel, destructive, onCancel, onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({
+  title,
+  body,
+  cancelLabel,
+  submitLabel,
+  destructive,
+  onCancel,
+  onConfirm,
+  onCloseAutoFocus,
+}: ConfirmDialogProps) {
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string>();
@@ -43,6 +54,7 @@ export function ConfirmDialog({ title, body, cancelLabel, submitLabel, destructi
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
       <DialogContent
         showCloseButton={false}
+        onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           cancel.current?.focus();
