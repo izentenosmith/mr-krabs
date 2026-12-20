@@ -235,9 +235,11 @@ impl App {
             self.store
                 .plans_for_report(&from, &to, &first.to_string(), &last.to_string())?;
         // Purchases dated outside the months whose installments fall in them.
+        let loaded: std::collections::BTreeSet<&str> =
+            dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
         let outside: Vec<String> = plan_rows
             .iter()
-            .filter(|(_, entry)| !dated.iter().any(|p| &p.posting.entry_id == entry))
+            .filter(|(_, entry)| !loaded.contains(entry.as_str()))
             .map(|(_, entry)| entry.clone())
             .collect();
         dated.extend(self.store.postings_of_entries(&outside)?);
