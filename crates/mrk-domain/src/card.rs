@@ -184,9 +184,6 @@ impl CardDays {
     pub fn due_in(self, month: &str) -> Result<String, CardError> {
         let first = Day::parse(&format!("{month}-01"))
             .map_err(|_| CardError::InvalidMonth(month.to_owned()))?;
-        if month.len() != 7 {
-            return Err(CardError::InvalidMonth(month.to_owned()));
-        }
         Ok(Day::clamped(first.year, first.month, self.due_day).to_string())
     }
 
