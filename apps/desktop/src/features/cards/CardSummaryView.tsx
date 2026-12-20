@@ -202,29 +202,29 @@ export function PlansCard({
               const date = names.dayInText(plan.purchaseDate);
               return (
                 <Fragment key={plan.entryId}>
-                {padBefore > 0 && <tr aria-hidden style={{ height: padBefore }} />}
-                <tr data-window-index={i} aria-rowindex={i + 2} className="h-9 border-b last:border-b-0">
-                  <td className="px-2">
-                    <button
-                      type="button"
-                      data-plan-id={plan.entryId}
-                      aria-haspopup="dialog"
-                      aria-label={t("cards.seePurchase", { description: plan.description, date })}
-                      onClick={() => onView(plan)}
-                      className="focus-visible:ring-ring/50 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
-                    >
-                      {plan.description}{" "}
-                      <span className="text-muted-foreground text-xs">{names.dayOfMonth(plan.purchaseDate)}</span>
-                    </button>
-                  </td>
-                  <td className="px-2">{plan.categoryId && categoryName(plan.categoryId)}</td>
-                  <td className="px-2">
-                    <span>{t("cards.kOfN", { k: plan.nextNumber, n: plan.installments })}</span>{" "}
-                    <span className="text-muted-foreground text-xs">{names.shortWithYear(plan.nextDueMonth)}</span>
-                  </td>
-                  <td className="px-2 text-right tabular-nums">{plan.installmentAmount.display}</td>
-                  <td className="px-2 text-right tabular-nums">{plan.remaining.display}</td>
-                </tr>
+                  {padBefore > 0 && <tr aria-hidden style={{ height: padBefore }} />}
+                  <tr data-window-index={i} aria-rowindex={i + 2} className="h-9 border-b last:border-b-0">
+                    <td className="px-2">
+                      <button
+                        type="button"
+                        data-plan-id={plan.entryId}
+                        aria-haspopup="dialog"
+                        aria-label={t("cards.seePurchase", { description: plan.description, date })}
+                        onClick={() => onView(plan)}
+                        className="focus-visible:ring-ring/50 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
+                      >
+                        {plan.description}{" "}
+                        <span className="text-muted-foreground text-xs">{names.dayOfMonth(plan.purchaseDate)}</span>
+                      </button>
+                    </td>
+                    <td className="px-2">{plan.categoryId && categoryName(plan.categoryId)}</td>
+                    <td className="px-2">
+                      <span>{t("cards.kOfN", { k: plan.nextNumber, n: plan.installments })}</span>{" "}
+                      <span className="text-muted-foreground text-xs">{names.shortWithYear(plan.nextDueMonth)}</span>
+                    </td>
+                    <td className="px-2 text-right tabular-nums">{plan.installmentAmount.display}</td>
+                    <td className="px-2 text-right tabular-nums">{plan.remaining.display}</td>
+                  </tr>
                 </Fragment>
               );
             })}

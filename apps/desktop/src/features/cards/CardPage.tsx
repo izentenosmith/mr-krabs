@@ -21,10 +21,10 @@ import { today } from "@/lib/period";
 
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
 
-/** Codes that mean this id is not (or no longer) a card the page can show (cards.md States). */
 /** Frames to wait for a scrolled-in plan's row to render before giving up on it. */
 const REVEAL_FRAMES = 10;
 
+/** Codes that mean this id is not (or no longer) a card the page can show (cards.md States). */
 const gone = (error: unknown) => {
   const code = ApiError.from(error).code;
   return code === "NOT_FOUND" || code === "VALIDATION";
@@ -89,7 +89,6 @@ export function CardPage({ accountId }: { accountId: string }) {
   // With the controls hidden (the card is gone) the page title takes focus (R11 d).
   const focusNew = () => (newButton.current ?? title.current)?.focus();
   const focusEdit = () => (editButton.current ?? title.current)?.focus();
-
 
   const [dialog, setDialog] = useState<Dialog>(null);
   // The card went away while the page showed it (an edit to a non-card, an archive, the other
