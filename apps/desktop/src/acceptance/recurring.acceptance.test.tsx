@@ -611,7 +611,8 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    // Locked by aria-disabled, never the native disabled that drops focus (R4, DEC-115).
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveAttribute("aria-disabled", "true");
     api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve([...pending]));
     await act(async () => answer());
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -759,8 +760,12 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     const dialog = await openPost(0);
     api.recurring.post.mockImplementationOnce(() => new Promise(() => {}));
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled());
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    // Locked by aria-disabled, never the native disabled that drops focus (R4, DEC-115).
+    await waitFor(() => expect(cancel).toHaveAttribute("aria-disabled", "true"));
     fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(cancel);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
@@ -1306,5 +1311,74 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
     fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(skip).toHaveFocus());
+  });
+});
+
+describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it (R4, DEC-115)", () => {
+  const locked = (button: HTMLElement) => {
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  };
+
+  it("D1: Guardar keeps focus, is aria-disabled and aria-busy; Guardar again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    api.recurring.upsert.mockImplementation(() => new Promise(() => {}));
+    const save = within(dialog).getByRole("button", { name: "Guardar" });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
+    locked(save);
+    expect(save).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    locked(within(dialog).getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(save);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.upsert).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Editar regla" })).toBeInTheDocument();
+  });
+
+  it("D1: Registrar keeps focus, is aria-disabled and aria-busy; Registrar again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.post.mockImplementation(() => new Promise(() => {}));
+    const submit = within(dialog).getByRole("button", { name: "Registrar" });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    locked(submit);
+    expect(submit).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.post).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("D1: Omitir keeps focus, is aria-disabled and aria-busy; Omitir again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.skip.mockImplementation(() => new Promise(() => {}));
+    const submit = within(dialog).getByRole("button", { name: "Omitir" });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    locked(submit);
+    expect(submit).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.skip).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

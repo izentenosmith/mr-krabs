@@ -5,6 +5,8 @@ import { FormError } from "@/components/form/FormError";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
+import { lockedClass } from "./locked";
+
 export interface ConfirmDialogProps {
   title: string;
   body: string;
@@ -66,14 +68,22 @@ export function ConfirmDialog({
         </DialogHeader>
         <FormError code={code} />
         <DialogFooter>
-          <Button ref={cancel} type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          <Button
+            ref={cancel}
+            type="button"
+            variant="outline"
+            className={lockedClass}
+            aria-disabled={busy || undefined}
+            onClick={() => busy || onCancel()}
+          >
             {cancelLabel}
           </Button>
           <Button
             type="button"
             variant={destructive ? "destructive" : "default"}
+            className={lockedClass}
+            aria-disabled={busy || undefined}
             aria-busy={busy || undefined}
-            disabled={busy}
             onClick={() => void confirm()}
           >
             {submitLabel}

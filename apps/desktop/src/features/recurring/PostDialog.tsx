@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { fieldMessage } from "@/lib/api-errors";
 
+import { lockedClass } from "./locked";
+
 /** `recurring_candidates` as the dialog sees it. */
 export type CandidatesState =
   | { status: "loading" }
@@ -171,10 +173,16 @@ export function PostDialog({
             ))}
 
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            <Button
+              type="button"
+              variant="outline"
+              className={lockedClass}
+              aria-disabled={busy || undefined}
+              onClick={() => busy || onCancel()}
+            >
               {t("recurring.postDialog.cancel")}
             </Button>
-            <Button type="submit" aria-busy={busy || undefined} disabled={busy}>
+            <Button type="submit" className={lockedClass} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
               {t(linking ? "recurring.postDialog.link" : "recurring.postDialog.submit")}
             </Button>
           </DialogFooter>

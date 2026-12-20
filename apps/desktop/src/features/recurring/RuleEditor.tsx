@@ -24,6 +24,9 @@ import type { CategoryOption, CategoryOptions } from "@/features/transactions/Tx
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
+import { cn } from "@/lib/utils";
+
+import { lockedClass } from "./locked";
 
 const KINDS = ["bill", "subscription", "income", "transfer"] as const satisfies readonly RecurringKind[];
 const FREQS = ["weekly", "monthly", "yearly"] as const satisfies readonly Frequency[];
@@ -344,7 +347,7 @@ export function RuleEditor({
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+        <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
           <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
@@ -474,17 +477,23 @@ export function RuleEditor({
               <Button
                 type="button"
                 variant="ghost"
-                className="text-destructive sm:mr-auto"
-                disabled={busy}
-                onClick={(e) => onDelete(e.currentTarget)}
+                className={cn("text-destructive sm:mr-auto", lockedClass)}
+                aria-disabled={busy || undefined}
+                onClick={(e) => busy || onDelete(e.currentTarget)}
               >
                 {t("recurring.editor.delete")}
               </Button>
             )}
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            <Button
+              type="button"
+              variant="outline"
+              className={lockedClass}
+              aria-disabled={busy || undefined}
+              onClick={() => busy || onCancel()}
+            >
               {t("recurring.editor.cancel")}
             </Button>
-            <Button type="submit" aria-busy={busy || undefined} disabled={busy}>
+            <Button type="submit" className={lockedClass} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
               {t("recurring.editor.save")}
             </Button>
           </DialogFooter>
