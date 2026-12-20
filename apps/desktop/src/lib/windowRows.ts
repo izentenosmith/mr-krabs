@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { defaultRangeExtractor, useWindowVirtualizer, type Range } from "@tanstack/react-virtual";
 
 /** Lists over 50 rows virtualize with the window (MASTER R3; recurring.md, cards.md "Scrolling"). */
@@ -25,29 +25,13 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     observer?.observe(document.body);
     return () => observer?.disconnect();
   }, [virtual]);
-  // The focused row's index, kept in the range the virtualizer renders.
-  const pinned = useRef<number | null>(null);
-  useEffect(() => {
-    const box = ref.current;
-    if (!virtual || !box) return;
-    const onIn = (e: FocusEvent) => {
-      const row = (e.target as Element | null)?.closest("[data-window-index]");
-      pinned.current = row ? Number(row.getAttribute("data-window-index")) : null;
-    };
-    const onOut = (e: FocusEvent) => {
-      if (!box.contains(e.relatedTarget as Node | null)) pinned.current = null;
-    };
-    box.addEventListener("focusin", onIn);
-    box.addEventListener("focusout", onOut);
-    return () => {
-      box.removeEventListener("focusin", onIn);
-      box.removeEventListener("focusout", onOut);
-    };
-  }, [virtual]);
+  // The focused row, read when the range is computed, is kept in it.
   const rangeExtractor = useCallback((range: Range) => {
     const base = defaultRangeExtractor(range);
-    const p = pinned.current;
-    return p === null || p >= range.count || base.includes(p) ? base : [...base, p].sort((a, b) => a - b);
+    const active = document.activeElement;
+    const row = active && ref.current?.contains(active) ? active.closest("[data-window-index]") : null;
+    const p = row ? Number(row.getAttribute("data-window-index")) : -1;
+    return p < 0 || p >= range.count || base.includes(p) ? base : [...base, p].sort((x, y) => x - y);
   }, []);
   const virtualizer = useWindowVirtualizer({
     count,
