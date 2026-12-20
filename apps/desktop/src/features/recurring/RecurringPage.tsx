@@ -33,6 +33,7 @@ import { Loading, Section } from "./Section";
 import { SinceLastRunList } from "./SinceLastRunList";
 import { SuggestionsList } from "./SuggestionsList";
 import { accountText } from "./text";
+import { useFocusRest } from "./useFocusRest";
 
 type Editor = { source: EditorSource; opener: HTMLElement };
 type Confirm = { rule: RecurringRuleDto; opener: HTMLElement };
@@ -110,7 +111,7 @@ export function RecurringPage() {
     // After Radix's own close focus (it restores in a timeout too, F15).
     setTimeout(() => {
       const active = document.activeElement;
-      // The page title is where focus rests when the opener is gone (restOn, R11 d).
+      // The page title is where focus rests when the opener is gone (useFocusRest, R11 d).
       const untouched =
         !active || active === document.body || active === opener || active === title.current || !active.isConnected;
       if (!untouched) return; // the user moved focus meanwhile (R10)
@@ -134,29 +135,6 @@ export function RecurringPage() {
   const revealSince = useRef<(index: number) => boolean>(null);
   const latest = useRef({ rules: rules.data, since: since.data });
   latest.current = { rules: rules.data, since: since.data };
-  /** A dialog closed: focus rests on its opener while the refetch runs, or the page title if the
-   *  opener is gone (R6, R11 d); unless focus is already somewhere (a target placed, or the user
-   *  moved it: R10). */
-  const rest = (opener: HTMLElement) => {
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
-    resting.current = opener;
-    if (opener.isConnected) opener.focus();
-    else focusPageTitle();
-  };
-  /** A dialog's `onCloseAutoFocus`, which Radix calls in a timeout after the dialog unmounts. */
-  const restOn = (opener: HTMLElement) => (event: Event) => {
-    event.preventDefault(); // Radix would focus a trigger these dialogs do not have: the body
-    rest(opener);
-  };
-  /** The opener focus rests on, until focus goes anywhere else. */
-  const resting = useRef<HTMLElement | null>(null);
-  // A read that settles before the other can remove the opener's row (its occurrence posted, its
-  // rule deleted): focus rests on the title then, never the body (R11 d), until the target.
-  useLayoutEffect(() => {
-    const opener = resting.current;
-    if (opener && !opener.isConnected && document.activeElement === document.body) focusPageTitle();
-  }, [rules.data, since.data]);
   const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
 
   // ---- dialogs ----
@@ -165,16 +143,11 @@ export function RecurringPage() {
   const [occurrenceDialog, setOccurrenceDialog] = useState<OccurrenceDialog | null>(null);
   const occurrenceWriting = useRef(false);
   useRefetchFailureToast([rules, since], !!occurrenceDialog);
-  // The commit that removes a dialog already rests focus on its opener, before the browser paints
-  // the body; Radix's close focus (restOn) only follows it. One dialog replacing another (the
-  // editor's Eliminar opening its confirm) is not a close.
-  const openerShown = editor?.opener ?? confirm?.opener ?? occurrenceDialog?.opener ?? null;
-  const lastOpener = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    const closed = lastOpener.current;
-    lastOpener.current = openerShown;
-    if (closed && !openerShown) rest(closed);
+  const focusRest = useFocusRest(editor?.opener ?? confirm?.opener ?? occurrenceDialog?.opener ?? null, {
+    rules: rules.data,
+    since: since.data,
   });
+  const { restOn } = focusRest;
 
   const ruleById = useMemo(() => new Map(rules.data?.map((r) => [r.id, r]) ?? []), [rules.data]);
   const accountsTextOf = useCallback(
@@ -399,12 +372,7 @@ export function RecurringPage() {
       : { status: "loading" };
 
   return (
-    <section
-      className="flex flex-col gap-6"
-      onFocus={(e) => {
-        if (e.target !== resting.current) resting.current = null;
-      }}
-    >
+    <section className="flex flex-col gap-6" onFocus={focusRest.onFocus}>
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("recurring.title")}
