@@ -6,12 +6,11 @@ import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { fieldMessage } from "@/lib/api-errors";
 
-import { lockedClass } from "./locked";
+import { LockedButton } from "./LockedButton";
 
 /** `recurring_candidates` as the dialog sees it. */
 export type CandidatesState =
@@ -173,18 +172,12 @@ export function PostDialog({
             ))}
 
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              className={lockedClass}
-              aria-disabled={busy || undefined}
-              onClick={() => busy || onCancel()}
-            >
+            <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.postDialog.cancel")}
-            </Button>
-            <Button type="submit" className={lockedClass} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
+            </LockedButton>
+            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t(linking ? "recurring.postDialog.link" : "recurring.postDialog.submit")}
-            </Button>
+            </LockedButton>
           </DialogFooter>
         </form>
       </DialogContent>

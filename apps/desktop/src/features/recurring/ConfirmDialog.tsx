@@ -2,10 +2,9 @@ import { useRef, useState } from "react";
 import { ApiError } from "@mr-krabs/api-client";
 
 import { FormError } from "@/components/form/FormError";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-import { lockedClass } from "./locked";
+import { LockedButton } from "./LockedButton";
 
 export interface ConfirmDialogProps {
   title: string;
@@ -68,26 +67,18 @@ export function ConfirmDialog({
         </DialogHeader>
         <FormError code={code} />
         <DialogFooter>
-          <Button
-            ref={cancel}
-            type="button"
-            variant="outline"
-            className={lockedClass}
-            aria-disabled={busy || undefined}
-            onClick={() => busy || onCancel()}
-          >
+          <LockedButton ref={cancel} type="button" variant="outline" locked={busy} onClick={onCancel}>
             {cancelLabel}
-          </Button>
-          <Button
+          </LockedButton>
+          <LockedButton
             type="button"
             variant={destructive ? "destructive" : "default"}
-            className={lockedClass}
-            aria-disabled={busy || undefined}
+            locked={busy}
             aria-busy={busy || undefined}
             onClick={() => void confirm()}
           >
             {submitLabel}
-          </Button>
+          </LockedButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

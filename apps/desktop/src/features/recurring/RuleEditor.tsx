@@ -18,15 +18,13 @@ import type {
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { CategoryOption, CategoryOptions } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
-import { cn } from "@/lib/utils";
 
-import { lockedClass } from "./locked";
+import { LockedButton } from "./LockedButton";
 
 const KINDS = ["bill", "subscription", "income", "transfer"] as const satisfies readonly RecurringKind[];
 const FREQS = ["weekly", "monthly", "yearly"] as const satisfies readonly Frequency[];
@@ -474,28 +472,22 @@ export function RuleEditor({
           </div>
           <DialogFooter>
             {onDelete && (
-              <Button
+              <LockedButton
                 type="button"
                 variant="ghost"
-                className={cn("text-destructive sm:mr-auto", lockedClass)}
-                aria-disabled={busy || undefined}
-                onClick={(e) => busy || onDelete(e.currentTarget)}
+                className="text-destructive sm:mr-auto"
+                locked={busy}
+                onClick={(e) => onDelete(e.currentTarget)}
               >
                 {t("recurring.editor.delete")}
-              </Button>
+              </LockedButton>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              className={lockedClass}
-              aria-disabled={busy || undefined}
-              onClick={() => busy || onCancel()}
-            >
+            <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.editor.cancel")}
-            </Button>
-            <Button type="submit" className={lockedClass} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
+            </LockedButton>
+            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t("recurring.editor.save")}
-            </Button>
+            </LockedButton>
           </DialogFooter>
         </form>
       </DialogContent>
