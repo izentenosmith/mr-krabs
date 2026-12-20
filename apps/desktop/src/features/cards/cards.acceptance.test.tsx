@@ -4,7 +4,7 @@
 // `@mr-krabs/api-client` is mocked at its public `api`. `card_summary`'s `plans` and
 // `linked.state`, `usedShare` and `limitState` follow K1's additive shape (Q-cards-installments-3,
 // DEC-118), not yet in bindings.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
@@ -844,5 +844,161 @@ describe("U1 card page — remediation", () => {
     fireEvent.click(await d.findByRole("button", { name: "Eliminar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: "Nueva compra en cuotas" })).toHaveFocus());
+  });
+});
+
+describe("U1 card page — iteration 2 remediation", () => {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const many = () => Array.from({ length: 60 }, (_, i) => plan(`q${i}`, `Compra ${i + 1}`));
+  const plansTable = () => within(screen.getByRole("table", { name: "Cuotas pendientes" }));
+
+  describe("past 50 plans (virtualized)", () => {
+    // jsdom has no layout or scrolling: window.scrollTo moves scrollY and fires scroll, as a browser.
+    const scrollTo = async (y: number) => {
+      Object.defineProperty(window, "scrollY", { value: y, configurable: true });
+      Object.defineProperty(window, "pageYOffset", { value: y, configurable: true });
+      await act(async () => window.dispatchEvent(new Event("scroll")));
+    };
+    beforeEach(() => {
+      Object.defineProperty(document.documentElement, "scrollHeight", { value: 100_000, configurable: true });
+      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => void scrollTo(opts.top ?? 0)) as never);
+    });
+    afterEach(async () => {
+      await scrollTo(0);
+      Object.defineProperty(document.documentElement, "scrollHeight", { value: 0, configurable: true });
+    });
+
+    it("F24: a saved purchase listed outside the window is scrolled into view and its 'Ver compra' takes focus", async () => {
+      api.card.summary.mockResolvedValue(cardSummary({ plans: many() }));
+      renderAt("/cards/k1");
+      await title();
+      await plansTable().findByRole("button", { name: /^Ver compra Compra 1,/ });
+      expect(plansTable().queryByRole("button", { name: /^Ver compra Lavadora/ })).not.toBeInTheDocument();
+      fireEvent.click(main().getByRole("button", { name: "Nueva compra en cuotas" }));
+      const d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
+      fill(d, "Categoría", "c1");
+      fill(d, "Precio", "600.000");
+      fill(d, "Cuotas", "6");
+      fill(d, "Valor cuota", "104.500");
+      fill(d, "Categoría de intereses", "c3");
+      fill(d, "Fecha de compra", "2026-11-12");
+      fill(d, "Descripción", "Lavadora");
+      api.card.summary.mockResolvedValue(cardSummary({ plans: [...many(), plan("p9", "Lavadora")] }));
+      fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Ver compra Lavadora/ })).toHaveFocus());
+    });
+
+    it("F25/F36: the row whose 'Ver compra' has focus stays rendered while the window scrolls; a late plan renders with its row index", async () => {
+      api.card.summary.mockResolvedValue(cardSummary({ plans: many() }));
+      renderAt("/cards/k1");
+      await title();
+      const first = await plansTable().findByRole("button", { name: /^Ver compra Compra 1,/ });
+      first.focus();
+      expect(plansTable().queryByRole("button", { name: /^Ver compra Compra 60,/ })).not.toBeInTheDocument();
+      await scrollTo(2000);
+      const last = await plansTable().findByRole("button", { name: /^Ver compra Compra 60,/ });
+      expect(last.closest("tr")).toHaveAttribute("aria-rowindex", "61");
+      expect(first).toBeInTheDocument();
+      expect(first).toHaveFocus();
+      expect(first.closest("tr")).toHaveAttribute("aria-rowindex", "2");
+    });
+  });
+
+  it("F26: a failed account refetch after Eliminar keeps the tiles and plans, with no error alert", async () => {
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    const d = within(await screen.findByRole("dialog"));
+    api.account.get.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.card.summary.mockResolvedValue(cardSummary({ plans: [plan("p2", "Hotel Prueba", { accountId: "k2" })] }));
+    fireEvent.click(await d.findByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.account.get.mock.results.at(-1)?.type).toBe("return"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Ver compra Hotel Prueba/ })).toHaveFocus());
+    await pause(50);
+    expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ver compra Hotel Prueba/ })).toHaveFocus();
+    expect(main().getByText("Cupo utilizado")).toBeInTheDocument();
+  });
+
+  it("F27: a dialog open when the card goes away, once closed, leaves focus on the page title", async () => {
+    renderAt("/cards/k1");
+    await title();
+    const view = await screen.findByRole("button", { name: /Ver compra Refrigerador/ });
+    view.focus();
+    fireEvent.click(view);
+    const d = within(await screen.findByRole("dialog"));
+    await d.findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.");
+    api.account.get.mockImplementation(async () => detailOf({ ...card, isArchived: true }));
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
+    fireEvent.click(d.getByRole("button", { name: "Cerrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+    focusManager.setFocused(undefined);
+  });
+
+  it("F29: when the account and the summary both fail, one Reintentar asks both again", async () => {
+    api.account.get.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    api.card.summary.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
+    renderAt("/cards/k1");
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    await title();
+    expect(await main().findByText("Cupo utilizado")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  });
+
+  it("F30: after a navigation to a page whose title takes no focus, the layout keeps no observer on the page", async () => {
+    const observe = MutationObserver.prototype.observe;
+    const disconnect = MutationObserver.prototype.disconnect;
+    const live = new Set<MutationObserver>();
+    vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (this: MutationObserver, target, options) {
+      if ((target as Element).tagName === "MAIN") live.add(this);
+      return observe.call(this, target, options);
+    });
+    vi.spyOn(MutationObserver.prototype, "disconnect").mockImplementation(function (this: MutationObserver) {
+      live.delete(this);
+      return disconnect.call(this);
+    });
+    const history = renderAt("/cards/k1");
+    await title();
+    (document.activeElement as HTMLElement | null)?.blur();
+    history.push("/categories");
+    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await pause(50);
+    expect(document.activeElement).toBe(document.body);
+    expect(live.size).toBe(0);
+  });
+
+  it("F33: Archivar whose summary refetch fails still lands focus on the title", async () => {
+    renderAt("/cards/k1");
+    await title();
+    const edit = main().getByRole("button", { name: "Editar tarjeta" });
+    edit.focus();
+    fireEvent.click(edit);
+    const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+    await d.findByLabelText("Cupo total");
+    api.account.get.mockImplementation(async () => detailOf({ ...card, isArchived: true }));
+    api.card.summary.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(d.getByRole("button", { name: "Archivar" }));
+    expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
+    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+  });
+
+  it("F34: a Ver compra that fails after another dialog opened shows no error toast", async () => {
+    let fail!: (e: unknown) => void;
+    api.tx.get.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Nueva compra en cuotas" }));
+    await screen.findByRole("dialog", { name: "Nueva transacción" });
+    await act(async () => fail(new ApiError("INTERNAL", "x")));
+    await pause(50);
+    expect(screen.queryByText("Algo salió mal. Intenta de nuevo.")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
   });
 });

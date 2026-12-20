@@ -1,4 +1,4 @@
-import { useId, type Ref } from "react";
+import { Fragment, useId, useImperativeHandle, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, InboxIcon, InfoIcon, TriangleAlert } from "lucide-react";
 import type { CardCycleDto, CardLimitState, CardPlanDto, CardSummaryDto } from "@mr-krabs/api-client";
@@ -158,6 +158,7 @@ export function PlansCard({
   busy,
   onView,
   planRef,
+  reveal,
 }: {
   plans: CardPlanDto[];
   categoryName: (id: string) => string | undefined;
@@ -165,12 +166,15 @@ export function PlansCard({
   onView: (plan: CardPlanDto) => void;
   /** Rows are found by `data-plan-id` for focus after a save or delete (DEC-112). */
   planRef?: Ref<HTMLDivElement>;
+  /** Brings an unrendered plan into the window (past 50), so focus can reach it; says whether it scrolled. */
+  reveal?: Ref<(index: number) => boolean>;
 }) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const titleId = useId();
   // Past 50 plans only the rows near the window render (cards.md "Scrolling", R3).
   const rows = useWindowRows<HTMLTableSectionElement>(plans.length, ROW_HEIGHT);
+  useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
     <div ref={planRef} className="bg-card flex flex-col gap-3 rounded-lg border p-4" aria-busy={busy || undefined}>
       <h3 id={titleId} className="text-sm font-medium">
@@ -193,12 +197,13 @@ export function PlansCard({
             </tr>
           </thead>
           <tbody ref={rows.ref}>
-            {rows.padTop > 0 && <tr aria-hidden style={{ height: rows.padTop }} />}
-            {rows.indices.map((i) => {
+            {rows.items.map(({ index: i, padBefore }) => {
               const plan = plans[i]!;
               const date = names.dayInText(plan.purchaseDate);
               return (
-                <tr key={plan.entryId} aria-rowindex={i + 2} className="h-9 border-b last:border-b-0">
+                <Fragment key={plan.entryId}>
+                {padBefore > 0 && <tr aria-hidden style={{ height: padBefore }} />}
+                <tr data-window-index={i} aria-rowindex={i + 2} className="h-9 border-b last:border-b-0">
                   <td className="px-2">
                     <button
                       type="button"
@@ -220,6 +225,7 @@ export function PlansCard({
                   <td className="px-2 text-right tabular-nums">{plan.installmentAmount.display}</td>
                   <td className="px-2 text-right tabular-nums">{plan.remaining.display}</td>
                 </tr>
+                </Fragment>
               );
             })}
             {rows.padBottom > 0 && <tr aria-hidden style={{ height: rows.padBottom }} />}

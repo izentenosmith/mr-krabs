@@ -258,6 +258,7 @@ export function TransactionsPage({
           categories={categories}
           budgetMode={budgetMode}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
+          categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
           onDelete={dialog.mode === "edit" ? () => remove(dialog.key, dialog.detail.id) : undefined}
         />

@@ -1,15 +1,17 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { defaultRangeExtractor, useWindowVirtualizer, type Range } from "@tanstack/react-virtual";
 
 /** Lists over 50 rows virtualize with the window (MASTER R3; recurring.md, cards.md "Scrolling"). */
 const VIRTUALIZE_AFTER = 50;
 
 /**
  * The rows of a fixed-height list that the window shows. Up to 50 rows: all of them. Past 50,
- * only those near the window, with spacer heights above and below so the list keeps its length.
+ * only those near the window, with spacer heights so the list keeps its length.
  * The list's offset from the page top is re-measured when the layout moves (a banner).
  * `scrollToIndex` brings a row into the window, so focus can reach one that isn't rendered; it
  * says whether it scrolled (only a virtualized list does).
+ * A row marked `data-window-index={i}` that holds focus stays rendered while the window scrolls
+ * away from it (cards.md "Scrolling"); `items` then has a gap before the rows after it.
  */
 export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: number) {
   const virtual = count > VIRTUALIZE_AFTER;
@@ -23,11 +25,36 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     observer?.observe(document.body);
     return () => observer?.disconnect();
   }, [virtual]);
+  // The focused row's index, kept in the range the virtualizer renders.
+  const pinned = useRef<number | null>(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!virtual || !box) return;
+    const onIn = (e: FocusEvent) => {
+      const row = (e.target as Element | null)?.closest("[data-window-index]");
+      pinned.current = row ? Number(row.getAttribute("data-window-index")) : null;
+    };
+    const onOut = (e: FocusEvent) => {
+      if (!box.contains(e.relatedTarget as Node | null)) pinned.current = null;
+    };
+    box.addEventListener("focusin", onIn);
+    box.addEventListener("focusout", onOut);
+    return () => {
+      box.removeEventListener("focusin", onIn);
+      box.removeEventListener("focusout", onOut);
+    };
+  }, [virtual]);
+  const rangeExtractor = useCallback((range: Range) => {
+    const base = defaultRangeExtractor(range);
+    const p = pinned.current;
+    return p === null || p >= range.count || base.includes(p) ? base : [...base, p].sort((a, b) => a - b);
+  }, []);
   const virtualizer = useWindowVirtualizer({
     count,
     estimateSize: () => rowHeight,
     overscan: 10,
     scrollMargin,
+    rangeExtractor,
     enabled: virtual,
   });
   const scrollToIndex = useCallback(
@@ -38,15 +65,24 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     },
     [virtual, count, virtualizer],
   );
-  if (!virtual) return { ref, scrollToIndex, indices: Array.from({ length: count }, (_, i) => i), padTop: 0, padBottom: 0 };
-  const items = virtualizer.getVirtualItems();
-  const first = items[0];
-  const last = items.at(-1);
+  if (!virtual) {
+    const indices = Array.from({ length: count }, (_, i) => i);
+    return { ref, scrollToIndex, indices, items: indices.map((index) => ({ index, padBefore: 0 })), padTop: 0, padBottom: 0 };
+  }
+  const virtualItems = virtualizer.getVirtualItems();
+  let end = scrollMargin;
+  const items = virtualItems.map((v) => {
+    const item = { index: v.index, padBefore: v.start - end };
+    end = v.end;
+    return item;
+  });
+  const last = virtualItems.at(-1);
   return {
     ref,
     scrollToIndex,
     indices: items.map((i) => i.index),
-    padTop: first ? first.start - scrollMargin : 0,
+    items,
+    padTop: items[0]?.padBefore ?? 0,
     padBottom: last ? virtualizer.getTotalSize() - (last.end - scrollMargin) : 0,
   };
 }

@@ -26,13 +26,14 @@ export function AppLayout() {
     shown.current = path;
     const box = main.current;
     if (!box) return;
-    // Done once focus survived or moved, or the title took it.
+    // Done once focus survived or moved, or the page rendered its title (which takes focus
+    // when it is focusable, `tabindex=-1`).
     const land = () => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return true;
-      const heading = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
-      heading?.focus();
-      return !!heading;
+      const title = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
+      title?.focus();
+      return !!title || !!box.querySelector("h2");
     };
     // After the new page has rendered; a page still loading renders its title later.
     let observer: MutationObserver | undefined;

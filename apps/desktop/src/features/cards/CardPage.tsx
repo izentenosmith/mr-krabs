@@ -22,6 +22,9 @@ import { today } from "@/lib/period";
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
 
 /** Codes that mean this id is not (or no longer) a card the page can show (cards.md States). */
+/** Frames to wait for a scrolled-in plan's row to render before giving up on it. */
+const REVEAL_FRAMES = 10;
+
 const gone = (error: unknown) => {
   const code = ApiError.from(error).code;
   return code === "NOT_FOUND" || code === "VALIDATION";
@@ -63,17 +66,35 @@ export function CardPage({ accountId }: { accountId: string }) {
   const plansBox = useRef<HTMLDivElement>(null);
   const plans = useMemo(() => summary.data?.plans ?? [], [summary.data]);
   const planIds = useMemo(() => plans.map((p) => p.entryId), [plans]);
+  // Past 50 plans a listed plan may be outside the window: it is scrolled in, then focused.
+  const revealPlan = useRef<(index: number) => boolean>(null);
   const focusAfter = useFocusAfterRefetch(planIds, summary.dataUpdatedAt, (id) => {
-    const el = plansBox.current?.querySelector<HTMLElement>(`[data-plan-id="${CSS.escape(id)}"]`);
-    el?.focus();
-    return !!el;
+    const find = () => plansBox.current?.querySelector<HTMLElement>(`[data-plan-id="${CSS.escape(id)}"]`);
+    const el = find();
+    if (el) {
+      el.focus();
+      return true;
+    }
+    const at = planIds.indexOf(id);
+    if (at < 0 || !revealPlan.current?.(at)) return false;
+    const attempt = (left: number) => {
+      const shown = find();
+      if (shown) shown.focus();
+      else if (left > 0) requestAnimationFrame(() => attempt(left - 1));
+      else focusNew();
+    };
+    requestAnimationFrame(() => attempt(REVEAL_FRAMES));
+    return true;
   });
   // With the controls hidden (the card is gone) the page title takes focus (R11 d).
   const focusNew = () => (newButton.current ?? title.current)?.focus();
   const focusEdit = () => (editButton.current ?? title.current)?.focus();
 
+
+  const [dialog, setDialog] = useState<Dialog>(null);
   // The card went away while the page showed it (an edit to a non-card, an archive, the other
-  // device): its controls unmount, and focus left on the body goes to the title (R11 d).
+  // device): its controls unmount, and focus left on the body goes to the title (R11 d) — also
+  // when a dialog open at that moment closes, its opener gone with the controls.
   const wasLive = useRef(false);
   useEffect(() => {
     if (account && !isGone) wasLive.current = true;
@@ -85,9 +106,7 @@ export function CardPage({ accountId }: { accountId: string }) {
       if (!active || active === document.body || !active.isConnected) title.current?.focus();
     }, 0);
     return () => clearTimeout(timer);
-  }, [isGone]);
-
-  const [dialog, setDialog] = useState<Dialog>(null);
+  }, [isGone, dialog]);
   // Every open, close and "Ver compra" counts; a detail answering for an older one is dropped (R9).
   const latest = useRef(0);
   const open = (next: Exclude<Dialog, null>) => {
@@ -174,13 +193,20 @@ export function CardPage({ accountId }: { accountId: string }) {
             {t("cards.goHome")}
           </Button>
         </div>
-      ) : detail.isError ? (
-        <LoadError error={detail.error} onRetry={() => void detail.refetch()} />
+      ) : detail.isError && !detail.data ? (
+        // A first load that failed; a failed refetch keeps what is shown (R9). One retry asks both.
+        <LoadError
+          error={detail.error}
+          onRetry={() => {
+            void detail.refetch();
+            if (summary.isError) void summary.refetch();
+          }}
+        />
       ) : summary.isPending ? (
         <p className="text-muted-foreground text-sm" aria-busy>
           {t("shell.loading")}
         </p>
-      ) : summary.isError ? (
+      ) : summary.isError && !summary.data ? (
         isNotImplemented(summary.error) ? (
           <NotAvailable />
         ) : (
@@ -196,6 +222,7 @@ export function CardPage({ accountId }: { accountId: string }) {
             busy={refetching}
             onView={(plan) => void view(plan)}
             planRef={plansBox}
+            reveal={revealPlan}
           />
         </>
       )}

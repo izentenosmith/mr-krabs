@@ -725,3 +725,31 @@ describe("U1 transaction dialog M4 types — remediation", () => {
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("U1 transaction dialog M4 types — iteration 2 remediation", () => {
+  it("F28: Transacciones' read-only summary names an archived category by its stored name", async () => {
+    api.category.tree.mockImplementation(async (q: { kind: "expense" | "income" }) =>
+      q.kind === "income" ? trees.income : [{ ...node("c1", "expense", "Hogar"), isArchived: true }, node("c3", "expense", "Intereses")],
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("row", { name: /Refrigerador/ }));
+    const d = within(await screen.findByRole("dialog"));
+    await d.findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.");
+    expect(await d.findByText("Hogar")).toBeInTheDocument();
+  });
+
+  it("F36: the preview is asked exactly 300 ms after the last change", async () => {
+    renderPage();
+    const d = await openInstallments();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fillPurchase(d);
+      act(() => vi.advanceTimersByTime(299));
+      expect(api.installment.preview).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1));
+      expect(api.installment.preview).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
