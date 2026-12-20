@@ -1170,16 +1170,20 @@ describe("Iteration 2 minors", () => {
   });
 
   describe("past 50 rows (virtualized, R3)", () => {
-    const scrollTo = async (y: number) => {
+    // jsdom has no layout or scrolling: moving scrollY and firing scroll is what a browser does.
+    const setScroll = (y: number) => {
       Object.defineProperty(window, "scrollY", { value: y, configurable: true });
       Object.defineProperty(window, "pageYOffset", { value: y, configurable: true });
-      await act(async () => window.dispatchEvent(new Event("scroll")));
+      window.dispatchEvent(new Event("scroll"));
     };
-    // jsdom has no layout or scrolling: window.scrollTo moves scrollY and fires scroll, as a browser.
+    /** The user scrolls: the test awaits it, so it is wrapped in act. */
+    const scrollTo = (y: number) => act(async () => setScroll(y));
     beforeEach(() => {
       // ... and the document is as tall as its rows, so a scroll is not clamped to the top.
       Object.defineProperty(document.documentElement, "scrollHeight", { value: 100_000, configurable: true });
-      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => void scrollTo(opts.top ?? 0)) as never);
+      // The app scrolls (router scroll restoration, a reveal) from inside React's own work: no act
+      // here, since an un-awaited act overlapping React's leaves its act queue open for later tests.
+      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => setScroll(opts.top ?? 0)) as never);
     });
     afterEach(async () => {
       await scrollTo(0);
