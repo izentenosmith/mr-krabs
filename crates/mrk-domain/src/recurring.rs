@@ -314,13 +314,19 @@ impl Recurrence {
 
     /// Every occurrence from `from` (an occurrence) up to `to`, both inclusive.
     pub fn occurrences(self, from: Date, to: Date) -> Vec<Date> {
+        self.occurrences_capped(from, to, usize::MAX)
+    }
+
+    /// The first `max` occurrences from `from` (an occurrence) up to `to`, both inclusive:
+    /// the work is bounded by `max`, however far back `from` is.
+    pub fn occurrences_capped(self, from: Date, to: Date, max: usize) -> Vec<Date> {
         let mut out = Vec::new();
         let mut k = 0;
-        while let Some(d) = self.step(from, k) {
-            if d > to {
-                break;
+        while out.len() < max {
+            match self.step(from, k) {
+                Some(d) if d <= to => out.push(d),
+                _ => break,
             }
-            out.push(d);
             k += 1;
         }
         out
@@ -572,6 +578,23 @@ mod tests {
         );
         let leap = r.occurrences(d("2028-01-31"), d("2028-02-29"));
         assert_eq!(texts(leap), ["2028-01-31", "2028-02-29"]);
+    }
+
+    #[test]
+    fn capped_occurrences_stop_at_the_cap_or_the_end() {
+        let w = Recurrence::new(Freq::Weekly, 1, None).unwrap();
+        let got = w.occurrences_capped(d("0001-01-01"), d("2026-12-10"), 3);
+        assert_eq!(texts(got), ["0001-01-01", "0001-01-08", "0001-01-15"]);
+        let short = w.occurrences_capped(d("2026-12-01"), d("2026-12-10"), 100);
+        assert_eq!(texts(short), ["2026-12-01", "2026-12-08"]);
+        assert!(
+            w.occurrences_capped(d("2026-12-01"), d("2026-12-10"), 0)
+                .is_empty()
+        );
+        assert_eq!(
+            w.occurrences(d("2026-12-01"), d("2026-12-10")),
+            w.occurrences_capped(d("2026-12-01"), d("2026-12-10"), usize::MAX)
+        );
     }
 
     #[test]

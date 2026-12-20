@@ -1228,6 +1228,8 @@ export type UpcomingCardDueDto = {
 	date: string,
 	accountId: string,
 	accountName: string,
+	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
+	cardId: string,
 	billed: MoneyDto,
 };
 
@@ -1250,9 +1252,16 @@ export type UpcomingInstallmentDto = {
 	description: string,
 	accountId: string,
 	accountName: string,
+	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
+	cardId: string,
 	number: number,
 	installments: number,
 	amount: MoneyDto,
+	/**
+	 *  Its card's payment is also listed (same account, same date), and that payment's
+	 *  billed amount includes it ("Incluida en el pago de {tarjeta}.", X-102).
+	 */
+	paymentListed: boolean,
 };
 
 export type UpcomingItemDto = 

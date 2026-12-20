@@ -16,7 +16,7 @@ use crate::api::{
     AccountKind, BudgetMode, CardCycleDto, CardLimitState, CardPlanDto, CardSectionDto,
     CardSectionState, CardSummaryDto, CardSummaryQuery, ExcludedDto, InstallmentDto,
     InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
-    MoneyInput, PercentDto, TxDetailDto, TxKind,
+    MoneyInput, PercentDto, TxDetailDto, TxKind, UpcomingCardDueDto, UpcomingInstallmentDto,
 };
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
@@ -429,16 +429,83 @@ impl App {
 
     /// A card's statement and due days; a linked section uses its card's (one statement).
     fn card_days(&self, card: &AccountRow) -> Result<Option<CardDays>, ApiError> {
-        let parent = self
-            .store
-            .accounts()?
-            .into_iter()
-            .find(|a| a.linked_account_id.as_deref() == Some(card.id.as_str()));
-        let owner = parent.as_ref().unwrap_or(card);
-        match (owner.statement_day, owner.due_day) {
-            (Some(s), Some(d)) => Ok(Some(CardDays::new(s, d).map_err(ApiError::internal)?)),
-            _ => Ok(None),
+        days_of(card_owner(card, &self.store.accounts()?))
+    }
+
+    /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's next
+    /// payment with its billed amount (DEC-116), listed when billed is positive, and each
+    /// installment whose due date falls in the horizon, saying whether its card's payment is
+    /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
+    /// has no due date: neither is listed.
+    pub(crate) fn upcoming_cards(
+        &self,
+        today: &str,
+        end: &str,
+    ) -> Result<(Vec<UpcomingCardDueDto>, Vec<UpcomingInstallmentDto>), ApiError> {
+        let accounts = self.store.accounts()?;
+        let card_kind = wire(AccountKind::CreditCard);
+        let cards: Vec<&AccountRow> = accounts.iter().filter(|a| a.kind == card_kind).collect();
+        let ids: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
+        let book = CardBook::load(self, &ids, today)?;
+        let mut dues = Vec::new();
+        let mut installments = Vec::new();
+        for card in cards {
+            let owner = card_owner(card, &accounts);
+            let Some(days) = days_of(owner)? else {
+                continue;
+            };
+            let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
+            let billed = book.billed(card, &cycle, today)?;
+            if cycle.due.as_str() <= end && billed.minor > 0 {
+                dues.push(UpcomingCardDueDto {
+                    date: cycle.due,
+                    account_id: card.id.clone(),
+                    account_name: card.name.clone(),
+                    card_id: owner.id.clone(),
+                    billed: MoneyDto::from_money(billed),
+                });
+            }
+            for (plan, entry_id) in book.plans.iter().filter(|(p, _)| p.account_id == card.id) {
+                let mut due = Vec::new();
+                for i in book.installments.iter().filter(|i| i.plan_id == plan.id) {
+                    let date = days.due_in(&i.due_month).map_err(ApiError::internal)?;
+                    if today <= date.as_str() && date.as_str() <= end {
+                        due.push((date, i));
+                    }
+                }
+                if due.is_empty() {
+                    continue;
+                }
+                let currency = currency_code(&plan.currency_code)?;
+                let description = self
+                    .store
+                    .entry(entry_id)?
+                    .ok_or_else(|| ApiError::internal("missing purchase entry"))?
+                    .description;
+                for (date, i) in due {
+                    installments.push(UpcomingInstallmentDto {
+                        date,
+                        plan_id: plan.id.clone(),
+                        entry_id: entry_id.clone(),
+                        description: description.clone(),
+                        account_id: card.id.clone(),
+                        account_name: card.name.clone(),
+                        card_id: owner.id.clone(),
+                        number: u8::try_from(i.number).map_err(ApiError::internal)?,
+                        installments: u8::try_from(plan.installments)
+                            .map_err(ApiError::internal)?,
+                        amount: MoneyDto::from_money(Money::new(i.amount_minor, currency)),
+                        payment_listed: false,
+                    });
+                }
+            }
         }
+        for i in &mut installments {
+            i.payment_listed = dues
+                .iter()
+                .any(|d| d.account_id == i.account_id && d.date == i.date);
+        }
+        Ok((dues, installments))
     }
 
     fn check_plan(&self, input: &PlanInput<'_>) -> Result<CheckedPlan, ApiError> {
@@ -677,6 +744,13 @@ impl CardBook {
             .collect()
     }
 
+    /// What `cycle` bills on an account on `as_of` (DEC-102 Q4, DEC-116).
+    fn billed(&self, account: &AccountRow, cycle: &Cycle, as_of: &str) -> Result<Money, ApiError> {
+        let currency = currency_code(&account.currency_code)?;
+        let legs = self.legs_of(&account.id, as_of);
+        card::billed(cycle, &legs, &self.due_of(&account.id)?, currency).map_err(ApiError::internal)
+    }
+
     /// Used, closed cycle and open cycle of one account on `as_of`.
     fn part(
         &self,
@@ -690,9 +764,8 @@ impl CardBook {
         let Some(days) = days else {
             return Ok((used, None, None));
         };
-        let due = self.due_of(&account.id)?;
         let cycle = |c: Cycle| -> Result<CardCycleDto, ApiError> {
-            let billed = card::billed(&c, &legs, &due, currency).map_err(ApiError::internal)?;
+            let billed = self.billed(account, &c, as_of)?;
             Ok(CardCycleDto {
                 from: c.from,
                 to: c.to,
@@ -761,6 +834,23 @@ impl CardBook {
             ))
         });
         Ok(out)
+    }
+}
+
+/// The card whose page and days an account goes by: the CLP card a linked section belongs
+/// to, else the account itself.
+fn card_owner<'a>(card: &'a AccountRow, accounts: &'a [AccountRow]) -> &'a AccountRow {
+    accounts
+        .iter()
+        .find(|a| a.linked_account_id.as_deref() == Some(card.id.as_str()))
+        .unwrap_or(card)
+}
+
+/// A card's statement and due days, if both are set.
+fn days_of(owner: &AccountRow) -> Result<Option<CardDays>, ApiError> {
+    match (owner.statement_day, owner.due_day) {
+        (Some(s), Some(d)) => Ok(Some(CardDays::new(s, d).map_err(ApiError::internal)?)),
+        _ => Ok(None),
     }
 }
 
