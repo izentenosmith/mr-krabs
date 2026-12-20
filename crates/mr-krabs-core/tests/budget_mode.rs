@@ -4,27 +4,60 @@
 
 use mr_krabs_core::commands::dispatch;
 use mr_krabs_core::seed::seed_id;
+use std::path::PathBuf;
+
 use mr_krabs_core::{ApiError, App, ErrorCode};
+use mrk_store::Store;
 use serde_json::{Value, json};
 
 struct Env {
     app: App,
+    /// The database file, for tests that read or write rows no command can (`Env::on_disk`).
+    path: Option<PathBuf>,
 }
 
 impl Env {
     fn bare() -> Self {
         Self {
             app: App::open_in_memory().unwrap(),
+            path: None,
         }
     }
 
-    fn new() -> Self {
-        let mut env = Self::bare();
-        env.ok(
+    fn onboard(mut self) -> Self {
+        self.ok(
             "household_create",
             json!({ "input": { "name": "Casa", "myName": "Yo", "baseCurrency": "CLP" } }),
         );
-        env
+        self
+    }
+
+    fn new() -> Self {
+        Self::bare().onboard()
+    }
+
+    /// An onboarded app on a fresh temp file, so a second connection can reach its rows.
+    fn on_disk(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("mrk-b1-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mrkrabs.sqlite");
+        Self {
+            app: App::open(&path).unwrap(),
+            path: Some(path),
+        }
+        .onboard()
+    }
+
+    fn raw(&self) -> Store {
+        Store::open(self.path.as_ref().unwrap()).unwrap()
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        self.raw()
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
     }
 
     fn call(&mut self, name: &str, args: Value) -> Result<Value, ApiError> {
@@ -544,4 +577,117 @@ fn req39_edge_settings_update_refusals_and_no_op() {
         json!({ "input": { "budgetMode": "at_purchase" } }),
     );
     assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+// ───────────────────────────── remediation (iteration 1) ─────────────────────────────
+
+/// F3: an installment whose stored due month does not parse makes its plan report at
+/// purchase; every report still answers.
+#[test]
+fn f3_an_unparsable_due_month_places_the_plan_at_purchase() {
+    let mut env = Env::on_disk("f3");
+    let card = env.card("CLP", "household");
+    env.purchase(fridge(&card, PER));
+    env.raw()
+        .connection()
+        .execute_batch("UPDATE installment SET due_month = '2027-13' WHERE number = 3")
+        .unwrap();
+    let y26 = env.matrix(2026, "combined");
+    assert_eq!(expense_actuals(&y26)[10..], [627_000, 0]);
+    assert_eq!(expense_actuals(&env.matrix(2027, "combined")), [0; 12]);
+    env.calendar("2027-03", "combined");
+    env.cash_flow("2026-01", "2027-12");
+    env.spending("2027-01", "2027-12");
+}
+
+/// F5, F7: a new mode adds one household change for budget_mode; `{}` and the same mode
+/// add none, and `{}` keeps a mode that is not the default.
+#[test]
+fn f5_settings_update_logs_one_change_and_no_op_logs_none() {
+    let mut env = Env::on_disk("f5");
+    let changes =
+        |env: &Env| env.count("SELECT count(*) FROM change_log WHERE entity = 'household'");
+    let before = changes(&env);
+    env.ok(
+        "settings_update",
+        json!({ "input": { "budgetMode": "at_purchase" } }),
+    );
+    assert_eq!(changes(&env), before + 1);
+    assert_eq!(
+        env.count(
+            "SELECT count(*) FROM change_log WHERE entity = 'household' \
+             AND fields_json LIKE '%budget_mode%' AND fields_json NOT LIKE '%locale%'"
+        ),
+        1
+    );
+    assert_eq!(
+        env.ok("settings_update", json!({ "input": {} }))["budgetMode"],
+        "at_purchase"
+    );
+    env.ok(
+        "settings_update",
+        json!({ "input": { "budgetMode": "at_purchase" } }),
+    );
+    assert_eq!(changes(&env), before + 1);
+    assert_eq!(
+        env.ok("settings_get", json!({}))["budgetMode"],
+        "at_purchase"
+    );
+}
+
+/// F12: the store loads the plans dated in the range or with a live installment due in it,
+/// and none whose plan, entry or only in-range installment is deleted.
+#[test]
+fn f12_plans_for_report_filters_dates_and_deleted_rows() {
+    let mut env = Env::on_disk("f12");
+    let card = env.card("CLP", "household");
+    env.purchase(fridge(&card, PER));
+    let plans = |env: &Env, from: &str, to: &str| {
+        env.raw()
+            .plans_for_report(&format!("{from}-01"), &format!("{to}-28"), from, to)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(plans(&env, "2026-11", "2026-11"), 1, "dated in range");
+    assert_eq!(plans(&env, "2027-05", "2027-05"), 1, "last installment");
+    assert_eq!(plans(&env, "2027-06", "2027-12"), 0, "after the schedule");
+    assert_eq!(plans(&env, "2026-01", "2026-10"), 0, "before the purchase");
+    env.raw()
+        .connection()
+        .execute_batch("UPDATE installment SET deleted = 1 WHERE number = 6")
+        .unwrap();
+    assert_eq!(plans(&env, "2027-05", "2027-05"), 0, "deleted installment");
+    env.raw()
+        .connection()
+        .execute_batch("UPDATE journal_entry SET deleted = 1 WHERE kind = 'installment_purchase'")
+        .unwrap();
+    assert_eq!(plans(&env, "2026-11", "2027-04"), 0, "deleted entry");
+    env.raw()
+        .connection()
+        .execute_batch(
+            "UPDATE journal_entry SET deleted = 0 WHERE kind = 'installment_purchase'; \
+             UPDATE installment_plan SET deleted = 1",
+        )
+        .unwrap();
+    assert_eq!(plans(&env, "2026-11", "2027-04"), 0, "deleted plan");
+}
+
+/// F13: deleting a per-installment purchase removes it from every month; restoring it brings
+/// its installments back.
+#[test]
+fn f13_delete_and_restore_a_per_installment_purchase() {
+    let mut env = Env::new();
+    let card = env.card("CLP", "household");
+    let id = env.purchase(fridge(&card, PER))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    env.ok("tx_delete", json!({ "id": id }));
+    assert_eq!(expense_actuals(&env.matrix(2026, "combined")), [0; 12]);
+    assert_eq!(expense_actuals(&env.matrix(2027, "combined")), [0; 12]);
+    env.ok("tx_restore", json!({ "id": id }));
+    assert_eq!(
+        expense_actuals(&env.matrix(2027, "combined"))[..6],
+        [104_500, 104_500, 104_500, 104_500, 104_500, 0]
+    );
 }

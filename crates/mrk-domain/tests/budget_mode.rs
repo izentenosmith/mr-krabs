@@ -200,6 +200,41 @@ fn unequal_installments_follow_their_own_amounts() {
     assert_eq!(interest[3] + interest[4], 1);
 }
 
+/// F8: the legs split largest first: the larger leg takes its largest-remainder parts of each
+/// installment, the smaller one what is left.
+#[test]
+fn the_larger_leg_takes_its_parts_first() {
+    let c = clp(33_500);
+    let schedule = [("2026-02", c), ("2026-03", c), ("2026-04", c)];
+    let mut d = data();
+    let mode = BudgetMode::PerInstallment;
+    purchase(
+        &mut d,
+        "p",
+        "2026-01-05",
+        clp(100_000),
+        clp(500),
+        &schedule,
+        mode,
+    );
+    assert_eq!(row(&d, 2026, "home")[1..4], [33_334, 33_333, 33_333]);
+    assert_eq!(row(&d, 2026, "interest")[1..4], [166, 167, 167]);
+
+    // The interest leg larger than the price: it goes first.
+    let mut d = data();
+    purchase(
+        &mut d,
+        "p",
+        "2026-01-05",
+        clp(500),
+        clp(100_000),
+        &schedule,
+        mode,
+    );
+    assert_eq!(row(&d, 2026, "interest")[1..4], [33_334, 33_333, 33_333]);
+    assert_eq!(row(&d, 2026, "home")[1..4], [166, 167, 167]);
+}
+
 #[test]
 fn a_part_sits_on_the_purchase_day_clamped_to_its_month() {
     let mut d = data();
@@ -275,6 +310,11 @@ fn a_schedule_that_does_not_fit_its_entry_is_placed_on_the_entry_date() {
             "negative",
             vec![("2026-12", clp(727_000)), ("2027-01", clp(-100_000))],
         ),
+        // F1: a schedule adding up to more than the legs.
+        (
+            "long schedule",
+            vec![("2026-12", clp(400_000)), ("2027-01", clp(400_000))],
+        ),
     ];
     for (name, schedule) in cases {
         let mut d = data();
@@ -288,6 +328,10 @@ fn a_schedule_that_does_not_fit_its_entry_is_placed_on_the_entry_date() {
             BudgetMode::PerInstallment,
         );
         assert_eq!(row(&d, 2026, "variable")[10..], [627_000, 0], "{name}");
+        // F2: the fallback counts in no range without the purchase date.
+        assert_eq!(row(&d, 2027, "variable"), [0; 12], "{name} in 2027");
+        let cf = cash_flow(&d, &viewer(), "2026-12-01", "2027-12-31").unwrap();
+        assert_eq!(cf.total.expense, clp(0), "{name} after the purchase");
     }
 }
 
@@ -415,8 +459,9 @@ proptest! {
     #[test]
     fn calendar_month_total_equals_matrix_actual(p in plan()) {
         for mode in MODES {
-            let (d, _) = plan_data(&p, mode);
-            for year in [p.year, p.year + 1] {
+            let (d, schedule) = plan_data(&p, mode);
+            let last_year: i32 = schedule.last().unwrap().0[..4].parse().unwrap();
+            for year in p.year..=last_year {
                 let m = budget_matrix(&d, &viewer(), year).unwrap();
                 for (i, month) in m.months.iter().enumerate() {
                     let c = month_calendar(&d, &viewer(), &month.month).unwrap();

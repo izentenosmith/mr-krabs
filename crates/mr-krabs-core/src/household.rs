@@ -86,17 +86,19 @@ impl App {
     pub fn settings_update(&mut self, input: SettingsUpdateInput) -> Result<SettingsDto, ApiError> {
         command("settings_update", || {
             let mut h = self.household_row()?;
+            let unchanged = h.budget_mode.clone();
             if let Some(mode) = input.budget_mode {
-                let mode = wire(mode);
-                if mode != h.budget_mode {
-                    h.budget_mode = mode;
-                    self.store.write(|w| {
-                        w.update_household_budget_mode(&h)?;
-                        Ok::<_, ApiError>(())
-                    })?;
-                }
+                h.budget_mode = wire(mode);
             }
-            settings_dto(&h)
+            // The reply is built before the write, so a refusal writes nothing (F4).
+            let dto = settings_dto(&h)?;
+            if h.budget_mode != unchanged {
+                self.store.write(|w| {
+                    w.update_household_budget_mode(&h)?;
+                    Ok::<_, ApiError>(())
+                })?;
+            }
+            Ok(dto)
         })
     }
 

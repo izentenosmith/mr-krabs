@@ -3,6 +3,8 @@
 //! wire DTOs, formatted in Rust (X-17). Inputs are checked here so each refusal names its
 //! field; the report functions check them again.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
     AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
@@ -10,7 +12,7 @@ use mrk_domain::{
     ReportPosting, Scope, TreeRow, Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
-use mrk_store::DatedPosting;
+use mrk_store::{DatedPosting, InstallmentRow};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
@@ -205,8 +207,8 @@ impl App {
     }
 
     /// What a report over the months `first..=last` reads: the live categories and accounts,
-    /// the live postings dated in those months, every live installment plan the report must
-    /// place (dated in them, or with an installment due in them) with all its purchase
+    /// the live postings dated in those months, every live per-installment plan the report
+    /// must place (dated in them, or with an installment due in them) with all its purchase
     /// entry's postings, and, with `budgets`, the months' live budget lines.
     /// `NOT_FOUND` before the household exists.
     fn report_data(
@@ -231,12 +233,19 @@ impl App {
             .collect::<Result<_, ApiError>>()?;
         let (from, to) = (first.first_day(), last.last_day());
         let mut dated = self.store.postings_between(&from, &to)?;
-        let plan_rows =
+        // Only per-installment plans need their schedule: a purchase with no plan in the data
+        // is placed on its date, which is what at_purchase means (F9).
+        let mut plan_rows = Vec::new();
+        for (plan, entry) in
             self.store
-                .plans_for_report(&from, &to, &first.to_string(), &last.to_string())?;
+                .plans_for_report(&from, &to, &first.to_string(), &last.to_string())?
+        {
+            if from_wire::<BudgetMode>(&plan.budget_mode)? == BudgetMode::PerInstallment {
+                plan_rows.push((plan, entry));
+            }
+        }
         // Purchases dated outside the months whose installments fall in them.
-        let loaded: std::collections::BTreeSet<&str> =
-            dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
+        let loaded: BTreeSet<&str> = dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
         let outside: Vec<String> = plan_rows
             .iter()
             .filter(|(_, entry)| !loaded.contains(entry.as_str()))
@@ -245,29 +254,33 @@ impl App {
         dated.extend(self.store.postings_of_entries(&outside)?);
         let postings = dated.iter().map(report_posting).collect::<Result<_, _>>()?;
         let plan_ids: Vec<String> = plan_rows.iter().map(|(p, _)| p.id.clone()).collect();
-        let installments = self.store.installments_of(&plan_ids)?;
+        let mut schedules: BTreeMap<String, Vec<InstallmentRow>> = BTreeMap::new();
+        for i in self.store.installments_of(&plan_ids)? {
+            if !i.deleted {
+                schedules.entry(i.plan_id.clone()).or_default().push(i);
+            }
+        }
         let plans = plan_rows
             .into_iter()
             .map(|(plan, entry_id)| {
                 let currency = currency_code(&plan.currency_code)?;
+                // A due month that does not parse (only sync or a hand edit can store one)
+                // leaves the schedule short, so the plan is placed at purchase (F3).
+                let installments = schedules
+                    .remove(&plan.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|i| {
+                        Some(ReportInstallment {
+                            due_month: Month::parse(&i.due_month).ok()?,
+                            amount: Money::new(i.amount_minor, currency),
+                        })
+                    })
+                    .collect();
                 Ok(ReportPlan {
                     entry_id,
-                    budget_mode: match from_wire::<BudgetMode>(&plan.budget_mode)? {
-                        BudgetMode::AtPurchase => report::BudgetMode::AtPurchase,
-                        BudgetMode::PerInstallment => report::BudgetMode::PerInstallment,
-                    },
-                    installments: installments
-                        .iter()
-                        .filter(|i| i.plan_id == plan.id && !i.deleted)
-                        .map(|i| {
-                            Ok(ReportInstallment {
-                                due_month: Month::parse(&i.due_month).map_err(|_| {
-                                    ApiError::internal(format!("due month {:?}", i.due_month))
-                                })?,
-                                amount: Money::new(i.amount_minor, currency),
-                            })
-                        })
-                        .collect::<Result<_, ApiError>>()?,
+                    budget_mode: report::BudgetMode::PerInstallment,
+                    installments,
                 })
             })
             .collect::<Result<_, ApiError>>()?;
