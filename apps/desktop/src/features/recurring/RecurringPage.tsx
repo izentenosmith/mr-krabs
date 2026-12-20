@@ -134,16 +134,20 @@ export function RecurringPage() {
   const revealSince = useRef<(index: number) => boolean>(null);
   const latest = useRef({ rules: rules.data, since: since.data });
   latest.current = { rules: rules.data, since: since.data };
-  /** A dialog's `onCloseAutoFocus`: Radix calls it once the dialog has unmounted. Focus rests on
-   *  its opener while the refetch runs, or the page title if the opener is gone (R6, R11 d);
-   *  unless focus is already somewhere (a target placed, or the user moved it: R10). */
-  const restOn = (opener: HTMLElement) => (event: Event) => {
-    event.preventDefault(); // Radix would focus a trigger these dialogs do not have: the body
+  /** A dialog closed: focus rests on its opener while the refetch runs, or the page title if the
+   *  opener is gone (R6, R11 d); unless focus is already somewhere (a target placed, or the user
+   *  moved it: R10). */
+  const rest = (opener: HTMLElement) => {
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
     resting.current = opener;
     if (opener.isConnected) opener.focus();
     else focusPageTitle();
+  };
+  /** A dialog's `onCloseAutoFocus`, which Radix calls in a timeout after the dialog unmounts. */
+  const restOn = (opener: HTMLElement) => (event: Event) => {
+    event.preventDefault(); // Radix would focus a trigger these dialogs do not have: the body
+    rest(opener);
   };
   /** The opener focus rests on, until focus goes anywhere else. */
   const resting = useRef<HTMLElement | null>(null);
@@ -161,6 +165,16 @@ export function RecurringPage() {
   const [occurrenceDialog, setOccurrenceDialog] = useState<OccurrenceDialog | null>(null);
   const occurrenceWriting = useRef(false);
   useRefetchFailureToast([rules, since], !!occurrenceDialog);
+  // The commit that removes a dialog already rests focus on its opener, before the browser paints
+  // the body; Radix's close focus (restOn) only follows it. One dialog replacing another (the
+  // editor's Eliminar opening its confirm) is not a close.
+  const openerShown = editor?.opener ?? confirm?.opener ?? occurrenceDialog?.opener ?? null;
+  const lastOpener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const closed = lastOpener.current;
+    lastOpener.current = openerShown;
+    if (closed && !openerShown) rest(closed);
+  });
 
   const ruleById = useMemo(() => new Map(rules.data?.map((r) => [r.id, r]) ?? []), [rules.data]);
   const accountsTextOf = useCallback(

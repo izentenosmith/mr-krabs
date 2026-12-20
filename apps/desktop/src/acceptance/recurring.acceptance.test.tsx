@@ -1316,6 +1316,23 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
 
   const title = () => screen.getByRole("heading", { level: 2, name: "Recurrentes" });
 
+  it("D2: focus is on the opener in the same commit that removes the dialog, before any timer runs", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSkip!: () => void;
+    api.recurring.skip.mockImplementation(() => new Promise<void>((r) => (answerSkip = r)));
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(answerSkip).toBeTypeOf("function"));
+    await act(async () => answerSkip()); // flushes React's work; Radix's close timeout has not run
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(skip).toHaveFocus();
+  });
+
+
   it("D2: when the list that settles first removes the opener's row, focus rests on the title until the rules settle", async () => {
     await page();
     const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
