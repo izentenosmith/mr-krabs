@@ -105,6 +105,8 @@ describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
     vi.resetModules();
     vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.reject("dialog.open not allowed") }));
     const { tauriOpenFile: open } = await import("./transport");
+    const { ApiError: Err } = await import("./errors");
+    await expect(open()).rejects.toBeInstanceOf(Err);
     await expect(open()).rejects.toMatchObject({ code: "INTERNAL", message: "dialog.open not allowed" });
   });
 
