@@ -1,5 +1,5 @@
 //! Onboarding and the app's start-up state (REQ-1): `household_create`, `app_bootstrap`,
-//! `settings_get`.
+//! `settings_get`, `settings_update`.
 
 use mrk_store::{HouseholdRow, MemberRow};
 
@@ -80,13 +80,23 @@ impl App {
         command("settings_get", || settings_dto(&self.household_row()?))
     }
 
-    /// Contract stub (REQ-35) until B1 lands.
-    pub fn settings_update(
-        &mut self,
-        _input: SettingsUpdateInput,
-    ) -> Result<SettingsDto, ApiError> {
+    /// Changes the household settings a patch names (an omitted field stays as it is) and
+    /// returns them. `budgetMode` is the default for new installment plans only: existing
+    /// plans keep their own (DEC-100 Q2). `NOT_FOUND` before onboarding.
+    pub fn settings_update(&mut self, input: SettingsUpdateInput) -> Result<SettingsDto, ApiError> {
         command("settings_update", || {
-            Err(ApiError::not_implemented("settings_update"))
+            let mut h = self.household_row()?;
+            if let Some(mode) = input.budget_mode {
+                let mode = wire(mode);
+                if mode != h.budget_mode {
+                    h.budget_mode = mode;
+                    self.store.write(|w| {
+                        w.update_household_budget_mode(&h)?;
+                        Ok::<_, ApiError>(())
+                    })?;
+                }
+            }
+            settings_dto(&h)
         })
     }
 

@@ -88,6 +88,16 @@ impl Write<'_> {
         )
     }
 
+    /// Stores the household's default budget mode for new installment plans (`settings_update`).
+    pub fn update_household_budget_mode(&self, h: &HouseholdRow) -> Result<()> {
+        self.update(
+            "household",
+            &h.id,
+            Visibility::Household,
+            &[("budget_mode", &h.budget_mode)],
+        )
+    }
+
     pub fn insert_member(&self, household_id: &str, m: &MemberRow) -> Result<()> {
         self.insert(
             "member",
