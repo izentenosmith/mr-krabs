@@ -68,7 +68,8 @@ export function UpcomingCard() {
     if (swapped) return retry.current?.focus();
     const links = Array.from(card.current?.querySelectorAll<HTMLElement>("[data-upcoming]") ?? []);
     (links[f] ?? links.at(-1) ?? seeAll.current)?.focus();
-  }, [upcoming.data, swapped]);
+    // `failed`: Reintentar over kept rows goes when a retry succeeds, even with the same data.
+  }, [upcoming.data, swapped, failed]);
 
   return (
     <section
@@ -78,8 +79,8 @@ export function UpcomingCard() {
       onFocus={(e) => {
         const row = (e.target as HTMLElement).closest<HTMLElement>("[data-upcoming]");
         // Focus on another control in the card (Reintentar) still counts as inside it: when that
-        // control goes, the first row takes focus (R11 a).
-        focused.current = row ? Number(row.dataset.index) : (focused.current ?? 0);
+        // control goes, the first row takes focus (R11 a), whichever row had it before.
+        focused.current = row ? Number(row.dataset.index) : 0;
       }}
       onBlur={(e) => {
         // Focus left the region: to another element, or to blank page area (the window still has

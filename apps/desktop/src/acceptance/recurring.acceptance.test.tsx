@@ -161,6 +161,13 @@ const candidate: TxRowDto = {
 };
 
 /** A small stateful fake of R1: rules and pending occurrences. */
+/** `report_upcoming` answering the next occurrence of each rule, in order. */
+const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
+  excluded: [],
+  converted: [],
+  items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
+});
+
 let rules: RecurringRuleDto[];
 let pending: OccurrenceDto[];
 
@@ -909,12 +916,6 @@ describe("Iteration 2 minors", () => {
     expect(api.recurring.upsert.mock.calls[0]![0].recurrence).toEqual({ freq: "monthly", interval: 1, monthDay: null });
   });
 
-  const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
-    excluded: [],
-    converted: [],
-    items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
-  });
-
   it("F23: a Próximos refetch that fails over shown rows keeps them, with Reintentar; focus stays (R9 a)", async () => {
     const qc = testQueryClient();
     api.report.upcoming.mockResolvedValueOnce(upItems(light, salary)).mockRejectedValue(new ApiError("INTERNAL", "x"));
@@ -1380,5 +1381,45 @@ describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it
     await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
     expect(api.recurring.skip).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("fix/recurring-focus: F42, Reintentar over kept rows hands focus to the first row (R11 a)", () => {
+  const failOnce = async (qc: ReturnType<typeof testQueryClient>) => {
+    renderApp("/", qc);
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    await within(card).findByRole("link", { name: "Luz" });
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    return card;
+  };
+
+  it("F42: Reintentar succeeding with the same rows moves focus to the first row, never the body", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming
+      .mockResolvedValueOnce(upItems(light, salary))
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "x"))
+      .mockResolvedValue(upItems(light, salary));
+    const card = await failOnce(qc);
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Luz" })).toHaveFocus());
+  });
+
+  it("F42: a row focused before Reintentar does not pull focus back to it; the first row takes it", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming
+      .mockResolvedValueOnce(upItems(light, salary))
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "x"))
+      .mockResolvedValue(upItems(salary, light));
+    const card = await failOnce(qc);
+    within(card).getByRole("link", { name: "Sueldo" }).focus();
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
+    expect(within(card).getAllByRole("link")[0]).toHaveAccessibleName("Sueldo");
   });
 });
