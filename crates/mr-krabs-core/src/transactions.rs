@@ -2,7 +2,7 @@
 //! the ledger rules in `mrk-domain` and the store's one entry path (design Q1, Q6, Q8).
 //! Opening-balance entries are listed and read here but belong to their account (S4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
     AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
@@ -16,6 +16,7 @@ use crate::accounts::OPENING_BALANCE;
 use crate::api::{
     self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View,
 };
+use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
 use crate::support::{
@@ -24,8 +25,8 @@ use crate::support::{
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-const DESCRIPTION_MAX: usize = 500;
-const MEMO_MAX: usize = 2_000;
+pub(crate) const DESCRIPTION_MAX: usize = 500;
+pub(crate) const MEMO_MAX: usize = 2_000;
 const REGULAR: &str = "regular";
 /// `journal_entry.kind` of an FX exchange (DEC-104 Q10): four legs, read-only once saved.
 const FX_EXCHANGE: &str = "fx_exchange";
@@ -48,8 +49,8 @@ pub(crate) struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
-            if let Some(e) = pending_m4(&input) {
-                return Err(e);
+            if let NewTxInput::InstallmentPurchase(i) = &input {
+                return self.installment_create(i);
             }
             if let NewTxInput::FxExchange(x) = &input {
                 return self.create_fx_exchange(x);
@@ -110,16 +111,37 @@ impl App {
                     .unwrap_or_default()
             });
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let installment: BTreeSet<&str> = entries
+                .iter()
+                .filter(|e| e.kind == INSTALLMENT_PURCHASE)
+                .map(|e| e.id.as_str())
+                .collect();
             let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
-            for p in self.store.postings_of(&ids)?.iter().filter(|p| !p.deleted) {
-                legs.entry(p.entry_id.clone())
-                    .or_default()
-                    .push(stored_leg(p)?);
+            // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
+            let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
+            for p in self
+                .store
+                .postings_of(&ids)?
+                .into_iter()
+                .filter(|p| !p.deleted)
+            {
+                if installment.contains(p.entry_id.as_str()) {
+                    rows.entry(p.entry_id.clone()).or_default().push(p);
+                } else {
+                    legs.entry(p.entry_id.clone())
+                        .or_default()
+                        .push(stored_leg(&p)?);
+                }
             }
             let names = self.names()?;
             let items = entries
                 .iter()
                 .map(|e| {
+                    if e.kind == INSTALLMENT_PURCHASE {
+                        let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+                        let n = self.installment_count(&e.id)?;
+                        return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
+                    }
                     let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
                     tx_row(e, legs, query.account_id.as_deref(), &names)
                 })
@@ -130,12 +152,20 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
-            if let Some(e) = pending_m4(&input) {
-                return Err(e);
-            }
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
+            }
+            // DEC-109: an installment purchase is read-only; delete and re-enter it.
+            if entry.kind == INSTALLMENT_PURCHASE
+                || matches!(input, NewTxInput::InstallmentPurchase(_))
+            {
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    "type",
+                    "notEditable",
+                    "an installment purchase cannot be edited",
+                ));
             }
             // Locked before anything else: a reconciled entry answers CONFLICT whatever the
             // edit, header-only included (X-6 F1).
@@ -226,6 +256,10 @@ impl App {
                 return Ok(());
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
+            if entry.kind == INSTALLMENT_PURCHASE {
+                self.check_installment_restorable(&entry.id)?;
+                return self.set_deleted(&entry, &legs, false);
+            }
             if entry.kind == FX_EXCHANGE {
                 let x = FxExchange::of_legs(&legs).map_err(internal)?;
                 let postings = x.postings().map_err(internal)?;
@@ -356,6 +390,9 @@ impl App {
                     },
                     vis,
                 )?;
+            }
+            if entry.kind == INSTALLMENT_PURCHASE {
+                self.set_plan_deleted(w, &entry.id, deleted, vis)?;
             }
             self.ensure_balances(false)
         })?;
@@ -594,6 +631,9 @@ impl App {
 
     pub(crate) fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
         let (entry, legs) = self.stored_entry(id)?;
+        if entry.kind == INSTALLMENT_PURCHASE {
+            return self.installment_detail(id);
+        }
         if entry.kind == FX_EXCHANGE {
             let x = FxExchange::of_legs(&legs).map_err(internal)?;
             return Ok(TxDetailDto {
@@ -714,6 +754,7 @@ pub(crate) fn tx_row(
         counter_account_id,
         amount: row_amount(kind, seen.posting.amount)?,
         status: api_status(status),
+        installments: None,
         fx_amounts: if entry.kind == FX_EXCHANGE {
             Some(api::FxAmountsDto {
                 out: MoneyDto::from_money(abs(account_leg.posting.amount)?),
@@ -723,6 +764,67 @@ pub(crate) fn tx_row(
             None
         },
     })
+}
+
+/// An installment purchase's row (pages/transactions.md): on its card, with the card leg
+/// (what the card owes for it, price + interest) and the purchase category; filtered by
+/// categories, the legs that matched, signed as an expense, under the first one's category
+/// (F1, F10).
+fn installment_row(
+    entry: &EntryRow,
+    legs: &[PostingRow],
+    categories: Option<&[String]>,
+    installments: u8,
+    names: &Names,
+) -> Result<TxRowDto, ApiError> {
+    let parts = InstallmentLegs::of(legs)?;
+    let account_id = parts.account.account_id.clone().unwrap_or_default();
+    // The legs the filter matched; when it matches both (a group holding both categories)
+    // the row is their sum, so drill-down rows add up to the report (F10).
+    let matched: Vec<&PostingRow> = match categories {
+        Some(ids) => std::iter::once(parts.price)
+            .chain(parts.interest)
+            .filter(|l| l.category_id.as_ref().is_some_and(|c| ids.contains(c)))
+            .collect(),
+        None => Vec::new(),
+    };
+    let (category_id, minor) = match matched.first() {
+        Some(first) => (
+            first.category_id.clone(),
+            matched
+                .iter()
+                .try_fold(0i64, |sum, l| sum.checked_sub(l.amount_minor))
+                .ok_or_else(|| ApiError::internal("amount out of range"))?,
+        ),
+        None => (parts.price.category_id.clone(), parts.account.amount_minor),
+    };
+    let amount = Money::new(minor, currency_code(&parts.account.currency_code)?);
+    Ok(TxRowDto {
+        id: entry.id.clone(),
+        date: entry.entry_date.clone(),
+        kind: TxKind::Expense,
+        description: entry.description.clone(),
+        account_name: Names::of(&names.accounts, &account_id),
+        account_id,
+        category_name: category_id
+            .as_deref()
+            .map(|c| Names::of(&names.categories, c)),
+        category_id,
+        counter_account_id: None,
+        counter_account_name: None,
+        amount: row_amount(TxKind::Expense, amount)?,
+        status: status_of(parts.account)?,
+        installments: Some(installments),
+        fx_amounts: None,
+    })
+}
+
+/// The status of a stored account leg.
+pub(crate) fn status_of(p: &PostingRow) -> Result<api::LegStatus, ApiError> {
+    stored_leg(p)?
+        .status
+        .map(api_status)
+        .ok_or_else(|| ApiError::internal(format!("account leg {} has no status", p.id)))
 }
 
 /// The row's money: `minor` signed as seen from its account; `display` per MASTER §2 (X-7):
@@ -762,11 +864,7 @@ fn recurring_link(input: &NewTxInput) -> Option<&api::RecurringLinkPatch> {
     }
 }
 
-fn pending_m4(input: &NewTxInput) -> Option<ApiError> {
-    input.pending_m4_part().map(ApiError::not_implemented)
-}
-
-/// `tx_create` and `tx_update` refuse the M4 types with `pending_m4` before checking.
+/// `tx_create` and `tx_update` route the M4 types to their own paths before checking.
 const UNCHECKED_M4: &str = "an M4 transaction type reached check_input";
 
 /// Checks the header and amount, then expands the input into its legs.

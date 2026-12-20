@@ -5,16 +5,17 @@
 
 use std::collections::BTreeMap;
 
+use mrk_domain::card;
 use mrk_domain::{
     AccountInfo, BalanceRow, DomainError, LedgerContext, LegStatus, NewTx, Posting, StoredLeg,
     account_balances, ensure_unlocked, plan_update, validate_civil_date,
 };
-use mrk_money::Money;
+use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, PostingRow, Write};
 
 use crate::api::{
-    AccountDetailDto, AccountDto, AccountInput, AccountListQuery, AccountScope, AccountSummaryDto,
-    OpeningBalanceDto, View, Visibility,
+    AccountDetailDto, AccountDto, AccountInput, AccountKind, AccountListQuery, AccountScope,
+    AccountSummaryDto, OpeningBalanceDto, View, Visibility,
 };
 use crate::household::NAME_MAX;
 use crate::support::{
@@ -66,9 +67,9 @@ impl StoredOpening {
 impl App {
     pub fn account_create(&mut self, input: AccountInput) -> Result<AccountDto, ApiError> {
         command("account_create", || {
-            card_fields_pending(&input)?;
             let me = self.me()?;
-            let (row, opening) = account_from_input(None, &input, &me)?;
+            let (mut row, opening) = account_from_input(None, &input, &me)?;
+            self.set_card_fields(&mut row, &input)?;
             self.store.write(|w| {
                 w.insert_account(&row)?;
                 if let Some(o) = &opening {
@@ -87,10 +88,10 @@ impl App {
         input: AccountInput,
     ) -> Result<AccountDto, ApiError> {
         command("account_update", || {
-            card_fields_pending(&input)?;
             let me = self.me()?;
             let existing = self.live_account(&id)?;
-            let (row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            self.set_card_fields(&mut row, &input)?;
             let stored = self.stored_opening(&id)?;
             let currency_changed = row.currency_code != existing.currency_code;
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
@@ -193,6 +194,99 @@ impl App {
                 })
                 .collect()
         })
+    }
+
+    /// Checks the input's card fields against the account about to be written and the
+    /// household's other accounts (DEC-102 Q4), and sets them on `row`.
+    fn set_card_fields(&self, row: &mut AccountRow, input: &AccountInput) -> Result<(), ApiError> {
+        let is_card = input.kind == AccountKind::CreditCard;
+        let currency = currency_code(&row.currency_code)?;
+        let mut f = Fields::default();
+        if !is_card {
+            for (field, set) in [
+                ("creditLimit", input.credit_limit.is_some()),
+                ("statementDay", input.statement_day.is_some()),
+                ("dueDay", input.due_day.is_some()),
+                ("linkedAccountId", input.linked_account_id.is_some()),
+            ] {
+                if set {
+                    f.add(field, "notACard");
+                }
+            }
+        }
+        for (field, day) in [
+            ("statementDay", input.statement_day),
+            ("dueDay", input.due_day),
+        ] {
+            if day.is_some_and(|d| !card::DAYS.contains(&d)) {
+                f.add(field, "outOfRange");
+            }
+        }
+        let limit = match &input.credit_limit {
+            Some(l) if is_card => {
+                if l.currency != row.currency_code {
+                    return Err(field_error(
+                        ErrorCode::CurrencyMismatch,
+                        "creditLimit",
+                        "currencyMismatch",
+                        "the limit must be in the account's currency",
+                    ));
+                }
+                let c = Currency::built_in(&row.currency_code)
+                    .ok_or_else(|| ApiError::internal("currency checked"))?;
+                let amount = parse_amount("creditLimit", &l.amount, c)?;
+                if amount.minor < 0 {
+                    f.add("creditLimit", "outOfRange");
+                }
+                Some(amount.minor)
+            }
+            _ => None,
+        };
+        // A card holding installment purchases, deleted ones included (their delete can be
+        // undone), stays a card (F5, F11).
+        if !is_card && self.store.account_has_plans(&row.id)? {
+            f.add("kind", "hasInstallments");
+        }
+        let accounts = self.store.accounts()?;
+        // The card this account is the section of, if any.
+        let parent = accounts
+            .iter()
+            .find(|a| a.id != row.id && a.linked_account_id.as_deref() == Some(row.id.as_str()));
+        if let Some(parent) = parent {
+            if !is_card {
+                f.add("kind", "linkedSection");
+            }
+            if parent.currency_code == row.currency_code {
+                f.add("currency", "linkedSection");
+            }
+        }
+        if let (true, Some(target)) = (is_card, input.linked_account_id.as_deref()) {
+            let reason = match accounts.iter().find(|a| a.id == target) {
+                _ if target == row.id => Some("self"),
+                None => Some("notFound"),
+                Some(t) if t.is_archived => Some("archived"),
+                Some(t) if t.kind != wire(AccountKind::CreditCard) => Some("notACard"),
+                Some(t) if t.currency_code == currency.as_str() => Some("sameCurrency"),
+                Some(t) if t.linked_account_id.is_some() || parent.is_some() => Some("chained"),
+                Some(_)
+                    if accounts.iter().any(|a| {
+                        a.id != row.id && a.linked_account_id.as_deref() == Some(target)
+                    }) =>
+                {
+                    Some("alreadyLinked")
+                }
+                Some(_) => None,
+            };
+            if let Some(reason) = reason {
+                f.add("linkedAccountId", reason);
+            }
+        }
+        f.finish()?;
+        row.credit_limit_minor = limit;
+        row.statement_day = input.statement_day.filter(|_| is_card);
+        row.due_day = input.due_day.filter(|_| is_card);
+        row.linked_account_id = input.linked_account_id.clone().filter(|_| is_card);
+        Ok(())
     }
 
     fn live_account(&self, id: &str) -> Result<AccountRow, ApiError> {
@@ -315,6 +409,11 @@ fn account_from_input(
         number_mask,
         is_archived: existing.is_some_and(|a| a.is_archived),
         sort_order: existing.map_or(0, |a| a.sort_order),
+        // Set by `set_card_fields`.
+        credit_limit_minor: None,
+        statement_day: None,
+        due_day: None,
+        linked_account_id: None,
     };
     if let Some(o) = &opening {
         // Expanding checks the date and the legs before anything is written.
@@ -433,15 +532,6 @@ fn remove_opening(w: &Write<'_>, row: &AccountRow, s: StoredOpening) -> Result<(
     Ok(())
 }
 
-/// Card fields are built by K1: until then an input carrying any answers `NOT_IMPLEMENTED`
-/// before anything is read or written, rather than being ignored.
-fn card_fields_pending(input: &AccountInput) -> Result<(), ApiError> {
-    if input.has_card_fields() {
-        return Err(ApiError::not_implemented("card fields"));
-    }
-    Ok(())
-}
-
 fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
     Ok(AccountDto {
         id: a.id.clone(),
@@ -455,10 +545,17 @@ fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
         number_mask: a.number_mask.clone(),
         is_archived: a.is_archived,
         sort_order: sort_order(a.sort_order)?,
-        // Written and read by K1 (DEC-102 Q4); nothing writes them before it.
-        credit_limit: None,
-        statement_day: None,
-        due_day: None,
-        linked_account_id: None,
+        credit_limit: a
+            .credit_limit_minor
+            .map(|minor| {
+                Ok::<_, ApiError>(MoneyDto::from_money(Money::new(
+                    minor,
+                    currency_code(&a.currency_code)?,
+                )))
+            })
+            .transpose()?,
+        statement_day: a.statement_day,
+        due_day: a.due_day,
+        linked_account_id: a.linked_account_id.clone(),
     })
 }

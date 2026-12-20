@@ -79,6 +79,7 @@ const row: TxRowDto = {
   counterAccountName: null,
   amount: { minor: "1", currency: "CLP", display: "−$1.000" },
   status: "pending",
+  installments: null,
 };
 
 let lastClient: QueryClient;
