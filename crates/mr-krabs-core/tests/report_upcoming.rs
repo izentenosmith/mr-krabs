@@ -405,3 +405,37 @@ fn ac7_a_rule_pending_for_decades_lists_at_most_100_occurrences() {
     assert_eq!(items[99]["date"], "1991-11-25");
     assert!(items.iter().all(|i| i["overdue"] == true));
 }
+
+/// AC8 (tyr round 1, F4) — a recurring rule in another currency than the base is listed in its
+/// own currency, unconverted, and counted in `excluded` with the base items left out.
+#[test]
+fn ac8_a_usd_recurring_rule_is_counted_in_excluded() {
+    let mut env = Env::new("2026-12-10");
+    let dollars =
+        env.account(json!({ "name": "Cuenta USD", "kind": "checking", "currency": "USD" }));
+    env.rule(json!({
+        "name": "Hosting", "kind": "subscription",
+        "template": { "type": "expense", "accountId": dollars, "categoryId": household() },
+        "recurrence": monthly(15), "startDate": "2026-12-15",
+        "amount": { "mode": "exact", "amount": usd("12,00") }
+    }));
+    env.rule(rent(&env, "2026-12-05"));
+    let report = env.upcoming(30);
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(
+        rows(items),
+        [
+            row("occurrence", "2026-12-05", "Arriendo"),
+            row("occurrence", "2026-12-15", "Hosting"),
+            row("occurrence", "2027-01-05", "Arriendo"),
+        ]
+    );
+    assert_eq!(items[1]["currency"], "USD");
+    assert_eq!(items[1]["expected"]["amount"]["currency"], "USD");
+    assert_eq!(items[1]["expected"]["amount"]["minor"], "1200");
+    assert_eq!(
+        report["excluded"],
+        json!([{ "currency": "USD", "count": 1 }])
+    );
+    assert_eq!(report["converted"], json!([]));
+}
