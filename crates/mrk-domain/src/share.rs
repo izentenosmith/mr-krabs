@@ -2,6 +2,8 @@
 //! expense between household members and external participants, and the running settle-up
 //! balance between the two members. Pure: core loads the rows and calls these.
 
+use std::collections::BTreeMap;
+
 use mrk_money::{CurrencyCode, Money, MoneyError};
 
 use crate::ledger::EntryKind;
@@ -314,13 +316,121 @@ pub fn shown_mode(total: Money, payer: &str, shares: &[Share]) -> ShownMode {
     }
 }
 
-/// The running net balance per currency between the two members.
+/// The running net balance per currency between the two members (DEC-203 Q11 (1)).
+///
+/// Each member owes the payer of a shared entry their own share; a settlement reduces what its
+/// payer owes. External shares are receivables and never enter it. Currencies are never
+/// converted (DEC-202 Q7). Events run in (date, id) order; the open lists restart whenever the
+/// balance is exactly zero. Balances come back ordered by currency code.
 pub fn settle_up(
-    _members: [&str; 2],
-    _entries: &[SharedEntry],
-    _settlements: &[Settlement],
+    members: [&str; 2],
+    entries: &[SharedEntry],
+    settlements: &[Settlement],
 ) -> Result<Vec<CurrencyBalance>, ShareError> {
-    unimplemented!("S1: settle_up")
+    let [first, second] = members;
+    let member = |id: &str| -> Result<bool, ShareError> {
+        match id {
+            _ if id == first => Ok(true),
+            _ if id == second => Ok(false),
+            _ => Err(ShareError::UnknownMember(id.to_owned())),
+        }
+    };
+
+    // Each event moves what `second` owes `first` by a signed delta.
+    let mut events: Vec<Event<'_>> = Vec::with_capacity(entries.len() + settlements.len());
+    for entry in entries {
+        let first_paid = member(&entry.payer)?;
+        let mut currency = None;
+        let mut delta = 0i64;
+        for share in &entry.shares {
+            if *currency.get_or_insert(share.amount.currency) != share.amount.currency {
+                return Err(ShareError::CurrencyMismatch);
+            }
+            let Participant::Member(id) = &share.participant else {
+                continue;
+            };
+            delta = match (member(id)?, first_paid) {
+                (false, true) => delta.checked_add(share.amount.minor),
+                (true, false) => delta.checked_sub(share.amount.minor),
+                _ => Some(delta),
+            }
+            .ok_or(MoneyError::Overflow)?;
+        }
+        if let Some(currency) = currency {
+            events.push(Event {
+                date: &entry.date,
+                id: &entry.id,
+                settlement: false,
+                currency,
+                delta,
+            });
+        }
+    }
+    for s in settlements {
+        let first_paid = member(&s.from)?;
+        if first_paid == member(&s.to)? {
+            return Err(ShareError::SettlementSameMember);
+        }
+        let delta = if first_paid {
+            Some(s.amount.minor)
+        } else {
+            s.amount.minor.checked_neg()
+        };
+        events.push(Event {
+            date: &s.date,
+            id: &s.id,
+            settlement: true,
+            currency: s.amount.currency,
+            delta: delta.ok_or(MoneyError::Overflow)?,
+        });
+    }
+    events.sort_by(|a, b| (a.date, a.id).cmp(&(b.date, b.id)));
+
+    let mut running: BTreeMap<CurrencyCode, (i64, Vec<String>, Vec<String>)> = BTreeMap::new();
+    for event in events {
+        let (net, open_entries, open_settlements) = running.entry(event.currency).or_default();
+        *net = net.checked_add(event.delta).ok_or(MoneyError::Overflow)?;
+        if event.settlement {
+            open_settlements.push(event.id.to_owned());
+        } else {
+            open_entries.push(event.id.to_owned());
+        }
+        if *net == 0 {
+            open_entries.clear();
+            open_settlements.clear();
+        }
+    }
+
+    running
+        .into_iter()
+        .map(|(currency, (net, open_entries, open_settlements))| {
+            let owes = |debtor: &str, creditor: &str, minor: i64| Net::Owes {
+                debtor: debtor.to_owned(),
+                creditor: creditor.to_owned(),
+                amount: Money::new(minor, currency),
+            };
+            let net = match net {
+                0 => Net::Even,
+                n if n > 0 => owes(second, first, n),
+                n => owes(first, second, n.checked_neg().ok_or(MoneyError::Overflow)?),
+            };
+            Ok(CurrencyBalance {
+                currency,
+                net,
+                open_entries,
+                open_settlements,
+            })
+        })
+        .collect()
+}
+
+/// One shared entry or settlement, as a signed change to what the second member owes the first.
+struct Event<'a> {
+    date: &'a str,
+    id: &'a str,
+    settlement: bool,
+    currency: CurrencyCode,
+    delta: i64,
 }
 
 /// A settlement goes between personal accounts of two different members, in one currency,
@@ -345,4 +455,57 @@ pub fn validate_settlement(
         return Err(ShareError::NotPositive);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use mrk_money::Currency;
+
+    use super::*;
+
+    fn clp(minor: i64) -> Money {
+        Money::new(minor, Currency::CLP.code)
+    }
+
+    fn member(id: &str) -> Participant {
+        Participant::Member(id.to_owned())
+    }
+
+    #[test]
+    fn a_settlement_to_oneself_is_refused() {
+        let s = Settlement {
+            id: "s1".to_owned(),
+            date: "2026-12-01".to_owned(),
+            from: "a".to_owned(),
+            to: "a".to_owned(),
+            amount: clp(1),
+        };
+        assert_eq!(
+            settle_up(["a", "b"], &[], &[s]),
+            Err(ShareError::SettlementSameMember)
+        );
+    }
+
+    #[test]
+    fn an_entry_whose_shares_mix_currencies_is_refused() {
+        let e = SharedEntry {
+            id: "e1".to_owned(),
+            date: "2026-12-01".to_owned(),
+            payer: "a".to_owned(),
+            shares: vec![
+                Share {
+                    participant: member("a"),
+                    amount: clp(1),
+                },
+                Share {
+                    participant: member("b"),
+                    amount: Money::new(1, Currency::USD.code),
+                },
+            ],
+        };
+        assert_eq!(
+            settle_up(["a", "b"], &[e], &[]),
+            Err(ShareError::CurrencyMismatch)
+        );
+    }
 }
