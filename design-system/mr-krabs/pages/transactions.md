@@ -434,10 +434,11 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 - **List rows** (Transacciones and every list built on `TxRowDto`):
   - **Shared** (`isShared`): after the description a `text-xs text-muted-foreground` Lucide
     `Users` (12px) + "Compartido", and the payer's member dot (`payerMemberId`) before it with a
-    visually hidden "Pagó {nombre}". In Mío the amount is the one `tx_list {view: "personal"}`
-    returns: my share, scaled by Rust (DEC-200 Q2), with a visually hidden "tu parte"; in Hogar
-    and Todo, the entry's full amount. List rows never compute a share *(proposed, pending
-    Q-nexus-m3-2)* — a requirement on C0 (cross-slice X-200).
+    visually hidden "Pagó {nombre}". The amount is the entry's full amount in every lens.
+    In Mío a shared row adds, under the amount, `text-xs text-muted-foreground` "mi parte {monto}"
+    with my share's `display` as Rust computes it for `tx_list {view: "personal"}` (DEC-200 Q2);
+    list rows never compute a share *(approved, DEC-207)* — the row field is a requirement on C0
+    (cross-slice X-200).
   - **Attributed** (`attributedMemberId`): the member dot + `text-xs text-muted-foreground`
     "{nombre}" after the description.
   - **Settlement or reimbursement** (`isSettlement`): rendered as a transfer between own
@@ -505,7 +506,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 | fixed mismatch | Las partes no suman el total; revisa la línea de total. | The shares don't add up to the total; check the total line. |
 | participant zero | Quítalo o asígnale un monto. | Remove them or give them an amount. |
 | check parts | Revisa las partes. | Check the shares. |
-| your share | tu parte | your share |
+| my share | mi parte {monto} | my share {amount} |
 | entry not found | No se encontró el movimiento. | Transaction not found. |
 | clears attribution | Al compartir, se quita la atribución. | Sharing removes the attribution. |
 | attribute to | Atribuir a | Attribute to |
