@@ -1225,6 +1225,12 @@ export type RuleSharePartDto = {
 	participantName: string | null,
 	/**  Basis points; the parts sum to 10000. */
 	weight: PercentDto,
+	/**
+	 *  The stored weight as the es-CL text a `percent` part takes (`SharePartInput.value`,
+	 *  e.g. `"60"`, `"33,33"`), formatted in Rust from `weight` so editing the rule reopens
+	 *  Porcentaje with the stored value; it parses back to the same basis points (D0 Q-7).
+	 */
+	weightText: string,
 };
 
 /**  A recurring rule's share weights (DEC-202 Q8). */

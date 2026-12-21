@@ -1926,6 +1926,10 @@ pub struct RuleSharePartDto {
     pub participant_name: Option<String>,
     /// Basis points; the parts sum to 10000.
     pub weight: PercentDto,
+    /// The stored weight as the es-CL text a `percent` part takes (`SharePartInput.value`,
+    /// e.g. `"60"`, `"33,33"`), formatted in Rust from `weight` so editing the rule reopens
+    /// Porcentaje with the stored value; it parses back to the same basis points (D0 Q-7).
+    pub weight_text: String,
 }
 
 // ───────────────────────────── M3: settle-up ─────────────────────────────
@@ -3918,13 +3922,15 @@ mod tests {
                 participant_id: None,
                 participant_name: None,
                 weight: PercentDto::from_bp(6000),
+                weight_text: "60".into(),
             }],
         };
         assert_eq!(
             serde_json::to_value(&rule).unwrap(),
             json!({ "mode": "percent", "parts": [{
                 "memberId": "m1", "participantId": null, "participantName": null,
-                "weight": { "bp": 6000, "display": "60,0\u{a0}%" }
+                "weight": { "bp": 6000, "display": "60,0\u{a0}%" },
+                "weightText": "60"
             }] })
         );
         assert_eq!(
