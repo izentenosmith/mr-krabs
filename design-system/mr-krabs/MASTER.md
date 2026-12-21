@@ -232,8 +232,12 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
 - **Accounts follow the lens** *(proposed, DEC-203)*: the list asks `account_list` for the
   active lens's `view` (Mío: my personal accounts and my "Por cobrar"; Hogar: household accounts;
-  Todo: every account on this Mac). With two members, a personal row shows the owner's member dot
-  (Member colours, §2) before the `User` icon; with one member there is no dot. Receivable
+  Todo: every account on this Mac). With two members, a personal row shows the owner's mark
+  before the `User` icon: the member dot (Member colours, §2), then the owner's initial as text
+  (`text-xs font-medium text-muted-foreground`, never in the member colour; `aria-hidden`), then
+  a visually hidden (`sr-only`) "de {nombre}", so identity is never colour alone (§2). The
+  initial is the first letter of `displayName` as typed, upper-cased; when both members' initials
+  are the same, both rows show the first two letters. With one member there is no mark (DEC-214) *(proposed, DEC-203)*. Receivable
   accounts ("Por cobrar", `AccountDto.systemRole = receivable`) are listed under Otros like any
   `other_asset` and have no edit button (core creates and names them, DEC-201 Q5).
 
@@ -322,6 +326,7 @@ rendered in each lens (M9/DEC-903 Q8).
 | household | Hogar | Household |
 | all | Todo | All |
 | tooltip | {lente} (⌘{n}) | {lens} (⌘{n}) |
+| account owner (hidden) | de {nombre} | owned by {name} |
 
 #### Account dialog: Ámbito and Visibilidad (M3)
 
