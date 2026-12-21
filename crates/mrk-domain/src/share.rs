@@ -291,15 +291,26 @@ pub fn remaining(total: Money, input: &SplitInput) -> Remaining {
         }
         SplitInput::Percent(parts) => {
             let bp = FULL_BP - parts.iter().map(|(_, bp)| i64::from(*bp)).sum::<i64>();
-            let amount = i128::from(total.minor) * i128::from(bp) / i128::from(FULL_BP);
-            let amount =
-                i64::try_from(amount).unwrap_or(if amount < 0 { i64::MIN } else { i64::MAX });
             Remaining::Percent {
                 bp,
-                amount: Money::new(amount, total.currency),
+                amount: unassigned_amount(total, bp),
             }
         }
     }
+}
+
+/// The money `bp` of `total` stands for. Within 0–100 % it is what the completed split gives
+/// the unassigned part (largest remainder, as `allocate`); over-assigned (`bp < 0`) it is the
+/// truncated excess, a hint only.
+fn unassigned_amount(total: Money, bp: i64) -> Money {
+    if (0..=FULL_BP).contains(&bp)
+        && let Ok(parts) = total.allocate(&[(FULL_BP - bp).unsigned_abs(), bp.unsigned_abs()])
+    {
+        return parts[1];
+    }
+    let amount = i128::from(total.minor) * i128::from(bp) / i128::from(FULL_BP);
+    let minor = i64::try_from(amount).unwrap_or(if amount < 0 { i64::MIN } else { i64::MAX });
+    Money::new(minor, total.currency)
 }
 
 /// "Equal" when the shares are an equal split of `total`, else "fixed" (DEC-200 Q3).
@@ -549,6 +560,28 @@ mod tests {
             ),
             ShownMode::Fixed
         );
+    }
+
+    /// F2: the hint is what completing the split assigns to the unassigned percentage.
+    #[test]
+    fn remaining_percent_matches_what_the_completed_split_assigns() {
+        let total = clp(10_001);
+        let hint = remaining(total, &SplitInput::Percent(vec![(member("a"), 2_500)]));
+        let done = split(
+            total,
+            "a",
+            &["a".to_owned(), "b".to_owned()],
+            &SplitInput::Percent(vec![(member("a"), 2_500), (member("b"), 7_500)]),
+        )
+        .unwrap();
+        assert_eq!(
+            hint,
+            Remaining::Percent {
+                bp: 7_500,
+                amount: done.shares[1].amount
+            }
+        );
+        assert_eq!(done.shares[1].amount, clp(7_501));
     }
 
     #[test]
