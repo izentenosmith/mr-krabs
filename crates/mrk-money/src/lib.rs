@@ -40,6 +40,9 @@ pub enum MoneyError {
     /// An exchange rate whose base and quote are the same currency.
     #[error("exchange rate needs two different currencies, got {0} twice")]
     SameCurrencyPair(CurrencyCode),
+    /// A percentage that is not es-CL text with at most two decimals (`"33,33 %"`).
+    #[error("invalid percentage: {0:?}")]
+    InvalidPercent(String),
 }
 
 /// ISO-4217-like currency code (3–8 uppercase ASCII letters), stored inline (`Copy`).
@@ -227,6 +230,12 @@ impl Money {
     pub fn split_evenly(self, n: usize) -> Result<Vec<Money>, MoneyError> {
         self.allocate(&vec![1; n])
     }
+}
+
+/// Parses a percentage written in Chilean format into basis points: `"33,33 %"` → 3333.
+/// At most two decimals, `,` as decimal separator, no sign; spaces and one trailing `%` allowed.
+pub fn parse_percent_es_cl(input: &str) -> Result<u32, MoneyError> {
+    unimplemented!("S1: parse_percent_es_cl {input}")
 }
 
 /// Parses an amount written in Chilean format into minor units.

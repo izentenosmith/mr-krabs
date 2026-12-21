@@ -1,0 +1,172 @@
+//! Shared expenses (M3, DEC-200 Q3, DEC-201 Q5, DEC-202 Q8, DEC-203 Q11): exact splits of an
+//! expense between household members and external participants, and the running settle-up
+//! balance between the two members. Pure: core loads the rows and calls these.
+
+use mrk_money::{CurrencyCode, Money, MoneyError};
+
+use crate::ledger::EntryKind;
+use crate::report::Scope;
+
+/// Who carries part of a shared expense: a household member or an external participant (ids).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Participant {
+    Member(String),
+    External(String),
+}
+
+/// How the user splits an expense (DEC-200 Q3). Percent parts are basis points (10 000 = 100 %).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SplitInput {
+    Equal(Vec<Participant>),
+    Percent(Vec<(Participant, u32)>),
+    Fixed(Vec<(Participant, Money)>),
+}
+
+/// One participant's part of a shared expense.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Share {
+    pub participant: Participant,
+    pub amount: Money,
+}
+
+/// A computed split: shares in input order, the members' part (the household expense) and the
+/// external participants' part (the receivable leg, DEC-201 Q5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Split {
+    pub shares: Vec<Share>,
+    pub member_total: Money,
+    pub external_total: Money,
+}
+
+/// What is not yet assigned in a partial split (the dialog's "faltan $X").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Remaining {
+    None,
+    Fixed(Money),
+    Percent { bp: i64, amount: Money },
+}
+
+/// The mode an edit dialog shows for stored shares (DEC-200 Q3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShownMode {
+    Equal,
+    Fixed,
+}
+
+/// A shared expense as settle-up needs it: who paid, and each participant's share.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedEntry {
+    pub id: String,
+    pub date: String,
+    pub payer: String,
+    pub shares: Vec<Share>,
+}
+
+/// A settlement: `from` paid `to` (DEC-201 Q4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settlement {
+    pub id: String,
+    pub date: String,
+    pub from: String,
+    pub to: String,
+    pub amount: Money,
+}
+
+/// The net position between the two members in one currency.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Net {
+    Even,
+    Owes {
+        debtor: String,
+        creditor: String,
+        amount: Money,
+    },
+}
+
+/// The settle-up balance in one currency, and what happened since it was last zero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CurrencyBalance {
+    pub currency: CurrencyCode,
+    pub net: Net,
+    pub open_entries: Vec<String>,
+    pub open_settlements: Vec<String>,
+}
+
+/// Why a split or settlement is refused. Core maps these to `VALIDATION`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ShareError {
+    #[error("only an expense can be shared")]
+    NotAnExpense,
+    #[error("an expense paid from a household account cannot be shared")]
+    HouseholdAccount,
+    #[error("the amount must be positive")]
+    NotPositive,
+    #[error("a split needs at least one participant")]
+    EmptySplit,
+    #[error("participant {0:?} appears twice")]
+    DuplicateParticipant(Participant),
+    #[error("unknown member {0}")]
+    UnknownMember(String),
+    #[error("participant {0:?} has a negative share")]
+    NegativeShare(Participant),
+    #[error("external participant {0} has a zero share")]
+    ExternalZero(String),
+    #[error("percentages add up to {sum_bp} basis points, not 10000")]
+    PercentNotHundred { sum_bp: i64 },
+    #[error("fixed shares leave {remainder:?} unassigned")]
+    FixedMismatch { remainder: Money },
+    #[error("currencies differ")]
+    CurrencyMismatch,
+    #[error("a settlement needs two different members")]
+    SettlementSameMember,
+    #[error("a settlement needs two personal accounts")]
+    SettlementNotPersonal,
+    #[error(transparent)]
+    Money(#[from] MoneyError),
+}
+
+/// The payer of a shareable entry: the owner of the personal account it was paid from.
+pub fn payer_of(_kind: EntryKind, _account: &Scope) -> Result<String, ShareError> {
+    unimplemented!("S1: payer_of")
+}
+
+/// Splits an expense total exactly between the participants, the payer first in allocation order.
+pub fn split(
+    _total: Money,
+    _payer: &str,
+    _members: &[String],
+    _input: &SplitInput,
+) -> Result<Split, ShareError> {
+    unimplemented!("S1: split")
+}
+
+/// What a partial split leaves unassigned.
+pub fn remaining(_total: Money, _input: &SplitInput) -> Remaining {
+    unimplemented!("S1: remaining")
+}
+
+/// "Equal" when equal parts (payer first) reproduce the stored shares, else "fixed".
+pub fn shown_mode(_total: Money, _payer: &str, _shares: &[Share]) -> ShownMode {
+    unimplemented!("S1: shown_mode")
+}
+
+/// The running net balance per currency between the two members.
+pub fn settle_up(
+    _members: [&str; 2],
+    _entries: &[SharedEntry],
+    _settlements: &[Settlement],
+) -> Result<Vec<CurrencyBalance>, ShareError> {
+    unimplemented!("S1: settle_up")
+}
+
+/// A settlement goes between personal accounts of two different members, in one currency,
+/// for an amount > 0 (DEC-203 Q11 (6)).
+pub fn validate_settlement(
+    _from: &Scope,
+    _to: &Scope,
+    _from_currency: CurrencyCode,
+    _to_currency: CurrencyCode,
+    _amount: Money,
+) -> Result<(), ShareError> {
+    unimplemented!("S1: validate_settlement")
+}
