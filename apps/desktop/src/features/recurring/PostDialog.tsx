@@ -71,8 +71,9 @@ export function PostDialog({
     if (!chosenGone) return;
     const inside = !!group.current?.contains(document.activeElement);
     setChoice(NEW);
-    // After a Vincular VALIDATION ("ya está vinculado") that answer's message stays (a940d86).
-    setMessage((m) => (m && "key" in m && m.key === "alreadyLinked" ? m : { key: "candidateGone" }));
+    // After a Vincular VALIDATION ("ya está vinculado", or a code with its own copy such as
+    // notCandidate) that answer's message stays: it says why (a940d86, recurring.md; D1 F1).
+    setMessage((m) => (m && ("key" in m ? m.key === "alreadyLinked" : m.code === "VALIDATION") ? m : { key: "candidateGone" }));
     if (inside) queueMicrotask(() => group.current?.querySelector<HTMLInputElement>("input:checked")?.focus());
   }, [chosenGone]);
 

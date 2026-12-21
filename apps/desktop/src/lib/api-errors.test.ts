@@ -218,6 +218,25 @@ describe("R1's recurring field codes (recurring.md Field messages, DEC-127)", ()
     expect(answerCopyKey("boom")).toBe("errors.code.INTERNAL");
   });
 
+  it("D1 F5: a mapped standalone field beside an unmapped generic one carries no form-level message key", () => {
+    const setError = vi.fn();
+    applyServerErrors(
+      new ApiError("VALIDATION", "x", { "amount.min": "errors.field.rangeOrder", scope: "errors.field.required" }),
+      setError,
+      { "amount.min": "min" },
+    );
+    expect(setError).toHaveBeenCalledWith("min", { type: "server", message: "errors.field.rangeOrder" });
+    expect(setError).toHaveBeenCalledWith("root.server", { type: "VALIDATION" });
+  });
+
+  it("D1 F6: with a generic field first and a standalone one second, the standalone copy wins", () => {
+    const raw = new ApiError("VALIDATION", "x", { a: "errors.field.required", b: "errors.field.notTemplate" });
+    expect(answerCopyKey(raw)).toBe("errors.field.notTemplate");
+    const setError = vi.fn();
+    applyServerErrors(raw, setError, {});
+    expect(setError).toHaveBeenCalledWith("root.server", { type: "VALIDATION", message: "errors.field.notTemplate" });
+  });
+
   it("applyServerErrors carries an unmapped field's own copy on the form-level error", () => {
     const setError = vi.fn();
     applyServerErrors(new ApiError("VALIDATION", "x", { recurringLink: "errors.field.notTemplate" }), setError, {});

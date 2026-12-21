@@ -6,6 +6,8 @@ import { ApiError, type FxImportResultDto, type FxRateDto, type FxRateQuery } fr
 
 import { createMemoryHistory } from "@tanstack/react-router";
 
+import i18n from "@/i18n";
+import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
 import { today } from "@/lib/period";
 
 import { renderApp, testQueryClient, withHousehold } from "./harness";
@@ -314,6 +316,23 @@ describe("U3 B — Tasas de cambio", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Elegir archivo…" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(text);
+  });
+
+  it("D1 F3: in English, an unreadable file reads its own en copy", async () => {
+    act(() => chooseLanguage("en")); // a device choice: bootstrap would re-apply the household es-CL
+    try {
+      api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { file: "unreadable" }));
+      renderApp("/rates");
+      await table();
+      fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Choose file…" }));
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent("The file could not be read. Choose another one.");
+    } finally {
+      localStorage.removeItem("mrk.uiLanguage");
+      loadLanguagePreference(); // no device choice again
+      await act(() => i18n.changeLanguage("es-CL"));
+    }
   });
 
   it("B8: while importing the button is busy, a second press does nothing and the dialog cannot close", async () => {

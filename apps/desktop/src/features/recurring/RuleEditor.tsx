@@ -468,10 +468,7 @@ export function RuleEditor({
                 </div>
               )}
             </fieldset>
-            <FormError
-              code={formState.errors.root?.server?.type as string | undefined}
-              messageKey={formState.errors.root?.server?.message}
-            />
+            <FormError code={formState.errors.root?.server?.type as string | undefined} />
           </div>
           <DialogFooter>
             {onDelete && (

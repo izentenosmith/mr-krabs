@@ -14,6 +14,8 @@ import {
 } from "@mr-krabs/api-client";
 
 import { launchBanner } from "@/features/recurring/bannerState";
+import i18n from "@/i18n";
+import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -627,6 +629,23 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     expect(within(dialog).queryByText("Ese movimiento ya está vinculado. Elige otro.")).not.toBeInTheDocument();
   });
 
+  it("D1 F1: a Vincular notCandidate whose refetch drops the candidate shows the answer's copy, not 'ya no está disponible'", async () => {
+    api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
+    await page();
+    const dialog = await openPost();
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    expect(
+      await within(dialog).findByText(
+        "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
+      ),
+    ).toBeInTheDocument();
+    // The group fell back to a new entry (the candidate is gone), and the answer's message stays.
+    expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("Ese movimiento ya no está disponible.")).not.toBeInTheDocument();
+  });
+
   it("F6: after NOT_FOUND the dialog stays open and locked until the list refetch answers, then closes", async () => {
     await page();
     const dialog = await openPost(0);
@@ -862,6 +881,38 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     await waitFor(() =>
       expect(toastSpy.error).toHaveBeenCalledWith("La fecha de inicio es posterior a la de término; elige otra"),
     );
+  });
+
+  it("D1 F4: rangeOrder shows under Mínimo with its own copy", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { "amount.min": "errors.field.rangeOrder" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    const text = await within(dialog).findByText("El mínimo es mayor que el máximo; corrige uno de los dos");
+    expect(within(dialog).getByLabelText("Mínimo")).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByLabelText("Mínimo").getAttribute("aria-describedby")).toContain(text.closest("[id]")!.id);
+  });
+
+  it("D1 F4: in English, a form-level message and a toast read the code's en copy", async () => {
+    act(() => chooseLanguage("en")); // a device choice: bootstrap would re-apply the household es-CL
+    try {
+      api.recurring.detect.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { from: "errors.field.invalidRange" }));
+      renderApp("/recurring");
+      await screen.findByRole("heading", { level: 2, name: "Recurring" });
+      fireEvent.click(screen.getByRole("button", { name: "Find patterns" }));
+      await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith("The start date is after the end date; choose another"));
+      const since = screen.getByRole("region", { name: "Since last time" });
+      fireEvent.click((await within(since).findAllByRole("button", { name: "Skip" }))[0]!);
+      const dialog = await screen.findByRole("dialog");
+      api.recurring.skip.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Skip" }));
+      expect(await within(dialog).findByText("First record or skip this rule's oldest pending date")).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem("mrk.uiLanguage");
+      loadLanguagePreference(); // no device choice again
+      await act(() => i18n.changeLanguage("es-CL"));
+    }
   });
 
   it("AC8: Buscar patrones is busy while it runs and a second press does nothing", async () => {
