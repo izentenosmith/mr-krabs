@@ -18,6 +18,10 @@ use mr_krabs_core::api::{
     RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
     SettingsUpdateInput, UpcomingDto, UpcomingQuery,
 };
+use mr_krabs_core::api::{
+    MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
+    ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
+};
 use mr_krabs_core::{ApiError, App, HealthDto, MoneyDto, MoneyInput};
 use tauri::{Manager, State};
 
@@ -344,6 +348,60 @@ fn fx_rate_import_csv(
     with_core_mut(&core, |app| app.fx_rate_import_csv(input))
 }
 
+// ── M3 (REQ-200): NOT_IMPLEMENTED until each slice lands.
+
+#[tauri::command]
+fn member_add(core: State<'_, Core>, input: MemberInput) -> Result<MemberDto, ApiError> {
+    with_core_mut(&core, |app| app.member_add(input))
+}
+
+#[tauri::command]
+fn member_update(core: State<'_, Core>, input: MemberUpdateInput) -> Result<MemberDto, ApiError> {
+    with_core_mut(&core, |app| app.member_update(input))
+}
+
+#[tauri::command]
+fn split_preview(
+    core: State<'_, Core>,
+    input: SplitPreviewInput,
+) -> Result<SplitPreviewDto, ApiError> {
+    with_core(&core, |app| app.split_preview(input))
+}
+
+#[tauri::command]
+fn participant_list(core: State<'_, Core>) -> Result<Vec<ParticipantDto>, ApiError> {
+    with_core(&core, App::participant_list)
+}
+
+#[tauri::command]
+fn participant_rename(
+    core: State<'_, Core>,
+    input: ParticipantRenameInput,
+) -> Result<ParticipantDto, ApiError> {
+    with_core_mut(&core, |app| app.participant_rename(input))
+}
+
+#[tauri::command]
+fn settle_up_summary(core: State<'_, Core>) -> Result<SettleUpDto, ApiError> {
+    with_core(&core, App::settle_up_summary)
+}
+
+#[tauri::command]
+fn settlement_create(
+    core: State<'_, Core>,
+    input: SettlementInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.settlement_create(input))
+}
+
+#[tauri::command]
+fn reimbursement_create(
+    core: State<'_, Core>,
+    input: ReimbursementInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.reimbursement_create(input))
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -435,6 +493,14 @@ pub fn run() {
             fx_rate_upsert,
             fx_rate_delete,
             fx_rate_import_csv,
+            member_add,
+            member_update,
+            split_preview,
+            participant_list,
+            participant_rename,
+            settle_up_summary,
+            settlement_create,
+            reimbursement_create,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mr Krabs");

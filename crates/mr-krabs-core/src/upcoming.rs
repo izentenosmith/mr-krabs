@@ -8,13 +8,20 @@ use std::collections::BTreeMap;
 
 use mrk_domain::upcoming::{self, Kind, MAX_PER_RULE, Rank};
 
-use crate::api::{ExcludedDto, UpcomingDto, UpcomingItemDto, UpcomingQuery};
+use crate::api::{ExcludedDto, UpcomingDto, UpcomingItemDto, UpcomingQuery, View};
 use crate::support::{command, field_error};
 use crate::{ApiError, App, ErrorCode};
 
 impl App {
     pub fn report_upcoming(&self, query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
         command("report_upcoming", || {
+            // Personal and household wait for V1's filter (DEC-202 Q7): never an unfiltered
+            // answer under a filtered view.
+            if !matches!(query.view, None | Some(View::Combined)) {
+                return Err(ApiError::not_implemented(
+                    "report_upcoming with a personal or household view",
+                ));
+            }
             let today = self.today()?;
             let end = upcoming::horizon(today, query.days)
                 .map_err(|e| field_error(ErrorCode::Validation, "days", "outOfRange", e))?;

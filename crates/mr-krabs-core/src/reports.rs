@@ -207,6 +207,9 @@ impl App {
 
     pub fn report_spending(&self, query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
         command("report_spending", || {
+            if query.member_id.is_some() {
+                return Err(ApiError::not_implemented("report_spending with memberId"));
+            }
             let (from, to) = month_range(&query.from, &query.to)?;
             let data = self.report_data(from, to, false)?;
             let base = data.base;

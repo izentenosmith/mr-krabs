@@ -68,6 +68,16 @@ import type {
   TxRowDto,
   UpcomingDto,
   UpcomingQuery,
+  MemberDto,
+  MemberInput,
+  MemberUpdateInput,
+  ParticipantDto,
+  ParticipantRenameInput,
+  ReimbursementInput,
+  SettleUpDto,
+  SettlementInput,
+  SplitPreviewDto,
+  SplitPreviewInput,
 } from "./types";
 
 export * from "./types";
@@ -89,7 +99,10 @@ export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
   // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4
   // commands (card, installment, recurring, fx, settings.update, report.upcoming/netWorth) and
   // the M4 transaction types, recurring links and card fields answer NOT_IMPLEMENTED until
-  // their slice lands (REQ-35).
+  // their slice lands (REQ-35). The M3 commands (member, split, participant, settleUp,
+  // settlement, reimbursement) and the M3 fields on existing inputs (split, attribution,
+  // account owner, memberId filters, rule splits, a non-combined Próximos view) answer
+  // NOT_IMPLEMENTED until their slice lands (REQ-200).
   return {
     /** Shell-only, not a core command: the user's file pick (`dialog_open_file`). */
     dialog: {
@@ -105,6 +118,29 @@ export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
     settings: {
       get: () => invoke<SettingsDto>("settings_get"),
       update: (input: SettingsUpdateInput) => invoke<SettingsDto>("settings_update", { input }),
+    },
+    member: {
+      add: (input: MemberInput) => invoke<MemberDto>("member_add", { input }),
+      /** Omitted fields are left unchanged. */
+      update: (input: MemberUpdateInput) => invoke<MemberDto>("member_update", { input }),
+    },
+    split: {
+      /** The dialog's live split and "faltan $X", computed in Rust. */
+      preview: (input: SplitPreviewInput) => invoke<SplitPreviewDto>("split_preview", { input }),
+    },
+    participant: {
+      list: () => invoke<ParticipantDto[]>("participant_list"),
+      rename: (input: ParticipantRenameInput) =>
+        invoke<ParticipantDto>("participant_rename", { input }),
+    },
+    settleUp: {
+      summary: () => invoke<SettleUpDto>("settle_up_summary"),
+    },
+    settlement: {
+      create: (input: SettlementInput) => invoke<TxDetailDto>("settlement_create", { input }),
+    },
+    reimbursement: {
+      create: (input: ReimbursementInput) => invoke<TxDetailDto>("reimbursement_create", { input }),
     },
     money: {
       parse: (input: MoneyInput) => invoke<MoneyDto>("money_parse", { input }),
