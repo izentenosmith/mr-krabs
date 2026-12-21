@@ -199,11 +199,14 @@ and any added by other milestones) are unchanged; this adds rows to the existing
   row's "Editar" (R11 b).
 - **Save** (R6, M4/DEC-112): the dialog closes, focus rests on the opener while `app_bootstrap`
   refetches; once the list shows the result it moves to the **saved member's "Editar"** (by the
-  id Rust returned). After an add the opener "Agregar miembro" is no longer rendered, so R6's
-  opener-gone rule applies: focus moves once, to the page title (R11 d), when the dialog closes,
-  and stays there *(proposed, DEC-203)*.
+  id Rust returned). After an add, the opener "Agregar miembro" is still rendered while the
+  dialog closes, so focus rests on it; it unmounts in the same render that shows the partner's
+  row, and focus moves in that render to the new row's "Editar" — R6 as written, no override. If
+  the refetch fails the opener stays and keeps focus *(proposed, DEC-203)*.
 - `VALIDATION`: focus goes to the first field Rust names; `CONFLICT`: focus stays on Guardar,
-  and the form-level message is announced (`role="alert"`). After the add `CONFLICT` every close
+  and the form-level message is announced (`role="alert"`) — except the add `CONFLICT`, where
+  Guardar unmounts, so focus moves to "Cerrar" (R11 a: the dialog's own next control) and Enter
+  in Nombre no longer submits *(proposed, DEC-203)*. After the add `CONFLICT` every close
   ("Cerrar", Esc, overlay) sends focus to the page title (R11 d: the opener is gone)
   *(proposed, DEC-203)*.
 - Arriving from Liquidar cuentas' empty-state link: R13 — the page title takes focus with

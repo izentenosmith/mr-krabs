@@ -46,9 +46,12 @@ Liquidar cuentas                                                   [Registrar pa
   "Están a mano" (no amount, no button). With `balances` empty (two members who have shared
   nothing yet) the card shows one row "Están a mano" without a currency *(proposed, DEC-203)*.
   When either member lacks a live personal account in a row's currency (DEC-203 Q11.6 needs one
-  of each), "Saldar" is `aria-disabled` and a `text-xs text-muted-foreground` line under the row
-  names who: "{nombre} no tiene una cuenta en {moneda}; crea una para registrar el pago." (or
-  "Ninguno de los dos tiene una cuenta en {moneda}…" when both lack one) *(proposed, DEC-203)*. The running balance is Rust's (DEC-203 Q11.1: owed to payers of shared entries minus
+  of each), "Saldar" is `aria-disabled`, described by (`aria-describedby`) a `text-xs
+  text-muted-foreground` line under the row that names who: "{nombre} no tiene una cuenta
+  personal activa en {moneda}; crea una para registrar el pago.", "No tienes una cuenta personal
+  activa en {moneda}…" when it is me, or "Ninguno de los dos tiene una cuenta personal activa en
+  {moneda}…" when both lack one (a household or archived account does not count, and the line
+  says personal) *(proposed, DEC-203)*. The running balance is Rust's (DEC-203 Q11.1: owed to payers of shared entries minus
   settlements); the page never marks individual shares as settled for members.
 - **Movimientos desde que quedaron a mano** (`Card`): for each currency with a non-zero balance,
   a `text-xs font-medium text-muted-foreground` currency caption, then the `entries` since that
@@ -56,17 +59,26 @@ Liquidar cuentas                                                   [Registrar pa
   description, a `text-xs text-muted-foreground` marker — shared entries: "Compartido · " + the
   payer's dot + "Pagó {nombre}"; settlements: "{de} → {a}" with both dots — and the amount
   `display` as Rust sends it (C0's field). A row's description is a link to Transacciones'
-  dialog for that entry (`/transactions?entryId=`, R13 on arrival). With every currency at zero
+  dialog for that entry (`/transactions?entryId=`; on arrival focus goes to that dialog's title,
+  `pages/transactions.md`, an override of MASTER §7.3 R13 *(proposed, DEC-203)*). With every currency at zero
   the card shows one `text-sm text-muted-foreground` line: "No hay gastos compartidos pendientes."
 - **Lo que te deben** (`Card`, DEC-201 Q5): one group per participant, owner and currency in
   `receivables` (each "Por cobrar" account is per owner and currency, so one group maps to one
-  account — C0's `receivables[]` carries the owner, a cross-slice requirement): "{participante} ·
+  account — `ReceivableDto.ownerMemberId`, a C0b field, Q-m3-design-system-4 → A): "{participante} ·
   {moneda}", with the owner's member dot and name when there are two members, the group's amount
   `display`, and an outline small "Registrar reembolso" button (accessible name "Registrar
   reembolso de {participante} en {moneda}", with " para {dueño}" appended when there are two
-  members); under it, the group's open shares (date, description, amount).
+  members) *(proposed, DEC-203)*; under it, the group's open shares (date, description, amount).
   With none: "Nadie te debe nada." The "Por cobrar" account balances themselves are in the
-  sidebar (MASTER §5.1) and Patrimonio; this card shows the shares behind them.
+  sidebar (MASTER §5.1) and Patrimonio; this card shows the shares behind them. A "Por cobrar"
+  account is `shared_summary` (DEC-211): on the partner's own Mac (M7) it is a balance snapshot
+  with no postings, so a group whose account is a snapshot here shows no "Registrar reembolso"
+  and reads `text-xs text-muted-foreground` "Lo registra {dueño}." *(proposed, DEC-203;
+  DEC-211)*. When the group owner has no live personal account in the group's currency (Hacia
+  would be empty), "Registrar reembolso" is `aria-disabled`, described by (`aria-describedby`) a
+  `text-xs text-muted-foreground` line "{dueño} no tiene una cuenta personal activa en {moneda};
+  crea una para registrar el reembolso." ("No tienes…" when the owner is me)
+  *(proposed, DEC-203)*.
 - **One member** (DEC-203 Q10): "Entre ustedes" shows "Agrega a tu pareja en Ajustes para dividir
   gastos entre los dos." and an outline small button "Ir a Ajustes" (to `/settings?section=hogar`,
   `pages/settings.md`); "Movimientos…" is not rendered; "Lo que te deben" works as with two.
@@ -156,9 +168,14 @@ Liquidar cuentas                                                   [Registrar pa
 | reimburse for owner | para {dueño} | for {owner} |
 | settle name | Saldar {moneda} | Settle {currency} |
 | reimburse name | Registrar reembolso de {participante} en {moneda} | Record reimbursement from {participant} in {currency} |
-| no account (one) | {nombre} no tiene una cuenta en {moneda}; crea una para registrar el pago. | {name} has no account in {currency}; create one to record the payment. |
-| no account (both) | Ninguno de los dos tiene una cuenta en {moneda}; crea una para registrar el pago. | Neither of you has an account in {currency}; create one to record the payment. |
-| balance changed | El saldo cambió: {saldo}. | The balance changed: {balance}. |
+| no account (one) | {nombre} no tiene una cuenta personal activa en {moneda}; crea una para registrar el pago. | {name} has no active personal account in {currency}; create one to record the payment. |
+| no account (both) | Ninguno de los dos tiene una cuenta personal activa en {moneda}; crea una para registrar el pago. | Neither of you has an active personal account in {currency}; create one to record the payment. |
+| balance changed | El saldo cambió. Ahora: {saldo}. | The balance changed. Now: {balance}. |
+| direction flipped | Revisa Desde y Hacia. | Check From and To. |
+| even (in a sentence) | están a mano | you're even |
+| no account (me) | No tienes una cuenta personal activa en {moneda}; crea una para registrar el pago. | You have no active personal account in {currency}; create one to record the payment. |
+| no owner account | {dueño} no tiene una cuenta personal activa en {moneda}; crea una para registrar el reembolso. | {owner} has no active personal account in {currency}; create one to record the reimbursement. |
+| owner records it | Lo registra {dueño}. | {owner} records it. |
 | whole shares only | Solo partes completas; los reembolsos parciales no están disponibles. | Whole shares only; partial reimbursements are not available. |
 | none chosen | Elige al menos una parte. | Choose at least one share. |
 | reimbursement default | Reembolso de {participante} | Reimbursement from {participant} |
@@ -186,8 +203,9 @@ Liquidar cuentas                                                   [Registrar pa
   closed *(proposed, DEC-203)*.
 - `VALIDATION`: focus goes to the first field Rust names; form-level messages are `role="alert"`
   and focus stays on Guardar.
-- "Ir a Ajustes" and an entry's description link navigate from content: R13 (the new page's
-  title).
+- "Ir a Ajustes" navigates from content: R13 (the new page's title). An entry's description
+  link opens Transacciones' dialog for that entry, whose title takes focus (override of R13,
+  `pages/transactions.md`) *(proposed, DEC-203)*.
 
 ## Scrolling
 
@@ -207,8 +225,9 @@ Liquidar cuentas                                                   [Registrar pa
   did not cause applies).
 - **The balance changes while a Saldar-prefilled dialog is open** (a refetch from another window
   or sync): no field changes. A polite status line under Monto (`role="status"`) reads "El saldo
-  cambió: {saldo}." with the row's new text from Rust ("{deudor} le debe a {acreedor} {monto}" or
-  "Están a mano"), so the user decides; Guardar still sends what the dialog shows
+  cambió. Ahora: {saldo}." where {saldo} is the balance row's own sentence built from the "owes"
+  copy key with the new `amount.display` (or "están a mano"); when the direction flipped it
+  adds "Revisa Desde y Hacia." The user decides; Guardar still sends what the dialog shows
   *(proposed, DEC-203)*.
 - **A dialog's save answers after the refetch already removed its row's balance** (settled
   elsewhere meanwhile): the dialog is still open, so its answer is shown in it (R7 does not apply
