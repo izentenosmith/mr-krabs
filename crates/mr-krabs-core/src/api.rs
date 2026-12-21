@@ -317,8 +317,9 @@ pub struct AccountInput {
     /// other card's section and has none of its own.
     #[specta(optional)]
     pub linked_account_id: Option<String>,
-    /// The member a personal account belongs to (DEC-201 Q4); omitted = me. Personal accounts
-    /// only (else `VALIDATION`).
+    /// The member a personal account belongs to (DEC-201 Q4). Omitted on `account_create` = me;
+    /// omitted on `account_update` = the owner is unchanged (never a silent reassignment, C0
+    /// F8). Personal accounts only (else `VALIDATION`).
     #[specta(optional)]
     pub owner_member_id: Option<String>,
 }
@@ -811,8 +812,9 @@ pub struct RecurringLinkPatch {
 
 /// `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
 /// category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
+/// No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstallmentPurchaseInput {
     /// A `credit_card` account.
     pub account_id: String,
@@ -846,8 +848,9 @@ pub struct InstallmentPurchaseInput {
 
 /// `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
 /// (different currencies); the four-leg entry of docs/03, a transfer (DEC-104 Q10).
+/// No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FxExchangeInput {
     pub from_account_id: String,
     pub from_amount: MoneyInput,
@@ -894,8 +897,10 @@ impl CategoryTxInput {
 }
 
 /// Money moved between two of the household's accounts in the same currency.
+/// No other key is accepted: a transfer is never shared or attributed (DEC-203 Q11), so
+/// `split` or `attributedMemberId` here is `VALIDATION`, never a silent drop (C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TransferInput {
     pub from_account_id: String,
     pub to_account_id: String,

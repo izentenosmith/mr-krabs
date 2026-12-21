@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, createApi, type Invoke } from "./index";
+import { ApiError, createApi, type AccountInput, type Invoke, type NewTxInput } from "./index";
 
 /** Records every invoke call; answers like a core stub that is not built yet. */
 function recorder() {
@@ -277,9 +277,10 @@ describe("M3 commands (C0, REQ-200)", () => {
   it("types the M3 fields on existing inputs", async () => {
     const { calls, api } = recorder();
     const split = { mode: "equal" as const, parts: [{ memberId: "m1" }, { memberId: "m2" }] };
-    const shared = { ...expense, split };
-    const attributed = { ...expense, attributedMemberId: "m1" };
-    const owned = { ...account, scope: "personal" as const, ownerMemberId: "m2" };
+    // `satisfies` on literals: a field missing from the bindings fails the typecheck (F7).
+    const shared = { ...expense, split } satisfies NewTxInput;
+    const attributed = { ...expense, attributedMemberId: "m1" } satisfies NewTxInput;
+    const owned = { ...account, scope: "personal", ownerMemberId: "m2" } satisfies AccountInput;
     await Promise.allSettled([
       api.tx.create(shared),
       api.tx.update("t", attributed),

@@ -675,6 +675,16 @@ mod tests {
         args["input"]["split"]["parts"][0]["nope"] = json!(1);
         let e = dispatch(&mut app, "split_preview", args).unwrap_err();
         assert_eq!(e.code, ErrorCode::Validation, "{e}");
+        // On the split object itself (F3), in a preview and on an expense.
+        let (_, mut args) = m3_calls().into_iter().nth(2).unwrap();
+        args["input"]["split"]["nope"] = json!(1);
+        let e = dispatch(&mut app, "split_preview", args).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation, "{e}");
+        let expense = json!({ "type": "expense", "accountId": "a", "categoryId": "k",
+            "amount": { "amount": "1.000", "currency": "CLP" }, "date": "2026-12-01",
+            "split": { "mode": "equal", "parts": [{ "memberId": "m1" }], "nope": 1 } });
+        let e = dispatch(&mut app, "tx_create", json!({ "input": expense })).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation, "{e}");
     }
 
     /// REQ-200: a member colour is a token, never a raw colour (DEC-200 Q1).
@@ -801,7 +811,9 @@ mod tests {
         assert_eq!(r["split"], Value::Null);
         let rules = dispatch(&mut app, "recurring_list", json!({})).unwrap();
         assert_eq!(rules[0]["split"], Value::Null);
-        // Próximos: combined, or no view, is today's answer.
+        // Próximos: combined, or no view, is today's answer, on a pinned date whose horizon
+        // holds the rule's first occurrence (2027-01-05).
+        app.set_today(Some("2026-12-20")).unwrap();
         let today = dispatch(
             &mut app,
             "report_upcoming",
@@ -815,6 +827,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(today, combined);
+        assert_eq!(today["items"][0]["date"], "2027-01-05", "{today}");
         dispatch(
             &mut app,
             "report_spending",
@@ -823,6 +836,133 @@ mod tests {
         .unwrap();
         let bootstrap = dispatch(&mut app, "app_bootstrap", json!({})).unwrap();
         assert_eq!(bootstrap["me"]["color"], Value::Null);
+    }
+
+    /// REQ-200 (F1): only an expense or income takes the M3 fields. A transfer, installment
+    /// purchase or FX exchange carrying `split`, `attributedMemberId` or any other unknown key
+    /// is VALIDATION (DEC-203 Q11: sharing a transfer is refused), never a silent drop, on
+    /// create and update, and writes nothing.
+    #[test]
+    fn m3_fields_on_other_transaction_types_are_validation() {
+        let mut app = household_app();
+        let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
+        let mut account = |input: Value| {
+            dispatch(&mut app, "account_create", json!({ "input": input })).unwrap()["id"].clone()
+        };
+        let a = account(json!({ "name": "A", "kind": "checking", "currency": "CLP" }));
+        let b = account(json!({ "name": "B", "kind": "checking", "currency": "CLP" }));
+        let usd = account(json!({ "name": "U", "kind": "checking", "currency": "USD" }));
+        let card = account(
+            json!({ "name": "T", "kind": "credit_card", "currency": "CLP",
+                                  "statementDay": 25, "dueDay": 5 }),
+        );
+        let food = crate::seed::seed_id("expense.food.supermarket");
+        let transfer = json!({ "type": "transfer", "fromAccountId": a, "toAccountId": b,
+                               "amount": clp("1.000"), "date": "2026-12-01" });
+        let others = [
+            transfer.clone(),
+            json!({ "type": "installment_purchase", "accountId": card, "categoryId": food,
+                    "price": clp("12.000"), "installments": 3,
+                    "installmentAmount": clp("4.000"), "date": "2026-12-01" }),
+            json!({ "type": "fx_exchange", "fromAccountId": a, "fromAmount": clp("1.000"),
+                    "toAccountId": usd, "toAmount": { "amount": "1", "currency": "USD" },
+                    "date": "2026-12-01" }),
+        ];
+        // Each input is valid as it stands, so only the extra key can refuse it.
+        for input in &others {
+            dispatch(&mut app, "tx_create", json!({ "input": input })).unwrap();
+        }
+        let id =
+            dispatch(&mut app, "tx_create", json!({ "input": transfer })).unwrap()["id"].clone();
+        dispatch(
+            &mut app,
+            "tx_update",
+            json!({ "id": id, "input": transfer }),
+        )
+        .unwrap();
+        let extras = [
+            (
+                "split",
+                json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] }),
+            ),
+            ("attributedMemberId", json!("m1")),
+            ("nope", json!(1)),
+        ];
+        let before = m3_row_counts(&app);
+        for input in others {
+            for (key, value) in &extras {
+                let mut input = input.clone();
+                input[*key] = value.clone();
+                let mut calls = vec![("tx_create", json!({ "input": input }))];
+                if input["type"] == "transfer" {
+                    calls.push(("tx_update", json!({ "id": id, "input": input })));
+                }
+                for (name, args) in calls {
+                    let e = dispatch(&mut app, name, args).unwrap_err();
+                    assert_eq!(e.code, ErrorCode::Validation, "{name} {input}: {e}");
+                }
+            }
+        }
+        assert_eq!(m3_row_counts(&app), before);
+    }
+
+    /// REQ-200 (F2): every M3 guard on an existing command runs before any lookup or check:
+    /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
+    /// out-of-range horizon, an empty name), before onboarding and after.
+    #[test]
+    fn m3_guards_on_existing_commands_run_before_any_lookup() {
+        let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
+        let split = json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] });
+        let calls = [
+            (
+                "tx_create",
+                json!({ "input": { "type": "expense", "accountId": "nope", "categoryId": "nope",
+                                   "amount": clp("1.000"), "date": "2026-12-01",
+                                   "split": split } }),
+            ),
+            (
+                "tx_create",
+                json!({ "input": { "type": "income", "accountId": "nope", "categoryId": "nope",
+                                   "amount": clp("1.000"), "date": "2026-12-01",
+                                   "attributedMemberId": "m1" } }),
+            ),
+            (
+                "account_create",
+                json!({ "input": { "name": "", "kind": "checking", "currency": "XXX",
+                                   "scope": "personal", "ownerMemberId": "nope" } }),
+            ),
+            (
+                "tx_list",
+                json!({ "query": { "view": "combined", "from": "2026-13-45",
+                                   "accountId": "nope", "memberId": "m1" } }),
+            ),
+            (
+                "report_spending",
+                json!({ "query": { "from": "2026-13", "to": "bad", "view": "combined",
+                                   "memberId": "m1" } }),
+            ),
+            (
+                "recurring_upsert",
+                json!({ "input": {
+                    "id": "nope", "name": "", "kind": "bill",
+                    "template": { "type": "expense", "accountId": "nope", "categoryId": "nope" },
+                    "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+                    "startDate": "bad", "split": split
+                } }),
+            ),
+            (
+                "report_upcoming",
+                json!({ "query": { "days": 0, "view": "personal" } }),
+            ),
+        ];
+        for mut app in [app(), household_app()] {
+            let before = m3_row_counts(&app);
+            for (name, args) in calls.clone() {
+                let e = dispatch(&mut app, name, args.clone()).unwrap_err();
+                assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
+            }
+            assert_eq!(m3_row_counts(&app), before);
+        }
     }
 
     /// The M4 commands that take no arguments (built by R1).

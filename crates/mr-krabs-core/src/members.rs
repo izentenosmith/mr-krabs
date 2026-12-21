@@ -5,29 +5,40 @@ use crate::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     SplitPreviewDto, SplitPreviewInput,
 };
+use crate::support::command;
 use crate::{ApiError, App};
 
 impl App {
     pub fn member_add(&mut self, _input: MemberInput) -> Result<MemberDto, ApiError> {
-        Err(ApiError::not_implemented("member_add"))
+        command("member_add", || {
+            Err(ApiError::not_implemented("member_add"))
+        })
     }
 
     pub fn member_update(&mut self, _input: MemberUpdateInput) -> Result<MemberDto, ApiError> {
-        Err(ApiError::not_implemented("member_update"))
+        command("member_update", || {
+            Err(ApiError::not_implemented("member_update"))
+        })
     }
 
     pub fn split_preview(&self, _input: SplitPreviewInput) -> Result<SplitPreviewDto, ApiError> {
-        Err(ApiError::not_implemented("split_preview"))
+        command("split_preview", || {
+            Err(ApiError::not_implemented("split_preview"))
+        })
     }
 
     pub fn participant_list(&self) -> Result<Vec<ParticipantDto>, ApiError> {
-        Err(ApiError::not_implemented("participant_list"))
+        command("participant_list", || {
+            Err(ApiError::not_implemented("participant_list"))
+        })
     }
 
     pub fn participant_rename(
         &mut self,
         _input: ParticipantRenameInput,
     ) -> Result<ParticipantDto, ApiError> {
-        Err(ApiError::not_implemented("participant_rename"))
+        command("participant_rename", || {
+            Err(ApiError::not_implemented("participant_rename"))
+        })
     }
 }

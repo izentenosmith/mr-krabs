@@ -66,8 +66,9 @@ export type AccountInput = {
 	 */
 	linkedAccountId?: string | null,
 	/**
-	 *  The member a personal account belongs to (DEC-201 Q4); omitted = me. Personal accounts
-	 *  only (else `VALIDATION`).
+	 *  The member a personal account belongs to (DEC-201 Q4). Omitted on `account_create` = me;
+	 *  omitted on `account_update` = the owner is unchanged (never a silent reassignment, C0
+	 *  F8). Personal accounts only (else `VALIDATION`).
 	 */
 	ownerMemberId?: string | null,
 };
@@ -608,6 +609,7 @@ export type FxAmountsDto = {
 /**
  *  `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
  *  (different currencies); the four-leg entry of docs/03, a transfer (DEC-104 Q10).
+ *  No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
  */
 export type FxExchangeInput = {
 	fromAccountId: string,
@@ -743,6 +745,7 @@ export type InstallmentPreviewInput = {
 /**
  *  `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
  *  category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
+ *  No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
  */
 export type InstallmentPurchaseInput = {
 	/**  A `credit_card` account. */
@@ -1364,7 +1367,11 @@ export type TemplateTransferInput = {
 	toAccountId: string,
 };
 
-/**  Money moved between two of the household's accounts in the same currency. */
+/**
+ *  Money moved between two of the household's accounts in the same currency.
+ *  No other key is accepted: a transfer is never shared or attributed (DEC-203 Q11), so
+ *  `split` or `attributedMemberId` here is `VALIDATION`, never a silent drop (C0 F1).
+ */
 export type TransferInput = {
 	fromAccountId: string,
 	toAccountId: string,
