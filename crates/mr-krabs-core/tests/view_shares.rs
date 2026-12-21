@@ -152,15 +152,20 @@ impl Env {
             .to_owned()
     }
 
-    /// An entry of `kind` with the given legs (`Leg`, minor, currency), written raw.
+    /// An entry of `kind` with the given legs (`Leg`, minor), all in `currency`, written raw.
     fn entry(&mut self, kind: &str, date: &str, legs: &[(Leg, i64)], currency: &str) -> String {
+        let legs: Vec<(&Leg, i64, &str)> = legs.iter().map(|(l, a)| (l, *a, currency)).collect();
+        self.entry_in(kind, date, &legs)
+    }
+    /// An entry of `kind` with the given legs (`Leg`, minor, currency), written raw.
+    fn entry_in(&mut self, kind: &str, date: &str, legs: &[(&Leg, i64, &str)]) -> String {
         let hlc = self.next_hlc();
         let id = format!("0190b000-0000-7000-8000-{hlc:012}");
         let mut sql = format!(
             "INSERT INTO journal_entry (id, entry_date, kind, hlc, hlc_device) \
              VALUES ('{id}', '{date}', '{kind}', {hlc}, 'dev-a');"
         );
-        for (i, (leg, amount)) in legs.iter().enumerate() {
+        for (i, (leg, amount, currency)) in legs.iter().enumerate() {
             let (leg, account, category, status) = match leg {
                 Leg::Account(a) => ("account", format!("'{a}'"), "NULL".to_owned(), "'cleared'"),
                 Leg::Category(c) => ("category", "NULL".to_owned(), format!("'{c}'"), "NULL"),
@@ -1013,56 +1018,16 @@ fn v1_f3_a_mixed_currency_shared_entry_without_a_rate_still_adds_up() {
     let me = env.me.clone();
     let clp = env.account("Mía", "checking", "CLP", Some(&me));
     let usd = env.account("Mía USD", "checking", "USD", Some(&me));
-    let hlc = env.next_hlc();
-    let id = format!("0190b000-0000-7000-8000-{hlc:012}");
-    let legs = [
-        (
-            "account",
-            format!("'{clp}'"),
-            "NULL".to_owned(),
-            -100,
-            "CLP",
-        ),
-        (
-            "category",
-            "NULL".to_owned(),
-            format!("'{}'", food()),
-            100,
-            "CLP",
-        ),
-        (
-            "account",
-            format!("'{usd}'"),
-            "NULL".to_owned(),
-            -1_000,
-            "USD",
-        ),
-        (
-            "category",
-            "NULL".to_owned(),
-            format!("'{}'", food()),
-            1_000,
-            "USD",
-        ),
-    ];
-    let mut sql = format!(
-        "INSERT INTO journal_entry (id, entry_date, kind, hlc, hlc_device) \
-         VALUES ('{id}', '2026-11-03', 'regular', {hlc}, 'dev-a');"
+    let id = env.entry_in(
+        "regular",
+        "2026-11-03",
+        &[
+            (&acct(&clp), -100, "CLP"),
+            (&cat(&food()), 100, "CLP"),
+            (&acct(&usd), -1_000, "USD"),
+            (&cat(&food()), 1_000, "USD"),
+        ],
     );
-    for (i, (leg, account, category, amount, currency)) in legs.iter().enumerate() {
-        let status = if *leg == "account" {
-            "'cleared'"
-        } else {
-            "NULL"
-        };
-        sql.push_str(&format!(
-            "INSERT INTO posting (id, entry_id, leg, account_id, category_id, amount_minor, \
-                 currency_code, status, hlc, hlc_device) \
-             VALUES ('{id}-{i}', '{id}', '{leg}', {account}, {category}, {amount}, \
-                 '{currency}', {status}, {hlc}, 'dev-a');"
-        ));
-    }
-    env.exec(&sql);
     env.split(&id, 50, 50);
 
     let a = env.spending("2026-11", "2026-11", "personal");
