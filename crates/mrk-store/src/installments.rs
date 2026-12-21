@@ -140,6 +140,35 @@ impl Store {
         Ok(rows)
     }
 
+    /// What a report over `from..=to` (civil dates; months `first..=last`, `YYYY-MM`) must
+    /// place: live plans whose live purchase entry is dated in the range or that have a live
+    /// installment due in its months, with that entry's id, by purchase date and id.
+    pub fn plans_for_report(
+        &self,
+        from: &str,
+        to: &str,
+        first: &str,
+        last: &str,
+    ) -> Result<Vec<(InstallmentPlanRow, String)>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {}, e.id FROM installment_plan p \
+             JOIN journal_entry e ON e.installment_plan_id = p.id AND e.deleted = 0 \
+             WHERE p.deleted = 0 AND ((e.entry_date >= ?1 AND e.entry_date <= ?2) \
+                OR EXISTS (SELECT 1 FROM installment i WHERE i.plan_id = p.id \
+                           AND i.deleted = 0 AND i.due_month >= ?3 AND i.due_month <= ?4)) \
+             ORDER BY p.purchase_date, p.id",
+            PLAN_COLS
+                .split(", ")
+                .map(|c| format!("p.{c}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ))?;
+        let rows = stmt
+            .query_map([from, to, first, last], |r| Ok((plan_row(r)?, r.get(10)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Every installment (live or deleted) of the given plans, by plan then number.
     pub fn installments_of(&self, plan_ids: &[String]) -> Result<Vec<InstallmentRow>> {
         if plan_ids.is_empty() {

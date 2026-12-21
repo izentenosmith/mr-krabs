@@ -39,6 +39,34 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every live posting of the given live entries, by date, entry and posting id.
+    pub fn postings_of_entries(&self, entry_ids: &[String]) -> Result<Vec<DatedPosting>> {
+        if entry_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = (1..=entry_ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT p.id, p.entry_id, p.leg, p.account_id, p.category_id, p.amount_minor, \
+                    p.currency_code, p.status, p.deleted, e.entry_date, e.kind \
+             FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
+             WHERE e.deleted = 0 AND p.deleted = 0 AND e.id IN ({marks}) \
+             ORDER BY e.entry_date, e.id, p.id"
+        ))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(entry_ids), |r| {
+                Ok(DatedPosting {
+                    posting: posting_row(r)?,
+                    entry_date: r.get(9)?,
+                    entry_kind: r.get(10)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Every live budget line whose period is `from..=to` (`YYYY-MM`), by period and id.
     pub fn budget_lines_between(&self, from: &str, to: &str) -> Result<Vec<BudgetLineAmount>> {
         let mut stmt = self.conn.prepare(

@@ -149,14 +149,45 @@ pub struct ReportBudgetLine {
     pub amount: Money,
 }
 
+/// How reports place an installment purchase's category legs (DEC-100 Q2, ADR-0013).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetMode {
+    /// On the entry (purchase) date.
+    AtPurchase,
+    /// In each installment's due month, on the purchase's day of month clamped to it.
+    PerInstallment,
+}
+
+/// A live installment plan, read by the report through its live purchase entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportPlan {
+    /// The `installment_purchase` entry that records the plan.
+    pub entry_id: String,
+    /// The plan's own mode: it governs, whatever the household default is now.
+    pub budget_mode: BudgetMode,
+    /// The live installments, in number order.
+    pub installments: Vec<ReportInstallment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportInstallment {
+    pub due_month: Month,
+    pub amount: Money,
+}
+
 /// Everything a report reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportData {
     pub base: CurrencyCode,
     pub categories: Vec<ReportCategory>,
     pub accounts: Vec<ReportAccount>,
+    /// The postings of the entries dated in the report's range, plus every posting of the
+    /// purchase entry of each plan in `plans` (wherever it is dated).
     pub postings: Vec<ReportPosting>,
     pub budget_lines: Vec<ReportBudgetLine>,
+    /// The plans of the installment purchases among `postings`' entries; an entry with no
+    /// plan here is placed on its date.
+    pub plans: Vec<ReportPlan>,
 }
 
 /// Entries (and budget lines) left out of a report because they are not in the base currency.
