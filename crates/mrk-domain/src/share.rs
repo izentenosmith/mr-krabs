@@ -105,6 +105,10 @@ pub enum ShareError {
     NotPositive,
     #[error("a split needs at least one participant")]
     EmptySplit,
+    #[error("a split needs a second person")]
+    NoSecondPerson,
+    #[error("a split needs a household member")]
+    NoMember,
     #[error("participant {0:?} appears twice")]
     DuplicateParticipant(Participant),
     #[error("unknown member {0}")]
@@ -220,6 +224,14 @@ fn check_participants(
     }
     if people.is_empty() {
         return Err(ShareError::EmptySplit);
+    }
+    // A share kept by the payer alone, or an expense the household keeps none of, is not a
+    // split (D0 Q-10, F181).
+    if !people.iter().any(|p| matches!(p, Participant::Member(_))) {
+        return Err(ShareError::NoMember);
+    }
+    if people.len() < 2 {
+        return Err(ShareError::NoSecondPerson);
     }
     for (i, person) in people.iter().enumerate() {
         if people[..i].contains(person) {

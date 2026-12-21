@@ -1436,3 +1436,42 @@ fn ac28_por_cobrar_is_created_shared_summary() {
     assert_eq!(rec.len(), 1, "{rec:?}");
     assert_eq!(rec[0]["visibility"], "shared_summary");
 }
+
+/// AC 29 (D0 Q-10, F181): a split needs a second person and a member — on create, on update
+/// and in the preview; a two-member split stays accepted.
+#[test]
+fn ac29_a_split_needs_a_second_person_and_a_member() {
+    let mut env = Env::new("ac29");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let reason = |e: &ApiError| {
+        field(e, ErrorCode::Validation, "split");
+        e.fields.as_ref().unwrap()["split"].clone()
+    };
+    // Contrast: two people, one of them a member, is a split.
+    let id = env.create(shared(&card, "15.000", equal(vec![m(&me), m(&partner)])));
+    let before = env.state();
+    let refused = [
+        (equal(vec![m(&me)]), "noSecondPerson"),
+        (equal(vec![friend("Ana"), friend("Luis")]), "noMember"),
+    ];
+    for (split, why) in refused {
+        let e = env.err(
+            "tx_create",
+            json!({ "input": shared(&card, "15.000", split.clone()) }),
+        );
+        assert!(reason(&e).ends_with(why), "create {why}: {e}");
+        let e = env.err(
+            "tx_update",
+            json!({ "id": id, "input": shared(&card, "15.000", split.clone()) }),
+        );
+        assert!(reason(&e).ends_with(why), "update {why}: {e}");
+        let p = env.ok(
+            "split_preview",
+            json!({ "input": { "accountId": card, "amount": clp("15.000"), "split": split } }),
+        );
+        assert_eq!(p["isValid"], false, "preview {why}: {p}");
+    }
+    assert_eq!(env.state(), before);
+}

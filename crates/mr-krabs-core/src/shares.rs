@@ -330,6 +330,8 @@ impl App {
             Err(
                 ShareError::FixedMismatch { .. }
                 | ShareError::PercentNotHundred { .. }
+                | ShareError::NoSecondPerson
+                | ShareError::NoMember
                 | ShareError::ExternalZero(_),
             ) => false,
             Err(e) => return Err(share_error(e)),
@@ -494,6 +496,8 @@ pub(crate) fn share_error(e: ShareError) -> ApiError {
         ),
         ShareError::NotPositive => ("notPositive", "the amount must be positive"),
         ShareError::EmptySplit => ("empty", "a split needs at least one participant"),
+        ShareError::NoSecondPerson => ("noSecondPerson", "a split needs a second person"),
+        ShareError::NoMember => ("noMember", "a split needs a household member"),
         ShareError::DuplicateParticipant(_) => ("duplicate", "a participant appears twice"),
         ShareError::UnknownMember(_) => ("unknownMember", "no such member"),
         ShareError::NegativeShare(_) => ("negative", "a share is negative"),
