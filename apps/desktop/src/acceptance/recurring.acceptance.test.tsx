@@ -535,7 +535,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     items: [
       { type: "occurrence", ...occ(rule(), "2026-11-05", { overdue: true }) },
       { type: "occurrence", ...occ(salary, "2026-12-20", { windowEnd: "2026-12-25" }) },
-      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", billed: money("$412.300") },
+      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$412.300") },
       {
         type: "installment",
         date: "2026-12-15",
@@ -544,9 +544,11 @@ describe("Resumen 'Próximos' (AC10)", () => {
         description: "Refrigerador",
         accountId: "card-1",
         accountName: "Visa Banco",
+        cardId: "card-1",
         number: 3,
         installments: 6,
         amount: money("$104.500"),
+        paymentListed: true,
       },
       ...Array.from({ length: n }, (_, i) => ({ type: "occurrence" as const, ...occ(light, `2027-01-${String(10 + i)}`) })),
     ],

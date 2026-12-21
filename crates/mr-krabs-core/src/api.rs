@@ -1503,9 +1503,14 @@ pub struct UpcomingInstallmentDto {
     pub description: String,
     pub account_id: String,
     pub account_name: String,
+    /// The card page it belongs to: the CLP card for a linked USD section (X-102).
+    pub card_id: String,
     pub number: u8,
     pub installments: u8,
     pub amount: MoneyDto,
+    /// Its card's payment is also listed (same account, same date), and that payment's
+    /// billed amount includes it ("Incluida en el pago de {tarjeta}.", X-102).
+    pub payment_listed: bool,
 }
 
 /// A card's next due date and what it bills.
@@ -1515,6 +1520,8 @@ pub struct UpcomingCardDueDto {
     pub date: String,
     pub account_id: String,
     pub account_name: String,
+    /// The card page it belongs to: the CLP card for a linked USD section (X-102).
+    pub card_id: String,
     pub billed: MoneyDto,
 }
 
@@ -3080,14 +3087,17 @@ mod tests {
                     description: "Notebook".into(),
                     account_id: "card".into(),
                     account_name: "Visa".into(),
+                    card_id: "card".into(),
                     number: 2,
                     installments: 3,
                     amount: money("105000", "$105.000"),
+                    payment_listed: true,
                 }),
                 UpcomingItemDto::CardDue(UpcomingCardDueDto {
                     date: "2026-12-05".into(),
                     account_id: "card".into(),
                     account_name: "Visa".into(),
+                    card_id: "card".into(),
                     billed: money("350000", "$350.000"),
                 }),
             ],
@@ -3106,12 +3116,12 @@ mod tests {
                 {
                     "type": "installment", "date": "2026-12-05", "planId": "plan-1",
                     "entryId": "tx-1", "description": "Notebook", "accountId": "card",
-                    "accountName": "Visa", "number": 2, "installments": 3,
-                    "amount": m("105000", "$105.000")
+                    "accountName": "Visa", "cardId": "card", "number": 2, "installments": 3,
+                    "amount": m("105000", "$105.000"), "paymentListed": true
                 },
                 {
                     "type": "card_due", "date": "2026-12-05", "accountId": "card",
-                    "accountName": "Visa", "billed": m("350000", "$350.000")
+                    "accountName": "Visa", "cardId": "card", "billed": m("350000", "$350.000")
                 }
             ],
             "excluded": [{ "currency": "USD", "count": 1 }],

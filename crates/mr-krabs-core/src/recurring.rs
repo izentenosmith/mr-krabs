@@ -571,33 +571,46 @@ impl App {
     pub fn recurring_since_last_run(&self) -> Result<Vec<OccurrenceDto>, ApiError> {
         command("recurring_since_last_run", || {
             let today = self.today()?;
-            let mut out = Vec::new();
-            for rule in self.live_rules()? {
-                let expected = rule
-                    .expectation
-                    .map(|e| expectation_dto(e, rule.currency()))
-                    .transpose()?;
-                for date in rule.rec.occurrences(rule.next, today) {
-                    let end = window_end(date, rule.window()).unwrap_or(date);
-                    out.push(OccurrenceDto {
-                        rule_id: rule.row.id.clone(),
-                        rule_name: rule.row.name.clone(),
-                        kind: rule.kind()?,
-                        date: date.to_string(),
-                        window_end: end.to_string(),
-                        currency: rule.currency().to_owned(),
-                        expected: expected.clone(),
-                        overdue: end < today,
-                        actionable: date == rule.next,
-                        rule_next_date: rule.row.next_date.clone(),
-                    });
-                }
-            }
+            let mut out = self.pending_occurrences(today, today, usize::MAX)?;
             out.sort_by(|a, b| {
                 (&a.date, &a.rule_name, &a.rule_id).cmp(&(&b.date, &b.rule_name, &b.rule_id))
             });
             Ok(out)
         })
+    }
+
+    /// Every live rule's unpaid occurrences from its next date (its oldest pending one) up
+    /// to `to`, at most `per_rule` each, unsorted: since last run and `report_upcoming`
+    /// (DEC-103 Q7). Overdue = the window ended before `today`.
+    pub(crate) fn pending_occurrences(
+        &self,
+        today: Date,
+        to: Date,
+        per_rule: usize,
+    ) -> Result<Vec<OccurrenceDto>, ApiError> {
+        let mut out = Vec::new();
+        for rule in self.live_rules()? {
+            let expected = rule
+                .expectation
+                .map(|e| expectation_dto(e, rule.currency()))
+                .transpose()?;
+            for date in rule.rec.occurrences_capped(rule.next, to, per_rule) {
+                let end = window_end(date, rule.window()).unwrap_or(date);
+                out.push(OccurrenceDto {
+                    rule_id: rule.row.id.clone(),
+                    rule_name: rule.row.name.clone(),
+                    kind: rule.kind()?,
+                    date: date.to_string(),
+                    window_end: end.to_string(),
+                    currency: rule.currency().to_owned(),
+                    expected: expected.clone(),
+                    overdue: end < today,
+                    actionable: date == rule.next,
+                    rule_next_date: rule.row.next_date.clone(),
+                });
+            }
+        }
+        Ok(out)
     }
 
     pub fn recurring_detect(
