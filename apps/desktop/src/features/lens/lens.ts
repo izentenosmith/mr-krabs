@@ -48,6 +48,17 @@ export function chooseLens(next: View): void {
   setLensValue(next);
 }
 
+/**
+ * `placeholderData` for a lens read that keeps its previous answer while its other inputs
+ * change (a chart window, the archived toggle) — but never across a lens switch: the region
+ * swaps to "Cargando…" instead (MASTER §5.1 Late results, R9 c). The query key's last element
+ * carries the `view`.
+ */
+export function keepPreviousInLens(view: View) {
+  return <T>(previous: T | undefined, previousQuery?: { queryKey: readonly unknown[] }) =>
+    (previousQuery?.queryKey.at(-1) as { view?: View } | undefined)?.view === view ? previous : undefined;
+}
+
 /** The window's current lens, as the `view` a lens page sends. */
 export function useLens(): View {
   return useSyncExternalStore(subscribe, () => lens);

@@ -194,7 +194,7 @@ export function TransactionsPage({
     });
 
   return (
-    <section ref={section} className="flex min-h-0 flex-1 flex-col gap-4">
+    <section ref={section} data-lens-region className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
@@ -227,8 +227,6 @@ export function TransactionsPage({
           }}
         />
       )}
-      {/* The lens region: a switch swaps it to "Cargando…" (MASTER §5.1). */}
-      <div data-lens-region className="contents">
       {notAvailable ? (
         <NotAvailable className="justify-center rounded-lg border p-8" />
       ) : list.isPending ? (
@@ -250,7 +248,6 @@ export function TransactionsPage({
           onOpen={(row) => void open(row)}
         />
       )}
-      </div>
       {dialog && (
         <TxDialog
           open

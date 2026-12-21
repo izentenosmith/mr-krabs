@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { api, ApiError, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
+import { api, ApiError, type BudgetMatrixDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -17,6 +17,7 @@ import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/comp
 import type { ReportGridInputRow, ReportGridSummaryRow } from "@/components/report/reportGridRows";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useLens } from "@/features/lens/lens";
 import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { errorCopyKey, failureState } from "@/lib/api-errors";
@@ -32,8 +33,7 @@ import {
 import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
 import { copiedMessage, writeFailure } from "./writeOutcome";
 
-// One member until M3's lens switcher (MASTER §5.1); M2 writes household lines only.
-const VIEW: View = "combined";
+// M2 writes household lines only.
 const SCOPE = "household" as const;
 const DIGIT = /^[0-9]$/;
 
@@ -44,6 +44,7 @@ type Mode = "month" | "year";
 /** Presupuesto: the plan-vs-real matrix (pages/budget.md, REQ-28). */
 export function BudgetPage() {
   const { t } = useTranslation();
+  const view = useLens();
   const names = usePeriodNames();
   const queryClient = useQueryClient();
   const [month, setMonth] = useShownMonth();
@@ -52,8 +53,8 @@ export function BudgetPage() {
   const year = monthParts(month).year;
 
   const matrix = useQuery({
-    queryKey: [...budgetKey, "matrix", { year, view: VIEW }],
-    queryFn: () => api.budget.matrix({ year, view: VIEW }),
+    queryKey: [...budgetKey, "matrix", { year, view }],
+    queryFn: () => api.budget.matrix({ year, view }),
   });
   const failure = matrix.isError ? failureState(matrix.error) : null;
   const notAvailable = failure?.status === "notAvailable";
@@ -139,7 +140,7 @@ export function BudgetPage() {
   };
 
   return (
-    <GridPage>
+    <GridPage lensRegion>
       <header className="flex h-11 items-center gap-3">
         <PageTitle>{t("budget.title")}</PageTitle>
         <ToggleGroup

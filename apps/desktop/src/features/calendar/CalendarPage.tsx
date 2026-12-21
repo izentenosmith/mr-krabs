@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, type NewTxInput, type View } from "@mr-krabs/api-client";
 
+import { useLens } from "@/features/lens/lens";
+
 import { LoadError } from "@/components/LoadError";
 import { GridPage } from "@/components/treegrid/GridRegion";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -20,20 +22,18 @@ import { today } from "@/lib/period";
 
 import { CalendarGrid, hasNoAmounts, type QuickAddTarget } from "./CalendarGrid";
 
-// M2 reads the combined view (budget.md "View and scope"); the lens switcher is M3's.
-const VIEW: View = "combined";
-
-export const calendarKey = (month: string) => ["report", "calendar", { month, view: VIEW }] as const;
+export const calendarKey = (month: string, view: View) => ["report", "calendar", { month, view }] as const;
 
 /** calendar.md: the month's day grid with quick-add (REQ-29). */
 export function CalendarPage() {
   const { t } = useTranslation();
+  const view = useLens();
   const names = usePeriodNames();
   const queryClient = useQueryClient();
   const [month, setMonth] = useShownMonth();
   const calendar = useQuery({
-    queryKey: calendarKey(month),
-    queryFn: () => api.report.monthCalendar({ month, view: VIEW }),
+    queryKey: calendarKey(month, view),
+    queryFn: () => api.report.monthCalendar({ month, view }),
   });
   const dialogData = useTxDialogData();
   const grid = useRef<ReportGridHandle>(null);
@@ -65,7 +65,7 @@ export function CalendarPage() {
   };
 
   return (
-    <GridPage>
+    <GridPage lensRegion>
       <header className="flex h-11 items-center gap-3">
         <PageTitle>{t("calendar.title")}</PageTitle>
         <div className="ml-auto">

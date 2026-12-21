@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type CategoryKind } from "@mr-krabs/api-client";
 
 import { accountsListQuery } from "@/features/accounts/queries";
+import { useLens } from "@/features/lens/lens";
 import { isNotImplemented } from "@/lib/api-errors";
 
 import { categoryOptions } from "./categoryOptions";
@@ -26,7 +27,7 @@ export const firstLoad = (q: { isPending: boolean; errorUpdateCount: number }) =
  */
 export function useTxDialogData() {
   // Same key and arguments as the accounts sidebar (S6), so both share one cache entry.
-  const accounts = useQuery(accountsListQuery);
+  const accounts = useQuery(accountsListQuery(useLens()));
   // The household's default budget mode for new installment plans (DEC-100 Q2); `undefined`
   // while unknown, so the dialog offers "Como en Ajustes" and sends none (#31, DEC-115).
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get() });

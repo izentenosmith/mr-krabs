@@ -10,6 +10,14 @@ import { chooseLens, LENSES, useLens } from "./lens";
 /** ⌘1 / ⌘2 / ⌘3, in the order of `LENSES` (MASTER §5 Keyboard). */
 const SHORTCUT: Record<string, View> = { "1": "personal", "2": "household", "3": "combined" };
 
+/**
+ * Focus sits in content a lens switch replaces: a lens page below its header row, or a
+ * sidebar account row. Header controls and the rest of the sidebar stay.
+ */
+function inSwappedRegion(el: Element | null): boolean {
+  return !!el?.closest("[data-lens-region]") && !el.closest("[data-lens-region] header");
+}
+
 /** An open dialog or an inline edit holds the keys: the lens never changes under them. */
 function keysHeld(target: EventTarget | null): boolean {
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true;
@@ -18,9 +26,9 @@ function keysHeld(target: EventTarget | null): boolean {
 
 /**
  * The lens switcher at the top of the sidebar (MASTER §5.1 "Lens switcher"): Mío | Hogar |
- * Todo, never empty. A switch from the switcher keeps focus on it; ⌘1–3 from inside a region
- * the switch swaps to "Cargando…" (`data-lens-region`) send focus to the page title first,
- * since that region's content is about to be replaced.
+ * Todo, never empty. A switch from the switcher keeps focus on it; ⌘1–3 from inside content
+ * the switch swaps to "Cargando…" send focus to the page title first, since that content is
+ * about to be replaced.
  */
 export function LensSwitcher() {
   const { t } = useTranslation();
@@ -32,7 +40,7 @@ export function LensSwitcher() {
       if (!next || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (keysHeld(e.target)) return;
       e.preventDefault();
-      if (document.activeElement?.closest("[data-lens-region]")) focusPageTitle({ preventScroll: true });
+      if (inSwappedRegion(document.activeElement)) focusPageTitle({ preventScroll: true });
       chooseLens(next);
     };
     window.addEventListener("keydown", onKey);

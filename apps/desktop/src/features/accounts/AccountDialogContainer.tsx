@@ -34,7 +34,7 @@ export function AccountDialogContainer({
     queryFn: () => api.account.get(editId!),
     enabled: editId !== null,
   });
-  const accounts = useQuery(accountsListQuery);
+  const accounts = useQuery(accountsListQuery("combined"));
   const baseCurrency = bootstrap.data?.household?.baseCurrency;
 
   const done = async () => {

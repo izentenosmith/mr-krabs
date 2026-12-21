@@ -1,8 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
-import { api, type AccountInput, type NetWorthDto, type NetWorthPointDto, type View } from "@mr-krabs/api-client";
+import { api, type AccountInput, type NetWorthDto, type NetWorthPointDto } from "@mr-krabs/api-client";
+
+import { keepPreviousInLens, useLens } from "@/features/lens/lens";
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -21,8 +23,6 @@ import { NetWorthChart } from "./NetWorthChart";
 
 export { setNetWorthView } from "./NetWorthChart";
 
-// The M2 lens arrives with FR-HH-03 (M3); until then the combined view (net-worth.md).
-const VIEW: View = "combined";
 
 /** X-103: Rust's "no accounts with a balance" flag, added to `NetWorthDto` by F2 (absent = false). */
 const isEmpty = (dto: NetWorthDto) => (dto as NetWorthDto & { isEmpty?: boolean }).isEmpty === true;
@@ -65,6 +65,7 @@ function Tiles({ point, busy }: { point: NetWorthPointDto; busy: boolean }) {
 /** net-worth.md: Patrimonio — the shown month's tiles and the 12 month-ends ending with it (DEC-115). */
 export function NetWorthPage() {
   const { t } = useTranslation();
+  const view = useLens();
   const names = usePeriodNames();
   const qc = useQueryClient();
   const titleId = useId();
@@ -73,9 +74,9 @@ export function NetWorthPage() {
   const [fromChart, setFromChart] = useState(false);
   const window12 = monthWindow(month);
   const netWorth = useQuery({
-    queryKey: ["report", "netWorth", { ...window12, view: VIEW }],
-    queryFn: () => api.report.netWorth({ ...window12, view: VIEW }),
-    placeholderData: fromChart ? keepPreviousData : undefined,
+    queryKey: ["report", "netWorth", { ...window12, view }],
+    queryFn: () => api.report.netWorth({ ...window12, view }),
+    placeholderData: fromChart ? keepPreviousInLens(view) : undefined,
   });
   const retry = useRef<HTMLButtonElement>(null);
   const newAccount = useRef<HTMLButtonElement>(null);
@@ -131,7 +132,7 @@ export function NetWorthPage() {
   };
 
   return (
-    <section className="flex flex-col gap-6">
+    <section data-lens-region className="flex flex-col gap-6">
       <header className="flex h-11 items-center gap-3">
         <PageTitle takeLostFocus>{t("netWorth.title")}</PageTitle>
         <div ref={stepperBox} className="ml-auto">

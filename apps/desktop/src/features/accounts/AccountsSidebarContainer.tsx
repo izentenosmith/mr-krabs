@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api, type AccountSummaryDto } from "@mr-krabs/api-client";
 
+import { keepPreviousInLens, useLens } from "@/features/lens/lens";
 import { failureState } from "@/lib/api-errors";
 
 import { AccountDialogContainer, type AccountEditing } from "./AccountDialogContainer";
@@ -10,16 +11,17 @@ import { accountsKey } from "./queries";
 
 export { accountsKey } from "./queries";
 
-/** Sidebar data and the account dialog. M1 has one member: always the combined view. */
+/** Sidebar data and the account dialog; the list follows the lens (MASTER §5.1). */
 export function AccountsSidebarContainer() {
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<AccountEditing>(null);
 
+  const view = useLens();
   const list = useQuery({
-    queryKey: [...accountsKey, "list", { includeArchived: showArchived }],
-    queryFn: () => api.account.list({ view: "combined", includeArchived: showArchived }),
-    // Keep the rows on screen while the other archived view loads.
-    placeholderData: keepPreviousData,
+    queryKey: [...accountsKey, "list", { includeArchived: showArchived, view }],
+    queryFn: () => api.account.list({ view, includeArchived: showArchived }),
+    // Keep the rows on screen while the other archived view loads; a lens switch swaps them.
+    placeholderData: keepPreviousInLens(view),
   });
 
   return (

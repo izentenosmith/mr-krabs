@@ -121,7 +121,8 @@ function AccountGroup({
   const { t } = useTranslation();
   const captionId = useId();
   return (
-    <div role="group" aria-labelledby={captionId} className="flex flex-col">
+    // A lens switch swaps these rows (MASTER §5.1): ⌘1–3 on one sends focus to the page title.
+    <div role="group" aria-labelledby={captionId} data-lens-region className="flex flex-col">
       <p id={captionId} className="text-muted-foreground px-2 py-1 text-xs">
         {t(`accounts.group.${id}`)}
       </p>
