@@ -252,11 +252,12 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   as K1 defines it). It is the card's own input: changing it keeps focus on the select and the
   plot keeps its data with `aria-busy` until the answer (R9 b); an answer for a previous member is
   dropped. Not URL state. *(proposed, DEC-203)*
-- **Focus (M3):** a switch from the switcher keeps focus there; a ⌘1–3 press from a card's
-  content follows MASTER §5.1 (the card swaps to "Cargando…", focus moves to the page title).
-  The member select keeps focus on change. *(proposed, DEC-203)*
-- **Scrolling (M3):** a lens switch keeps the window's scroll position (R1), clamped.
-- **Late results (M3):** each card drops an answer for a previous lens or member (R9); the
+- **Focus (M3):** *(proposed, DEC-203)* a switch from the switcher keeps focus there. Each card
+  swaps only its body to "Cargando…"; its header (title, and on spending the member select)
+  stays. A ⌘1–3 press from a card's body follows MASTER §5.1 (focus moves to the page title); from
+  a header control it does not move focus. The member select keeps focus on change.
+- **Scrolling (M3):** *(proposed, DEC-203)* a lens switch keeps the window's scroll position (R1), clamped.
+- **Late results (M3):** *(proposed, DEC-203)* each card drops an answer for a previous lens or member (R9); the
   member select's answer keeps the plot with `aria-busy` (R9 b).
-- **Accessibility (axe, M3):** the dashboard's Vitest tests include an axe check with two
+- **Accessibility (axe, M3):** *(proposed, DEC-203)* the dashboard's Vitest tests include an axe check with two
   members and the member select shown (M9/DEC-903 Q8).

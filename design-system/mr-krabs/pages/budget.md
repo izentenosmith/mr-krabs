@@ -310,12 +310,14 @@ Everything not stated here is the matrix as above.
 - **"No plan yet"** speaks of the lens's lines: in Mío "Aún no tienes presupuesto personal para
   {mes}…", in Hogar the M2 sentence, in Todo the M2 sentence without "Escribe un monto en
   Planificado" (nothing is editable there): "Aún no hay presupuesto para {mes}. Cambia a Mío u
-  Hogar para escribir montos, o copia el mes anterior."
+  Hogar para escribir montos o copiar el mes anterior."
 - **Copiar mes anterior** copies only the lens's own lines (DEC-202 Q7: each lens edits its own
   lines): in Mío my personal lines, in Hogar household lines, sending `budget_copy_month {view}`
-  — a requirement on C0 (cross-slice). It is disabled in Todo, where nothing is editable, with
-  the tooltip "Cambia a Mío u Hogar para copiar." Its toast counts the lens's copied lines
-  *(proposed, DEC-203)*.
+  — a requirement on C0 (cross-slice X-200; docs/04 lists `view?`). Until K1 builds it the
+  command answers `NOT_IMPLEMENTED` for `view` (docs/04: a new M3 input field), and Copiar shows
+  the not-available toast. In Todo, where nothing is editable, it is `aria-disabled` (R4: never
+  native `disabled`) with a visible `text-xs text-muted-foreground` reason line beside it, "Cambia
+  a Mío u Hogar para copiar." Its toast counts the lens's copied lines *(proposed, DEC-203)*.
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)
@@ -358,7 +360,7 @@ Everything not stated here is the matrix as above.
 | combined notice | En Todo, Planificado suma tus montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2). | In All, Planned adds up your personal amounts and the household's. To edit it, switch to Mine (⌘1) or Household (⌘2). |
 | no plan (Mío) | Aún no tienes presupuesto personal para {mes}. Escribe un monto en Planificado o copia el mes anterior. | You have no personal budget for {month} yet. Type an amount in Planned or copy last month. |
 | copy disabled (Todo) | Cambia a Mío u Hogar para copiar. | Switch to Mine or Household to copy. |
-| no plan (Todo) | Aún no hay presupuesto para {mes}. Cambia a Mío u Hogar para escribir montos, o copia el mes anterior. | There is no budget for {month} yet. Switch to Mine or Household to type amounts, or copy last month. |
+| no plan (Todo) | Aún no hay presupuesto para {mes}. Cambia a Mío u Hogar para escribir montos o copiar el mes anterior. | There is no budget for {month} yet. Switch to Mine or Household to type amounts or copy last month. |
 
 ## Diferencia cells — `VarianceCell`
 

@@ -247,7 +247,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
   the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
   `aria-label` is "Vista" / "View". It is Radix `ToggleGroup type="single"` as installed: the root
-  is `role="group"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
+  is `role="radiogroup"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
   `aria-keyshortcuts` ("Meta+1", "Meta+2", "Meta+3"); its tooltip reads "Mío (⌘1)" etc. One item
   is always pressed: clicking the pressed item does nothing (the group is never empty).
 - **Shortcuts:** ⌘1 / ⌘2 / ⌘3 choose Mío / Hogar / Todo from anywhere in the window (§5
@@ -269,20 +269,20 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 
 **Focus**
 
-- Clicking an item, or Space / Enter on the focused item, switches at once and focus
-  **stays on the switcher** (on the item now checked). ← → only move focus between items (Radix roving
-  focus); they do not switch. A ⌘1–3 press switches without moving focus, except as below.
-- If the switch removes the element that held focus (a row not in the new lens, a cell of the old
-  matrix), MASTER §7.3 R11 applies with the page's own targets, then R11 c–d; never the body. A
-  page whose rows survive keeps focus on the same row by id (R10).
-- **Focus in a region that swaps to "Cargando…"** (a ⌘1–3 press from a cell or row in a region
-  the switch refetches, R9 c): that element unmounts, so focus moves to the page title (R13's
-  target) before the swap; the old row or cell is not restored when the answer arrives
-  *(proposed, DEC-203)*.
-- **A focused sidebar row removed by the switch** (an account not in the new lens): focus moves
-  to the page title *(proposed, DEC-203)*.
-- The switch never opens, closes or focuses anything else, and announces nothing: the checked
-  state is the announcement.
+One target per case *(proposed, DEC-203)*:
+
+- **From the switcher** (a click, or Space / Enter on the focused item): it switches at once and
+  focus **stays on the switcher** (on the item now checked). ← → only move focus between items
+  (Radix roving focus); they do not switch.
+- **⌘1–3 with focus outside every region the switch refetches** (the sidebar's other controls,
+  a page header control, a lens-independent page): focus does not move.
+- **⌘1–3 with focus inside a region that swaps to "Cargando…"** (R9 c: every lens region swaps),
+  **or on a sidebar row the switch removes** (an account not in the new lens): that element
+  unmounts, so focus moves to the page title (R11 d), focused with `preventScroll` so the window
+  keeps its scroll position. This overrides R11's order for a lens switch: the page's own target
+  and the primary (R11 a–c) are skipped, because the content they would anchor is being
+  replaced; the old row or cell is not restored when the answer arrives.
+- The switch announces nothing: the checked state is the announcement.
 
 **Scrolling**
 
