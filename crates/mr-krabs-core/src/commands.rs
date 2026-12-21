@@ -594,25 +594,32 @@ mod tests {
 
     /// Row counts of the change log and of every table an M3 command could write.
     fn m3_row_counts(app: &App) -> Vec<i64> {
-        [
-            "change_log",
-            "member",
-            "account",
-            "journal_entry",
-            "posting",
-            "entry_share",
-            "external_participant",
-            "recurring_rule",
-            "recurring_rule_share",
-        ]
-        .iter()
-        .map(|table| {
-            app.store
-                .connection()
-                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-                .unwrap()
-        })
-        .collect()
+        counts(
+            app,
+            &[
+                "change_log",
+                "member",
+                "account",
+                "journal_entry",
+                "posting",
+                "entry_share",
+                "external_participant",
+                "recurring_rule",
+                "recurring_rule_share",
+            ],
+        )
+    }
+
+    fn counts(app: &App, tables: &[&str]) -> Vec<i64> {
+        tables
+            .iter()
+            .map(|table| {
+                app.store
+                    .connection()
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap()
+            })
+            .collect()
     }
 
     /// REQ-200 tracer: an M3 command is catalogued and answers NOT_IMPLEMENTED.
@@ -853,26 +860,21 @@ mod tests {
     /// Row counts of the change log and of every table an M4 command could write
     /// through the existing paths (C0 F15).
     fn row_counts(app: &App) -> Vec<i64> {
-        [
-            "change_log",
-            "account",
-            "journal_entry",
-            "posting",
-            "household",
-            "installment_plan",
-            "installment",
-            "recurring_rule",
-            "fx_rate",
-            "local_setting",
-        ]
-        .iter()
-        .map(|table| {
-            app.store
-                .connection()
-                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-                .unwrap()
-        })
-        .collect()
+        counts(
+            app,
+            &[
+                "change_log",
+                "account",
+                "journal_entry",
+                "posting",
+                "household",
+                "installment_plan",
+                "installment",
+                "recurring_rule",
+                "fx_rate",
+                "local_setting",
+            ],
+        )
     }
 
     fn checking_account(app: &mut App) -> Value {
