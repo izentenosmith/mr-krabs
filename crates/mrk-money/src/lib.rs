@@ -235,7 +235,26 @@ impl Money {
 /// Parses a percentage written in Chilean format into basis points: `"33,33 %"` → 3333.
 /// At most two decimals, `,` as decimal separator, no sign; spaces and one trailing `%` allowed.
 pub fn parse_percent_es_cl(input: &str) -> Result<u32, MoneyError> {
-    unimplemented!("S1: parse_percent_es_cl {input}")
+    let invalid = || MoneyError::InvalidPercent(input.to_owned());
+    let s: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    let s = s.strip_suffix('%').unwrap_or(&s);
+    let (int_part, frac_part) = s.split_once(',').unwrap_or((s, ""));
+    let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+    if int_part.is_empty() || !digits(int_part) || !digits(frac_part) || frac_part.len() > 2 {
+        return Err(invalid());
+    }
+    if s.contains(',') && frac_part.is_empty() {
+        return Err(invalid());
+    }
+    let whole: u32 = int_part.parse().map_err(|_| invalid())?;
+    let mut hundredths: u32 = frac_part.parse().unwrap_or(0);
+    if frac_part.len() == 1 {
+        hundredths *= 10;
+    }
+    whole
+        .checked_mul(100)
+        .and_then(|bp| bp.checked_add(hundredths))
+        .ok_or_else(invalid)
 }
 
 /// Parses an amount written in Chilean format into minor units.
@@ -376,6 +395,19 @@ mod tests {
 
     fn clp(minor: i64) -> Money {
         Money::new(minor, Currency::CLP.code)
+    }
+
+    #[test]
+    fn percent_with_one_decimal_is_tenths_and_a_bare_comma_or_huge_number_is_refused() {
+        assert_eq!(parse_percent_es_cl("33,3"), Ok(3330));
+        assert_eq!(parse_percent_es_cl(" 12,05 % "), Ok(1205));
+        for bad in ["33,", ",5", "1,2,3", "50%%", "99999999999"] {
+            assert_eq!(
+                parse_percent_es_cl(bad),
+                Err(MoneyError::InvalidPercent(bad.to_owned())),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
