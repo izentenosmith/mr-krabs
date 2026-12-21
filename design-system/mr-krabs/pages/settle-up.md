@@ -36,7 +36,7 @@ Liquidar cuentas                                                   [Registrar pa
   page. Header row: the title and the page's primary "Registrar pago" (shown with two members;
   with one member there is no one to pay, and the page has no primary).
 - **Lens (M3):** lens-independent — settle-up is household data (DEC-202 Q9), the same in Mío,
-  Hogar and Todo; a lens switch does nothing here.
+  Hogar and Todo; a lens switch does nothing here *(proposed, DEC-203)*.
 - **Entre ustedes** (`Card`): one row per currency in `balances` (Rust's order), each never converted
   (DEC-202 Q7): the currency code (`text-xs text-muted-foreground`, 40px column),
   then "{deudor} le debe a {acreedor}" with both member dots (MASTER §2), the amount `display`
@@ -45,9 +45,10 @@ Liquidar cuentas                                                   [Registrar pa
   "Registrar pago" prefilled for that currency. A currency whose running balance is zero reads
   "Están a mano" (no amount, no button). With `balances` empty (two members who have shared
   nothing yet) the card shows one row "Están a mano" without a currency *(proposed, DEC-203)*.
-  When neither member has a live personal account in a row's currency, "Saldar" is
-  `aria-disabled` and a `text-xs text-muted-foreground` line under the row reads "Ninguno tiene
-  una cuenta en {moneda}; crea una para registrar el pago." *(proposed, DEC-203)*. The running balance is Rust's (DEC-203 Q11.1: owed to payers of shared entries minus
+  When either member lacks a live personal account in a row's currency (DEC-203 Q11.6 needs one
+  of each), "Saldar" is `aria-disabled` and a `text-xs text-muted-foreground` line under the row
+  names who: "{nombre} no tiene una cuenta en {moneda}; crea una para registrar el pago." (or
+  "Ninguno de los dos tiene una cuenta en {moneda}…" when both lack one) *(proposed, DEC-203)*. The running balance is Rust's (DEC-203 Q11.1: owed to payers of shared entries minus
   settlements); the page never marks individual shares as settled for members.
 - **Movimientos desde que quedaron a mano** (`Card`): for each currency with a non-zero balance,
   a `text-xs font-medium text-muted-foreground` currency caption, then the `entries` since that
@@ -62,7 +63,8 @@ Liquidar cuentas                                                   [Registrar pa
   account — C0's `receivables[]` carries the owner, a cross-slice requirement): "{participante} ·
   {moneda}", with the owner's member dot and name when there are two members, the group's amount
   `display`, and an outline small "Registrar reembolso" button (accessible name "Registrar
-  reembolso de {participante} en {moneda}"); under it, the group's open shares (date, description, amount).
+  reembolso de {participante} en {moneda}", with " para {dueño}" appended when there are two
+  members); under it, the group's open shares (date, description, amount).
   With none: "Nadie te debe nada." The "Por cobrar" account balances themselves are in the
   sidebar (MASTER §5.1) and Patrimonio; this card shows the shares behind them.
 - **One member** (DEC-203 Q10): "Entre ustedes" shows "Agrega a tu pareja en Ajustes para dividir
@@ -89,17 +91,21 @@ Liquidar cuentas                                                   [Registrar pa
 
 ### Registrar reembolso (dialog)
 
-- `Dialog` `sm:max-w-md`, title "Registrar reembolso de {participante}" (DEC-201 Q5: closes whole
+- `Dialog` `sm:max-w-md`, title "Registrar reembolso de {participante}" (with two members
+  "Registrar reembolso de {participante} para {dueño}") (DEC-201 Q5: closes whole
   shares of one participant and one currency; partial reimbursement is not in M3). One
   reimbursement settles shares of one "Por cobrar" account only: the dialog lists one group's
   shares *(proposed, DEC-203)*.
 - **Partes** — a checkbox list of the group's open shares (date, description, amount), all
   checked. When all are checked the line under it reads "Total {monto}" with the group's
-  `display` from `SettleUpDto`; with a subset it reads "{n} partes seleccionadas" ("{n} parte
-  seleccionada" for one; no sum is
+  `display` from `SettleUpDto`; with a subset it reads "{n} partes seleccionadas" (copy keys
+  "n selected one" / "n selected other"; no sum is
   computed in TS; Rust records the reimbursement's amount from the shares).
-- **Hacia** — native `<select>` of live accounts in the group's currency that are not "Por
-  cobrar", preset to the payer's first personal account in that currency.
+- **Hacia** — native `<select>` of the group owner's live personal accounts in the group's
+  currency, "Por cobrar" excluded, preset to the first (a reimbursement moves money between the
+  owner's own accounts; another member's or a household account would move money between
+  members outside settle-up). Rust refuses any other account with `VALIDATION` on Hacia
+  *(proposed, DEC-203)*.
 - **Fecha** — today. **Descripción** — optional, placeholder "Reembolso de {participante}".
 - A note under Partes: "Solo partes completas; los reembolsos parciales no están disponibles."
 - No share checked: Guardar shows the form-level message "Elige al menos una parte." (the
@@ -145,11 +151,14 @@ Liquidar cuentas                                                   [Registrar pa
 | reimbursement title | Registrar reembolso de {participante} | Record reimbursement from {participant} |
 | shares | Partes | Shares |
 | total | Total {monto} | Total {amount} |
-| n selected | {n} partes seleccionadas · {n} parte seleccionada | {n} shares selected · {n} share selected |
+| n selected one | {n} parte seleccionada | {n} share selected |
+| n selected other | {n} partes seleccionadas | {n} shares selected |
+| reimburse for owner | para {dueño} | for {owner} |
 | settle name | Saldar {moneda} | Settle {currency} |
 | reimburse name | Registrar reembolso de {participante} en {moneda} | Record reimbursement from {participant} in {currency} |
-| no account | Ninguno tiene una cuenta en {moneda}; crea una para registrar el pago. | Neither of you has an account in {currency}; create one to record the payment. |
-| balance changed | El saldo cambió; el monto se actualizó. | The balance changed; the amount was updated. |
+| no account (one) | {nombre} no tiene una cuenta en {moneda}; crea una para registrar el pago. | {name} has no account in {currency}; create one to record the payment. |
+| no account (both) | Ninguno de los dos tiene una cuenta en {moneda}; crea una para registrar el pago. | Neither of you has an account in {currency}; create one to record the payment. |
+| balance changed | El saldo cambió: {saldo}. | The balance changed: {balance}. |
 | whole shares only | Solo partes completas; los reembolsos parciales no están disponibles. | Whole shares only; partial reimbursements are not available. |
 | none chosen | Elige al menos una parte. | Choose at least one share. |
 | reimbursement default | Reembolso de {participante} | Reimbursement from {participant} |
@@ -197,9 +206,10 @@ Liquidar cuentas                                                   [Registrar pa
   the row or group that held focus: R11 with the targets above (the R11 note on refetches the user
   did not cause applies).
 - **The balance changes while a Saldar-prefilled dialog is open** (a refetch from another window
-  or sync): if the user has not edited Monto, the prefilled Monto is replaced by the new balance's
-  `display` and a polite status line under it reads "El saldo cambió; el monto se actualizó.";
-  if they edited it, it is kept *(proposed, DEC-203)*.
+  or sync): no field changes. A polite status line under Monto (`role="status"`) reads "El saldo
+  cambió: {saldo}." with the row's new text from Rust ("{deudor} le debe a {acreedor} {monto}" or
+  "Están a mano"), so the user decides; Guardar still sends what the dialog shows
+  *(proposed, DEC-203)*.
 - **A dialog's save answers after the refetch already removed its row's balance** (settled
   elsewhere meanwhile): the dialog is still open, so its answer is shown in it (R7 does not apply
   to an open dialog): success closes it and focus follows the save targets above; `VALIDATION`

@@ -160,8 +160,8 @@ and any added by other milestones) are unchanged; this adds rows to the existing
 - **`VALIDATION`:** the field Rust names shows its message (MASTER §7.1); the dialog stays open.
 - **`CONFLICT`** on add (a third member — another window or a sync added the partner meanwhile,
   DEC-203 Q11.5): form-level message "El hogar ya tiene dos miembros." with `CircleAlert`; the
-  members refetch behind the dialog; Guardar stays available only to retry, and "Cerrar" replaces
-  "Cancelar".
+  members refetch behind the dialog; Guardar is no longer rendered (a retry always fails), and
+  "Cerrar" replaces "Cancelar" *(proposed, DEC-203)*.
 - **`NOT_IMPLEMENTED`:** the dialog's form-level "Aún no disponible" message (Hourglass), as the
   transaction dialog.
 
@@ -199,18 +199,17 @@ and any added by other milestones) are unchanged; this adds rows to the existing
   row's "Editar" (R11 b).
 - **Save** (R6, M4/DEC-112): the dialog closes, focus rests on the opener while `app_bootstrap`
   refetches; once the list shows the result it moves to the **saved member's "Editar"** (by the
-  id Rust returned). After an add the opener "Agregar miembro" is no longer rendered: focus
-  stays on the closed dialog's return point (the body is never focused: the opener is kept
-  mounted, hidden, until the refetch answers) and moves once, to the new row's "Editar"; if the
-  refetch fails, to the "Hogar" heading. If the user moved focus meanwhile, nothing moves (R10)
-  *(proposed, DEC-203)*.
+  id Rust returned). After an add the opener "Agregar miembro" is no longer rendered, so R6's
+  opener-gone rule applies: focus moves once, to the page title (R11 d), when the dialog closes,
+  and stays there *(proposed, DEC-203)*.
 - `VALIDATION`: focus goes to the first field Rust names; `CONFLICT`: focus stays on Guardar,
-  and the form-level message is announced (`role="alert"`). "Cerrar" after the add `CONFLICT`
-  closes the dialog and focus moves to the partner's "Editar" once the refetch shows two members
-  (the opener is gone), else the "Hogar" heading (R11 c–d) *(proposed, DEC-203)*.
-- Arriving from Liquidar cuentas' empty-state link: R13 (the page title); the "Hogar" card is
-  scrolled into view (`/settings?section=hogar`: a search param, since the app uses hash history;
-  the param is removed after scrolling, replacing history, R12).
+  and the form-level message is announced (`role="alert"`). After the add `CONFLICT` every close
+  ("Cerrar", Esc, overlay) sends focus to the page title (R11 d: the opener is gone)
+  *(proposed, DEC-203)*.
+- Arriving from Liquidar cuentas' empty-state link: R13 — the page title takes focus with
+  `preventScroll`, then the "Hogar" card is scrolled into view (`/settings?section=hogar`: a
+  search param, since the app uses hash history; the param is removed after scrolling, replacing
+  history, R12) *(proposed, DEC-203)*.
 
 ## Scrolling
 
