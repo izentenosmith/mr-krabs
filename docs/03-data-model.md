@@ -136,13 +136,72 @@ Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE 
 
 ### Scope / view resolution (Rust)
 
-| View | Included accounts | Shared entries count as |
+| View (UI lens) | Included accounts | Shared entries count as |
 |---|---|---|
-| **Personal (me)** | my personal accounts | my share only |
-| **Household** | household accounts + shared entries from personal accounts | full amount |
-| **Combined** | everything visible to me | full amount, settlements eliminated |
+| **Personal (me)** — Mío | my personal accounts (my "Por cobrar" included) | my share only, also when the partner paid |
+| **Household** — Hogar | household accounts + shared entries from personal accounts | full amount |
+| **Combined** — Todo | everything visible to me | full amount |
 
 Partner's `private` accounts never exist on my device (filtered at sync, see [05](05-sync.md)).
+
+Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
+- Only entries paid from a **personal** account can be shared; an entry on a household account is
+  already household data.
+- In Personal, each **category leg** of a shared entry is scaled to my share with
+  `Money::allocate` (exact, no rounding drift); **balances are never scaled** — an account's
+  balance is its balance in every view. With other currencies, each leg is converted once
+  (ADR-0014), then scaled.
+- Budget lines keep M2/DEC-30 Q9: Personal edits my personal lines, Household household lines;
+  Combined shows their sum read-only.
+- Settlements are `settlement` entries with two account legs: `classify()` makes them transfers,
+  so they never count as income or spending in any view (no special "elimination" is needed);
+  only balances and net worth see them. What one member owes the other is never net worth: it is
+  the settle-up balance.
+- Attribution (`journal_entry.attributed_member_id`) is a label on **unshared** expenses only; it
+  feeds the member filter on spending and the transaction list and never changes a view.
+
+## Household sharing (M3)
+
+*(proposed, DEC-203; rules from DEC-200 Q1/Q3, DEC-201 Q4/Q5, DEC-202 Q8, DEC-203 Q11)* Schema v3
+already holds these tables; M3 adds one column (`account.system_role`).
+
+- **Members.** Exactly two per household; the second is added on one Mac with no device (ADR-0015).
+  `member.color` holds a token name (`member-a` / `member-b`), never hex.
+- **Shares** (`entry_share`). A shared entry's split is stored **only as amounts**: one row per
+  member (`member_id`) or external participant (`participant_id`), `amount_minor` in the entry's
+  currency, ≥ 0, summing exactly to the entry's expense total. The input mode (equal | percent in
+  basis points | fixed) is not stored: Rust computes the amounts with `Money::allocate`, the payer
+  first in allocate's order, and reports "equal" on read when equal parts reproduce them, else
+  "fixed". The **payer** (`journal_entry.payer_member_id`) is derived from the paying account's
+  owner. An entry is shared when it has shares; shared and attributed are exclusive.
+- **Recurring rule shares** (`recurring_rule_share`). `amount_minor` holds a **weight in basis
+  points** (10 000 = 100 %), not money: posting an occurrence splits its confirmed amount by the
+  weights with `allocate` (DEC-202 Q8; template legs store direction only, M4/DEC-117).
+- **Receivable accounts** (`account.system_role = 'receivable'`, migration `NNNN` — the number is
+  assigned by the nexus at K1's gate). Core creates one "Por cobrar" `other_asset` account on first
+  need **per owner + currency**, with the paying account's scope and owner; it cannot be created,
+  renamed or chosen by hand. A split with a friend outside the household posts the friend's part to
+  it: `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000`, shares A 5 000, B 5 000,
+  friend 5 000 (Personal scales against the household part).
+- **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
+  shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
+  the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
+  reimbursement reopens its shares; an entry with a reimbursed share cannot be deleted
+  (`CONFLICT`). Partial reimbursement is not in M3.
+- **Settle-up between members** is a **running net balance per currency**, never converted: for
+  each currency, what each member is owed by the other on shared entries they paid, minus the
+  settlements between them. No member share is ever marked settled. A settlement is a
+  `settlement` entry from the debtor's personal account to the creditor's (two members, one
+  currency, amount > 0); paying more than is owed flips the balance. The page lists the entries
+  since the currency's balance last reached zero.
+- **Failure modes** (DEC-203 Q11): a fixed split that no longer sums after an edit, shares on a
+  household account, on an income or a transfer → `VALIDATION`; scope or owner change of an
+  account with shared entries → `CONFLICT` (archiving allowed); a third member → `CONFLICT`; shares
+  on an unknown member or an external participant at 0 → `VALIDATION`.
+- **Sync** (ADR-0016): shared and settlement entries are household data; their account leg is sent
+  only for `shared_full` accounts.
+- **Logging** (DEC-202 Q9): amounts, descriptions, member and participant names are
+  never logged at `info`; errors carry member ids, never names.
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.
