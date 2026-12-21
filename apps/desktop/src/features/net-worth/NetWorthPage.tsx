@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { AccountDialog } from "@/features/accounts/AccountDialog";
 import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
 import { useShownMonth } from "@/features/period/usePeriod";
+import { usePeople } from "@/features/shell/bootstrap";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { isNotImplemented } from "@/lib/api-errors";
 import { monthWindow } from "@/lib/period";
@@ -73,6 +74,7 @@ export function NetWorthPage() {
   // Enter in the plot keeps the previous window (tiles too, DEC-115 #23) while the new one loads.
   const [fromChart, setFromChart] = useState(false);
   const window12 = monthWindow(month);
+  const people = usePeople();
   const netWorth = useQuery({
     queryKey: ["report", "netWorth", { ...window12, view }],
     queryFn: () => api.report.netWorth({ ...window12, view }),
@@ -208,6 +210,7 @@ export function NetWorthPage() {
           }}
           onSubmit={createAccount}
           onArchive={async () => undefined}
+          people={people}
         />
       )}
     </section>

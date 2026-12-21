@@ -15,12 +15,24 @@ import {
 } from "@/components/ui/dialog";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { ErrorAlert } from "@/components/ErrorAlert";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { NotAvailable } from "@/components/NotAvailable";
+import type { People } from "@/features/shell/bootstrap";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
 
-import { CARD_FIELDS, emptyValues, FIELD_MAP, schema, toInput, valuesFrom, type FormValues } from "./accountForm";
+import {
+  CARD_FIELDS,
+  emptyValues,
+  FIELD_MAP,
+  schema,
+  SCOPES,
+  toInput,
+  valuesFrom,
+  VISIBILITIES,
+  type FormValues,
+} from "./accountForm";
 import { ACCOUNT_KINDS } from "./groups";
 
 export type AccountDialogState =
@@ -41,6 +53,11 @@ export interface AccountDialogProps {
   cards?: AccountDto[];
   /** The page's focus after a success (DEC-112); without it the dialog returns to its opener. */
   onCloseAutoFocus?: (event: Event) => void;
+  /**
+   * The household's members, me first, and my id; `undefined` until app_bootstrap answers, and
+   * until then Guardar is aria-disabled (MASTER §5.1 Dueño, Late results).
+   */
+  people: People | undefined;
 }
 
 /** Create or edit an account. Presentational: takes DTOs and callbacks. */
@@ -52,6 +69,7 @@ export function AccountDialog({
   baseCurrency,
   cards = [],
   onCloseAutoFocus,
+  people,
 }: AccountDialogProps) {
   const { t } = useTranslation();
   const edit = state.mode === "edit";
@@ -68,8 +86,9 @@ export function AccountDialog({
         </DialogHeader>
         {state.mode === "create" && (
           <AccountForm
-            defaults={emptyValues(state.baseCurrency)}
+            defaults={emptyValues(state.baseCurrency, people?.meId)}
             card={card}
+            people={people}
             onSubmit={onSubmit}
             onBusy={setBusy}
             onCancel={() => onOpenChange(false)}
@@ -78,8 +97,9 @@ export function AccountDialog({
         {state.mode === "edit" && state.status === "ready" && (
           <AccountForm
             detail={state.detail}
-            defaults={valuesFrom(state.detail)}
+            defaults={valuesFrom(state.detail, people?.meId)}
             card={card}
+            people={people}
             onSubmit={onSubmit}
             onArchive={state.detail.account.isArchived ? undefined : onArchive}
             onBusy={setBusy}
@@ -104,6 +124,7 @@ function AccountForm({
   detail,
   defaults,
   card,
+  people,
   onSubmit,
   onArchive,
   onBusy,
@@ -112,6 +133,7 @@ function AccountForm({
   detail?: AccountDetailDto;
   defaults: FormValues;
   card: { baseCurrency?: string; cards: AccountDto[] };
+  people?: People;
   onSubmit: (input: AccountInput) => Promise<unknown>;
   onArchive?: () => Promise<unknown>;
   onBusy: (busy: boolean) => void;
@@ -126,11 +148,19 @@ function AccountForm({
     watch,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
+  const [moved, setMoved] = useState(false);
   useEffect(() => onBusy(isSubmitting), [isSubmitting, onBusy]);
 
   const submit = handleSubmit(async (values) => {
+    if (people === undefined) return;
+    // A CONFLICT is the shared-entries refusal only when this edit moves the account (DEC-203 Q11.4).
+    setMoved(
+      detail !== undefined &&
+        (values.scope !== detail.account.scope ||
+          (withOwner && values.scope === "personal" && values.ownerMemberId !== detail.account.ownerMemberId)),
+    );
     try {
-      await onSubmit(toInput(values, detail));
+      await onSubmit(toInput(values, withOwner));
     } catch (err) {
       applyServerErrors(err, setError, FIELD_MAP);
     }
@@ -145,6 +175,13 @@ function AccountForm({
   };
 
   const msg = (key?: string) => fieldMessage(t, key);
+  const personal = watch("scope") === "personal";
+  const visibility = watch("visibility");
+  // Dueño: two members, personal only (MASTER §5.1). Until the members load nothing is saved.
+  const withOwner = (people?.members.length ?? 0) >= 2;
+  const waiting = people === undefined;
+  const blocked = isSubmitting || waiting;
+  const formCode = errors.root?.server?.type?.toString();
   const kind = watch("kind");
   const currency = watch("currency");
   const isCard = kind === "credit_card";
@@ -197,6 +234,41 @@ function AccountForm({
           </select>
         </Field>
       </div>
+      <Field label={t("accounts.scope")} error={msg(errors.scope?.message)}>
+        <select className={controlClass} {...register("scope")}>
+          {SCOPES.map((s) => (
+            <option key={s} value={s}>
+              {t(`accounts.scopes.${s}`)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {personal && withOwner && (
+        <Field label={t("accounts.owner")} error={msg(errors.ownerMemberId?.message)}>
+          <select className={controlClass} {...register("ownerMemberId")}>
+            {people!.members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id === people!.meId ? `${m.displayName} ${t("members.me")}` : m.displayName}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {personal && (
+        <Field
+          label={t("accounts.visibility")}
+          error={msg(errors.visibility?.message)}
+          hint={t(`accounts.visibilityHints.${visibility}`)}
+        >
+          <select className={controlClass} {...register("visibility")}>
+            {VISIBILITIES.map((v) => (
+              <option key={v} value={v}>
+                {t(`accounts.visibilities.${v}`)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <div className="grid grid-cols-2 gap-4">
         <Field label={t("accounts.institution")} error={msg(errors.institution?.message)}>
           <input className={controlClass} autoComplete="off" {...register("institution")} />
@@ -261,7 +333,14 @@ function AccountForm({
       )}
       </div>
       {/* Outside the scrolling fields: a form-level answer is always in view (cards.md Scrolling). */}
-      <FormError code={errors.root?.server?.type?.toString()} />
+      {formCode === "CONFLICT" && moved ? (
+        // Scope or owner of an account with shared entries (DEC-203 Q11.4); archiving stays possible.
+        <ErrorAlert>
+          <p>{t("accounts.scopeConflict")}</p>
+        </ErrorAlert>
+      ) : (
+        <FormError code={formCode} />
+      )}
       <DialogFooter className="sm:justify-between">
         <div>
           {onArchive && (
@@ -277,9 +356,9 @@ function AccountForm({
           {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
           <Button
             type="submit"
-            aria-disabled={isSubmitting || undefined}
+            aria-disabled={blocked || undefined}
             aria-busy={isSubmitting || undefined}
-            onClick={(e) => isSubmitting && e.preventDefault()}
+            onClick={(e) => blocked && e.preventDefault()}
           >
             {t("accounts.save")}
           </Button>

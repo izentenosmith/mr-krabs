@@ -10,22 +10,31 @@ export interface FieldProps {
   label: string;
   /** Already translated message. */
   error?: string;
+  /** Already translated help line under the control, read as its description. */
+  hint?: string;
   /** The control; gets `id`, `aria-invalid` and `aria-describedby`. */
   children: ReactElement;
 }
 
 /** Label above the control, error line under it (MASTER §7.1). */
-export function Field({ label, error, children }: FieldProps) {
+export function Field({ label, error, hint, children }: FieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
+  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
-      <Slot id={id} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}>
+      <Slot id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy}>
         {children}
       </Slot>
+      {hint && (
+        <p id={hintId} className="text-muted-foreground text-xs">
+          {hint}
+        </p>
+      )}
       {error && (
         <p id={errorId} className="text-destructive flex items-center gap-1 text-xs">
           <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />

@@ -244,6 +244,17 @@ export const en: Messages<typeof esCL> = {
     CLF: "CLF — Unidad de Fomento (UF)",
   },
   accounts: {
+    scope: "Scope",
+    scopes: { household: "Household", personal: "Personal" },
+    owner: "Owner",
+    visibility: "Visibility",
+    visibilities: { private: "Private", shared_summary: "Shared summary", shared_full: "Full" },
+    visibilityHints: {
+      private: "Your partner doesn't see this account.",
+      shared_summary: "Your partner sees the balance only.",
+      shared_full: "Your partner sees the balance and the transactions.",
+    },
+    scopeConflict: "This account has shared expenses; its scope and owner can't change. You can archive it.",
     title: "Accounts",
     new: "New account",
     edit: "Edit {{name}}",

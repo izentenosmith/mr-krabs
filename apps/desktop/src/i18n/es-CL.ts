@@ -245,6 +245,17 @@ export const esCL = {
     CLF: "CLF — Unidad de Fomento (UF)",
   },
   accounts: {
+    scope: "Ámbito",
+    scopes: { household: "Hogar", personal: "Personal" },
+    owner: "Dueño",
+    visibility: "Visibilidad",
+    visibilities: { private: "Privada", shared_summary: "Resumen compartido", shared_full: "Completa" },
+    visibilityHints: {
+      private: "Tu pareja no ve esta cuenta.",
+      shared_summary: "Tu pareja ve solo el saldo.",
+      shared_full: "Tu pareja ve el saldo y los movimientos.",
+    },
+    scopeConflict: "Esta cuenta tiene gastos compartidos; no se puede cambiar su ámbito ni su dueño. Puedes archivarla.",
     title: "Cuentas",
     new: "Nueva cuenta",
     edit: "Editar {{name}}",

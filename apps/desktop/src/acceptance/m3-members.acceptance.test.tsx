@@ -217,7 +217,7 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
   });
 });
 
-describe("M3 U1 — account dialog Dueño (Q-ui-lens-members-1 A; Ámbito pending Q-ui-lens-members-4)", () => {
+describe("M3 U1 — account dialog Ámbito, Visibilidad, Dueño (Q-ui-lens-members-1 A, -4 A; D0 MASTER §5.1)", () => {
   async function openNewAccount() {
     renderApp("/");
     fireEvent.click(await screen.findByRole("button", { name: "Nueva cuenta" }));
@@ -258,6 +258,58 @@ describe("M3 U1 — account dialog Dueño (Q-ui-lens-members-1 A; Ámbito pendin
     const dialog = await openNewAccount();
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Ámbito" }), { target: { value: "personal" } });
     expect(within(dialog).queryByRole("combobox", { name: "Dueño" })).not.toBeInTheDocument();
+  });
+
+  it("D4 Ámbito is preset Hogar with no Visibilidad; Personal adds Visibilidad preset Resumen compartido with its hint, and both are sent", async () => {
+    api.account.create.mockResolvedValue(account("n1", "Cuenta Nueva", "checking", "$0").account);
+    const dialog = await openNewAccount();
+    const scope = within(dialog).getByRole("combobox", { name: "Ámbito" });
+    expect(scope).toHaveValue("household");
+    expect(within(scope).getAllByRole("option").map((o) => o.textContent)).toEqual(["Hogar", "Personal"]);
+    expect(within(dialog).queryByRole("combobox", { name: "Visibilidad" })).not.toBeInTheDocument();
+
+    act(() => scope.focus());
+    fireEvent.change(scope, { target: { value: "personal" } });
+    const visibility = within(dialog).getByRole("combobox", { name: "Visibilidad" });
+    expect(scope).toHaveFocus();
+    expect(within(visibility).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Privada",
+      "Resumen compartido",
+      "Completa",
+    ]);
+    expect(visibility).toHaveValue("shared_summary");
+    expect(visibility).toHaveAccessibleDescription("Tu pareja ve solo el saldo.");
+    fireEvent.change(visibility, { target: { value: "private" } });
+    expect(visibility).toHaveAccessibleDescription("Tu pareja no ve esta cuenta.");
+
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Cuenta Nueva" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() =>
+      expect(api.account.create).toHaveBeenCalledWith(expect.objectContaining({ scope: "personal", visibility: "private" })),
+    );
+  });
+
+  it("D4 contrast: a household account is sent with scope household and no visibility", async () => {
+    api.account.create.mockResolvedValue(account("n1", "Cuenta Nueva", "checking", "$0").account);
+    const dialog = await openNewAccount();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Cuenta Nueva" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.account.create).toHaveBeenCalled());
+    const input = api.account.create.mock.calls[0]![0] as Record<string, unknown>;
+    expect(input.scope).toBe("household");
+    expect(input.visibility ?? null).toBeNull();
+    expect(input.ownerMemberId ?? null).toBeNull();
+  });
+
+  it("D4 edit shows the stored scope and visibility", async () => {
+    const personal = account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1", visibility: "shared_full" });
+    api.account.list.mockResolvedValue([personal]);
+    api.account.get.mockResolvedValue(detail(personal, null));
+    renderApp("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Editar Cuenta Mía" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("combobox", { name: "Ámbito" })).toHaveValue("personal");
+    expect(within(dialog).getByRole("combobox", { name: "Visibilidad" })).toHaveValue("shared_full");
   });
 
   it("D2 edge: CONFLICT on a scope or owner change shows the form-level shared-expenses message, focus on Guardar", async () => {
@@ -307,6 +359,17 @@ describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
     await expectNoAxeViolations();
     fireEvent.click(within(await memberRow("Pareja Prueba")).getByRole("button", { name: "Editar Pareja Prueba" }));
     await screen.findByRole("dialog", { name: "Editar miembro" });
+    await expectNoAxeViolations();
+  });
+
+  it("A4 the account dialog with two members, Ámbito Personal, Dueño and Visibilidad shown has no axe violations", async () => {
+    state = twoMembers;
+    renderApp("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Nueva cuenta" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Ámbito" }), { target: { value: "personal" } });
+    await within(dialog).findByRole("combobox", { name: "Dueño" });
+    within(dialog).getByRole("combobox", { name: "Visibilidad" });
     await expectNoAxeViolations();
   });
 });
