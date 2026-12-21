@@ -276,11 +276,18 @@ fn fixed_amounts(total: Money, parts: &[(Participant, Money)]) -> Result<Vec<Mon
 
 /// What a partial split leaves unassigned.
 ///
-/// A hint for the split dialog, never an error: sums that leave `i64` saturate.
-pub fn remaining(total: Money, input: &SplitInput) -> Remaining {
-    match input {
+/// A hint for the split dialog: sums that leave `i64` saturate; a fixed part in another
+/// currency is refused, as `split` refuses it.
+pub fn remaining(total: Money, input: &SplitInput) -> Result<Remaining, ShareError> {
+    Ok(match input {
         SplitInput::Equal(_) => Remaining::None,
         SplitInput::Fixed(parts) => {
+            if parts
+                .iter()
+                .any(|(_, amount)| amount.currency != total.currency)
+            {
+                return Err(ShareError::CurrencyMismatch);
+            }
             let assigned = parts
                 .iter()
                 .fold(0i64, |sum, (_, amount)| sum.saturating_add(amount.minor));
@@ -296,7 +303,7 @@ pub fn remaining(total: Money, input: &SplitInput) -> Remaining {
                 amount: unassigned_amount(total, bp),
             }
         }
-    }
+    })
 }
 
 /// The money `bp` of `total` stands for. Within 0–100 % it is what the completed split gives
@@ -582,10 +589,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             hint,
-            Remaining::Percent {
+            Ok(Remaining::Percent {
                 bp: 7_500,
                 amount: done.shares[1].amount
-            }
+            })
         );
         assert_eq!(done.shares[1].amount, clp(7_501));
     }
@@ -616,6 +623,16 @@ mod tests {
         assert_eq!(
             settle_up(["a", "b"], &[e], &[]),
             Err(ShareError::NegativeShare(member("b")))
+        );
+    }
+
+    /// F3: a fixed part in another currency never yields a remainder in the total's currency.
+    #[test]
+    fn remaining_refuses_a_fixed_part_in_another_currency() {
+        let usd = Money::new(5_000, Currency::USD.code);
+        assert_eq!(
+            remaining(clp(10_000), &SplitInput::Fixed(vec![(member("a"), usd)])),
+            Err(ShareError::CurrencyMismatch)
         );
     }
 

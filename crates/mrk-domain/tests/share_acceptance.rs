@@ -228,22 +228,22 @@ fn ac7_recurring_occurrence_splits_by_basis_point_weights_payer_first() {
 fn ac8_remaining_reports_what_a_partial_split_leaves() {
     assert_eq!(
         remaining(clp(10_000), &SplitInput::Fixed(vec![(a(), clp(7_000))])),
-        Remaining::Fixed(clp(3_000))
+        Ok(Remaining::Fixed(clp(3_000)))
     );
     assert_eq!(
         remaining(clp(10_000), &SplitInput::Fixed(vec![(a(), clp(12_000))])),
-        Remaining::Fixed(clp(-2_000))
+        Ok(Remaining::Fixed(clp(-2_000)))
     );
     assert_eq!(
         remaining(clp(10_000), &SplitInput::Percent(vec![(a(), 2500)])),
-        Remaining::Percent {
+        Ok(Remaining::Percent {
             bp: 7_500,
             amount: clp(7_500)
-        }
+        })
     );
     assert_eq!(
         remaining(clp(10_000), &SplitInput::Equal(vec![a()])),
-        Remaining::None
+        Ok(Remaining::None)
     );
 }
 
