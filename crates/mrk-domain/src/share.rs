@@ -131,13 +131,143 @@ pub fn payer_of(_kind: EntryKind, _account: &Scope) -> Result<String, ShareError
 }
 
 /// Splits an expense total exactly between the participants, the payer first in allocation order.
+///
+/// `members` are the household's member ids; `payer` is derived by [`payer_of`]. Shares come
+/// back in input order and always sum to `total` (DEC-200 Q3).
 pub fn split(
-    _total: Money,
-    _payer: &str,
-    _members: &[String],
-    _input: &SplitInput,
+    total: Money,
+    payer: &str,
+    members: &[String],
+    input: &SplitInput,
 ) -> Result<Split, ShareError> {
-    unimplemented!("S1: split")
+    if total.minor <= 0 {
+        return Err(ShareError::NotPositive);
+    }
+    let people = input.participants();
+    check_participants(payer, members, &people)?;
+    let amounts = match input {
+        SplitInput::Equal(people) => {
+            allocate_payer_first(total, payer, people, &vec![1; people.len()])?
+        }
+        SplitInput::Percent(parts) => {
+            let sum_bp: i64 = parts.iter().map(|(_, bp)| i64::from(*bp)).sum();
+            if sum_bp != FULL_BP {
+                return Err(ShareError::PercentNotHundred { sum_bp });
+            }
+            let weights: Vec<u64> = parts.iter().map(|(_, bp)| u64::from(*bp)).collect();
+            allocate_payer_first(total, payer, &people_of(parts), &weights)?
+        }
+        SplitInput::Fixed(parts) => fixed_amounts(total, parts)?,
+    };
+    let shares: Vec<Share> = people
+        .into_iter()
+        .zip(amounts)
+        .map(|(participant, amount)| Share {
+            participant: participant.clone(),
+            amount,
+        })
+        .collect();
+    let mut member_total = Money::zero(total.currency);
+    let mut external_total = Money::zero(total.currency);
+    for share in &shares {
+        match &share.participant {
+            Participant::Member(_) => member_total = member_total.checked_add(share.amount)?,
+            Participant::External(id) if share.amount.is_zero() => {
+                return Err(ShareError::ExternalZero(id.clone()));
+            }
+            Participant::External(_) => {
+                external_total = external_total.checked_add(share.amount)?
+            }
+        }
+    }
+    Ok(Split {
+        shares,
+        member_total,
+        external_total,
+    })
+}
+
+/// 100 % in basis points.
+const FULL_BP: i64 = 10_000;
+
+impl SplitInput {
+    fn participants(&self) -> Vec<&Participant> {
+        match self {
+            SplitInput::Equal(people) => people.iter().collect(),
+            SplitInput::Percent(parts) => parts.iter().map(|(p, _)| p).collect(),
+            SplitInput::Fixed(parts) => parts.iter().map(|(p, _)| p).collect(),
+        }
+    }
+}
+
+fn people_of<T>(parts: &[(Participant, T)]) -> Vec<Participant> {
+    parts.iter().map(|(p, _)| p.clone()).collect()
+}
+
+/// Refuses an empty list, a participant listed twice, and a payer or member outside the household.
+fn check_participants(
+    payer: &str,
+    members: &[String],
+    people: &[&Participant],
+) -> Result<(), ShareError> {
+    let known = |id: &str| members.iter().any(|m| m == id);
+    if !known(payer) {
+        return Err(ShareError::UnknownMember(payer.to_owned()));
+    }
+    if people.is_empty() {
+        return Err(ShareError::EmptySplit);
+    }
+    for (i, person) in people.iter().enumerate() {
+        if people[..i].contains(person) {
+            return Err(ShareError::DuplicateParticipant((*person).clone()));
+        }
+        if let Participant::Member(id) = person
+            && !known(id)
+        {
+            return Err(ShareError::UnknownMember(id.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// `total.allocate(weights)` with the payer moved to the front, so rounding favours the payer;
+/// the parts come back in the participants' order.
+fn allocate_payer_first(
+    total: Money,
+    payer: &str,
+    people: &[Participant],
+    weights: &[u64],
+) -> Result<Vec<Money>, ShareError> {
+    let is_payer = |p: &Participant| matches!(p, Participant::Member(id) if id == payer);
+    let mut order: Vec<usize> = (0..people.len()).collect();
+    order.sort_by_key(|&i| !is_payer(&people[i]));
+    let ordered: Vec<u64> = order.iter().map(|&i| weights[i]).collect();
+    let parts = total.allocate(&ordered)?;
+    let mut out = vec![Money::zero(total.currency); people.len()];
+    for (part, &i) in parts.into_iter().zip(&order) {
+        out[i] = part;
+    }
+    Ok(out)
+}
+
+/// Fixed parts: one currency, none negative, summing exactly to `total`.
+fn fixed_amounts(total: Money, parts: &[(Participant, Money)]) -> Result<Vec<Money>, ShareError> {
+    let mut sum = Money::zero(total.currency);
+    for (participant, amount) in parts {
+        if amount.currency != total.currency {
+            return Err(ShareError::CurrencyMismatch);
+        }
+        if amount.minor < 0 {
+            return Err(ShareError::NegativeShare(participant.clone()));
+        }
+        sum = sum.checked_add(*amount)?;
+    }
+    if sum != total {
+        return Err(ShareError::FixedMismatch {
+            remainder: total.checked_sub(sum)?,
+        });
+    }
+    Ok(parts.iter().map(|(_, amount)| *amount).collect())
 }
 
 /// What a partial split leaves unassigned.
