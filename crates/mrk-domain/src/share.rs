@@ -154,8 +154,8 @@ pub fn split(
     let people = input.participants();
     check_participants(payer, members, &people)?;
     let amounts = match input {
-        SplitInput::Equal(people) => {
-            allocate_payer_first(total, payer, people, &vec![1; people.len()])?
+        SplitInput::Equal(_) => {
+            allocate_payer_first(total, payer, &people, &vec![1; people.len()])?
         }
         SplitInput::Percent(parts) => {
             let sum_bp: i64 = parts.iter().map(|(_, bp)| i64::from(*bp)).sum();
@@ -163,7 +163,7 @@ pub fn split(
                 return Err(ShareError::PercentNotHundred { sum_bp });
             }
             let weights: Vec<u64> = parts.iter().map(|(_, bp)| u64::from(*bp)).collect();
-            allocate_payer_first(total, payer, &people_of(parts), &weights)?
+            allocate_payer_first(total, payer, &people, &weights)?
         }
         SplitInput::Fixed(parts) => fixed_amounts(total, parts)?,
     };
@@ -208,10 +208,6 @@ impl SplitInput {
     }
 }
 
-fn people_of<T>(parts: &[(Participant, T)]) -> Vec<Participant> {
-    parts.iter().map(|(p, _)| p.clone()).collect()
-}
-
 /// Refuses an empty list, a participant listed twice, and a payer or member outside the household.
 fn check_participants(
     payer: &str,
@@ -243,12 +239,12 @@ fn check_participants(
 fn allocate_payer_first(
     total: Money,
     payer: &str,
-    people: &[Participant],
+    people: &[&Participant],
     weights: &[u64],
 ) -> Result<Vec<Money>, ShareError> {
     let is_payer = |p: &Participant| matches!(p, Participant::Member(id) if id == payer);
     let mut order: Vec<usize> = (0..people.len()).collect();
-    order.sort_by_key(|&i| !is_payer(&people[i]));
+    order.sort_by_key(|&i| !is_payer(people[i]));
     let ordered: Vec<u64> = order.iter().map(|&i| weights[i]).collect();
     let parts = total.allocate(&ordered)?;
     let mut out = vec![Money::zero(total.currency); people.len()];
@@ -308,7 +304,7 @@ pub fn remaining(total: Money, input: &SplitInput) -> Remaining {
 
 /// "Equal" when equal parts (payer first) reproduce the stored shares, else "fixed".
 pub fn shown_mode(total: Money, payer: &str, shares: &[Share]) -> ShownMode {
-    let people: Vec<Participant> = shares.iter().map(|s| s.participant.clone()).collect();
+    let people: Vec<&Participant> = shares.iter().map(|s| &s.participant).collect();
     let stored: Vec<Money> = shares.iter().map(|s| s.amount).collect();
     match allocate_payer_first(total, payer, &people, &vec![1; people.len()]) {
         Ok(equal) if equal == stored => ShownMode::Equal,
