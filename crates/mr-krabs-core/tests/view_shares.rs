@@ -1160,3 +1160,114 @@ fn v1_f12_an_unshared_entry_on_household_and_personal_accounts_counts_in_both() 
     env.become_member(PARTNER);
     assert_eq!(env.nov_total("personal"), 0, "the partner's Personal");
 }
+
+// ──────────────── remediation (tyr-verdict iteration 2, `.workflow/ledger.md`) ────────────────
+
+/// A shared entry of mine with CLP and USD category legs (no USD rate), each balanced by an
+/// account leg of mine in its currency, posted in the order given; shared `a` / `b` (CLP).
+fn mixed_shared(env: &mut Env, legs: &[(Leg, i64, &str)], a: i64, b: i64) -> String {
+    let me = env.me.clone();
+    let clp = env.account("Mía", "checking", "CLP", Some(&me));
+    let usd = env.account("Mía USD", "checking", "USD", Some(&me));
+    let mut all: Vec<(Leg, i64, &str)> = Vec::new();
+    for (leg, amount, currency) in legs {
+        let account = if *currency == "USD" { &usd } else { &clp };
+        all.push((acct(account), -amount, currency));
+        let Leg::Category(c) = leg else {
+            panic!("category legs only")
+        };
+        all.push((cat(c), *amount, currency));
+    }
+    let refs: Vec<(&Leg, i64, &str)> = all.iter().map(|(l, a, c)| (l, *a, *c)).collect();
+    let id = env.entry_in("regular", "2026-11-03", &refs);
+    env.split(&id, a, b);
+    id
+}
+/// My Personal, the partner's Personal and the Household spending over November 2026.
+fn three_views(env: &mut Env) -> [Value; 3] {
+    let me = env.me.clone();
+    let a = env.spending("2026-11", "2026-11", "personal");
+    let h = env.spending("2026-11", "2026-11", "household");
+    env.become_member(PARTNER);
+    let b = env.spending("2026-11", "2026-11", "personal");
+    env.become_member(&me);
+    [a, b, h]
+}
+
+/// F22: the no-rate USD leg posted before the CLP leg: my piece of the CLP leg counts, the
+/// USD leg is excluded (never converted) in every view that sees the entry.
+#[test]
+fn v1_f22_a_no_rate_leg_posted_first_stays_excluded_and_the_clp_leg_is_scaled() {
+    let mut env = Env::new("f22");
+    mixed_shared(
+        &mut env,
+        &[(cat(&food()), 1_000, "USD"), (cat(&food()), 100, "CLP")],
+        50,
+        50,
+    );
+    let [a, b, h] = three_views(&mut env);
+    assert_eq!(
+        (minor(&a["total"]), minor(&b["total"]), minor(&h["total"])),
+        (50, 50, 100),
+        "my piece, the partner's piece, Household"
+    );
+    for (view, report) in [("mine", &a), ("the partner's", &b), ("Household", &h)] {
+        assert_eq!(counts(&report["excluded"]), usd1(), "{view} excluded");
+        assert_eq!(counts(&report["converted"]), vec![], "{view} converted");
+    }
+}
+
+/// F23: food +100 and a fuel refund −20 in CLP beside a no-rate USD leg, shared 40 / 40: each
+/// leg's pieces add up to its Household amount, the refund keeping its sign.
+#[test]
+fn v1_f23_a_refund_beside_a_no_rate_leg_is_scaled_per_leg_with_its_sign() {
+    let mut env = Env::new("f23");
+    mixed_shared(
+        &mut env,
+        &[
+            (cat(&food()), 100, "CLP"),
+            (cat(&fuel()), -20, "CLP"),
+            (cat(&household()), 1_000, "USD"),
+        ],
+        40,
+        40,
+    );
+    let [a, b, h] = three_views(&mut env);
+    for (leg, full) in [(food(), 100), (fuel(), -20)] {
+        let (mine, theirs) = (
+            minor(&row(&a, &leg)["amount"]),
+            minor(&row(&b, &leg)["amount"]),
+        );
+        assert_eq!(minor(&row(&h, &leg)["amount"]), full, "Household {leg}");
+        assert_eq!(mine + theirs, full, "pieces of {leg}");
+        assert_eq!((mine, theirs), (full / 2, full / 2), "halves of {leg}");
+    }
+    for (view, report) in [("mine", &a), ("the partner's", &b), ("Household", &h)] {
+        assert_eq!(counts(&report["excluded"]), usd1(), "{view} excluded");
+    }
+}
+
+/// F24: a CLP leg and a no-rate USD leg, in either posting order and with either leg's sign:
+/// both members' Personal totals add up to Household, and the USD leg is excluded everywhere.
+#[test]
+fn v1_f24_partly_converted_entries_add_up_in_any_order_and_sign() {
+    for (case, clp, usd) in [("pp", 100, 1_000), ("np", -100, 1_000), ("pn", 100, -1_000)] {
+        for usd_first in [false, true] {
+            let mut env = Env::new(&format!("f24-{case}-{usd_first}"));
+            let (c, u) = ((cat(&food()), clp, "CLP"), (cat(&fuel()), usd, "USD"));
+            let legs = if usd_first { [u, c] } else { [c, u] };
+            mixed_shared(&mut env, &legs, 50, 50);
+            let [a, b, h] = three_views(&mut env);
+            let label = format!("CLP {clp}, USD {usd}, USD first: {usd_first}");
+            assert_eq!(minor(&h["total"]), clp, "Household, {label}");
+            assert_eq!(
+                minor(&a["total"]) + minor(&b["total"]),
+                clp,
+                "A + B, {label}"
+            );
+            for report in [&a, &b, &h] {
+                assert_eq!(counts(&report["excluded"]), usd1(), "excluded, {label}");
+            }
+        }
+    }
+}
