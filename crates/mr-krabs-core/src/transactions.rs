@@ -214,6 +214,14 @@ impl App {
                 self.household_part(category_input(&input), &plan.entry, classify(&new_postings))?;
             ensure_reimbursed_kept(&old_shares, &part)?;
             let postings = part.postings(&plan.entry)?;
+            // A reimbursement was paid into the old "Por cobrar": its friend's share cannot
+            // move to another one (DEC-210).
+            if old_shares.iter().any(|s| s.settled_entry_id.is_some())
+                && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
+                    != postings.get(2).and_then(account_of)
+            {
+                return Err(reimbursed());
+            }
             if !same_legs(&stored, &postings) {
                 // Re-splitting moves money between legs: a reconciled entry stays as it is.
                 ensure_unlocked(&stored).map_err(domain_error)?;
@@ -1036,6 +1044,14 @@ fn recurring_link(input: &NewTxInput) -> Option<&api::RecurringLinkPatch> {
 fn category_input(input: &NewTxInput) -> Option<&api::CategoryTxInput> {
     match input {
         NewTxInput::Expense(c) | NewTxInput::Income(c) => Some(c),
+        _ => None,
+    }
+}
+
+/// The account an account leg posts to.
+fn account_of(p: &Posting) -> Option<&str> {
+    match &p.leg {
+        Leg::Account(a) => Some(a.as_str()),
         _ => None,
     }
 }

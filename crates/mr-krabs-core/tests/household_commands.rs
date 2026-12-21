@@ -1368,3 +1368,71 @@ fn ac26_mio_list_includes_partner_paid_shared_expenses() {
         "the partner's unshared expense stays out of Mío"
     );
 }
+
+/// AC 27 (DEC-210): a shared expense moved to the partner's personal account recomputes the
+/// payer and re-homes the friend's share onto the partner's "Por cobrar"; with a reimbursed
+/// friend share the same move is `CONFLICT` and writes nothing.
+#[test]
+fn ac27_moving_a_shared_expense_to_the_partner_rehomes_payer_and_receivable() {
+    let mut env = Env::new("ac27");
+    let me = env.me();
+    let partner = env.add_partner();
+    let mine = env.personal("Mi tarjeta", None, "CLP");
+    let theirs = env.personal("Cuenta pareja", Some(&partner), "CLP");
+    let split = || equal(vec![m(&me), m(&partner), friend("Ana")]);
+    let id = env.create(shared(&mine, "15.000", split()));
+    let before_shares = shares(&env.get(&id));
+    let moved = env.update(&id, shared(&theirs, "15.000", split()));
+    assert_eq!(moved["payerMemberId"], json!(partner));
+    let rec = env.receivables();
+    let partners: Vec<&Value> = rec
+        .iter()
+        .filter(|r| r["ownerMemberId"] == json!(partner))
+        .collect();
+    assert_eq!(partners.len(), 1, "{rec:?}");
+    let rid = partners[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        env.legs(&id),
+        sorted(vec![
+            leg("account", Some(&theirs), None, -15_000),
+            leg("category", None, Some(&food()), 10_000),
+            leg("account", Some(&rid), None, 5_000),
+        ])
+    );
+    assert_eq!(shares(&env.get(&id)), before_shares);
+
+    // Contrast: once Ana's share is reimbursed, moving it back is refused.
+    let other = env.create(expense(&theirs, "5.000"));
+    env.exec(&format!(
+        "UPDATE entry_share SET settled_entry_id = '{other}' \
+         WHERE entry_id = '{id}' AND participant_id IS NOT NULL"
+    ));
+    let before = env.state();
+    let e = env.err(
+        "tx_update",
+        json!({ "id": id, "input": shared(&mine, "15.000", split()) }),
+    );
+    assert_eq!(e.code, ErrorCode::Conflict, "{e}");
+    assert_eq!(env.state(), before);
+}
+
+/// AC 28 (DEC-211): "Por cobrar" is created `shared_summary`, even from a private account.
+#[test]
+fn ac28_por_cobrar_is_created_shared_summary() {
+    let mut env = Env::new("ac28");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.account_with(json!({
+        "name": "Mi tarjeta", "kind": "checking", "currency": "CLP", "scope": "personal",
+        "visibility": "private"
+    }));
+    assert_eq!(env.account(&card)["visibility"], "private");
+    env.create(shared(
+        &card,
+        "15.000",
+        equal(vec![m(&me), m(&partner), friend("Ana")]),
+    ));
+    let rec = env.receivables();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert_eq!(rec[0]["visibility"], "shared_summary");
+}

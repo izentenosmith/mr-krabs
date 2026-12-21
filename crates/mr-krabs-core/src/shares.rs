@@ -263,7 +263,8 @@ impl App {
                     currency_code: paying.currency_code.clone(),
                     scope: paying.scope.clone(),
                     owner_member_id: Some(owner.to_owned()),
-                    visibility: paying.visibility.clone(),
+                    // Both members see what a friend owes, not its entries (DEC-211).
+                    visibility: wire(api::Visibility::SharedSummary),
                     institution: None,
                     number_mask: None,
                     credit_limit_minor: None,
