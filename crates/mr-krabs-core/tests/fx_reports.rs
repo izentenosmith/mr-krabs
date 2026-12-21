@@ -17,13 +17,19 @@ struct Env {
 
 impl Env {
     fn bare() -> Self {
-        let mut app = App::open_in_memory().unwrap();
+        Self::with(App::open_in_memory().unwrap())
+    }
+
+    fn with(mut app: App) -> Self {
         app.set_today(Some(TODAY)).unwrap();
         Self { app }
     }
 
     fn new() -> Self {
-        let mut env = Self::bare();
+        Self::onboard(Self::bare())
+    }
+
+    fn onboard(mut env: Self) -> Self {
         env.ok(
             "household_create",
             json!({ "input": { "name": "Casa", "myName": "Yo", "baseCurrency": "CLP" } }),
@@ -647,4 +653,184 @@ fn ac11_is_empty_and_range_validation() {
         json!({ "query": { "from": "2026-01", "to": "2026-12", "view": "combined" } }),
     );
     assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+/// Ledger F1 (Q-fx-reports-2 A): per_installment legs are converted once, at the purchase
+/// date, then spread — a rate that changes before the later installments does not apply.
+#[test]
+fn f1_per_installment_legs_convert_at_the_purchase_date() {
+    let mut env = Env::new();
+    env.rate("USD", "CLP", "2026-09-01", "950");
+    env.rate("USD", "CLP", "2026-10-15", "1.000");
+    let card = env.card("Visa USD", "USD", json!({}));
+    env.usd_purchase(&card, "290,00", "100,00", "per_installment");
+    let m = env.matrix("combined");
+    assert_eq!(&summary(&m, "expense")[9..12], &[95_000, 95_000, 95_000]);
+    assert_eq!(counts(&m["converted"]), usd1());
+}
+
+/// Ledger F2: spending lists the expenses it converted, and not converted income.
+#[test]
+fn f2_spending_lists_converted_expenses_only() {
+    let mut env = Env::new();
+    let wallet = env.plain("Cuenta USD", "checking", "USD");
+    env.rate("USD", "CLP", "2026-09-01", "950");
+    env.expense(&wallet, &household(), usd("10,00"), "2026-09-04");
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "income", "accountId": wallet,
+                "categoryId": seed_id("income.salary"), "amount": usd("20,00"),
+                "date": "2026-09-05" } }),
+    );
+    let s = env.spending("2026-09", "2026-09");
+    assert_eq!(minor(&s["total"]), 9_500);
+    assert_eq!(counts(&s["converted"]), usd1());
+    assert_eq!(counts(&s["excluded"]), none());
+    assert_eq!(
+        counts(&env.matrix("combined")["converted"]),
+        vec![("USD".to_owned(), 2)]
+    );
+}
+
+/// Ledger F3 (DEC-103 Q9): an archived account keeps its balance in every point.
+#[test]
+fn f3_an_archived_account_keeps_its_history_in_net_worth() {
+    let mut env = Env::new();
+    let id = env.with_opening(
+        "Cuenta antigua",
+        "checking",
+        "CLP",
+        "household",
+        "1.000.000",
+        "2026-09-01",
+    );
+    env.ok("account_archive", json!({ "id": id }));
+    let nw = env.net_worth("2026-09", "2026-12", "household");
+    let assets: Vec<i64> = nw["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| minor(&p["assets"]))
+        .collect();
+    assert_eq!(assets, [1_000_000; 4]);
+}
+
+/// Ledger F17: the personal view leaves out another member's personal account (as sync
+/// could bring in); combined sees it.
+#[test]
+fn f17_personal_net_worth_leaves_out_another_members_account() {
+    let dir = std::env::temp_dir().join(format!("mrk-f2-f17-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("mrkrabs.sqlite");
+    let mut env = Env::onboard(Env::with(App::open(&path).unwrap()));
+    env.with_opening("Mía", "checking", "CLP", "personal", "50.000", "2026-09-01");
+    let theirs = env.with_opening(
+        "Suya",
+        "checking",
+        "CLP",
+        "personal",
+        "70.000",
+        "2026-09-01",
+    );
+    let other = "0190a5f4-0000-7000-8000-0000000000c2";
+    mrk_store::Store::open(&path)
+        .unwrap()
+        .connection()
+        .execute_batch(&format!(
+            "INSERT INTO member (id, household_id, display_name, hlc, hlc_device)
+               SELECT '{other}', id, 'Otra', 1, 'x' FROM household;
+             UPDATE account SET owner_member_id = '{other}' WHERE id = '{theirs}';"
+        ))
+        .unwrap();
+    let personal = env.net_worth("2026-12", "2026-12", "personal");
+    assert_eq!(minor(&personal["points"][0]["assets"]), 50_000);
+    let combined = env.net_worth("2026-12", "2026-12", "combined");
+    assert_eq!(minor(&combined["points"][0]["assets"]), 120_000);
+    drop(env);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ledger F5: a linked section with nothing in it is included at zero, with no rate needed.
+#[test]
+fn f5_an_empty_linked_section_is_included_at_zero() {
+    let mut env = Env::new();
+    let section = env.card("Visa USD", "USD", json!({}));
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "creditLimit": money("1.000.000", "CLP"), "linkedAccountId": section }),
+    );
+    env.expense(&card, &household(), money("50.000", "CLP"), "2026-12-01");
+    let s = env.card_summary(&card);
+    assert_eq!(s["linked"]["state"], "included");
+    assert_eq!(minor(&s["linked"]["used"]), 0);
+    assert_eq!(minor(&s["available"]), 950_000);
+    assert_eq!(counts(&s["excluded"]), none());
+    assert_eq!(counts(&s["converted"]), none());
+}
+
+/// A USD → EUR exchange from household USD savings into my personal EUR savings.
+fn usd_to_personal_eur(env: &mut Env) {
+    let usd_savings = env.plain("Ahorro USD", "savings", "USD");
+    let eur_savings = env.account(json!({
+        "name": "Ahorro EUR", "kind": "savings", "currency": "EUR", "scope": "personal"
+    }));
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "fx_exchange", "fromAccountId": usd_savings,
+                "fromAmount": usd("100,00"), "toAccountId": eur_savings,
+                "toAmount": money("90,00", "EUR"), "date": "2026-09-04" } }),
+    );
+}
+
+fn household_cash_flow(env: &mut Env) -> Value {
+    env.ok(
+        "report_cash_flow",
+        json!({ "query": { "from": "2026-09", "to": "2026-09", "view": "household" } }),
+    )
+}
+
+/// Ledger F8: a view lists converted only the currencies of saving legs it counts.
+#[test]
+fn f8_saved_lists_converted_only_for_legs_in_view() {
+    let mut env = Env::new();
+    env.rate("USD", "CLP", "2026-09-01", "950");
+    env.rate("EUR", "CLP", "2026-09-01", "1.000");
+    usd_to_personal_eur(&mut env);
+    let cf = household_cash_flow(&mut env);
+    assert_eq!(minor(&cf["months"][0]["saved"]), -95_000);
+    assert_eq!(counts(&cf["converted"]), usd1());
+    assert_eq!(counts(&cf["excluded"]), none());
+}
+
+/// Ledger F26 (A3): a view leaves out a transfer whose out-of-view foreign saving leg has
+/// no rate, even when its own leg has one — never half-counted.
+#[test]
+fn f26_a_transfer_with_an_unrated_leg_out_of_view_is_left_out() {
+    let mut env = Env::new();
+    env.rate("USD", "CLP", "2026-09-01", "950");
+    usd_to_personal_eur(&mut env);
+    let cf = household_cash_flow(&mut env);
+    assert_eq!(minor(&cf["months"][0]["saved"]), 0);
+    assert_eq!(counts(&cf["excluded"]), vec![("EUR".to_owned(), 1)]);
+    assert_eq!(counts(&cf["converted"]), none());
+}
+
+/// Ledger F16: legs that net to zero are no balance — nothing to convert or leave out.
+#[test]
+fn f16_a_foreign_account_netting_to_zero_has_no_balance() {
+    let mut env = Env::new();
+    let wallet = env.with_opening(
+        "Cuenta USD",
+        "checking",
+        "USD",
+        "household",
+        "10,00",
+        "2026-09-01",
+    );
+    env.expense(&wallet, &household(), usd("10,00"), "2026-09-04");
+    let nw = env.net_worth("2026-09", "2026-12", "combined");
+    assert_eq!(nw["isEmpty"], true);
+    assert_eq!(counts(&nw["excluded"]), none());
+    assert_eq!(counts(&nw["converted"]), none());
 }

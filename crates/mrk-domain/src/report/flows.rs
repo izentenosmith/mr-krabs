@@ -192,7 +192,11 @@ pub(crate) fn flows<'a>(
                 .iter()
                 .filter(|p| p.amount.currency != data.base && saving_leg(p, false))
             {
-                foreign.insert(p.amount.currency);
+                // Any scope can leave the transfer out (A3); `converted` lists only what
+                // this view counts.
+                if saving_leg(p, true) {
+                    foreign.insert(p.amount.currency);
+                }
                 if data.rates.convert(p.amount, data.base, date)?.is_none() {
                     missing.insert(p.amount.currency);
                 }

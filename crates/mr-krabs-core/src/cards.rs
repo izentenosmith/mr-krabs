@@ -72,12 +72,17 @@ impl App {
                 Some(s) => {
                     let (section_used, closed, open) = book.part(s, days, &as_of)?;
                     // The section counts in `used` converted at the latest rate on or before
-                    // today (DEC-102 Q4, cards.md), into the card's own currency.
+                    // today (DEC-102 Q4, cards.md), into the card's own currency; a section
+                    // with no legs has nothing to convert.
+                    let count = book.legs_of(&s.id, &as_of).len();
                     let today = self.today()?.to_string();
-                    let in_card = self
-                        .rates()?
-                        .convert(section_used, currency, &today)
-                        .map_err(ApiError::internal)?;
+                    let in_card = if count == 0 {
+                        Some(Money::zero(currency))
+                    } else {
+                        self.rates()?
+                            .convert(section_used, currency, &today)
+                            .map_err(ApiError::internal)?
+                    };
                     let state = match in_card {
                         Some(amount) => {
                             used = used.checked_add(amount).map_err(ApiError::internal)?;
@@ -85,7 +90,6 @@ impl App {
                         }
                         None => CardSectionState::NoRate,
                     };
-                    let count = book.legs_of(&s.id, &as_of).len();
                     if count > 0 {
                         let (currency, count) = (
                             s.currency_code.clone(),
