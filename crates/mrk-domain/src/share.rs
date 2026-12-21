@@ -302,13 +302,33 @@ pub fn remaining(total: Money, input: &SplitInput) -> Remaining {
     }
 }
 
-/// "Equal" when equal parts (payer first) reproduce the stored shares, else "fixed".
+/// "Equal" when the shares are an equal split of `total`, else "fixed" (DEC-200 Q3).
+///
+/// Order-independent, since the store may return shares in any order: with `n` shares,
+/// `total = n·base + rem`, an equal split gives `rem` shares `base + 1` (the payer's among them,
+/// as the payer is first in allocation order) and the rest `base`.
 pub fn shown_mode(total: Money, payer: &str, shares: &[Share]) -> ShownMode {
-    let people: Vec<&Participant> = shares.iter().map(|s| &s.participant).collect();
-    let stored: Vec<Money> = shares.iter().map(|s| s.amount).collect();
-    match allocate_payer_first(total, payer, &people, &vec![1; people.len()]) {
-        Ok(equal) if equal == stored => ShownMode::Equal,
-        _ => ShownMode::Fixed,
+    let Ok(n) = i64::try_from(shares.len()) else {
+        return ShownMode::Fixed;
+    };
+    if n == 0 || shares.iter().any(|s| s.amount.currency != total.currency) {
+        return ShownMode::Fixed;
+    }
+    let (base, rem) = (total.minor.div_euclid(n), total.minor.rem_euclid(n));
+    let is_payer = |s: &Share| matches!(&s.participant, Participant::Member(id) if id == payer);
+    let mut extra = 0i64;
+    for share in shares {
+        match share.amount.minor - base {
+            0 if rem > 0 && is_payer(share) => return ShownMode::Fixed,
+            0 => {}
+            1 => extra += 1,
+            _ => return ShownMode::Fixed,
+        }
+    }
+    if extra == rem {
+        ShownMode::Equal
+    } else {
+        ShownMode::Fixed
     }
 }
 
@@ -483,6 +503,52 @@ mod tests {
 
     fn member(id: &str) -> Participant {
         Participant::Member(id.to_owned())
+    }
+
+    fn shares(parts: &[(&str, i64)]) -> Vec<Share> {
+        parts
+            .iter()
+            .map(|&(id, minor)| Share {
+                participant: member(id),
+                amount: clp(minor),
+            })
+            .collect()
+    }
+
+    /// F1: the payer's extra unit is recognised wherever the payer sits in the shares.
+    #[test]
+    fn shown_mode_is_equal_when_the_payer_is_not_first() {
+        let total = clp(10_001);
+        assert_eq!(
+            shown_mode(total, "b", &shares(&[("a", 5_000), ("b", 5_001)])),
+            ShownMode::Equal
+        );
+        assert_eq!(
+            shown_mode(total, "b", &shares(&[("a", 5_001), ("b", 5_000)])),
+            ShownMode::Fixed
+        );
+    }
+
+    /// F5: shares may come back from the store in any order.
+    #[test]
+    fn shown_mode_is_equal_whatever_order_the_shares_come_back_in() {
+        let total = clp(10_001);
+        assert_eq!(
+            shown_mode(
+                total,
+                "a",
+                &shares(&[("a", 3_334), ("c", 3_333), ("b", 3_334)])
+            ),
+            ShownMode::Equal
+        );
+        assert_eq!(
+            shown_mode(
+                total,
+                "a",
+                &shares(&[("a", 3_333), ("b", 3_334), ("c", 3_334)])
+            ),
+            ShownMode::Fixed
+        );
     }
 
     #[test]
