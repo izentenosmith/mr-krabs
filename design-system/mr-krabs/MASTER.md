@@ -274,21 +274,30 @@ One target per case *(proposed, DEC-203)*:
 - **From the switcher** (a click, or Space / Enter on the focused item): it switches at once and
   focus **stays on the switcher** (on the item now checked). ← → only move focus between items
   (Radix roving focus); they do not switch.
-- **⌘1–3 with focus outside every region the switch refetches** (the sidebar's other controls,
-  a page header control, a lens-independent page): focus does not move.
+- **⌘1–3 with focus outside every region that swaps** (the sidebar's other controls, a sidebar
+  account row that stays in the new lens, a page or card header control, a lens-independent
+  page): focus does not move. The sidebar's account list never swaps to "Cargando…": it keeps
+  its rows until the answer and then removes the rows not in the new lens (an R9 exception, so
+  surviving rows keep focus by id, R10).
 - **⌘1–3 with focus inside a region that swaps to "Cargando…"** (R9 c: every lens region swaps),
   **or on a sidebar row the switch removes** (an account not in the new lens): that element
-  unmounts, so focus moves to the page title (R11 d), focused with `preventScroll` so the window
-  keeps its scroll position. This overrides R11's order for a lens switch: the page's own target
+  unmounts, so focus moves to the page title (R11 d), focused with `preventScroll` so focusing
+  itself scrolls nothing (the window's position is then whatever the shorter "Cargando…" content
+  allows, Scrolling below). This overrides R11's order for a lens switch: the page's own target
   and the primary (R11 a–c) are skipped, because the content they would anchor is being
   replaced; the old row or cell is not restored when the answer arrives.
 - The switch announces nothing: the checked state is the announcement.
 
+**Disabled with a reason** *(proposed, DEC-203)*: an `aria-disabled` control whose reason shows
+as a visible line (budget's Copiar in Todo, settle-up's Saldar and Registrar reembolso) names
+that line with `aria-describedby`, so a screen reader reads the reason with the control.
+
 **Scrolling**
 
 - The switcher is fixed at the top of the sidebar; the sidebar's account list scrolls under it
-  (§5). A switch scrolls nothing: window pages keep their scroll position and grid regions keep
-  theirs (R1), clamped when the new content is shorter.
+  (§5). A switch scrolls nothing itself: window pages and grid regions keep their scroll
+  position (R1) unless the swap to "Cargando…" makes the content shorter, which clamps it; the
+  position is not restored when the answer arrives *(proposed, DEC-203)*.
 
 **Late results**
 

@@ -313,18 +313,19 @@ Everything not stated here is the matrix as above.
   Hogar para escribir montos o copiar el mes anterior."
 - **Copiar mes anterior** copies only the lens's own lines (DEC-202 Q7: each lens edits its own
   lines): in Mío my personal lines, in Hogar household lines, sending `budget_copy_month {view}`
-  — a requirement on C0 (cross-slice X-200; docs/04 lists `view?`). Until K1 builds it the
-  command answers `NOT_IMPLEMENTED` for `view` (docs/04: a new M3 input field), and Copiar shows
-  the not-available toast. In Todo, where nothing is editable, it is `aria-disabled` (R4: never
-  native `disabled`) with a visible `text-xs text-muted-foreground` reason line beside it, "Cambia
-  a Mío u Hogar para copiar." Its toast counts the lens's copied lines *(proposed, DEC-203)*.
+  — C0b's `BudgetCopyInput.view` (Q-m3-design-system-4 → A; the merged contract has no such
+  field and would drop it silently). Until C0b merges, the page sends no `view` and keeps M2's
+  Copiar as it is (household lines and my personal lines) in Mío and Hogar. In Todo, where
+  nothing is editable, it is `aria-disabled` (R4: never native `disabled`), described by
+  (`aria-describedby`, MASTER §5.1 "Disabled with a reason") a visible `text-xs
+  text-muted-foreground` reason line beside it, "Cambia a Mío u Hogar para copiar." Its toast counts the lens's copied lines *(proposed, DEC-203)*.
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)
 
 - A lens switch from the switcher keeps focus on the switcher (MASTER §5.1). A ⌘1–3 press from
   a Planificado or Real cell: the matrix swaps to "Cargando…" (R9 c), so focus moves to the page
-  title (MASTER §5.1, "Focus in a region that swaps") and the cell is not restored
+  title (MASTER §5.1, "⌘1–3 with focus inside a region that swaps") and the cell is not restored
   *(proposed, DEC-203)*.
 - **An edit open when the lens switches:** a click on the switcher blurs the input, which
   commits in the lens it was opened in (blur commit, as above); ⌘1–3 inside the input do nothing
