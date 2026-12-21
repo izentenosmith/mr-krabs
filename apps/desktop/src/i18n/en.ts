@@ -244,6 +244,7 @@ export const en: Messages<typeof esCL> = {
     CLF: "CLF — Unidad de Fomento (UF)",
   },
   accounts: {
+    ownedBy: "owned by {{name}}",
     scope: "Scope",
     scopes: { household: "Household", personal: "Personal" },
     owner: "Owner",

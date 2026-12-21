@@ -6,7 +6,7 @@ import type { AccountSummaryDto, MemberDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { MemberDot } from "@/components/MemberDot";
+import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { errorCopyKey } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ export interface AccountsSidebarProps {
   onCreate: () => void;
   onEdit: (id: string) => void;
   onRetry: () => void;
-  /** The household's members: with two, a personal row shows its owner's dot (MASTER §5.1). */
+  /** The household's members: with two, a personal row shows its owner's mark (MASTER §5.1). */
   members?: MemberDto[];
 }
 
@@ -42,6 +42,11 @@ export function AccountsSidebar({
 }: AccountsSidebarProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const initials = members.length === 2 ? memberInitials(members) : undefined;
+  const ownerOf = (id: string): Owner | undefined => {
+    const member = members.find((m) => m.id === id);
+    return member && initials ? { member, initial: initials.get(id)! } : undefined;
+  };
 
   return (
     <section aria-labelledby={titleId} aria-busy={state.status === "loading" || undefined} className="flex flex-col gap-2">
@@ -84,7 +89,7 @@ export function AccountsSidebar({
             id={group.id}
             accounts={group.accounts}
             pageOf={(id) => cardPageOf(id, state.accounts)}
-            ownerOf={(id) => (members.length === 2 ? members.find((m) => m.id === id) : undefined)}
+            ownerOf={ownerOf}
             onEdit={onEdit}
           />
         ))}
@@ -122,7 +127,7 @@ function AccountGroup({
   id: AccountGroupId;
   accounts: AccountSummaryDto[];
   pageOf: (id: string) => string | undefined;
-  ownerOf: (memberId: string) => MemberDto | undefined;
+  ownerOf: (memberId: string) => Owner | undefined;
   onEdit: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -150,12 +155,8 @@ function AccountGroup({
               ) : (
                 <span className="truncate">{account.name}</span>
               )}
-              {account.scope === "personal" && account.ownerMemberId && ownerOf(account.ownerMemberId) && (
-                // The dot carries its owner's name for assistive tech (identity is never colour alone).
-                <span className="shrink-0">
-                  <MemberDot color={ownerOf(account.ownerMemberId)!.color} />
-                  <span className="sr-only">{ownerOf(account.ownerMemberId)!.displayName}</span>
-                </span>
+              {account.scope === "personal" && account.ownerMemberId && (
+                <OwnerMark owner={ownerOf(account.ownerMemberId)} />
               )}
               {account.scope === "personal" && (
                 <span className="text-scope-personal shrink-0">
@@ -188,5 +189,28 @@ function AccountGroup({
         })}
       </ul>
     </div>
+  );
+}
+
+interface Owner {
+  member: MemberDto;
+  initial: string;
+}
+
+/**
+ * A personal row's owner (MASTER §5.1): the dot, the initial as text, and "de {nombre}" for
+ * assistive tech, so identity is never colour alone (§2). Only with two members.
+ */
+function OwnerMark({ owner }: { owner: Owner | undefined }) {
+  const { t } = useTranslation();
+  if (!owner) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <MemberDot color={owner.member.color} />
+      <span aria-hidden className="text-muted-foreground text-xs font-medium">
+        {owner.initial}
+      </span>
+      <span className="sr-only">{t("accounts.ownedBy", { name: owner.member.displayName })}</span>
+    </span>
   );
 }

@@ -8,6 +8,17 @@ export const colorOf = (member: Pick<MemberDto, "color"> | null | undefined): Me
 /** The colour a member does not hold: the two members never share one. */
 export const otherColor = (color: MemberColor): MemberColor => (color === "member_a" ? "member_b" : "member_a");
 
+/**
+ * Each member's initial for the owner mark (MASTER §5.1): the first letter of the name as typed,
+ * upper-cased; when both members' initials are the same, both take the first two letters.
+ */
+export function memberInitials(members: Pick<MemberDto, "id" | "displayName">[]): Map<string, string> {
+  const take = (name: string, n: number) => Array.from(name.trim()).slice(0, n).join("").toLocaleUpperCase("es-CL");
+  const ones = members.map((m) => take(m.displayName, 1));
+  const n = new Set(ones).size < ones.length ? 2 : 1;
+  return new Map(members.map((m) => [m.id, take(m.displayName, n)]));
+}
+
 const FILL: Record<MemberColor, string> = { member_a: "bg-member-a", member_b: "bg-member-b" };
 
 /**

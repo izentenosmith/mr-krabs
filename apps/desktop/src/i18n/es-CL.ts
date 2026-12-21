@@ -245,6 +245,7 @@ export const esCL = {
     CLF: "CLF — Unidad de Fomento (UF)",
   },
   accounts: {
+    ownedBy: "de {{name}}",
     scope: "Ámbito",
     scopes: { household: "Hogar", personal: "Personal" },
     owner: "Dueño",

@@ -333,6 +333,48 @@ describe("M3 U1 — account dialog Ámbito, Visibilidad, Dueño (Q-ui-lens-membe
     expect(save).toHaveFocus();
   });
 
+  it("D5 with two members a personal row shows the owner's dot, the initial as hidden-from-AT text and a hidden de {nombre}; same initials take two letters", async () => {
+    state = twoMembers; // Persona Prueba and Pareja Prueba: both "P"
+    api.account.list.mockResolvedValue([
+      account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" }),
+      account("p2", "Cuenta Pareja", "checking", "$2", { scope: "personal", ownerMemberId: "m-2" }),
+      account("h1", "Cuenta Hogar", "checking", "$3"),
+    ]);
+    renderApp("/");
+    const row = async (name: string) => (await screen.findByText(name)).closest("li") as HTMLElement;
+    const mine = await row("Cuenta Mía");
+    expect(within(mine).getByText("PE")).toHaveAttribute("aria-hidden", "true");
+    expect(within(mine).getByText("de Persona Prueba")).toHaveClass("sr-only");
+    const theirs = await row("Cuenta Pareja");
+    expect(within(theirs).getByText("PA")).toHaveAttribute("aria-hidden", "true");
+    expect(within(theirs).getByText("de Pareja Prueba")).toHaveClass("sr-only");
+    expect(within(await row("Cuenta Hogar")).queryByText(/^de /)).not.toBeInTheDocument();
+    await expectNoAxeViolations();
+  });
+
+  it("D5 contrast: different initials take one letter", async () => {
+    state = { ...twoMembers, members: [me, { ...partner, displayName: "otra Prueba" }] };
+    api.account.list.mockResolvedValue([
+      account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" }),
+      account("p2", "Cuenta Pareja", "checking", "$2", { scope: "personal", ownerMemberId: "m-2" }),
+    ]);
+    renderApp("/");
+    const row = async (name: string) => (await screen.findByText(name)).closest("li") as HTMLElement;
+    expect(within(await row("Cuenta Mía")).getByText("P")).toHaveAttribute("aria-hidden", "true");
+    expect(within(await row("Cuenta Pareja")).getByText("O")).toBeInTheDocument();
+    expect(within(await row("Cuenta Pareja")).getByText("de otra Prueba")).toHaveClass("sr-only");
+  });
+
+  it("D5 contrast: with one member a personal row has no owner mark", async () => {
+    api.account.list.mockResolvedValue([
+      account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" }),
+    ]);
+    renderApp("/");
+    const mine = (await screen.findByText("Cuenta Mía")).closest("li") as HTMLElement;
+    expect(within(mine).queryByText(/^de /)).not.toBeInTheDocument();
+    expect(within(mine).queryByText("P")).not.toBeInTheDocument();
+  });
+
   it("D3 a receivable (Por cobrar) row in the sidebar has no edit button", async () => {
     api.account.list.mockResolvedValue([
       account("r1", "Por cobrar", "other_asset", "$5.000", { scope: "personal", ownerMemberId: "m-1", systemRole: "receivable" }),
