@@ -473,7 +473,7 @@ export const esCL = {
   budget: {
     title: "Presupuesto",
     gridLabel: "Presupuesto de {{period}}",
-    mode: "Vista",
+    mode: "Periodo",
     modeMonth: "Mes",
     modeYear: "Año",
     copy: "Copiar mes anterior",

@@ -151,6 +151,15 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(await lensItem("personal")).toBeChecked();
   });
 
+  it("B7 Presupuesto has one group named Vista (the sidebar lens) and its Mes | Año group is named Periodo", async () => {
+    await openIn("household");
+    const vista = screen.getAllByRole("radiogroup", { name: "Vista" });
+    expect(vista).toHaveLength(1);
+    expect(screen.getByRole("complementary")).toContainElement(vista[0]!);
+    const period = screen.getByRole("radiogroup", { name: "Periodo" });
+    expect(within(period).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Mes", "Año"]);
+  });
+
   it("B6 edge: a budget_set in flight when the lens switches finishes in its own lens; VALIDATION is a toast; no new edit until it answers", async () => {
     await openIn("personal");
     const errorSpy = vi.spyOn(toast, "error");

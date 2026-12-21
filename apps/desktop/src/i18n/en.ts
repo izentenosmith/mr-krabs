@@ -470,7 +470,7 @@ export const en: Messages<typeof esCL> = {
   budget: {
     title: "Budget",
     gridLabel: "Budget for {{period}}",
-    mode: "View",
+    mode: "Period",
     modeMonth: "Month",
     modeYear: "Year",
     copy: "Copy last month",

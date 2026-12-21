@@ -32,7 +32,7 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 
 const LENS_ITEM: Record<View, string> = { personal: "Mío", household: "Hogar", combined: "Todo" };
 
-// The sidebar's group: Presupuesto's own Mes | Año group is also named "Vista" (cross-slice note).
+// The sidebar's group (Presupuesto's Mes | Año group is "Periodo", D0 X-205).
 const switcher = async () => within(await screen.findByRole("complementary")).findByRole("radiogroup", { name: "Vista" });
 const lensItem = async (view: View) => within(await switcher()).getByRole("radio", { name: new RegExp(LENS_ITEM[view]) });
 const cmd = (key: "1" | "2" | "3", target: Element = document.activeElement ?? document.body) =>
