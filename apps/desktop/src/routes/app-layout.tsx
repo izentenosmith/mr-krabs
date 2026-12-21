@@ -1,4 +1,5 @@
-import { Link, Outlet } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
@@ -14,6 +15,38 @@ export function AppLayout() {
   // A grid page is bounded to the window: its grid region scrolls inside itself, the window
   // doesn't (MASTER §5, DEC-48). Other pages keep window scroll.
   const gridPage = useIsGridPage();
+  // R13 (MASTER §7.3, DEC-115): navigation that unmounted the focused element (a link or
+  // button in the content, Back, Forward) lands on the new page's title, never on the body.
+  // Focus that survived (a sidebar link) stays where it is.
+  const main = useRef<HTMLElement>(null);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const shown = useRef(path);
+  useEffect(() => {
+    if (shown.current === path) return; // the first page: nothing was focused
+    shown.current = path;
+    const box = main.current;
+    if (!box) return;
+    // Done once focus survived or moved, or the page rendered its title (which takes focus
+    // when it is focusable, `tabindex=-1`).
+    const land = () => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return true;
+      const title = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
+      title?.focus();
+      return !!title || !!box.querySelector("h2");
+    };
+    // After the new page has rendered; a page still loading renders its title later.
+    let observer: MutationObserver | undefined;
+    const timer = setTimeout(() => {
+      if (land()) return;
+      observer = new MutationObserver(() => land() && observer?.disconnect());
+      observer.observe(box, { childList: true, subtree: true });
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [path]);
   return (
     <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>
       <aside
@@ -45,6 +78,7 @@ export function AppLayout() {
         <LanguageToggle className="mt-auto self-end" />
       </aside>
       <main
+        ref={main}
         data-layout={gridPage ? "grid-page" : "page"}
         // `overflow-auto`, not hidden: in a window smaller than the page needs (Tauri allows
         // 900×600) the content scrolls here instead of being clipped. The window never scrolls.

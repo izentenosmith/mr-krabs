@@ -20,21 +20,15 @@ use crate::api::{
     BudgetMatrixSummaryDto, BudgetMode, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto,
     CalendarRowDto, CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind,
     ExcludedDto, MonthCalendarQuery, NetWorthDto, NetWorthQuery, PercentDto, PlanActualDto,
-    ReportCategoryDto, SpendingQuery, UpcomingDto, UpcomingQuery, View,
+    ReportCategoryDto, SpendingQuery, View,
 };
 use crate::categories::live_categories;
 use crate::support::{command, currency_code, field_error, from_wire, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-/// M4 reports: contract stubs (REQ-35) until their slices land — `report_upcoming` by P1
-/// (DEC-103 Q7), `report_net_worth` by F2 (DEC-103 Q9).
+/// M4 reports: a contract stub (REQ-35) until its slice lands — `report_net_worth` by F2
+/// (DEC-103 Q9). `report_upcoming` is in `upcoming.rs`.
 impl App {
-    pub fn report_upcoming(&self, _query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
-        command("report_upcoming", || {
-            Err(ApiError::not_implemented("report_upcoming"))
-        })
-    }
-
     pub fn report_net_worth(&self, _query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
         command("report_net_worth", || {
             Err(ApiError::not_implemented("report_net_worth"))
