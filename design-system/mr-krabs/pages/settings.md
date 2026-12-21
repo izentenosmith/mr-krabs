@@ -95,3 +95,132 @@ Ajustes
 - **Changed on the other device** (sync): the next `settings_get` refetch shows its value; a
   refetch that answers while a local save is in flight is ignored, and the group refetches after
   the save answers.
+
+# M3: Hogar — miembros
+
+*(proposed, DEC-203)* — ruled by DEC-200 Q1 (the partner is added on my Mac with no device;
+exactly two members; add only while there is one; name and colour editable; no delete in M3) and
+DEC-203 Q10/Q11. Data: `app_bootstrap` → `members`, `me` (refetched after each write);
+`member_add {input: {displayName, color}}`, `member_update {input: {id, displayName?, color?}}`
+→ `MemberDto` (C0's names). Builder: U1 `feat/ui-lens-members` (DEC-204). The sections above (M4,
+and any added by other milestones) are unchanged; this adds rows to the existing "Hogar" card.
+
+## Layout
+
+```
+┌ Hogar ─────────────────────────────────────────────────────────────────┐
+│ Moneda base   CLP — peso chileno                                       │
+│                                                                        │
+│ Miembros                                                               │
+│ ● Ana  (tú)                                               [Editar]     │
+│ ● Pedro  Aún sin Mac vinculado                            [Editar]     │
+│                                                                        │
+│ [+ Agregar miembro]          (only while the household has one member) │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Miembros** (`text-sm font-medium`) under Moneda base, in the same card. One row per member,
+  in `members` order (me first): the member dot (MASTER §2 "Member colours"), the name
+  (`text-sm`, truncate), then `text-xs text-muted-foreground` "(tú)" on me, or "Aún sin Mac
+  vinculado" on a member no device is linked to yet (ADR-0015: a second Mac links to that member
+  when it joins, M8). At the row's end an outline small button "Editar" (`aria-label` "Editar
+  {nombre}").
+- **Agregar miembro:** an outline small button with `Plus`, shown only while the household has
+  one member (DEC-200 Q1). With two members it is not rendered (no disabled button, no
+  explanation: two is the household).
+- **No delete** in M3: no menu, no Eliminar.
+- **Member dialog** (`Dialog`, `sm:max-w-md`), title "Agregar miembro" or "Editar miembro",
+  fields in this order (MASTER §7.1):
+  - **Nombre** — text input, required (the form's shape check); length and blank-after-trim
+    are Rust's `VALIDATION` on `displayName`.
+  - **Color** — a radio group (`role="radiogroup"`, label "Color") with two options, each the
+    member dot at 12px plus its name: "Magenta" (`member_a`, token `member-a`) and "Azul pizarra" (`member_b`, token
+    `member-b`).
+    Adding the partner presets the colour me does not hold (`member_b` when me is `member_a` or
+    `null`). Editing presets the member's own colour.
+  - **Choosing the colour the other member holds** shows under the group, in
+    `text-xs text-muted-foreground`, "{otro} pasará a usar {color}." and on save the two members
+    swap colours: a requirement on K1 (`member_update` with the other member's colour swaps both
+    in one write), sent to the nexus as a cross-slice finding. The two members never share a
+    colour.
+  - Footer: "Cancelar" (outline) and "Guardar" (primary).
+- Names are shown as typed everywhere (sidebar dots, split editor rows, settle-up lines);
+  member names are never logged (DEC-202 Q9) — a UI concern only in that error toasts never
+  quote a name Rust did not send.
+
+## States (MASTER §7.2)
+
+- **Loading / Load error / Not yet available:** as the card's other rows (above): "Cargando…",
+  `ErrorAlert` + "Reintentar", the Hourglass block.
+- **Saving:** Guardar `aria-disabled` + `aria-busy`, the dialog cannot be closed (R4); a second
+  Guardar does nothing (R5).
+- **`VALIDATION`:** the field Rust names shows its message (MASTER §7.1); the dialog stays open.
+- **`CONFLICT`** on add (a third member — another window or a sync added the partner meanwhile,
+  DEC-203 Q11.5): form-level message "El hogar ya tiene dos miembros." with `CircleAlert`; the
+  members refetch behind the dialog; Guardar stays available only to retry, and "Cerrar" replaces
+  "Cancelar".
+- **`NOT_IMPLEMENTED`:** the dialog's form-level "Aún no disponible" message (Hourglass), as the
+  transaction dialog.
+
+## Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| members | Miembros | Members |
+| me suffix | (tú) | (you) |
+| no device | Aún sin Mac vinculado | No Mac linked yet |
+| add member | Agregar miembro | Add member |
+| edit | Editar | Edit |
+| edit name | Editar {nombre} | Edit {name} |
+| dialog add | Agregar miembro | Add member |
+| dialog edit | Editar miembro | Edit member |
+| name | Nombre | Name |
+| colour | Color | Colour |
+| colour a | Magenta | Magenta |
+| colour b | Azul pizarra | Slate blue |
+| swap note | {otro} pasará a usar {color}. | {other} will use {colour}. |
+| third member | El hogar ya tiene dos miembros. | The household already has two members. |
+| cancel / save / close | Cancelar / Guardar / Cerrar | Cancel / Save / Close |
+
+## Keyboard
+
+- Tab order in the card: the budget-mode group (above), each row's "Editar", "Agregar miembro".
+- Dialog: Nombre → Color (one tab stop; ← → move and select) → Cancelar → Guardar. Enter in
+  Nombre submits; Esc cancels (not while saving).
+
+## Focus (MASTER §7.3)
+
+- Dialog opens with focus in Nombre.
+- **Cancel** (Cancelar, Esc, overlay): focus returns to the opener — "Agregar miembro" or that
+  row's "Editar" (R11 b).
+- **Save** (R6, M4/DEC-112): the dialog closes, focus rests on the opener while `app_bootstrap`
+  refetches; once the list shows the result it moves to the **saved member's "Editar"** (by the
+  id Rust returned). After an add the opener "Agregar miembro" is no longer rendered: focus
+  rests on the page title (R11 d) until the new row shows, then moves to its "Editar". If the
+  user moved focus meanwhile, nothing moves (R10).
+- `VALIDATION`: focus goes to the first field Rust names; `CONFLICT`: focus stays on Guardar,
+  and the form-level message is announced (`role="alert"`).
+- Arriving from Liquidar cuentas' empty-state link: R13 (the page title); the "Hogar" card is
+  scrolled into view (`/settings#hogar`).
+
+## Scrolling
+
+- Window scroll (R1); the card grows by two rows, nothing scrolls inside. At 1024×700 the page
+  may scroll; arriving by `#hogar` scrolls the card's top into view.
+
+## Late results
+
+- **One member write at a time (R4, R5):** the dialog is locked while saving.
+- **Members change elsewhere** (sync from the other Mac at M8, another window): the next
+  `app_bootstrap` refetch shows them; an open dialog keeps what the user typed. A row that
+  disappears never happens in M3 (no delete).
+- **The page is left before a refetch answers** (the dialog is modal, so only the refetch after a
+  save can be late): the answer is dropped (R9) and focus does not move (R7).
+- **Colour swap:** the two rows' dots change together when the refetch answers; nothing is drawn
+  from the dialog's choice before Rust answers (no optimistic paint).
+
+## Accessibility (axe)
+
+- The settings page's Vitest tests include an axe check with one member (Agregar shown), with
+  two members, and with the member dialog open (M9/DEC-903 Q8). Colour radios carry their names,
+  so identity is never colour alone (MASTER §2).
