@@ -1,15 +1,16 @@
 //! Reports (REQ-22–REQ-25, DEC-29/DEC-30/DEC-31): the store loads rows by date or period
 //! range, `mrk_domain::report` computes every number, and this module maps the result to the
 //! wire DTOs, formatted in Rust (X-17). Inputs are checked here so each refusal names its
-//! field; the report functions check them again.
+//! field; the report functions check them again. Rates are loaded once per report and other
+//! currencies converted in `mrk_domain` (ADR-0014).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
     AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
-    ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportInstallment, ReportPlan,
-    ReportPosting, Scope, TreeRow, Viewer,
+    NetWorthData, ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportInstallment,
+    ReportPlan, ReportPosting, Scope, TreeRow, Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::{DatedPosting, InstallmentRow};
@@ -19,19 +20,63 @@ use crate::api::{
     BreakdownDto, BreakdownRowDto, BudgetMatrixDto, BudgetMatrixQuery, BudgetMatrixRowDto,
     BudgetMatrixSummaryDto, BudgetMode, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto,
     CalendarRowDto, CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind,
-    ExcludedDto, MonthCalendarQuery, NetWorthDto, NetWorthQuery, PercentDto, PlanActualDto,
-    ReportCategoryDto, SpendingQuery, View,
+    ConvertedDto, ExcludedDto, MonthCalendarQuery, NetWorthDto, NetWorthPlotDto, NetWorthPointDto,
+    NetWorthQuery, PercentDto, PlanActualDto, ReportCategoryDto, SpendingQuery, View,
 };
 use crate::categories::live_categories;
 use crate::support::{command, currency_code, field_error, from_wire, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-/// M4 reports: a contract stub (REQ-35) until its slice lands — `report_net_worth` by F2
-/// (DEC-103 Q9). `report_upcoming` is in `upcoming.rs`.
+/// M4: net worth (REQ-49, DEC-103 Q9). `report_upcoming` is in `upcoming.rs`.
 impl App {
-    pub fn report_net_worth(&self, _query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
+    /// One point per month `from..=to` (today for the current month) of the accounts in
+    /// `view`, every leg loaded once and the balances swept in Rust.
+    pub fn report_net_worth(&self, query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
         command("report_net_worth", || {
-            Err(ApiError::not_implemented("report_net_worth"))
+            let (from, to) = month_range(&query.from, &query.to)?;
+            let base = currency_code(&self.household_row()?.base_currency_code)?;
+            let (accounts, legs, rates) =
+                (self.report_accounts()?, self.balance_rows()?, self.rates()?);
+            let data = NetWorthData {
+                base,
+                accounts: &accounts,
+                legs: &legs,
+                rates: &rates,
+            };
+            let nw = report::net_worth(
+                &data,
+                &self.viewer(query.view)?,
+                from,
+                to,
+                &self.today()?.to_string(),
+            )
+            .map_err(report_error)?;
+            let points = nw
+                .points
+                .iter()
+                .map(|p| {
+                    Ok(NetWorthPointDto {
+                        month: p.month.to_string(),
+                        date: p.date.clone(),
+                        assets: MoneyDto::from_money(p.assets),
+                        liabilities: MoneyDto::from_money(p.liabilities),
+                        net_worth: MoneyDto::from_money(p.net_worth),
+                        plot: NetWorthPlotDto {
+                            assets: MoneyDto::from_money(p.assets),
+                            liabilities: MoneyDto::from_money(negated(p.liabilities, base)?),
+                            net_worth: MoneyDto::from_money(p.net_worth),
+                        },
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?;
+            Ok(NetWorthDto {
+                view: query.view,
+                base_currency: base.to_string(),
+                points,
+                excluded: excluded_dtos(&nw.excluded),
+                converted: converted_dtos(&nw.converted),
+                is_empty: nw.is_empty,
+            })
         })
     }
 }
@@ -74,7 +119,7 @@ impl App {
                 rows,
                 summary,
                 excluded: excluded_dtos(&m.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&m.converted),
             })
         })
     }
@@ -112,7 +157,7 @@ impl App {
                     expense: money_dtos(&c.expense_by_day),
                 },
                 excluded: excluded_dtos(&c.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&c.converted),
             })
         })
     }
@@ -155,7 +200,7 @@ impl App {
                 base_currency: base.to_string(),
                 months,
                 excluded: excluded_dtos(&cf.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&cf.converted),
             })
         })
     }
@@ -195,7 +240,7 @@ impl App {
                 rows,
                 total: MoneyDto::from_money(s.total),
                 excluded: excluded_dtos(&s.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&s.converted),
             })
         })
     }
@@ -203,7 +248,7 @@ impl App {
     /// What a report over the months `first..=last` reads: the live categories and accounts,
     /// the live postings dated in those months, every live per-installment plan the report
     /// must place (dated in them, or with an installment due in them) with all its purchase
-    /// entry's postings, and, with `budgets`, the months' live budget lines.
+    /// entry's postings, with `budgets` the months' live budget lines, and every rate.
     /// `NOT_FOUND` before the household exists.
     fn report_data(
         &self,
@@ -212,19 +257,7 @@ impl App {
         budgets: bool,
     ) -> Result<ReportData, ApiError> {
         let base = currency_code(&self.household_row()?.base_currency_code)?;
-        let accounts = self
-            .store
-            .accounts()?
-            .into_iter()
-            .map(|a| {
-                Ok(ReportAccount {
-                    kind: AccountKind::from_code(&a.kind)
-                        .ok_or_else(|| ApiError::internal(format!("unknown kind {:?}", a.kind)))?,
-                    scope: scope(&a.scope, a.owner_member_id)?,
-                    id: a.id,
-                })
-            })
-            .collect::<Result<_, ApiError>>()?;
+        let accounts = self.report_accounts()?;
         let (from, to) = (first.first_day(), last.last_day());
         let mut dated = self.store.postings_between(&from, &to)?;
         // Only per-installment plans need their schedule: a purchase with no plan in the data
@@ -301,7 +334,24 @@ impl App {
             postings,
             budget_lines,
             plans,
+            rates: self.rates()?,
         })
+    }
+
+    /// The live accounts, archived ones included (history keeps them).
+    fn report_accounts(&self) -> Result<Vec<ReportAccount>, ApiError> {
+        self.store
+            .accounts()?
+            .into_iter()
+            .map(|a| {
+                Ok(ReportAccount {
+                    kind: AccountKind::from_code(&a.kind)
+                        .ok_or_else(|| ApiError::internal(format!("unknown kind {:?}", a.kind)))?,
+                    scope: scope(&a.scope, a.owner_member_id)?,
+                    id: a.id,
+                })
+            })
+            .collect()
     }
 
     fn viewer(&self, view: View) -> Result<Viewer, ApiError> {
@@ -443,6 +493,16 @@ fn percent(bp: i64) -> PercentDto {
 
 fn money_dtos(amounts: &[Money]) -> Vec<MoneyDto> {
     amounts.iter().copied().map(MoneyDto::from_money).collect()
+}
+
+fn converted_dtos(converted: &[Excluded]) -> Vec<ConvertedDto> {
+    converted
+        .iter()
+        .map(|e| ConvertedDto {
+            currency: e.currency.to_string(),
+            count: e.count,
+        })
+        .collect()
 }
 
 fn excluded_dtos(excluded: &[Excluded]) -> Vec<ExcludedDto> {

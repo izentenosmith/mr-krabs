@@ -8,10 +8,17 @@
 //! leg's parts add up to the leg and each installment's parts add up to the installment
 //! ([`spread`]). Only the parts dated in the range count. A plan whose schedule does not add
 //! up to its entry's category legs (which no command writes) is placed on the entry date.
+//!
+//! **Other currencies (DEC-100 Q3, ADR-0014).** Each category leg and saving leg not in the
+//! base currency is converted once, with the latest rate on or before its entry's date, half
+//! to even; a per-installment plan spreads the converted legs (Q-fx-reports-2, option A), so
+//! both modes give the same total. A leg with no such rate is left out and counted, as in M2.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_money::{CurrencyCode, Money};
+
+use crate::fx::Rates;
 
 use super::period::{DateRange, Month, day_of};
 use super::{
@@ -47,9 +54,9 @@ pub(crate) enum Counts {
     Saved,
 }
 
-/// A leg that would count but is not in the base currency (DEC-29 Q8).
+/// A leg in another currency than the base: converted, or left out for want of a rate.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LeftOut<'a> {
+pub(crate) struct Foreign<'a> {
     pub entry_id: &'a str,
     pub currency: CurrencyCode,
     pub counts: Counts,
@@ -59,7 +66,10 @@ pub(crate) struct LeftOut<'a> {
 pub(crate) struct Flows<'a> {
     pub categories: Vec<CategoryFlow<'a>>,
     pub saved: Vec<SavedFlow>,
-    pub left_out: Vec<LeftOut<'a>>,
+    /// Legs with no rate on or before their date (`excluded`).
+    pub left_out: Vec<Foreign<'a>>,
+    /// Legs converted into the base currency (`converted`).
+    pub converted: Vec<Foreign<'a>>,
 }
 
 impl Flows<'_> {
@@ -68,15 +78,30 @@ impl Flows<'_> {
         &self,
         relevant: impl Fn(Counts) -> bool,
     ) -> BTreeMap<CurrencyCode, u32> {
-        let mut entries: BTreeMap<CurrencyCode, BTreeSet<&str>> = BTreeMap::new();
-        for l in self.left_out.iter().filter(|l| relevant(l.counts)) {
-            entries.entry(l.currency).or_default().insert(l.entry_id);
-        }
-        entries
-            .into_iter()
-            .map(|(c, ids)| (c, u32::try_from(ids.len()).unwrap_or(u32::MAX)))
-            .collect()
+        entries_per_currency(&self.left_out, relevant)
     }
+
+    /// Entries converted per currency, among the legs `relevant` keeps; each entry once.
+    pub fn converted_entries(
+        &self,
+        relevant: impl Fn(Counts) -> bool,
+    ) -> BTreeMap<CurrencyCode, u32> {
+        entries_per_currency(&self.converted, relevant)
+    }
+}
+
+fn entries_per_currency(
+    legs: &[Foreign<'_>],
+    relevant: impl Fn(Counts) -> bool,
+) -> BTreeMap<CurrencyCode, u32> {
+    let mut entries: BTreeMap<CurrencyCode, BTreeSet<&str>> = BTreeMap::new();
+    for l in legs.iter().filter(|l| relevant(l.counts)) {
+        entries.entry(l.currency).or_default().insert(l.entry_id);
+    }
+    entries
+        .into_iter()
+        .map(|(c, ids)| (c, u32::try_from(ids.len()).unwrap_or(u32::MAX)))
+        .collect()
 }
 
 /// Reads the postings of `data` that fall in `range` and in the viewer's view.
@@ -125,10 +150,11 @@ pub(crate) fn flows<'a>(
                 continue;
             }
             // Saved = the net of the in-view saving-account legs of a transfer: into savings
-            // is +, out is −, savings ↔ savings nets to 0, a card payment has none. A transfer
-            // with a saving leg in another currency, in any scope, is left out of saved in
-            // every view (never half-counted, so views still add up: F2, F20); a view that
-            // sees one of its saving legs counts it once per foreign currency (F21).
+            // is +, out is −, savings ↔ savings nets to 0, a card payment has none. A saving
+            // leg in another currency is converted at the entry's date; a transfer with such a
+            // leg, in any scope, that has no rate is left out of saved in every view (never
+            // half-counted, so views still add up: F2, F20); a view that sees one of its
+            // saving legs counts it once per foreign currency (F21).
             let saving_leg = |p: &ReportPosting, in_view: bool| match &p.leg {
                 Leg::Account(id) if in_view => {
                     account_in_view(id).is_some_and(|a| a.kind.is_saving())
@@ -160,45 +186,70 @@ pub(crate) fn flows<'a>(
                 }
                 continue;
             }
-            let foreign: BTreeSet<CurrencyCode> = legs
+            let date = &legs[0].entry_date;
+            let (mut foreign, mut missing) = (BTreeSet::new(), BTreeSet::new());
+            for p in legs
                 .iter()
                 .filter(|p| p.amount.currency != data.base && saving_leg(p, false))
-                .map(|p| p.amount.currency)
-                .collect();
+            {
+                // Any scope can leave the transfer out (A3); `converted` lists only what
+                // this view counts.
+                if saving_leg(p, true) {
+                    foreign.insert(p.amount.currency);
+                }
+                if data.rates.convert(p.amount, data.base, date)?.is_none() {
+                    missing.insert(p.amount.currency);
+                }
+            }
             let saving: Vec<&&ReportPosting> =
                 legs.iter().filter(|p| saving_leg(p, true)).collect();
-            if foreign.is_empty() {
-                out.saved.extend(saving.iter().map(|p| SavedFlow {
-                    month: Month::of_date(&p.entry_date),
-                    amount: p.amount,
-                }));
-            } else if let Some(p) = saving.first() {
-                out.left_out
-                    .extend(foreign.into_iter().map(|currency| LeftOut {
-                        entry_id: &p.entry_id,
-                        currency,
-                        counts: Counts::Saved,
-                    }));
+            let Some(first) = saving.first() else {
+                continue;
+            };
+            let foreign_legs = |currencies: BTreeSet<CurrencyCode>| {
+                currencies.into_iter().map(|currency| Foreign {
+                    entry_id: &first.entry_id,
+                    currency,
+                    counts: Counts::Saved,
+                })
+            };
+            if !missing.is_empty() {
+                out.left_out.extend(foreign_legs(missing));
+                continue;
             }
+            for p in &saving {
+                // Every foreign saving leg has a rate here.
+                if let Some(amount) = data.rates.convert(p.amount, data.base, date)? {
+                    out.saved.push(SavedFlow {
+                        month: Month::of_date(date),
+                        amount,
+                    });
+                }
+            }
+            out.converted.extend(foreign_legs(foreign));
             continue;
         }
         let plan = spread_plans.get(legs[0].entry_id.as_str()).copied();
-        for part in placed(legs, plan, range) {
+        for part in placed(legs, plan, range, &data.rates, data.base)? {
             let Leg::Category(id) = &part.leg.leg else {
                 continue;
             };
             let Some(row) = tree.get(id) else { continue };
-            if part.amount.currency != data.base {
-                out.left_out.push(LeftOut {
-                    entry_id: &part.leg.entry_id,
-                    currency: part.amount.currency,
-                    counts: Counts::Category(row.kind),
-                });
+            let foreign = Foreign {
+                entry_id: &part.leg.entry_id,
+                currency: part.leg.amount.currency,
+                counts: Counts::Category(row.kind),
+            };
+            let Some(amount) = part.amount else {
+                out.left_out.push(foreign);
                 continue;
+            };
+            if foreign.currency != data.base {
+                out.converted.push(foreign);
             }
             let actual = match row.kind {
-                CategoryKind::Expense => part.amount,
-                CategoryKind::Income => part.amount.checked_neg()?,
+                CategoryKind::Expense => amount,
+                CategoryKind::Income => amount.checked_neg()?,
             };
             out.categories.push(CategoryFlow {
                 month: part.month,
@@ -212,46 +263,57 @@ pub(crate) fn flows<'a>(
     Ok(out)
 }
 
-/// A category leg, or the part of one, where a report places it.
+/// A category leg, or the part of one, where a report places it, with its amount in the
+/// base currency (`None`: no rate on or before the entry's date).
 struct Placed<'a> {
     leg: &'a ReportPosting,
     month: Month,
     day: u32,
-    amount: Money,
+    amount: Option<Money>,
 }
 
 /// Where an entry's category legs count, keeping the parts dated in `range`: spread over the
 /// plan's installments when `plan` is a per-installment plan whose schedule fits the legs,
-/// else on the entry date.
+/// else on the entry date. Each leg is converted once into `base` at the entry date; a plan
+/// spreads the converted legs, its installments' own amounts giving each part its weight.
 fn placed<'a>(
     legs: &[&'a ReportPosting],
     plan: Option<&ReportPlan>,
     range: &DateRange,
-) -> Vec<Placed<'a>> {
+    rates: &Rates,
+    base: CurrencyCode,
+) -> Result<Vec<Placed<'a>>, ReportError> {
     let category_legs: Vec<&ReportPosting> = legs
         .iter()
         .copied()
         .filter(|p| matches!(p.leg, Leg::Category(_)))
         .collect();
     let entry_date = &legs[0].entry_date;
-    let schedule = plan.and_then(|plan| {
-        let amounts: Vec<Money> = category_legs.iter().map(|p| p.amount).collect();
-        let installments: Vec<Money> = plan.installments.iter().map(|i| i.amount).collect();
-        spread(&amounts, &installments).map(|parts| (plan, parts))
-    });
+    let converted = category_legs
+        .iter()
+        .map(|p| rates.convert(p.amount, base, entry_date))
+        .collect::<Result<Vec<_>, _>>()?;
+    let schedule = plan
+        .filter(|plan| {
+            let amounts: Vec<Money> = category_legs.iter().map(|p| p.amount).collect();
+            let installments: Vec<Money> = plan.installments.iter().map(|i| i.amount).collect();
+            spread(&amounts, &installments).is_some()
+        })
+        .and_then(|plan| Some((plan, spread_converted(&converted, plan)?)));
     let Some((plan, parts)) = schedule else {
         if !range.contains(entry_date) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        return category_legs
+        return Ok(category_legs
             .into_iter()
-            .map(|leg| Placed {
+            .zip(converted)
+            .map(|(leg, amount)| Placed {
                 leg,
                 month: Month::of_date(entry_date),
                 day: day_of(entry_date),
-                amount: leg.amount,
+                amount,
             })
-            .collect();
+            .collect());
     };
     let purchase_day = day_of(entry_date);
     let mut out = Vec::new();
@@ -269,7 +331,43 @@ fn placed<'a>(
             }
         }
     }
-    out
+    Ok(out)
+}
+
+/// The converted legs of a plan that fits them, spread over its installments: their converted
+/// total is split with the installments' own amounts as weights, then [`spread`] as in the
+/// base currency (where the split gives the installments back unchanged). With a leg that has
+/// no rate every part is `None`, still placed so that only parts in range count as left out.
+/// `None` when the converted legs cannot be spread (never for legs that fit the plan).
+fn spread_converted(
+    converted: &[Option<Money>],
+    plan: &ReportPlan,
+) -> Option<Vec<Vec<Option<Money>>>> {
+    let n = plan.installments.len();
+    let Some(legs) = converted.iter().copied().collect::<Option<Vec<Money>>>() else {
+        return Some(vec![vec![None; n]; converted.len()]);
+    };
+    let currency = legs.first()?.currency;
+    let total = legs
+        .iter()
+        .try_fold(Money::zero(currency), |s, l| s.checked_add(*l).ok())?;
+    let weights = plan
+        .installments
+        .iter()
+        .map(|i| u64::try_from(i.amount.minor).ok())
+        .collect::<Option<Vec<u64>>>()?;
+    let installments = if total.minor == 0 {
+        vec![Money::zero(currency); n]
+    } else {
+        total.allocate(&weights).ok()?
+    };
+    let parts = spread(&legs, &installments)?;
+    Some(
+        parts
+            .into_iter()
+            .map(|p| p.into_iter().map(Some).collect())
+            .collect(),
+    )
 }
 
 /// Splits each of an entry's category `legs` over the `installments`: `parts[leg][i]`.

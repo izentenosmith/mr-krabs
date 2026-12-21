@@ -10,6 +10,7 @@ pub mod card;
 pub mod category;
 mod date;
 pub mod entry;
+pub mod fx;
 mod fx_exchange;
 pub mod ledger;
 pub mod recurring;
@@ -38,8 +39,8 @@ pub use fx_exchange::{FxExchange, fx_exchange_legs};
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
 pub use report::{
     AccountKind, BudgetMatrix, BudgetMode, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth,
-    CategoryTree, Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar,
-    ReportAccount, ReportBudgetLine, ReportCategory, ReportData, ReportError, ReportInstallment,
-    ReportPlan, ReportPosting, Scope, Spending, SpendingRow, TreeRow, View, Viewer, budget_matrix,
-    cash_flow, month_calendar, spending,
+    CategoryTree, Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar, NetWorth,
+    NetWorthData, NetWorthPoint, ReportAccount, ReportBudgetLine, ReportCategory, ReportData,
+    ReportError, ReportInstallment, ReportPlan, ReportPosting, Scope, Spending, SpendingRow,
+    TreeRow, View, Viewer, budget_matrix, cash_flow, month_calendar, net_worth, spending,
 };

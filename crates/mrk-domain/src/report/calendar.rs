@@ -66,5 +66,6 @@ pub fn month_calendar(
         income_by_day,
         expense_by_day,
         excluded: excluded_list(flows.left_out_entries(|c| matches!(c, Counts::Category(_)))),
+        converted: excluded_list(flows.converted_entries(|c| matches!(c, Counts::Category(_)))),
     })
 }

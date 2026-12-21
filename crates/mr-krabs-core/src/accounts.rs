@@ -306,8 +306,12 @@ impl App {
 
     /// Balance of every account with a counted leg (no SQL aggregation, rule 3).
     pub(crate) fn balances(&self) -> Result<BTreeMap<String, Money>, ApiError> {
-        let rows = self
-            .store
+        account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
+    }
+
+    /// Every account leg with its entry's date and liveness, as balances read them.
+    pub(crate) fn balance_rows(&self) -> Result<Vec<BalanceRow>, ApiError> {
+        self.store
             .account_legs()?
             .into_iter()
             .map(|l| {
@@ -320,8 +324,7 @@ impl App {
                     live: l.live,
                 })
             })
-            .collect::<Result<Vec<_>, ApiError>>()?;
-        account_balances(&rows, ALL_DATES).map_err(domain_error)
+            .collect()
     }
 
     fn balance_of(
