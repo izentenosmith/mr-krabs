@@ -320,8 +320,9 @@ struct Placed<'a> {
 
 /// Where an entry's category legs count, every part wherever it is dated (the caller keeps
 /// the parts in its range): spread over the plan's installments when `plan` is a
-/// per-installment plan whose schedule fits the legs, else on the entry date. Each leg is converted once into `base` at the entry date; a plan
-/// spreads the converted legs, its installments' own amounts giving each part its weight.
+/// per-installment plan whose schedule fits the legs, else on the entry date. Each leg is
+/// converted once into `base` at the entry date; a plan spreads the converted legs, its
+/// installments' own amounts giving each part its weight.
 fn placed<'a>(
     legs: &[&'a ReportPosting],
     plan: Option<&ReportPlan>,

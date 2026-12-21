@@ -249,10 +249,10 @@ impl App {
     }
 
     /// What a report over the months `first..=last` reads: the live categories and accounts,
-    /// the live postings dated in those months and the live shares of their entries, every live per-installment plan the report
+    /// the live postings dated in those months, every live per-installment plan the report
     /// must place (dated in them, or with an installment due in them) with all its purchase
-    /// entry's postings, with `budgets` the months' live budget lines, and every rate.
-    /// `NOT_FOUND` before the household exists.
+    /// entry's postings, the live shares of every entry read, with `budgets` the months' live
+    /// budget lines, and every rate. `NOT_FOUND` before the household exists.
     fn report_data(
         &self,
         first: Month,
