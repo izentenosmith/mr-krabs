@@ -20,6 +20,10 @@ const PARTNER: &str = "0190b000-0000-7000-8000-00000000b001";
 /// An external participant (a friend outside the household).
 const FRIEND: &str = "0190b000-0000-7000-8000-00000000f001";
 const NOV: usize = 10;
+/// The months the property sweep's calendars cover.
+const MONTHS: [&str; 7] = [
+    "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09",
+];
 
 struct Env {
     dir: PathBuf,
@@ -383,7 +387,9 @@ fn v1_ac2_personal_parts_of_both_members_add_up_to_household() {
         for _ in 0..1 + g.up_to(4) {
             let payer = usize::from(g.up_to(2) == 1);
             let day = 1 + g.up_to(28);
-            let month = 9 + g.up_to(3);
+            // March–May: every installment (at most three, first due within two months) falls
+            // inside 2026, so each report sees every part.
+            let month = 3 + g.up_to(3);
             let date = format!("2026-{month:02}-{day:02}");
             let kind = g.up_to(3);
             let (entry, total, currency) = match kind {
@@ -435,11 +441,11 @@ fn v1_ac2_personal_parts_of_both_members_add_up_to_household() {
         let household_m = env.matrix("household");
         let household_s = minor(&env.spending("2026-01", "2026-12", "household")["total"]);
         let mut household_days = Vec::new();
-        for m in ["2026-09", "2026-10", "2026-11", "2026-12"] {
+        for m in MONTHS {
             household_days.push(env.calendar(m, "household")["dayTotals"]["expense"].clone());
         }
         let mut sums_m = vec![vec![0i64; 12]; categories.len()];
-        let mut sums_days = vec![vec![0i64; 31]; 4];
+        let mut sums_days = vec![vec![0i64; 31]; MONTHS.len()];
         let mut sum_s = 0;
         for member in [me.as_str(), PARTNER] {
             env.become_member(member);
@@ -449,10 +455,7 @@ fn v1_ac2_personal_parts_of_both_members_add_up_to_household() {
                     *s += actual(&m, id, month);
                 }
             }
-            for (i, month) in ["2026-09", "2026-10", "2026-11", "2026-12"]
-                .iter()
-                .enumerate()
-            {
+            for (i, month) in MONTHS.iter().enumerate() {
                 let days = env.calendar(month, "personal")["dayTotals"]["expense"].clone();
                 for (d, v) in days.as_array().unwrap().iter().enumerate() {
                     sums_days[i][d] += minor(v);

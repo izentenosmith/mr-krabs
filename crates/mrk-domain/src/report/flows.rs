@@ -21,9 +21,10 @@ use mrk_money::{CurrencyCode, Money};
 use crate::fx::Rates;
 
 use super::period::{DateRange, Month, day_of};
+use super::share::AccountLeg;
 use super::{
     BudgetMode, CategoryTree, ReportAccount, ReportData, ReportError, ReportPlan, ReportPosting,
-    Viewer,
+    ReportShare, Viewer,
 };
 use crate::category::CategoryKind;
 use crate::date::validate_civil_date;
@@ -106,9 +107,12 @@ fn entries_per_currency(
 
 /// Reads the postings of `data` that fall in `range` and in the viewer's view.
 ///
-/// An entry's category legs count when one of its account legs is in view; a transfer (no
-/// category leg) is never income or expense and only moves "saved". Opening-balance entries
-/// never count (M1/DEC-4, ADR-0011).
+/// An entry's category legs count as [`Viewer::portion`] says: unshared, when one of its
+/// account legs is in view, at full; shared, at full in Household and Combined and at my
+/// piece in Personal (DEC-200 Q2). Each leg is converted, then placed by budget mode, then
+/// scaled (DEC-202 Q7). A transfer (no category leg) is never income or expense and only
+/// moves "saved", by its account legs alone. Opening-balance entries never count (M1/DEC-4,
+/// ADR-0011).
 pub(crate) fn flows<'a>(
     data: &'a ReportData,
     tree: &CategoryTree,
@@ -133,19 +137,24 @@ pub(crate) fn flows<'a>(
         }
     }
 
+    let mut shares: BTreeMap<&str, Vec<&ReportShare>> = BTreeMap::new();
+    for s in &data.shares {
+        shares.entry(s.entry_id.as_str()).or_default().push(s);
+    }
+
     // An account leg's account, when it is known and in the viewer's view.
     let account_in_view = |id: &str| accounts.get(id).copied().filter(|a| viewer.sees(&a.scope));
 
     let mut out = Flows::default();
     for legs in entries.values() {
-        let entry_in_view = legs
-            .iter()
-            .any(|p| matches!(&p.leg, Leg::Account(id) if account_in_view(id).is_some()));
-        if !entry_in_view {
-            continue;
-        }
         let transfer = !legs.iter().any(|p| matches!(p.leg, Leg::Category(_)));
         if transfer {
+            let entry_in_view = legs
+                .iter()
+                .any(|p| matches!(&p.leg, Leg::Account(id) if account_in_view(id).is_some()));
+            if !entry_in_view {
+                continue;
+            }
             if !range.contains(&legs[0].entry_date) {
                 continue;
             }
@@ -229,8 +238,38 @@ pub(crate) fn flows<'a>(
             out.converted.extend(foreign_legs(foreign));
             continue;
         }
+        let known: Vec<AccountLeg<'_>> = legs
+            .iter()
+            .filter_map(|p| match &p.leg {
+                Leg::Account(id) => accounts.get(id.as_str()).map(|a| AccountLeg {
+                    scope: &a.scope,
+                    outflow: p.amount.minor < 0,
+                }),
+                _ => None,
+            })
+            .collect();
+        let entry_shares = shares
+            .get(legs[0].entry_id.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        let Some(portion) = viewer.portion(&known, entry_shares) else {
+            continue;
+        };
         let plan = spread_plans.get(legs[0].entry_id.as_str()).copied();
-        for part in placed(legs, plan, range, &data.rates, data.base)? {
+        let mut parts = placed(legs, plan, &data.rates, data.base)?;
+        // One currency per entry: either every part has a rate or none has.
+        if let Some(amounts) = parts
+            .iter()
+            .map(|p| p.amount)
+            .collect::<Option<Vec<Money>>>()
+        {
+            for (part, amount) in parts.iter_mut().zip(portion.apply(&amounts)?) {
+                part.amount = Some(amount);
+            }
+        }
+        for part in parts {
+            if !range.contains(&format!("{}-{:02}", part.month, part.day)) {
+                continue;
+            }
             let Leg::Category(id) = &part.leg.leg else {
                 continue;
             };
@@ -272,14 +311,13 @@ struct Placed<'a> {
     amount: Option<Money>,
 }
 
-/// Where an entry's category legs count, keeping the parts dated in `range`: spread over the
-/// plan's installments when `plan` is a per-installment plan whose schedule fits the legs,
-/// else on the entry date. Each leg is converted once into `base` at the entry date; a plan
+/// Where an entry's category legs count, every part wherever it is dated (the caller keeps
+/// the parts in its range): spread over the plan's installments when `plan` is a
+/// per-installment plan whose schedule fits the legs, else on the entry date. Each leg is converted once into `base` at the entry date; a plan
 /// spreads the converted legs, its installments' own amounts giving each part its weight.
 fn placed<'a>(
     legs: &[&'a ReportPosting],
     plan: Option<&ReportPlan>,
-    range: &DateRange,
     rates: &Rates,
     base: CurrencyCode,
 ) -> Result<Vec<Placed<'a>>, ReportError> {
@@ -301,9 +339,6 @@ fn placed<'a>(
         })
         .and_then(|plan| Some((plan, spread_converted(&converted, plan)?)));
     let Some((plan, parts)) = schedule else {
-        if !range.contains(entry_date) {
-            return Ok(Vec::new());
-        }
         return Ok(category_legs
             .into_iter()
             .zip(converted)
@@ -320,15 +355,12 @@ fn placed<'a>(
     for (leg, leg_parts) in category_legs.into_iter().zip(parts) {
         for (installment, amount) in plan.installments.iter().zip(leg_parts) {
             let month = installment.due_month;
-            let day = purchase_day.min(month.days());
-            if range.contains(&format!("{month}-{day:02}")) {
-                out.push(Placed {
-                    leg,
-                    month,
-                    day,
-                    amount,
-                });
-            }
+            out.push(Placed {
+                leg,
+                month,
+                day: purchase_day.min(month.days()),
+                amount,
+            });
         }
     }
     Ok(out)

@@ -28,6 +28,7 @@ mod flows;
 mod matrix;
 mod net_worth;
 pub(crate) mod period;
+mod share;
 mod spending;
 mod tree;
 
@@ -36,6 +37,7 @@ pub use cash_flow::cash_flow;
 pub use matrix::budget_matrix;
 pub use net_worth::{NetWorth, NetWorthData, NetWorthPoint, net_worth};
 pub use period::Month;
+pub use share::Portion;
 pub use spending::spending;
 pub use tree::{CategoryTree, TreeRow};
 
@@ -110,8 +112,9 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// The view filter (DEC-30 Q9): household sees household accounts and lines, personal sees
-    /// the personal ones I own, combined sees all. M3 extends this with shared-entry shares.
+    /// The view filter for accounts and budget lines (DEC-30 Q9): household sees household
+    /// accounts and lines, personal sees the personal ones I own, combined sees all. Entries
+    /// add their shares to this (DEC-200 Q2): see [`Viewer::portion`].
     pub fn sees(&self, scope: &Scope) -> bool {
         match (self.view, scope) {
             (View::Combined, _) | (View::Household, Scope::Household) => true,
@@ -119,6 +122,22 @@ impl Viewer {
             _ => false,
         }
     }
+}
+
+/// Who holds a share of a shared entry (`entry_share`): a household member, or an external
+/// participant whose part sits on the receivable leg (DEC-201 Q5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShareHolder {
+    Member(String),
+    Participant(String),
+}
+
+/// A live share of a live entry: an entry with at least one is shared (DEC-200 Q3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportShare {
+    pub entry_id: String,
+    pub holder: ShareHolder,
+    pub amount: Money,
 }
 
 /// A live category row.
@@ -198,6 +217,8 @@ pub struct ReportData {
     /// purchase entry of each plan in `plans` (wherever it is dated).
     pub postings: Vec<ReportPosting>,
     pub budget_lines: Vec<ReportBudgetLine>,
+    /// The live shares of the entries among `postings`; a share of any other entry is ignored.
+    pub shares: Vec<ReportShare>,
     /// The plans of the installment purchases among `postings`' entries; an entry with no
     /// plan here is placed on its date.
     pub plans: Vec<ReportPlan>,

@@ -59,6 +59,7 @@ fn data(rate_cents: u32) -> ReportData {
         postings: Vec::new(),
         budget_lines: Vec::new(),
         plans: Vec::new(),
+        shares: Vec::new(),
         rates: Rates::new([("2026-01-01".to_owned(), rate)]),
     }
 }

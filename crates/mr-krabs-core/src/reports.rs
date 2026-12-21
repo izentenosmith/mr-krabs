@@ -10,10 +10,10 @@ use mrk_domain::report::{self, Month};
 use mrk_domain::{
     AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
     NetWorthData, ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportInstallment,
-    ReportPlan, ReportPosting, Scope, TreeRow, Viewer,
+    ReportPlan, ReportPosting, ReportShare, Scope, ShareHolder, TreeRow, Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
-use mrk_store::{DatedPosting, InstallmentRow};
+use mrk_store::{DatedPosting, EntryShareRow, InstallmentRow};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
@@ -249,7 +249,7 @@ impl App {
     }
 
     /// What a report over the months `first..=last` reads: the live categories and accounts,
-    /// the live postings dated in those months, every live per-installment plan the report
+    /// the live postings dated in those months and the live shares of their entries, every live per-installment plan the report
     /// must place (dated in them, or with an installment due in them) with all its purchase
     /// entry's postings, with `budgets` the months' live budget lines, and every rate.
     /// `NOT_FOUND` before the household exists.
@@ -282,6 +282,14 @@ impl App {
             .map(|(_, entry)| entry.clone())
             .collect();
         dated.extend(self.store.postings_of_entries(&outside)?);
+        let entries: BTreeSet<&str> = dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
+        let shares = self
+            .store
+            .entry_shares()?
+            .into_iter()
+            .filter(|s| entries.contains(s.entry_id.as_str()))
+            .map(report_share)
+            .collect::<Result<_, _>>()?;
         let postings = dated.iter().map(report_posting).collect::<Result<_, _>>()?;
         let plan_ids: Vec<String> = plan_rows.iter().map(|(p, _)| p.id.clone()).collect();
         let mut schedules: BTreeMap<String, Vec<InstallmentRow>> = BTreeMap::new();
@@ -336,6 +344,7 @@ impl App {
             accounts,
             postings,
             budget_lines,
+            shares,
             plans,
             rates: self.rates()?,
         })
@@ -403,6 +412,19 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
         opening_balance: p.entry_kind == OPENING_BALANCE,
         leg: leg.leg,
         amount: leg.amount,
+    })
+}
+
+fn report_share(s: EntryShareRow) -> Result<ReportShare, ApiError> {
+    let holder = match (s.member_id, s.participant_id) {
+        (Some(member), None) => ShareHolder::Member(member),
+        (None, Some(participant)) => ShareHolder::Participant(participant),
+        _ => return Err(ApiError::internal("a share has no single holder")),
+    };
+    Ok(ReportShare {
+        amount: Money::new(s.amount_minor, currency_code(&s.currency_code)?),
+        entry_id: s.entry_id,
+        holder,
     })
 }
 
