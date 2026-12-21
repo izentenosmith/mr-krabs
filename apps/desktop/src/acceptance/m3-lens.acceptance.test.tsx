@@ -60,10 +60,11 @@ beforeEach(() => {
   api.tx.list.mockImplementation(({ view }: { view: View }) =>
     Promise.resolve(txPage(txRow(`t-${view}`, `Fila ${LENS_ITEM[view]}`))),
   );
+  // The transaction dialog opens once the category trees answer.
+  api.category.tree.mockResolvedValue([]);
   // Every other read stays on "Cargando…": these tests check what is asked, not what is drawn.
   for (const fn of [
     api.settings.get,
-    api.category.tree,
     api.budget.matrix,
     api.report.cashFlow,
     api.report.spending,
@@ -110,11 +111,13 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     cmd("3", document.body);
     expect(await lensItem("combined")).toBeChecked();
 
+    // Taken before the dialog opens: a modal hides the rest of the page from the a11y tree.
+    const all = await lensItem("combined");
     fireEvent.click(screen.getByRole("button", { name: "Nuevo" }));
     const dialog = await screen.findByRole("dialog");
     const delivered = cmd("1", within(dialog).getAllByRole("combobox")[0]!);
     expect(delivered).toBe(true); // not prevented
-    expect(await lensItem("combined")).toBeChecked();
+    expect(all).toBeChecked();
   });
 
   it("L3 the lens is kept on this Mac: a new window starts on the last choice; with none stored, on Todo", async () => {

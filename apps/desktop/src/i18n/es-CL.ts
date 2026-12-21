@@ -2,6 +2,13 @@ export const esCL = {
   app: {
     tagline: "Finanzas personales y del hogar · local-first",
   },
+  lens: {
+    label: "Vista",
+    personal: "Mío",
+    household: "Hogar",
+    combined: "Todo",
+    tooltip: "{{lens}} (⌘{{n}})",
+  },
   shell: {
     brand: "Mr Krabs",
     nav: "Principal",

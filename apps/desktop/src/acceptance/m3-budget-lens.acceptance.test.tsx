@@ -65,10 +65,7 @@ afterEach(() => {
 });
 
 describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
-  it.each([
-    ["personal", "Mío"],
-    ["household", "Hogar"],
-  ] as const)("B1 in %s (%s) a planned cell edits that lens's own line: budget_set scope follows the lens", async (view) => {
+  it.each(["personal", "household"] as const)("B1 in %s a planned cell edits that lens's own line: budget_set scope follows the lens", async (view) => {
     await openIn(view);
     fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
     const input = screen.getByRole("textbox", { name: /Planificado de Supermercado/ });
@@ -111,10 +108,7 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(screen.queryByText(/^En Todo, Planificado suma/)).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["personal", "Mío"],
-    ["household", "Hogar"],
-  ] as const)("B3 Copiar mes anterior in %s (%s) sends budget_copy_month with the lens's view", async (view) => {
+  it.each(["personal", "household"] as const)("B3 Copiar mes anterior in %s sends budget_copy_month with the lens's view", async (view) => {
     await openIn(view);
     fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
     expect(api.budget.copyMonth).toHaveBeenCalledWith({ from: "2026-10", to: "2026-11", overwrite: false, view });

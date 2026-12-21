@@ -6,6 +6,13 @@ export const en: Messages<typeof esCL> = {
   app: {
     tagline: "Personal and household finances · local-first",
   },
+  lens: {
+    label: "View",
+    personal: "Mine",
+    household: "Household",
+    combined: "All",
+    tooltip: "{{lens}} (⌘{{n}})",
+  },
   shell: {
     brand: "Mr Krabs",
     nav: "Main",

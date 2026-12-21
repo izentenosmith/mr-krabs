@@ -7,10 +7,10 @@ import {
   type NewTxInput,
   type TxDetailDto,
   type TxRowDto,
-  type View,
 } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
+import { useLens } from "@/features/lens/lens";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -54,8 +54,6 @@ const NO_FILTER: TxFilter = {};
 
 const PAGE_SIZE = 100; // design Q8
 const NO_ROWS: TxRowDto[] = [];
-// M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
-const VIEW: View = "combined";
 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
@@ -75,10 +73,13 @@ export function TransactionsPage({
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
   const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
+  // The lens is part of the key: an answer for a previous lens lands in its own entry and is
+  // never rendered here (MASTER §5.1 Late results).
+  const view = useLens();
   const list = useInfiniteQuery({
-    queryKey: [...txListKey, { accountId, ...filter }],
+    queryKey: [...txListKey, { view, accountId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view: VIEW, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -226,6 +227,8 @@ export function TransactionsPage({
           }}
         />
       )}
+      {/* The lens region: a switch swaps it to "Cargando…" (MASTER §5.1). */}
+      <div data-lens-region className="contents">
       {notAvailable ? (
         <NotAvailable className="justify-center rounded-lg border p-8" />
       ) : list.isPending ? (
@@ -247,6 +250,7 @@ export function TransactionsPage({
           onOpen={(row) => void open(row)}
         />
       )}
+      </div>
       {dialog && (
         <TxDialog
           open
