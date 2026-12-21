@@ -49,6 +49,8 @@ in a component. Light and dark follow the macOS appearance (`prefers-color-schem
 
 Each fill token has a `-foreground` pair for text placed on it (white in light,
 `#0F172A` in dark).
+Mark-only tokens (the member colours) have no `-foreground` pair: no text is ever placed on them
+*(proposed, DEC-203)*.
 
 **Contrast (WCAG):** every text pair above is ≥ 4.5:1 on `background` and `card` in its
 mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
@@ -101,7 +103,8 @@ Measured 2026-12-21 (WCAG 2.x contrast; OKLab ΔE ×100, as §8.1):
 
 Every mark is ≥ 3:1 on `card`, `background` and `popover` (WCAG 1.4.11), also on `muted`
 (lowest 4.48:1). Two-member colours are hard to keep clear of the twelve colours already taken;
-the closeness to `chart-1`/`chart-2`, the scope colours and `primary` is accepted because a
+the closeness to `chart-1`/`chart-2`, the scope colours and `primary` — kept at ΔE ≥ 8, a floor
+the test enforces *(proposed, DEC-203)* — is accepted because a
 member dot always carries the name, a scope badge always carries its icon and label (§2), and no
 M3 chart has a series per member. Colour-blind separation of `member-a` from `member-b` is not
 relied on for the same reason.
@@ -109,7 +112,8 @@ relied on for the same reason.
 **What guards it.** `apps/desktop/src/chart-palette.test.ts` ("member tokens", "member colours")
 fails when either token is missing in a mode, is not `#rrggbb`, is below 3:1 on
 `card`/`background`/`popover`, equals any status, brand, primary, scope or chart colour, is within
-ΔE 15 of a status or brand colour or of the other member, or is not mapped in `@theme`
+ΔE 15 of a status or brand colour or of the other member, within ΔE 8 of a scope, primary or
+chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rules, or is not mapped in `@theme`
 (`bg-member-a`, `bg-member-b`). Re-measure this table when a value changes.
 
 ---
@@ -242,7 +246,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   ("Mío | Hogar | Todo", en "Mine | Household | All"). docs/03 says what each includes.
 - **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
   the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
-  `aria-label` is "Vista" / "View"; each item is a toggle button with `aria-pressed` and
+  `aria-label` is "Vista" / "View". It is Radix `ToggleGroup type="single"` as installed: the root
+  is `role="group"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
   `aria-keyshortcuts` ("Meta+1", "Meta+2", "Meta+3"); its tooltip reads "Mío (⌘1)" etc. One item
   is always pressed: clicking the pressed item does nothing (the group is never empty).
 - **Shortcuts:** ⌘1 / ⌘2 / ⌘3 choose Mío / Hogar / Todo from anywhere in the window (§5
@@ -264,12 +269,19 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 
 **Focus**
 
-- Clicking an item or using ← → inside the group (Radix roving focus) switches at once and focus
-  **stays on the switcher** (on the item now pressed). A ⌘1–3 press switches without moving focus.
+- Clicking an item, or Space / Enter on the focused item, switches at once and focus
+  **stays on the switcher** (on the item now checked). ← → only move focus between items (Radix roving
+  focus); they do not switch. A ⌘1–3 press switches without moving focus, except as below.
 - If the switch removes the element that held focus (a row not in the new lens, a cell of the old
   matrix), MASTER §7.3 R11 applies with the page's own targets, then R11 c–d; never the body. A
   page whose rows survive keeps focus on the same row by id (R10).
-- The switch never opens, closes or focuses anything else, and announces nothing: the pressed
+- **Focus in a region that swaps to "Cargando…"** (a ⌘1–3 press from a cell or row in a region
+  the switch refetches, R9 c): that element unmounts, so focus moves to the page title (R13's
+  target) before the swap; the old row or cell is not restored when the answer arrives
+  *(proposed, DEC-203)*.
+- **A focused sidebar row removed by the switch** (an account not in the new lens): focus moves
+  to the page title *(proposed, DEC-203)*.
+- The switch never opens, closes or focuses anything else, and announces nothing: the checked
   state is the announcement.
 
 **Scrolling**
@@ -301,6 +313,45 @@ rendered in each lens (M9/DEC-903 Q8).
 | household | Hogar | Household |
 | all | Todo | All |
 | tooltip | {lente} (⌘{n}) | {lens} (⌘{n}) |
+
+#### Account dialog: Dueño (M3)
+
+*(proposed, DEC-203)* — ruled by DEC-201 Q4 (with two members the account form has an owner; I
+enter my partner's accounts) and DEC-203 Q11.4. Data: `account_create` / `account_update` with
+C0's `AccountInput.ownerMemberId?` (personal accounts; omitted means me); `AccountDto.ownerMemberId`.
+Builder: U1 `feat/ui-lens-members` (DEC-204).
+
+- **Dueño:** in the M1 account dialog, after Ámbito, a native `<select>` "Dueño" listing both
+  members (me first, "(tú)" after my name), preset to me on a new account. Shown only with two
+  members and only while Ámbito is personal; a household account has no owner field.
+- **Edit:** shows the stored owner. Changing the owner or the scope of an account with shared
+  entries is Rust's `CONFLICT` (DEC-203 Q11.4), shown as the form-level message with the copy of
+  `pages/transactions.md` ("account scope conflict"); archiving stays possible.
+- Receivable ("Por cobrar") accounts never open this dialog (they cannot be edited by hand).
+
+**Focus**
+
+- Dueño is one tab stop after Ámbito; changing Ámbito to household removes it while focus stays
+  on Ámbito. `CONFLICT`: focus stays on Guardar and the message is announced (`role="alert"`).
+  Save and cancel follow the M1 dialog (R6, R11 b).
+
+**Scrolling**
+
+- The dialog grows by one field; nothing scrolls inside it.
+
+**Late results**
+
+- Members load with `app_bootstrap`; until it answers the field is not rendered
+  and Guardar is `aria-disabled` (as the split editor, `pages/transactions.md`). Save in
+  flight: R4, R5.
+
+**Accessibility (axe):** the account dialog's Vitest tests include an axe check with two members
+and Dueño shown (M9/DEC-903 Q8).
+
+| Key | es-CL | en |
+|---|---|---|
+| owner | Dueño | Owner |
+| me suffix | (tú) | (you) |
 
 ### 5.2 Onboarding
 - Full window on `background`; one centered `card` (max-w-md, border, no shadow, p-6).
