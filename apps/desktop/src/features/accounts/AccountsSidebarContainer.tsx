@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type AccountSummaryDto } from "@mr-krabs/api-client";
 
 import { keepPreviousInLens, useLens } from "@/features/lens/lens";
+import { useBootstrap } from "@/features/shell/bootstrap";
 import { failureState } from "@/lib/api-errors";
 
 import { AccountDialogContainer, type AccountEditing } from "./AccountDialogContainer";
@@ -17,6 +18,7 @@ export function AccountsSidebarContainer() {
   const [editing, setEditing] = useState<AccountEditing>(null);
 
   const view = useLens();
+  const members = useBootstrap().data?.members;
   const list = useQuery({
     queryKey: [...accountsKey, "list", { includeArchived: showArchived, view }],
     queryFn: () => api.account.list({ view, includeArchived: showArchived }),
@@ -33,6 +35,7 @@ export function AccountsSidebarContainer() {
         onCreate={() => setEditing({ mode: "create" })}
         onEdit={(id) => setEditing({ mode: "edit", id })}
         onRetry={() => void list.refetch()}
+        members={members}
       />
       {editing && <AccountDialogContainer editing={editing} onClose={() => setEditing(null)} />}
     </>

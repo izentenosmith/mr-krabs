@@ -2,10 +2,11 @@ import { useId } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
-import type { AccountSummaryDto } from "@mr-krabs/api-client";
+import type { AccountSummaryDto, MemberDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { MemberDot } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { errorCopyKey } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
@@ -25,6 +26,8 @@ export interface AccountsSidebarProps {
   onCreate: () => void;
   onEdit: (id: string) => void;
   onRetry: () => void;
+  /** The household's members: with two, a personal row shows its owner's dot (MASTER §5.1). */
+  members?: MemberDto[];
 }
 
 /** Accounts section of the sidebar (MASTER §5.1). Shows `balance.display` as received. */
@@ -35,6 +38,7 @@ export function AccountsSidebar({
   onCreate,
   onEdit,
   onRetry,
+  members = [],
 }: AccountsSidebarProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -80,6 +84,7 @@ export function AccountsSidebar({
             id={group.id}
             accounts={group.accounts}
             pageOf={(id) => cardPageOf(id, state.accounts)}
+            ownerOf={(id) => (members.length === 2 ? members.find((m) => m.id === id) : undefined)}
             onEdit={onEdit}
           />
         ))}
@@ -111,11 +116,13 @@ function AccountGroup({
   id,
   accounts,
   pageOf,
+  ownerOf,
   onEdit,
 }: {
   id: AccountGroupId;
   accounts: AccountSummaryDto[];
   pageOf: (id: string) => string | undefined;
+  ownerOf: (memberId: string) => MemberDto | undefined;
   onEdit: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -143,6 +150,13 @@ function AccountGroup({
               ) : (
                 <span className="truncate">{account.name}</span>
               )}
+              {account.scope === "personal" && account.ownerMemberId && ownerOf(account.ownerMemberId) && (
+                // The dot carries its owner's name for assistive tech (identity is never colour alone).
+                <span className="shrink-0">
+                  <MemberDot color={ownerOf(account.ownerMemberId)!.color} />
+                  <span className="sr-only">{ownerOf(account.ownerMemberId)!.displayName}</span>
+                </span>
+              )}
               {account.scope === "personal" && (
                 <span className="text-scope-personal shrink-0">
                   <UserIcon className="size-3.5" aria-hidden />
@@ -157,15 +171,18 @@ function AccountGroup({
               )}
             </span>
             <span className="text-sm tabular-nums">{balance.display}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={t("accounts.edit", { name: account.name })}
-              onClick={() => onEdit(account.id)}
-            >
-              <PencilIcon />
-            </Button>
+            {/* Core creates and names "Por cobrar": it is never edited by hand (DEC-201 Q5). */}
+            {account.systemRole !== "receivable" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                aria-label={t("accounts.edit", { name: account.name })}
+                onClick={() => onEdit(account.id)}
+              >
+                <PencilIcon />
+              </Button>
+            )}
           </li>
           );
         })}

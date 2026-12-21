@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { bootstrapKey, useBootstrap } from "@/features/shell/bootstrap";
 
 import { MemberDialog } from "./MemberDialog";
-import { MemberDot } from "./MemberDot";
+import { MemberDot } from "@/components/MemberDot";
 
 type Open = { mode: "add" } | { mode: "edit"; member: MemberDto };
 /** Where focus lands when the dialog closes (settings.md Focus). */

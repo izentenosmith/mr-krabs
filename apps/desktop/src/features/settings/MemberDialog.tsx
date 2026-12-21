@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
-import { MemberDot, colorOf, otherColor } from "./MemberDot";
+import { MemberDot, colorOf, otherColor } from "@/components/MemberDot";
 
 const schema = z.object({ displayName: requiredText(), color: z.enum(["member_a", "member_b"]) });
 type FormValues = z.infer<typeof schema>;
