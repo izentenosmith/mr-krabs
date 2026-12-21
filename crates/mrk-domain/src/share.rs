@@ -306,9 +306,10 @@ pub fn remaining(total: Money, input: &SplitInput) -> Result<Remaining, ShareErr
     })
 }
 
-/// The money `bp` of `total` stands for. Within 0–100 % it is what the completed split gives
-/// the unassigned part (largest remainder, as `allocate`); over-assigned (`bp < 0`) it is the
-/// truncated excess, a hint only.
+/// The money `bp` of `total` stands for, as a hint. Within 0–100 % it is the unassigned part
+/// of a largest-remainder split of the total in two; the completed split, which depends on the
+/// payer and on who takes the rest, may differ from it by one minor unit. Over-assigned
+/// (`bp < 0`) it is the truncated excess.
 fn unassigned_amount(total: Money, bp: i64) -> Money {
     if (0..=FULL_BP).contains(&bp)
         && let Ok(parts) = total.allocate(&[(FULL_BP - bp).unsigned_abs(), bp.unsigned_abs()])
@@ -336,10 +337,10 @@ pub fn shown_mode(total: Money, payer: &str, shares: &[Share]) -> ShownMode {
     let is_payer = |s: &Share| matches!(&s.participant, Participant::Member(id) if id == payer);
     let mut extra = 0i64;
     for share in shares {
-        match share.amount.minor - base {
-            0 if rem > 0 && is_payer(share) => return ShownMode::Fixed,
-            0 => {}
-            1 => extra += 1,
+        match share.amount.minor.checked_sub(base) {
+            Some(0) if rem > 0 && is_payer(share) => return ShownMode::Fixed,
+            Some(0) => {}
+            Some(1) => extra += 1,
             _ => return ShownMode::Fixed,
         }
     }
@@ -518,6 +519,7 @@ pub fn validate_settlement(
 #[cfg(test)]
 mod tests {
     use mrk_money::Currency;
+    use proptest::prelude::*;
 
     use super::*;
 
@@ -636,6 +638,84 @@ mod tests {
         );
     }
 
+    /// F13, F14, F20: the edges of an equal split.
+    #[test]
+    fn shown_mode_needs_the_exact_sum_one_currency_and_at_least_one_share() {
+        assert_eq!(
+            shown_mode(clp(10_000), "a", &shares(&[("a", 5_000), ("b", 5_000)])),
+            ShownMode::Equal
+        );
+        assert_eq!(
+            shown_mode(clp(10_001), "z", &shares(&[("a", 5_000), ("b", 5_000)])),
+            ShownMode::Fixed
+        );
+        assert_eq!(
+            shown_mode(clp(10_000), "a", &shares(&[("a", 5_001), ("b", 5_001)])),
+            ShownMode::Fixed
+        );
+        assert_eq!(shown_mode(clp(100), "a", &[]), ShownMode::Fixed);
+        let usd = |minor| Money::new(minor, Currency::USD.code);
+        let in_usd = [
+            Share {
+                participant: member("a"),
+                amount: usd(5_001),
+            },
+            Share {
+                participant: member("b"),
+                amount: usd(5_000),
+            },
+        ];
+        assert_eq!(shown_mode(clp(10_001), "a", &in_usd), ShownMode::Fixed);
+    }
+
+    /// F15: stored amounts far from an equal split never overflow.
+    #[test]
+    fn shown_mode_is_fixed_not_a_panic_for_extreme_amounts() {
+        assert_eq!(
+            shown_mode(clp(10_000), "a", &shares(&[("a", i64::MIN), ("b", 0)])),
+            ShownMode::Fixed
+        );
+        assert_eq!(
+            shown_mode(clp(10_000), "a", &shares(&[("a", i64::MAX), ("b", 0)])),
+            ShownMode::Fixed
+        );
+    }
+
+    /// F18: one foreign part in a mixed list is enough to refuse.
+    #[test]
+    fn remaining_refuses_a_fixed_list_mixing_currencies() {
+        let usd = Money::new(5_000, Currency::USD.code);
+        assert_eq!(
+            remaining(
+                clp(10_000),
+                &SplitInput::Fixed(vec![(member("a"), clp(3_000)), (member("b"), usd)])
+            ),
+            Err(ShareError::CurrencyMismatch)
+        );
+    }
+
+    /// F19: a zero member share is valid; a negative external share is not.
+    #[test]
+    fn settle_up_accepts_a_zero_share_and_refuses_a_negative_external_one() {
+        let entry = |shares: Vec<Share>| SharedEntry {
+            id: "e1".to_owned(),
+            date: "2026-12-01".to_owned(),
+            payer: "a".to_owned(),
+            shares,
+        };
+        let even = settle_up(["a", "b"], &[entry(shares(&[("a", 1), ("b", 0)]))], &[]).unwrap();
+        assert_eq!(even[0].net, Net::Even);
+        let friend = Participant::External("f".to_owned());
+        let negative = Share {
+            participant: friend.clone(),
+            amount: clp(-1),
+        };
+        assert_eq!(
+            settle_up(["a", "b"], &[entry(vec![negative])], &[]),
+            Err(ShareError::NegativeShare(friend))
+        );
+    }
+
     #[test]
     fn a_settlement_to_oneself_is_refused() {
         let s = Settlement {
@@ -672,5 +752,31 @@ mod tests {
             settle_up(["a", "b"], &[e], &[]),
             Err(ShareError::CurrencyMismatch)
         );
+    }
+
+    proptest! {
+        /// F12: the percent hint is within one minor unit of what completing the split gives
+        /// the rest, whoever pays.
+        #[test]
+        fn the_percent_hint_is_within_one_unit_of_the_completed_split(
+            total in 1i64..1_000_000_000,
+            bp_a in 0u32..=10_000,
+            a_pays in any::<bool>(),
+        ) {
+            let payer = if a_pays { "a" } else { "b" };
+            let Ok(Remaining::Percent { amount, .. }) =
+                remaining(clp(total), &SplitInput::Percent(vec![(member("a"), bp_a)]))
+            else {
+                panic!("percent input gives a percent hint");
+            };
+            let done = split(
+                clp(total),
+                payer,
+                &["a".to_owned(), "b".to_owned()],
+                &SplitInput::Percent(vec![(member("a"), bp_a), (member("b"), 10_000 - bp_a)]),
+            )
+            .unwrap();
+            prop_assert!((amount.minor - done.shares[1].amount.minor).abs() <= 1);
+        }
     }
 }
