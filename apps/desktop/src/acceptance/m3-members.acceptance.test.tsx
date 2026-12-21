@@ -6,6 +6,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { ApiError, type BootstrapDto, type MemberDto, type SettingsDto } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import { account, detail, renderApp, testQueryClient } from "./harness";
 import { deferred, me, oneMember, partner, twoMembers } from "./m3-fixtures";
@@ -289,5 +290,23 @@ describe("M3 U1 — account dialog Dueño (Q-ui-lens-members-1 A; Ámbito pendin
     expect(await screen.findByRole("button", { name: "Editar Cuenta Hogar" })).toBeInTheDocument();
     expect(screen.getByText("Por cobrar")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Editar Por cobrar" })).not.toBeInTheDocument();
+  });
+});
+
+describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
+  it("A3 Ajustes → Hogar with one member has no axe violations", async () => {
+    renderApp("/settings");
+    await memberRow("Persona Prueba");
+    await expectNoAxeViolations();
+  });
+
+  it("A3 Ajustes → Hogar with two members, and the member dialog, have no axe violations", async () => {
+    state = twoMembers;
+    renderApp("/settings");
+    await memberRow("Pareja Prueba");
+    await expectNoAxeViolations();
+    fireEvent.click(within(await memberRow("Pareja Prueba")).getByRole("button", { name: "Editar Pareja Prueba" }));
+    await screen.findByRole("dialog", { name: "Editar miembro" });
+    await expectNoAxeViolations();
   });
 });

@@ -6,6 +6,7 @@ import { ApiError, type View } from "@mr-krabs/api-client";
 
 import { setShownMonth } from "@/features/period/usePeriod";
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import { renderApp } from "./harness";
 import { deferred, matrixFor, oneMember } from "./m3-fixtures";
@@ -171,5 +172,12 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(await lensItem("household")).toBeChecked();
     // The Hogar matrix shows Hogar's amounts, never the personal write's text.
     expect(plannedButton("Supermercado")).toHaveAccessibleName(/^\$90-household, /);
+  });
+});
+
+describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
+  it.each(["personal", "combined"] as const)("A2 Presupuesto in %s has no axe violations", async (view) => {
+    await openIn(view);
+    await expectNoAxeViolations();
   });
 });

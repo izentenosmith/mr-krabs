@@ -6,6 +6,7 @@ import { ApiError, type AccountSummaryDto, type View } from "@mr-krabs/api-clien
 
 import { setShownMonth } from "@/features/period/usePeriod";
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import { account, renderApp } from "./harness";
 import { deferred, never, oneMember, txPage, txRow } from "./m3-fixtures";
@@ -307,5 +308,16 @@ describe("M3 U1 — Mío list: full amount plus mi parte (DEC-207)", () => {
     expect(within(shared).getByText("mi parte $22.995")).toBeInTheDocument();
     const own = screen.getByText("Propia Prueba").closest('[role="row"]') as HTMLElement;
     expect(within(own).queryByText(/mi parte/)).not.toBeInTheDocument();
+  });
+});
+
+describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
+  it("A1 Transacciones with the lens switcher has no axe violations, in Todo and in Mío", async () => {
+    renderApp("/transactions");
+    await screen.findByText("Fila Todo");
+    await expectNoAxeViolations();
+    fireEvent.click(await lensItem("personal"));
+    await screen.findByText("Fila Mío");
+    await expectNoAxeViolations();
   });
 });
