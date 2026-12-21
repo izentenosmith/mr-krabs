@@ -142,11 +142,12 @@ Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE 
 | **Household** — Hogar | household accounts + shared entries from personal accounts | full amount |
 | **Combined** — Todo | everything visible to me | full amount |
 
-Partner's `private` accounts never exist on my device (filtered at sync, see [05](05-sync.md)).
+Accounts kept on the partner's own Mac as `private` never exist on my device (filtered at sync, see [05](05-sync.md)). Accounts I enter for my partner live on my Mac like mine (DEC-201 Q4) *(proposed, DEC-203)*.
 
 Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
-- Only entries paid from a **personal** account can be shared; an entry on a household account is
-  already household data.
+- Only entries paid from a **personal** account can be shared — an expense on one personal
+  account with a net total above zero; an entry on a household account is already household
+  data.
 - In Personal, each **category leg** of a shared entry is scaled to my share with
   `Money::allocate` (exact, no rounding drift); **balances are never scaled** — an account's
   balance is its balance in every view. With other currencies, each leg is converted once
@@ -166,20 +167,28 @@ Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
 already holds these tables; M3 adds one column (`account.system_role`).
 
 - **Members.** Exactly two per household; the second is added on one Mac with no device (ADR-0015).
-  `member.color` holds a token name (`member-a` / `member-b`), never hex.
+  `member.color` holds a token name (`member-a` / `member-b`), never hex; the hyphenated name
+  maps to the wire value `member_a` / `member_b` (C0). household_create gives me member_a and
+  `member_add` takes the other; the two never share a colour (a `null` from before M3 is read as
+  `member_a`) *(proposed, DEC-203)*.
 - **Shares** (`entry_share`). A shared entry's split is stored **only as amounts**: one row per
   member (`member_id`) or external participant (`participant_id`), `amount_minor` in the entry's
-  currency, ≥ 0, summing exactly to the entry's expense total. The input mode (equal | percent in
+  currency, ≥ 0, summing exactly to the amount paid from the paying account (its leg): the
+  category legs plus any "Por cobrar" leg — in the friend example below, 5 000 × 3 = 15 000. The input mode (equal | percent in
   basis points | fixed) is not stored: Rust computes the amounts with `Money::allocate`, the payer
   first in allocate's order, and reports "equal" on read when equal parts reproduce them, else
   "fixed". The **payer** (`journal_entry.payer_member_id`) is derived from the paying account's
   owner. An entry is shared when it has shares; shared and attributed are exclusive.
 - **Recurring rule shares** (`recurring_rule_share`). `amount_minor` holds a **weight in basis
   points** (10 000 = 100 %), not money: posting an occurrence splits its confirmed amount by the
-  weights with `allocate` (DEC-202 Q8; template legs store direction only, M4/DEC-117).
+  weights with `allocate` (DEC-202 Q8; template legs store direction only, M4/DEC-117). The row's
+  `currency_code` stores the rule's currency (a weight has no currency of its own)
+  *(proposed, DEC-203)*.
 - **Receivable accounts** (`account.system_role = 'receivable'`, migration `NNNN` — the number is
   assigned by the nexus at K1's gate). Core creates one "Por cobrar" `other_asset` account on first
-  need **per owner + currency**, with the paying account's scope and owner; it cannot be created,
+  need **per owner + currency**, with the paying account's scope and owner, and takes the paying
+  account's visibility (a split on a `private` card keeps what friends owe private)
+  *(proposed, DEC-203)*; it cannot be created,
   renamed or chosen by hand. A split with a friend outside the household posts the friend's part to
   it: `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000`, shares A 5 000, B 5 000,
   friend 5 000 (Personal scales against the household part).
@@ -201,7 +210,9 @@ already holds these tables; M3 adds one column (`account.system_role`).
 - **Sync** (ADR-0016): shared and settlement entries are household data; their account leg is sent
   only for `shared_full` accounts.
 - **Logging** (DEC-202 Q9): amounts, descriptions, member and participant names are
-  never logged at `info`; errors carry member ids, never names.
+  never logged at `info`; errors carry member ids, never names. More precisely: errors carry
+  member or participant ids, never names; an error message may carry an amount (the remainder of
+  a fixed split), so error messages are never logged at `info` either *(proposed, DEC-203)*.
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.

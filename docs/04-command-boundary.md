@@ -67,9 +67,14 @@ isSettlement`; `TxDetailDto.payerMemberId / attributedMemberId / split / isSettl
 `TxQuery.memberId?`; `SpendingQuery.memberId?`; `UpcomingQuery.view` (default `combined`);
 `RecurringRuleInput.split?` and `RecurringRuleDto.split` (weights as `PercentDto`); `MemberDto.color`
 `member_a` | `member_b` | null (the design-system tokens `member-a` / `member-b`). `TxKind` is
-unchanged: a settlement or reimbursement classifies as a transfer and carries `isSettlement`.
+unchanged: a settlement classifies as a transfer and carries `isSettlement`; a reimbursement is
+a transfer between my own accounts (DEC-201 Q5: `checking +x` · `Por cobrar −x`) with
+`isSettlement` false, and only its shares' `settled_entry_id` is household data. New DTOs:
+`SplitDto {mode, parts[ShareDto]}` (on `TxDetailDto.split`) and `ShareDto {memberId? |
+participantId?, amount, percent, settledEntryId?}` *(proposed, DEC-203)*.
 `tx_update` **replaces** split and attribution: an omitted `split` / `attributedMemberId` means
-unshared / unattributed (DEC-203 Q11: an edit resends the split). Existing commands answer
+unshared / unattributed (DEC-203 Q11: an edit resends the split). A `tx_update` that removes or changes a reimbursed share is `CONFLICT`, as deleting the
+entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
 `NOT_IMPLEMENTED` when a new M3 input field is present until K1 builds it. Errors (DEC-203 Q11):
 `VALIDATION` for a fixed split that does not sum (on `shares`, with the remainder), shares on a
 household account, an income or a transfer, an unknown member, an external participant at 0, and a
@@ -85,7 +90,7 @@ M1/DEC-6 from C0's brief.)*
 | | `household_create` | `{ name, my_name, base_currency }` | `HouseholdDto` |
 | **Members** (M3) | `member_add` | `{ input: MemberInput { displayName, color: member_a\|member_b } }` (only while one member; a third is `CONFLICT`) | `MemberDto` |
 | | `member_update` | `{ input: MemberUpdateInput { id, displayName?, color? } }` | `MemberDto` |
-| | `settings_get` / `settings_update` | – / `SettingsUpdateInput { budget_mode? }` | `SettingsDto` |
+| **Settings** | `settings_get` / `settings_update` | – / `SettingsUpdateInput { budget_mode? }` | `SettingsDto` |
 | **Money** | `money_parse` | `MoneyInput` | `MoneyDto` |
 | | `currency_list` / `currency_upsert` | `CurrencyInput` | `CurrencyDto[]` |
 | | `fx_rate_list` / `fx_rate_upsert` / `fx_rate_delete` | `{ base?, quote?, from?, to? }` / `{ base, quote, date, rate }` (es-CL text) / `{ id }` | `FxRateDto[]` / `FxRateDto` / `()` |
@@ -97,7 +102,7 @@ M1/DEC-6 from C0's brief.)*
 | | `category_create` | `CategoryInput { kind, parent_id?, name, icon? }` | `CategoryDto` |
 | | `category_update` / `category_move` / `category_archive` | `{ id, name?, icon? }` / `{ id, parent_id?, index }` / `{ id, archived }` | `CategoryDto` |
 | | `category_delete` | `{ id, merge_into_id? }` (required when the category has transactions or budgets) | `()` |
-| **Transactions** | `tx_list` | `TxQuery { view, account_id?, category_id?, from?, to?, text?, status?, cursor, limit }` | `Page<TxRowDto>` |
+| **Transactions** | `tx_list` | `TxQuery { view, account_id?, category_id?, from?, to?, text?, status?, cursor, limit, memberId? (M3) }` | `Page<TxRowDto>` |
 | | `tx_get` | `{ id }` | `TxDetailDto` |
 | | `tx_create` | `NewTxInput` (expense/income/transfer/split, sharing, attribution, tags) | `TxDetailDto` |
 | | `tx_update` | `{ id, patch }` | `TxDetailDto` |
@@ -121,8 +126,8 @@ M1/DEC-6 from C0's brief.)*
 | **Reports** | `report_month_calendar` | `{ month, view }` | `CalendarDto` (days × categories) |
 | | `report_cash_flow` | `{ from, to, view }` (months; monthly only in M2) | `CashFlowDto` |
 | | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |
-| | `report_spending` | `{ from, to, view }` (months; by category in M2, `by` payee/member later) | `BreakdownDto` |
-| | `report_upcoming` | `{ days }` | `UpcomingDto` (bills, installments, card due dates, expected income) |
+| | `report_spending` | `{ from, to, view, memberId? (M3) }` (months; by category in M2, `by` payee/member later) | `BreakdownDto` |
+| | `report_upcoming` | `{ days, view (M3, default combined) }` | `UpcomingDto` (bills, installments, card due dates, expected income) |
 | | `settle_up_summary` (M3) | – | `SettleUpDto { balances[{ currency, debtorMemberId, creditorMemberId, amount }], entries[{ entryId, date, description, currency, kind: shared\|settlement, payerMemberId, amount }], receivables[{ participantId, participantName, currency, amount, shares[{ shareId, entryId, date, description, amount }] }] }` (per currency, never converted) |
 | **Settle-up** (M3) | `settlement_create` | `{ input: { fromAccountId, toAccountId, amount, date, description? } }` (two members' personal accounts, one currency, amount > 0; overpay flips the balance) | `TxDetailDto` |
 | | `reimbursement_create` | `{ input: { participantId, shareIds[], toAccountId, date, description? } }` (whole shares of one participant and one currency) | `TxDetailDto` |

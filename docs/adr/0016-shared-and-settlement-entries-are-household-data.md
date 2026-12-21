@@ -20,6 +20,15 @@ over-share whole accounts to split one dinner.
 - The **account leg** is sent only when its account is `shared_full`. Otherwise the partner's
   device receives the entry without that leg and shows "Pagó {A}" with no account — the payer is
   `journal_entry.payer_member_id`, not the account.
+- **A settlement's amount and direction reach the partner** whatever the two accounts'
+  visibility: without them the partner's settle-up balance could never move. How M7 carries them
+  when neither account is `shared_full` (an entry-level amount with the two members, or the legs
+  with their account ids withheld) is M7's decision, but this invariant binds it
+  *(proposed, DEC-203; DEC-201 Q4 left the mechanism to M7)*.
+- Participant rows travel with the shared entries that reference them: the receiver needs them
+  for the shares' foreign keys, so a friend's name (`external_participant.name`) reaches the
+  partner's device. Payee rows follow ADR-0012 (an entry may arrive without its payee)
+  *(proposed, DEC-203)*.
 - A reimbursement's legs follow the same rule ("Por cobrar" and the receiving account are sent
   only when `shared_full`); its shares' `settled_entry_id` is household data.
 - ADR-0012 still holds for every other row. Visibility is still decided at send time.
@@ -35,7 +44,8 @@ over-share whole accounts to split one dinner.
   trail to the partner. Rejected (FR-PV-02).
 
 ## Consequences
-- ✅ Both devices compute the same shares, lenses and settle-up from the same shared entries.
+- ✅ Both devices compute the same shares and lenses from the same shared entries, and the same
+  settle-up once M7 carries each settlement's amount and direction (Decision above).
 - ✅ A private card stays private: the partner sees the shared expense, never the card.
 - ❌ An entry may arrive on the partner's device unbalanced by design (its account leg withheld);
   M7's receiver and every report must accept "account leg absent, payer known" for shared and
@@ -44,4 +54,8 @@ over-share whole accounts to split one dinner.
 - ❌ Changing a shared entry's account between visibilities changes what was sent; the sender
   re-derives at send time (ADR-0012), so no earlier leg leaks, but the receiver may hold a leg it
   would no longer get. M7 decides whether to retract it.
+- ❌ An account I enter for my partner on my Mac (DEC-201 Q4) is mine to send: its history
+  stays on my Mac unless it is `shared_full`, so when the partner's Mac joins as that member (M8) it does not
+  receive the history of "its own" account. M8 decides whether a joining member may claim the
+  accounts it owns (forced when M8 builds joining).
 - What would change our mind: a sync design in which the receiver filters (it must not).
