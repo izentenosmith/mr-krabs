@@ -6,7 +6,7 @@ use rusqlite::OptionalExtension;
 
 use crate::{Result, Store, Visibility, Write};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryRow {
     pub id: String,
     pub entry_date: String,
@@ -16,6 +16,10 @@ pub struct EntryRow {
     pub memo: String,
     /// The recurring rule this entry pays (DEC-103 Q7).
     pub recurring_rule_id: Option<String>,
+    /// Who paid a shared expense: the paying account's owner (DEC-200 Q3).
+    pub payer_member_id: Option<String>,
+    /// Whose expense an unshared expense is (DEC-201 Q6).
+    pub attributed_member_id: Option<String>,
     pub deleted: bool,
 }
 
@@ -46,6 +50,8 @@ pub struct EntryFilter {
     pub scope: Option<ScopeFilter>,
     /// Only entries with a live category leg on one of these categories.
     pub category_ids: Option<Vec<String>>,
+    /// Only entries attributed to this member (DEC-201 Q6).
+    pub attributed_member_id: Option<String>,
     /// Keyset: only entries strictly after `(entry_date, id)` in page order.
     pub after: Option<(String, String)>,
     pub limit: u32,
@@ -58,8 +64,8 @@ pub struct ScopeFilter {
     pub owner_member_id: Option<String>,
 }
 
-const ENTRY_COLS: &str =
-    "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, e.recurring_rule_id";
+const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, \
+                          e.recurring_rule_id, e.payer_member_id, e.attributed_member_id";
 
 fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
     Ok(EntryRow {
@@ -70,6 +76,8 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
         memo: r.get(4)?,
         deleted: r.get(5)?,
         recurring_rule_id: r.get(6)?,
+        payer_member_id: r.get(7)?,
+        attributed_member_id: r.get(8)?,
     })
 }
 
@@ -129,7 +137,7 @@ impl Store {
             f.account_id.is_some(),
             categories.map(<[String]>::len),
         ))?;
-        let fixed: [&dyn rusqlite::ToSql; 8] = [
+        let fixed: [&dyn rusqlite::ToSql; 9] = [
             &f.from,
             &f.to,
             &after_date,
@@ -138,6 +146,7 @@ impl Store {
             &scope,
             &owner.flatten(),
             &f.limit,
+            &f.attributed_member_id,
         ];
         let params = fixed.into_iter().chain(
             categories
@@ -199,7 +208,8 @@ impl Store {
 
 /// The page query. With an account, the candidates come from that account's live legs
 /// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6); with
-/// categories, from those categories' live legs (`ix_posting_category`), bound as `?9…`.
+/// categories, from those categories' live legs (`ix_posting_category`), bound as `?10…`.
+/// `?9` is the attributed member.
 fn page_sql(by_account: bool, categories: Option<usize>) -> String {
     let account = if by_account {
         "e.id IN (SELECT p.entry_id FROM posting p \
@@ -208,7 +218,7 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
         "?5 IS NULL"
     };
     let category = if let Some(n) = categories {
-        let marks: Vec<String> = (9..9 + n).map(|i| format!("?{i}")).collect();
+        let marks: Vec<String> = (10..10 + n).map(|i| format!("?{i}")).collect();
         format!(
             "e.id IN (SELECT p.entry_id FROM posting p \
                  WHERE p.category_id IN ({}) AND p.deleted = 0 AND p.leg = 'category')",
@@ -222,6 +232,7 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
          WHERE e.deleted = 0 AND {account} AND {category} \
            AND (?1 IS NULL OR e.entry_date >= ?1) \
            AND (?2 IS NULL OR e.entry_date <= ?2) \
+           AND (?9 IS NULL OR e.attributed_member_id = ?9) \
            AND (?3 IS NULL OR (e.entry_date, e.id) < (?3, ?4)) \
            AND (?6 IS NULL OR EXISTS (SELECT 1 FROM posting p \
                  JOIN account a ON a.id = p.account_id \
@@ -246,6 +257,12 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// Adds one posting to an existing entry (a shared expense's receivable leg), logged as
+    /// created.
+    pub fn insert_posting(&self, p: &PostingRow, visibility: Visibility) -> Result<()> {
+        self.insert("posting", &p.id, visibility, &posting_cols(p))
+    }
+
     /// Writes an existing entry's columns; only changed fields are logged.
     pub fn update_entry(&self, entry: &EntryRow, visibility: Visibility) -> Result<()> {
         self.update(
@@ -263,7 +280,7 @@ impl Write<'_> {
     }
 }
 
-pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 7] {
+pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 9] {
     [
         ("id", &e.id),
         ("entry_date", &e.entry_date),
@@ -272,6 +289,8 @@ pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 7] {
         ("memo", &e.memo),
         ("deleted", &e.deleted),
         ("recurring_rule_id", &e.recurring_rule_id),
+        ("payer_member_id", &e.payer_member_id),
+        ("attributed_member_id", &e.attributed_member_id),
     ]
 }
 
@@ -313,6 +332,7 @@ mod tests {
                         &None::<String>,
                         &None::<String>,
                         &101,
+                        &None::<String>,
                     ]
                     .into_iter()
                     .chain(categories.iter().map(|c| c as &dyn rusqlite::ToSql)),

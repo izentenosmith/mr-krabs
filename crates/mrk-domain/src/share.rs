@@ -274,6 +274,58 @@ fn fixed_amounts(total: Money, parts: &[(Participant, Money)]) -> Result<Vec<Mon
     Ok(parts.iter().map(|(_, amount)| *amount).collect())
 }
 
+/// What each part of a split stands for, while it is typed: the amount and its share of
+/// `total` in basis points (the dialog's live preview, DEC-203 Q10). Equal parts are the
+/// complete equal split; fixed parts are as typed; percent parts split `total` by their
+/// weights and the unassigned rest (largest remainder), or, over 100 %, are each truncated.
+/// Exact only when the split is complete — [`split`] is the rule; this is a hint.
+pub fn part_hints(
+    total: Money,
+    payer: &str,
+    input: &SplitInput,
+) -> Result<Vec<(Money, i64)>, ShareError> {
+    if total.minor <= 0 {
+        return Err(ShareError::NotPositive);
+    }
+    let people = input.participants();
+    let amounts = match input {
+        SplitInput::Equal(_) => {
+            if people.is_empty() {
+                return Err(ShareError::EmptySplit);
+            }
+            allocate_payer_first(total, payer, &people, &vec![1; people.len()])?
+        }
+        SplitInput::Fixed(parts) => {
+            if parts.iter().any(|(_, a)| a.currency != total.currency) {
+                return Err(ShareError::CurrencyMismatch);
+            }
+            parts.iter().map(|(_, a)| *a).collect()
+        }
+        SplitInput::Percent(parts) => {
+            let sum: i64 = parts.iter().map(|(_, bp)| i64::from(*bp)).sum();
+            if sum <= FULL_BP {
+                let mut weights: Vec<u64> = parts.iter().map(|(_, bp)| u64::from(*bp)).collect();
+                weights.push((FULL_BP - sum).unsigned_abs());
+                let mut all = total.allocate(&weights)?;
+                all.pop();
+                all
+            } else {
+                parts
+                    .iter()
+                    .map(|(_, bp)| unassigned_amount(total, i64::from(*bp)))
+                    .collect()
+            }
+        }
+    };
+    Ok(amounts
+        .into_iter()
+        .map(|a| {
+            let bp = i128::from(a.minor) * i128::from(FULL_BP) / i128::from(total.minor);
+            (a, i64::try_from(bp).unwrap_or(i64::MAX))
+        })
+        .collect())
+}
+
 /// What a partial split leaves unassigned.
 ///
 /// A hint for the split dialog: sums that leave `i64` saturate; a fixed part in another

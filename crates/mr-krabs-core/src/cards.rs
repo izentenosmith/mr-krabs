@@ -265,6 +265,8 @@ impl App {
             kind: INSTALLMENT_PURCHASE.into(),
             description: description.unwrap_or_default(),
             memo: memo.unwrap_or_default(),
+            payer_member_id: None,
+            attributed_member_id: None,
             deleted: false,
             // An installment purchase never pays a recurring occurrence (M4).
             recurring_rule_id: None,

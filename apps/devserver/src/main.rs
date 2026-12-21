@@ -274,29 +274,12 @@ mod tests {
         );
     }
 
-    /// REQ-200: an M3 stub answers 501 NOT_IMPLEMENTED over HTTP and is listed.
+    /// REQ-200: an M3 stub (K2's settle-up commands; K1's are built) answers 501
+    /// NOT_IMPLEMENTED over HTTP and is listed.
     #[tokio::test]
     async fn m3_stub_is_501_over_http() {
         let clp = |amount: &str| serde_json::json!({ "amount": amount, "currency": "CLP" });
         let calls = [
-            (
-                "member_add",
-                serde_json::json!({ "input": { "displayName": "Pareja", "color": "member_b" } }),
-            ),
-            (
-                "member_update",
-                serde_json::json!({ "input": { "id": "m", "displayName": "Yo" } }),
-            ),
-            (
-                "split_preview",
-                serde_json::json!({ "input": { "accountId": "a", "amount": clp("15.000"),
-                    "split": { "mode": "equal", "parts": [{ "memberId": "m" }] } } }),
-            ),
-            ("participant_list", serde_json::json!({})),
-            (
-                "participant_rename",
-                serde_json::json!({ "input": { "id": "p", "name": "Ana" } }),
-            ),
             ("settle_up_summary", serde_json::json!({})),
             (
                 "settlement_create",

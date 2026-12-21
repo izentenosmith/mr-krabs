@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
     AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
-    LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, fx_exchange_legs,
-    plan_update, roles, validate_civil_date,
+    LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, fold_receivable,
+    fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
-use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
+use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
@@ -19,6 +19,7 @@ use crate::api::{
 use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
+use crate::shares::{HouseholdPart, participant_of, share_money, share_row};
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
@@ -49,7 +50,6 @@ pub(crate) struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
-            ensure_no_household_fields("tx_create", &input)?;
             if let NewTxInput::InstallmentPurchase(i) = &input {
                 return self.installment_create(i);
             }
@@ -76,6 +76,7 @@ impl App {
         c: Checked,
         link: Option<RuleWrite>,
     ) -> Result<String, ApiError> {
+        let part = self.checked_part(input, &c.entry)?;
         let row = EntryRow {
             id: new_id(),
             entry_date: c.date,
@@ -83,9 +84,11 @@ impl App {
             description: c.description,
             memo: c.memo,
             recurring_rule_id: link.as_ref().map(|l| l.rule.id.clone()),
+            payer_member_id: part.payer.clone(),
+            attributed_member_id: part.attributed.clone(),
             deleted: false,
         };
-        self.insert_tx(Some(input), &row, &c.entry, link.as_ref())?;
+        self.insert_tx(Some(input), &row, &c.entry, link.as_ref(), &part)?;
         tracing::debug!(entry = %row.id, "transaction created");
         Ok(row.id)
     }
@@ -96,9 +99,6 @@ impl App {
 
     pub fn tx_list(&self, query: TxQuery) -> Result<Page<TxRowDto>, ApiError> {
         command("tx_list", || {
-            if query.member_id.is_some() {
-                return Err(ApiError::not_implemented("tx_list with memberId"));
-            }
             let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
             let Some(filter) = self.list_filter(&query, limit)? else {
                 return Ok(Page {
@@ -156,13 +156,17 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
-            // DEC-109: an installment purchase is read-only; delete and re-enter it. Refused
-            // before the M3 guard, so a shared one is never "not implemented yet" (C0b F1).
+            // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
             if matches!(input, NewTxInput::InstallmentPurchase(_)) {
                 return Err(installment_not_editable());
             }
-            ensure_no_household_fields("tx_update", &input)?;
-            let (entry, legs) = self.editable(&id)?;
+            let (entry, stored) = self.editable(&id)?;
+            // A shared expense's receivable leg folds back into its category leg: the entry
+            // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
+            let receivables = self.receivable_ids()?;
+            let (legs, receivable_leg) =
+                fold_receivable(&stored, |a| receivables.iter().any(|r| r == a))
+                    .map_err(internal)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
@@ -205,14 +209,26 @@ impl App {
                 let old: Vec<_> = legs.iter().map(|l| l.posting.clone()).collect();
                 self.keep_link(rule, &old, &new_postings)?;
             }
-            let vis = self.visibility(&plan.entry.postings())?;
+            let old_shares = self.shares_of(&id)?;
+            let part =
+                self.household_part(category_input(&input), &plan.entry, classify(&new_postings))?;
+            ensure_reimbursed_kept(&old_shares, &part)?;
+            let postings = part.postings(&plan.entry)?;
+            if !same_legs(&stored, &postings) {
+                // Re-splitting moves money between legs: a reconciled entry stays as it is.
+                ensure_unlocked(&stored).map_err(domain_error)?;
+            }
+            let vis = self.visibility(&postings)?;
             self.store.write(|w| {
+                self.write_part(w, &part, vis)?;
                 w.update_entry(
                     &EntryRow {
                         entry_date: c.date,
                         description: c.description,
                         memo: c.memo,
                         recurring_rule_id: rule_id,
+                        payer_member_id: part.payer.clone(),
+                        attributed_member_id: part.attributed.clone(),
                         ..entry.clone()
                     },
                     vis,
@@ -222,17 +238,45 @@ impl App {
                 }
                 // In place, ids kept (Q6). A leg that becomes an account leg is cleared; one
                 // that stops being one loses its status (X-6 F4, `posting_row`).
-                for leg in [&plan.account_leg, &plan.counter_leg] {
+                for (leg, posting) in [&plan.account_leg, &plan.counter_leg]
+                    .into_iter()
+                    .zip(&postings)
+                {
                     let status = legs
                         .iter()
                         .find(|l| l.id == leg.id)
                         .and_then(|l| l.status)
                         .unwrap_or(LegStatus::Cleared);
                     w.update_posting(
-                        &posting_row(leg.id.clone(), &entry.id, &leg.posting, status),
+                        &posting_row(leg.id.clone(), &entry.id, posting, status),
                         vis,
                     )?;
                 }
+                // The receivable leg: rewritten in place, added, or removed with the friends.
+                match (&receivable_leg, postings.get(2)) {
+                    (Some(old), Some(new)) => w.update_posting(
+                        &posting_row(old.id.clone(), &entry.id, new, LegStatus::Cleared),
+                        vis,
+                    )?,
+                    (None, Some(new)) => w.insert_posting(
+                        &posting_row(new_id(), &entry.id, new, LegStatus::Cleared),
+                        vis,
+                    )?,
+                    (Some(old), None) => w.update_posting(
+                        &PostingRow {
+                            deleted: true,
+                            ..posting_row(
+                                old.id.clone(),
+                                &entry.id,
+                                &old.posting,
+                                LegStatus::Cleared,
+                            )
+                        },
+                        vis,
+                    )?,
+                    (None, None) => {}
+                }
+                replace_shares(w, &entry.id, &old_shares, &part, vis)?;
                 self.ensure_balances(true)
             })?;
             tracing::debug!(entry = %id, "transaction updated");
@@ -247,6 +291,14 @@ impl App {
                 return Ok(());
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
+            // A friend's reimbursed share stays on its entry (DEC-203 Q11 (3)).
+            if self
+                .shares_of(&id)?
+                .iter()
+                .any(|s| s.settled_entry_id.is_some())
+            {
+                return Err(reimbursed());
+            }
             self.set_deleted(&entry, &legs, true)
         })
     }
@@ -271,7 +323,8 @@ impl App {
             }
             // The accounts and category may have changed since: the entry must still be one
             // that could be written today.
-            let (account, counter) = roles(&legs).map_err(internal)?;
+            let folded = self.folded(&legs)?;
+            let (account, counter) = roles(&folded).map_err(internal)?;
             let journal = JournalEntry {
                 tx_type: match tx_kind(&entry, &legs)? {
                     TxKind::Expense => TxType::Expense,
@@ -330,6 +383,8 @@ impl App {
             kind: FX_EXCHANGE.into(),
             description: description.unwrap_or_default(),
             memo: memo.unwrap_or_default(),
+            payer_member_id: None,
+            attributed_member_id: None,
             deleted: false,
             // An FX exchange pays no recurring rule (R1: no link on its input).
             recurring_rule_id: None,
@@ -435,6 +490,9 @@ impl App {
             Some(id) => Some(self.category_subtree(id)?),
             None => None,
         };
+        if let Some(m) = &query.member_id {
+            self.check_member_filter(m)?;
+        }
         let scope = match query.view {
             View::Combined => None,
             View::Household => Some(ScopeFilter {
@@ -455,6 +513,7 @@ impl App {
             to: query.to.clone(),
             scope,
             category_ids,
+            attributed_member_id: query.member_id.clone(),
             after: after.flatten(),
             // One more than the page: its presence says there is a next page.
             limit: limit + 1,
@@ -494,6 +553,8 @@ impl App {
                 .into_iter()
                 .map(|c| (c.id, c.name))
                 .collect(),
+            receivables: self.receivable_ids()?.into_iter().collect(),
+            shares: self.store.entry_shares()?,
         })
     }
 
@@ -505,24 +566,84 @@ impl App {
         row: &EntryRow,
         entry: &JournalEntry,
         link: Option<&RuleWrite>,
+        part: &HouseholdPart,
     ) -> Result<(), ApiError> {
-        let postings = entry.postings();
         entry
-            .validate(&self.ledger_context(&postings)?)
+            .validate(&self.ledger_context(&entry.postings())?)
             .map_err(|e| tx_error(input, e))?;
         self.check_category(entry, true)?;
+        let postings = part.postings(entry)?;
         let rows: Vec<PostingRow> = postings
             .iter()
             .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
             .collect();
         let vis = self.visibility(&postings)?;
         self.store.write(|w| {
+            self.write_part(w, part, vis)?;
             w.insert_entry(row, &rows, vis)?;
+            if let Some(s) = &part.split {
+                for share in &s.shares {
+                    w.insert_share(&share_row(&row.id, share), vis)?;
+                }
+            }
             if let Some(l) = link {
                 w.update_recurring_rule(&l.rule, l.vis)?;
             }
             self.ensure_balances(input.is_some())
         })
+    }
+
+    /// Validates a new entry and resolves its household part (split, attribution).
+    fn checked_part(
+        &self,
+        input: &NewTxInput,
+        entry: &JournalEntry,
+    ) -> Result<HouseholdPart, ApiError> {
+        let Some(c) = category_input(input) else {
+            return Ok(HouseholdPart::default());
+        };
+        if c.split.is_none() && c.attributed_member_id.is_none() {
+            return Ok(HouseholdPart::default());
+        }
+        entry
+            .validate(&self.ledger_context(&entry.postings())?)
+            .map_err(|e| tx_error(Some(input), e))?;
+        self.check_category(entry, true)?;
+        self.household_part(Some(c), entry, classify(&entry.postings()))
+    }
+
+    /// Stores what a split creates before its entry: new friends and the receivable.
+    fn write_part(
+        &self,
+        w: &mrk_store::Write<'_>,
+        part: &HouseholdPart,
+        _vis: Visibility,
+    ) -> Result<(), ApiError> {
+        let Some(s) = &part.split else {
+            return Ok(());
+        };
+        for p in &s.new_participants {
+            w.insert_participant(p)?;
+        }
+        if let Some(r) = s.receivable.as_ref().filter(|r| r.write) {
+            if self.store.account(&r.account.id)?.is_some() {
+                w.update_account(&r.account)?;
+            } else {
+                w.insert_account(&r.account)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The legs as edited and read: a shared expense's receivable leg folded back into its
+    /// category leg (`fold_receivable`).
+    pub(crate) fn folded(&self, legs: &[StoredLeg]) -> Result<Vec<StoredLeg>, ApiError> {
+        let receivables = self.receivable_ids()?;
+        Ok(
+            fold_receivable(legs, |a| receivables.iter().any(|r| r == a))
+                .map_err(internal)?
+                .0,
+        )
     }
 
     /// Run inside a write, after it: every balance must still be representable, or the write
@@ -659,9 +780,15 @@ impl App {
                 is_settlement: false,
             });
         }
+        let legs = self.folded(&legs)?;
         let (account, counter) = roles(&legs).map_err(internal)?;
         let kind = tx_kind(&entry, &legs)?;
         let recurring_rule_id = self.live_link(&entry)?;
+        let split = self.split_dto(
+            &self.shares_of(&entry.id)?,
+            abs(account.posting.amount)?,
+            entry.payer_member_id.as_deref(),
+        )?;
         let amount = if kind == TxKind::OpeningBalance {
             account.posting.amount
         } else {
@@ -688,19 +815,21 @@ impl App {
             installment: None,
             to_amount: None,
             deleted: entry.deleted,
-            // Shares, payer and attribution are read by K1 (REQ-200 stubs: none yet).
-            payer_member_id: None,
-            attributed_member_id: None,
-            split: None,
+            payer_member_id: entry.payer_member_id.clone(),
+            attributed_member_id: entry.attributed_member_id.clone(),
+            split,
             is_settlement: false,
         })
     }
 }
 
-/// Display names for the rows of a page.
+/// What rows need beside their entries: display names, the receivable accounts (to fold a
+/// shared expense's third leg) and the live shares.
 pub(crate) struct Names {
     pub(crate) accounts: BTreeMap<String, String>,
     pub(crate) categories: BTreeMap<String, String>,
+    pub(crate) receivables: BTreeSet<String>,
+    pub(crate) shares: Vec<EntryShareRow>,
 }
 
 impl Names {
@@ -724,6 +853,8 @@ pub(crate) fn tx_row(
     account: Option<&str>,
     names: &Names,
 ) -> Result<TxRowDto, ApiError> {
+    let (legs, _) = fold_receivable(legs, |a| names.receivables.contains(a)).map_err(internal)?;
+    let legs = legs.as_slice();
     // An FX exchange's account legs play the roles of a transfer's (from, to).
     let (account_leg, counter) = if entry.kind == FX_EXCHANGE {
         fx_exchange_legs(legs)
@@ -774,9 +905,9 @@ pub(crate) fn tx_row(
         } else {
             None
         },
-        payer_member_id: None,
-        attributed_member_id: None,
-        is_shared: false,
+        payer_member_id: entry.payer_member_id.clone(),
+        attributed_member_id: entry.attributed_member_id.clone(),
+        is_shared: names.shares.iter().any(|s| s.entry_id == entry.id),
         is_settlement: false,
         my_share: None,
     })
@@ -883,21 +1014,6 @@ fn installment_not_editable() -> ApiError {
     )
 }
 
-/// The M3 parts of an expense or income (`split`, `attributedMemberId`) and a shared
-/// installment purchase answer `NOT_IMPLEMENTED` until K1 lands, before anything is read or
-/// written (REQ-200), rather than being ignored.
-fn ensure_no_household_fields(command: &str, input: &NewTxInput) -> Result<(), ApiError> {
-    match input {
-        NewTxInput::Expense(c) | NewTxInput::Income(c) if c.has_household_fields() => Err(
-            ApiError::not_implemented(&format!("{command} with split or attributedMemberId")),
-        ),
-        NewTxInput::InstallmentPurchase(i) if i.split.is_some() => Err(ApiError::not_implemented(
-            &format!("{command} with a shared installment purchase"),
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// The M4 parts of a transaction input whose slices have not landed (installment purchase:
 /// K1, FX exchange: F1, recurring link: R1) answer `NOT_IMPLEMENTED` before anything is read
 /// or written, rather than being ignored.
@@ -908,6 +1024,84 @@ fn recurring_link(input: &NewTxInput) -> Option<&api::RecurringLinkPatch> {
         NewTxInput::Transfer(t) => t.recurring_link.as_ref(),
         NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => None,
     }
+}
+
+/// The input of an expense or income, the only types that carry a split or attribution.
+fn category_input(input: &NewTxInput) -> Option<&api::CategoryTxInput> {
+    match input {
+        NewTxInput::Expense(c) | NewTxInput::Income(c) => Some(c),
+        _ => None,
+    }
+}
+
+fn reimbursed() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "a friend's share of this entry has been reimbursed",
+    )
+}
+
+/// An edit keeps every reimbursed friend's share as it is: same friend, same amount
+/// (DEC-203 Q11 (3), X-200 g).
+fn ensure_reimbursed_kept(old: &[EntryShareRow], part: &HouseholdPart) -> Result<(), ApiError> {
+    let new = part
+        .split
+        .as_ref()
+        .map(|s| s.shares.as_slice())
+        .unwrap_or_default();
+    for o in old.iter().filter(|o| o.settled_entry_id.is_some()) {
+        let (who, amount) = (participant_of(o)?, share_money(o)?);
+        if !new
+            .iter()
+            .any(|n| n.participant == who && n.amount == amount)
+        {
+            return Err(reimbursed());
+        }
+    }
+    Ok(())
+}
+
+/// Whether `new` is the stored legs' postings, in any order.
+fn same_legs(stored: &[StoredLeg], new: &[Posting]) -> bool {
+    let key = |p: &Posting| format!("{:?}", p);
+    let mut a: Vec<String> = stored.iter().map(|l| key(&l.posting)).collect();
+    let mut b: Vec<String> = new.iter().map(key).collect();
+    a.sort();
+    b.sort();
+    a == b
+}
+
+/// Replaces an entry's shares with the new split's: a share whose person and amount are
+/// unchanged keeps its row (and a friend's reimbursement link); the others are deleted or
+/// added (DEC-203 Q11 (2)).
+fn replace_shares(
+    w: &mrk_store::Write<'_>,
+    entry_id: &str,
+    old: &[EntryShareRow],
+    part: &HouseholdPart,
+    vis: Visibility,
+) -> Result<(), ApiError> {
+    let new = part
+        .split
+        .as_ref()
+        .map(|s| s.shares.as_slice())
+        .unwrap_or_default();
+    let mut kept = vec![false; new.len()];
+    for o in old {
+        let (who, amount) = (participant_of(o)?, share_money(o)?);
+        match new
+            .iter()
+            .enumerate()
+            .find(|(i, n)| !kept[*i] && n.participant == who && n.amount == amount)
+        {
+            Some((i, _)) => kept[i] = true,
+            None => w.delete_share(&o.id, vis)?,
+        }
+    }
+    for (share, _) in new.iter().zip(&kept).filter(|(_, k)| !**k) {
+        w.insert_share(&share_row(entry_id, share), vis)?;
+    }
+    Ok(())
 }
 
 /// `tx_create` and `tx_update` route the M4 types to their own paths before checking.
@@ -1164,6 +1358,8 @@ mod tests {
             kind: REGULAR.into(),
             description: String::new(),
             memo: String::new(),
+            payer_member_id: None,
+            attributed_member_id: None,
             deleted: false,
             recurring_rule_id: None,
         };
@@ -1172,7 +1368,9 @@ mod tests {
             count(&app, "posting"),
             count(&app, "change_log"),
         );
-        let e = app.insert_tx(None, &row, &unbalanced, None).unwrap_err();
+        let e = app
+            .insert_tx(None, &row, &unbalanced, None, &HouseholdPart::default())
+            .unwrap_err();
         assert_eq!(e.code, ErrorCode::UnbalancedEntry, "{e}");
         assert_eq!(
             (

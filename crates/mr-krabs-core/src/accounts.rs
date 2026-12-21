@@ -67,8 +67,8 @@ impl StoredOpening {
 impl App {
     pub fn account_create(&mut self, input: AccountInput) -> Result<AccountDto, ApiError> {
         command("account_create", || {
-            ensure_no_owner("account_create", &input)?;
             let me = self.me()?;
+            self.check_owner(&input)?;
             let (mut row, opening) = account_from_input(None, &input, &me)?;
             self.set_card_fields(&mut row, &input)?;
             self.store.write(|w| {
@@ -89,10 +89,26 @@ impl App {
         input: AccountInput,
     ) -> Result<AccountDto, ApiError> {
         command("account_update", || {
-            ensure_no_owner("account_update", &input)?;
             let me = self.me()?;
+            self.check_owner(&input)?;
             let existing = self.live_account(&id)?;
+            // "Por cobrar" is core's (Q-household-commands-4 A): archived, never edited.
+            if existing.system_role.is_some() {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "a receivable account is kept by the app",
+                ));
+            }
             let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            // Who paid a shared expense is its account's owner (DEC-203 Q11 (4)).
+            if (row.scope != existing.scope || row.owner_member_id != existing.owner_member_id)
+                && self.pays_shared_entries(&id)?
+            {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "the account paid shared expenses: its scope and owner are fixed",
+                ));
+            }
             self.set_card_fields(&mut row, &input)?;
             let stored = self.stored_opening(&id)?;
             let currency_changed = row.currency_code != existing.currency_code;
@@ -359,6 +375,9 @@ fn account_from_input(
         }
     }
     let scope = input.scope.unwrap_or(AccountScope::Household);
+    if scope == AccountScope::Household && input.owner_member_id.is_some() {
+        f.add("ownerMemberId", "notAllowed");
+    }
     let visibility = match scope {
         AccountScope::Household => {
             if input
@@ -403,10 +422,13 @@ fn account_from_input(
         kind: wire(input.kind),
         currency_code: currency.code.to_string(),
         scope: wire(scope),
-        // A personal account keeps its owner; a new one (or one becoming personal) is mine.
+        // The owner named, else a personal account keeps its owner; a new one (or one
+        // becoming personal) is mine (DEC-201 Q4, Q-m3-contract-5 A).
         owner_member_id: (scope == AccountScope::Personal).then(|| {
-            existing
-                .and_then(|a| a.owner_member_id.clone())
+            input
+                .owner_member_id
+                .clone()
+                .or_else(|| existing.and_then(|a| a.owner_member_id.clone()))
                 .unwrap_or_else(|| me.to_owned())
         }),
         visibility: wire(visibility),
@@ -419,6 +441,7 @@ fn account_from_input(
         statement_day: None,
         due_day: None,
         linked_account_id: None,
+        system_role: existing.and_then(|a| a.system_role.clone()),
     };
     if let Some(o) = &opening {
         // Expanding checks the date and the legs before anything is written.
@@ -469,6 +492,8 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         kind: OPENING_BALANCE.into(),
         description: String::new(),
         memo: String::new(),
+        payer_member_id: None,
+        attributed_member_id: None,
         deleted: false,
         recurring_rule_id: None,
     };
@@ -537,14 +562,38 @@ fn remove_opening(w: &Write<'_>, row: &AccountRow, s: StoredOpening) -> Result<(
     Ok(())
 }
 
-/// `ownerMemberId` answers `NOT_IMPLEMENTED` until K1 lands, before anything is read or
-/// written (REQ-200).
-fn ensure_no_owner(command: &str, input: &AccountInput) -> Result<(), ApiError> {
-    match input.owner_member_id {
-        Some(_) => Err(ApiError::not_implemented(&format!(
-            "{command} with ownerMemberId"
-        ))),
-        None => Ok(()),
+impl App {
+    /// A named owner is a member of the household (DEC-201 Q4).
+    fn check_owner(&self, input: &AccountInput) -> Result<(), ApiError> {
+        match &input.owner_member_id {
+            Some(id)
+                if check_id(id).is_err() || !self.store.members()?.iter().any(|m| &m.id == id) =>
+            {
+                Err(field_error(
+                    ErrorCode::Validation,
+                    "ownerMemberId",
+                    "unknown",
+                    "no such member",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a live shared expense was paid from the account.
+    fn pays_shared_entries(&self, id: &str) -> Result<bool, ApiError> {
+        let mut shared: Vec<String> = self
+            .store
+            .entry_shares()?
+            .into_iter()
+            .map(|s| s.entry_id)
+            .collect();
+        shared.dedup();
+        Ok(self
+            .store
+            .postings_of(&shared)?
+            .iter()
+            .any(|p| !p.deleted && p.account_id.as_deref() == Some(id)))
     }
 }
 
@@ -573,7 +622,6 @@ fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
         statement_day: a.statement_day,
         due_day: a.due_day,
         linked_account_id: a.linked_account_id.clone(),
-        // K1's migration adds `account.system_role` (DEC-201 Q5); none until then.
-        system_role: None,
+        system_role: a.system_role.as_deref().map(from_wire).transpose()?,
     })
 }

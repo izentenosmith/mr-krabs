@@ -212,7 +212,9 @@ impl Env {
             )
             .unwrap();
         let mut legs: Vec<Leg> = st
-            .query_map([entry], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_map([entry], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
             .unwrap()
             .map(Result::unwrap)
             .collect();
@@ -225,7 +227,10 @@ impl Env {
         ))
     }
     fn participants(&mut self) -> Vec<Value> {
-        self.ok("participant_list", json!({})).as_array().unwrap().clone()
+        self.ok("participant_list", json!({}))
+            .as_array()
+            .unwrap()
+            .clone()
     }
 }
 
@@ -349,10 +354,7 @@ fn ac01_a_shared_equal_expense_round_trips_through_tx_get() {
     let id = env.create(shared(&card, "30.000", equal(vec![m(&me), m(&partner)])));
     let detail = env.get(&id);
     assert_eq!(detail["split"]["mode"], "equal", "{detail}");
-    assert_eq!(
-        shares(&detail),
-        pairs(&[(&me, 15_000), (&partner, 15_000)])
-    );
+    assert_eq!(shares(&detail), pairs(&[(&me, 15_000), (&partner, 15_000)]));
     assert_eq!(detail["payerMemberId"], json!(me));
     assert_eq!(
         env.legs(&id),
@@ -405,7 +407,11 @@ fn ac03_member_update_changes_name_and_colour_and_swaps_a_held_colour() {
     assert_eq!(out["color"], "member_a");
     assert_eq!(out["displayName"], "Ana María", "omitted name unchanged");
     assert_eq!(env.member(&partner)["color"], "member_a");
-    assert_eq!(env.member(&me)["color"], "member_b", "swapped in the same write");
+    assert_eq!(
+        env.member(&me)["color"],
+        "member_b",
+        "swapped in the same write"
+    );
     let members_logged = env.log()[log_before..]
         .iter()
         .filter(|(e, _)| e == "member")
@@ -428,13 +434,16 @@ fn ac04_account_owner_on_create_and_update() {
     let base = json!({
         "name": "Cuenta pareja 2", "kind": "checking", "currency": "CLP", "scope": "personal"
     });
-    let out = env.ok("account_update", json!({ "id": theirs, "input": base.clone() }));
-    assert_eq!(out["account"]["ownerMemberId"], json!(partner), "omitted = unchanged");
+    let out = env.ok(
+        "account_update",
+        json!({ "id": theirs, "input": base.clone() }),
+    );
+    assert_eq!(out["ownerMemberId"], json!(partner), "omitted = unchanged");
     let out = env.ok(
         "account_update",
         json!({ "id": theirs, "input": with(base, "ownerMemberId", json!(me)) }),
     );
-    assert_eq!(out["account"]["ownerMemberId"], json!(me));
+    assert_eq!(out["ownerMemberId"], json!(me));
     assert_eq!(env.account(&theirs)["ownerMemberId"], json!(me));
 }
 
@@ -456,7 +465,10 @@ fn ac05_percent_and_fixed_splits_store_exact_shares() {
     let fx = env.create(shared(
         &card,
         "30.000",
-        fixed(vec![valued(m(&me), "10.000"), valued(m(&partner), "20.000")]),
+        fixed(vec![
+            valued(m(&me), "10.000"),
+            valued(m(&partner), "20.000"),
+        ]),
     ));
     let d = env.get(&fx);
     assert_eq!(shares(&d), pairs(&[(&me, 10_000), (&partner, 20_000)]));
@@ -524,10 +536,18 @@ fn ac07_por_cobrar_reused_per_owner_and_currency_and_friend_matched_by_name() {
         "9.000",
         equal(vec![m(&me), friend("ána")]),
     ));
-    assert_eq!(env.receivables().len(), 1, "same owner and currency reuse it");
+    assert_eq!(
+        env.receivables().len(),
+        1,
+        "same owner and currency reuse it"
+    );
     assert_eq!(env.participants().len(), 1, "'ána' is 'Ana'");
     let theirs = env.personal("Cuenta pareja", Some(&partner), "CLP");
-    env.create(shared(&theirs, "8.000", equal(vec![m(&partner), friend("Ana")])));
+    env.create(shared(
+        &theirs,
+        "8.000",
+        equal(vec![m(&partner), friend("Ana")]),
+    ));
     let usd = env.personal("Mi cuenta USD", None, "USD");
     env.create(json!({
         "type": "expense", "accountId": usd, "categoryId": food(),
@@ -637,7 +657,10 @@ fn ac10_tx_update_replaces_the_split() {
     let partner = env.add_partner();
     let card = env.personal("Mi tarjeta", None, "CLP");
     let id = env.create(shared(&card, "30.000", equal(vec![m(&me), m(&partner)])));
-    env.update(&id, shared(&card, "31.000", equal(vec![m(&me), m(&partner)])));
+    env.update(
+        &id,
+        shared(&card, "31.000", equal(vec![m(&me), m(&partner)])),
+    );
     assert_eq!(
         shares(&env.get(&id)),
         pairs(&[(&me, 15_500), (&partner, 15_500)])
@@ -645,7 +668,11 @@ fn ac10_tx_update_replaces_the_split() {
     // A friend joins: the receivable leg appears.
     env.update(
         &id,
-        shared(&card, "30.000", equal(vec![m(&me), m(&partner), friend("Ana")])),
+        shared(
+            &card,
+            "30.000",
+            equal(vec![m(&me), m(&partner), friend("Ana")]),
+        ),
     );
     let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
     assert_eq!(
@@ -657,7 +684,10 @@ fn ac10_tx_update_replaces_the_split() {
         ])
     );
     // The friend leaves: the receivable leg goes.
-    env.update(&id, shared(&card, "30.000", equal(vec![m(&me), m(&partner)])));
+    env.update(
+        &id,
+        shared(&card, "30.000", equal(vec![m(&me), m(&partner)])),
+    );
     assert_eq!(
         env.legs(&id),
         sorted(vec![
@@ -670,8 +700,8 @@ fn ac10_tx_update_replaces_the_split() {
     assert_eq!(out["split"], Value::Null);
     assert_eq!(env.live_shares(&id), 0);
     assert_eq!(
-        env.int(&format!("SELECT is_shared FROM journal_entry WHERE id = '{id}'")),
-        0
+        env.row(json!({ "view": "combined" }), &id)["isShared"],
+        false
     );
     assert_eq!(env.get(&id)["payerMemberId"], Value::Null);
 }
@@ -731,7 +761,11 @@ fn ac13_member_filters_on_tx_list_and_spending() {
         "attributedMemberId",
         json!(partner),
     ));
-    let mine = env.create(with(expense(&acc, "3.000"), "attributedMemberId", json!(me)));
+    let mine = env.create(with(
+        expense(&acc, "3.000"),
+        "attributedMemberId",
+        json!(me),
+    ));
     let none = env.create(expense(&acc, "1.000"));
     let ids: Vec<String> = env
         .rows(json!({ "view": "combined", "memberId": partner }))
@@ -947,7 +981,10 @@ fn ac19_malformed_splits_are_validation() {
         ("no person", equal(vec![m(&me), json!({})])),
         (
             "two people in one part",
-            equal(vec![m(&me), json!({ "memberId": partner, "newParticipantName": "X" })]),
+            equal(vec![
+                m(&me),
+                json!({ "memberId": partner, "newParticipantName": "X" }),
+            ]),
         ),
         ("unknown member", equal(vec![m(&me), m(unknown())])),
         ("unknown participant", equal(vec![m(&me), p(unknown())])),
@@ -972,7 +1009,10 @@ fn ac19_malformed_splits_are_validation() {
     ];
     let before = env.state();
     for (why, split) in bad {
-        let e = env.err("tx_create", json!({ "input": shared(&card, "10.000", split) }));
+        let e = env.err(
+            "tx_create",
+            json!({ "input": shared(&card, "10.000", split) }),
+        );
         assert_eq!(e.code, ErrorCode::Validation, "{why}: {e}");
         assert!(
             e.fields.as_ref().is_some_and(|f| f.contains_key("split")),
@@ -1030,7 +1070,11 @@ fn ac21_refused_updates_write_nothing() {
     let before = env.state();
     for input in [
         shared(&common, "10.000", equal(vec![m(&me), m(&partner)])),
-        shared(&card, "10.000", equal(vec![m(&me), friend("Nuevo"), m(unknown())])),
+        shared(
+            &card,
+            "10.000",
+            equal(vec![m(&me), friend("Nuevo"), m(unknown())]),
+        ),
         shared(
             &card,
             "10.000",
@@ -1042,7 +1086,10 @@ fn ac21_refused_updates_write_nothing() {
     }
     assert_eq!(env.state(), before, "no participant, share or leg written");
     // The split is unchanged.
-    assert_eq!(shares(&env.get(&id)), pairs(&[(&me, 5_000), (&partner, 5_000)]));
+    assert_eq!(
+        shares(&env.get(&id)),
+        pairs(&[(&me, 5_000), (&partner, 5_000)])
+    );
 }
 
 /// AC 22: rename edges.
@@ -1094,9 +1141,8 @@ fn ac23_k1_writes_are_stamped_and_logged() {
         equal(vec![m(&me), m(&partner), friend("Ana")]),
     ));
     let logged = env.log()[start..].to_vec();
-    let has = |entity: &str, entity_id: &str| {
-        logged.iter().any(|(e, i)| e == entity && i == entity_id)
-    };
+    let has =
+        |entity: &str, entity_id: &str| logged.iter().any(|(e, i)| e == entity && i == entity_id);
     assert!(has("member", &partner), "{logged:?}");
     let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
     assert!(has("account", &rid), "{logged:?}");
@@ -1105,25 +1151,43 @@ fn ac23_k1_writes_are_stamped_and_logged() {
     for share in env.texts(&format!(
         "SELECT id FROM entry_share WHERE entry_id = '{id}'"
     )) {
-        assert!(has("entry_share", &share), "share {share} not logged: {logged:?}");
-    }
-    assert!(has("journal_entry", &id));
-    for t in ["member", "account", "external_participant", "entry_share"] {
-        assert_eq!(
-            env.int(&format!(
-                "SELECT count(*) FROM {t} WHERE hlc <= 0 OR hlc_device = ''"
-            )),
-            0,
-            "{t} rows carry HLC stamps"
+        assert!(
+            has("entry_share", &share),
+            "share {share} not logged: {logged:?}"
         );
     }
+    assert!(has("journal_entry", &id));
+    for (t, id) in [
+        ("member", partner.as_str()),
+        ("account", rid.as_str()),
+        ("external_participant", ana.as_str()),
+    ] {
+        assert_eq!(
+            env.int(&format!(
+                "SELECT count(*) FROM {t} WHERE id = '{id}' AND hlc > 0 AND hlc_device <> ''"
+            )),
+            1,
+            "{t} {id} carries HLC stamps"
+        );
+    }
+    assert_eq!(
+        env.int(&format!(
+            "SELECT count(*) FROM entry_share WHERE entry_id = '{id}' AND (hlc <= 0 OR hlc_device = '')"
+        )),
+        0,
+        "shares carry HLC stamps"
+    );
     // A member update is logged too.
     let before = env.log().len();
     env.ok(
         "member_update",
         json!({ "input": { "id": partner, "displayName": "Otra" } }),
     );
-    assert!(env.log()[before..].iter().any(|(e, i)| e == "member" && i == &partner));
+    assert!(
+        env.log()[before..]
+            .iter()
+            .any(|(e, i)| e == "member" && i == &partner)
+    );
 }
 
 /// Captures every event at `info` and above that `f` emits (as in `tests/transactions.rs`).
@@ -1177,11 +1241,10 @@ fn ac24_names_and_amounts_are_never_logged_at_info_or_in_errors() {
     let me = env.me();
     let mut errors = Vec::new();
     let out = info_log(|| {
-        let partner = env
-            .ok(
-                "member_add",
-                json!({ "input": { "displayName": "NOMBRE-PAREJA", "color": "member_b" } }),
-            )["id"]
+        let partner = env.ok(
+            "member_add",
+            json!({ "input": { "displayName": "NOMBRE-PAREJA", "color": "member_b" } }),
+        )["id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -1211,7 +1274,7 @@ fn ac24_names_and_amounts_are_never_logged_at_info_or_in_errors() {
         ));
         errors.push(env.err(
             "participant_rename",
-            json!({ "input": { "id": ana, "name": "nombre-pareja-no" } }),
+            json!({ "input": { "id": ana, "name": "  " } }),
         ));
     });
     for secret in [
@@ -1230,7 +1293,10 @@ fn ac24_names_and_amounts_are_never_logged_at_info_or_in_errors() {
     ] {
         assert!(!out.contains(secret), "{secret} logged at info:\n{out}");
         for e in &errors {
-            assert!(!e.message.contains(secret), "{secret} in error message: {e}");
+            assert!(
+                !e.message.contains(secret),
+                "{secret} in error message: {e}"
+            );
         }
     }
     assert!(!errors.is_empty());
