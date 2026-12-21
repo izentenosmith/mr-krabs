@@ -912,10 +912,19 @@ mod tests {
             }
         }
         // C0b F1 (DEC-109): an installment purchase is never edited, so `tx_update` with an
-        // installment input is VALIDATION `type: notEditable`, shared or not.
-        for split in [
-            None,
-            Some(json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] })),
+        // installment input is VALIDATION `type: notEditable`, shared or not, before any
+        // lookup: an unknown id answers the same (C0b F11).
+        for (id, split) in [
+            (id.clone(), None),
+            (
+                id.clone(),
+                Some(json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] })),
+            ),
+            (json!("nope"), None),
+            (
+                json!("nope"),
+                Some(json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] })),
+            ),
         ] {
             let mut input = json!({ "type": "installment_purchase", "accountId": card,
                 "categoryId": food, "price": clp("12.000"), "installments": 3,

@@ -873,9 +873,6 @@ fn api_status(s: LegStatus) -> api::LegStatus {
     }
 }
 
-/// The M3 parts of an expense or income (`split`, `attributedMemberId`) answer
-/// `NOT_IMPLEMENTED` until K1 lands, before anything is read or written (REQ-200), rather than
-/// being ignored.
 /// DEC-109: an installment purchase is never edited, as an entry or as an edit's input.
 fn installment_not_editable() -> ApiError {
     field_error(
@@ -886,6 +883,9 @@ fn installment_not_editable() -> ApiError {
     )
 }
 
+/// The M3 parts of an expense or income (`split`, `attributedMemberId`) and a shared
+/// installment purchase answer `NOT_IMPLEMENTED` until K1 lands, before anything is read or
+/// written (REQ-200), rather than being ignored.
 fn ensure_no_household_fields(command: &str, input: &NewTxInput) -> Result<(), ApiError> {
     match input {
         NewTxInput::Expense(c) | NewTxInput::Income(c) if c.has_household_fields() => Err(

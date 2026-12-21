@@ -1769,9 +1769,10 @@ pub enum AccountSystemRole {
 }
 
 /// `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. The
-/// household's creator holds `member_a`, so `color` must be the free colour (`member_b`);
-/// the colour another member holds is `VALIDATION` on `color`, never a swap or a silent
-/// change (X-200 b, Q-m3-contract-2-3). `member_update` swaps colours.
+/// household's creator holds `member_a` (K1 writes it first where it is still null, Q-2 A).
+/// `color` must be the colour no member holds; a held colour is `VALIDATION` on `color`,
+/// never a swap or a silent change (X-200 b, Q-m3-contract-2-3 A). Only `member_update`
+/// swaps, when it picks the colour the other member holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemberInput {
