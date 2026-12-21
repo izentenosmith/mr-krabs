@@ -781,6 +781,7 @@ pub(crate) fn tx_row(
         attributed_member_id: None,
         is_shared: false,
         is_settlement: false,
+        my_share: None,
     })
 }
 
@@ -838,6 +839,7 @@ fn installment_row(
         attributed_member_id: None,
         is_shared: false,
         is_settlement: false,
+        my_share: None,
     })
 }
 
@@ -882,6 +884,9 @@ fn ensure_no_household_fields(command: &str, input: &NewTxInput) -> Result<(), A
         NewTxInput::Expense(c) | NewTxInput::Income(c) if c.has_household_fields() => Err(
             ApiError::not_implemented(&format!("{command} with split or attributedMemberId")),
         ),
+        NewTxInput::InstallmentPurchase(i) if i.split.is_some() => Err(ApiError::not_implemented(
+            &format!("{command} with a shared installment purchase"),
+        )),
         _ => Ok(()),
     }
 }

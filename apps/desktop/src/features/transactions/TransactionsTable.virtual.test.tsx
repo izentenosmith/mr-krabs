@@ -33,6 +33,7 @@ const make = (i: number, extra: Partial<TxRowDto> = {}): TxRowDto => ({
   payerMemberId: null,
   attributedMemberId: null,
   isShared: false,
+  myShare: null,
   isSettlement: false,
   ...extra,
 });

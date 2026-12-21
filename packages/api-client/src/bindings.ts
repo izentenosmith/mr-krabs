@@ -195,11 +195,18 @@ export type BudgetCellDto = {
  *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
  *  slots only, never overwriting (DEC-30 Q9). Household lines and my own personal lines are
  *  copied; lines of categories archived in effect or deleted are skipped. Answers the number
- *  of lines written.
+ *  of lines written. No other key is accepted.
  */
 export type BudgetCopyInput = {
 	from: string,
 	to: string,
+	/**
+	 *  The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
+	 *  that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
+	 *  (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
+	 *  and my personal lines), so the M2 page is unchanged until it sends a lens.
+	 */
+	view?: View | null,
 	/**
 	 *  Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
 	 *  Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
@@ -545,7 +552,8 @@ export type CategoryTxInput = {
 	recurringLink?: RecurringLinkPatch | null,
 	/**
 	 *  Shares the expense between members and friends (DEC-200 Q3). On `tx_update` it
-	 *  replaces the split: omitted = not shared (DEC-203 Q11, "edit resends the split").
+	 *  replaces the split: omitted = not shared (DEC-203 Q11, "edit resends the split"). An
+	 *  edit that removes or changes a share a friend has reimbursed is `CONFLICT` (Q11 (3)).
 	 */
 	split?: SplitInput | null,
 	/**
@@ -745,7 +753,7 @@ export type InstallmentPreviewInput = {
 /**
  *  `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
  *  category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
- *  No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
+ *  No other key is accepted (`attributedMemberId` is `VALIDATION`, C0 F1).
  */
 export type InstallmentPurchaseInput = {
 	/**  A `credit_card` account. */
@@ -772,6 +780,8 @@ export type InstallmentPurchaseInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
+	/**  Shares the purchase between members and friends (DEC-202 Q7), as on an expense. */
+	split?: SplitInput | null,
 };
 
 /**  Status of an account leg (ADR-0009); a reconciled leg can't be edited (`CONFLICT`). */
@@ -792,13 +802,19 @@ export type MemberDto = {
 	color: MemberColor | null,
 };
 
-/**  `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. */
+/**
+ *  `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. The
+ *  household's creator holds `member_a`; the partner gets `member_b` (X-200 b).
+ */
 export type MemberInput = {
 	displayName: string,
 	color: MemberColor,
 };
 
-/**  `member_update`: an omitted field is left unchanged. */
+/**
+ *  `member_update`: an omitted field is left unchanged. Choosing the colour the other member
+ *  holds swaps both members' colours in one write (X-200 b).
+ */
 export type MemberUpdateInput = {
 	id: string,
 	displayName?: string | null,
@@ -1008,6 +1024,8 @@ export type RangeAmountInput = {
 
 /**  What one friend owes in one currency, with the open shares a reimbursement can close. */
 export type ReceivableDto = {
+	/**  Whose Por cobrar account holds these shares (DEC-201 Q5): the member who paid. */
+	ownerMemberId: string,
 	participantId: string,
 	participantName: string,
 	currency: string,
@@ -1160,7 +1178,9 @@ export type RecurringTemplateInput = {
 
 /**
  *  `reimbursement_create`: a friend pays back whole shares of one currency into
- *  `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5).
+ *  `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5). The shares must sit in one Por
+ *  cobrar account (one owner, one `ReceivableDto`), else `VALIDATION` (X-200 e). The entry
+ *  has `isSettlement: false` (X-200 f).
  */
 export type ReimbursementInput = {
 	participantId: string,
@@ -1169,6 +1189,9 @@ export type ReimbursementInput = {
 	date: string,
 	description?: string | null,
 };
+
+/**  Which way a split preview misses its total (X-200 a). */
+export type RemainderKind = "missing" | "over";
 
 /**  A category row of a report: where it sits in the tree. */
 export type ReportCategoryDto = {
@@ -1321,8 +1344,13 @@ export type SplitInput = {
 export type SplitPreviewDto = {
 	total: MoneyDto,
 	parts: SplitPreviewPartDto[],
-	/**  `total` − Σ parts: > 0 is missing ("faltan $X"), < 0 is over, 0 when exact. */
+	/**  |`total` − Σ parts|, unsigned; `remainderKind` says which way (CLAUDE.md rule 5). */
 	remainder: MoneyDto,
+	/**
+	 *  `missing` when the parts fall short of `total` ("faltan $X"), `over` when they exceed
+	 *  it; `null` when exact (X-200 a).
+	 */
+	remainderKind: RemainderKind | null,
 	isValid: boolean,
 };
 
@@ -1411,7 +1439,10 @@ export type TxDetailDto = {
 	attributedMemberId: string | null,
 	/**  The shares of a shared expense; `null` when it is not shared. */
 	split: SplitDto | null,
-	/**  A settlement or reimbursement (its `kind` stays `transfer`, ADR-0009). */
+	/**
+	 *  A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
+	 *  reimbursement is `false` (X-200 f).
+	 */
 	isSettlement: boolean,
 };
 
@@ -1481,10 +1512,15 @@ export type TxRowDto = {
 	/**  Whether the entry has shares (DEC-200 Q3). */
 	isShared: boolean,
 	/**
-	 *  A settlement between members or a reimbursement from a friend (DEC-201 Q4–Q5); its
-	 *  `kind` stays `transfer` (ADR-0009).
+	 *  A settlement between members (DEC-201 Q4); its `kind` stays `transfer` (ADR-0009). A
+	 *  friend's reimbursement is not one: `false` (X-200 f).
 	 */
 	isSettlement: boolean,
+	/**
+	 *  My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
+	 *  `amount` stays the entry's full amount.
+	 */
+	myShare: MoneyDto | null,
 };
 
 /**  A card's next due date and what it bills. */

@@ -138,6 +138,7 @@ function row(id: string, kind: TxKind, extra: Partial<TxRowDto> = {}): TxRowDto 
     payerMemberId: null,
     attributedMemberId: null,
     isShared: false,
+    myShare: null,
     isSettlement: false,
     ...extra,
   };

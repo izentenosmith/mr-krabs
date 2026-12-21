@@ -20,6 +20,7 @@ const row: TxRowDto = {
   payerMemberId: null,
   attributedMemberId: null,
   isShared: false,
+  myShare: null,
   isSettlement: false,
 };
 

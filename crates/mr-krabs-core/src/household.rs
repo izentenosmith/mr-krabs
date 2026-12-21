@@ -61,7 +61,9 @@ impl App {
             let me = MemberRow {
                 id: new_id(),
                 display_name: my_name,
-                color: None,
+                // The creator holds `member_a`; `member_add` gives the partner `member_b`
+                // (X-200 b). Households created earlier keep a null colour until K1 writes it.
+                color: Some(wire(MemberColor::MemberA)),
             };
             let (categories, accounts) = seed_catalogue(&household)?;
             self.store.write(|w| {
