@@ -240,3 +240,9 @@ the result, unless the user moved focus meanwhile, R10; a cancel returns to the 
   a shared purchase counts at full amount on the card (the card owes all of it). With two
   members, the page title is followed by the owner's member dot and name (`text-sm
   text-muted-foreground`). *(proposed, DEC-203)*
+- **Focus (M3):** a lens switch changes nothing on a card page (lens-independent): focus stays
+  where it was. *(proposed, DEC-203)*
+- **Scrolling (M3):** unchanged; a lens switch scrolls nothing.
+- **Late results (M3):** no card read is dropped on a lens switch (it does not read the lens).
+- **Accessibility (axe, M3):** the card page's Vitest tests include an axe check with a shared
+  and an attributed movement row and the owner's dot (M9/DEC-903 Q8).

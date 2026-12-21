@@ -483,5 +483,18 @@ became actionable is reached the same way, by position, never by jumping to it.)
   amounts: each occurrence is split by Rust over its confirmed amount with `allocate` (M4/DEC-117:
   template legs store direction only). "Montos fijos" is not offered (a rule's amount varies); a
   rule's preview line reads "Cada ocurrencia se reparte con estos pesos." (en "Each occurrence is
-  split with these weights."). Posting an occurrence from since-last-run creates a shared entry
-  with those weights; the user edits it afterwards like any entry. *(proposed, DEC-203)*
+  split with these weights."). The editor previews the weights as percentages, without amounts:
+  each row shows Rust's `PercentDto.display` from the rule's answer (Partes iguales) or the typed
+  percentage (Porcentaje), and the remainder line reads "Cuadra" or "Faltan {n} %" / "Sobran
+  {n} %" from Rust; no `split_preview` is asked (a rule has no fixed amount). Posting an
+  occurrence from since-last-run creates a shared entry with those weights; the user edits it
+  afterwards like any entry. *(proposed, DEC-203)*
+- **Focus (M3):** the split editor's Focus rules of `pages/transactions.md` apply inside the
+  rule dialog; save and cancel follow the rule dialog's existing rules. A lens switch changes
+  nothing here (lens-independent).
+- **Scrolling (M3):** the rule dialog's body scrolls as the transaction dialog's does with
+  Compartir on (`max-h-64` Partes region beyond 6 rows).
+- **Late results (M3):** the rule list does not refetch on a lens switch; rule saves follow the
+  page's existing Late results (R4–R7).
+- **Accessibility (axe, M3):** the rule dialog's Vitest tests include an axe check with Compartir
+  on in each of the two modes (M9/DEC-903 Q8).

@@ -311,17 +311,19 @@ Everything not stated here is the matrix as above.
   {mes}…", in Hogar the M2 sentence, in Todo the M2 sentence without "Escribe un monto en
   Planificado" (nothing is editable there): "Aún no hay presupuesto para {mes}. Cambia a Mío u
   Hogar para escribir montos, o copia el mes anterior."
-- **Copiar mes anterior** is unchanged in every lens: `budget_copy_month` copies household lines
-  and my personal lines (docs/04), so its count and toast are the same whichever lens is shown.
+- **Copiar mes anterior** copies only the lens's own lines (DEC-202 Q7: each lens edits its own
+  lines): in Mío my personal lines, in Hogar household lines, sending `budget_copy_month {view}`
+  — a requirement on C0 (cross-slice). It is disabled in Todo, where nothing is editable, with
+  the tooltip "Cambia a Mío u Hogar para copiar." Its toast counts the lens's copied lines
+  *(proposed, DEC-203)*.
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)
 
-- A lens switch keeps focus where it was (MASTER §5.1). If it was on a Planificado or Real cell,
-  the matrix refetches and focus returns to the same category row and column by id (R10: rows
-  are categories, the same in every lens); in Todo that cell is the read-only one and keeps
-  focus. A row that the new answer does not show (none today: every lens lists every category)
-  falls back to R11 c–d.
+- A lens switch from the switcher keeps focus on the switcher (MASTER §5.1). A ⌘1–3 press from
+  a Planificado or Real cell: the matrix swaps to "Cargando…" (R9 c), so focus moves to the page
+  title (MASTER §5.1, "Focus in a region that swaps") and the cell is not restored
+  *(proposed, DEC-203)*.
 - **An edit open when the lens switches:** a click on the switcher blurs the input, which
   commits in the lens it was opened in (blur commit, as above); ⌘1–3 inside the input do nothing
   (the input holds the keys, MASTER §5.1). The commit's answer follows Late results.
@@ -335,6 +337,8 @@ Everything not stated here is the matrix as above.
 
 - A matrix answer for the previous lens is dropped (MASTER §5.1, R9); the region shows
   "Cargando…" until the current lens answers (R9 c: changed from a control outside it).
+  The lens is part of the cell identity R7 uses: an answer to a `budget_set` sent in another lens never
+  lands on a cell of the current lens, even when category and month match *(proposed, DEC-203)*.
 - A `budget_set` committed by the blur of a lens switch answers after the matrix it came from is
   gone: R7 — success changes nothing but the refetch (in the new lens); `VALIDATION` shows its
   field message as `toast.error` and no input reopens; focus does not move.
@@ -353,6 +357,7 @@ Everything not stated here is the matrix as above.
 | read-only name | {monto o 'Sin monto'}, planificado de {categoría}, {mes}, solo lectura en Todo | {amount or 'No amount'}, planned for {category}, {month}, read-only in All |
 | combined notice | En Todo, Planificado suma tus montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2). | In All, Planned adds up your personal amounts and the household's. To edit it, switch to Mine (⌘1) or Household (⌘2). |
 | no plan (Mío) | Aún no tienes presupuesto personal para {mes}. Escribe un monto en Planificado o copia el mes anterior. | You have no personal budget for {month} yet. Type an amount in Planned or copy last month. |
+| copy disabled (Todo) | Cambia a Mío u Hogar para copiar. | Switch to Mine or Household to copy. |
 | no plan (Todo) | Aún no hay presupuesto para {mes}. Cambia a Mío u Hogar para escribir montos, o copia el mes anterior. | There is no budget for {month} yet. Switch to Mine or Household to type amounts, or copy last month. |
 
 ## Diferencia cells — `VarianceCell`
