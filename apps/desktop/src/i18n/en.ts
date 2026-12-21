@@ -137,7 +137,6 @@ export const en: Messages<typeof esCL> = {
   },
   rates: {
     title: "Exchange rates",
-    uf: "UF",
     import: "Import CSV",
     new: "New rate",
     colDate: "Date",
@@ -206,6 +205,9 @@ export const en: Messages<typeof esCL> = {
     myName: "Your name",
     baseCurrency: "Base currency",
     submit: "Get started",
+  },
+  currencyName: {
+    CLF: "UF",
   },
   currency: {
     CLP: "CLP — Chilean peso",

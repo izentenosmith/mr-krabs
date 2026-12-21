@@ -138,7 +138,6 @@ export const esCL = {
   },
   rates: {
     title: "Tasas de cambio",
-    uf: "UF",
     import: "Importar CSV",
     new: "Nueva tasa",
     colDate: "Fecha",
@@ -207,6 +206,9 @@ export const esCL = {
     myName: "Tu nombre",
     baseCurrency: "Moneda base",
     submit: "Comenzar",
+  },
+  currencyName: {
+    CLF: "UF",
   },
   currency: {
     CLP: "CLP — Peso chileno",

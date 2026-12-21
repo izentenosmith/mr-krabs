@@ -36,6 +36,18 @@ describe("ExcludedNotice (budget.md other-currency notes)", () => {
     expect(screen.getByText("1 cuenta en USD convertida con la última tasa a cada fecha.")).toBeInTheDocument();
   });
 
+  it("X-110: Patrimonio's account wording and a UF base name it «UF», never «CLF»", () => {
+    const { container } = render(
+      <ExcludedNotice report={{ excluded: [], converted: [{ currency: "CLF", count: 1 }], baseCurrency: "CLF" }} unit="accounts" />,
+    );
+    expect(screen.getByText("1 cuenta en UF convertida con la última tasa a cada fecha.")).toBeInTheDocument();
+    render(
+      <ExcludedNotice report={{ excluded: [], converted: [{ currency: "USD", count: 1 }], baseCurrency: "CLF" }} period="2026" />,
+    );
+    expect(screen.getByText(/convertido a UF con la última tasa/)).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/CLF/);
+  });
+
   it("renders nothing when nothing was left out or converted", () => {
     const { container } = render(<ExcludedNotice report={{ excluded: [], converted: [], baseCurrency: "CLP" }} period="2026" />);
     expect(container).toBeEmptyDOMElement();

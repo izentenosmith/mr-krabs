@@ -107,6 +107,24 @@ describe("U3 A — other-currency notes on the reports", () => {
     expect(link).toHaveAttribute("href", expect.stringMatching(/\/rates\?currency=EUR$/));
   });
 
+  it("X-110: the notes name the UF as «UF», never «CLF»; «Agregar tasas» still opens the CLF rates", async () => {
+    api.report.spending.mockResolvedValue(
+      spending({
+        excluded: [{ currency: "CLF", count: 2 }],
+        converted: [{ currency: "CLF", count: 1 }],
+      }),
+    );
+    renderApp("/");
+    const line = await screen.findByText(
+      "2 movimientos en UF sin convertir en noviembre 2026 · No se incluyen en los totales.",
+    );
+    expect(screen.getByText(/^1 movimiento en UF convertido a CLP/)).toBeInTheDocument();
+    const notes = line.closest("p")!.parentElement!;
+    expect(notes).not.toHaveTextContent(/CLF/);
+    const link = within(line.closest("p")!).getByRole("link", { name: "Agregar tasas" });
+    expect(link).toHaveAttribute("href", expect.stringMatching(/\/rates\?currency=CLF$/));
+  });
+
   it("A2: the converted line names the base currency, singular and plural, after the no-rate line", async () => {
     api.report.spending.mockResolvedValue(
       spending({
@@ -116,7 +134,8 @@ describe("U3 A — other-currency notes on the reports", () => {
     );
     renderApp("/");
     const converted = await screen.findByText(
-      "1 movimiento en USD convertido · 4 movimientos en CLF convertidos a CLP con la última tasa a su fecha en noviembre 2026.",
+      // X-110: the UF reads «UF» (it asserted «CLF» before).
+      "1 movimiento en USD convertido · 4 movimientos en UF convertidos a CLP con la última tasa a su fecha en noviembre 2026.",
     );
     const noRate = screen.getByText(/2 movimientos en EUR sin convertir en noviembre 2026/);
     // The no-rate line comes first; both are information (muted), never warning or destructive.

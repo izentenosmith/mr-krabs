@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { useSettings } from "@/features/settings/useSettings";
 import { isNotImplemented } from "@/lib/api-errors";
+import { currencyLabel } from "@/lib/currency-label";
 import { today } from "@/lib/period";
 
 import { DeleteRateDialog } from "./DeleteRateDialog";
@@ -60,7 +61,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
   const base = settings.data?.baseCurrency;
   const offered = base ? CURRENCIES.filter((c) => c !== base) : [];
   const currency = offered.find((c) => c === requested) ?? offered[0];
-  const label = (c: string) => (c === "CLF" ? t("rates.uf") : c);
+  const label = (c: string) => currencyLabel(t, c);
 
   const list = useQuery({
     queryKey: ratesKey(currency ?? "", base ?? ""),
