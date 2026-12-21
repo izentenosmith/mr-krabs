@@ -145,9 +145,9 @@ Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE 
 Accounts kept on the partner's own Mac as `private` never exist on my device (filtered at sync, see [05](05-sync.md)). Accounts I enter for my partner live on my Mac like mine (DEC-201 Q4) *(proposed, DEC-203)*.
 
 Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
-- Only entries paid from a **personal** account can be shared — an expense on one personal
-  account with a net total above zero; an entry on a household account is already household
-  data.
+- Only entries paid from a **personal** account can be shared — an expense paid from one
+  personal account (its account leg) whose category legs net above zero (a friend's part posts to
+  "Por cobrar" as well); an entry on a household account is already household data.
 - In Personal, each **category leg** of a shared entry is scaled to my share with
   `Money::allocate` (exact, no rounding drift); **balances are never scaled** — an account's
   balance is its balance in every view. With other currencies, each leg is converted once
@@ -168,8 +168,9 @@ already holds these tables; M3 adds one column (`account.system_role`).
 
 - **Members.** Exactly two per household; the second is added on one Mac with no device (ADR-0015).
   `member.color` holds a token name (`member-a` / `member-b`), never hex; the hyphenated name
-  maps to the wire value `member_a` / `member_b` (C0). household_create gives me member_a and
-  `member_add` takes the other; the two never share a colour (a `null` from before M3 is read as
+  maps to the wire value `member_a` / `member_b` (C0). household_create gives me member_a;
+  `member_add` takes the colour chosen in its form (the other one by default), and choosing mine
+  swaps the two (`pages/settings.md`); the two never share a colour (a `null` from before M3 is read as
   `member_a`) *(proposed, DEC-203)*.
 - **Shares** (`entry_share`). A shared entry's split is stored **only as amounts**: one row per
   member (`member_id`) or external participant (`participant_id`), `amount_minor` in the entry's
@@ -182,16 +183,22 @@ already holds these tables; M3 adds one column (`account.system_role`).
 - **Recurring rule shares** (`recurring_rule_share`). `amount_minor` holds a **weight in basis
   points** (10 000 = 100 %), not money: posting an occurrence splits its confirmed amount by the
   weights with `allocate` (DEC-202 Q8; template legs store direction only, M4/DEC-117). The row's
-  `currency_code` stores the rule's currency (a weight has no currency of its own)
+  `currency_code` stores the currency of the rule's account template leg
+  (`recurring_rule_posting.currency_code`, always set; `recurring_rule.currency_code` may be null),
+  since a weight has no currency of its own
   *(proposed, DEC-203)*.
 - **Receivable accounts** (`account.system_role = 'receivable'`, migration `NNNN` — the number is
   assigned by the nexus at K1's gate). Core creates one "Por cobrar" `other_asset` account on first
-  need **per owner + currency**, with the paying account's scope and owner, and takes the paying
-  account's visibility (a split on a `private` card keeps what friends owe private)
+  need **per owner + currency**, with the paying account's scope and owner, and is always
+  `private`: one account collects shares paid from accounts of any visibility, so it cannot take
+  each one's; what a friend owes reaches the partner only as the shares (ADR-0016)
   *(proposed, DEC-203)*; it cannot be created,
   renamed or chosen by hand. A split with a friend outside the household posts the friend's part to
   it: `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000`, shares A 5 000, B 5 000,
-  friend 5 000 (Personal scales against the household part).
+  friend 5 000. In Personal, each category leg is scaled by my share over the **members'**
+  shares (A: 5 000 of 10 000 → `cat:Streaming` 5 000); the "Por cobrar" leg is an account leg and
+  never scaled. In Household and Combined the category legs count in full (10 000); the friend's
+  5 000 is a receivable, never spending *(proposed, DEC-203)*.
 - **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
   shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
   the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
@@ -206,13 +213,16 @@ already holds these tables; M3 adds one column (`account.system_role`).
 - **Failure modes** (DEC-203 Q11): a fixed split that no longer sums after an edit, shares on a
   household account, on an income or a transfer → `VALIDATION`; scope or owner change of an
   account with shared entries → `CONFLICT` (archiving allowed); a third member → `CONFLICT`; shares
-  on an unknown member or an external participant at 0 → `VALIDATION`.
+  on an unknown member or an external participant at 0 → `VALIDATION`; deleting an entry with a
+  reimbursed share, or a `tx_update` that removes or changes one → `CONFLICT`. A `tx_update` keeps
+  each share row's id for the same person (member or participant), so an unchanged reimbursed
+  share keeps its `settled_entry_id` *(proposed, DEC-203)*.
 - **Sync** (ADR-0016): shared and settlement entries are household data; their account leg is sent
   only for `shared_full` accounts.
 - **Logging** (DEC-202 Q9): amounts, descriptions, member and participant names are
-  never logged at `info`; errors carry member ids, never names. More precisely: errors carry
-  member or participant ids, never names; an error message may carry an amount (the remainder of
-  a fixed split), so error messages are never logged at `info` either *(proposed, DEC-203)*.
+  never logged at `info` or any level above `debug`; errors carry member ids and participant
+  ids, never names. An error message may carry an amount (the remainder of a fixed split), so
+  error messages are never logged at `info` or above either *(proposed, DEC-203)*.
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.

@@ -68,10 +68,12 @@ isSettlement`; `TxDetailDto.payerMemberId / attributedMemberId / split / isSettl
 `RecurringRuleInput.split?` and `RecurringRuleDto.split` (weights as `PercentDto`); `MemberDto.color`
 `member_a` | `member_b` | null (the design-system tokens `member-a` / `member-b`). `TxKind` is
 unchanged: a settlement classifies as a transfer and carries `isSettlement`; a reimbursement is
-a transfer between my own accounts (DEC-201 Q5: `checking +x` · `Por cobrar −x`) with
-`isSettlement` false, and only its shares' `settled_entry_id` is household data. New DTOs:
-`SplitDto {mode, parts[ShareDto]}` (on `TxDetailDto.split`) and `ShareDto {memberId? |
-participantId?, amount, percent, settledEntryId?}` *(proposed, DEC-203)*.
+a transfer between the paying account owner's own accounts (DEC-201 Q5: `checking +x` ·
+`Por cobrar −x`). Both carry `isSettlement` true (C0: "a settlement between members or a
+reimbursement from a friend"); the members' settle-up balance counts only `settlement` entries,
+never reimbursements. New DTOs, as C0 names them: `SplitDto { mode, shares[ShareDto] }` (on
+`TxDetailDto.split`) and `ShareDto { id, memberId?, participantId?, participantName?, amount,
+settledEntryId? }` *(proposed, DEC-203)*.
 `tx_update` **replaces** split and attribution: an omitted `split` / `attributedMemberId` means
 unshared / unattributed (DEC-203 Q11: an edit resends the split). A `tx_update` that removes or changes a reimbursed share is `CONFLICT`, as deleting the
 entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
@@ -79,8 +81,9 @@ entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
 `VALIDATION` for a fixed split that does not sum (on `shares`, with the remainder), shares on a
 household account, an income or a transfer, an unknown member, an external participant at 0, and a
 settlement that is not between two members' personal accounts in one currency with amount > 0;
-`CONFLICT` for a third member, a scope or owner change of an account with shared entries, and
-deleting an entry whose external share is reimbursed. *(proposed, DEC-203: names approved under
+`CONFLICT` for a third member, a scope or owner change of an account with shared entries,
+deleting an entry whose external share is reimbursed, and a `tx_update` that removes or changes
+a reimbursed share. *(proposed, DEC-203: names approved under
 M1/DEC-6 from C0's brief.)*
 
 | Area | Command | Input | Output |
@@ -122,7 +125,7 @@ M1/DEC-6 from C0's brief.)*
 | **Learning** | `learned_list` / `learned_forget` | … | `LearnedMappingDto[]` (rules, remembered category mappings, categorizer associations) |
 | **Budgets** | `budget_matrix` | `{ year, view }` | `BudgetMatrixDto` (rows × months × planned/actual/diff plus a year total, roll-up subtotals, summary rows income/expense/saved/free cash flow) |
 | | `budget_set` | `{ period, category_id, scope, amount }` (empty/zero deletes, also on an archived category; a positive amount needs a live, unarchived one) | `BudgetCellDto \| null` |
-| | `budget_copy_month` | `{ from, to, overwrite? }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; household lines and my personal lines; archived or deleted categories skipped) | lines written (`number`) |
+| | `budget_copy_month` | `{ from, to, overwrite?, view? (M3: the lens's own lines; X-200, *proposed, DEC-203*) }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; household lines and my personal lines; archived or deleted categories skipped) | lines written (`number`) |
 | **Reports** | `report_month_calendar` | `{ month, view }` | `CalendarDto` (days × categories) |
 | | `report_cash_flow` | `{ from, to, view }` (months; monthly only in M2) | `CashFlowDto` |
 | | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |
@@ -130,7 +133,7 @@ M1/DEC-6 from C0's brief.)*
 | | `report_upcoming` | `{ days, view (M3, default combined) }` | `UpcomingDto` (bills, installments, card due dates, expected income) |
 | | `settle_up_summary` (M3) | – | `SettleUpDto { balances[{ currency, debtorMemberId, creditorMemberId, amount }], entries[{ entryId, date, description, currency, kind: shared\|settlement, payerMemberId, amount }], receivables[{ participantId, participantName, currency, amount, shares[{ shareId, entryId, date, description, amount }] }] }` (per currency, never converted) |
 | **Settle-up** (M3) | `settlement_create` | `{ input: { fromAccountId, toAccountId, amount, date, description? } }` (two members' personal accounts, one currency, amount > 0; overpay flips the balance) | `TxDetailDto` |
-| | `reimbursement_create` | `{ input: { participantId, shareIds[], toAccountId, date, description? } }` (whole shares of one participant and one currency) | `TxDetailDto` |
+| | `reimbursement_create` | `{ input: { participantId, shareIds[], toAccountId, date, description? } }` (whole shares of one participant and one currency; `toAccountId` is one of the "Por cobrar" owner's personal accounts in that currency, else `VALIDATION`, *proposed, DEC-203*) | `TxDetailDto` |
 | **Import** | `import_detect` | `{ file_path }` (path from shell dialog) | `DetectDto` (format, bank guess, profiles) |
 | | `import_stage` | `{ file_path, account_id, profile_id?, extractor: "auto"\|"mapping"\|"workbook"\|"builtin"\|"ai", year? }` | `ImportBatchDto` |
 | | `import_unknown_categories` / `import_resolve_category` | `{ batch_id }` / `{ batch_id, name, category_id? \| create: CategoryInput }` | `UnknownCategoryDto[]` |
