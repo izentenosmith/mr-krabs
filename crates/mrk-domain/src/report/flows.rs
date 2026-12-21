@@ -247,15 +247,13 @@ pub(crate) fn flows<'a>(
         };
         let plan = spread_plans.get(legs[0].entry_id.as_str()).copied();
         let mut parts = placed(legs, plan, &data.rates, data.base)?;
-        // One currency per entry: either every part has a rate or none has.
-        if let Some(amounts) = parts
-            .iter()
-            .map(|p| p.amount)
-            .collect::<Option<Vec<Money>>>()
-        {
-            for (part, amount) in parts.iter_mut().zip(portion.apply(&amounts)?) {
-                part.amount = Some(amount);
-            }
+        // The parts with a rate, all in the base currency, are scaled together; a part with
+        // no rate is left out in every view that sees the entry.
+        let mut converted: Vec<&mut Placed<'_>> =
+            parts.iter_mut().filter(|p| p.amount.is_some()).collect();
+        let amounts: Vec<Money> = converted.iter().filter_map(|p| p.amount).collect();
+        for (part, amount) in converted.iter_mut().zip(portion.apply(&amounts)?) {
+            part.amount = Some(amount);
         }
         for part in parts {
             if !range.contains(&format!("{}-{:02}", part.month, part.day)) {
