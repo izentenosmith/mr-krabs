@@ -49,6 +49,7 @@ pub(crate) struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
+            ensure_no_household_fields("tx_create", &input)?;
             if let NewTxInput::InstallmentPurchase(i) = &input {
                 return self.installment_create(i);
             }
@@ -95,6 +96,9 @@ impl App {
 
     pub fn tx_list(&self, query: TxQuery) -> Result<Page<TxRowDto>, ApiError> {
         command("tx_list", || {
+            if query.member_id.is_some() {
+                return Err(ApiError::not_implemented("tx_list with memberId"));
+            }
             let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
             let Some(filter) = self.list_filter(&query, limit)? else {
                 return Ok(Page {
@@ -152,6 +156,7 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            ensure_no_household_fields("tx_update", &input)?;
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
@@ -651,6 +656,10 @@ impl App {
                 installment: None,
                 to_amount: Some(MoneyDto::from_money(x.to_amount)),
                 deleted: entry.deleted,
+                payer_member_id: None,
+                attributed_member_id: None,
+                split: None,
+                is_settlement: false,
             });
         }
         let (account, counter) = roles(&legs).map_err(internal)?;
@@ -682,6 +691,11 @@ impl App {
             installment: None,
             to_amount: None,
             deleted: entry.deleted,
+            // Shares, payer and attribution are read by K1 (REQ-200 stubs: none yet).
+            payer_member_id: None,
+            attributed_member_id: None,
+            split: None,
+            is_settlement: false,
         })
     }
 }
@@ -763,6 +777,10 @@ pub(crate) fn tx_row(
         } else {
             None
         },
+        payer_member_id: None,
+        attributed_member_id: None,
+        is_shared: false,
+        is_settlement: false,
     })
 }
 
@@ -816,6 +834,10 @@ fn installment_row(
         status: status_of(parts.account)?,
         installments: Some(installments),
         fx_amounts: None,
+        payer_member_id: None,
+        attributed_member_id: None,
+        is_shared: false,
+        is_settlement: false,
     })
 }
 
@@ -849,6 +871,18 @@ fn api_status(s: LegStatus) -> api::LegStatus {
         LegStatus::Pending => api::LegStatus::Pending,
         LegStatus::Cleared => api::LegStatus::Cleared,
         LegStatus::Reconciled => api::LegStatus::Reconciled,
+    }
+}
+
+/// The M3 parts of an expense or income (`split`, `attributedMemberId`) answer
+/// `NOT_IMPLEMENTED` until K1 lands, before anything is read or written (REQ-200), rather than
+/// being ignored.
+fn ensure_no_household_fields(command: &str, input: &NewTxInput) -> Result<(), ApiError> {
+    match input {
+        NewTxInput::Expense(c) | NewTxInput::Income(c) if c.has_household_fields() => Err(
+            ApiError::not_implemented(&format!("{command} with split or attributedMemberId")),
+        ),
+        _ => Ok(()),
     }
 }
 
@@ -1102,6 +1136,7 @@ mod tests {
                 statement_day: None,
                 due_day: None,
                 linked_account_id: None,
+                owner_member_id: None,
             })
             .unwrap()
             .id;

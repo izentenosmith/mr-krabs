@@ -77,6 +77,7 @@ function rule(over: Partial<RecurringRuleDto> = {}): RecurringRuleDto {
     currency: "CLP",
     description: "Arriendo",
     lastPaid: null,
+    split: null,
     ...over,
   };
 }
@@ -158,6 +159,10 @@ const candidate: TxRowDto = {
   amount: money("-$58.200"),
   status: "cleared",
   installments: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  isShared: false,
+  isSettlement: false,
 };
 
 /** A small stateful fake of R1: rules and pending occurrences. */

@@ -272,6 +272,32 @@ mod tests {
         );
     }
 
+    /// REQ-200: an M3 stub answers 501 NOT_IMPLEMENTED over HTTP and is listed.
+    #[tokio::test]
+    async fn m3_stub_is_501_over_http() {
+        let req = Request::post("/api/invoke/settle_up_summary")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let router = test_router();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body_json(resp).await["code"], "NOT_IMPLEMENTED");
+        let listed = body_json(
+            router
+                .oneshot(Request::get("/api/commands").body(Body::empty()).unwrap())
+                .await
+                .unwrap(),
+        )
+        .await;
+        for name in ["member_add", "settle_up_summary", "reimbursement_create"] {
+            assert!(
+                listed.as_array().unwrap().contains(&Value::from(name)),
+                "{name}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn lists_every_command() {
         let resp = test_router()

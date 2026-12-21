@@ -4,8 +4,8 @@
 use mrk_store::{HouseholdRow, MemberRow};
 
 use crate::api::{
-    BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberDto, SettingsDto,
-    SettingsUpdateInput,
+    BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberColor, MemberDto,
+    SettingsDto, SettingsUpdateInput,
 };
 use crate::support::{Fields, command, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, seed_catalogue};
@@ -138,6 +138,6 @@ fn member_dto(m: MemberRow) -> MemberDto {
     MemberDto {
         id: m.id,
         display_name: m.display_name,
-        color: m.color,
+        color: m.color.as_deref().and_then(MemberColor::from_stored),
     }
 }

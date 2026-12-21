@@ -80,6 +80,10 @@ const row: TxRowDto = {
   amount: { minor: "1", currency: "CLP", display: "−$1.000" },
   status: "pending",
   installments: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  isShared: false,
+  isSettlement: false,
 };
 
 let lastClient: QueryClient;

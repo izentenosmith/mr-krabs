@@ -225,6 +225,83 @@ describe("M4 commands (C0, REQ-35)", () => {
   });
 });
 
+describe("M3 commands (C0, REQ-200)", () => {
+  it("createApi sends every M3 catalogue name with the Tauri argument keys", async () => {
+    const { calls, api } = recorder();
+    const clp = (amount: string) => ({ amount, currency: "CLP" });
+    const split = {
+      mode: "percent" as const,
+      parts: [
+        { memberId: "m", value: "60" },
+        { participantId: "p", value: "20" },
+        { newParticipantName: "Ana", value: "20" },
+      ],
+    };
+    const preview = { accountId: "a", amount: clp("15.000"), split };
+    const settlement = {
+      fromAccountId: "a",
+      toAccountId: "b",
+      amount: clp("7.500"),
+      date: "2026-12-21",
+    };
+    const reimbursement = {
+      participantId: "p",
+      shareIds: ["s1", "s2"],
+      toAccountId: "a",
+      date: "2026-12-21",
+    };
+    const all = [
+      api.member.add({ displayName: "Pareja", color: "member_b" }),
+      api.member.update({ id: "m", color: "member_a" }),
+      api.split.preview(preview),
+      api.participant.list(),
+      api.participant.rename({ id: "p", name: "Ana María" }),
+      api.settleUp.summary(),
+      api.settlement.create(settlement),
+      api.reimbursement.create(reimbursement),
+    ];
+    const results = await Promise.allSettled(all);
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(calls).toEqual([
+      ["member_add", { input: { displayName: "Pareja", color: "member_b" } }],
+      ["member_update", { input: { id: "m", color: "member_a" } }],
+      ["split_preview", { input: preview }],
+      ["participant_list", undefined],
+      ["participant_rename", { input: { id: "p", name: "Ana María" } }],
+      ["settle_up_summary", undefined],
+      ["settlement_create", { input: settlement }],
+      ["reimbursement_create", { input: reimbursement }],
+    ]);
+  });
+
+  it("types the M3 fields on existing inputs", async () => {
+    const { calls, api } = recorder();
+    const split = { mode: "equal" as const, parts: [{ memberId: "m1" }, { memberId: "m2" }] };
+    const shared = { ...expense, split };
+    const attributed = { ...expense, attributedMemberId: "m1" };
+    const owned = { ...account, scope: "personal" as const, ownerMemberId: "m2" };
+    await Promise.allSettled([
+      api.tx.create(shared),
+      api.tx.update("t", attributed),
+      api.account.create(owned),
+      api.tx.list({ view: "combined", memberId: "m1" }),
+      api.report.spending({ from: "2026-12", to: "2026-12", view: "combined", memberId: "m1" }),
+      api.report.upcoming({ days: 30, view: "personal" }),
+    ]);
+    expect(calls).toEqual([
+      ["tx_create", { input: shared }],
+      ["tx_update", { id: "t", input: attributed }],
+      ["account_create", { input: owned }],
+      ["tx_list", { query: { view: "combined", memberId: "m1" } }],
+      [
+        "report_spending",
+        { query: { from: "2026-12", to: "2026-12", view: "combined", memberId: "m1" } },
+      ],
+      ["report_upcoming", { query: { days: 30, view: "personal" } }],
+    ]);
+  });
+});
+
 describe("ApiError fields", () => {
   it("keeps field errors for forms", () => {
     const e = ApiError.from({
