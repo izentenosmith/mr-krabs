@@ -1231,14 +1231,20 @@ export type TxRowDto = {
 	fxAmounts?: FxAmountsDto | null,
 };
 
-/**  A card's next due date and what it bills. */
+/**  A card's next due date, what it bills and what is left to pay of it. */
 export type UpcomingCardDueDto = {
 	date: string,
 	accountId: string,
 	accountName: string,
 	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
 	cardId: string,
+	/**  The cycle's billed amount (DEC-116). */
 	billed: MoneyDto,
+	/**
+	 *  The item's amount: billed less the payments dated after the statement date up to
+	 *  today, floored at 0 (DEC-126 item 1). The item is listed only while it is above 0.
+	 */
+	leftToPay: MoneyDto,
 };
 
 /**

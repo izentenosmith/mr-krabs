@@ -1515,7 +1515,7 @@ pub struct UpcomingInstallmentDto {
     pub payment_listed: bool,
 }
 
-/// A card's next due date and what it bills.
+/// A card's next due date, what it bills and what is left to pay of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingCardDueDto {
@@ -1524,7 +1524,11 @@ pub struct UpcomingCardDueDto {
     pub account_name: String,
     /// The card page it belongs to: the CLP card for a linked USD section (X-102).
     pub card_id: String,
+    /// The cycle's billed amount (DEC-116).
     pub billed: MoneyDto,
+    /// The item's amount: billed less the payments dated after the statement date up to
+    /// today, floored at 0 (DEC-126 item 1). The item is listed only while it is above 0.
+    pub left_to_pay: MoneyDto,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -3106,6 +3110,7 @@ mod tests {
                     account_name: "Visa".into(),
                     card_id: "card".into(),
                     billed: money("350000", "$350.000"),
+                    left_to_pay: money("300000", "$300.000"),
                 }),
             ],
             excluded: vec![ExcludedDto {
@@ -3128,7 +3133,8 @@ mod tests {
                 },
                 {
                     "type": "card_due", "date": "2026-12-05", "accountId": "card",
-                    "accountName": "Visa", "cardId": "card", "billed": m("350000", "$350.000")
+                    "accountName": "Visa", "cardId": "card", "billed": m("350000", "$350.000"),
+                    "leftToPay": m("300000", "$300.000")
                 }
             ],
             "excluded": [{ "currency": "USD", "count": 1 }],
