@@ -1,0 +1,307 @@
+// M3 U1 acceptance — the lens switcher (REQ-211, DEC-203 Q10, D0 MASTER §5.1 "Lens switcher") and
+// the Mío list's "mi parte" (DEC-207). One test per criterion of `.workflow/brief.md`; through the
+// whole App against a mocked `api`, acting only through what a user sees.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ApiError, type AccountSummaryDto, type View } from "@mr-krabs/api-client";
+
+import { setShownMonth } from "@/features/period/usePeriod";
+import i18n from "@/i18n";
+
+import { account, renderApp } from "./harness";
+import { deferred, never, oneMember, txPage, txRow } from "./m3-fixtures";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  money: { parse: vi.fn() },
+  settings: { get: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn() },
+  category: { tree: vi.fn() },
+  tx: { list: vi.fn(), get: vi.fn() },
+  budget: { matrix: vi.fn(), set: vi.fn(), copyMonth: vi.fn() },
+  report: { cashFlow: vi.fn(), spending: vi.fn(), upcoming: vi.fn(), netWorth: vi.fn(), monthCalendar: vi.fn() },
+  recurring: { list: vi.fn(), sinceLastRun: vi.fn() },
+  fx: { list: vi.fn() },
+}));
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api,
+  transport: "http",
+}));
+
+const LENS_ITEM: Record<View, string> = { personal: "Mío", household: "Hogar", combined: "Todo" };
+
+// The sidebar's group: Presupuesto's own Mes | Año group is also named "Vista" (cross-slice note).
+const switcher = async () => within(await screen.findByRole("complementary")).findByRole("radiogroup", { name: "Vista" });
+const lensItem = async (view: View) => within(await switcher()).getByRole("radio", { name: new RegExp(LENS_ITEM[view]) });
+const cmd = (key: "1" | "2" | "3", target: Element = document.activeElement ?? document.body) =>
+  fireEvent.keyDown(target, { key, metaKey: true });
+const lastView = (fn: { mock: { calls: unknown[][] } }) => (fn.mock.calls.at(-1)?.[0] as { view?: View } | undefined)?.view;
+const pageTitle = (name: string) => screen.findByRole("heading", { level: 2, name });
+
+/** Accounts per view, each named after its lens so a test can tell which answer rendered. */
+const accountsFor = (view: View): AccountSummaryDto[] =>
+  view === "personal"
+    ? [account("p1", "Cuenta Mío", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" })]
+    : view === "household"
+      ? [account("h1", "Cuenta Hogar", "checking", "$2")]
+      : [
+          account("p1", "Cuenta Mío", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" }),
+          account("h1", "Cuenta Hogar", "checking", "$2"),
+        ];
+
+beforeEach(() => {
+  localStorage.clear();
+  void i18n.changeLanguage("es-CL");
+  setShownMonth("2026-11");
+  api.app.bootstrap.mockResolvedValue(oneMember);
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
+  api.account.list.mockImplementation(({ view }: { view: View }) => Promise.resolve(accountsFor(view)));
+  api.tx.list.mockImplementation(({ view }: { view: View }) =>
+    Promise.resolve(txPage(txRow(`t-${view}`, `Fila ${LENS_ITEM[view]}`))),
+  );
+  // Every other read stays on "Cargando…": these tests check what is asked, not what is drawn.
+  for (const fn of [
+    api.settings.get,
+    api.category.tree,
+    api.budget.matrix,
+    api.report.cashFlow,
+    api.report.spending,
+    api.report.upcoming,
+    api.report.netWorth,
+    api.report.monthCalendar,
+    api.recurring.list,
+    api.fx.list,
+  ])
+    fn.mockImplementation(never);
+});
+// Reset, not clear: a failed test's queued once-answers must not reach the next test.
+afterEach(() => vi.resetAllMocks());
+
+describe("M3 U1 — lens switcher (REQ-211)", () => {
+  it("L1 tracer: the sidebar shows Vista on Todo; Mío refetches Transacciones with view personal and focus stays on Mío", async () => {
+    renderApp("/transactions");
+    const group = await switcher();
+    expect(within(group).getByRole("radio", { name: /Todo/ })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: /Mío/ })).toHaveAttribute("aria-keyshortcuts", "Meta+1");
+    expect(await screen.findByText("Fila Todo")).toBeInTheDocument();
+    expect(lastView(api.tx.list)).toBe("combined");
+
+    const mine = await lensItem("personal");
+    act(() => mine.focus());
+    fireEvent.click(mine);
+    expect(mine).toBeChecked();
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("personal"));
+    expect(await screen.findByText("Fila Mío")).toBeInTheDocument();
+    expect(screen.queryByText("Fila Todo")).not.toBeInTheDocument();
+    expect(mine).toHaveFocus();
+    // Clicking the pressed item keeps it pressed: the group is never empty.
+    fireEvent.click(mine);
+    expect(mine).toBeChecked();
+  });
+
+  it("L2 ⌘1/⌘2/⌘3 choose Mío/Hogar/Todo from anywhere; under an open dialog they do nothing and are not stopped", async () => {
+    renderApp("/transactions");
+    await screen.findByText("Fila Todo");
+    cmd("1", document.body);
+    expect(await lensItem("personal")).toBeChecked();
+    cmd("2", document.body);
+    expect(await lensItem("household")).toBeChecked();
+    cmd("3", document.body);
+    expect(await lensItem("combined")).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Nuevo" }));
+    const dialog = await screen.findByRole("dialog");
+    const delivered = cmd("1", within(dialog).getAllByRole("combobox")[0]!);
+    expect(delivered).toBe(true); // not prevented
+    expect(await lensItem("combined")).toBeChecked();
+  });
+
+  it("L3 the lens is kept on this Mac: a new window starts on the last choice; with none stored, on Todo", async () => {
+    const first = renderApp("/transactions");
+    expect(await lensItem("combined")).toBeChecked();
+    fireEvent.click(await lensItem("household"));
+    first.unmount();
+    renderApp("/transactions");
+    expect(await lensItem("household")).toBeChecked();
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("household"));
+  });
+
+  it.each([
+    ["Presupuesto", "/budget", () => [api.budget.matrix]],
+    ["Calendario", "/calendar", () => [api.report.monthCalendar]],
+    ["Resumen", "/", () => [api.report.cashFlow, api.report.spending]],
+    ["Patrimonio", "/net-worth", () => [api.report.netWorth]],
+    ["la barra lateral", "/categories", () => [api.account.list]],
+  ])("L4 %s asks for the lens's view on each switch", async (_name, path, reads) => {
+    renderApp(path);
+    await switcher();
+    for (const fn of reads()) await waitFor(() => expect(lastView(fn)).toBe("combined"));
+    for (const view of ["personal", "household", "combined"] as View[]) {
+      fireEvent.click(await lensItem(view));
+      for (const fn of reads()) await waitFor(() => expect(lastView(fn)).toBe(view));
+    }
+  });
+
+  it("L4 Próximos keeps asking combined in every lens (DEC-208)", async () => {
+    renderApp("/");
+    await waitFor(() => expect(api.report.upcoming).toHaveBeenCalled());
+    fireEvent.click(await lensItem("personal"));
+    await waitFor(() => expect(lastView(api.report.cashFlow)).toBe("personal"));
+    for (const [query] of api.report.upcoming.mock.calls as [{ view?: View }][])
+      expect(query.view ?? "combined").toBe("combined");
+  });
+
+  it("L4 the transaction dialog lists the lens's accounts", async () => {
+    renderApp("/transactions");
+    fireEvent.click(await lensItem("household"));
+    await screen.findByText("Fila Hogar");
+    fireEvent.click(screen.getByRole("button", { name: "Nuevo" }));
+    const dialog = await screen.findByRole("dialog");
+    const select = within(dialog).getByRole("combobox", { name: "Cuenta" });
+    await waitFor(() => expect(within(select).getByRole("option", { name: /Cuenta Hogar/ })).toBeInTheDocument());
+    expect(within(select).queryByRole("option", { name: /Cuenta Mío/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Categorías", "/categories"],
+    ["Recurrentes", "/recurring"],
+    ["Tasas de cambio", "/rates"],
+    ["Ajustes", "/settings"],
+  ])("L4 %s is lens-independent: a switch makes no call but the sidebar's", async (_name, path) => {
+    renderApp(path);
+    await switcher();
+    await new Promise((r) => setTimeout(r, 0));
+    const counted = [
+      api.settings.get,
+      api.category.tree,
+      api.recurring.list,
+      api.fx.list,
+      api.tx.list,
+      api.budget.matrix,
+      api.report.cashFlow,
+      api.report.spending,
+      api.report.netWorth,
+      api.report.monthCalendar,
+    ];
+    const before = counted.map((fn) => fn.mock.calls.length);
+    fireEvent.click(await lensItem("personal"));
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    expect(counted.map((fn) => fn.mock.calls.length)).toEqual(before);
+  });
+
+  it("L5 late result: a previous lens's answer is never rendered, never clears the new Cargando…, never moves focus", async () => {
+    renderApp("/transactions");
+    await screen.findByText("Fila Todo");
+    const mineAnswer = deferred<ReturnType<typeof txPage>>();
+    const homeAnswer = deferred<ReturnType<typeof txPage>>();
+    api.tx.list.mockReturnValueOnce(mineAnswer.promise).mockReturnValueOnce(homeAnswer.promise);
+
+    const mine = await lensItem("personal");
+    act(() => mine.focus());
+    fireEvent.click(mine);
+    const home = await lensItem("household");
+    act(() => home.focus());
+    fireEvent.click(home);
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("household"));
+
+    await act(async () => mineAnswer.resolve(txPage(txRow("late", "Fila tardía Mío"))));
+    expect(screen.queryByText("Fila tardía Mío")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("Cargando…")).toBeInTheDocument();
+    expect(home).toHaveFocus();
+
+    await act(async () => homeAnswer.resolve(txPage(txRow("h", "Fila Hogar"))));
+    expect(await screen.findByText("Fila Hogar")).toBeInTheDocument();
+    expect(screen.queryByText("Fila tardía Mío")).not.toBeInTheDocument();
+    expect(home).toHaveFocus();
+  });
+
+  it("L5 quick ⌘1 ⌘2 ⌘3: only Todo's answer renders", async () => {
+    renderApp("/transactions");
+    await screen.findByText("Fila Todo");
+    const mineAnswer = deferred<ReturnType<typeof txPage>>();
+    const homeAnswer = deferred<ReturnType<typeof txPage>>();
+    api.tx.list.mockReturnValueOnce(mineAnswer.promise).mockReturnValueOnce(homeAnswer.promise);
+    cmd("1", document.body);
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("personal"));
+    cmd("2", document.body);
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("household"));
+    cmd("3", document.body);
+    expect(await lensItem("combined")).toBeChecked();
+    await act(async () => {
+      homeAnswer.resolve(txPage(txRow("h", "Fila rápida Hogar")));
+      mineAnswer.resolve(txPage(txRow("p", "Fila rápida Mío")));
+    });
+    expect(await screen.findByText("Fila Todo")).toBeInTheDocument();
+    expect(screen.queryByText("Fila rápida Hogar")).not.toBeInTheDocument();
+    expect(screen.queryByText("Fila rápida Mío")).not.toBeInTheDocument();
+  });
+
+  it("L6 a switch swaps lens regions to Cargando…: the sidebar keeps no previous-lens accounts as a placeholder", async () => {
+    renderApp("/transactions");
+    const sidebar = () => screen.getByRole("complementary");
+    await waitFor(() => expect(within(sidebar()).getByText("Cuenta Hogar")).toBeInTheDocument());
+    const mineAccounts = deferred<AccountSummaryDto[]>();
+    const mineTx = deferred<ReturnType<typeof txPage>>();
+    api.account.list.mockReturnValueOnce(mineAccounts.promise);
+    api.tx.list.mockReturnValueOnce(mineTx.promise);
+    fireEvent.click(await lensItem("personal"));
+    await waitFor(() => expect(within(sidebar()).queryByText("Cuenta Hogar")).not.toBeInTheDocument());
+    expect(within(sidebar()).getByText("Cargando…")).toBeInTheDocument();
+    expect(screen.queryByText("Fila Todo")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("Cargando…")).toBeInTheDocument();
+  });
+
+  it("L7 ⌘1 with focus on a transaction row (a swapping region) moves focus to the page title", async () => {
+    renderApp("/transactions");
+    const row = (await screen.findByText("Fila Todo")).closest('[role="row"]') as HTMLElement;
+    act(() => row.focus());
+    expect(row).toHaveFocus();
+    api.tx.list.mockImplementationOnce(never);
+    cmd("1", row);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+  });
+
+  it("L7 ⌘1 with focus on a sidebar account the new lens drops moves focus to the page title", async () => {
+    renderApp("/transactions");
+    const edit = await screen.findByRole("button", { name: "Editar Cuenta Hogar" });
+    act(() => edit.focus());
+    cmd("1", edit);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+  });
+
+  it("L7 ⌘2 on a lens-independent page with focus on a nav link leaves focus there", async () => {
+    renderApp("/categories");
+    await pageTitle("Categorías");
+    const link = screen.getByRole("link", { name: "Transacciones" });
+    act(() => link.focus());
+    cmd("2", link);
+    expect(await lensItem("household")).toBeChecked();
+    await waitFor(() => expect(lastView(api.account.list)).toBe("household"));
+    expect(link).toHaveFocus();
+  });
+});
+
+describe("M3 U1 — Mío list: full amount plus mi parte (DEC-207)", () => {
+  it("MP1 a shared row shows mi parte under its full amount; a row without myShare shows nothing extra", async () => {
+    api.tx.list.mockImplementation(() =>
+      Promise.resolve(
+        txPage(
+          txRow("s", "Compartida Prueba", {
+            isShared: true,
+            myShare: { minor: "3", currency: "CLP", display: "$22.995" },
+          }),
+          txRow("u", "Propia Prueba", { myShare: null }),
+        ),
+      ),
+    );
+    renderApp("/transactions");
+    fireEvent.click(await lensItem("personal"));
+    const shared = (await screen.findByText("Compartida Prueba")).closest('[role="row"]') as HTMLElement;
+    expect(within(shared).getByText("−$45.990")).toBeInTheDocument();
+    expect(within(shared).getByText("mi parte $22.995")).toBeInTheDocument();
+    const own = screen.getByText("Propia Prueba").closest('[role="row"]') as HTMLElement;
+    expect(within(own).queryByText(/mi parte/)).not.toBeInTheDocument();
+  });
+});

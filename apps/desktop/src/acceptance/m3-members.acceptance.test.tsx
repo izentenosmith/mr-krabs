@@ -1,0 +1,293 @@
+// M3 U1 acceptance — Ajustes → Hogar → Miembros (REQ-213, DEC-200 Q1, D0 pages/settings.md
+// "M3: Hogar — miembros") and the account dialog's Dueño (D0 MASTER §5.1, Q-ui-lens-members-1 A).
+// One test per criterion of `.workflow/brief.md`; through the whole App against a mocked `api`.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { ApiError, type BootstrapDto, type MemberDto, type SettingsDto } from "@mr-krabs/api-client";
+
+import i18n from "@/i18n";
+
+import { account, detail, renderApp, testQueryClient } from "./harness";
+import { deferred, me, oneMember, partner, twoMembers } from "./m3-fixtures";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  settings: { get: vi.fn(), update: vi.fn() },
+  member: { add: vi.fn(), update: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
+}));
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api,
+  transport: "http",
+}));
+
+const settings: SettingsDto = { baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" };
+const title = () => screen.findByRole("heading", { level: 2, name: "Ajustes" });
+const hogarCard = async () => (await screen.findByRole("heading", { level: 3, name: "Hogar" })).closest("section") as HTMLElement;
+const members = async () => within(await hogarCard()).findByRole("list", { name: "Miembros" });
+const memberRow = async (name: string) =>
+  within(await members()).getByText(name).closest("li") as HTMLElement;
+
+/** Bootstrap answers follow `state`, so a refetch after a write shows what Rust saved. */
+let state: BootstrapDto;
+
+beforeEach(() => {
+  localStorage.clear();
+  void i18n.changeLanguage("es-CL");
+  state = oneMember;
+  api.app.bootstrap.mockImplementation(() => Promise.resolve(state));
+  api.settings.get.mockResolvedValue(settings);
+  api.account.list.mockResolvedValue([]);
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
+});
+afterEach(() => vi.resetAllMocks());
+
+describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
+  it("H1 one member: me with (tú); Agregar miembro adds the partner with the colour I don't hold; focus lands on the title", async () => {
+    renderApp("/settings");
+    const mine = await memberRow("Persona Prueba");
+    expect(within(mine).getByText("(tú)")).toBeInTheDocument();
+    expect(within(mine).getByRole("button", { name: "Editar Persona Prueba" })).toBeInTheDocument();
+
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    const name = within(dialog).getByRole("textbox", { name: "Nombre" });
+    await waitFor(() => expect(name).toHaveFocus());
+    const colour = within(dialog).getByRole("radiogroup", { name: "Color" });
+    expect(within(colour).getByRole("radio", { name: "Azul pizarra" })).toBeChecked();
+    expect(within(colour).getByRole("radio", { name: "Magenta" })).not.toBeChecked();
+
+    api.member.add.mockImplementationOnce((input: { displayName: string; color: MemberDto["color"] }) => {
+      state = twoMembers;
+      return Promise.resolve({ id: "m-2", ...input });
+    });
+    fireEvent.change(name, { target: { value: "Pareja Prueba" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.member.add).toHaveBeenCalledWith({ displayName: "Pareja Prueba", color: "member_b" }));
+    expect(await memberRow("Pareja Prueba")).toBeInTheDocument();
+    expect(within(await hogarCard()).queryByRole("button", { name: "Agregar miembro" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+  });
+
+  it("H2 two members: no Agregar; the partner has no Mac yet; Editar sends the changes, the swap note shows, focus lands on the saved member's Editar", async () => {
+    state = twoMembers;
+    renderApp("/settings");
+    const theirs = await memberRow("Pareja Prueba");
+    expect(within(theirs).getByText("Aún sin Mac vinculado")).toBeInTheDocument();
+    expect(within(await memberRow("Persona Prueba")).queryByText("Aún sin Mac vinculado")).not.toBeInTheDocument();
+    expect(within(await hogarCard()).queryByRole("button", { name: "Agregar miembro" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(theirs).getByRole("button", { name: "Editar Pareja Prueba" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar miembro" });
+    const name = within(dialog).getByRole("textbox", { name: "Nombre" });
+    expect(name).toHaveValue("Pareja Prueba");
+    const colour = within(dialog).getByRole("radiogroup", { name: "Color" });
+    expect(within(colour).getByRole("radio", { name: "Azul pizarra" })).toBeChecked();
+    fireEvent.click(within(colour).getByRole("radio", { name: "Magenta" }));
+    expect(within(dialog).getByText("Persona Prueba pasará a usar Azul pizarra.")).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: "Pareja Nueva" } });
+
+    const refetch = deferred<BootstrapDto>();
+    api.member.update.mockImplementationOnce(() => {
+      api.app.bootstrap.mockReturnValueOnce(refetch.promise);
+      return Promise.resolve({ id: "m-2", displayName: "Pareja Nueva", color: "member_a" });
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() =>
+      expect(api.member.update).toHaveBeenCalledWith({ id: "m-2", displayName: "Pareja Nueva", color: "member_a" }),
+    );
+    // Nothing is painted from the dialog's choice before Rust's refetch answers.
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await memberRow("Pareja Prueba")).toBeInTheDocument();
+    await act(async () =>
+      refetch.resolve({
+        ...twoMembers,
+        members: [
+          { ...me, color: "member_b" },
+          { ...partner, displayName: "Pareja Nueva", color: "member_a" },
+        ],
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Editar Pareja Nueva" })).toHaveFocus());
+  });
+
+  it("H2 an edit sends only the fields that changed", async () => {
+    state = twoMembers;
+    api.member.update.mockResolvedValue({ ...me, displayName: "Persona Nueva" });
+    renderApp("/settings");
+    fireEvent.click(within(await memberRow("Persona Prueba")).getByRole("button", { name: "Editar Persona Prueba" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Persona Nueva" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.member.update).toHaveBeenCalledWith({ id: "m-1", displayName: "Persona Nueva" }));
+  });
+
+  it("H3 edge: VALIDATION on displayName shows the field message, focuses Nombre and keeps the dialog open", async () => {
+    api.member.add.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { displayName: "errors.field.required" }));
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    const name = within(dialog).getByRole("textbox", { name: "Nombre" });
+    fireEvent.change(name, { target: { value: "  x" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Este campo es obligatorio")).toBeInTheDocument();
+    expect(name).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Agregar miembro" })).toBeInTheDocument();
+  });
+
+  it("H3 edge: CONFLICT on add (a third member) shows the household-full alert; Guardar goes, Cerrar closes to the title", async () => {
+    api.member.add.mockImplementationOnce(() => {
+      state = twoMembers; // another window added the partner meanwhile
+      return Promise.reject(new ApiError("CONFLICT", "x"));
+    });
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Otra Prueba" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("El hogar ya tiene dos miembros.");
+    expect(within(dialog).queryByRole("button", { name: "Guardar" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Cancelar" })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cerrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+  });
+
+  it("H4 edge: NOT_IMPLEMENTED (K1 not merged) shows Aún no disponible in the dialog", async () => {
+    api.member.add.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "member_add"));
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Pareja Prueba" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
+  it("H4 edge: while saving Guardar is aria-disabled + aria-busy, Esc does not close, a second Guardar sends nothing", async () => {
+    const answer = deferred<MemberDto>();
+    api.member.add.mockReturnValueOnce(answer.promise);
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Pareja Prueba" } });
+    const save = within(dialog).getByRole("button", { name: "Guardar" });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "true"));
+    expect(save).toHaveAttribute("aria-busy", "true");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.click(save);
+    expect(screen.getByRole("dialog", { name: "Agregar miembro" })).toBeInTheDocument();
+    expect(api.member.add).toHaveBeenCalledTimes(1);
+    await act(async () => answer.resolve({ id: "m-2", displayName: "Pareja Prueba", color: "member_b" }));
+  });
+
+  it("H5 edge: /settings?section=hogar focuses the title, brings the Hogar card into view and drops the param", async () => {
+    const scrolled: Element[] = [];
+    const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+    const history = createMemoryHistory({ initialEntries: ["/settings?section=hogar"] });
+    renderApp("/settings?section=hogar", testQueryClient(), history);
+    const heading = await title();
+    await waitFor(() => expect(heading).toHaveFocus());
+    const card = await hogarCard();
+    await waitFor(() => expect(scrolled).toContain(card));
+    await waitFor(() => expect(history.location.search).not.toContain("section"));
+    spy.mockRestore();
+  });
+
+  it("H6 edge: a member whose colour is null counts as member-a, so adding the partner presets Azul pizarra", async () => {
+    state = { ...oneMember, members: [{ ...me, color: null }], me: { ...me, color: null } };
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    expect(within(dialog).getByRole("radio", { name: "Azul pizarra" })).toBeChecked();
+  });
+
+  it("H6 contrast: a me holding member_b gets Magenta preset for the partner", async () => {
+    state = { ...oneMember, members: [{ ...me, color: "member_b" }], me: { ...me, color: "member_b" } };
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    expect(within(dialog).getByRole("radio", { name: "Magenta" })).toBeChecked();
+  });
+});
+
+describe("M3 U1 — account dialog Dueño (Q-ui-lens-members-1 A; Ámbito pending Q-ui-lens-members-4)", () => {
+  async function openNewAccount() {
+    renderApp("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Nueva cuenta" }));
+    return screen.findByRole("dialog");
+  }
+
+  it("D1 with two members and Ámbito personal, Dueño lists both (me first, (tú)), preset to me, and is sent as ownerMemberId", async () => {
+    state = twoMembers;
+    api.account.create.mockResolvedValue(account("n1", "Cuenta Nueva", "checking", "$0").account);
+    const dialog = await openNewAccount();
+    const scope = within(dialog).getByRole("combobox", { name: "Ámbito" });
+    fireEvent.change(scope, { target: { value: "personal" } });
+    const owner = await within(dialog).findByRole("combobox", { name: "Dueño" });
+    expect(within(owner).getAllByRole("option").map((o) => o.textContent)).toEqual(["Persona Prueba (tú)", "Pareja Prueba"]);
+    expect(owner).toHaveValue("m-1");
+    fireEvent.change(owner, { target: { value: "m-2" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Cuenta Nueva" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() =>
+      expect(api.account.create).toHaveBeenCalledWith(expect.objectContaining({ scope: "personal", ownerMemberId: "m-2" })),
+    );
+  });
+
+  it("D1 switching Ámbito to household removes Dueño with focus kept on Ámbito; with one member there is no Dueño", async () => {
+    state = twoMembers;
+    const dialog = await openNewAccount();
+    const scope = within(dialog).getByRole("combobox", { name: "Ámbito" });
+    fireEvent.change(scope, { target: { value: "personal" } });
+    await within(dialog).findByRole("combobox", { name: "Dueño" });
+    act(() => scope.focus());
+    fireEvent.change(scope, { target: { value: "household" } });
+    expect(within(dialog).queryByRole("combobox", { name: "Dueño" })).not.toBeInTheDocument();
+    expect(scope).toHaveFocus();
+  });
+
+  it("D1 contrast: with one member Ámbito personal shows no Dueño", async () => {
+    state = oneMember;
+    const dialog = await openNewAccount();
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Ámbito" }), { target: { value: "personal" } });
+    expect(within(dialog).queryByRole("combobox", { name: "Dueño" })).not.toBeInTheDocument();
+  });
+
+  it("D2 edge: CONFLICT on a scope or owner change shows the form-level shared-expenses message, focus on Guardar", async () => {
+    state = twoMembers;
+    const personal = account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" });
+    api.account.list.mockResolvedValue([personal]);
+    api.account.get.mockResolvedValue(detail(personal, null));
+    api.account.update.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
+    renderApp("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Editar Cuenta Mía" }));
+    const dialog = await screen.findByRole("dialog");
+    const owner = await within(dialog).findByRole("combobox", { name: "Dueño" });
+    expect(owner).toHaveValue("m-1");
+    fireEvent.change(owner, { target: { value: "m-2" } });
+    const save = within(dialog).getByRole("button", { name: "Guardar" });
+    act(() => save.focus());
+    fireEvent.click(save);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Esta cuenta tiene gastos compartidos; no se puede cambiar su ámbito ni su dueño. Puedes archivarla.",
+    );
+    expect(save).toHaveFocus();
+  });
+
+  it("D3 a receivable (Por cobrar) row in the sidebar has no edit button", async () => {
+    api.account.list.mockResolvedValue([
+      account("r1", "Por cobrar", "other_asset", "$5.000", { scope: "personal", ownerMemberId: "m-1", systemRole: "receivable" }),
+      account("h1", "Cuenta Hogar", "checking", "$2"),
+    ]);
+    renderApp("/");
+    expect(await screen.findByRole("button", { name: "Editar Cuenta Hogar" })).toBeInTheDocument();
+    expect(screen.getByText("Por cobrar")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Editar Por cobrar" })).not.toBeInTheDocument();
+  });
+});
