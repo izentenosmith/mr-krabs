@@ -911,6 +911,30 @@ mod tests {
                 }
             }
         }
+        // C0b F1 (DEC-109): an installment purchase is never edited, so `tx_update` with an
+        // installment input is VALIDATION `type: notEditable`, shared or not.
+        for split in [
+            None,
+            Some(json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] })),
+        ] {
+            let mut input = json!({ "type": "installment_purchase", "accountId": card,
+                "categoryId": food, "price": clp("12.000"), "installments": 3,
+                "installmentAmount": clp("4.000"), "date": "2026-12-01" });
+            if let Some(split) = split {
+                input["split"] = split;
+            }
+            let e =
+                dispatch(&mut app, "tx_update", json!({ "id": id, "input": input })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Validation, "{input}: {e}");
+            assert_eq!(
+                e.fields
+                    .as_ref()
+                    .and_then(|f| f.get("type"))
+                    .map(String::as_str),
+                Some("errors.field.notEditable"),
+                "{e:?}"
+            );
+        }
         assert_eq!(m3_row_counts(&app), before);
     }
 
@@ -934,6 +958,15 @@ mod tests {
         assert!(row.as_object().unwrap().contains_key("myShare"), "{row}");
         assert_eq!(row["myShare"], Value::Null);
         assert_eq!(row["amount"]["minor"], "-15000");
+    }
+
+    /// C0b (X-200 b): the household's creator holds `member_a`; the partner will get
+    /// `member_b` from `member_add` (K1).
+    #[test]
+    fn household_create_gives_me_member_a() {
+        let mut app = household_app();
+        let bootstrap = dispatch(&mut app, "app_bootstrap", json!({})).unwrap();
+        assert_eq!(bootstrap["me"]["color"], "member_a");
     }
 
     /// C0b (X-200 d, DEC-202 Q7, Q-m3-contract-2-1 A): `budget_copy_month` takes a lens.
@@ -970,8 +1003,12 @@ mod tests {
             let e = dispatch(&mut app, "budget_copy_month", args.clone()).unwrap_err();
             assert_eq!(e.code, code, "{args}: {e}");
             if args["input"]["view"] == "combined" {
-                assert!(
-                    e.fields.as_ref().is_some_and(|f| f.contains_key("view")),
+                assert_eq!(
+                    e.fields
+                        .as_ref()
+                        .and_then(|f| f.get("view"))
+                        .map(String::as_str),
+                    Some("errors.field.notAllowed"),
                     "{e:?}"
                 );
             }

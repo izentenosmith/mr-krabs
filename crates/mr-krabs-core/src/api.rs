@@ -1769,7 +1769,9 @@ pub enum AccountSystemRole {
 }
 
 /// `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. The
-/// household's creator holds `member_a`; the partner gets `member_b` (X-200 b).
+/// household's creator holds `member_a`, so `color` must be the free colour (`member_b`);
+/// the colour another member holds is `VALIDATION` on `color`, never a swap or a silent
+/// change (X-200 b, Q-m3-contract-2-3). `member_update` swaps colours.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemberInput {
@@ -1966,7 +1968,8 @@ pub struct SettleUpEntryDto {
     pub amount: MoneyDto,
 }
 
-/// What one friend owes in one currency, with the open shares a reimbursement can close.
+/// What one friend owes one member (the Por cobrar account's owner) in one currency, with the
+/// open shares a reimbursement can close: one row per friend, owner and currency (X-200 e).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReceivableDto {
