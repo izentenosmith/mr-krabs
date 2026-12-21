@@ -1,7 +1,7 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Page, TxRowDto } from "@mr-krabs/api-client";
 
-import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
+import { accountsKey } from "@/features/accounts/queries";
 
 /** Every transaction list (one per filter). */
 export const txListKey = ["tx", "list"] as const;
@@ -23,6 +23,8 @@ export function refreshAfterTxWrite(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: ["tx"] }),
     queryClient.invalidateQueries({ queryKey: accountsKey }),
     queryClient.invalidateQueries({ queryKey: ["report"] }),
+    // A card page's tiles and plans follow every write on the card (cards.md).
+    queryClient.invalidateQueries({ queryKey: ["card"] }),
     // A write with `recurringLink` pays an occurrence: since last run and the banner follow (U2).
     queryClient.invalidateQueries({ queryKey: ["recurring"] }),
   ]);

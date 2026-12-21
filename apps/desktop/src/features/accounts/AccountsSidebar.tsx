@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "@tanstack/react-router";
 import type { AccountSummaryDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
@@ -74,7 +75,13 @@ export function AccountsSidebar({
       )}
       {state.status === "ready" &&
         groupAccounts(state.accounts).map((group) => (
-          <AccountGroup key={group.id} id={group.id} accounts={group.accounts} onEdit={onEdit} />
+          <AccountGroup
+            key={group.id}
+            id={group.id}
+            accounts={group.accounts}
+            pageOf={(id) => cardPageOf(id, state.accounts)}
+            onEdit={onEdit}
+          />
         ))}
 
       <Button
@@ -90,13 +97,25 @@ export function AccountsSidebar({
   );
 }
 
+/**
+ * The card page a credit card's row opens (cards.md Layout): its own, or for a linked USD
+ * section its CLP card's. `undefined` for an account that is not a card.
+ */
+function cardPageOf(id: string, accounts: AccountSummaryDto[]) {
+  const account = accounts.find((s) => s.account.id === id)?.account;
+  if (account?.kind !== "credit_card") return undefined;
+  return accounts.find((s) => s.account.linkedAccountId === id)?.account.id ?? id;
+}
+
 function AccountGroup({
   id,
   accounts,
+  pageOf,
   onEdit,
 }: {
   id: AccountGroupId;
   accounts: AccountSummaryDto[];
+  pageOf: (id: string) => string | undefined;
   onEdit: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -107,10 +126,22 @@ function AccountGroup({
         {t(`accounts.group.${id}`)}
       </p>
       <ul>
-        {accounts.map(({ account, balance }) => (
+        {accounts.map(({ account, balance }) => {
+          const page = pageOf(account.id);
+          return (
           <li key={account.id} className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2">
             <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
-              <span className="truncate">{account.name}</span>
+              {page ? (
+                <Link
+                  to="/cards/$accountId"
+                  params={{ accountId: page }}
+                  className="focus-visible:ring-ring/50 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
+                >
+                  {account.name}
+                </Link>
+              ) : (
+                <span className="truncate">{account.name}</span>
+              )}
               {account.scope === "personal" && (
                 <span className="text-scope-personal shrink-0">
                   <UserIcon className="size-3.5" aria-hidden />
@@ -135,7 +166,8 @@ function AccountGroup({
               <PencilIcon />
             </Button>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </div>
   );

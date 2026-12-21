@@ -111,6 +111,7 @@ export function CalendarPage() {
           preset={{ date: quickAdd.date, kind: quickAdd.kind, categoryId: quickAdd.categoryId }}
           accounts={dialogData.accountOptions}
           categories={dialogData.categories}
+          budgetMode={dialogData.budgetMode}
           onOpenChange={(isOpen) => !isOpen && close(quickAdd)}
           onSubmit={(input) => save(quickAdd, input)}
         />
