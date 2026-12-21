@@ -421,7 +421,7 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
     })
 }
 
-fn report_share(s: EntryShareRow) -> Result<ReportShare, ApiError> {
+pub(crate) fn report_share(s: EntryShareRow) -> Result<ReportShare, ApiError> {
     let holder = match (s.member_id, s.participant_id) {
         (Some(member), None) => ShareHolder::Member(member),
         (None, Some(participant)) => ShareHolder::Participant(participant),

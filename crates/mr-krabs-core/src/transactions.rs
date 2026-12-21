@@ -106,7 +106,7 @@ impl App {
                     next_cursor: None,
                 });
             };
-            let mut entries = self.store.entry_page(&filter)?;
+            let mut entries = self.entry_page_in_view(filter.clone(), query.view, limit)?;
             let next_cursor = (entries.len() > limit as usize).then(|| {
                 entries.truncate(limit as usize);
                 entries
@@ -493,6 +493,7 @@ impl App {
         if let Some(m) = &query.member_id {
             self.check_member_filter(m)?;
         }
+        let mut share_member_id = None;
         let scope = match query.view {
             View::Combined => None,
             View::Household => Some(ScopeFilter {
@@ -500,10 +501,14 @@ impl App {
                 owner_member_id: None,
             }),
             View::Personal => match self.store.local_member_id()? {
-                Some(me) => Some(ScopeFilter {
-                    scope: "personal".into(),
-                    owner_member_id: Some(me),
-                }),
+                Some(me) => {
+                    // Mío also lists the shared entries I hold a share of (DEC-207).
+                    share_member_id = Some(me.clone());
+                    Some(ScopeFilter {
+                        scope: "personal".into(),
+                        owner_member_id: Some(me),
+                    })
+                }
                 None => return Ok(None),
             },
         };
@@ -514,6 +519,7 @@ impl App {
             scope,
             category_ids,
             attributed_member_id: query.member_id.clone(),
+            share_member_id,
             after: after.flatten(),
             // One more than the page: its presence says there is a next page.
             limit: limit + 1,

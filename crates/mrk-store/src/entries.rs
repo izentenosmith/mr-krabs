@@ -52,6 +52,8 @@ pub struct EntryFilter {
     pub category_ids: Option<Vec<String>>,
     /// Only entries attributed to this member (DEC-201 Q6).
     pub attributed_member_id: Option<String>,
+    /// With `scope`: also the entries this member holds a live share of (DEC-207, Mío).
+    pub share_member_id: Option<String>,
     /// Keyset: only entries strictly after `(entry_date, id)` in page order.
     pub after: Option<(String, String)>,
     pub limit: u32,
@@ -137,7 +139,7 @@ impl Store {
             f.account_id.is_some(),
             categories.map(<[String]>::len),
         ))?;
-        let fixed: [&dyn rusqlite::ToSql; 9] = [
+        let fixed: [&dyn rusqlite::ToSql; 10] = [
             &f.from,
             &f.to,
             &after_date,
@@ -147,6 +149,7 @@ impl Store {
             &owner.flatten(),
             &f.limit,
             &f.attributed_member_id,
+            &f.share_member_id,
         ];
         let params = fixed.into_iter().chain(
             categories
@@ -208,8 +211,9 @@ impl Store {
 
 /// The page query. With an account, the candidates come from that account's live legs
 /// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6); with
-/// categories, from those categories' live legs (`ix_posting_category`), bound as `?10…`.
-/// `?9` is the attributed member.
+/// categories, from those categories' live legs (`ix_posting_category`), bound as `?11…`.
+/// `?9` is the attributed member; `?10` widens the scope to the entries that member holds a
+/// share of.
 fn page_sql(by_account: bool, categories: Option<usize>) -> String {
     let account = if by_account {
         "e.id IN (SELECT p.entry_id FROM posting p \
@@ -218,7 +222,7 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
         "?5 IS NULL"
     };
     let category = if let Some(n) = categories {
-        let marks: Vec<String> = (10..10 + n).map(|i| format!("?{i}")).collect();
+        let marks: Vec<String> = (11..11 + n).map(|i| format!("?{i}")).collect();
         format!(
             "e.id IN (SELECT p.entry_id FROM posting p \
                  WHERE p.category_id IN ({}) AND p.deleted = 0 AND p.leg = 'category')",
@@ -237,7 +241,9 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
            AND (?6 IS NULL OR EXISTS (SELECT 1 FROM posting p \
                  JOIN account a ON a.id = p.account_id \
                  WHERE p.entry_id = e.id AND p.deleted = 0 AND p.leg = 'account' \
-                   AND a.scope = ?6 AND a.owner_member_id IS ?7)) \
+                   AND a.scope = ?6 AND a.owner_member_id IS ?7) \
+                 OR (?10 IS NOT NULL AND EXISTS (SELECT 1 FROM entry_share s \
+                     WHERE s.entry_id = e.id AND s.deleted = 0 AND s.member_id = ?10))) \
          ORDER BY e.entry_date DESC, e.id DESC LIMIT ?8"
     )
 }
@@ -332,6 +338,7 @@ mod tests {
                         &None::<String>,
                         &None::<String>,
                         &101,
+                        &None::<String>,
                         &None::<String>,
                     ]
                     .into_iter()
