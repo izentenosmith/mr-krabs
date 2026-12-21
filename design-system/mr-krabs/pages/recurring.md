@@ -373,6 +373,26 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
 | review / hide | Revisar / Ocultar aviso | Review / Hide notice |
 
+### Field messages (R1's field codes) *(proposed, DEC-126)*
+
+R1 answers `VALIDATION` with these codes in `ApiError.fields` (wire field → `errors.field.<code>`).
+Each code has one text, used wherever its field message shows: under the field it names when the
+form has that field (MASTER §7.1), otherwise as the dialog's form-level message (Registrar item 3,
+Omitir), or as the `toast.error` of Registrar item 1 and of an action outside a form (§7.2). Like
+the other `errors.field.*` messages they end without a period. They replace the generic
+"Revisa los datos ingresados." these codes show today (`AWAITING_COPY`, Q-ui-recurring-5).
+
+| Code | Field · command | Where it shows | es-CL | en |
+|---|---|---|---|---|
+| `notActionable` | `occurrenceDate` · `recurring_post`, `recurring_link`, `recurring_skip` (a date later than the rule's oldest pending one) | Registrar / Omitir form-level message | Primero registra u omite la fecha pendiente más antigua de esta regla | First record or skip this rule's oldest pending date |
+| `notOccurrence` | `occurrenceDate` · `recurring_candidates` (the date is not one of the rule's) | a read: the Registrar dialog keeps its "No pudimos buscar movimientos ya registrados." line; the text is for any place that shows the field message | Esta fecha no es una de las fechas de la regla; elige una pendiente | This date is not one of the rule's dates; choose a pending one |
+| `noLaterOccurrence` | `startDate` · `recurring_upsert`; `occurrenceDate` · `recurring_post`, `recurring_link`, `recurring_skip` (the rule has no date after this one) | under Próxima fecha in the editor; Registrar / Omitir form-level message | La regla no tiene más fechas; revisa la próxima fecha y la frecuencia | The rule has no more dates; check the next date and the frequency |
+| `notCandidate` | `entryId` · `recurring_link` (the transaction is outside the occurrence's window or uses other accounts) | Registrar (Vincular) form-level message | Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro | That transaction does not match the rule's account, category or dates; choose another |
+| `mismatch` | `kind` · `recurring_upsert` (Tipo does not fit the template: Ingreso with an expense, Transferencia without Desde/Hacia) | under Tipo in the editor | No corresponde a los campos elegidos; elige otro tipo | Does not fit the fields chosen; choose another type |
+| `rangeOrder` | `amount.min` · `recurring_upsert` (Rango with Mínimo > Máximo) | under Mínimo in the editor | El mínimo es mayor que el máximo; corrige uno de los dos | The minimum is more than the maximum; correct one of them |
+| `invalidRange` | `from` · `recurring_detect` (from after to; the UI sends no range today) | Buscar patrones' `toast.error` | La fecha de inicio es posterior a la de término; elige otra | The start date is after the end date; choose another |
+| `notTemplate` | `recurringLink` · `tx_create`, `tx_update` (a linked transaction whose accounts or category are not the rule's) | the transaction dialog's form-level message (Transacciones) | El movimiento debe usar la cuenta y la categoría de la regla que paga | The transaction must use the account and category of the rule it pays |
+
 ## Keyboard
 
 - No page shortcuts and no roving focus: the lists are plain tables and lists whose controls are

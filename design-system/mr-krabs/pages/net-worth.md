@@ -103,6 +103,11 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 - Enter on the plot: as dashboard.md (focus stays on the plot; on failure it moves to
   "Reintentar"). For `NOT_IMPLEMENTED` the stepper is disabled here, so focus goes to the page
   title (R11 d) — an override of dashboard.md's "to the stepper", which stays enabled on Resumen.
+- Enter on the plot into a window that answers empty (Rust's empty flag, the "No accounts with
+  a balance" state) *(proposed, DEC-126; F80)*: the empty block replaces the plot, so focus moves
+  to the page title (R11 d), as built — not to the block's "Nueva cuenta" (Enter asked to see a
+  month, not to create an account) and not to the stepper (it stays enabled, but R11 has no
+  stepper step).
 - "Agregar tasas" navigates from content: focus lands on Tasas de cambio's title (R13).
 - Toggling Gráfico / Tabla keeps focus on the toggle.
 - "Nueva cuenta" from the empty state: cancel → back to it (R11 b). Saved (R6, DEC-112): once
