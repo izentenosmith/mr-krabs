@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { useTranslation } from "react-i18next";
+import { ApiError, type MemberColor, type MemberDto } from "@mr-krabs/api-client";
+
+import { ErrorAlert } from "@/components/ErrorAlert";
+import { Field, controlClass } from "@/components/form/Field";
+import { FormError } from "@/components/form/FormError";
+import { requiredText } from "@/components/form/required";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+
+import { MemberDot, colorOf, otherColor } from "./MemberDot";
+
+const schema = z.object({ displayName: requiredText(), color: z.enum(["member_a", "member_b"]) });
+type FormValues = z.infer<typeof schema>;
+
+/** `ApiError.fields` wire paths of `MemberInput` / `MemberUpdateInput` → form fields. */
+const FIELD_MAP = { displayName: "displayName", color: "color" } as const;
+
+const COLORS: MemberColor[] = ["member_a", "member_b"];
+
+export interface MemberDialogProps {
+  /** `null` adds the partner; a member edits that member. */
+  member: MemberDto | null;
+  /** The other member, if any: whose colour a swap gives away. */
+  other: MemberDto | null;
+  onOpenChange: (open: boolean) => void;
+  /** Rejects with the core's error; the dialog shows it. */
+  onSubmit: (values: { displayName: string; color: MemberColor }) => Promise<unknown>;
+  /** A `CONFLICT` on add: the household already has two members (DEC-203 Q11.5). */
+  onHouseholdFull: () => void;
+  /** Where focus goes when the dialog closes (the page decides: opener, saved row, title). */
+  onCloseAutoFocus: (e: Event) => void;
+}
+
+/**
+ * Agregar / Editar miembro (settings.md "M3: Hogar — miembros"). Adding presets the colour
+ * the other member does not hold; choosing the colour the other member holds notes the swap,
+ * which Rust makes in one write. A `CONFLICT` on add (a third member) leaves only Cerrar.
+ */
+export function MemberDialog({
+  member,
+  other,
+  onOpenChange,
+  onSubmit,
+  onHouseholdFull,
+  onCloseAutoFocus,
+}: MemberDialogProps) {
+  const { t } = useTranslation();
+  const preset: MemberColor = member ? colorOf(member) : otherColor(colorOf(other));
+  const { register, handleSubmit, setError, watch, setFocus, formState } = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: { displayName: member?.displayName ?? "", color: preset },
+  });
+  const [full, setFull] = useState(false); // CONFLICT on add: the household has two members
+  const saving = formState.isSubmitting;
+  const color = watch("color");
+  const swapsWith = other && colorOf(other) === color ? other : null;
+  const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
+
+  const submit = handleSubmit(async (v) => {
+    try {
+      await onSubmit({ displayName: v.displayName, color: v.color });
+    } catch (raw) {
+      const error = ApiError.from(raw);
+      if (!member && error.code === "CONFLICT") {
+        setFull(true);
+        return onHouseholdFull();
+      }
+      applyServerErrors(raw, setError, FIELD_MAP);
+      if (error.fields?.displayName) setFocus("displayName");
+    }
+  });
+
+  return (
+    // While saving the dialog cannot be closed (R4).
+    <Dialog open onOpenChange={(open) => saving || onOpenChange(open)}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader>
+          <DialogTitle>{t(member ? "members.editTitle" : "members.addTitle")}</DialogTitle>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            if (saving || full) return e.preventDefault(); // a second Guardar sends nothing (R5)
+            void submit(e);
+          }}
+          noValidate
+          className="grid gap-4"
+        >
+          <Field label={t("members.name")} error={err("displayName")}>
+            <input className={controlClass} autoComplete="off" readOnly={saving} {...register("displayName")} />
+          </Field>
+          <fieldset className="flex flex-col gap-2">
+            <legend id="member-color" className="mb-1.5 text-sm font-medium">
+              {t("members.color")}
+            </legend>
+            <div role="radiogroup" aria-labelledby="member-color" className="flex gap-4">
+              {COLORS.map((value) => (
+                <label key={value} className="flex items-center gap-2 text-sm">
+                  <input type="radio" value={value} disabled={saving} {...register("color")} className="accent-primary" />
+                  <MemberDot color={value} className="size-3" />
+                  {t(`members.colors.${value}`)}
+                </label>
+              ))}
+            </div>
+            {swapsWith && (
+              <p className="text-muted-foreground text-xs">
+                {t("members.swapNote", { other: swapsWith.displayName, color: t(`members.colors.${otherColor(color)}`) })}
+              </p>
+            )}
+          </fieldset>
+          {full ? (
+            <ErrorAlert>
+              <p>{t("members.householdFull")}</p>
+            </ErrorAlert>
+          ) : (
+            <FormError code={formState.errors.root?.server?.type as string | undefined} />
+          )}
+          <DialogFooter>
+            {full ? (
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                {t("members.close")}
+              </Button>
+            ) : (
+              <>
+                <Button type="button" variant="outline" onClick={() => saving || onOpenChange(false)} aria-disabled={saving || undefined}>
+                  {t("members.cancel")}
+                </Button>
+                <Button type="submit" aria-disabled={saving || undefined} aria-busy={saving || undefined}>
+                  {t("members.save")}
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
