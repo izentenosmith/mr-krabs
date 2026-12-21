@@ -64,6 +64,7 @@ pub fn cash_flow(
         months: lines,
         total: line(total.0, total.1, total.2)?,
         excluded: excluded_list(flows.left_out_entries(|_| true)),
+        converted: excluded_list(flows.converted_entries(|_| true)),
     })
 }
 

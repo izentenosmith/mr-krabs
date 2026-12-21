@@ -498,10 +498,10 @@ pub struct BudgetCopyInput {
 
 // ───────────────────────────── reports ─────────────────────────────
 //
-// Every report totals the household's base currency only; postings in other currencies are
-// left out and counted in `excluded` (DEC-29 Q8). From F2 (DEC-100 Q3) they are converted with
-// the latest rate on or before their date and counted in `converted`; `excluded` then means
-// "no rate". Until F2, `converted` is always empty. Actuals are by entry date, net of refunds,
+// Every report totals the household's base currency. Postings in other currencies are
+// converted with the latest rate on or before their date, half to even per posting, and
+// counted in `converted`; with no such rate they are left out and counted in `excluded`
+// (DEC-100 Q3, ADR-0014; M2's DEC-29 Q8 left them all out). Actuals are by entry date, net of refunds,
 // and positive in the row's own direction (spent for expense, received for income); transfers
 // are never income or expense (DEC-29 Q7). A group row's amounts are its own plus all its
 // descendants' (roll-up, DEC-30 Q9). Rows are in category-tree order (depth-first, siblings
@@ -626,7 +626,7 @@ pub struct BudgetMatrixDto {
     pub rows: Vec<BudgetMatrixRowDto>,
     pub summary: BudgetMatrixSummaryDto,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -667,7 +667,7 @@ pub struct CalendarDto {
     pub rows: Vec<CalendarRowDto>,
     pub day_totals: CalendarDayTotalsDto,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -721,7 +721,7 @@ pub struct CashFlowDto {
     /// One entry per month, `from` first.
     pub months: Vec<CashFlowMonthDto>,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -760,7 +760,7 @@ pub struct BreakdownDto {
     pub rows: Vec<BreakdownRowDto>,
     pub total: MoneyDto,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -1050,8 +1050,9 @@ pub enum CardLimitState {
     Over,
 }
 
-/// Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
-/// conversion lands (F2), which adds `included` and `noRate`.
+/// Whether a linked section counts in its card's `used` (cards.md): `included` when a rate on
+/// or before today converts it (DEC-102 Q4), `noRate` when none does. `notIncluded` was the
+/// answer before FX conversion (F2) and is no longer given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum CardSectionState {
@@ -1082,8 +1083,9 @@ pub struct CardSummaryDto {
     pub credit_limit: Option<MoneyDto>,
     pub statement_day: Option<u8>,
     pub due_day: Option<u8>,
-    /// What the card owes in total, future installments included, in its own currency. The
-    /// linked section is not counted until FX conversion lands (F2; `linked.state`).
+    /// What the card owes in total, future installments included, in its own currency, plus
+    /// the linked section's `used` converted at the latest rate on or before today when there
+    /// is one (`linked.state`).
     pub used: MoneyDto,
     /// `creditLimit − used`; `null` without a limit.
     pub available: Option<MoneyDto>,
@@ -1584,7 +1586,12 @@ pub struct NetWorthDto {
     pub points: Vec<NetWorthPointDto>,
     /// Accounts with no rate on or before a point's date, by currency.
     pub excluded: Vec<ExcludedDto>,
+    /// Accounts whose balance was converted at some point, by currency.
     pub converted: Vec<ConvertedDto>,
+    /// No account in view has a balance in the window (X-103): the page's empty state.
+    /// Always sent; typed optional because X-103 reads an absent flag as `false`.
+    #[specta(optional)]
+    pub is_empty: bool,
 }
 
 // ───────────────────────────── M4: FX rates ─────────────────────────────
@@ -3151,6 +3158,7 @@ mod tests {
                 currency: "UF".into(),
                 count: 1,
             }],
+            is_empty: false,
         };
         assert_eq!(
             serde_json::to_value(&dto).unwrap(),
@@ -3168,7 +3176,8 @@ mod tests {
                     }
                 }],
                 "excluded": [],
-                "converted": [{ "currency": "UF", "count": 1 }]
+                "converted": [{ "currency": "UF", "count": 1 }],
+                "isEmpty": false
             })
         );
     }

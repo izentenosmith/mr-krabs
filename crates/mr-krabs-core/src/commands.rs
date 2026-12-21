@@ -507,37 +507,39 @@ mod tests {
         ]
     }
 
-    /// M4 commands whose slice has landed besides R1's recurring commands; their acceptance
-    /// tests live with the slice (F1: tests/fx_commands.rs).
-    const M4_LANDED: [&str; 8] = [
-        "fx_rate_list",
-        "fx_rate_upsert",
-        "fx_rate_delete",
-        "fx_rate_import_csv",
-        // K1 (REQ-36–38).
-        "card_summary",
-        "installment_plan_preview",
-        // B1 (REQ-39): tests/budget_mode.rs.
-        "settings_update",
-        // P1 (REQ-44).
-        "report_upcoming",
-    ];
-
     /// The M4 commands that take no arguments (built by R1).
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
-    /// The M4 commands still answering NOT_IMPLEMENTED: every M4 call but R1's recurring
-    /// commands (REQ-40–43), F1's rate commands (REQ-45/46), K1's card commands
-    /// (REQ-36–38), B1's `settings_update` (REQ-39) and P1's `report_upcoming` (REQ-44),
-    /// which are built.
-    fn m4_stub_calls() -> Vec<(&'static str, Value)> {
-        m4_calls()
-            .into_iter()
-            .filter(|(name, _)| !name.starts_with("recurring_") && !M4_LANDED.contains(name))
-            .collect()
+    /// REQ-35 is fully replaced: every M4 slice has landed (F2 built `report_net_worth`, the
+    /// last stub), so no M4 command answers NOT_IMPLEMENTED any more — over the whole
+    /// non-empty list of M4 calls, onboarded or not. (C0's two stub tests iterated over the
+    /// commands still stubbed and would pass on zero cases once that list emptied.)
+    #[test]
+    fn no_m4_command_answers_not_implemented() {
+        // Complete: the catalogue test checks M1 + M2 + M4 calls are exactly `COMMANDS`.
+        assert!(!m4_calls().is_empty());
+        for mut app in [app(), household_app()] {
+            for (name, args) in m4_calls() {
+                let r = dispatch(&mut app, name, args);
+                assert!(
+                    !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
+                    "{name}: {r:?}"
+                );
+            }
+        }
     }
 
-    /// Row counts of the change log and of every table an M4 stub's slice would write
+    /// Commands without arguments ignore what they are sent (REQ-35), also before onboarding.
+    #[test]
+    fn m4_commands_without_arguments_ignore_what_they_are_sent() {
+        let mut app = app();
+        for name in M4_NO_ARGS {
+            let out = dispatch(&mut app, name, json!({ "anything": 1 })).unwrap();
+            assert_eq!(out, json!([]), "{name}");
+        }
+    }
+
+    /// Row counts of the change log and of every table an M4 command could write
     /// through the existing paths (C0 F15).
     fn row_counts(app: &App) -> Vec<i64> {
         [
@@ -560,34 +562,6 @@ mod tests {
                 .unwrap()
         })
         .collect()
-    }
-
-    /// REQ-35: every M4 command answers NOT_IMPLEMENTED to its documented arguments and writes
-    /// nothing, until its slice lands.
-    #[test]
-    fn m4_commands_answer_not_implemented_and_write_nothing() {
-        let mut app = household_app();
-        let before = row_counts(&app);
-        for (name, args) in m4_stub_calls() {
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-        }
-        assert_eq!(row_counts(&app), before);
-    }
-
-    /// REQ-35: commands without arguments ignore what they are sent, and a stub answers before
-    /// any lookup (an unknown id is NOT_IMPLEMENTED, not NOT_FOUND) — also before onboarding.
-    #[test]
-    fn m4_stubs_answer_before_any_lookup() {
-        let mut app = app();
-        for name in M4_NO_ARGS {
-            let out = dispatch(&mut app, name, json!({ "anything": 1 })).unwrap();
-            assert_eq!(out, json!([]), "{name}");
-        }
-        for (name, args) in m4_stub_calls() {
-            let e = dispatch(&mut app, name, args).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-        }
     }
 
     fn checking_account(app: &mut App) -> Value {

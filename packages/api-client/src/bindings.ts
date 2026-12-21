@@ -139,7 +139,7 @@ export type BreakdownDto = {
 	rows: BreakdownRowDto[],
 	total: MoneyDto,
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -200,7 +200,7 @@ export type BudgetMatrixDto = {
 	rows: BudgetMatrixRowDto[],
 	summary: BudgetMatrixSummaryDto,
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -276,7 +276,7 @@ export type CalendarDto = {
 	rows: CalendarRowDto[],
 	dayTotals: CalendarDayTotalsDto,
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -335,8 +335,9 @@ export type CardSectionDto = {
 };
 
 /**
- *  Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
- *  conversion lands (F2), which adds `included` and `noRate`.
+ *  Whether a linked section counts in its card's `used` (cards.md): `included` when a rate on
+ *  or before today converts it (DEC-102 Q4), `noRate` when none does. `notIncluded` was the
+ *  answer before FX conversion (F2) and is no longer given.
  */
 export type CardSectionState = "notIncluded" | "included" | "noRate";
 
@@ -347,8 +348,9 @@ export type CardSummaryDto = {
 	statementDay: number | null,
 	dueDay: number | null,
 	/**
-	 *  What the card owes in total, future installments included, in its own currency. The
-	 *  linked section is not counted until FX conversion lands (F2; `linked.state`).
+	 *  What the card owes in total, future installments included, in its own currency, plus
+	 *  the linked section's `used` converted at the latest rate on or before today when there
+	 *  is one (`linked.state`).
 	 */
 	used: MoneyDto,
 	/**  `creditLimit − used`; `null` without a limit. */
@@ -387,7 +389,7 @@ export type CashFlowDto = {
 	/**  One entry per month, `from` first. */
 	months: CashFlowMonthDto[],
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -783,7 +785,13 @@ export type NetWorthDto = {
 	points: NetWorthPointDto[],
 	/**  Accounts with no rate on or before a point's date, by currency. */
 	excluded: ExcludedDto[],
+	/**  Accounts whose balance was converted at some point, by currency. */
 	converted: ConvertedDto[],
+	/**
+	 *  No account in view has a balance in the window (X-103): the page's empty state.
+	 *  Always sent; typed optional because X-103 reads an absent flag as `false`.
+	 */
+	isEmpty?: boolean,
 };
 
 /**  A point as chart coordinates: liabilities negative. */

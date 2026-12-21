@@ -56,6 +56,7 @@ fn data() -> ReportData {
         postings: Vec::new(),
         budget_lines: Vec::new(),
         plans: Vec::new(),
+        rates: Default::default(),
     }
 }
 

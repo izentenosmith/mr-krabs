@@ -235,19 +235,41 @@ mod tests {
         assert_eq!(page["nextCursor"], Value::Null);
     }
 
-    /// REQ-35: an M4 contract stub is served over HTTP as 501 NOT_IMPLEMENTED.
+    /// F2 replaced the last M4 stub: `report_net_worth` is served over HTTP (REQ-49), and
+    /// NOT_IMPLEMENTED → 501 stays in `status_for`.
     #[tokio::test]
-    async fn m4_stub_is_501_over_http() {
-        // F1 built fx_rate_list; report_net_worth stays a stub until F2.
-        let req = Request::post("/api/invoke/report_net_worth")
-            .header("content-type", "application/json")
-            .body(Body::from(
+    async fn report_net_worth_is_served_over_http() {
+        let router = test_router();
+        let post = |name: &str, body: &str| {
+            Request::post(format!("/api/invoke/{name}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let created = router
+            .clone()
+            .oneshot(post(
+                "household_create",
+                r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let resp = router
+            .oneshot(post(
+                "report_net_worth",
                 r#"{"query":{"from":"2026-01","to":"2026-12","view":"combined"}}"#,
             ))
+            .await
             .unwrap();
-        let resp = test_router().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body_json(resp).await["code"], "NOT_IMPLEMENTED");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let nw = body_json(resp).await;
+        assert_eq!(nw["points"].as_array().unwrap().len(), 12);
+        assert_eq!(nw["isEmpty"], true);
+        assert_eq!(
+            status_for(ErrorCode::NotImplemented),
+            StatusCode::NOT_IMPLEMENTED
+        );
     }
 
     #[tokio::test]

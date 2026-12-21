@@ -6,8 +6,9 @@
 //! a posting whose `entry_date` is not a civil date; a category leg on a category that is not
 //! among the live rows; an account leg on an account that is not among the rows (so an entry
 //! with no known account is in no view); a budget line whose period is not `YYYY-MM` or whose
-//! category is not among the live rows. Money in another currency is not dropped silently: it
-//! is counted per currency in each report's `excluded`.
+//! category is not among the live rows. Money in another currency is converted with the
+//! latest rate on or before its date and counted per currency in each report's `converted`;
+//! without such a rate it is not dropped silently: it is counted in `excluded` (ADR-0014).
 //!
 //! **Basis points are rounded once, here** (X-18): the savings rate half away from zero from
 //! the exact quotient; spending shares by one largest-remainder split per level, so they sum
@@ -18,12 +19,14 @@ use std::collections::BTreeMap;
 use mrk_money::{CurrencyCode, Money, MoneyError};
 
 use crate::category::CategoryKind;
+use crate::fx::Rates;
 use crate::ledger::Leg;
 
 mod calendar;
 mod cash_flow;
 mod flows;
 mod matrix;
+mod net_worth;
 pub(crate) mod period;
 mod spending;
 mod tree;
@@ -31,6 +34,7 @@ mod tree;
 pub use calendar::month_calendar;
 pub use cash_flow::cash_flow;
 pub use matrix::budget_matrix;
+pub use net_worth::{NetWorth, NetWorthData, NetWorthPoint, net_worth};
 pub use period::Month;
 pub use spending::spending;
 pub use tree::{CategoryTree, TreeRow};
@@ -71,6 +75,15 @@ impl AccountKind {
     /// Savings and investment accounts: money moved into them is "saved" (DEC-29 Q7).
     pub const fn is_saving(self) -> bool {
         matches!(self, Self::Savings | Self::Investment)
+    }
+
+    /// What net worth counts as a liability (Q-fx-reports-1 A1): cards, loans, mortgages and
+    /// other liabilities; every other kind is an asset.
+    pub const fn is_liability(self) -> bool {
+        matches!(
+            self,
+            Self::CreditCard | Self::Loan | Self::Mortgage | Self::OtherLiability
+        )
     }
 }
 
@@ -188,9 +201,12 @@ pub struct ReportData {
     /// The plans of the installment purchases among `postings`' entries; an entry with no
     /// plan here is placed on its date.
     pub plans: Vec<ReportPlan>,
+    /// Every known rate: amounts in another currency are converted with them.
+    pub rates: Rates,
 }
 
-/// Entries (and budget lines) left out of a report because they are not in the base currency.
+/// Entries (and budget lines) of one currency left out of a report for want of a rate on or
+/// before their date, or (in a `converted` list) converted into the base currency.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Excluded {
     pub currency: CurrencyCode,
@@ -329,6 +345,7 @@ pub struct BudgetMatrix {
     pub months: Vec<MatrixMonth>,
     pub year_total: MatrixTotal,
     pub excluded: Vec<Excluded>,
+    pub converted: Vec<Excluded>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,6 +366,7 @@ pub struct MonthCalendar {
     pub income_total: Money,
     pub expense_total: Money,
     pub excluded: Vec<Excluded>,
+    pub converted: Vec<Excluded>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +389,7 @@ pub struct CashFlow {
     pub months: Vec<CashFlowMonth>,
     pub total: CashFlowLine,
     pub excluded: Vec<Excluded>,
+    pub converted: Vec<Excluded>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -385,11 +404,40 @@ pub struct Spending {
     pub rows: Vec<SpendingRow>,
     pub total: Money,
     pub excluded: Vec<Excluded>,
+    pub converted: Vec<Excluded>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn liabilities_are_cards_loans_mortgages_and_other_liabilities() {
+        let liabilities: Vec<_> = [
+            AccountKind::Checking,
+            AccountKind::Savings,
+            AccountKind::CuentaVista,
+            AccountKind::Cash,
+            AccountKind::CreditCard,
+            AccountKind::Loan,
+            AccountKind::Mortgage,
+            AccountKind::Investment,
+            AccountKind::OtherAsset,
+            AccountKind::OtherLiability,
+        ]
+        .into_iter()
+        .filter(|k| k.is_liability())
+        .collect();
+        assert_eq!(
+            liabilities,
+            [
+                AccountKind::CreditCard,
+                AccountKind::Loan,
+                AccountKind::Mortgage,
+                AccountKind::OtherLiability
+            ]
+        );
+    }
 
     /// Every `account.kind` code in schema v2 (`account_kind` table) maps to its kind, and back
     /// through `is_saving` only savings and investment are saving accounts.

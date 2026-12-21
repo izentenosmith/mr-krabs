@@ -14,7 +14,7 @@ use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, Postin
 
 use crate::api::{
     AccountKind, BudgetMode, CardCycleDto, CardLimitState, CardPlanDto, CardSectionDto,
-    CardSectionState, CardSummaryDto, CardSummaryQuery, ExcludedDto, InstallmentDto,
+    CardSectionState, CardSummaryDto, CardSummaryQuery, ConvertedDto, ExcludedDto, InstallmentDto,
     InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
     MoneyInput, PercentDto, TxDetailDto, TxKind, UpcomingCardDueDto, UpcomingInstallmentDto,
 };
@@ -65,37 +65,56 @@ impl App {
                 .chain(section.iter().map(|s| s.id.clone()))
                 .collect();
             let book = CardBook::load(self, &ids, &as_of)?;
-            let (used, closed, open) = book.part(&card, days, &as_of)?;
+            let (mut used, closed, open) = book.part(&card, days, &as_of)?;
             let currency = currency_code(&card.currency_code)?;
-            let available = card
-                .credit_limit_minor
-                .map(|limit| Money::new(limit, currency).checked_sub(used))
-                .transpose()
-                .map_err(ApiError::internal)?
-                .map(MoneyDto::from_money);
-            let mut excluded = Vec::new();
+            let (mut excluded, mut converted) = (Vec::new(), Vec::new());
             let linked = match &section {
                 Some(s) => {
-                    let (used, closed, open) = book.part(s, days, &as_of)?;
+                    let (section_used, closed, open) = book.part(s, days, &as_of)?;
+                    // The section counts in `used` converted at the latest rate on or before
+                    // today (DEC-102 Q4, cards.md), into the card's own currency.
+                    let today = self.today()?.to_string();
+                    let in_card = self
+                        .rates()?
+                        .convert(section_used, currency, &today)
+                        .map_err(ApiError::internal)?;
+                    let state = match in_card {
+                        Some(amount) => {
+                            used = used.checked_add(amount).map_err(ApiError::internal)?;
+                            CardSectionState::Included
+                        }
+                        None => CardSectionState::NoRate,
+                    };
                     let count = book.legs_of(&s.id, &as_of).len();
                     if count > 0 {
-                        excluded.push(ExcludedDto {
-                            currency: s.currency_code.clone(),
-                            count: u32::try_from(count).unwrap_or(u32::MAX),
-                        });
+                        let (currency, count) = (
+                            s.currency_code.clone(),
+                            u32::try_from(count).unwrap_or(u32::MAX),
+                        );
+                        match state {
+                            CardSectionState::Included => {
+                                converted.push(ConvertedDto { currency, count });
+                            }
+                            _ => excluded.push(ExcludedDto { currency, count }),
+                        }
                     }
                     Some(CardSectionDto {
                         account_id: s.id.clone(),
                         currency: s.currency_code.clone(),
-                        // Counted in `used` once FX conversion lands (F2).
-                        state: CardSectionState::NotIncluded,
-                        used: MoneyDto::from_money(used),
+                        state,
+                        used: MoneyDto::from_money(section_used),
                         closed,
                         open,
                     })
                 }
                 None => None,
             };
+            let available = card
+                .credit_limit_minor
+                .map(|limit| Money::new(limit, currency).checked_sub(used))
+                .transpose()
+                .map_err(ApiError::internal)?
+                .map(MoneyDto::from_money);
             let (used_share, limit_state) = match card.credit_limit_minor {
                 Some(limit) => {
                     let (share, state) = card::limit_use(used, Money::new(limit, currency));
@@ -126,7 +145,7 @@ impl App {
                 open,
                 linked,
                 excluded,
-                converted: Vec::new(),
+                converted,
                 plans: book.pending_plans(self, days, &as_of)?,
             })
         })
