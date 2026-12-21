@@ -104,7 +104,7 @@ Patrimonio                                            ‹ Noviembre 2026 ›
   "Reintentar"). For `NOT_IMPLEMENTED` the stepper is disabled here, so focus goes to the page
   title (R11 d) — an override of dashboard.md's "to the stepper", which stays enabled on Resumen.
 - Enter on the plot into a window that answers empty (Rust's empty flag, the "No accounts with
-  a balance" state) *(proposed, DEC-126; F80)*: the empty block replaces the plot, so focus moves
+  a balance" state) *(approved, DEC-127; F80)*: the empty block replaces the plot, so focus moves
   to the page title (R11 d), as built — not to the block's "Nueva cuenta" (Enter asked to see a
   month, not to create an account) and not to the stepper (it stays enabled, but R11 has no
   stepper step).

@@ -395,7 +395,7 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   one the page names; (c) the page's primary button, when it is shown
   and enabled; (d) the page title, `h2 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
   the page body. (a), (b) for treegrid rows and (d) are M2's; *(approved, M4/DEC-115)*: the order, and (b) for plain tables, on every M4 page.
-  *(proposed, DEC-126, from rates.md's F72 note)*: when a refetch the user did not cause (sync,
+  *(approved, DEC-127, from rates.md's F72 note)*: when a refetch the user did not cause (sync,
   another window) removes the row that holds focus, R10's "focus returns to the same row … or the
   nearest remaining one" is read as the page's after-delete order (R6: the next row, else the
   previous, else (c), else (d)), on every list and table of a page specified from M4 on. Focus
@@ -428,7 +428,7 @@ these rules apply. A page rule that departs from one says "override of MASTER §
   horizontal only, plus at most one 1px dashed `muted-foreground` vertical guide marking the
   focused point. Legend and labels use text tokens (`foreground`, `muted-foreground`), never
   the series color.
-- **Tooltip size and placement** *(proposed, DEC-126; from Patrimonio's F74, also Resumen's
+- **Tooltip size and placement** *(approved, DEC-127; from Patrimonio's F74, also Resumen's
   CashFlowChart, X-106)*: the tooltip (`bg-popover`, border, `shadow-md`, `text-xs`) keeps its
   natural width, capped at the plot's (`w-max max-w-full`), inside a box that spans the plot area.
   It is anchored at `left: p%` and shifted by `translateX(-p%)`, where p is the focused point's
