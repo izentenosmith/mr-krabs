@@ -232,8 +232,9 @@ already holds these tables; M3 adds one column (`account.system_role`).
   when a friend's share is already reimbursed (DEC-210). A `tx_update` keeps
   each share row's id for the same person (member or participant), so an unchanged reimbursed
   share keeps its `settled_entry_id` *(proposed, DEC-203)*.
-- **Sync** (ADR-0016): shared and settlement entries are household data; their account leg is sent
-  only for `shared_full` accounts. How reimbursements and an entry's other references reach the
+- **Sync** (ADR-0016): shared and settlement entries are household data; the account
+  leg's account reaches the partner only when it is `shared_full`, and the entry never arrives
+  without a leg. How reimbursements and an entry's other references reach the
   partner is M7's design, bound by one invariant: the receiving device never gets an unbalanced
   or dangling entry (DEC-212).
 - **Logging** (DEC-202 Q9): amounts, descriptions, member and participant names are
