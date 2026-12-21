@@ -324,61 +324,13 @@ pub fn settle_up(
     settlements: &[Settlement],
 ) -> Result<Vec<CurrencyBalance>, ShareError> {
     let [first, second] = members;
-    let member = |id: &str| -> Result<bool, ShareError> {
-        match id {
-            _ if id == first => Ok(true),
-            _ if id == second => Ok(false),
-            _ => Err(ShareError::UnknownMember(id.to_owned())),
-        }
-    };
-
-    // Each event moves what `second` owes `first` by a signed delta.
+    let pair = Pair { first, second };
     let mut events: Vec<Event<'_>> = Vec::with_capacity(entries.len() + settlements.len());
     for entry in entries {
-        let first_paid = member(&entry.payer)?;
-        let mut currency = None;
-        let mut delta = 0i64;
-        for share in &entry.shares {
-            if *currency.get_or_insert(share.amount.currency) != share.amount.currency {
-                return Err(ShareError::CurrencyMismatch);
-            }
-            let Participant::Member(id) = &share.participant else {
-                continue;
-            };
-            delta = match (member(id)?, first_paid) {
-                (false, true) => delta.checked_add(share.amount.minor),
-                (true, false) => delta.checked_sub(share.amount.minor),
-                _ => Some(delta),
-            }
-            .ok_or(MoneyError::Overflow)?;
-        }
-        if let Some(currency) = currency {
-            events.push(Event {
-                date: &entry.date,
-                id: &entry.id,
-                settlement: false,
-                currency,
-                delta,
-            });
-        }
+        events.extend(pair.entry_event(entry)?);
     }
-    for s in settlements {
-        let first_paid = member(&s.from)?;
-        if first_paid == member(&s.to)? {
-            return Err(ShareError::SettlementSameMember);
-        }
-        let delta = if first_paid {
-            Some(s.amount.minor)
-        } else {
-            s.amount.minor.checked_neg()
-        };
-        events.push(Event {
-            date: &s.date,
-            id: &s.id,
-            settlement: true,
-            currency: s.amount.currency,
-            delta: delta.ok_or(MoneyError::Overflow)?,
-        });
+    for settlement in settlements {
+        events.push(pair.settlement_event(settlement)?);
     }
     events.sort_by(|a, b| (a.date, a.id).cmp(&(b.date, b.id)));
 
@@ -418,6 +370,72 @@ pub fn settle_up(
             })
         })
         .collect()
+}
+
+/// The two members; every event is a signed change to what `second` owes `first`.
+struct Pair<'m> {
+    first: &'m str,
+    second: &'m str,
+}
+
+impl Pair<'_> {
+    /// `true` for the first member, `false` for the second, an error for anyone else.
+    fn is_first(&self, id: &str) -> Result<bool, ShareError> {
+        match id {
+            _ if id == self.first => Ok(true),
+            _ if id == self.second => Ok(false),
+            _ => Err(ShareError::UnknownMember(id.to_owned())),
+        }
+    }
+
+    /// The other member's share of an entry is owed to its payer; an entry with no shares
+    /// has no currency and no event.
+    fn entry_event<'e>(&self, entry: &'e SharedEntry) -> Result<Option<Event<'e>>, ShareError> {
+        let first_paid = self.is_first(&entry.payer)?;
+        let mut currency = None;
+        let mut delta = 0i64;
+        for share in &entry.shares {
+            if *currency.get_or_insert(share.amount.currency) != share.amount.currency {
+                return Err(ShareError::CurrencyMismatch);
+            }
+            let Participant::Member(id) = &share.participant else {
+                continue;
+            };
+            delta = match (self.is_first(id)?, first_paid) {
+                (false, true) => delta.checked_add(share.amount.minor),
+                (true, false) => delta.checked_sub(share.amount.minor),
+                _ => Some(delta),
+            }
+            .ok_or(MoneyError::Overflow)?;
+        }
+        Ok(currency.map(|currency| Event {
+            date: &entry.date,
+            id: &entry.id,
+            settlement: false,
+            currency,
+            delta,
+        }))
+    }
+
+    /// A settlement reduces what its payer owes.
+    fn settlement_event<'e>(&self, s: &'e Settlement) -> Result<Event<'e>, ShareError> {
+        let first_paid = self.is_first(&s.from)?;
+        if first_paid == self.is_first(&s.to)? {
+            return Err(ShareError::SettlementSameMember);
+        }
+        let delta = if first_paid {
+            Some(s.amount.minor)
+        } else {
+            s.amount.minor.checked_neg()
+        };
+        Ok(Event {
+            date: &s.date,
+            id: &s.id,
+            settlement: true,
+            currency: s.amount.currency,
+            delta: delta.ok_or(MoneyError::Overflow)?,
+        })
+    }
 }
 
 /// One shared entry or settlement, as a signed change to what the second member owes the first.
