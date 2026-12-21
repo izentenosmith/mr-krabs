@@ -7,6 +7,7 @@ import { api, ApiError, type BudgetMatrixDto, type View } from "@mr-krabs/api-cl
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { NotAvailable } from "@/components/NotAvailable";
+import { PageTitle } from "@/components/PageTitle";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { isZero } from "@/components/report/ReportAmount";
@@ -140,7 +141,7 @@ export function BudgetPage() {
   return (
     <GridPage>
       <header className="flex h-11 items-center gap-3">
-        <h2 className="text-xl font-semibold">{t("budget.title")}</h2>
+        <PageTitle>{t("budget.title")}</PageTitle>
         <ToggleGroup
           type="single"
           variant="outline"
@@ -166,7 +167,7 @@ export function BudgetPage() {
           </Button>
         )}
       </header>
-      {dto && <ExcludedNotice excluded={dto.excluded} period={String(dto.year)} />}
+      {dto && <ExcludedNotice report={dto} period={String(dto.year)} />}
       {noPlanYet && (
         <p className="text-muted-foreground text-sm">{t("budget.noPlanYet", { period: names.inText(month) })}</p>
       )}

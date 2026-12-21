@@ -33,6 +33,9 @@ function periodNames(t: TFunction) {
     /** "12 de noviembre". */
     day: (ym: string, d: number) =>
       t("period.dayOfMonth", { day: d, month: t(`period.monthLower.${month(ym)}`) }),
+    /** "12 de noviembre" for a civil day `YYYY-MM-DD` (inside a sentence). */
+    dayOfMonth: (day: string) =>
+      t("period.dayOfMonth", { day: Number(day.slice(8)), month: t(`period.monthLower.${month(monthOf(day))}`) }),
     /** "12 de noviembre de 2026" for a civil day `YYYY-MM-DD` (inside a sentence). */
     dayInText: (day: string) =>
       t("period.dayInText", {
@@ -45,6 +48,13 @@ function periodNames(t: TFunction) {
       t("period.dayShort", {
         day: Number(day.slice(8)),
         month: t(`period.monthShort.${month(monthOf(day))}`),
+      }),
+    /** "12 nov 2026" for a civil day `YYYY-MM-DD` (Tasas de cambio's table and labels). */
+    dayShortYear: (day: string) =>
+      t("period.dayShortYear", {
+        day: Number(day.slice(8)),
+        month: t(`period.monthShort.${month(monthOf(day))}`),
+        year: year(monthOf(day)),
       }),
     /** "L" for a weekday 0–6 (Sunday first). */
     weekdayInitial: (weekday: number) => t(`period.weekdayInitial.${String(weekday) as WeekdayKey}`),

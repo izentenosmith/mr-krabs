@@ -168,6 +168,25 @@ impl CardDays {
         Ok(self.cycle_ending(self.statement_before(to)))
     }
 
+    /// The cycle whose due date is the next one on or after `date`: the last closed cycle
+    /// while its due date has not passed, else the open one.
+    pub fn next_due_cycle(self, date: &str) -> Result<Cycle, CardError> {
+        let closed = self.closed_cycle(date)?;
+        if closed.due.as_str() >= date {
+            Ok(closed)
+        } else {
+            self.open_cycle(date)
+        }
+    }
+
+    /// The card's due date in `month` (`YYYY-MM`), clamped to the month's end: when an
+    /// installment due that month is paid.
+    pub fn due_in(self, month: &str) -> Result<String, CardError> {
+        let first = Day::parse(&format!("{month}-01"))
+            .map_err(|_| CardError::InvalidMonth(month.to_owned()))?;
+        Ok(Day::clamped(first.year, first.month, self.due_day).to_string())
+    }
+
     /// The month the first installment of a purchase made on `date` is due: the due date's
     /// month of the cycle the purchase falls in.
     pub fn first_due_month(self, date: &str) -> Result<String, CardError> {
@@ -404,6 +423,47 @@ mod tests {
         // A purchase on 2026-11-21 is first due in January.
         assert_eq!(d.first_due_month("2026-11-21").unwrap(), "2027-01");
         assert_eq!(d.first_due_month("2026-11-20").unwrap(), "2026-12");
+    }
+
+    #[test]
+    fn the_next_due_cycle_is_the_closed_one_until_its_due_date_passes() {
+        let d = CardDays::new(20, 5).unwrap();
+        // Closed 20 Nov, due 5 Dec: still the next due on 5 Dec, the open one from 6 Dec.
+        let closed = cyc("2026-10-21", "2026-11-20", "2026-12-05");
+        let open = cyc("2026-11-21", "2026-12-20", "2027-01-05");
+        assert_eq!(d.next_due_cycle("2026-11-21").unwrap(), closed);
+        assert_eq!(d.next_due_cycle("2026-12-05").unwrap(), closed);
+        assert_eq!(d.next_due_cycle("2026-12-06").unwrap(), open);
+        // On its statement day the open cycle closes; the next due is still the open one.
+        assert_eq!(d.next_due_cycle("2026-12-20").unwrap(), open);
+        // Due after the statement day in the same month.
+        let same_month = CardDays::new(1, 15).unwrap();
+        assert_eq!(
+            same_month.next_due_cycle("2026-12-10").unwrap(),
+            cyc("2026-11-02", "2026-12-01", "2026-12-15")
+        );
+        assert_eq!(
+            same_month.next_due_cycle("2026-12-16").unwrap().due,
+            "2027-01-15"
+        );
+    }
+
+    #[test]
+    fn due_in_a_month_clamps_to_its_end() {
+        let d = CardDays::new(20, 31).unwrap();
+        assert_eq!(d.due_in("2027-02").unwrap(), "2027-02-28");
+        assert_eq!(d.due_in("2028-02").unwrap(), "2028-02-29");
+        assert_eq!(d.due_in("2027-03").unwrap(), "2027-03-31");
+        assert_eq!(
+            CardDays::new(20, 5).unwrap().due_in("2027-01").unwrap(),
+            "2027-01-05"
+        );
+        for bad in ["2027-13", "2027-1", "2027-01-01", "x"] {
+            assert!(
+                matches!(d.due_in(bad), Err(CardError::InvalidMonth(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

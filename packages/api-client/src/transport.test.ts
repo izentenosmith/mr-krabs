@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { ApiError, createApi, createHttpInvoke, detectTransport } from "./index";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, detectTransport } from "./index";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -53,5 +53,69 @@ describe("ApiError.from", () => {
     const e = ApiError.from('{"code":"NOT_FOUND","message":"nope"}');
     expect(e.code).toBe("NOT_FOUND");
     expect(e.message).toBe("nope");
+  });
+});
+
+describe("dialog_open_file (Q-ui-fx-networth-2)", () => {
+  it("createApi's dialog.openFile is the transport's picker, not a core command", async () => {
+    const invoke = vi.fn();
+    const openFile = vi.fn().mockResolvedValue("/data/usd.csv");
+    const api = createApi(invoke, openFile);
+    await expect(api.dialog.openFile({ filters: [{ name: "CSV", extensions: ["csv"] }] })).resolves.toBe("/data/usd.csv");
+    expect(openFile).toHaveBeenCalledWith({ filters: [{ name: "CSV", extensions: ["csv"] }] });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("the dev prompt returns the trimmed path, and null when cancelled or empty", async () => {
+    await expect(createPromptOpenFile(() => "  /tmp/usd.csv ")()).resolves.toBe("/tmp/usd.csv");
+    await expect(createPromptOpenFile(() => null)()).resolves.toBeNull();
+    await expect(createPromptOpenFile(() => "   ")()).resolves.toBeNull();
+  });
+});
+
+describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
+  afterEach(() => {
+    vi.doUnmock("@tauri-apps/plugin-dialog");
+    vi.resetModules();
+  });
+
+  it("F50: a plugin that fails to load reaches the caller as an ApiError", async () => {
+    vi.resetModules();
+    vi.doMock("@tauri-apps/plugin-dialog", () => {
+      throw new Error("chunk failed to load");
+    });
+    const { tauriOpenFile: open } = await import("./transport");
+    const { ApiError: Err } = await import("./errors");
+    await expect(open()).rejects.toBeInstanceOf(Err);
+    // F67: the dialog's own failure, not "cannot reach the core" (TRANSPORT).
+    await expect(open()).rejects.toMatchObject({ code: "INTERNAL" });
+  });
+
+  it("F50: a picker that throws reaches the caller as an ApiError", async () => {
+    vi.resetModules();
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.reject(new Error("denied")) }));
+    const { tauriOpenFile: open } = await import("./transport");
+    const { ApiError: Err } = await import("./errors");
+    await expect(open()).rejects.toBeInstanceOf(Err);
+    // F67: the dialog's own failure, not "cannot reach the core" (TRANSPORT).
+    await expect(open()).rejects.toMatchObject({ code: "INTERNAL" });
+  });
+
+  it("F82: a picker that rejects with a string (the plugin's own shape) reaches the caller as INTERNAL", async () => {
+    vi.resetModules();
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.reject("dialog.open not allowed") }));
+    const { tauriOpenFile: open } = await import("./transport");
+    const { ApiError: Err } = await import("./errors");
+    await expect(open()).rejects.toBeInstanceOf(Err);
+    await expect(open()).rejects.toMatchObject({ code: "INTERNAL", message: "dialog.open not allowed" });
+  });
+
+  it("F51: createApi without a picker never prompts; it answers null", async () => {
+    const prompt = vi.fn(() => "/etc/passwd");
+    vi.stubGlobal("prompt", prompt);
+    const api = createApi(vi.fn());
+    await expect(api.dialog.openFile()).resolves.toBeNull();
+    expect(prompt).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

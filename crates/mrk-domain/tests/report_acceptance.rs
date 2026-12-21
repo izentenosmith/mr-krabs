@@ -101,6 +101,7 @@ fn book() -> Book {
             accounts: accounts(),
             postings: Vec::new(),
             budget_lines: Vec::new(),
+            plans: Vec::new(),
         },
         next: 0,
     }
@@ -1110,6 +1111,7 @@ fn empty_data_gives_zeroed_reports() {
         accounts: vec![],
         postings: vec![],
         budget_lines: vec![],
+        plans: vec![],
     };
     let m = budget_matrix(&nothing, &v, 2026).unwrap();
     assert!(m.rows.is_empty());

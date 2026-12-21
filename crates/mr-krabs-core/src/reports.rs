@@ -3,36 +3,32 @@
 //! wire DTOs, formatted in Rust (X-17). Inputs are checked here so each refusal names its
 //! field; the report functions check them again.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
     AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
-    ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportPosting, Scope, TreeRow,
-    Viewer,
+    ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportInstallment, ReportPlan,
+    ReportPosting, Scope, TreeRow, Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
-use mrk_store::DatedPosting;
+use mrk_store::{DatedPosting, InstallmentRow};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
     BreakdownDto, BreakdownRowDto, BudgetMatrixDto, BudgetMatrixQuery, BudgetMatrixRowDto,
-    BudgetMatrixSummaryDto, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto, CalendarRowDto,
-    CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind, ExcludedDto,
-    MonthCalendarQuery, NetWorthDto, NetWorthQuery, PercentDto, PlanActualDto, ReportCategoryDto,
-    SpendingQuery, UpcomingDto, UpcomingQuery, View,
+    BudgetMatrixSummaryDto, BudgetMode, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto,
+    CalendarRowDto, CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind,
+    ExcludedDto, MonthCalendarQuery, NetWorthDto, NetWorthQuery, PercentDto, PlanActualDto,
+    ReportCategoryDto, SpendingQuery, View,
 };
 use crate::categories::live_categories;
-use crate::support::{command, currency_code, field_error, stored_leg};
+use crate::support::{command, currency_code, field_error, from_wire, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-/// M4 reports: contract stubs (REQ-35) until their slices land — `report_upcoming` by P1
-/// (DEC-103 Q7), `report_net_worth` by F2 (DEC-103 Q9).
+/// M4 reports: a contract stub (REQ-35) until its slice lands — `report_net_worth` by F2
+/// (DEC-103 Q9). `report_upcoming` is in `upcoming.rs`.
 impl App {
-    pub fn report_upcoming(&self, _query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
-        command("report_upcoming", || {
-            Err(ApiError::not_implemented("report_upcoming"))
-        })
-    }
-
     pub fn report_net_worth(&self, _query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
         command("report_net_worth", || {
             Err(ApiError::not_implemented("report_net_worth"))
@@ -205,7 +201,9 @@ impl App {
     }
 
     /// What a report over the months `first..=last` reads: the live categories and accounts,
-    /// the live postings dated in those months and, with `budgets`, their live budget lines.
+    /// the live postings dated in those months, every live per-installment plan the report
+    /// must place (dated in them, or with an installment due in them) with all its purchase
+    /// entry's postings, and, with `budgets`, the months' live budget lines.
     /// `NOT_FOUND` before the household exists.
     fn report_data(
         &self,
@@ -227,12 +225,59 @@ impl App {
                 })
             })
             .collect::<Result<_, ApiError>>()?;
-        let postings = self
-            .store
-            .postings_between(&first.first_day(), &last.last_day())?
+        let (from, to) = (first.first_day(), last.last_day());
+        let mut dated = self.store.postings_between(&from, &to)?;
+        // Only per-installment plans need their schedule: a purchase with no plan in the data
+        // is placed on its date, which is what at_purchase means (F9).
+        let mut plan_rows = Vec::new();
+        for (plan, entry) in
+            self.store
+                .plans_for_report(&from, &to, &first.to_string(), &last.to_string())?
+        {
+            if from_wire::<BudgetMode>(&plan.budget_mode)? == BudgetMode::PerInstallment {
+                plan_rows.push((plan, entry));
+            }
+        }
+        // Purchases dated outside the months whose installments fall in them.
+        let loaded: BTreeSet<&str> = dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
+        let outside: Vec<String> = plan_rows
             .iter()
-            .map(report_posting)
-            .collect::<Result<_, _>>()?;
+            .filter(|(_, entry)| !loaded.contains(entry.as_str()))
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        dated.extend(self.store.postings_of_entries(&outside)?);
+        let postings = dated.iter().map(report_posting).collect::<Result<_, _>>()?;
+        let plan_ids: Vec<String> = plan_rows.iter().map(|(p, _)| p.id.clone()).collect();
+        let mut schedules: BTreeMap<String, Vec<InstallmentRow>> = BTreeMap::new();
+        for i in self.store.installments_of(&plan_ids)? {
+            if !i.deleted {
+                schedules.entry(i.plan_id.clone()).or_default().push(i);
+            }
+        }
+        let plans = plan_rows
+            .into_iter()
+            .map(|(plan, entry_id)| {
+                let currency = currency_code(&plan.currency_code)?;
+                // A due month that does not parse (only sync or a hand edit can store one)
+                // leaves the schedule short, so the plan is placed at purchase (F3).
+                let installments = schedules
+                    .remove(&plan.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|i| {
+                        Some(ReportInstallment {
+                            due_month: Month::parse(&i.due_month).ok()?,
+                            amount: Money::new(i.amount_minor, currency),
+                        })
+                    })
+                    .collect();
+                Ok(ReportPlan {
+                    entry_id,
+                    budget_mode: report::BudgetMode::PerInstallment,
+                    installments,
+                })
+            })
+            .collect::<Result<_, ApiError>>()?;
         let budget_lines = if budgets {
             self.store
                 .budget_lines_between(&first.to_string(), &last.to_string())?
@@ -255,6 +300,7 @@ impl App {
             accounts,
             postings,
             budget_lines,
+            plans,
         })
     }
 

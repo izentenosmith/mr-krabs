@@ -1,0 +1,81 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type AccountDetailDto, type AccountInput } from "@mr-krabs/api-client";
+
+import { useBootstrap } from "@/features/shell/bootstrap";
+import { failureState } from "@/lib/api-errors";
+
+import { AccountDialog, type AccountDialogState } from "./AccountDialog";
+import { accountsKey, accountsListQuery } from "./queries";
+
+export type AccountEditing = null | { mode: "create" } | { mode: "edit"; id: string };
+
+/**
+ * The account dialog with its data, wherever it opens (the sidebar, the card page's "Editar
+ * tarjeta"): the account's detail, the household's cards for "Sección en dólares", and the
+ * write. A success refreshes the accounts and the card pages (cards.md Late results).
+ */
+export function AccountDialogContainer({
+  editing,
+  onClose,
+  onSaved,
+  onCloseAutoFocus,
+}: {
+  editing: Exclude<AccountEditing, null>;
+  onClose: () => void;
+  /** After a successful write, before the dialog closes: the page arms its focus (DEC-112). */
+  onSaved?: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  const qc = useQueryClient();
+  const bootstrap = useBootstrap();
+  const editId = editing.mode === "edit" ? editing.id : null;
+  const detail = useQuery({
+    queryKey: [...accountsKey, "detail", editId],
+    queryFn: () => api.account.get(editId!),
+    enabled: editId !== null,
+  });
+  const accounts = useQuery(accountsListQuery);
+  const baseCurrency = bootstrap.data?.household?.baseCurrency;
+
+  const done = async () => {
+    onSaved?.();
+    onClose();
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: accountsKey }),
+      qc.invalidateQueries({ queryKey: ["card"] }),
+    ]);
+  };
+
+  const submit = async (input: AccountInput) => {
+    if (editId) await api.account.update(editId, input);
+    else await api.account.create(input);
+    await done();
+  };
+
+  const archive = async () => {
+    if (!editId) return;
+    await api.account.archive(editId);
+    await done();
+  };
+
+  return (
+    <AccountDialog
+      key={editId ?? "create"}
+      state={editing.mode === "create" ? { mode: "create", baseCurrency: baseCurrency ?? "CLP" } : dialogState(detail)}
+      baseCurrency={baseCurrency}
+      cards={accounts.data?.map((s) => s.account)}
+      onOpenChange={(open) => !open && onClose()}
+      onSubmit={submit}
+      onArchive={archive}
+      onCloseAutoFocus={onCloseAutoFocus}
+    />
+  );
+}
+
+type Load<T> = { isPending: boolean; isError: boolean; error: unknown; data: T | undefined };
+
+function dialogState(q: Load<AccountDetailDto>): AccountDialogState {
+  if (q.isPending) return { mode: "edit", status: "loading" };
+  if (q.isError) return { mode: "edit", ...failureState(q.error) };
+  return { mode: "edit", status: "ready", detail: q.data! };
+}

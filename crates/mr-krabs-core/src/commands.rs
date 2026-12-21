@@ -509,7 +509,7 @@ mod tests {
 
     /// M4 commands whose slice has landed besides R1's recurring commands; their acceptance
     /// tests live with the slice (F1: tests/fx_commands.rs).
-    const M4_LANDED: [&str; 6] = [
+    const M4_LANDED: [&str; 8] = [
         "fx_rate_list",
         "fx_rate_upsert",
         "fx_rate_delete",
@@ -517,14 +517,19 @@ mod tests {
         // K1 (REQ-36–38).
         "card_summary",
         "installment_plan_preview",
+        // B1 (REQ-39): tests/budget_mode.rs.
+        "settings_update",
+        // P1 (REQ-44).
+        "report_upcoming",
     ];
 
     /// The M4 commands that take no arguments (built by R1).
     const M4_NO_ARGS: [&str; 2] = ["recurring_list", "recurring_since_last_run"];
 
     /// The M4 commands still answering NOT_IMPLEMENTED: every M4 call but R1's recurring
-    /// commands (REQ-40–43), F1's rate commands (REQ-45/46) and K1's card commands
-    /// (REQ-36–38), which are built.
+    /// commands (REQ-40–43), F1's rate commands (REQ-45/46), K1's card commands
+    /// (REQ-36–38), B1's `settings_update` (REQ-39) and P1's `report_upcoming` (REQ-44),
+    /// which are built.
     fn m4_stub_calls() -> Vec<(&'static str, Value)> {
         m4_calls()
             .into_iter()
