@@ -44,6 +44,8 @@ in a component. Light and dark follow the macOS appearance (`prefers-color-schem
 | `warning` | `#B45309` | `#FBBF24` | Bill outside expected range, card near limit, sync conflict |
 | `scope-personal` | `#6D28D9` | `#A78BFA` | Personal scope badge |
 | `scope-household` | `#0F766E` | `#2DD4BF` | Household scope badge |
+| `member-a` | `#881D83` | `#E175D9` | First member's mark (dot, bar). **Marks only, never text** — see Member colours *(proposed, DEC-203)* |
+| `member-b` | `#646EA0` | `#A8B4EB` | Second member's mark. **Marks only, never text** *(proposed, DEC-203)* |
 
 Each fill token has a `-foreground` pair for text placed on it (white in light,
 `#0F172A` in dark).
@@ -75,6 +77,40 @@ mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
 |---|---|---|
 | Personal | `User` | `scope-personal` |
 | Hogar | `House` | `scope-household` |
+
+### Member colours (M3)
+
+*(proposed, DEC-203)* A household has exactly two members (DEC-200 Q1); each holds one of two
+colours, `member-a` or `member-b` (on the wire `MemberDto.color` is `member_a` / `member_b`, C0's
+field; a household created before M3 may answer `null`, drawn as `member-a`). The colour is a
+**mark only**: an 8px dot (`size-2 rounded-full`) before the member's name, or a 3px bar at the
+start of a row. It is never text, never a fill behind text, never a chart series in M3. **Member
+identity is never colour alone**: the dot always sits next to the member's name, and where there
+is no room for the name, its initial plus a visually hidden full name. Choosing the colours is in
+Ajustes → Hogar (`pages/settings.md`).
+
+Measured 2026-12-21 (WCAG 2.x contrast; OKLab ΔE ×100, as §8.1):
+
+| Check | Light (`card` / `background`) | Dark (`card` / `background`) |
+|---|---|---|
+| `member-a` contrast | 8.23 / 7.87 | 5.92 / 6.59 |
+| `member-b` contrast | 4.91 / 4.69 | 7.94 / 8.84 |
+| ΔE `member-a` ↔ `member-b` | 18.0 | 16.2 |
+| ΔE to nearest status or brand colour | 15.7 (`member-b`↔`success`) | 15.3 (`member-a`↔`destructive`) |
+| ΔE to nearest scope, primary or chart colour | 10.5 (`member-b`↔`chart-1`, `chart-2`) | 9.9 (`member-b`↔`primary`) |
+
+Every mark is ≥ 3:1 on `card`, `background` and `popover` (WCAG 1.4.11), also on `muted`
+(lowest 4.48:1). Two-member colours are hard to keep clear of the twelve colours already taken;
+the closeness to `chart-1`/`chart-2`, the scope colours and `primary` is accepted because a
+member dot always carries the name, a scope badge always carries its icon and label (§2), and no
+M3 chart has a series per member. Colour-blind separation of `member-a` from `member-b` is not
+relied on for the same reason.
+
+**What guards it.** `apps/desktop/src/chart-palette.test.ts` ("member tokens", "member colours")
+fails when either token is missing in a mode, is not `#rrggbb`, is below 3:1 on
+`card`/`background`/`popover`, equals any status, brand, primary, scope or chart colour, is within
+ΔE 15 of a status or brand colour or of the other member, or is not mapped in `@theme`
+(`bg-member-a`, `bg-member-b`). Re-measure this table when a value changes.
 
 ---
 
@@ -190,8 +226,81 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
-- M1 has one member, so there is no lens switcher yet; the sidebar asks for `view: combined`.
-  The switcher arrives with FR-HH-03.
+- **Accounts follow the lens** *(proposed, DEC-203)*: the list asks `account_list` for the
+  active lens's `view` (Mío: my personal accounts and my "Por cobrar"; Hogar: household accounts;
+  Todo: every account on this Mac). With two members, a personal row shows the owner's member dot
+  (Member colours, §2) before the `User` icon; with one member there is no dot. Receivable
+  accounts ("Por cobrar", `AccountDto.systemRole = receivable`) are listed under Otros like any
+  `other_asset` and have no edit button (core creates and names them, DEC-201 Q5).
+
+#### Lens switcher (M3)
+
+*(proposed, DEC-203)* — ruled by DEC-203 Q10; the views by DEC-200 Q2.
+
+- **What it is:** the lens is the view every report and list reads (M2/DEC-30 Q9, extended by
+  DEC-200 Q2): **Mío** = `personal`, **Hogar** = `household`, **Todo** = `combined`
+  ("Mío | Hogar | Todo", en "Mine | Household | All"). docs/03 says what each includes.
+- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
+  the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
+  `aria-label` is "Vista" / "View"; each item is a toggle button with `aria-pressed` and
+  `aria-keyshortcuts` ("Meta+1", "Meta+2", "Meta+3"); its tooltip reads "Mío (⌘1)" etc. One item
+  is always pressed: clicking the pressed item does nothing (the group is never empty).
+- **Shortcuts:** ⌘1 / ⌘2 / ⌘3 choose Mío / Hogar / Todo from anywhere in the window (§5
+  Keyboard), except while a dialog is open (the lens never changes under a dialog) and while an
+  inline edit holds the keys (budget.md: every key goes to the input); there they do nothing and
+  are not stopped.
+- **Per window, and kept on this Mac:** each window has its own lens (per window); the choice is kept on this Mac. The last lens chosen is kept
+  as a device preference (as the language, §5.3: never synced, never sent to Rust); a new window
+  or the next launch starts on it, and the very first launch starts on **Todo** — so every screen
+  reads as before M3 until the lens is switched (design, Backwards-compatibility).
+- **With one member** the switcher is shown too: Mío and Hogar still split personal and
+  household accounts (M2/DEC-30 Q9).
+- **Which pages read it:** Resumen (and its Próximos card), Transacciones, Presupuesto,
+  Calendario, Patrimonio and the accounts list above. Categorías, Recurrentes, Tasas de cambio,
+  card pages, Liquidar cuentas and Ajustes are lens-independent and say so in one line of their
+  spec (**Lens (M3):**); the switcher stays usable there and changes what the next lens page shows.
+- **Not a filter line:** the lens is not URL state and shows no "Filtrado por" line; the pressed
+  item is the only indicator, and a page title never repeats it.
+
+**Focus**
+
+- Clicking an item or using ← → inside the group (Radix roving focus) switches at once and focus
+  **stays on the switcher** (on the item now pressed). A ⌘1–3 press switches without moving focus.
+- If the switch removes the element that held focus (a row not in the new lens, a cell of the old
+  matrix), MASTER §7.3 R11 applies with the page's own targets, then R11 c–d; never the body. A
+  page whose rows survive keeps focus on the same row by id (R10).
+- The switch never opens, closes or focuses anything else, and announces nothing: the pressed
+  state is the announcement.
+
+**Scrolling**
+
+- The switcher is fixed at the top of the sidebar; the sidebar's account list scrolls under it
+  (§5). A switch scrolls nothing: window pages keep their scroll position and grid regions keep
+  theirs (R1), clamped when the new content is shorter.
+
+**Late results**
+
+- A switch changes the inputs of every lens read on the page (R9): an answer for the previous
+  lens that arrives after the switch is **dropped — never rendered, never moves focus**, and does
+  not clear the new lens's "Cargando…". Regions swap to "Cargando…" (inputs changed from a control
+  outside them, R9 c).
+- A write already in flight finishes in the lens it was sent from (a blur-committed Planificado
+  cell, budget.md); its refetch asks for the current lens, and R7 applies when its origin is no
+  longer shown (success: nothing moves; `VALIDATION`: `toast.error`).
+- Quick switching (⌘1 ⌘2 ⌘3): only the last lens's answers are shown; nothing in between renders.
+
+**Accessibility (axe):** the sidebar's Vitest tests include an axe check with the switcher
+rendered in each lens (M9/DEC-903 Q8).
+
+**Copy (es-CL / en)**
+
+| Key | es-CL | en |
+|---|---|---|
+| group label | Vista | View |
+| mine | Mío | Mine |
+| household | Hogar | Household |
+| all | Todo | All |
+| tooltip | {lente} (⌘{n}) | {lens} (⌘{n}) |
 
 ### 5.2 Onboarding
 - Full window on `background`; one centered `card` (max-w-md, border, no shadow, p-6).
@@ -216,6 +325,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav rows).
   Importar and Reportes join when their milestones land. Items use §5's active style.
   *(The three M4 items and the Ajustes button: approved, M4/DEC-115.)*
+- **M3 nav item:** Liquidar cuentas (`HandCoins`, `pages/settle-up.md`) joins the sidebar order
+  after Patrimonio and before Tasas de cambio *(proposed, DEC-203)*.
 - **Period stepper** (Presupuesto, Calendario, Resumen): in the page's header row, a
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
   ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
