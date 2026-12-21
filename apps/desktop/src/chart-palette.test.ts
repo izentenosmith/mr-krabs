@@ -168,7 +168,7 @@ describe("index.css structure", () => {
     );
   });
 
-  it.each([...series, ...surfaces])("maps --color-%s to var(--%s) in @theme", (name) => {
+  it.each([...series, ...surfaces])("maps --color-%s to its own var in @theme", (name) => {
     expect(themeOwn[`color-${name}`]).toBe(`var(--${name})`);
   });
 });
@@ -202,4 +202,53 @@ describe.each([
       expect(deltaE(hex(t, a), hex(t, b))).toBeGreaterThanOrEqual(15);
     },
   );
+});
+
+/**
+ * Member colours (M3, DEC-200 Q1, DEC-203 Q10; MASTER §2): marks only, never text, so the
+ * chart rule applies — at least 3:1 on every surface, never a reserved or chart colour,
+ * perceptually apart from the status and brand hues and from each other.
+ */
+const members = ["member-a", "member-b"];
+
+describe("member tokens", () => {
+  it.each(members)("maps --color-%s to its own var in @theme", (name) => {
+    expect(themeOwn[`color-${name}`]).toBe(`var(--${name})`);
+  });
+
+  it.each(members)("declares --%s in the light :root rule", (name) => {
+    expect(lightOwn[name]).toBeDefined();
+  });
+
+  it.each(members)("declares --%s in the dark :root rule", (name) => {
+    expect(darkOwn[name]).toBeDefined();
+  });
+});
+
+describe.each([
+  ["light", light],
+  ["dark", dark],
+])("member colours (%s)", (_mode, t) => {
+  it.each(members.flatMap((m) => surfaces.map((surface) => [m, surface])))(
+    "%s on %s is at least 3:1",
+    (name, surface) => {
+      expect(contrast(hex(t, name), hex(t, surface))).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it("equals no status, brand, primary, scope or chart color", () => {
+    const taken = new Set([...reserved, ...series].map((r) => hex(t, r)));
+    for (const m of members) expect(taken.has(hex(t, m))).toBe(false);
+  });
+
+  it.each(members.flatMap((m) => distant.map((r) => [m, r])))(
+    "%s is at least ΔE 15 from %s",
+    (name, other) => {
+      expect(deltaE(hex(t, name), hex(t, other))).toBeGreaterThanOrEqual(15);
+    },
+  );
+
+  it("member-a and member-b are at least ΔE 15 apart", () => {
+    expect(deltaE(hex(t, "member-a"), hex(t, "member-b"))).toBeGreaterThanOrEqual(15);
+  });
 });
