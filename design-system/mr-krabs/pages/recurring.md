@@ -484,14 +484,15 @@ became actionable is reached the same way, by position, never by jumping to it.)
   template legs store direction only). "Montos fijos" is not offered (a rule's amount varies); a
   rule's preview line reads "Cada ocurrencia se reparte con estos pesos." (en "Each occurrence is
   split with these weights."). Nothing is computed before save (no command previews weights,
-  and the UI does no arithmetic): Partes iguales rows show only their "Participa" checkbox;
+  and the UI does no arithmetic): Partes iguales member rows show only their "Participa" checkbox and participant rows only
+  their name and `X` (as `pages/transactions.md`);
   Porcentaje rows show the typed text; there is no remainder line and no `split_preview` (a rule
   has no fixed amount). On save Rust validates the weights — percentages that do not sum to
   100 % are `VALIDATION` on `shares`, shown as the form-level message "Los porcentajes deben
   sumar 100 %." Editing a saved rule opens in the mode Rust derives from its weights (C0b's
   `RuleSplitDto.mode`, Q-m3-design-system-4 → A: equal when the weights are an equal split,
-  else percent) — the UI never compares weights. In Partes iguales each stored person's
-  "Participa" is checked; in Porcentaje each input is seeded with the weight's exact es-CL text
+  else percent) — the UI never compares weights. In Partes iguales each stored member's
+  "Participa" is checked and each stored participant is a row; in Porcentaje each input is seeded with the weight's exact es-CL text
   as Rust formats it (`PercentDto.display` is rounded to tenths, so seeding reads C0b's
   `RuleSplitPartDto.weightText`, Q-7 a), sent back as typed and parsed by Rust. Posting an
   occurrence from since-last-run creates a shared entry with those weights; the user edits it
