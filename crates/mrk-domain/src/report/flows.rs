@@ -238,16 +238,7 @@ pub(crate) fn flows<'a>(
             out.converted.extend(foreign_legs(foreign));
             continue;
         }
-        let known: Vec<AccountLeg<'_>> = legs
-            .iter()
-            .filter_map(|p| match &p.leg {
-                Leg::Account(id) => accounts.get(id.as_str()).map(|a| AccountLeg {
-                    scope: &a.scope,
-                    outflow: p.amount.minor < 0,
-                }),
-                _ => None,
-            })
-            .collect();
+        let known = account_legs(legs, &accounts);
         let entry_shares = shares
             .get(legs[0].entry_id.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -300,6 +291,22 @@ pub(crate) fn flows<'a>(
         }
     }
     Ok(out)
+}
+
+/// An entry's account legs on known accounts, in posting order.
+fn account_legs<'a>(
+    legs: &[&ReportPosting],
+    accounts: &BTreeMap<&str, &'a ReportAccount>,
+) -> Vec<AccountLeg<'a>> {
+    legs.iter()
+        .filter_map(|p| match &p.leg {
+            Leg::Account(id) => accounts.get(id.as_str()).map(|a| AccountLeg {
+                scope: &a.scope,
+                outflow: p.amount.minor < 0,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A category leg, or the part of one, where a report places it, with its amount in the
