@@ -287,6 +287,10 @@ follow-up for the nexus.
 
 *(proposed, DEC-203)* — ruled by DEC-202 Q7 (each lens edits its own lines; Todo's planned cells
 are read-only sums) on M2/DEC-30 Q9's views. Builder: U1 `feat/ui-lens-members` (DEC-204).
+
+- **Two groups, two names** (X-205): the sidebar's lens switcher keeps the accessible name "Vista"
+  (MASTER §5.1); this page's "Mes | Año" mode `ToggleGroup` is renamed "Periodo" ("Period"), so a
+  screen reader never hears two "Vista" groups on Presupuesto *(proposed, DEC-203)*.
 Everything not stated here is the matrix as above.
 
 - **Reads:** `budget_matrix {year, view}` with the lens's view: Mío → `personal`, Hogar →
@@ -361,6 +365,7 @@ Everything not stated here is the matrix as above.
 | combined notice | En Todo, Planificado suma tus montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2). | In All, Planned adds up your personal amounts and the household's. To edit it, switch to Mine (⌘1) or Household (⌘2). |
 | no plan (Mío) | Aún no tienes presupuesto personal para {mes}. Escribe un monto en Planificado o copia el mes anterior. | You have no personal budget for {month} yet. Type an amount in Planned or copy last month. |
 | copy disabled (Todo) | Cambia a Mío u Hogar para copiar. | Switch to Mine or Household to copy. |
+| mode group | Periodo | Period |
 | no plan (Todo) | Aún no hay presupuesto para {mes}. Cambia a Mío u Hogar para escribir montos o copiar el mes anterior. | There is no budget for {month} yet. Switch to Mine or Household to type amounts or copy last month. |
 
 ## Diferencia cells — `VarianceCell`

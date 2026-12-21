@@ -323,6 +323,56 @@ rendered in each lens (M9/DEC-903 Q8).
 | all | Todo | All |
 | tooltip | {lente} (⌘{n}) | {lens} (⌘{n}) |
 
+#### Account dialog: Ámbito and Visibilidad (M3)
+
+*(proposed, DEC-203)* — X-205 (builder U1 `feat/ui-lens-members`, DEC-204); FR-PV-01, DEC-203
+Q11.4. Data: `account_create` / `account_update` with `AccountInput.scope?` and
+`AccountInput.visibility?` (omitted: Rust's defaults, household `shared_full`, personal
+`shared_summary`); `AccountDto.scope` / `AccountDto.visibility`.
+
+- **Order:** in the M1 account dialog, after Moneda: Ámbito → Dueño (below) → Visibilidad. Each is
+  a native `<select>` (§7.1: short fixed list), label above.
+- **Ámbito:** "Hogar" (`household`) | "Personal" (`personal`), preset "Hogar" on a new account.
+  Edit shows the stored scope. Changing it on an account with shared entries is Rust's
+  `CONFLICT` (DEC-203 Q11.4), shown as the form-level message with the copy of
+  `pages/transactions.md` ("account scope conflict"); archiving stays possible.
+- **Visibilidad:** shown only while Ámbito is "Personal": "Privada" (`private`) | "Resumen
+  compartido" (`shared_summary`) | "Completa" (`shared_full`), preset "Resumen compartido" on a new
+  account (FR-PV-01's default, Rust's). Edit shows the stored visibility; changing it is allowed
+  (what leaves the device is decided at send time, ADR-0012). Under it, a `text-xs
+  text-muted-foreground` line (the select's `aria-describedby`) explains the chosen option. With
+  Ámbito "Hogar" the field is not rendered and `visibility` is omitted (a household account is
+  `shared_full`).
+- Shown with one member or two (the setting matters once a second Mac joins, M7/M8).
+- Receivable ("Por cobrar") accounts never open this dialog.
+
+**Focus**
+
+- Changing Ámbito to "Hogar" removes Dueño and Visibilidad while focus stays on Ámbito; to
+  "Personal" adds them after it, focus staying on Ámbito. `CONFLICT`: as Dueño below (focus stays
+  on Guardar, message announced).
+
+**Scrolling**
+
+- The dialog grows by at most two fields; nothing scrolls inside it.
+
+**Late results**
+
+- Nothing is asked while the fields change; save in flight: R4, R5.
+
+**Accessibility (axe):** the account dialog's Vitest tests include an axe check with Ámbito
+"Personal" and Visibilidad shown (M9/DEC-903 Q8).
+
+| Key | es-CL | en |
+|---|---|---|
+| scope | Ámbito | Scope |
+| scope household / personal | Hogar / Personal | Household / Personal |
+| visibility | Visibilidad | Visibility |
+| visibility options | Privada / Resumen compartido / Completa | Private / Shared summary / Full |
+| private hint | Tu pareja no ve esta cuenta. | Your partner doesn't see this account. |
+| summary hint | Tu pareja ve solo el saldo. | Your partner sees the balance only. |
+| full hint | Tu pareja ve el saldo y los movimientos. | Your partner sees the balance and the transactions. |
+
 #### Account dialog: Dueño (M3)
 
 *(proposed, DEC-203)* — ruled by DEC-201 Q4 (with two members the account form has an owner; I
