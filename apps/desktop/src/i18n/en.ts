@@ -460,6 +460,13 @@ export const en: Messages<typeof esCL> = {
     noAmount: "No amount",
     plannedName: "{{value}}, edit planned for {{category}}, {{period}}",
     plannedOwnName: "{{value}}, edit the group's own amount for {{category}}, {{period}}",
+    plannedReadOnlyName: "{{value}}, planned for {{category}}, {{period}}, read-only in All",
+    combinedNotice:
+      "In All, Planned adds up your personal amounts and the household's. To edit it, switch to Mine (⌘1) or Household (⌘2).",
+    copyCombined: "Switch to Mine or Household to copy.",
+    noPlanYetPersonal: "You have no personal budget for {{period}} yet. Type an amount in Planned or copy last month.",
+    noPlanYetCombined:
+      "There is no budget for {{period}} yet. Switch to Mine or Household to type amounts or copy last month.",
     plannedInput: "Planned for {{category}}",
     groupHint: "The group's own amount; the total adds its subcategories.",
     drillName: "{{value}}{{credit}}, see transactions in {{category}}, {{period}}",

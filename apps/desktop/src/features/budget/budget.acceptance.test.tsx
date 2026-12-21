@@ -193,6 +193,9 @@ beforeEach(() => {
   toast.dismiss();
   setShownMonth("2026-11"); // the window's shown month starts at the (faked) current month
   localStorage.clear();
+  // M2's matrix edits household lines: from M3 that is the Hogar lens; Todo is read-only
+  // (DEC-202 Q7, pages/budget.md "Per lens"). This Mac's last lens is Hogar.
+  localStorage.setItem("mrk.lens", "household");
   void i18n.changeLanguage("es-CL");
   api.app.bootstrap.mockResolvedValue(withHousehold);
   api.account.list.mockResolvedValue([]);
@@ -218,7 +221,7 @@ describe("U2 budget matrix", () => {
     fireEvent.click(within(nav).getByRole("link", { name: "Presupuesto" }));
 
     await grid();
-    expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2026, view: "combined" });
+    expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2026, view: "household" });
     expect(screen.getByRole("heading", { name: "Presupuesto" })).toBeInTheDocument();
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Categoría",
@@ -356,7 +359,7 @@ describe("U2 budget matrix", () => {
     expect(stepperLabel()).not.toHaveAttribute("aria-disabled");
     expect(screen.getByText(/Diciembre 2026/, { selector: "[aria-live='polite']" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
-    await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "combined" }));
+    await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "household" }));
 
     // Leaving and coming back keeps the month (one per window).
     fireEvent.click(screen.getByRole("link", { name: "Transacciones" }));
@@ -406,7 +409,7 @@ describe("U2 budget matrix", () => {
     expect(screen.queryByRole("button", { name: "Copiar mes anterior" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
-    await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "combined" }));
+    await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "household" }));
     expect(screen.getByRole("button", { name: "Ir al período actual (2026)" })).toHaveTextContent("2027");
     await grid();
     expect(screen.getAllByRole("columnheader")[11]).not.toHaveAttribute("aria-current");
@@ -465,7 +468,7 @@ describe("U2 budget matrix", () => {
     await screen.findByRole("heading", { name: "Transacciones" });
     await waitFor(() =>
       expect(api.tx.list).toHaveBeenCalledWith(
-        expect.objectContaining({ view: "combined", categoryId: "e1", from: "2026-11-01", to: "2026-11-30" }),
+        expect.objectContaining({ view: "household", categoryId: "e1", from: "2026-11-01", to: "2026-11-30" }),
       ),
     );
   });

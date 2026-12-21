@@ -463,6 +463,14 @@ export const esCL = {
     noAmount: "Sin monto",
     plannedName: "{{value}}, editar planificado de {{category}}, {{period}}",
     plannedOwnName: "{{value}}, editar monto propio de {{category}}, {{period}}",
+    plannedReadOnlyName: "{{value}}, planificado de {{category}}, {{period}}, solo lectura en Todo",
+    combinedNotice:
+      "En Todo, Planificado suma tus montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2).",
+    copyCombined: "Cambia a Mío u Hogar para copiar.",
+    noPlanYetPersonal:
+      "Aún no tienes presupuesto personal para {{period}}. Escribe un monto en Planificado o copia el mes anterior.",
+    noPlanYetCombined:
+      "Aún no hay presupuesto para {{period}}. Cambia a Mío u Hogar para escribir montos o copiar el mes anterior.",
     plannedInput: "Planificado de {{category}}",
     groupHint: "Monto propio del grupo; el total suma sus subcategorías.",
     drillName: "{{value}}{{credit}}, ver movimientos de {{category}}, {{period}}",

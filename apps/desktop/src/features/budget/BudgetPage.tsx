@@ -3,7 +3,8 @@ import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { api, ApiError, type BudgetMatrixDto } from "@mr-krabs/api-client";
+import { Info } from "lucide-react";
+import { api, ApiError, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -33,13 +34,32 @@ import {
 import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
 import { copiedMessage, writeFailure } from "./writeOutcome";
 
-// M2 writes household lines only.
-const SCOPE = "household" as const;
 const DIGIT = /^[0-9]$/;
 
 export const budgetKey = ["budget"] as const;
 
+/**
+ * An edit's identity is its lens and category (pages/budget.md "Per lens", R7): a write
+ * carries the scope of the lens it was opened in, and its answer never lands on a cell of
+ * another lens even when the category matches.
+ */
+const editKey = (view: View, categoryId: string) => `${view}|${categoryId}`;
+function parseEditKey(key: string): { view: View; categoryId: string } {
+  const at = key.indexOf("|");
+  return { view: key.slice(0, at) as View, categoryId: key.slice(at + 1) };
+}
+
+/** The line a lens edits: Mío my personal lines, Hogar household lines; Todo edits none. */
+const scopeOf = (view: View) => (view === "personal" ? "personal" : "household");
+
 type Mode = "month" | "year";
+
+/** "No plan yet" speaks of the lens's own lines (pages/budget.md "Per lens"). */
+const NO_PLAN_YET = {
+  personal: "budget.noPlanYetPersonal",
+  household: "budget.noPlanYet",
+  combined: "budget.noPlanYetCombined",
+} as const satisfies Record<View, string>;
 
 /** Presupuesto: the plan-vs-real matrix (pages/budget.md, REQ-28). */
 export function BudgetPage() {
@@ -51,6 +71,10 @@ export function BudgetPage() {
   const [mode, setMode] = useState<Mode>("month");
   const [copying, setCopying] = useState(false);
   const year = monthParts(month).year;
+  const readOnly = view === "combined";
+  // The lens now, for answers that arrive after a switch.
+  const lensNow = useRef(view);
+  lensNow.current = view;
 
   const matrix = useQuery({
     queryKey: [...budgetKey, "matrix", { year, view }],
@@ -64,12 +88,14 @@ export function BudgetPage() {
   // Moves focus after an edit (Q-ui-budget-matrix-4): rows the user collapsed are skipped.
   const grid = useRef<ReportGridHandle | null>(null);
   const editor = usePlannedEdit({
-    commit: async (categoryId, amount): Promise<CommitResult> => {
+    commit: async (key, amount): Promise<CommitResult> => {
+      const { view: sentIn, categoryId } = parseEditKey(key);
       try {
-        await api.budget.set({ period: month, categoryId, scope: SCOPE, amount });
+        await api.budget.set({ period: month, categoryId, scope: scopeOf(sentIn), amount });
       } catch (raw) {
         const f = writeFailure(raw, t);
-        if (f.kind === "invalid") return { status: "invalid", message: f.message };
+        // Its matrix is gone (another lens): the message is a toast, no input reopens (R7).
+        if (f.kind === "invalid" && sentIn === lensNow.current) return { status: "invalid", message: f.message };
         if (f.kind === "notAvailable") notAvailableToast(t);
         else toast.error(f.message);
         return { status: "failed" };
@@ -85,9 +111,11 @@ export function BudgetPage() {
   useEffect(() => discard(), [month, discard]);
 
   /** pages/budget.md "Saving": where focus goes once an edit closes. */
-  const moveFocusAfterEdit = (key: string, why: CloseReason) => {
+  const moveFocusAfterEdit = (editedKey: string, why: CloseReason) => {
     const handle = grid.current;
     if (!handle || why === "blur") return; // after a blur, focus is wherever the user put it
+    const { view: editedIn, categoryId: key } = parseEditKey(editedKey);
+    if (editedIn !== lensNow.current) return; // its cell is not shown (R7): focus stays
     const step = why === "enter" || why === "tab" ? 1 : why === "shiftTab" ? -1 : 0;
     const rows = matrix.data?.rows ?? [];
     const categories = new Set(rows.map((r) => r.category.id));
@@ -122,7 +150,7 @@ export function BudgetPage() {
   };
 
   const dto = matrix.data;
-  const columns = useMatrixColumns(mode, month, dto, editor);
+  const columns = useMatrixColumns(mode, month, view, dto, editor);
   const { rows, summaryRows } = useMemo(() => gridRows(dto, t), [dto, t]);
 
   const m = monthParts(month).month - 1;
@@ -130,12 +158,12 @@ export function BudgetPage() {
     mode === "month" && !!dto && dto.rows.every((r) => !r.months[m] || isZero(r.months[m].planned));
 
   const onCellKey = (e: KeyboardEvent, at: { rowKey: string; columnId: string }) => {
-    if (at.columnId !== "planned" || e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (readOnly || at.columnId !== "planned" || e.metaKey || e.ctrlKey || e.altKey) return false;
     if (e.key !== "Enter" && !DIGIT.test(e.key)) return false;
     const row = dto?.rows.find((r) => r.category.id === at.rowKey);
     if (!row) return false; // summary rows have no editor
     e.preventDefault();
-    editor.start(at.rowKey, plannedSeed(row.category.isGroup, row, m), e.key === "Enter" ? undefined : e.key);
+    editor.start(editKey(view, at.rowKey), plannedSeed(row.category.isGroup, row, m), e.key === "Enter" ? undefined : e.key);
     return true;
   };
 
@@ -157,20 +185,32 @@ export function BudgetPage() {
         </ToggleGroup>
         <PeriodStepper month={month} onChange={setMonth} unit={mode} disabled={notAvailable} />
         {mode === "month" && (
-          <Button
-            variant="outline"
-            className="ml-auto"
-            onClick={() => void copy()}
-            disabled={notAvailable || copying}
-            aria-busy={copying || undefined}
-          >
-            {t("budget.copy")}
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {readOnly && <span className="text-muted-foreground text-xs">{t("budget.copyCombined")}</span>}
+            <Button
+              variant="outline"
+              // Todo edits no line: never native `disabled` (R4), the reason line says why.
+              onClick={() => !readOnly && void copy()}
+              disabled={notAvailable || copying}
+              aria-disabled={readOnly || undefined}
+              aria-busy={copying || undefined}
+            >
+              {t("budget.copy")}
+            </Button>
+          </div>
         )}
       </header>
       {dto && <ExcludedNotice report={dto} period={String(dto.year)} />}
+      {readOnly && (
+        <p className="text-muted-foreground flex items-center gap-2 text-sm">
+          <Info aria-hidden className="size-4 shrink-0" />
+          {t("budget.combinedNotice")}
+        </p>
+      )}
       {noPlanYet && (
-        <p className="text-muted-foreground text-sm">{t("budget.noPlanYet", { period: names.inText(month) })}</p>
+        <p className="text-muted-foreground text-sm">
+          {t(NO_PLAN_YET[view], { period: names.inText(month) })}
+        </p>
       )}
       {failure && !notAvailable && (
         // A failed load, or a failed refetch above the matrix it leaves in place (F3).
@@ -226,6 +266,7 @@ function gridRows(dto: BudgetMatrixDto | undefined, t: TFunction) {
 function useMatrixColumns(
   mode: Mode,
   month: string,
+  view: View,
   dto: BudgetMatrixDto | undefined,
   editor: ReturnType<typeof usePlannedEdit>,
 ): ReportGridColumn<MatrixRowData>[] {
@@ -238,8 +279,16 @@ function useMatrixColumns(
     const year = monthParts(month).year;
     const now = currentMonth();
     if (mode === "month") {
-      const editing = { editFor, start, change, commit, cancel, discard };
-      return monthColumns({ t, month, monthInText: names.inText(month), currency, editor: editing });
+      const editing = {
+        editFor: (categoryId: string) => editFor(editKey(view, categoryId)),
+        start: (categoryId: string, seed: string, initial?: string) => start(editKey(view, categoryId), seed, initial),
+        change,
+        commit,
+        cancel,
+        discard,
+      };
+      const readOnly = view === "combined";
+      return monthColumns({ t, month, monthInText: names.inText(month), currency, editor: editing, readOnly });
     }
     return yearColumns({
       t,
@@ -250,5 +299,5 @@ function useMatrixColumns(
       monthInText: (i) => names.inText(addMonths(`${year}-01`, i)),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, month, currency, t, editFor, start, change, commit, cancel, discard]);
+  }, [mode, month, view, currency, t, editFor, start, change, commit, cancel, discard]);
 }
