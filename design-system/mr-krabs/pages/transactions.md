@@ -326,7 +326,11 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   Gasto only and En cuotas shows no Compartir. On En cuotas, Compartir follows the cuotas fields
   in tab order; the shares sum to price plus interest (the card leg, C0b), so the split preview
   is asked only after `installment_plan_preview` answers, with its `total` as the amount (the
-  text Rust returned, sent back as typed: no TS arithmetic); installments are create-only
+  text Rust returned, sent back as typed: no TS arithmetic). The split preview is asked again
+  each time the installment preview answers with a new `total` (Precio, Cuotas, Valor cuota or
+  the first due month changed). While the installment preview has no answer or answers an error
+  or `NOT_IMPLEMENTED`, the split preview is not asked and the Partes region shows, in place of
+  the remainder line, "Corrige las cuotas para repartirlas."; installments are create-only
   (M4/DEC-109), so the Edit bullet below does not apply to them *(proposed, DEC-203)*.
 - **Pagó** (payer, derived, never chosen — DEC-200 Q3): `text-xs` member dot + "Pagó {nombre}"
   after the Cuenta field, from the account's owner (`AccountDto.ownerMemberId` → `members`).
@@ -348,12 +352,13 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     the payer's name. A participant row: name + `text-xs text-muted-foreground` "Por cobrar"
     (their part goes to the payer's receivable, DEC-201 Q5) + a ghost icon button `X`
     (`aria-label` "Quitar a {nombre}").
-  - **Partes iguales:** each row has a checkbox "Participa" (checked by default for both
-    members and every participant added); the amount column shows Rust's part (`parts[].amount
-    .display`) for checked rows, "—" for unchecked. Checked rows are sent, without `value` (C0:
-    omitted for `equal`); unchecked rows are not sent. An unchecked participant row is the form's
-    shape check (DEC-203 Q11.5, no request): Guardar shows under that row "Marca Participa o quita
-    a esta persona." and focus goes to its checkbox *(proposed, DEC-203)*.
+  - **Partes iguales:** each **member** row has a checkbox "Participa" (checked by default); a
+    participant row has none: a person added takes an equal piece, and its `X` takes them out.
+    The amount column shows Rust's part (`parts[].amount.display`) for checked member rows and
+    every participant row, "—" for an unchecked member. Checked member rows and every participant
+    row are sent, without `value` (C0: omitted for `equal`); an unchecked member row is not sent
+    (a member may take no part, DEC-203 Q11.5). Nothing about the rows is checked in TS (Q-5 e)
+    *(proposed, DEC-203)*.
   - **Porcentaje:** each row has a text input (`inputMode="decimal"`, width 5rem, suffix "%",
     es-CL text as typed: "33,33") and shows Rust's amount beside it. An empty input is sent as
     no value (0 %).
@@ -439,11 +444,9 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   shows Atribuir a again on "Nadie".
 - **External participant rules** (DEC-203 Q11.5): a participant row with 0 in Porcentaje or
   Montos fijos (empty or 0) is Rust's `VALIDATION` on that row — "Quita a esta persona o
-  asígnale un monto." under the row. In Partes iguales an unchecked participant row is sent
-  with `value` "0" (C0 omits `value` for a part that takes an equal piece; "0" in equal mode
-  marks a person out — a requirement on K1, cross-slice item q), so the same Rust
-  `VALIDATION` names it, under the row "Marca Participa o quita a esta persona."; no split rule
-  is checked in TS (Q-5 e). A member row may be 0 *(proposed, DEC-203)*.
+  asígnale un monto." under the row. In Partes iguales a participant row always takes an
+  equal piece (it has no "Participa" checkbox; its `X` takes the person out), so it has no zero
+  case; no split rule is checked in TS (Q-5 e). A member row may be 0 *(proposed, DEC-203)*.
 - **Reimbursed external share** (DEC-203 Q11.3): deleting the entry is Rust's `CONFLICT`:
   `toast.error` "No se puede eliminar: ya hay un reembolso de una de sus partes. Elimina primero
   el reembolso." and the row stays. The delete of an entry with shares is not optimistic: its
@@ -513,11 +516,12 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   filter are not rendered until it answers; nothing reflows under the user's focus (they sit
   below the focused field or in the header). Guardar is `aria-disabled` while `app_bootstrap`
   is pending on a Gasto or En cuotas, so an edit never resends without its split
-  *(proposed, DEC-203)*. If `app_bootstrap` fails, Guardar stays `aria-disabled` only on a
-  Gasto from a personal account (and on En cuotas once C0b carries its split) — the cases that
-  could be shared; a household-account Gasto saves as usual — and the dialog shows the form-level `ErrorAlert` "No se pudieron cargar los miembros." with an
+  *(proposed, DEC-203)*. If `app_bootstrap` fails, Guardar stays `aria-disabled` on every Gasto
+  and En cuotas except a **new** Gasto from a household account: an edit's `tx_update` replaces
+  split and attribution, so saving without the fields would clear what is stored, and a new
+  personal Gasto could be shared — and the dialog shows the form-level `ErrorAlert` "No se pudieron cargar los miembros." with an
   outline "Reintentar"; when the retry answers, focus stays where it is (on Reintentar, which
-  then unmounts → Guardar, R11 c) *(proposed, DEC-203)*.
+  then unmounts → Guardar, R11 a) *(proposed, DEC-203)*.
 - Partes region states: see "the preview" above. Saving: as the M1 dialog (R4).
 - `participant_list` failing: the combobox offers no suggestions and still accepts a new name.
 - Member filter on a page with no matching entries: the list's empty state "No hay movimientos
@@ -544,12 +548,12 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 | missing | Faltan {monto} | {amount} left to assign |
 | excess | Sobran {monto} | {amount} over the total |
 | fill amount | Completa el monto para repartirlo. | Enter the amount to split it. |
+| fix installments | Corrige las cuotas para repartirlas. | Fix the installments to split them. |
 | preview n/a | Vista previa aún no disponible. | Preview not available yet. |
 | preview error | No se pudo calcular el reparto. | The split could not be calculated. |
 | household account | Los gastos de una cuenta del hogar ya son del hogar; no se comparten. | Expenses from a household account already belong to the household; they are not shared. |
 | fixed mismatch | Las partes no suman el total; revisa la línea de total. | The shares don't add up to the total; check the total line. |
 | participant zero | Quita a esta persona o asígnale un monto. | Remove this person or give them an amount. |
-| participant unchecked | Marca Participa o quita a esta persona. | Tick Included or remove this person. |
 | nobody to share with | Agrega a alguien para compartir o apaga Compartir. | Add someone to share with, or turn Share off. |
 | type cannot share | Solo los gastos se comparten; apaga Compartir para guardar. | Only expenses can be shared; turn Share off to save. |
 | members failed | No se pudieron cargar los miembros. | Members could not be loaded. |
@@ -574,7 +578,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 ## Keyboard
 
 - Tab order in the dialog: Cuenta → Categoría → Monto → Fecha → Descripción → Compartir →
-  (mode group → each row: Participa or the value input, then its `X` → Agregar a alguien) →
+  (mode group → each row: Participa (member rows) or the value input, then its `X` → Agregar a alguien) →
   Atribuir a (when shown) → Nota → Cancelar → Guardar. The remainder line is not a tab stop.
 - The mode group is one tab stop (Radix ToggleGroup single: ← → move focus, Space or Enter
   selects). Space toggles Compartir and Participa.
@@ -619,6 +623,9 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   *(approved, M4/DEC-115)*): only the answer for the current Cuenta, Monto, mode and rows is
   shown; a **stale** answer (for values changed since) is dropped; the last answer stays with
   `aria-busy` until the current one arrives, so the amounts do not flash while typing.
+  On En cuotas the answer is also keyed on the installment preview's `total` it was asked with:
+  an answer for a previous total (Precio, Cuotas or Valor cuota changed since) is dropped
+  *(proposed, DEC-203)*.
 - **Members or participants change while the dialog is open** (sync, another window): the rows
   already on screen stay as they are and are sent; Rust answers `VALIDATION` if one is no longer
   valid (shown on that row).

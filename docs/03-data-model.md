@@ -145,14 +145,17 @@ Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE 
 Accounts kept on the partner's own Mac as `private` never exist on my device (filtered at sync, see [05](05-sync.md)). Accounts I enter for my partner live on my Mac like mine (DEC-201 Q4) *(proposed, DEC-203)*.
 
 Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
-- Only entries paid from a **personal** account can be shared — an expense paid from one
-  personal account (its account leg) whose category legs net above zero (a friend's part posts to
-  "Por cobrar" as well); an entry on a household account is already household data.
+- Only entries paid from a **personal** account can be shared — an **expense** (`classify` gives
+  `Expense`: no negative category leg) paid from one personal account (its account leg) (a
+  friend's part posts to "Por cobrar" as well); a mixed entry with a refund leg, an income or a
+  transfer is `VALIDATION` (S1's `NotAnExpense`, Q-10 a); an entry on a household account is
+  already household data.
 - In Personal, the **category legs** of a shared entry are scaled to my share **together**
   (Q-5 d, as V1's `Portion::apply` does): their total is split among the members by weight with
   `Money::allocate`, and each member's amount is spread over the legs, so my pieces add up
   exactly to my allocation (two legs of 1 shared 1 / 1 give each member 1). A refund (negative)
-  leg falls back to allocating each leg by weight; every member weight 0 gives me 0 on every leg.
+  leg, possible only on unshared data scaled by attribution or a rule's weights, falls back to
+  allocating each leg by weight; every member weight 0 gives me 0 on every leg.
   **Balances are never scaled** — an account's
   balance is its balance in every view. With other currencies, each leg is converted once
   (ADR-0014), then scaled.
@@ -173,8 +176,8 @@ already holds these tables; M3 adds one column (`account.system_role`).
 - **Members.** Exactly two per household; the second is added on one Mac with no device (ADR-0015).
   `member.color` holds a token name (`member-a` / `member-b`), never hex; the hyphenated name
   maps to the wire value `member_a` / `member_b` (C0). household_create gives me member_a;
-  `member_add` takes a colour not in use (the form presets it; a colour in use is
-  `VALIDATION`); `member_update` with the other member's colour swaps both in one write
+  `member_add` takes a colour not in use (the form presets it and disables the taken one; a
+  colour in use is `VALIDATION`, Q-m3-contract-2-3); `member_update` with the other member's colour swaps both in one write
   (`pages/settings.md`); the two never share a colour (a `null` from before M3 is read as
   `member_a`) *(proposed, DEC-203)*.
 - **Shares** (`entry_share`). A shared entry's split is stored **only as amounts**: one row per

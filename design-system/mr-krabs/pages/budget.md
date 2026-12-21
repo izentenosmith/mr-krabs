@@ -315,14 +315,19 @@ Everything not stated here is the matrix as above.
   {mes}…", in Hogar the M2 sentence, in Todo the M2 sentence without "Escribe un monto en
   Planificado" (nothing is editable there): "Aún no hay presupuesto para {mes}. Cambia a Mío u
   Hogar para escribir montos o copiar el mes anterior."
-- **Copiar mes anterior** copies only the lens's own lines (DEC-202 Q7: each lens edits its own
-  lines): in Mío my personal lines, in Hogar household lines, sending `budget_copy_month {view}`
-  — C0b's `BudgetCopyInput.view` (Q-m3-design-system-4 → A; the merged contract has no such
-  field and would drop it silently). Until C0b merges, the page sends no `view` and keeps M2's
-  Copiar as it is (household lines and my personal lines) in Mío and Hogar. In Todo, where
+- **Copiar mes anterior** depends on C0b's `BudgetCopyInput.view` (Q-m3-design-system-4 → A;
+  the merged contract has no such field and would drop it silently):
+  - **Until C0b merges**, the page sends no `view` and keeps M2's Copiar as it is in Mío and
+    Hogar: it copies household lines and my personal lines, and its toast counts every copied
+    line (M2's text).
+  - **Once C0b merges**, it copies only the lens's own lines (DEC-202 Q7: each lens edits its own
+    lines), in Mío my personal lines, in Hogar household lines, sending `budget_copy_month
+    {view}`, and its toast counts the lens's copied lines. If Rust answers `NOT_IMPLEMENTED`
+    (C0b merged, K1 not yet), the not-available toast shows (MASTER §7.2) and nothing is copied. In Todo, where
   nothing is editable, it is `aria-disabled` (R4: never native `disabled`), described by
   (`aria-describedby`, MASTER §5.1 "Disabled with a reason") a visible `text-xs
-  text-muted-foreground` reason line beside it, "Cambia a Mío u Hogar para copiar." Its toast counts the lens's copied lines *(proposed, DEC-203)*.
+  text-muted-foreground` reason line beside it, "Cambia a Mío u Hogar para copiar."
+  *(proposed, DEC-203)*
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)

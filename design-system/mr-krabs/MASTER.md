@@ -288,7 +288,7 @@ One target per case *(proposed, DEC-203)*:
   replaced; the old row or cell is not restored when the answer arrives.
 - The switch announces nothing: the checked state is the announcement.
 
-**Disabled with a reason** *(proposed, DEC-203)*: an `aria-disabled` control whose reason shows
+**Disabled with a reason** *(approved, DEC-216)*: an `aria-disabled` control whose reason shows
 as a visible line (budget's Copiar in Todo, settle-up's Saldar and Registrar reembolso) names
 that line with `aria-describedby`, so a screen reader reads the reason with the control.
 

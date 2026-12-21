@@ -140,8 +140,11 @@ and any added by other milestones) are unchanged; this adds rows to the existing
     member dot at 12px plus its name: "Magenta" (`member_a`, token `member-a`) and "Azul pizarra" (`member_b`, token
     `member-b`).
     Adding the partner presets the colour me does not hold (`member_b` when me is `member_a` or
-    `null`). Editing presets the member's own colour.
-  - **Choosing the colour the other member holds** shows under the group, in
+    `null`), and the colour me holds is `aria-disabled`, described by (MASTER "Disabled with a
+    reason") a `text-xs text-muted-foreground` line "{yo} ya usa este color." (Q-m3-design-system-6
+    Q-6 b = Q-m3-contract-2-3: `member_add` with a colour in use is `VALIDATION`). Editing presets
+    the member's own colour.
+  - **Editing: choosing the colour the other member holds** shows under the group, in
     `text-xs text-muted-foreground`, "{otro} pasará a usar {color}." and on save the two members
     swap colours: a requirement on K1 (`member_update` with the other member's colour swaps both
     in one write), sent to the nexus as a cross-slice finding. The two members never share a
@@ -182,6 +185,7 @@ and any added by other milestones) are unchanged; this adds rows to the existing
 | colour a | Magenta | Magenta |
 | colour b | Azul pizarra | Slate blue |
 | swap note | {otro} pasará a usar {color}. | {other} will use {colour}. |
+| colour taken | {yo} ya usa este color. | {me} already uses this colour. |
 | third member | El hogar ya tiene dos miembros. | The household already has two members. |
 | cancel / save / close | Cancelar / Guardar / Cerrar | Cancel / Save / Close |
 

@@ -76,8 +76,9 @@ never reimbursements. New DTOs, as C0 names them: `SplitDto { mode, shares[Share
 participantName: string | null, amount, settledEntryId: string | null }` (every key present,
 nullable, as `bindings.ts` has it) *(proposed, DEC-203)*. C0b adds (Q-m3-design-system-4 → A):
 `BudgetCopyInput.view?`, `ReceivableDto.ownerMemberId`, `InstallmentPurchaseInput.split?` (its
-shares sum to price plus interest, the card leg) and `RuleSplitDto.mode` (derived by Rust from
-the weights) *(proposed, DEC-203)*.
+shares sum to price plus interest, the card leg) `RuleSplitDto.mode` (derived by Rust from
+the weights) and `RuleSplitPartDto.weightText` (the weight's exact es-CL text, to seed an edit;
+Q-7 a) *(proposed, DEC-203)*.
 `tx_update` **replaces** split and attribution: an omitted `split` / `attributedMemberId` means
 unshared / unattributed (DEC-203 Q11: an edit resends the split). A `tx_update` that removes or changes a reimbursed share is `CONFLICT`, as deleting the
 entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer

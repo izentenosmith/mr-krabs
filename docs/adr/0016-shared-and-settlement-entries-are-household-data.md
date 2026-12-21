@@ -17,9 +17,10 @@ over-share whole accounts to split one dinner.
 - A **shared entry** (an expense with `entry_share` rows) and a **settlement** (`kind =
   settlement`) are **household data**: the M7 sender sends the entry, its category legs and its
   shares (members and external participants) whatever the paying account's visibility.
-- The **account leg** is sent only when its account is `shared_full`. Otherwise the partner's
-  device receives the entry without that leg and shows "Pagó {A}" with no account — the payer is
-  `journal_entry.payer_member_id`, not the account.
+- The **account leg's account** reaches the partner only when it is `shared_full`. A shared
+  entry paid from a `private` or `shared_summary` account never arrives without a leg: how it
+  arrives balanced with that account withheld is M7's design, bound by the invariant below. The
+  partner shows "Pagó {A}" from `journal_entry.payer_member_id`, which needs no account.
 - **A settlement's amount and direction reach the partner** whatever the two accounts'
   visibility: without them the partner's settle-up balance could never move. How M7 carries them
   when neither account is `shared_full` is M7's decision (an entry-level amount with the two

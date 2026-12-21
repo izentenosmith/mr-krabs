@@ -8,8 +8,8 @@
 Overrides and extends [MASTER.md](../MASTER.md). Data (C0's names): `settle_up_summary` →
 `SettleUpDto {balances[], entries[], receivables[]}`; `settlement_create {input: {fromAccountId,
 toAccountId, amount, date, description?}}` and `reimbursement_create {input: {participantId,
-shareIds[], toAccountId, date, description?}}` → `TxDetailDto`; `account_list` (personal
-accounts and their owners), `app_bootstrap` → `members`, `me`. Every amount is a `display` from
+shareIds[], toAccountId, date, description?}}` → `TxDetailDto`; `account_list {view: "combined"}`
+(both members' personal accounts and their owners, whatever the lens; Q-9 a), `app_bootstrap` → `members`, `me`. Every amount is a `display` from
 Rust; the page adds, subtracts and converts nothing (CLAUDE.md rule 5).
 
 ## Layout
@@ -71,10 +71,9 @@ Liquidar cuentas                                                   [Registrar pa
   members) *(proposed, DEC-203)*; under it, the group's open shares (date, description, amount).
   With none: "Nadie te debe nada." The "Por cobrar" account balances themselves are in the
   sidebar (MASTER §5.1) and Patrimonio; this card shows the shares behind them. A "Por cobrar"
-  account is `shared_summary` (DEC-211): on the partner's own Mac (M7) it is a balance snapshot
-  with no postings, so a group whose account is a snapshot here shows no "Registrar reembolso"
-  and reads `text-xs text-muted-foreground` "Lo registra {dueño}." *(proposed, DEC-203;
-  DEC-211)*. When the group owner has no live personal account in the group's currency (Hacia
+  account is `shared_summary` (DEC-211); in M3 both members live on one Mac, so no account is a
+  snapshot and either member can record a reimbursement into any group (Q-8 b). How a snapshot
+  group shows on the partner's own Mac is M7's *(proposed, DEC-203; DEC-211)*. When the group owner has no live personal account in the group's currency (Hacia
   would be empty), "Registrar reembolso" is `aria-disabled`, described by (`aria-describedby`) a
   `text-xs text-muted-foreground` line "{dueño} no tiene una cuenta personal activa en {moneda};
   crea una para registrar el reembolso." ("No tienes…" when the owner is me)
@@ -175,7 +174,6 @@ Liquidar cuentas                                                   [Registrar pa
 | even (in a sentence) | están a mano | you're even |
 | no account (me) | No tienes una cuenta personal activa en {moneda}; crea una para registrar el pago. | You have no active personal account in {currency}; create one to record the payment. |
 | no owner account | {dueño} no tiene una cuenta personal activa en {moneda}; crea una para registrar el reembolso. | {owner} has no active personal account in {currency}; create one to record the reimbursement. |
-| owner records it | Lo registra {dueño}. | {owner} records it. |
 | whole shares only | Solo partes completas; los reembolsos parciales no están disponibles. | Whole shares only; partial reimbursements are not available. |
 | none chosen | Elige al menos una parte. | Choose at least one share. |
 | reimbursement default | Reembolso de {participante} | Reimbursement from {participant} |
