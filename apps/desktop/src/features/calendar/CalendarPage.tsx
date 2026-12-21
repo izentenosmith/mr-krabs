@@ -6,6 +6,7 @@ import { api, type NewTxInput, type View } from "@mr-krabs/api-client";
 import { LoadError } from "@/components/LoadError";
 import { GridPage } from "@/components/treegrid/GridRegion";
 import { NotAvailable } from "@/components/NotAvailable";
+import { PageTitle } from "@/components/PageTitle";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
 import type { ReportGridHandle } from "@/components/report/ReportGrid";
@@ -66,7 +67,7 @@ export function CalendarPage() {
   return (
     <GridPage>
       <header className="flex h-11 items-center gap-3">
-        <h2 className="text-xl font-semibold">{t("calendar.title")}</h2>
+        <PageTitle>{t("calendar.title")}</PageTitle>
         <div className="ml-auto">
           <PeriodStepper month={month} onChange={setMonth} disabled={notAvailable && !calendar.data} />
         </div>
@@ -84,7 +85,7 @@ export function CalendarPage() {
       )}
       {calendar.data ? (
         <>
-          <ExcludedNotice excluded={calendar.data.excluded} period={names.inText(month)} />
+          <ExcludedNotice report={calendar.data} period={names.inText(month)} />
           {hasNoAmounts(calendar.data) && calendar.data.excluded.length === 0 && (
             <p className="text-muted-foreground text-sm">{t("calendar.noAmounts", { month: names.inText(month) })}</p>
           )}

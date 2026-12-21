@@ -47,3 +47,44 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
     throw ApiError.from(e);
   }
 };
+
+/** A filter for the shell's file dialog, e.g. `{ name: "CSV", extensions: ["csv", "txt"] }`. */
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
+
+/**
+ * `dialog_open_file` (docs/04 "Shell-only"): the path of one file the user picked, or `null`
+ * when they cancelled. The picker is convenience, not a boundary: any webview code can send a
+ * command any path, so Rust treats the path as untrusted input (bounded read, regular file).
+ */
+export type OpenFile = (options?: { filters?: FileFilter[] }) => Promise<string | null>;
+
+/** Inside the Tauri app: the native open dialog (`tauri-plugin-dialog`, `dialog:allow-open`). */
+export const tauriOpenFile: OpenFile = async (options = {}) => {
+  try {
+    // Inside the try: a failed plugin load reaches the caller as an ApiError too.
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({ multiple: false, directory: false, filters: options.filters });
+    return typeof picked === "string" ? picked : null;
+  } catch (e) {
+    // The dialog failed on this machine (a denied permission, a chunk that did not load): not the
+    // core connection, which is what TRANSPORT means. Plugin rejections are strings (INTERNAL).
+    throw e instanceof Error ? new ApiError("INTERNAL", e.message) : ApiError.from(e);
+  }
+};
+
+/** No picker: what `createApi` uses unless its transport passes one (it never prompts by default). */
+export const noOpenFile: OpenFile = async () => null;
+
+/**
+ * Dev only (devserver over HTTP, Q-ui-fx-networth-2): a browser cannot hand a path to the
+ * server, so the developer types a path on the devserver's machine. Empty or cancelled → null.
+ */
+export function createPromptOpenFile(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): OpenFile {
+  return async () => {
+    const path = prompt("Path of the file on the dev server's machine")?.trim();
+    return path ? path : null;
+  };
+}

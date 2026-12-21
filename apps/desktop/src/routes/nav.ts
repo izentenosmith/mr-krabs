@@ -1,4 +1,14 @@
-import { ArrowLeftRight, CalendarDays, FolderTree, LayoutDashboard, Repeat, Table2, type LucideIcon } from "lucide-react";
+import {
+  ArrowLeftRight,
+  CalendarDays,
+  Coins,
+  FolderTree,
+  Landmark,
+  LayoutDashboard,
+  Repeat,
+  Table2,
+  type LucideIcon,
+} from "lucide-react";
 import type { LinkProps } from "@tanstack/react-router";
 
 import type { esCL } from "@/i18n/es-CL";
@@ -21,4 +31,6 @@ export const navItems: NavItem[] = [
   { to: "/calendar", labelKey: "shell.calendar", icon: CalendarDays },
   { to: "/categories", labelKey: "shell.categories", icon: FolderTree },
   { to: "/recurring", labelKey: "shell.recurring", icon: Repeat },
+  { to: "/net-worth", labelKey: "shell.netWorth", icon: Landmark },
+  { to: "/rates", labelKey: "shell.rates", icon: Coins },
 ];

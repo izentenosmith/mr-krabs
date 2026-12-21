@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { Settings } from "lucide-react";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
 import { LaunchBanner } from "@/features/recurring/LaunchBanner";
@@ -75,7 +76,21 @@ export function AppLayout() {
           </ul>
         </nav>
         <AccountsSidebarContainer />
-        <LanguageToggle className="mt-auto self-end" />
+        {/* MASTER §5.4: Ajustes is a ghost icon button on the footer line, before the language toggle. */}
+        <div className="mt-auto flex items-center justify-end gap-1">
+          <Link
+            to="/settings"
+            aria-label={t("shell.settings")}
+            title={t("shell.settings")}
+            className="hover:bg-accent inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            // One text colour per state: two on one element would let CSS order decide.
+            activeProps={{ className: "bg-accent text-foreground" }}
+            inactiveProps={{ className: "text-muted-foreground" }}
+          >
+            <Settings aria-hidden className="size-4" />
+          </Link>
+          <LanguageToggle />
+        </div>
       </aside>
       <main
         ref={main}

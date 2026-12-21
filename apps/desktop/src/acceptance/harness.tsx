@@ -76,10 +76,14 @@ export const testQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 
 /** Renders the whole app at `path`; pass `qc` to inspect or seed the query cache. */
-export function renderApp(path = "/", qc: QueryClient = testQueryClient()) {
+export function renderApp(
+  path = "/",
+  qc: QueryClient = testQueryClient(),
+  history = createMemoryHistory({ initialEntries: [path] }),
+) {
   return render(
     <QueryClientProvider client={qc}>
-      <App history={createMemoryHistory({ initialEntries: [path] })} />
+      <App history={history} />
     </QueryClientProvider>,
   );
 }

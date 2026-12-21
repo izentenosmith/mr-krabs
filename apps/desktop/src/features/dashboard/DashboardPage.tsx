@@ -7,6 +7,7 @@ import { api, type BreakdownDto, type CashFlowDto, type View } from "@mr-krabs/a
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
+import { PageTitle } from "@/components/PageTitle";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
 import { PeriodStepper } from "@/components/report/PeriodStepper";
 import { isZero } from "@/components/report/ReportAmount";
@@ -122,9 +123,7 @@ export function DashboardPage() {
   return (
     <section className="flex flex-col gap-6">
       <header className="flex h-11 items-center gap-3">
-        <h2 tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
-          {t("dashboard.title")}
-        </h2>
+        <PageTitle>{t("dashboard.title")}</PageTitle>
         <div className="ml-auto">
           <PeriodStepper
             month={month}
@@ -160,7 +159,7 @@ export function DashboardPage() {
               notice={
                 <>
                   {cashFlowAlert}
-                  <ExcludedNotice excluded={cashFlow.data.excluded} period={windowText} />
+                  <ExcludedNotice report={cashFlow.data} period={windowText} />
                 </>
               }
               months={cashFlow.data.months}
@@ -172,7 +171,7 @@ export function DashboardPage() {
             />
           ) : (
             <>
-              <ExcludedNotice excluded={cashFlow.data.excluded} period={windowText} />
+              <ExcludedNotice report={cashFlow.data} period={windowText} />
               <Empty />
             </>
           )
@@ -193,7 +192,7 @@ export function DashboardPage() {
         )}
         {spending.data ? (
           <>
-            <ExcludedNotice excluded={spending.data.excluded} period={names.inText(month)} />
+            <ExcludedNotice report={spending.data} period={names.inText(month)} />
             {spendingIsEmpty(spending.data) ? <Empty /> : <SpendingByGroup spending={spending.data} month={month} />}
           </>
         ) : spendingNotAvailable ? (
