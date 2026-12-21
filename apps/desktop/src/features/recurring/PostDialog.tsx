@@ -62,6 +62,8 @@ export function PostDialog({
   const [message, setMessage] = useState<FormMessage>();
   const [busy, setBusy] = useState(false);
   const group = useRef<HTMLFieldSetElement>(null);
+  /** The candidate the last Vincular VALIDATION answered: its message explains that candidate. */
+  const answered = useRef<string | null>(null);
   const items = candidates.status === "ok" ? candidates.items : [];
 
   // A chosen candidate the latest answer no longer offers: back to a new entry, with the
@@ -70,12 +72,15 @@ export function PostDialog({
   useEffect(() => {
     if (!chosenGone) return;
     const inside = !!group.current?.contains(document.activeElement);
+    // When the refetch follows a Vincular VALIDATION for this candidate, that answer's message
+    // stays: it says why (recurring.md; a940d86, D1 F1). Otherwise — a Registrar answer, or a
+    // candidate chosen after the answer — the candidate-gone line says what happened (D1 F17).
+    const explained = answered.current === choice;
+    answered.current = null;
     setChoice(NEW);
-    // After a Vincular VALIDATION ("ya está vinculado", or a code with its own copy such as
-    // notCandidate) that answer's message stays: it says why (a940d86, recurring.md; D1 F1).
-    setMessage((m) => (m && ("key" in m ? m.key === "alreadyLinked" : m.code === "VALIDATION") ? m : { key: "candidateGone" }));
+    setMessage((m) => (explained && m ? m : { key: "candidateGone" }));
     if (inside) queueMicrotask(() => group.current?.querySelector<HTMLInputElement>("input:checked")?.focus());
-  }, [chosenGone]);
+  }, [chosenGone, choice]);
 
   const linking = choice !== NEW;
   const submit = async (e: React.FormEvent) => {
@@ -84,11 +89,13 @@ export function PostDialog({
     setBusy(true);
     setFieldErrors({});
     setMessage(undefined);
+    answered.current = null;
     try {
       if (linking) await onLink(choice);
       else await onPost(amount, date);
     } catch (raw) {
       const error = ApiError.from(raw);
+      if (linking && error.code === "VALIDATION") answered.current = choice;
       const fields = error.fields ?? {};
       const amountKey = fields.amount ?? fields["amount.amount"];
       const dateKey = fields.date;

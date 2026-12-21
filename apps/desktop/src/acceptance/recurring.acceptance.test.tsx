@@ -853,6 +853,44 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument();
   });
 
+  it("D1 F17: a Registrar VALIDATION message does not hide a later candidate-gone (only a Vincular answer's refetch keeps it)", async () => {
+    const qc = testQueryClient();
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+    renderApp("/recurring", qc);
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    const dialog = await openPost(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(
+      await within(dialog).findByText("Primero registra u omite la fecha pendiente más antigua de esta regla"),
+    ).toBeInTheDocument();
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    api.recurring.candidates.mockResolvedValue([]);
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
+    expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
+  });
+
+  it("D1 F17: after a Vincular answer, choosing another candidate that later disappears says it is gone", async () => {
+    const qc = testQueryClient();
+    const other = { ...candidate, id: "tx-enel-2", date: "2026-11-14", description: "ENEL OTRO" };
+    api.recurring.candidates.mockResolvedValue([candidate, other]);
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
+    renderApp("/recurring", qc);
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    const dialog = await openPost(1);
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    expect(
+      await within(dialog).findByText(
+        "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByLabelText("14 nov · ENEL OTRO · -$58.200"));
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
+    expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
+  });
+
   it("AC7: Omitir NOT_FOUND closes with its toast", async () => {
     await page();
     fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
