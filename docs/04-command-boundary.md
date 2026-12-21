@@ -72,8 +72,12 @@ a transfer between the paying account owner's own accounts (DEC-201 Q5: `checkin
 `Por cobrar −x`). Both carry `isSettlement` true (C0: "a settlement between members or a
 reimbursement from a friend"); the members' settle-up balance counts only `settlement` entries,
 never reimbursements. New DTOs, as C0 names them: `SplitDto { mode, shares[ShareDto] }` (on
-`TxDetailDto.split`) and `ShareDto { id, memberId?, participantId?, participantName?, amount,
-settledEntryId? }` *(proposed, DEC-203)*.
+`TxDetailDto.split`) and `ShareDto { id, memberId: string | null, participantId: string | null,
+participantName: string | null, amount, settledEntryId: string | null }` (every key present,
+nullable, as `bindings.ts` has it) *(proposed, DEC-203)*. C0b adds (Q-m3-design-system-4 → A):
+`BudgetCopyInput.view?`, `ReceivableDto.ownerMemberId`, `InstallmentPurchaseInput.split?` (its
+shares sum to price plus interest, the card leg) and `RuleSplitDto.mode` (derived by Rust from
+the weights) *(proposed, DEC-203)*.
 `tx_update` **replaces** split and attribution: an omitted `split` / `attributedMemberId` means
 unshared / unattributed (DEC-203 Q11: an edit resends the split). A `tx_update` that removes or changes a reimbursed share is `CONFLICT`, as deleting the
 entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
@@ -82,8 +86,10 @@ entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
 household account, an income or a transfer, an unknown member, an external participant at 0, and a
 settlement that is not between two members' personal accounts in one currency with amount > 0;
 `CONFLICT` for a third member, a scope or owner change of an account with shared entries,
-deleting an entry whose external share is reimbursed, and a `tx_update` that removes or changes
-a reimbursed share. *(proposed, DEC-203: names approved under
+deleting an entry whose external share is reimbursed, a `tx_update` that removes or changes
+a reimbursed share, and a `tx_update` that moves a shared entry to the other member's account
+when a friend's share is already reimbursed (otherwise allowed: Rust recomputes the payer and
+re-homes the receivable, DEC-210). *(proposed, DEC-203: names approved under
 M1/DEC-6 from C0's brief.)*
 
 | Area | Command | Input | Output |
@@ -125,7 +131,7 @@ M1/DEC-6 from C0's brief.)*
 | **Learning** | `learned_list` / `learned_forget` | … | `LearnedMappingDto[]` (rules, remembered category mappings, categorizer associations) |
 | **Budgets** | `budget_matrix` | `{ year, view }` | `BudgetMatrixDto` (rows × months × planned/actual/diff plus a year total, roll-up subtotals, summary rows income/expense/saved/free cash flow) |
 | | `budget_set` | `{ period, category_id, scope, amount }` (empty/zero deletes, also on an archived category; a positive amount needs a live, unarchived one) | `BudgetCellDto \| null` |
-| | `budget_copy_month` | `{ from, to, overwrite?, view? (M3: the lens's own lines; X-200, *proposed, DEC-203*) }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; household lines and my personal lines; archived or deleted categories skipped) | lines written (`number`) |
+| | `budget_copy_month` | `{ from, to, overwrite?, view? (M3, C0b: the lens's own lines; *proposed, DEC-203*) }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; household lines and my personal lines; archived or deleted categories skipped) | lines written (`number`) |
 | **Reports** | `report_month_calendar` | `{ month, view }` | `CalendarDto` (days × categories) |
 | | `report_cash_flow` | `{ from, to, view }` (months; monthly only in M2) | `CashFlowDto` |
 | | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |

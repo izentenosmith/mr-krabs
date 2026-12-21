@@ -87,7 +87,7 @@ and updates `field_clock(entity, entity_id, field) = (hlc, device)` for each cha
 
 **The stored label is a write-time hint, not the rule** ([ADR-0012](adr/0012-sync-visibility-decided-at-send-time.md)). An account's visibility can change after its rows were logged, so the sender re-derives every change's visibility when it sends, from the row's **current** account and scope: postings, entries and reconciliations of `private` and `shared_summary` accounts never leave the device (a `shared_summary` account sends only balance snapshots), and `scope = personal` budget lines follow their member's account visibility. From M1, the change-log writer labels rows of private accounts `private` and everything else `household`.
 
-**Amended for M3 by [ADR-0016](adr/0016-shared-and-settlement-entries-are-household-data.md)** *(proposed, DEC-203)*: shared, settlement and reimbursement entries are household data and are sent whatever the paying account's visibility — the entry, its category legs, its shares and the participant and payee rows they reference; an account leg still leaves only for a `shared_full` account.
+**Amended for M3 by [ADR-0016](adr/0016-shared-and-settlement-entries-are-household-data.md)** *(proposed, DEC-203)*: shared and settlement entries are household data and are sent whatever the accounts' visibility — the entry, its category legs, its shares and the participant rows they reference; an account leg still leaves only for a `shared_full` account. "Por cobrar" accounts are `shared_summary` (DEC-211). Reimbursements and an entry's other references are M7's design, bound by ADR-0016's invariant: the receiving device never gets an unbalanced or dangling entry (DEC-212).
 
 ## Sync protocol
 

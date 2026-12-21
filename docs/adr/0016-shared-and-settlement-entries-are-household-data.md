@@ -28,17 +28,20 @@ over-share whole accounts to split one dinner.
   *(proposed, DEC-203; DEC-201 Q4 left the mechanism to M7)*.
 - Participant rows travel with the shared entries that reference them: the receiver needs them
   for the shares' foreign keys, so a friend's name (`external_participant.name`) reaches the
-  partner's device. The payee row a household entry references is sent with it, so
-  `journal_entry.payee_id` resolves on the receiver (foreign keys are on) *(proposed, DEC-203)*.
-- A reimbursement's **entry row** is household data and is sent, so the `settled_entry_id` of the
-  shares it closes resolves; its legs follow the same rule as any entry ("Por cobrar" is always
-  `private`, docs/03, so that leg never leaves; the receiving account's leg only when
-  `shared_full`) *(proposed, DEC-203)*.
+  partner's device *(proposed, DEC-203)*.
+- **Invariant (DEC-212): the receiving device never gets an unbalanced or dangling entry.** How M7
+  meets it is M7's design: reimbursements (whose `settled_entry_id` the friends' shares
+  reference), the legs of accounts that do not leave the device, and an entry's other references
+  (`payee_id`, `recurring_rule_id`, `import_batch_id`, `installment_plan_id`, which may point at
+  rows ADR-0012 keeps private) must each arrive whole, be summarised, or be withheld with what
+  references them — never sent half, and never by leaking a private row. "Por cobrar" accounts
+  are `shared_summary` (DEC-211): the partner gets their balance snapshots, never their
+  postings.
 - ADR-0012 still holds for every other row. Visibility is still decided at send time.
 - No check between members on one Mac (DEC-201 Q4): privacy is what leaves a device (FR-PV-02).
-- Amounts, descriptions, member and participant names are **never logged at `info`** or any
-  level above `debug`; errors carry member ids and participant ids, never names, and since an
-  error message may carry an amount it is never logged at `info` or above either (DEC-202 Q9, docs/03) *(proposed, DEC-203)*.
+- Amounts, descriptions, member and participant names are **never logged at `info`**, `warn` or
+  `error` — only at `debug` or `trace`; errors carry member ids and participant ids, never names,
+  and since an error message may carry an amount it is never logged at `info` or above either (DEC-202 Q9, docs/03) *(proposed, DEC-203)*.
 - M7 builds this; M3 only records it.
 
 ## Alternatives
@@ -51,10 +54,10 @@ over-share whole accounts to split one dinner.
 - ✅ Both devices compute the same shares and lenses from the same shared entries, and the same
   settle-up once M7 carries each settlement's amount and direction (Decision above).
 - ✅ A private card stays private: the partner sees the shared expense, never the card.
-- ❌ An entry may arrive on the partner's device unbalanced by design (its account leg withheld);
-  M7's receiver and every report must accept "account leg absent, payer known" for shared and
-  settlement entries — M7 must specify how such entries are stored (deferred, forced when M7
-  builds sending).
+- ❌ A shared entry whose account leg is withheld cannot be stored as it is without breaking the
+  invariant above: M7 must design a balanced representation on the receiver (a summary leg, or
+  an entry-level amount with the payer) and every report must read it — deferred, forced when M7
+  builds sending (DEC-212).
 - ❌ Changing a shared entry's account between visibilities changes what was sent; the sender
   re-derives at send time (ADR-0012), so no earlier leg leaks, but the receiver may hold a leg it
   would no longer get. M7 decides whether to retract it.
