@@ -436,8 +436,8 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     `Users` (12px) + "Compartido", and the payer's member dot (`payerMemberId`) before it with a
     visually hidden "Pagó {nombre}". In Mío the amount is the one `tx_list {view: "personal"}`
     returns: my share, scaled by Rust (DEC-200 Q2), with a visually hidden "tu parte"; in Hogar
-    and Todo, the entry's full amount. List rows never compute a share *(proposed, DEC-203)* —
-    a requirement on C0 (cross-slice).
+    and Todo, the entry's full amount. List rows never compute a share *(proposed, pending
+    Q-nexus-m3-2)* — a requirement on C0 (cross-slice X-200).
   - **Attributed** (`attributedMemberId`): the member dot + `text-xs text-muted-foreground`
     "{nombre}" after the description.
   - **Settlement or reimbursement** (`isSettlement`): rendered as a transfer between own
