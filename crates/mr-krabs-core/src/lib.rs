@@ -17,6 +17,7 @@ mod reports;
 pub mod seed;
 mod support;
 mod transactions;
+mod upcoming;
 
 use std::path::{Path, PathBuf};
 

@@ -76,14 +76,37 @@ const AMOUNT_TONE: Record<TxKind, string> = {
   opening_balance: "text-foreground",
 };
 
-/** Renders the core's `display` string verbatim (MASTER §2/§7, X-7): no arithmetic here. */
+/**
+ * Renders the core's `display` strings verbatim (MASTER §2/§7, X-7): no arithmetic here. An
+ * FX exchange shows what left and what arrived, both unsigned (transactions.md List rows).
+ */
 function AmountCell({ row }: { row: TxRowDto }) {
-  return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{row.amount.display}</span>;
+  const { t } = useTranslation();
+  const text = row.fxAmounts
+    ? t("tx.fxAmounts", { out: row.fxAmounts.out.display, in: row.fxAmounts.in.display })
+    : row.amount.display;
+  return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>;
+}
+
+/** The description; an installment purchase adds its number of installments. */
+function DescriptionCell({ row }: { row: TxRowDto }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {row.description}
+      {row.installments != null && (
+        <span className="text-muted-foreground ml-2 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
+      )}
+    </>
+  );
 }
 
 const columns = column.columns([
   column.accessor("date", { header: () => <Header k="date" /> }),
-  column.accessor("description", { header: () => <Header k="description" /> }),
+  column.accessor("description", {
+    header: () => <Header k="description" />,
+    cell: ({ row }) => <DescriptionCell row={row.original} />,
+  }),
   column.display({
     id: "category",
     header: () => <Header k="category" />,
@@ -195,6 +218,7 @@ export function TransactionsTable({
                 role="row"
                 aria-rowindex={item.index + 2}
                 data-index={item.index}
+                data-row-id={row.original.id}
                 // Every row takes arrow-key focus; only editable ones are Tab stops.
                 tabIndex={editable ? 0 : -1}
                 // Assistive tech learns an editable row opens a dialog (#31 F35).

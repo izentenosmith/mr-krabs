@@ -2,6 +2,7 @@ import { createHashHistory, createRouter, type RouterHistory } from "@tanstack/r
 
 import { budgetRoute } from "@/routes/budget";
 import { calendarRoute } from "@/routes/calendar";
+import { cardRoute } from "@/routes/cards";
 import { categoriesRoute } from "@/routes/categories";
 import { homeRoute } from "@/routes/home";
 import { netWorthRoute } from "@/routes/net-worth";
@@ -22,6 +23,7 @@ const appChildRoutes = [
   calendarRoute,
   categoriesRoute,
   recurringRoute,
+  cardRoute,
   netWorthRoute,
   ratesRoute,
   settingsRoute,

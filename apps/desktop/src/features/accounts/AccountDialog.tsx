@@ -1,7 +1,8 @@
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { AccountDetailDto, AccountInput } from "@mr-krabs/api-client";
+import type { AccountDetailDto, AccountDto, AccountInput } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +20,7 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
 
-import { emptyValues, FIELD_MAP, schema, toInput, valuesFrom, type FormValues } from "./accountForm";
+import { CARD_FIELDS, emptyValues, FIELD_MAP, schema, toInput, valuesFrom, type FormValues } from "./accountForm";
 import { ACCOUNT_KINDS } from "./groups";
 
 export type AccountDialogState =
@@ -34,15 +35,33 @@ export interface AccountDialogProps {
   /** Rejects with the core's error; the form shows it. */
   onSubmit: (input: AccountInput) => Promise<unknown>;
   onArchive: () => Promise<unknown>;
+  /** The household's base currency; unknown → no "Sección en dólares" and no limit hint. */
+  baseCurrency?: string;
+  /** The household's live credit cards: a base-currency card picks its other-currency section here. */
+  cards?: AccountDto[];
+  /** The page's focus after a success (DEC-112); without it the dialog returns to its opener. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** Create or edit an account. Presentational: takes DTOs and callbacks. */
-export function AccountDialog({ state, onOpenChange, onSubmit, onArchive }: AccountDialogProps) {
+export function AccountDialog({
+  state,
+  onOpenChange,
+  onSubmit,
+  onArchive,
+  baseCurrency,
+  cards = [],
+  onCloseAutoFocus,
+}: AccountDialogProps) {
   const { t } = useTranslation();
   const edit = state.mode === "edit";
+  const card = { baseCurrency, cards };
+  // A write in flight: Escape, the overlay and Cancelar can't close the dialog (R4).
+  const [busy, setBusy] = useState(false);
   return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false}>
+    <Dialog open onOpenChange={(open) => (open || !busy) && onOpenChange(open)}>
+      {/* Bounded to the window: the fields scroll between header and footer (cards.md Scrolling). */}
+      <DialogContent showCloseButton={false} className="flex max-h-[calc(100vh-4rem)] flex-col" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{edit ? t("accounts.editTitle") : t("accounts.new")}</DialogTitle>
           <DialogDescription>{t("accounts.dialogDescription")}</DialogDescription>
@@ -50,7 +69,9 @@ export function AccountDialog({ state, onOpenChange, onSubmit, onArchive }: Acco
         {state.mode === "create" && (
           <AccountForm
             defaults={emptyValues(state.baseCurrency)}
+            card={card}
             onSubmit={onSubmit}
+            onBusy={setBusy}
             onCancel={() => onOpenChange(false)}
           />
         )}
@@ -58,8 +79,10 @@ export function AccountDialog({ state, onOpenChange, onSubmit, onArchive }: Acco
           <AccountForm
             detail={state.detail}
             defaults={valuesFrom(state.detail)}
+            card={card}
             onSubmit={onSubmit}
             onArchive={state.detail.account.isArchived ? undefined : onArchive}
+            onBusy={setBusy}
             onCancel={() => onOpenChange(false)}
           />
         )}
@@ -75,17 +98,23 @@ export function AccountDialog({ state, onOpenChange, onSubmit, onArchive }: Acco
   );
 }
 
+const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1));
+
 function AccountForm({
   detail,
   defaults,
+  card,
   onSubmit,
   onArchive,
+  onBusy,
   onCancel,
 }: {
   detail?: AccountDetailDto;
   defaults: FormValues;
+  card: { baseCurrency?: string; cards: AccountDto[] };
   onSubmit: (input: AccountInput) => Promise<unknown>;
   onArchive?: () => Promise<unknown>;
+  onBusy: (busy: boolean) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
@@ -93,9 +122,11 @@ function AccountForm({
     register,
     handleSubmit,
     setError,
+    setValue,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
+  useEffect(() => onBusy(isSubmitting), [isSubmitting, onBusy]);
 
   const submit = handleSubmit(async (values) => {
     try {
@@ -114,15 +145,33 @@ function AccountForm({
   };
 
   const msg = (key?: string) => fieldMessage(t, key);
+  const kind = watch("kind");
+  const currency = watch("currency");
+  const isCard = kind === "credit_card";
+  const base = card.baseCurrency;
+  // The dollar section is picked on the base-currency card (cards.md, DEC-115): the live USD
+  // credit cards other than this one; Rust refuses a second link (VALIDATION).
+  const sections = card.cards.filter(
+    (a) => a.kind === "credit_card" && !a.isArchived && a.id !== detail?.account.id && a.currency === "USD",
+  );
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+      <div className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 pb-1">
       <Field label={t("accounts.name")} error={msg(errors.name?.message)}>
         <input className={controlClass} autoComplete="off" {...register("name")} />
       </Field>
       <div className="grid grid-cols-2 gap-4">
         <Field label={t("accounts.kindLabel")} error={msg(errors.kind?.message)}>
-          <select className={controlClass} {...register("kind")}>
+          <select
+            className={controlClass}
+            {...register("kind", {
+              // Changing Tipo away from a card clears the card fields (cards.md).
+              onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+                if (e.target.value !== "credit_card") for (const f of CARD_FIELDS) setValue(f, "");
+              },
+            })}
+          >
             {ACCOUNT_KINDS.map((k) => (
               <option key={k} value={k}>
                 {t(`accounts.kind.${k}`)}
@@ -131,7 +180,15 @@ function AccountForm({
           </select>
         </Field>
         <Field label={t("accounts.currencyLabel")} error={msg(errors.currency?.message)}>
-          <select className={controlClass} {...register("currency")}>
+          <select
+            className={controlClass}
+            {...register("currency", {
+              // Only a base-currency card has a dollar section.
+              onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+                if (e.target.value !== base) setValue("linkedAccountId", "");
+              },
+            })}
+          >
             {CURRENCIES.map((c) => (
               <option key={c} value={c}>
                 {t(`currency.${c}`)}
@@ -156,6 +213,54 @@ function AccountForm({
           <input type="date" className={controlClass} {...register("openingDate")} />
         </Field>
       </div>
+      {isCard && (
+        <div className="flex flex-col gap-4">
+          <p className="text-sm font-medium">{t("accounts.card.section")}</p>
+          <Field label={t("accounts.card.limit")} error={msg(errors.creditLimit?.message)}>
+            <MoneyInput currency={currency} {...register("creditLimit")} />
+          </Field>
+          {base !== undefined && currency !== base && (
+            <p className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.limitHint")}</p>
+          )}
+          <div className="grid grid-cols-2 gap-4">
+            <Field label={t("accounts.card.statementDay")} error={msg(errors.statementDay?.message)}>
+              <select className={controlClass} {...register("statementDay")}>
+                <option value="">{t("accounts.card.notSet")}</option>
+                {DAYS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t("accounts.card.dueDay")} error={msg(errors.dueDay?.message)}>
+              <select className={controlClass} {...register("dueDay")}>
+                <option value="">{t("accounts.card.notSet")}</option>
+                {DAYS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <p className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.dayHint")}</p>
+          {base !== undefined && currency === base && (
+            <Field label={t("accounts.card.usdSection")} error={msg(errors.linkedAccountId?.message)}>
+              <select className={controlClass} {...register("linkedAccountId")}>
+                <option value="">{t("accounts.card.none")}</option>
+                {sections.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+        </div>
+      )}
+      </div>
+      {/* Outside the scrolling fields: a form-level answer is always in view (cards.md Scrolling). */}
       <FormError code={errors.root?.server?.type?.toString()} />
       <DialogFooter className="sm:justify-between">
         <div>
@@ -166,10 +271,16 @@ function AccountForm({
           )}
         </div>
         <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>
             {t("accounts.cancel")}
           </Button>
-          <Button type="submit" disabled={isSubmitting}>
+          {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
+          <Button
+            type="submit"
+            aria-disabled={isSubmitting || undefined}
+            aria-busy={isSubmitting || undefined}
+            onClick={(e) => isSubmitting && e.preventDefault()}
+          >
             {t("accounts.save")}
           </Button>
         </div>

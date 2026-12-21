@@ -14,6 +14,7 @@ mod fx_exchange;
 pub mod ledger;
 pub mod recurring;
 pub mod report;
+pub mod upcoming;
 
 pub use balance::{BalanceRow, account_balances};
 pub use budget::{
