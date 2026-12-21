@@ -105,8 +105,10 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
   and whether a repeated date is an error are the `fecha;valor` parser's rules (X0), and whether a
   kept rate that differs from the file counts as `unchanged` is F1's: the copy here assumes
   "header skipped, repeated date rejected, differing kept rate = unchanged". *(approved, M4/DEC-115; cross-slice requirement on X0/F1)* File-level reasons have no line: "El archivo
-  supera 1 MB.", "El archivo tiene más de 10.000 líneas.", "El archivo no es texto." The user can
-  pick another file at once.
+  supera 1 MB.", "El archivo tiene más de 10.000 líneas.", "El archivo no es texto." *(proposed,
+  DEC-126)* A fourth, for a file that is missing or cannot be opened (`fields {file:
+  "unreadable"}`, F1): "No se pudo leer el archivo. Elige otro." The user can pick another file
+  at once.
 - `NOT_IMPLEMENTED`: the dialog's not-available message.
 
 ## States (MASTER §7.2)
@@ -146,6 +148,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 | line error | Línea {n}: {motivo}. No se importó nada. | Line {n}: {reason}. Nothing was imported. |
 | reasons | la fecha no es válida / el valor no es válido / el valor debe ser mayor que 0 / la fecha se repite en el archivo / se esperaban dos columnas separadas por «;» | the date is not valid / the rate is not valid / the rate must be greater than 0 / the date appears twice in the file / two columns separated by “;” were expected |
 | file errors | El archivo supera 1 MB. / El archivo tiene más de 10.000 líneas. / El archivo no es texto. | The file is larger than 1 MB. / The file has more than 10,000 lines. / The file is not text. |
+| file unreadable *(proposed, DEC-126)* | No se pudo leer el archivo. Elige otro. | The file could not be read. Choose another one. |
 | empty | Aún no hay tasas de {moneda}. Agrega una con «Nueva tasa» o importa un archivo. | No {currency} rates yet. Add one with “New rate” or import a file. |
 
 ## Keyboard
@@ -186,3 +189,9 @@ shows the result, unless the user moved focus meanwhile, R10; a cancel returns t
   whole truth: the list refetches only on success.
 - **Rates change elsewhere** (sync, another window): report pages refetch on their own; this page
   refetches its list without moving focus (R10).
+- **The focused row is removed by a refetch the user did not cause** (deleted or replaced on the
+  other device, then a sync or another window's write refetches the list) *(proposed, DEC-126;
+  R7 note, F72)*: R10's "without moving focus" cannot hold, because the focused menu button is
+  gone, and R7/R11 forbid leaving focus on the body. Focus follows Eliminar's order (R6): the next
+  row's menu button, else the previous, else "Nueva tasa" if it is enabled, else the page title
+  (R11 c, d). It moves only when focus was on the removed row; any other refetch moves nothing.

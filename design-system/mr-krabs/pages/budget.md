@@ -137,7 +137,7 @@ period the DTO covers ("en noviembre 2026", "en 2026", "de dic 2025 a nov 2026")
 
 | Line | When | es-CL | en |
 |---|---|---|---|
-| Not converted | `excluded` not empty | "{n} movimientos en {moneda} sin convertir {período}. No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} not converted {period}. They are not in the totals." + link "Add rates" |
+| Not converted *(corrected to the shipped M2 string, X-105, DEC-126)* | `excluded` not empty | "{n} movimientos en {moneda} sin convertir en {período} · No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} not converted in {period} · Not included in the totals." + link "Add rates" |
 | Converted | `converted` not empty | "{n} movimientos en {moneda} convertidos a {base} con la última tasa a su fecha {período}." | "{n} entries in {currency} converted to {base} at the latest rate on or before their date {period}." |
 
 - The not-converted wording is M2's and stays true in both meanings (before F2 nothing is
