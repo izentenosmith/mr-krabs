@@ -780,7 +780,10 @@ export type InstallmentPurchaseInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
-	/**  Shares the purchase between members and friends (DEC-202 Q7), as on an expense. */
+	/**
+	 *  Shares the purchase between members and friends (DEC-202 Q7), as on an expense. The
+	 *  shares sum to the entry's category-leg total: `price` plus interest (D0 Q-4).
+	 */
 	split?: SplitInput | null,
 };
 
@@ -1226,6 +1229,11 @@ export type RuleSharePartDto = {
 
 /**  A recurring rule's share weights (DEC-202 Q8). */
 export type RuleSplitDto = {
+	/**
+	 *  Derived in Rust from the stored weights, never stored: `equal` when the weights
+	 *  reproduce an equal split, else `percent`; never `fixed` (D0 Q-4).
+	 */
+	mode: ShareMode,
 	parts: RuleSharePartDto[],
 };
 

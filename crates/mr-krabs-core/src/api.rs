@@ -850,7 +850,8 @@ pub struct InstallmentPurchaseInput {
     pub description: Option<String>,
     #[specta(optional)]
     pub memo: Option<String>,
-    /// Shares the purchase between members and friends (DEC-202 Q7), as on an expense.
+    /// Shares the purchase between members and friends (DEC-202 Q7), as on an expense. The
+    /// shares sum to the entry's category-leg total: `price` plus interest (D0 Q-4).
     #[specta(optional)]
     pub split: Option<SplitInput>,
 }
@@ -1911,6 +1912,9 @@ pub struct ParticipantRenameInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleSplitDto {
+    /// Derived in Rust from the stored weights, never stored: `equal` when the weights
+    /// reproduce an equal split, else `percent`; never `fixed` (D0 Q-4).
+    pub mode: ShareMode,
     pub parts: Vec<RuleSharePartDto>,
 }
 
@@ -3908,6 +3912,7 @@ mod tests {
             json!({ "id": "p", "name": "Ana", "inUse": true })
         );
         let rule = RuleSplitDto {
+            mode: ShareMode::Percent,
             parts: vec![RuleSharePartDto {
                 member_id: Some("m1".into()),
                 participant_id: None,
@@ -3917,7 +3922,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&rule).unwrap(),
-            json!({ "parts": [{
+            json!({ "mode": "percent", "parts": [{
                 "memberId": "m1", "participantId": null, "participantName": null,
                 "weight": { "bp": 6000, "display": "60,0\u{a0}%" }
             }] })
