@@ -986,9 +986,17 @@ fn v1_f2_the_payer_takes_the_unit_a_tie_leaves() {
             nov_row(&mut env, &food(), "personal"),
             nov_row(&mut env, &fuel(), "personal"),
         );
-        let (payer, other) = if payer_is_me { (mine, theirs) } else { (theirs, mine) };
+        let (payer, other) = if payer_is_me {
+            (mine, theirs)
+        } else {
+            (theirs, mine)
+        };
         assert_eq!(payer, (3, 2), "the payer, payer is me: {payer_is_me}");
-        assert_eq!(other, (2, 3), "the other member, payer is me: {payer_is_me}");
+        assert_eq!(
+            other,
+            (2, 3),
+            "the other member, payer is me: {payer_is_me}"
+        );
         env.exec(&format!(
             "UPDATE journal_entry SET deleted = 1 WHERE id = '{e}';
              UPDATE posting SET deleted = 1 WHERE entry_id = '{e}';"
@@ -1008,17 +1016,45 @@ fn v1_f3_a_mixed_currency_shared_entry_without_a_rate_still_adds_up() {
     let hlc = env.next_hlc();
     let id = format!("0190b000-0000-7000-8000-{hlc:012}");
     let legs = [
-        ("account", format!("'{clp}'"), "NULL".to_owned(), -100, "CLP"),
-        ("category", "NULL".to_owned(), format!("'{}'", food()), 100, "CLP"),
-        ("account", format!("'{usd}'"), "NULL".to_owned(), -1_000, "USD"),
-        ("category", "NULL".to_owned(), format!("'{}'", food()), 1_000, "USD"),
+        (
+            "account",
+            format!("'{clp}'"),
+            "NULL".to_owned(),
+            -100,
+            "CLP",
+        ),
+        (
+            "category",
+            "NULL".to_owned(),
+            format!("'{}'", food()),
+            100,
+            "CLP",
+        ),
+        (
+            "account",
+            format!("'{usd}'"),
+            "NULL".to_owned(),
+            -1_000,
+            "USD",
+        ),
+        (
+            "category",
+            "NULL".to_owned(),
+            format!("'{}'", food()),
+            1_000,
+            "USD",
+        ),
     ];
     let mut sql = format!(
         "INSERT INTO journal_entry (id, entry_date, kind, hlc, hlc_device) \
          VALUES ('{id}', '2026-11-03', 'regular', {hlc}, 'dev-a');"
     );
     for (i, (leg, account, category, amount, currency)) in legs.iter().enumerate() {
-        let status = if *leg == "account" { "'cleared'" } else { "NULL" };
+        let status = if *leg == "account" {
+            "'cleared'"
+        } else {
+            "NULL"
+        };
         sql.push_str(&format!(
             "INSERT INTO posting (id, entry_id, leg, account_id, category_id, amount_minor, \
                  currency_code, status, hlc, hlc_device) \
