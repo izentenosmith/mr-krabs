@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use mrk_money::Money;
 
+use super::flows::spread;
 use super::{ReportError, ReportShare, Scope, ShareHolder, View, Viewer};
 
 /// How much of an entry's category legs a viewer counts.
@@ -92,15 +93,34 @@ fn payer<'a>(accounts: &[AccountLeg<'a>]) -> Option<&'a str> {
 impl Portion {
     /// The viewer's piece of each of an entry's category-leg `parts` (one currency).
     ///
-    /// For each part the members' pieces add up exactly to the part (`Money::allocate`, largest
-    /// remainder), so the members' Personal views add up to Household. When every member
-    /// weight is zero the viewer's pieces are zero.
+    /// For each part the members' pieces add up exactly to the part, so the members' Personal
+    /// views add up to Household. With no negative part the split is joint: the total is
+    /// allocated to the members by weight (largest remainder), then each member's amount is
+    /// spread over the parts as installments are ([`spread`]), so my pieces add up exactly to
+    /// my allocation (5 / 5 legs shared 5 / 5 give me 5, not 6). A refund leg falls back to
+    /// allocating each part by weight. Every member weight zero: my pieces are zero.
     pub(crate) fn apply(&self, parts: &[Money]) -> Result<Vec<Money>, ReportError> {
         let Self::Members { weights, mine } = self else {
             return Ok(parts.to_vec());
         };
+        let Some(first) = parts.first() else {
+            return Ok(Vec::new());
+        };
         if weights.iter().all(|w| *w == 0) {
             return Ok(parts.iter().map(|p| Money::zero(p.currency)).collect());
+        }
+        if parts.iter().all(|p| p.minor >= 0) {
+            let total = parts
+                .iter()
+                .try_fold(Money::zero(first.currency), |s, p| s.checked_add(*p))?;
+            let members = if total.minor == 0 {
+                vec![total; weights.len()]
+            } else {
+                total.allocate(weights)?
+            };
+            if let Some(mut joint) = spread(&members, parts) {
+                return Ok(joint.swap_remove(*mine));
+            }
         }
         parts
             .iter()
@@ -112,5 +132,69 @@ impl Portion {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mrk_money::Currency;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn clp(minor: i64) -> Money {
+        Money::new(minor, Currency::CLP.code)
+    }
+    fn pieces(weights: &[u64], mine: usize, parts: &[Money]) -> Vec<Money> {
+        Portion::Members {
+            weights: weights.to_vec(),
+            mine,
+        }
+        .apply(parts)
+        .unwrap()
+    }
+    fn sum(m: &[Money]) -> i64 {
+        m.iter().map(|p| p.minor).sum()
+    }
+
+    /// Two legs 5 / 5 shared 5 / 5: each member's pieces add up to exactly 5.
+    #[test]
+    fn each_members_pieces_add_up_to_their_share() {
+        let parts = [clp(5), clp(5)];
+        let a = pieces(&[5, 5], 0, &parts);
+        let b = pieces(&[5, 5], 1, &parts);
+        assert_eq!((sum(&a), sum(&b)), (5, 5));
+        assert_eq!(a[0].minor + b[0].minor, 5);
+        assert_eq!(a[1].minor + b[1].minor, 5);
+    }
+
+    proptest! {
+        /// Every part's pieces add up to the part; with non-negative parts each member's
+        /// pieces add up to the member's allocation of the total, never negative.
+        #[test]
+        fn pieces_add_up_per_part_and_per_member(
+            parts in prop::collection::vec(-1_000_000i64..10_000_000, 1..5),
+            weights in prop::collection::vec(0u64..5_000_000, 1..4),
+        ) {
+            prop_assume!(weights.iter().any(|w| *w > 0));
+            let parts: Vec<Money> = parts.into_iter().map(clp).collect();
+            let all: Vec<Vec<Money>> =
+                (0..weights.len()).map(|i| pieces(&weights, i, &parts)).collect();
+            for (j, part) in parts.iter().enumerate() {
+                prop_assert_eq!(all.iter().map(|m| m[j].minor).sum::<i64>(), part.minor);
+            }
+            if parts.iter().all(|p| p.minor >= 0) {
+                let total = clp(sum(&parts));
+                let shares = if total.minor == 0 {
+                    vec![clp(0); weights.len()]
+                } else {
+                    total.allocate(&weights).unwrap()
+                };
+                for (i, m) in all.iter().enumerate() {
+                    prop_assert_eq!(sum(m), shares[i].minor);
+                    prop_assert!(m.iter().all(|p| p.minor >= 0));
+                }
+            }
+        }
     }
 }
