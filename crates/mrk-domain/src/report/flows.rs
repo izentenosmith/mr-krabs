@@ -21,7 +21,7 @@ use mrk_money::{CurrencyCode, Money};
 use crate::fx::Rates;
 
 use super::period::{DateRange, Month, day_of};
-use super::share::AccountLeg;
+use super::share::{AccountLeg, Portion};
 use super::{
     BudgetMode, CategoryTree, ReportAccount, ReportData, ReportError, ReportPlan, ReportPosting,
     ReportShare, Viewer,
@@ -247,14 +247,7 @@ pub(crate) fn flows<'a>(
         };
         let plan = spread_plans.get(legs[0].entry_id.as_str()).copied();
         let mut parts = placed(legs, plan, &data.rates, data.base)?;
-        // The parts with a rate, all in the base currency, are scaled together; a part with
-        // no rate is left out in every view that sees the entry.
-        let mut converted: Vec<&mut Placed<'_>> =
-            parts.iter_mut().filter(|p| p.amount.is_some()).collect();
-        let amounts: Vec<Money> = converted.iter().filter_map(|p| p.amount).collect();
-        for (part, amount) in converted.iter_mut().zip(portion.apply(&amounts)?) {
-            part.amount = Some(amount);
-        }
+        scale(&mut parts, &portion)?;
         for part in parts {
             if !range.contains(&format!("{}-{:02}", part.month, part.day)) {
                 continue;
@@ -305,6 +298,19 @@ fn account_legs<'a>(
             _ => None,
         })
         .collect()
+}
+
+/// Scales an entry's placed parts to the viewer's `portion`: the parts with a rate, all in
+/// the base currency, together; a part with no rate stays `None`, left out in every view
+/// that sees the entry.
+fn scale(parts: &mut [Placed<'_>], portion: &Portion) -> Result<(), ReportError> {
+    let mut converted: Vec<&mut Placed<'_>> =
+        parts.iter_mut().filter(|p| p.amount.is_some()).collect();
+    let amounts: Vec<Money> = converted.iter().filter_map(|p| p.amount).collect();
+    for (part, amount) in converted.iter_mut().zip(portion.apply(&amounts)?) {
+        part.amount = Some(amount);
+    }
+    Ok(())
 }
 
 /// A category leg, or the part of one, where a report places it, with its amount in the
