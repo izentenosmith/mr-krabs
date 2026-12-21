@@ -6,10 +6,11 @@ import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { fieldMessage } from "@/lib/api-errors";
+
+import { LockedButton } from "./LockedButton";
 
 /** `recurring_candidates` as the dialog sees it. */
 export type CandidatesState =
@@ -27,6 +28,8 @@ export interface PostDialogProps {
   /** Each rejects with the core's error when the dialog stays open; the caller closes it. */
   onPost: (amount: string, date: string) => Promise<void>;
   onLink: (entryId: string) => Promise<void>;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 const NEW = "";
@@ -40,7 +43,15 @@ function presetAmount(o: OccurrenceDto) {
 type FormMessage = { code: string } | { key: "alreadyLinked" | "candidateGone" };
 
 /** pages/recurring.md "Registrar (post or link)". Presentational. */
-export function PostDialog({ occurrence, accountsText, candidates, onCancel, onPost, onLink }: PostDialogProps) {
+export function PostDialog({
+  occurrence,
+  accountsText,
+  candidates,
+  onCancel,
+  onPost,
+  onLink,
+  onCloseAutoFocus,
+}: PostDialogProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const groupName = useId();
@@ -94,7 +105,7 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
             {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.dayShort(occurrence.date) })}
@@ -161,12 +172,12 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
             ))}
 
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.postDialog.cancel")}
-            </Button>
-            <Button type="submit" aria-busy={busy || undefined} disabled={busy}>
+            </LockedButton>
+            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t(linking ? "recurring.postDialog.link" : "recurring.postDialog.submit")}
-            </Button>
+            </LockedButton>
           </DialogFooter>
         </form>
       </DialogContent>

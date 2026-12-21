@@ -161,6 +161,13 @@ const candidate: TxRowDto = {
 };
 
 /** A small stateful fake of R1: rules and pending occurrences. */
+/** `report_upcoming` answering the next occurrence of each rule, in order. */
+const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
+  excluded: [],
+  converted: [],
+  items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
+});
+
 let rules: RecurringRuleDto[];
 let pending: OccurrenceDto[];
 
@@ -613,7 +620,8 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    // Locked by aria-disabled, never the native disabled that drops focus (R4, DEC-115).
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveAttribute("aria-disabled", "true");
     api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve([...pending]));
     await act(async () => answer());
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -761,8 +769,12 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     const dialog = await openPost(0);
     api.recurring.post.mockImplementationOnce(() => new Promise(() => {}));
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled());
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    // Locked by aria-disabled, never the native disabled that drops focus (R4, DEC-115).
+    await waitFor(() => expect(cancel).toHaveAttribute("aria-disabled", "true"));
     fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(cancel);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
@@ -904,12 +916,6 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
     expect(api.recurring.upsert.mock.calls[0]![0].recurrence).toEqual({ freq: "monthly", interval: 1, monthDay: null });
-  });
-
-  const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
-    excluded: [],
-    converted: [],
-    items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
   });
 
   it("F23: a Próximos refetch that fails over shown rows keeps them, with Reintentar; focus stays (R9 a)", async () => {
@@ -1172,16 +1178,20 @@ describe("Iteration 2 minors", () => {
   });
 
   describe("past 50 rows (virtualized, R3)", () => {
-    const scrollTo = async (y: number) => {
+    // jsdom has no layout or scrolling: moving scrollY and firing scroll is what a browser does.
+    const setScroll = (y: number) => {
       Object.defineProperty(window, "scrollY", { value: y, configurable: true });
       Object.defineProperty(window, "pageYOffset", { value: y, configurable: true });
-      await act(async () => window.dispatchEvent(new Event("scroll")));
+      window.dispatchEvent(new Event("scroll"));
     };
-    // jsdom has no layout or scrolling: window.scrollTo moves scrollY and fires scroll, as a browser.
+    /** The user scrolls: the test awaits it, so it is wrapped in act. */
+    const scrollTo = (y: number) => act(async () => setScroll(y));
     beforeEach(() => {
       // ... and the document is as tall as its rows, so a scroll is not clamped to the top.
       Object.defineProperty(document.documentElement, "scrollHeight", { value: 100_000, configurable: true });
-      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => void scrollTo(opts.top ?? 0)) as never);
+      // The app scrolls (router scroll restoration, a reveal) from inside React's own work: no act
+      // here, since an un-awaited act overlapping React's leaves its act queue open for later tests.
+      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => setScroll(opts.top ?? 0)) as never);
     });
     afterEach(async () => {
       await scrollTo(0);
@@ -1259,3 +1269,320 @@ describe("Iteration 2 minors", () => {
   });
 });
 
+
+describe("fix/recurring-focus: D2, focus rests on the opener once a dialog closes (R11)", () => {
+  const holdRules = () => api.recurring.list.mockImplementation(() => new Promise(() => {}));
+
+  it("D2: after Guardar in a new rule, focus rests on Nueva regla while the rules refetch, never the body", async () => {
+    await page();
+    const opener = await screen.findByRole("button", { name: "Nueva regla" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
+    fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-28" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
+    holdRules();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("D2: after Eliminar from the row menu, focus rests on that row's menu button while the rules refetch", async () => {
+    await page();
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Luz" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    holdRules();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("D2: after Omitir, focus rests on the row's Omitir while the list refetches", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(skip).toHaveFocus());
+  });
+
+  const title = () => screen.getByRole("heading", { level: 2, name: "Recurrentes" });
+
+  it("D2: focus is on the opener in the same commit that removes the dialog, before any timer runs", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSkip!: () => void;
+    api.recurring.skip.mockImplementation(() => new Promise<void>((r) => (answerSkip = r)));
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(answerSkip).toBeTypeOf("function"));
+    await act(async () => answerSkip()); // flushes React's work; Radix's close timeout has not run
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(skip).toHaveFocus();
+  });
+
+
+  it("D2: when the list that settles first removes the opener's row, focus rests on the title until the rules settle", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    let answerRules!: () => void;
+    api.recurring.list.mockImplementation(() => new Promise((r) => (answerRules = () => r([...rules]))));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus()); // resting on the opener, both reads in flight
+    await act(async () => answerSince()); // the list settles first: the skipped row leaves
+    await waitFor(() => expect(skip).not.toBeInTheDocument());
+    expect(title()).toHaveFocus();
+    await act(async () => answerRules());
+    // No actionable row is left (Luz's window is ahead): DEC-112's next stop, Nueva regla.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Nueva regla" })).toHaveFocus());
+  });
+
+  it("F58: Esc on the delete confirm over the editor rests focus on the editor's Eliminar in that commit", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const editor = await screen.findByRole("dialog", { name: "Editar regla" });
+    const del = within(editor).getByRole("button", { name: "Eliminar" });
+    del.focus();
+    fireEvent.click(del);
+    const confirm = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    await act(async () => {}); // the commit that removes the confirm; Radix's close timeout aside
+    expect(screen.queryByRole("dialog", { name: "Eliminar «Luz»" })).not.toBeInTheDocument();
+    expect(del).toHaveFocus();
+  });
+
+  it("F58: Cancelar on the delete confirm over the editor rests focus on the editor's Eliminar", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const editor = await screen.findByRole("dialog", { name: "Editar regla" });
+    const del = within(editor).getByRole("button", { name: "Eliminar" });
+    del.focus();
+    fireEvent.click(del);
+    const confirm = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancelar" }));
+    await act(async () => {});
+    expect(del).toHaveFocus();
+  });
+
+  it("F60: focus moved to the row's other control, then the list that settles first removes the row: the title, never the body", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const post = (await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    api.recurring.list.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus());
+    post.focus(); // the user tabs to the same row's Registrar
+    await act(async () => answerSince());
+    await waitFor(() => expect(post).not.toBeInTheDocument());
+    expect(title()).toHaveFocus();
+  });
+
+  it("F59: once nothing refetches after a dialog closes, a later refetch that removes its opener's row leaves focus alone", async () => {
+    const qc = testQueryClient();
+    renderApp("/recurring", qc);
+    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(skip).toHaveFocus());
+    skip.blur(); // the user clicks blank page area
+    api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve(pending.slice(1)));
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring"] })); // a later sync
+    await waitFor(() => expect(skip).not.toBeInTheDocument());
+    expect(title()).not.toHaveFocus();
+  });
+
+  it("F59: after a write's reads have settled, a later refetch that removes the focused control's row leaves focus alone", async () => {
+    const qc = testQueryClient();
+    renderApp("/recurring", qc);
+    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementationOnce(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus()); // resting, the list in flight
+    api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve(pending.slice(1)));
+    await act(async () => answerSince());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Nueva regla" })).toHaveFocus()); // settled
+    const edit = within(rulesCard()).getByRole("button", { name: "Editar Luz" });
+    edit.focus();
+    edit.blur(); // the user clicks blank page area
+    api.recurring.list.mockImplementation(() => Promise.resolve(rules.filter((r) => r.name !== "Luz")));
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring"] })); // a later sync
+    await waitFor(() => expect(edit).not.toBeInTheDocument());
+    expect(title()).not.toHaveFocus();
+  });
+
+  it("D2: a user who moved focus meanwhile is not pulled to the title when the opener's row leaves (R10)", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    api.recurring.list.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus());
+    const search = screen.getByRole("button", { name: "Buscar patrones" });
+    search.focus(); // the user tabs away, then clicks blank page area
+    search.blur();
+    await act(async () => answerSince());
+    await waitFor(() => expect(skip).not.toBeInTheDocument());
+    expect(title()).not.toHaveFocus();
+  });
+
+  it("D2: when the rules that settle first remove the deleted rule's menu button, focus rests on the title", async () => {
+    await page();
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Luz" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    let answerRules!: () => void;
+    api.recurring.list.mockImplementation(
+      () => new Promise((r) => (answerRules = () => r(rules.filter((rule) => rule.name !== "Luz")))),
+    );
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(trigger).toHaveFocus()); // resting on the opener, both reads in flight
+    await act(async () => answerRules()); // the rules settle first: Luz's row leaves
+    await waitFor(() => expect(trigger).not.toBeInTheDocument());
+    expect(title()).toHaveFocus();
+  });
+});
+
+describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it (R4, DEC-115)", () => {
+  const locked = (button: HTMLElement) => {
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  };
+
+  it("D1: Guardar keeps focus, is aria-disabled and aria-busy; Guardar again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    api.recurring.upsert.mockImplementation(() => new Promise(() => {}));
+    const save = within(dialog).getByRole("button", { name: "Guardar" });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
+    locked(save);
+    expect(save).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    locked(within(dialog).getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(save);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.upsert).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Editar regla" })).toBeInTheDocument();
+  });
+
+  it("D1: Registrar keeps focus, is aria-disabled and aria-busy; Registrar again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.post.mockImplementation(() => new Promise(() => {}));
+    const submit = within(dialog).getByRole("button", { name: "Registrar" });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    locked(submit);
+    expect(submit).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.post).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("D1: Omitir keeps focus, is aria-disabled and aria-busy; Omitir again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.skip.mockImplementation(() => new Promise(() => {}));
+    const submit = within(dialog).getByRole("button", { name: "Omitir" });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    locked(submit);
+    expect(submit).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.skip).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("fix/recurring-focus: F42, Reintentar over kept rows hands focus to the first row (R11 a)", () => {
+  const failOnce = async (qc: ReturnType<typeof testQueryClient>) => {
+    renderApp("/", qc);
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    await within(card).findByRole("link", { name: "Luz" });
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    return card;
+  };
+
+  it("F42: Reintentar succeeding with the same rows moves focus to the first row, never the body", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming
+      .mockResolvedValueOnce(upItems(light, salary))
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "x"))
+      .mockResolvedValue(upItems(light, salary));
+    const card = await failOnce(qc);
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Luz" })).toHaveFocus());
+  });
+
+  it("F42: a row focused before Reintentar does not pull focus back to it; the first row takes it", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming
+      .mockResolvedValueOnce(upItems(light, salary))
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "x"))
+      .mockResolvedValue(upItems(salary, light));
+    const card = await failOnce(qc);
+    within(card).getByRole("link", { name: "Sueldo" }).focus();
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
+    expect(within(card).getAllByRole("link")[0]).toHaveAccessibleName("Sueldo");
+  });
+});

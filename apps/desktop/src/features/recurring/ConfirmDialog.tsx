@@ -2,8 +2,9 @@ import { useRef, useState } from "react";
 import { ApiError } from "@mr-krabs/api-client";
 
 import { FormError } from "@/components/form/FormError";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+import { LockedButton } from "./LockedButton";
 
 export interface ConfirmDialogProps {
   title: string;
@@ -17,13 +18,24 @@ export interface ConfirmDialogProps {
    * error the dialog shows as its form-level message.
    */
   onConfirm: () => Promise<void>;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
  * A small confirmation (Eliminar regla, Omitir): Cancelar has the default focus, and while the
  * write is in flight the dialog cannot close (MASTER §7.3 R4).
  */
-export function ConfirmDialog({ title, body, cancelLabel, submitLabel, destructive, onCancel, onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({
+  title,
+  body,
+  cancelLabel,
+  submitLabel,
+  destructive,
+  onCancel,
+  onConfirm,
+  onCloseAutoFocus,
+}: ConfirmDialogProps) {
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string>();
@@ -43,6 +55,7 @@ export function ConfirmDialog({ title, body, cancelLabel, submitLabel, destructi
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
       <DialogContent
         showCloseButton={false}
+        onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           cancel.current?.focus();
@@ -54,18 +67,18 @@ export function ConfirmDialog({ title, body, cancelLabel, submitLabel, destructi
         </DialogHeader>
         <FormError code={code} />
         <DialogFooter>
-          <Button ref={cancel} type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          <LockedButton ref={cancel} type="button" variant="outline" locked={busy} onClick={onCancel}>
             {cancelLabel}
-          </Button>
-          <Button
+          </LockedButton>
+          <LockedButton
             type="button"
             variant={destructive ? "destructive" : "default"}
+            locked={busy}
             aria-busy={busy || undefined}
-            disabled={busy}
             onClick={() => void confirm()}
           >
             {submitLabel}
-          </Button>
+          </LockedButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

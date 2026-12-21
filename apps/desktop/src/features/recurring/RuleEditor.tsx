@@ -18,12 +18,13 @@ import type {
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { CategoryOption, CategoryOptions } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
+
+import { LockedButton } from "./LockedButton";
 
 const KINDS = ["bill", "subscription", "income", "transfer"] as const satisfies readonly RecurringKind[];
 const FREQS = ["weekly", "monthly", "yearly"] as const satisfies readonly Frequency[];
@@ -258,10 +259,20 @@ export interface RuleEditorProps {
   onSubmit: (input: RecurringRuleInput) => Promise<void>;
   /** Edit only: opens the delete confirmation over the editor. */
   onDelete?: (opener: HTMLElement) => void;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** pages/recurring.md "Editor": Nueva regla / Editar regla. Presentational. */
-export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, onDelete }: RuleEditorProps) {
+export function RuleEditor({
+  source,
+  accounts,
+  categories,
+  onCancel,
+  onSubmit,
+  onDelete,
+  onCloseAutoFocus,
+}: RuleEditorProps) {
   const { t } = useTranslation();
   const rule = source.type === "rule" ? source.rule : undefined;
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } =
@@ -325,11 +336,16 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="flex max-h-[calc(100vh-2rem)] flex-col">
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="flex max-h-[calc(100vh-2rem)] flex-col"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+        <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
           <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
@@ -456,22 +472,22 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
           </div>
           <DialogFooter>
             {onDelete && (
-              <Button
+              <LockedButton
                 type="button"
                 variant="ghost"
                 className="text-destructive sm:mr-auto"
-                disabled={busy}
+                locked={busy}
                 onClick={(e) => onDelete(e.currentTarget)}
               >
                 {t("recurring.editor.delete")}
-              </Button>
+              </LockedButton>
             )}
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.editor.cancel")}
-            </Button>
-            <Button type="submit" aria-busy={busy || undefined} disabled={busy}>
+            </LockedButton>
+            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t("recurring.editor.save")}
-            </Button>
+            </LockedButton>
           </DialogFooter>
         </form>
       </DialogContent>
