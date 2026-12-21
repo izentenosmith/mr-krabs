@@ -107,6 +107,20 @@ describe("U3 B — Tasas de cambio", () => {
     expect(screen.getByRole("button", { name: "Importar CSV" })).toBeEnabled();
   });
 
+  it("D1 F20: with a UF base, the import title and the rate dialog name it «UF», never «CLF»", async () => {
+    api.settings.get.mockResolvedValue({ ...withHousehold.settings, baseCurrency: "CLF" });
+    renderApp("/rates");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Importar CSV" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Importar CSV" }));
+    const importDialog = await screen.findByRole("dialog", { name: "Importar tasas CLP → UF" });
+    fireEvent.keyDown(importDialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const rateDialog = await screen.findByRole("dialog", { name: "Nueva tasa CLP" });
+    expect(within(rateDialog).getByText("UF")).toBeInTheDocument();
+    expect(rateDialog).not.toHaveTextContent(/CLF/);
+  });
+
   it("B2: ?currency= preselects; an unknown one falls back to the first; switching reads the new pair", async () => {
     renderApp("/rates?currency=CLF");
     expect(await screen.findByText("1 UF = 39.876,54")).toBeInTheDocument();

@@ -269,6 +269,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
           currency={dialog.currency}
           currencyLabel={label(dialog.currency)}
           base={dialog.base}
+          baseLabel={label(dialog.base)}
           edit={dialog.type === "edit" ? { date: dialog.rate.date, rate: dialog.rate.rate } : undefined}
           defaultDate={today()}
           onOpenChange={(o) => o || setDialog(null)}
@@ -287,7 +288,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
       {dialog?.type === "import" && (
         <ImportRatesDialog
           currencyLabel={label(dialog.currency)}
-          base={dialog.base}
+          baseLabel={label(dialog.base)}
           onOpenChange={(o) => o || setDialog(null)}
           pickFile={() => api.dialog.openFile({ filters: [{ name: "CSV", extensions: ["csv", "txt"] }] })}
           onImport={(path, overwrite) => importCsv(dialog, path, overwrite)}

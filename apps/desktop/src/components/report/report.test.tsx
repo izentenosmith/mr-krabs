@@ -41,11 +41,12 @@ describe("ExcludedNotice (budget.md other-currency notes)", () => {
       <ExcludedNotice report={{ excluded: [], converted: [{ currency: "CLF", count: 1 }], baseCurrency: "CLF" }} unit="accounts" />,
     );
     expect(screen.getByText("1 cuenta en UF convertida con la última tasa a cada fecha.")).toBeInTheDocument();
-    render(
+    const second = render(
       <ExcludedNotice report={{ excluded: [], converted: [{ currency: "USD", count: 1 }], baseCurrency: "CLF" }} period="2026" />,
     );
     expect(screen.getByText(/convertido a UF con la última tasa/)).toBeInTheDocument();
     expect(container).not.toHaveTextContent(/CLF/);
+    expect(second.container).not.toHaveTextContent(/CLF/); // D1 F19: every render
   });
 
   it("renders nothing when nothing was left out or converted", () => {

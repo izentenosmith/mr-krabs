@@ -34,7 +34,8 @@ function rejection(raw: unknown): Rejection {
 
 export interface ImportRatesDialogProps {
   currencyLabel: string;
-  base: string;
+  /** The household's base currency as text names it (`currencyLabel`). */
+  baseLabel: string;
   onOpenChange: (open: boolean) => void;
   /** The shell's file dialog: a path, or null when cancelled. */
   pickFile: () => Promise<string | null>;
@@ -44,7 +45,7 @@ export interface ImportRatesDialogProps {
 }
 
 /** "Importar tasas {moneda} → {base}" (rates.md Importar CSV). The UI never reads the file. */
-export function ImportRatesDialog({ currencyLabel, base, onOpenChange, pickFile, onImport, onCloseAutoFocus }: ImportRatesDialogProps) {
+export function ImportRatesDialog({ currencyLabel, baseLabel, onOpenChange, pickFile, onImport, onCloseAutoFocus }: ImportRatesDialogProps) {
   const { t } = useTranslation();
   const overwriteId = useId();
   const choose = useRef<HTMLButtonElement>(null);
@@ -72,7 +73,7 @@ export function ImportRatesDialog({ currencyLabel, base, onOpenChange, pickFile,
     <Dialog open onOpenChange={(open) => running || onOpenChange(open)}>
       <DialogContent showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle>{t("rates.importTitle", { currency: currencyLabel, base })}</DialogTitle>
+          <DialogTitle>{t("rates.importTitle", { currency: currencyLabel, base: baseLabel })}</DialogTitle>
           <DialogDescription>{t("rates.importBody")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3 text-sm">
