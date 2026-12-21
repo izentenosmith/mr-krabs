@@ -252,6 +252,31 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   as K1 defines it). It is the card's own input: changing it keeps focus on the select and the
   plot keeps its data with `aria-busy` until the answer (R9 b); an answer for a previous member is
   dropped. Not URL state. *(proposed, DEC-203)*
+- **Member filter: details** (X-203; builder U2) *(proposed, DEC-203)*:
+  - The spending card is "Gastos por grupo". The select sits at the end of the card's header row,
+    after the title, `h-8`, named by a visually hidden `<label>` "Miembro"; its options come from
+    `app_bootstrap`'s `members` (no dot: a native `<option>` has no colour), "Todos" first and
+    selected by default.
+  - With one member, or while `app_bootstrap` is pending or failed, the select is not rendered and
+    the card asks without `memberId` (today's behaviour).
+  - The choice survives a lens switch and a month change (the card's state while the page is
+    mounted); leaving Resumen resets it to "Todos".
+  - While a member is chosen: the table's caption reads "Gastos por grupo de {miembro}, {mes}";
+    each group's drill-down link also carries the member (`memberId=`, the Transacciones member
+    filter), so its total matches the row; the "No amounts" state reads "No hay gastos atribuidos
+    a {miembro} en este período." with the same "Ir a Transacciones" link-button, carrying
+    `memberId`.
+  - The tiles and the cash-flow chart are never filtered by member: only this card reads
+    `memberId`.
+- **Copy (M3)** *(proposed, DEC-203)*:
+
+| Key | es-CL | en |
+|---|---|---|
+| member filter | Miembro | Member |
+| all members | Todos | Everyone |
+| caption by member | Gastos por grupo de {miembro}, {mes} | Spending by group for {member}, {month} |
+| empty by member | No hay gastos atribuidos a {miembro} en este período. | No spending attributed to {member} in this period. |
+
 - **Focus (M3):** *(proposed, DEC-203)* a switch from the switcher keeps focus there. Each card
   swaps only its body to "Cargando…"; its header (title, and on spending the member select)
   stays. A ⌘1–3 press from a card's body follows MASTER §5.1 (focus moves to the page title); from
