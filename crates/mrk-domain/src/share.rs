@@ -429,6 +429,9 @@ impl Pair<'_> {
             if *currency.get_or_insert(share.amount.currency) != share.amount.currency {
                 return Err(ShareError::CurrencyMismatch);
             }
+            if share.amount.minor < 0 {
+                return Err(ShareError::NegativeShare(share.participant.clone()));
+            }
             let Participant::Member(id) = &share.participant else {
                 continue;
             };
@@ -454,17 +457,20 @@ impl Pair<'_> {
         if first_paid == self.is_first(&s.to)? {
             return Err(ShareError::SettlementSameMember);
         }
+        if s.amount.minor <= 0 {
+            return Err(ShareError::NotPositive);
+        }
         let delta = if first_paid {
-            Some(s.amount.minor)
+            s.amount.minor
         } else {
-            s.amount.minor.checked_neg()
+            -s.amount.minor
         };
         Ok(Event {
             date: &s.date,
             id: &s.id,
             settlement: true,
             currency: s.amount.currency,
-            delta: delta.ok_or(MoneyError::Overflow)?,
+            delta,
         })
     }
 }
@@ -582,6 +588,35 @@ mod tests {
             }
         );
         assert_eq!(done.shares[1].amount, clp(7_501));
+    }
+
+    /// F7: stored rows that `split` and `validate_settlement` would refuse never move the balance.
+    #[test]
+    fn settle_up_refuses_a_settlement_of_zero_or_less_and_a_negative_share() {
+        for minor in [0, -500] {
+            let s = Settlement {
+                id: "s1".to_owned(),
+                date: "2026-12-01".to_owned(),
+                from: "b".to_owned(),
+                to: "a".to_owned(),
+                amount: clp(minor),
+            };
+            assert_eq!(
+                settle_up(["a", "b"], &[], &[s]),
+                Err(ShareError::NotPositive),
+                "{minor}"
+            );
+        }
+        let e = SharedEntry {
+            id: "e1".to_owned(),
+            date: "2026-12-01".to_owned(),
+            payer: "a".to_owned(),
+            shares: shares(&[("a", 600), ("b", -100)]),
+        };
+        assert_eq!(
+            settle_up(["a", "b"], &[e], &[]),
+            Err(ShareError::NegativeShare(member("b")))
+        );
     }
 
     #[test]
