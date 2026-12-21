@@ -105,6 +105,9 @@ DEC-203 Q10/Q11. Data: `app_bootstrap` → `members`, `me` (refetched after each
 → `MemberDto` (C0's names). Builder: U1 `feat/ui-lens-members` (DEC-204). The sections above (M4,
 and any added by other milestones) are unchanged; this adds rows to the existing "Hogar" card.
 
+- **Lens (M3):** lens-independent — Ajustes shows the household and its members whatever the lens;
+  a lens switch does nothing here *(proposed, DEC-203)*.
+
 ## Layout
 
 ```
@@ -185,7 +188,8 @@ and any added by other milestones) are unchanged; this adds rows to the existing
 ## Keyboard
 
 - Tab order in the card: the budget-mode group (above), each row's "Editar", "Agregar miembro".
-- Dialog: Nombre → Color (one tab stop; ← → move and select) → Cancelar → Guardar. Enter in
+- Dialog: Nombre → Color (a radio group: one tab stop; ← → move focus and select, as native
+  radios) → Cancelar → Guardar. Enter in
   Nombre submits; Esc cancels (not while saving).
 
 ## Focus (MASTER §7.3)
@@ -196,17 +200,22 @@ and any added by other milestones) are unchanged; this adds rows to the existing
 - **Save** (R6, M4/DEC-112): the dialog closes, focus rests on the opener while `app_bootstrap`
   refetches; once the list shows the result it moves to the **saved member's "Editar"** (by the
   id Rust returned). After an add the opener "Agregar miembro" is no longer rendered: focus
-  rests on the page title (R11 d) until the new row shows, then moves to its "Editar". If the
-  user moved focus meanwhile, nothing moves (R10).
+  stays on the closed dialog's return point (the body is never focused: the opener is kept
+  mounted, hidden, until the refetch answers) and moves once, to the new row's "Editar"; if the
+  refetch fails, to the "Hogar" heading. If the user moved focus meanwhile, nothing moves (R10)
+  *(proposed, DEC-203)*.
 - `VALIDATION`: focus goes to the first field Rust names; `CONFLICT`: focus stays on Guardar,
-  and the form-level message is announced (`role="alert"`).
+  and the form-level message is announced (`role="alert"`). "Cerrar" after the add `CONFLICT`
+  closes the dialog and focus moves to the partner's "Editar" once the refetch shows two members
+  (the opener is gone), else the "Hogar" heading (R11 c–d) *(proposed, DEC-203)*.
 - Arriving from Liquidar cuentas' empty-state link: R13 (the page title); the "Hogar" card is
-  scrolled into view (`/settings#hogar`).
+  scrolled into view (`/settings?section=hogar`: a search param, since the app uses hash history;
+  the param is removed after scrolling, replacing history, R12).
 
 ## Scrolling
 
 - Window scroll (R1); the card grows by two rows, nothing scrolls inside. At 1024×700 the page
-  may scroll; arriving by `#hogar` scrolls the card's top into view.
+  may scroll; arriving with `section=hogar` scrolls the card's top into view.
 
 ## Late results
 
