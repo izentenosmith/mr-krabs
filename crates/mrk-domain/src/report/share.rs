@@ -16,7 +16,7 @@ use super::{ReportError, ReportShare, Scope, ShareHolder, View, Viewer};
 
 /// How much of an entry's category legs a viewer counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Portion {
+pub(crate) enum Portion {
     /// Every category leg at its full amount.
     Full,
     /// The viewer's piece of each category leg: `weights` are the members' share amounts,

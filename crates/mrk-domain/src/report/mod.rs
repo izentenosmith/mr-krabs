@@ -37,7 +37,6 @@ pub use cash_flow::cash_flow;
 pub use matrix::budget_matrix;
 pub use net_worth::{NetWorth, NetWorthData, NetWorthPoint, net_worth};
 pub use period::Month;
-pub use share::Portion;
 pub use spending::spending;
 pub use tree::{CategoryTree, TreeRow};
 
