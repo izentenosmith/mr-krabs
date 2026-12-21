@@ -86,3 +86,9 @@ ver movimientos del {día} de {mes}"; crédito only on a negative "Gastos del d�
   line above it: "No hay montos en {mes}. Elige un día para agregar uno."
 - **Not yet available:** Hourglass block in the region; stepper disabled.
 - **Load error:** `ErrorAlert` + outline "Reintentar".
+
+## M3
+
+- **Lens (M3):** the calendar reads the lens (MASTER §5.1) as `report_month_calendar {view}`;
+  quick-add opens the transaction dialog with its M3 parts (`pages/transactions.md`). A switch
+  follows MASTER §5.1; focus on a day cell stays on that day (R10). *(proposed, DEC-203)*

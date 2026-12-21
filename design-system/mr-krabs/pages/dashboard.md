@@ -239,3 +239,16 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 - The card is independent of the stepper, so a step never refetches it; every refetch has the same
   input (`days`), so the previous rows stay under `aria-busy` while it loads (R9 a), and only the
   latest answer is shown.
+
+## M3
+
+- **Lens (M3):** every card reads the lens (MASTER §5.1) as its report's `view`; a switch follows
+  MASTER §5.1 (focus stays on the switcher; each card drops the previous lens's answer, R9).
+  Próximos asks `report_upcoming {view}` (C0's `UpcomingQuery.view`, default `combined`) and lists
+  the items whose account is in the lens (DEC-202 Q7). *(proposed, DEC-203)*
+- **Member filter on spending** (DEC-201 Q6): with two members, the spending card's header gains a
+  native `<select>` "Miembro" ("Todos" and each member; en "Member", "Everyone") sending
+  `report_spending {memberId}` (C0's `SpendingQuery.memberId`: entries attributed to that member,
+  as K1 defines it). It is the card's own input: changing it keeps focus on the select and the
+  plot keeps its data with `aria-busy` until the answer (R9 b); an answer for a previous member is
+  dropped. Not URL state. *(proposed, DEC-203)*

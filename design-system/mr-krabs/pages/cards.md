@@ -232,3 +232,11 @@ the result, unless the user moved focus meanwhile, R10; a cancel returns to the 
   refetch on success; a `VALIDATION` keeps it open with the field errors.
 - **A USD section unlinked or archived elsewhere while the page is open:** the next refetch
   removes the Sección en dólares card; focus inside it goes to "Nueva compra en cuotas" (R11 c).
+
+## M3
+
+- **Lens (M3):** lens-independent — a card page belongs to one account and shows it whatever
+  the lens. Its movement rows show the shared and attributed markers of `pages/transactions.md`;
+  a shared purchase counts at full amount on the card (the card owes all of it). With two
+  members, the page title is followed by the owner's member dot and name (`text-sm
+  text-muted-foreground`). *(proposed, DEC-203)*

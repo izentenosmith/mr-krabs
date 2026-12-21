@@ -470,3 +470,18 @@ became actionable is reached the same way, by position, never by jumping to it.)
   gone, R11 a).
 - **Banner count:** follows the latest since-last-run answer only; an answer that arrives after
   the user hid the banner changes nothing visible.
+
+## M3
+
+- **Lens (M3):** lens-independent — the rule list, detection and since-last-run show every rule
+  whatever the lens (a rule is not a report). *(proposed, DEC-203)*
+- **Split rules** (DEC-202 Q8; builder R1 `feat/recurring-shares`, after U2): a Gasto rule paid
+  from a personal account shows the split editor of `pages/transactions.md` ("Compartir", rows,
+  "Agregar a alguien", the remainder line, its Focus, Scrolling and Late results), with two modes
+  only: **Partes iguales** and **Porcentaje**. A rule stores **weights** in basis points
+  (`RecurringRuleInput.split`, `RuleSplitDto.parts[].weight` as `PercentDto`, docs/03), never
+  amounts: each occurrence is split by Rust over its confirmed amount with `allocate` (M4/DEC-117:
+  template legs store direction only). "Montos fijos" is not offered (a rule's amount varies); a
+  rule's preview line reads "Cada ocurrencia se reparte con estos pesos." (en "Each occurrence is
+  split with these weights."). Posting an occurrence from since-last-run creates a shared entry
+  with those weights; the user edits it afterwards like any entry. *(proposed, DEC-203)*
