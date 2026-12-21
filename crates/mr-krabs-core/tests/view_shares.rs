@@ -914,3 +914,248 @@ fn v1_ac16_an_entry_i_have_no_share_in_counts_nothing_for_me() {
     env.become_member(PARTNER);
     assert_eq!(env.nov_total("personal"), 10_000);
 }
+
+// ──────────────── remediation (tyr-verdict iteration 1, `.workflow/ledger.md`) ────────────────
+
+/// Spending total (minor) over `from`..=`to` in `view`.
+fn total(env: &mut Env, from: &str, to: &str, view: &str) -> i64 {
+    minor(&env.spending(from, to, view)["total"])
+}
+/// The spending amount of `category` over November 2026 in `view`.
+fn nov_row(env: &mut Env, category: &str, view: &str) -> i64 {
+    minor(&row(&env.spending("2026-11", "2026-11", view), category)["amount"])
+}
+fn interest() -> String {
+    seed_id("expense.debt.interest_fees")
+}
+/// A per-installment purchase on `card` of `price` in `n` installments of `each`.
+fn installments(env: &mut Env, card: &str, price: &str, n: u8, each: &str, date: &str) -> String {
+    let mut input = json!({
+        "type": "installment_purchase", "accountId": card, "categoryId": household(),
+        "price": { "amount": price, "currency": "CLP" }, "installments": n,
+        "installmentAmount": { "amount": each, "currency": "CLP" },
+        "budgetMode": "per_installment", "date": date
+    });
+    if price.replace('.', "").parse::<i64>().unwrap()
+        != i64::from(n) * each.replace('.', "").parse::<i64>().unwrap()
+    {
+        input["interestCategoryId"] = json!(interest());
+    }
+    env.ok("tx_create", json!({ "input": input }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// F1: unequal shares weigh each member's piece (my 400 000 of 600 000, the partner's 200 000).
+#[test]
+fn v1_f1_unequal_shares_count_each_members_own_share() {
+    let mut env = Env::new("f1");
+    let me = env.me.clone();
+    let mine = env.account("Mía", "checking", "CLP", Some(&me));
+    let rent = env.spend(&mine, &household(), "600.000", "CLP", "2026-11-03");
+    env.split(&rent, 400_000, 200_000);
+    assert_eq!(env.nov_total("personal"), 400_000, "my Personal");
+    assert_eq!(env.nov_total("household"), 600_000, "Household");
+    env.become_member(PARTNER);
+    assert_eq!(env.nov_total("personal"), 200_000, "the partner's Personal");
+}
+
+/// F2: the payer comes first (DEC-200 Q3), so a unit the split cannot divide evenly goes to
+/// whoever paid: food 5 + fuel 5 shared 5 / 5 gives the payer 3 of the food and 2 of the fuel.
+#[test]
+fn v1_f2_the_payer_takes_the_unit_a_tie_leaves() {
+    let mut env = Env::new("f2");
+    let me = env.me.clone();
+    for (owner, payer_is_me) in [(me.clone(), true), (PARTNER.to_owned(), false)] {
+        env.become_member(&me);
+        let paying = env.account("Cuenta", "checking", "CLP", Some(&owner));
+        let e = env.entry(
+            "regular",
+            "2026-11-03",
+            &[(acct(&paying), -10), (cat(&food()), 5), (cat(&fuel()), 5)],
+            "CLP",
+        );
+        env.split(&e, 5, 5);
+        let mine = (
+            nov_row(&mut env, &food(), "personal"),
+            nov_row(&mut env, &fuel(), "personal"),
+        );
+        env.become_member(PARTNER);
+        let theirs = (
+            nov_row(&mut env, &food(), "personal"),
+            nov_row(&mut env, &fuel(), "personal"),
+        );
+        let (payer, other) = if payer_is_me { (mine, theirs) } else { (theirs, mine) };
+        assert_eq!(payer, (3, 2), "the payer, payer is me: {payer_is_me}");
+        assert_eq!(other, (2, 3), "the other member, payer is me: {payer_is_me}");
+        env.exec(&format!(
+            "UPDATE journal_entry SET deleted = 1 WHERE id = '{e}';
+             UPDATE posting SET deleted = 1 WHERE entry_id = '{e}';"
+        ));
+    }
+}
+
+/// F3: a shared entry with a CLP and a USD category leg and no USD rate: my piece of the CLP
+/// leg counts in Personal (both members' add up to Household) and the USD leg is excluded in
+/// every view that sees the entry.
+#[test]
+fn v1_f3_a_mixed_currency_shared_entry_without_a_rate_still_adds_up() {
+    let mut env = Env::new("f3");
+    let me = env.me.clone();
+    let clp = env.account("Mía", "checking", "CLP", Some(&me));
+    let usd = env.account("Mía USD", "checking", "USD", Some(&me));
+    let hlc = env.next_hlc();
+    let id = format!("0190b000-0000-7000-8000-{hlc:012}");
+    let legs = [
+        ("account", format!("'{clp}'"), "NULL".to_owned(), -100, "CLP"),
+        ("category", "NULL".to_owned(), format!("'{}'", food()), 100, "CLP"),
+        ("account", format!("'{usd}'"), "NULL".to_owned(), -1_000, "USD"),
+        ("category", "NULL".to_owned(), format!("'{}'", food()), 1_000, "USD"),
+    ];
+    let mut sql = format!(
+        "INSERT INTO journal_entry (id, entry_date, kind, hlc, hlc_device) \
+         VALUES ('{id}', '2026-11-03', 'regular', {hlc}, 'dev-a');"
+    );
+    for (i, (leg, account, category, amount, currency)) in legs.iter().enumerate() {
+        let status = if *leg == "account" { "'cleared'" } else { "NULL" };
+        sql.push_str(&format!(
+            "INSERT INTO posting (id, entry_id, leg, account_id, category_id, amount_minor, \
+                 currency_code, status, hlc, hlc_device) \
+             VALUES ('{id}-{i}', '{id}', '{leg}', {account}, {category}, {amount}, \
+                 '{currency}', {status}, {hlc}, 'dev-a');"
+        ));
+    }
+    env.exec(&sql);
+    env.split(&id, 50, 50);
+
+    let a = env.spending("2026-11", "2026-11", "personal");
+    let h = env.spending("2026-11", "2026-11", "household");
+    env.become_member(PARTNER);
+    let b = env.spending("2026-11", "2026-11", "personal");
+    assert_eq!(
+        (minor(&a["total"]), minor(&b["total"]), minor(&h["total"])),
+        (50, 50, 100),
+        "my piece, the partner's piece, Household"
+    );
+    for (view, report) in [("mine", &a), ("the partner's", &b), ("Household", &h)] {
+        assert_eq!(counts(&report["excluded"]), usd1(), "{view} excluded");
+    }
+}
+
+/// F6: member shares of 0 / 0 (a participant bears it all) count 0 in both members' Personal
+/// views without an error, and in full in Household and Combined.
+#[test]
+fn v1_f6_member_shares_of_zero_count_nothing_and_do_not_fail() {
+    let mut env = Env::new("f6");
+    let me = env.me.clone();
+    let mine = env.account("Mía", "checking", "CLP", Some(&me));
+    let e = env.spend(&mine, &food(), "10.000", "CLP", "2026-11-03");
+    env.split(&e, 0, 0);
+    env.share(&e, Holder::Friend, 10_000, "CLP");
+    assert_eq!(env.nov_total("personal"), 0, "my Personal");
+    assert_eq!(env.nov_total("household"), 10_000, "Household");
+    assert_eq!(env.nov_total("combined"), 10_000, "Combined");
+    env.become_member(PARTNER);
+    assert_eq!(env.nov_total("personal"), 0, "the partner's Personal");
+}
+
+/// F8: a shared 100,00 USD at 950 split 49,99 / 50,01 is converted first (95 000), then
+/// scaled: 47 491 is mine (scaling first would give 47 490), 47 509 the partner's.
+#[test]
+fn v1_f8_a_shared_usd_expense_is_scaled_after_conversion() {
+    let mut env = Env::new("f8");
+    let me = env.me.clone();
+    let usd = env.account("Mía USD", "checking", "USD", Some(&me));
+    env.rate("USD", "2026-11-01", "950");
+    let e = env.spend(&usd, &food(), "100,00", "USD", "2026-11-03");
+    env.share(&e, Holder::Member(&me), 4_999, "USD");
+    env.share(&e, Holder::Member(PARTNER), 5_001, "USD");
+    assert_eq!(env.nov_total("personal"), 47_491, "my Personal");
+    assert_eq!(env.nov_total("household"), 95_000, "Household");
+    env.become_member(PARTNER);
+    assert_eq!(env.nov_total("personal"), 47_509, "the partner's Personal");
+}
+
+/// F9: a per-installment purchase with interest (100 000 + 2 000 in 3 × 34 000), shared
+/// 34 000 / 68 000: in each due month I count my piece of that month's parts, which add up
+/// to exactly my 34 000 — not a third of my share each month, nor each part scaled alone.
+#[test]
+fn v1_f9_installments_with_interest_are_spread_then_scaled_per_due_month() {
+    let mut env = Env::new("f9");
+    let me = env.me.clone();
+    let card = env.account("Visa", "credit_card", "CLP", Some(&me));
+    let e = installments(&mut env, &card, "100.000", 3, "34.000", "2026-06-02");
+    env.split(&e, 34_000, 68_000);
+    let due = |env: &mut Env, view: &str| {
+        let m = env.matrix(view);
+        let months = |c: &str| (6..9).map(|i| actual(&m, c, i)).collect::<Vec<i64>>();
+        (months(&household()), months(&interest()))
+    };
+    assert_eq!(
+        due(&mut env, "personal"),
+        (vec![11_111, 11_111, 11_111], vec![222, 222, 223]),
+        "my Personal"
+    );
+    assert_eq!(
+        due(&mut env, "household"),
+        (vec![33_334, 33_333, 33_333], vec![666, 667, 667]),
+        "Household"
+    );
+    env.become_member(PARTNER);
+    assert_eq!(
+        due(&mut env, "personal"),
+        (vec![22_223, 22_222, 22_222], vec![444, 445, 444]),
+        "the partner's Personal"
+    );
+}
+
+/// F10: 4 × 25 001 due December 2026 to March 2027, shared 50 002 / 50 002: my pieces in 2026
+/// and in 2027 add up to exactly my 50 002 (scaling each year alone would give me 50 003).
+#[test]
+fn v1_f10_installments_across_a_year_end_add_up_to_my_share() {
+    let mut env = Env::new("f10");
+    let me = env.me.clone();
+    let card = env.account("Visa", "credit_card", "CLP", Some(&me));
+    let e = installments(&mut env, &card, "100.004", 4, "25.001", "2026-11-02");
+    env.split(&e, 50_002, 50_002);
+    let years = |env: &mut Env, view: &str| {
+        (
+            total(env, "2026-01", "2026-12", view),
+            total(env, "2027-01", "2027-12", view),
+        )
+    };
+    assert_eq!(years(&mut env, "household"), (25_001, 75_003), "Household");
+    assert_eq!(years(&mut env, "personal"), (12_501, 37_501), "my Personal");
+    env.become_member(PARTNER);
+    assert_eq!(
+        years(&mut env, "personal"),
+        (12_500, 37_502),
+        "the partner's Personal"
+    );
+}
+
+/// F12: an unshared entry paid from a household account and a personal account of mine
+/// counts in full in Household, in my Personal and in Combined; not in the partner's.
+#[test]
+fn v1_f12_an_unshared_entry_on_household_and_personal_accounts_counts_in_both() {
+    let mut env = Env::new("f12");
+    let me = env.me.clone();
+    let mine = env.account("Mía", "checking", "CLP", Some(&me));
+    let house = env.account("Casa", "checking", "CLP", None);
+    env.entry(
+        "regular",
+        "2026-11-03",
+        &[
+            (acct(&house), -6_000),
+            (acct(&mine), -4_000),
+            (cat(&food()), 10_000),
+        ],
+        "CLP",
+    );
+    assert_eq!(env.nov_total("household"), 10_000, "Household");
+    assert_eq!(env.nov_total("personal"), 10_000, "my Personal");
+    assert_eq!(env.nov_total("combined"), 10_000, "Combined");
+    env.become_member(PARTNER);
+    assert_eq!(env.nov_total("personal"), 0, "the partner's Personal");
+}
