@@ -468,8 +468,9 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 
 - **List rows** (Transacciones and every list built on `TxRowDto`):
   - **Shared** (`isShared`): after the description a `text-xs text-muted-foreground` Lucide
-    `Users` (12px) + "Compartido", and the payer's member dot (`payerMemberId`) before it with a
-    visually hidden "Pagó {nombre}". The amount is the entry's full amount in every lens.
+    `Users` (12px) + "Compartido", and the payer's mark (`payerMemberId`) before it: the member dot
+    and the initial, as the sidebar's owner mark (MASTER §5.1), with a visually hidden "Pagó
+    {nombre}" in place of "de {nombre}" (DEC-214) *(proposed, DEC-203)*. The amount is the entry's full amount in every lens.
     In Mío a shared row adds, under the amount, `text-xs text-muted-foreground` "mi parte {monto}"
     with my share's `display` as Rust computes it for `tx_list {view: "personal"}` (DEC-200 Q2);
     list rows never compute a share *(approved, DEC-207)* — the row field is a requirement on C0
