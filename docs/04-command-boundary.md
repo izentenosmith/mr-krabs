@@ -55,11 +55,36 @@ Implemented today: `VALIDATION`, `NOT_FOUND`, `UNKNOWN_COMMAND`, `NOT_IMPLEMENTE
 
 Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemented so far (the live list is `COMMANDS` in `crates/mr-krabs-core/src/commands.rs`): `app_health` and `money_parse` (M0), and the 15 M1 commands `app_bootstrap`, `household_create`, `settings_get`, `account_list`, `account_get`, `account_create`, `account_update`, `account_archive`, `category_tree`, `tx_create`, `tx_get`, `tx_list`, `tx_update`, `tx_delete`, `tx_restore`. M2 adds 11 more (DEC-30, DEC-31), all implemented: `category_create`, `category_update`, `category_move`, `category_archive`, `category_delete`, `budget_set`, `budget_copy_month`, `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` takes an optional `categoryId` (the category and its descendants, for drill-down). M4 registers 19 more as contract stubs (REQ-35, DEC-105) that answer `NOT_IMPLEMENTED` until their slice lands: `settings_update`, `card_summary`, `installment_plan_preview`, `recurring_list`, `recurring_upsert`, `recurring_delete`, `recurring_post`, `recurring_skip`, `recurring_link`, `recurring_candidates`, `recurring_since_last_run`, `recurring_detect`, `recurring_dismiss`, `report_upcoming`, `report_net_worth`, `fx_rate_list`, `fx_rate_upsert`, `fx_rate_delete`, `fx_rate_import_csv`. Existing commands answer `NOT_IMPLEMENTED` for the M4 parts of their input until built: `tx_create`/`tx_update` for the `installment_purchase` and `fx_exchange` types (create-only, DEC-109: once built, `tx_update` refuses them with `VALIDATION`) and for `recurringLink`, `account_create`/`account_update` for the card fields. Report DTOs carry `converted` beside `excluded` (empty until conversion lands). M2 reports total the base currency only and count other currencies in `excluded`; everything they show arrives ready from Rust (X-17): percentages as `PercentDto { bp, display }`, chart coordinates as signed `plot` money values (outflows negative). The table below is the full target catalogue; signatures of the implemented commands follow the generated `packages/api-client/src/bindings.ts` where they differ from this sketch.
 
+M3 (household features, DEC-200–204) registers 8 more as contract stubs (REQ-200, C0
+`feat/m3-contract`) that answer `NOT_IMPLEMENTED` until their slice lands (K1 members, splits and
+participants; K2 settle-up): `member_add`, `member_update`, `split_preview`, `participant_list`,
+`participant_rename`, `settle_up_summary`, `settlement_create`, `reimbursement_create`. Additive
+fields on existing commands: `AccountInput.ownerMemberId?` (personal accounts; default me) and
+`AccountDto.systemRole` (`receivable` | null); `CategoryTxInput.split?` (`SplitInput {mode:
+equal|percent|fixed, parts[{memberId? | participantId? | newParticipantName?, value?}]}`, values as
+es-CL text) and `.attributedMemberId?`; `TxRowDto.payerMemberId / attributedMemberId / isShared /
+isSettlement`; `TxDetailDto.payerMemberId / attributedMemberId / split / isSettlement`;
+`TxQuery.memberId?`; `SpendingQuery.memberId?`; `UpcomingQuery.view` (default `combined`);
+`RecurringRuleInput.split?` and `RecurringRuleDto.split` (weights as `PercentDto`); `MemberDto.color`
+`member_a` | `member_b` | null (the design-system tokens `member-a` / `member-b`). `TxKind` is
+unchanged: a settlement or reimbursement classifies as a transfer and carries `isSettlement`.
+`tx_update` **replaces** split and attribution: an omitted `split` / `attributedMemberId` means
+unshared / unattributed (DEC-203 Q11: an edit resends the split). Existing commands answer
+`NOT_IMPLEMENTED` when a new M3 input field is present until K1 builds it. Errors (DEC-203 Q11):
+`VALIDATION` for a fixed split that does not sum (on `shares`, with the remainder), shares on a
+household account, an income or a transfer, an unknown member, an external participant at 0, and a
+settlement that is not between two members' personal accounts in one currency with amount > 0;
+`CONFLICT` for a third member, a scope or owner change of an account with shared entries, and
+deleting an entry whose external share is reimbursed. *(proposed, DEC-203: names approved under
+M1/DEC-6 from C0's brief.)*
+
 | Area | Command | Input | Output |
 |---|---|---|---|
 | **App** | `app_health` | – | `HealthDto` (status, version, schema version, DB path) |
 | | `app_bootstrap` | – | `BootstrapDto` (household, members, me, settings, schema version) |
 | | `household_create` | `{ name, my_name, base_currency }` | `HouseholdDto` |
+| **Members** (M3) | `member_add` | `{ input: MemberInput { displayName, color: member_a\|member_b } }` (only while one member; a third is `CONFLICT`) | `MemberDto` |
+| | `member_update` | `{ input: MemberUpdateInput { id, displayName?, color? } }` | `MemberDto` |
 | | `settings_get` / `settings_update` | – / `SettingsUpdateInput { budget_mode? }` | `SettingsDto` |
 | **Money** | `money_parse` | `MoneyInput` | `MoneyDto` |
 | | `currency_list` / `currency_upsert` | `CurrencyInput` | `CurrencyDto[]` |
@@ -78,6 +103,8 @@ Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemente
 | | `tx_update` | `{ id, patch }` | `TxDetailDto` |
 | | `tx_delete` / `tx_restore` | `{ id }` | `()` |
 | | `tx_set_status` | `{ ids, status }` | `()` |
+| | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, isValid }` |
+| | `participant_list` / `participant_rename` (M3) | – / `{ input: { id, name } }` | `ParticipantDto[] { id, name, inUse }` / `ParticipantDto` |
 | | `card_summary` | `{ account_id, as_of? }` | `CardSummaryDto` (limit, used, available, closed and open cycle, linked section) |
 | | `installment_plan_preview` | `{ account_id, price, installments, installment_amount, first_due_month }` | `InstallmentPreviewDto` (schedule, total, interest, default interest category) |
 | **Recurring** | `recurring_list` / `recurring_upsert` / `recurring_delete` | – / `RecurringRuleInput` / `{ id }` | `RecurringRuleDto[]` / `RecurringRuleDto` / `()` |
@@ -96,7 +123,9 @@ Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemente
 | | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |
 | | `report_spending` | `{ from, to, view }` (months; by category in M2, `by` payee/member later) | `BreakdownDto` |
 | | `report_upcoming` | `{ days }` | `UpcomingDto` (bills, installments, card due dates, expected income) |
-| | `settle_up_summary` | – | `SettleUpDto` |
+| | `settle_up_summary` (M3) | – | `SettleUpDto { balances[{ currency, debtorMemberId, creditorMemberId, amount }], entries[{ entryId, date, description, currency, kind: shared\|settlement, payerMemberId, amount }], receivables[{ participantId, participantName, currency, amount, shares[{ shareId, entryId, date, description, amount }] }] }` (per currency, never converted) |
+| **Settle-up** (M3) | `settlement_create` | `{ input: { fromAccountId, toAccountId, amount, date, description? } }` (two members' personal accounts, one currency, amount > 0; overpay flips the balance) | `TxDetailDto` |
+| | `reimbursement_create` | `{ input: { participantId, shareIds[], toAccountId, date, description? } }` (whole shares of one participant and one currency) | `TxDetailDto` |
 | **Import** | `import_detect` | `{ file_path }` (path from shell dialog) | `DetectDto` (format, bank guess, profiles) |
 | | `import_stage` | `{ file_path, account_id, profile_id?, extractor: "auto"\|"mapping"\|"workbook"\|"builtin"\|"ai", year? }` | `ImportBatchDto` |
 | | `import_unknown_categories` / `import_resolve_category` | `{ batch_id }` / `{ batch_id, name, category_id? \| create: CategoryInput }` | `UnknownCategoryDto[]` |
