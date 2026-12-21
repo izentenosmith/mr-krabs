@@ -8,7 +8,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { fieldMessage } from "@/lib/api-errors";
+import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 
 import { LockedButton } from "./LockedButton";
 
@@ -40,7 +40,7 @@ function presetAmount(o: OccurrenceDto) {
   return e && e.mode !== "range" ? e.amount.display : "";
 }
 
-type FormMessage = { code: string } | { key: "alreadyLinked" | "candidateGone" };
+type FormMessage = { code: string; messageKey: string } | { key: "alreadyLinked" | "candidateGone" };
 
 /** pages/recurring.md "Registrar (post or link)". Presentational. */
 export function PostDialog({
@@ -96,7 +96,7 @@ export function PostDialog({
       } else if (error.code === "VALIDATION" && fields.entryId === "errors.field.alreadyLinked") {
         setMessage({ key: "alreadyLinked" });
       } else {
-        setMessage({ code: error.code });
+        setMessage({ code: error.code, messageKey: answerCopyKey(raw) });
       }
     } finally {
       setBusy(false);
@@ -164,7 +164,7 @@ export function PostDialog({
 
           {message &&
             ("code" in message ? (
-              <FormError code={message.code} />
+              <FormError code={message.code} messageKey={message.messageKey} />
             ) : (
               <ErrorAlert>
                 <p>{t(`recurring.postDialog.${message.key}`)}</p>

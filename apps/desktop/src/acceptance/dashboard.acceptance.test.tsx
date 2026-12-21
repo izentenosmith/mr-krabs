@@ -202,6 +202,20 @@ describe("Resumen (REQ-30)", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("X-106 (MASTER §8): the tooltip keeps its natural width and is placed so it never leaves the plot", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    const tip = () => screen.getByRole("tooltip");
+    expect(tip()).toHaveClass("w-max", "max-w-full");
+    expect(tip()).not.toHaveClass("-translate-x-1/2");
+    // A bar chart's band centre, (index + 0.5) ÷ 12, shifted by the same fraction of its width.
+    const at = (i: number) => `${((i + 0.5) / 12) * 100}%`;
+    expect(tip()).toHaveStyle({ left: at(11), transform: `translateX(-${at(11)})` }); // the last month
+    fireEvent.keyDown(group, { key: "Home" });
+    expect(tip()).toHaveStyle({ left: at(0), transform: `translateX(-${at(0)})` });
+  });
+
   it("Enter makes the focused month the shown month, keeping the plot focused", async () => {
     renderApp("/");
     const group = await plot();

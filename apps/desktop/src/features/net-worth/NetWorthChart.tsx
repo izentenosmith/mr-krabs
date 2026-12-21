@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { NetWorthPointDto } from "@mr-krabs/api-client";
 
+import { pointPercent, tooltipPlacement } from "@/components/chart/tooltipPlacement";
 import { usePlotKeyboard } from "@/components/chart/usePlotKeyboard";
 import { createViewModeStore, type ViewMode } from "@/components/chart/useWindowViewMode";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
@@ -66,12 +67,6 @@ export function NetWorthChart({ titleId, heading, notice, points, shownMonth, on
       )}
     </div>
   );
-}
-
-/** The tooltip's place along the plot for month `index` of `count` (see the Plot's tooltip). */
-function tooltipPlacement(index: number, count: number) {
-  const at = count > 1 ? (index / (count - 1)) * 100 : 50;
-  return { left: `${at}%`, transform: `translateX(-${at}%)` };
 }
 
 function Plot({
@@ -155,7 +150,7 @@ function Plot({
             <div
               role="tooltip"
               className="bg-popover absolute top-0 z-40 w-max max-w-full rounded-md border p-2 text-xs shadow-md"
-              style={tooltipPlacement(active, points.length)}
+              style={tooltipPlacement(pointPercent(active, points.length))}
             >
               <p className="mb-1 font-medium">
                 {activeMonth.month === thisMonth

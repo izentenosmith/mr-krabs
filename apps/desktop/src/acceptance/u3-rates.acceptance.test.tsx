@@ -304,8 +304,8 @@ describe("U3 B — Tasas de cambio", () => {
     [{ file: "tooLarge" }, "El archivo supera 1 MB."],
     [{ file: "tooManyRows" }, "El archivo tiene más de 10.000 líneas."],
     [{ file: "encoding" }, "El archivo no es texto."],
-    // F69: no copy of its own yet (owner's call); the form's VALIDATION copy until it lands.
-    [{ file: "unreadable" }, "Revisa los datos ingresados."],
+    // F69: its own copy (rates.md, DEC-127), not the form's generic VALIDATION copy.
+    [{ file: "unreadable" }, "No se pudo leer el archivo. Elige otro."],
   ])("B8: rejection %o reads «%s»", async (fields, text) => {
     api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", fields));
     renderApp("/rates");

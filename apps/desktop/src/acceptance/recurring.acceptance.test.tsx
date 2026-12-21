@@ -487,6 +487,19 @@ describe("editor details (AC3, AC4)", () => {
     expect(api.recurring.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: "r-pay" }));
   });
 
+  it.each([
+    [{ kind: "errors.field.mismatch" }, "No corresponde a los campos elegidos; elige otro tipo"],
+    [{ startDate: "errors.field.noLaterOccurrence" }, "La regla no tiene más fechas; revisa la próxima fecha y la frecuencia"],
+  ])("DEC-127: the editor shows %o under its field with its own copy", async (fields, text) => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Sueldo" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", fields));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    expect(within(dialog).queryByText("Revisa los datos ingresados.")).not.toBeInTheDocument();
+  });
+
   it("deletes from the row menu; focus goes to the next rule's name", async () => {
     await page();
     const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Arriendo" });
@@ -604,7 +617,13 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     const dialog = await openPost();
     fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
-    expect(await within(dialog).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    // DEC-127: notCandidate reads as its own copy, not the generic VALIDATION one.
+    expect(
+      await within(dialog).findByText(
+        "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Revisa los datos ingresados.")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Ese movimiento ya está vinculado. Elige otro.")).not.toBeInTheDocument();
   });
 
@@ -753,6 +772,30 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(toastSpy.error).toHaveBeenCalledWith("Revisa los datos ingresados.");
   });
 
+  it("DEC-127: a VALIDATION naming its field's code closes Registrar with that code's copy as the toast", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockImplementationOnce(() => {
+      pending = pending.slice(1);
+      return Promise.reject(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.error).toHaveBeenCalledWith("Primero registra u omite la fecha pendiente más antigua de esta regla");
+  });
+
+  it("DEC-127: a VALIDATION naming a field the dialog lacks shows that code's copy as the form message", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockRejectedValueOnce(
+      new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.noLaterOccurrence" }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(
+      await within(dialog).findByText("La regla no tiene más fechas; revisa la próxima fecha y la frecuencia"),
+    ).toBeInTheDocument();
+  });
+
   it("AC6: another VALIDATION stays as the form message; NOT_IMPLEMENTED says not available", async () => {
     await page();
     const dialog = await openPost(0);
@@ -799,6 +842,26 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toastSpy.error).toHaveBeenCalledWith("Esta fecha ya no está pendiente.");
+  });
+
+  it("DEC-127: an Omitir VALIDATION that keeps the occurrence shows its code's copy as the form message", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.skip.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    expect(
+      await within(dialog).findByText("Primero registra u omite la fecha pendiente más antigua de esta regla"),
+    ).toBeInTheDocument();
+  });
+
+  it("DEC-127: a Buscar patrones invalidRange reads as its own toast", async () => {
+    api.recurring.detect.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { from: "errors.field.invalidRange" }));
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await waitFor(() =>
+      expect(toastSpy.error).toHaveBeenCalledWith("La fecha de inicio es posterior a la de término; elige otra"),
+    );
   });
 
   it("AC8: Buscar patrones is busy while it runs and a second press does nothing", async () => {
