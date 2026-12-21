@@ -126,8 +126,14 @@ pub enum ShareError {
 }
 
 /// The payer of a shareable entry: the owner of the personal account it was paid from.
-pub fn payer_of(_kind: EntryKind, _account: &Scope) -> Result<String, ShareError> {
-    unimplemented!("S1: payer_of")
+pub fn payer_of(kind: EntryKind, account: &Scope) -> Result<String, ShareError> {
+    if kind != EntryKind::Expense {
+        return Err(ShareError::NotAnExpense);
+    }
+    match account {
+        Scope::Personal { owner } => Ok(owner.clone()),
+        Scope::Household => Err(ShareError::HouseholdAccount),
+    }
 }
 
 /// Splits an expense total exactly between the participants, the payer first in allocation order.
@@ -271,13 +277,41 @@ fn fixed_amounts(total: Money, parts: &[(Participant, Money)]) -> Result<Vec<Mon
 }
 
 /// What a partial split leaves unassigned.
-pub fn remaining(_total: Money, _input: &SplitInput) -> Remaining {
-    unimplemented!("S1: remaining")
+///
+/// A hint for the split dialog, never an error: sums that leave `i64` saturate.
+pub fn remaining(total: Money, input: &SplitInput) -> Remaining {
+    match input {
+        SplitInput::Equal(_) => Remaining::None,
+        SplitInput::Fixed(parts) => {
+            let assigned = parts
+                .iter()
+                .fold(0i64, |sum, (_, amount)| sum.saturating_add(amount.minor));
+            Remaining::Fixed(Money::new(
+                total.minor.saturating_sub(assigned),
+                total.currency,
+            ))
+        }
+        SplitInput::Percent(parts) => {
+            let bp = FULL_BP - parts.iter().map(|(_, bp)| i64::from(*bp)).sum::<i64>();
+            let amount = i128::from(total.minor) * i128::from(bp) / i128::from(FULL_BP);
+            let amount =
+                i64::try_from(amount).unwrap_or(if amount < 0 { i64::MIN } else { i64::MAX });
+            Remaining::Percent {
+                bp,
+                amount: Money::new(amount, total.currency),
+            }
+        }
+    }
 }
 
 /// "Equal" when equal parts (payer first) reproduce the stored shares, else "fixed".
-pub fn shown_mode(_total: Money, _payer: &str, _shares: &[Share]) -> ShownMode {
-    unimplemented!("S1: shown_mode")
+pub fn shown_mode(total: Money, payer: &str, shares: &[Share]) -> ShownMode {
+    let people: Vec<Participant> = shares.iter().map(|s| s.participant.clone()).collect();
+    let stored: Vec<Money> = shares.iter().map(|s| s.amount).collect();
+    match allocate_payer_first(total, payer, &people, &vec![1; people.len()]) {
+        Ok(equal) if equal == stored => ShownMode::Equal,
+        _ => ShownMode::Fixed,
+    }
 }
 
 /// The running net balance per currency between the two members.
@@ -292,11 +326,23 @@ pub fn settle_up(
 /// A settlement goes between personal accounts of two different members, in one currency,
 /// for an amount > 0 (DEC-203 Q11 (6)).
 pub fn validate_settlement(
-    _from: &Scope,
-    _to: &Scope,
-    _from_currency: CurrencyCode,
-    _to_currency: CurrencyCode,
-    _amount: Money,
+    from: &Scope,
+    to: &Scope,
+    from_currency: CurrencyCode,
+    to_currency: CurrencyCode,
+    amount: Money,
 ) -> Result<(), ShareError> {
-    unimplemented!("S1: validate_settlement")
+    let (Scope::Personal { owner: payer }, Scope::Personal { owner: payee }) = (from, to) else {
+        return Err(ShareError::SettlementNotPersonal);
+    };
+    if payer == payee {
+        return Err(ShareError::SettlementSameMember);
+    }
+    if from_currency != to_currency || amount.currency != from_currency {
+        return Err(ShareError::CurrencyMismatch);
+    }
+    if amount.minor <= 0 {
+        return Err(ShareError::NotPositive);
+    }
+    Ok(())
 }
