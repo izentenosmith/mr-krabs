@@ -209,6 +209,70 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     expect(screen.getByRole("combobox", { name: "Filtrar por cuenta" })).toHaveValue("h1");
   });
 
+  it("L2 edge (F10, F34): ⌘2 from a non-text input on a lens-independent page (Ajustes' budget-mode radio) switches the lens and leaves focus there", async () => {
+    api.settings.get.mockResolvedValue({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" });
+    renderApp("/settings");
+    const group = await screen.findByRole("radiogroup", { name: "Imputación de cuotas" });
+    const radio = within(group).getAllByRole("radio")[0]!;
+    act(() => radio.focus());
+    cmd("2", radio);
+    expect(await lensItem("household")).toBeChecked();
+    expect(radio).toHaveFocus();
+  });
+
+  it("L7 edge (F14): ⌘ for the lens already chosen leaves focus on a transaction row and refetches nothing", async () => {
+    renderApp("/transactions");
+    const row = (await screen.findByText("Fila Todo")).closest('[role="row"]') as HTMLElement;
+    act(() => row.focus());
+    const calls = api.tx.list.mock.calls.length;
+    cmd("3", row);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(row).toHaveFocus();
+    expect(api.tx.list.mock.calls.length).toBe(calls);
+  });
+
+  it("L7 edge (F17): ⌘1 with focus in Próximos (content that does not swap, DEC-208) leaves focus there", async () => {
+    renderApp("/");
+    const link = await screen.findByRole("link", { name: "Ver recurrentes" });
+    act(() => link.focus());
+    cmd("1", link);
+    expect(await lensItem("personal")).toBeChecked();
+    await waitFor(() => expect(lastView(api.report.cashFlow)).toBe("personal"));
+    expect(link).toHaveFocus();
+  });
+
+  it("L7 edge (F35): ⌘1 with focus on a page-header control (Nuevo) leaves focus there", async () => {
+    renderApp("/transactions");
+    const nuevo = await screen.findByRole("button", { name: "Nuevo" });
+    await waitFor(() => expect(nuevo).toBeEnabled());
+    act(() => nuevo.focus());
+    cmd("1", nuevo);
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("personal"));
+    expect(nuevo).toHaveFocus();
+  });
+
+  it("L7 edge (F33): the move to the title from a row (⌘1) and from a dropped sidebar account never scrolls", async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    const titleCall = () => {
+      const title = screen.getByRole("heading", { level: 2, name: "Transacciones" });
+      const i = focus.mock.contexts.lastIndexOf(title);
+      return i < 0 ? undefined : focus.mock.calls[i]?.[0];
+    };
+    renderApp("/transactions");
+    const row = (await screen.findByText("Fila Todo")).closest('[role="row"]') as HTMLElement;
+    act(() => row.focus());
+    cmd("2", row);
+    await waitFor(() => expect(titleCall()).toEqual({ preventScroll: true }));
+
+    focus.mockClear();
+    const edit = await screen.findByRole("button", { name: "Editar Cuenta Hogar" });
+    act(() => edit.focus());
+    cmd("1", edit);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(titleCall()).toEqual({ preventScroll: true }));
+    focus.mockRestore();
+  });
+
   it("L5 late result: a previous lens's answer is never rendered, never clears the new Cargando…, never moves focus", async () => {
     renderApp("/transactions");
     await screen.findByText("Fila Todo");

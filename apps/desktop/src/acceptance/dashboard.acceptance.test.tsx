@@ -13,6 +13,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
+import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
 
@@ -452,6 +453,9 @@ describe("Resumen — refetch failures over data (tyr iteration 2)", () => {
 });
 
 describe("M3 F7 — a lens switch after a chart change", () => {
+  // The lens is kept per window: put it back on Todo for the tests after this one.
+  afterEach(() => act(() => chooseLens("combined")));
+
   it("shows Cargando…, never the previous lens's chart", async () => {
     renderApp("/");
     const group = await plot();

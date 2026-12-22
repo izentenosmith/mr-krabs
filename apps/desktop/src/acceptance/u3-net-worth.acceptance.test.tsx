@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { ApiError, type MoneyDto, type NetWorthDto, type NetWorthPointDto } from "@mr-krabs/api-client";
 
 import { setNetWorthView } from "@/features/net-worth/NetWorthPage";
+import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
 
@@ -275,6 +276,9 @@ describe("U3 C — Patrimonio", () => {
 });
 
 describe("M3 F7 — a lens switch after a chart change", () => {
+  // The lens is kept per window: put it back on Todo for the tests after this one.
+  afterEach(() => act(() => chooseLens("combined")));
+
   it("shows Cargando…, never the previous lens's chart", async () => {
     renderApp("/net-worth");
     const group = await plot();
