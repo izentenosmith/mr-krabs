@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
 import {
@@ -10,6 +10,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
+import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -75,8 +76,10 @@ export function TransactionsPage({
   // The lens is part of the key: an answer for a previous lens lands in its own entry and is
   // never rendered here (MASTER §5.1 Late results).
   const view = useLens();
-  const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } =
+  const { accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } =
     useTxDialogData(view);
+  const filterAccounts = useQuery(accountsListQuery("combined"));
+  const filterOptions = useMemo(() => filterAccounts.data?.map((a) => a.account) ?? [], [filterAccounts.data]);
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { view, accountId, ...filter }],
     queryFn: ({ pageParam }) =>
@@ -123,8 +126,10 @@ export function TransactionsPage({
 
   // An account id the household doesn't have (deleted, or a stale link) would filter the
   // list while the select shows "Todas las cuentas": drop it once the accounts are known (F33).
+  // The filter is not the lens (MASTER §5.1): it lists and checks the household's accounts in
+  // every lens, so a switch never drops it (ledger F3).
   const unknownAccount =
-    accountId !== undefined && accounts.isSuccess && !accountOptions.some((a) => a.id === accountId);
+    accountId !== undefined && filterAccounts.isSuccess && !filterOptions.some((a) => a.id === accountId);
   useEffect(() => {
     if (unknownAccount) onAccountIdChange(undefined, { replace: true });
   }, [unknownAccount, onAccountIdChange]);
@@ -210,7 +215,7 @@ export function TransactionsPage({
           className="border-input focus-visible:ring-ring/50 ml-auto h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
         >
           <option value="">{t("tx.allAccounts")}</option>
-          <AccountOptions accounts={accountOptions} />
+          <AccountOptions accounts={filterOptions} />
         </select>
         <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />

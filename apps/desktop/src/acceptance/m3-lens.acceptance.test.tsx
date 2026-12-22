@@ -1,6 +1,7 @@
 // M3 U1 acceptance — the lens switcher (REQ-211, DEC-203 Q10, D0 MASTER §5.1 "Lens switcher") and
 // the Mío list's "mi parte" (DEC-207). One test per criterion of `.workflow/brief.md`; through the
 // whole App against a mocked `api`, acting only through what a user sees.
+import { createMemoryHistory } from "@tanstack/react-router";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type AccountSummaryDto, type View } from "@mr-krabs/api-client";
 
@@ -193,6 +194,19 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     fireEvent.click(await lensItem("personal"));
     await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
     expect(counted.map((fn) => fn.mock.calls.length)).toEqual(before);
+  });
+
+  it("L4 (F3) the account filter survives a lens switch: Mío keeps a household account's filter in the URL and the select", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/transactions?accountId=h1"] });
+    renderApp("/transactions?accountId=h1", undefined, history);
+    await screen.findByText("Fila Todo");
+    fireEvent.click(await lensItem("personal"));
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("personal"));
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(history.location.search).toContain("accountId=h1");
+    expect(api.tx.list.mock.calls.at(-1)?.[0]).toMatchObject({ view: "personal", accountId: "h1" });
+    expect(screen.getByRole("combobox", { name: "Filtrar por cuenta" })).toHaveValue("h1");
   });
 
   it("L5 late result: a previous lens's answer is never rendered, never clears the new Cargando…, never moves focus", async () => {
