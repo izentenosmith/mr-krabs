@@ -463,7 +463,8 @@ impl App {
     /// payment with what is left to pay, older debt included, listed while it is above 0, and each
     /// installment whose due date falls in the horizon, saying whether its card's payment is
     /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
-    /// has no due date: neither is listed.
+    /// has no due date: neither is listed. An archived card takes no payment, so it is left out
+    /// (DEC-135); a card and its linked section each go by their own state.
     pub(crate) fn upcoming_cards(
         &self,
         today: &str,
@@ -471,7 +472,10 @@ impl App {
     ) -> Result<(Vec<UpcomingCardDueDto>, Vec<UpcomingInstallmentDto>), ApiError> {
         let accounts = self.store.accounts()?;
         let card_kind = wire(AccountKind::CreditCard);
-        let cards: Vec<&AccountRow> = accounts.iter().filter(|a| a.kind == card_kind).collect();
+        let cards: Vec<&AccountRow> = accounts
+            .iter()
+            .filter(|a| a.kind == card_kind && !a.is_archived)
+            .collect();
         let ids: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
         let book = CardBook::load(self, &ids, today)?;
         let mut dues = Vec::new();

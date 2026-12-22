@@ -843,3 +843,73 @@ fn p1c_ac13_a_statement_at_zero_is_listed_while_older_debt_is_unpaid() {
     pay(&mut env, &card, clp("40.000"), "2026-12-02");
     assert_eq!(left(&mut env), []);
 }
+
+/// P1c AC14 — an archived card is not listed, neither its payment nor its cuotas (DEC-135): no
+/// payment to it can be recorded. What it owes still counts everywhere else.
+#[test]
+fn p1c_ac14_an_archived_card_is_not_listed() {
+    let (mut env, card) = two_statements();
+    env.tx(purchase(&card, clp, "300.000", 3, "100.000", "2026-12-01"));
+    let worth = json!({ "query": { "from": "2026-12", "to": "2026-12", "view": "household" } });
+    let before = (
+        figures(&mut env, &card, "2026-12-10"),
+        env.ok("report_net_worth", worth.clone()),
+    );
+    // Net worth holds the debt: 50.000 + 30.000 + 3 × 100.000.
+    assert_eq!(before.1["points"][0]["liabilities"]["minor"], "380000");
+    assert_eq!(
+        rows(&env.items(30)),
+        [
+            row("card_due", "2027-01-05", "Visa — pago"),
+            row("installment", "2027-01-05", "Refrigerador 1 de 3"),
+        ]
+    );
+    env.ok("account_archive", json!({ "id": card }));
+    assert_eq!(env.items(30), Vec::<Value>::new());
+    let after = (
+        figures(&mut env, &card, "2026-12-10"),
+        env.ok("report_net_worth", worth),
+    );
+    assert_eq!(after, before);
+}
+
+/// P1c AC15 — a card and its linked section are archived one by one: each is listed by its own
+/// state, and a live section keeps its archived card's due date.
+#[test]
+fn p1c_ac15_an_archived_card_or_section_does_not_hide_the_other() {
+    let owing = || {
+        let mut env = Env::new("2026-12-03");
+        let section = env.card("Visa USD", "USD", json!({}));
+        let card = env.card(
+            "Visa",
+            "CLP",
+            json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+        );
+        spend(&mut env, &card, clp("50.000"), "2026-11-01");
+        env.tx(purchase(&section, usd, "300", 3, "100", "2026-11-02"));
+        (env, card, section)
+    };
+    let visa = row("card_due", "2026-12-05", "Visa — pago");
+    let section_rows = [
+        row("card_due", "2026-12-05", "Visa USD — pago"),
+        row("installment", "2026-12-05", "Refrigerador 1 de 3"),
+    ];
+
+    let (mut env, _, section) = owing();
+    assert_eq!(
+        rows(&env.items(30)),
+        [
+            visa.clone(),
+            section_rows[0].clone(),
+            section_rows[1].clone()
+        ]
+    );
+    env.ok("account_archive", json!({ "id": section }));
+    let report = env.upcoming(30);
+    assert_eq!(rows(report["items"].as_array().unwrap()), [visa]);
+    assert_eq!(report["excluded"], json!([]));
+
+    let (mut env, card, _) = owing();
+    env.ok("account_archive", json!({ "id": card }));
+    assert_eq!(rows(&env.items(30)), section_rows);
+}
