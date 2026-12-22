@@ -825,14 +825,14 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     remove.focus();
     fireEvent.click(remove);
     expect(dialog).toHaveAttribute("aria-busy", "true");
-    expect(screen.queryByText("Eliminado")).toBeNull();
+    expect(screen.queryByText("Transacción eliminada")).toBeNull();
     await act(async () => answer.reject(new ApiError("CONFLICT", "x")));
     expect(
       await d.findByText("No se puede eliminar: ya hay un reembolso de una de sus partes. Elimina primero el reembolso."),
     ).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Editar transacción" })).toBeInTheDocument();
     expect(d.getByRole("button", { name: "Eliminar" })).toHaveFocus();
-    expect(screen.queryByText("Eliminado")).toBeNull();
+    expect(screen.queryByText("Transacción eliminada")).toBeNull();
   });
 
   // ---------- journey ----------
@@ -858,5 +858,250 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     const shared = within(await screen.findByRole("row", { name: /Cena Prueba/ }));
     expect(shared.getByText("Compartido")).toBeInTheDocument();
     expect(shared.getByText("Pagó Ana Prueba")).toBeInTheDocument();
+  });
+});
+
+// ---------- tyr-verdict round 1: remediation slices (.workflow/ledger.md) ----------
+
+describe("U2 remediation", () => {
+  const zero = "Quita a esta persona o asígnale un monto.";
+
+  /** Montos fijos with a typed friend, Tomás Prueba, after Ana and Pedro. */
+  async function fixedWithFriend(): Promise<Scope> {
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, "Montos fijos"));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    const name = parts(d).getByRole("combobox", { name: "Nombre" });
+    fireEvent.change(name, { target: { value: "Tomás Prueba" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    return d;
+  }
+
+  async function openShared(extra: Partial<TxDetailDto> = {}): Promise<Scope> {
+    api.tx.get.mockResolvedValue({ ...sharedDetail, ...extra });
+    renderPage();
+    fireEvent.click(await screen.findByRole("row", { name: /Movimiento e1/ }));
+    return within(await screen.findByRole("dialog", { name: "Editar transacción" }));
+  }
+
+  it("F2 members pending: Guardar on a filled Gasto from a personal card sends nothing", async () => {
+    api.app.bootstrap.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    const d = await openNew();
+    fill(d, "Cuenta", "pa");
+    fill(d, "Categoría", "c1");
+    fill(d, "Monto", "30.000");
+    fill(d, "Fecha", "2026-12-20");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await pause(50);
+    expect(api.tx.create).not.toHaveBeenCalled();
+  });
+
+  it("F2 members pending: Guardar on an edit sends nothing", async () => {
+    api.app.bootstrap.mockReturnValue(new Promise(() => {}));
+    api.tx.get.mockResolvedValue(sharedDetail);
+    renderPage();
+    fireEvent.click(await screen.findByRole("row", { name: /Movimiento e1/ }));
+    const d = within(await screen.findByRole("dialog", { name: "Editar transacción" }));
+    await waitFor(() => expect(control(d, "Monto")).toHaveValue("$30.000"));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await pause(50);
+    expect(api.tx.update).not.toHaveBeenCalled();
+  });
+
+  it("F3 Partes iguales with a member unchecked: a refusal on split.parts.<i> shows under the i-th row sent", async () => {
+    api.tx.create.mockRejectedValue(partInvalid(1, "externalZero"));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" }));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    const name = parts(d).getByRole("combobox", { name: "Nombre" });
+    fireEvent.change(name, { target: { value: "Tomás Prueba" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await person(d, "Tomás Prueba").findByText(zero)).toBeInTheDocument();
+    expect(person(d, "Pedro Prueba").queryByText(zero)).toBeNull();
+  });
+
+  it("F6 a whole-split refusal whose reason has its own errors.field copy shows that copy", async () => {
+    api.tx.create.mockRejectedValue(splitInvalid("currencyMismatch"));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await d.findByText("No coincide con la moneda de la cuenta")).toBeInTheDocument();
+  });
+
+  it("F11 turning Compartir off and on after a refused save shows no row message until a new refusal", async () => {
+    api.tx.create.mockRejectedValue(partInvalid(2, "externalZero"));
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await person(d, "Tomás Prueba").findByText(zero)).toBeInTheDocument();
+    const share = d.getByRole("switch", { name: "Compartir" });
+    fireEvent.click(share);
+    fireEvent.click(share);
+    expect(person(d, "Tomás Prueba").queryByText(zero)).toBeNull();
+  });
+
+  it("F12 with Compartir on and Ingreso, the Partes region does not ask for the amount while Monto is filled", async () => {
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
+    expect(parts(d).queryByText("Completa el monto para repartirlo.")).toBeNull();
+  });
+
+  it("F13 a save refusal naming a part whose row is gone shows the form-level split message and moves no focus", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
+    const focused = document.activeElement;
+    await act(async () => answer.reject(partInvalid(2, "externalZero")));
+    expect(await d.findByText(zero)).toBeInTheDocument();
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("F14 En cuotas: while the installment preview is busy for a new total, the split's remainder line is aria-busy until the split for it answers", async () => {
+    const next = deferred<InstallmentPreviewDto>();
+    api.installment.preview.mockResolvedValueOnce(installmentPreview("$627.000")).mockReturnValueOnce(next.promise);
+    renderPage();
+    const d = await openNew();
+    fireEvent.click(d.getByRole("radio", { name: "En cuotas" }));
+    fill(d, "Tarjeta", "pa");
+    fill(d, "Categoría", "c1");
+    fill(d, "Precio", "600.000");
+    fill(d, "Cuotas", "6");
+    fill(d, "Valor cuota", "104.500");
+    fill(d, "Fecha de compra", "2026-12-20");
+    fireEvent.click(await d.findByRole("switch", { name: "Compartir" }));
+    await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(remainderLine(d)).toHaveTextContent("Total $30.000"));
+    fill(d, "Cuotas", "12");
+    await waitFor(() => expect(api.installment.preview).toHaveBeenCalledTimes(2));
+    expect(remainderLine(d)).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("F16 a CONFLICT on an edit of a reconciled entry shows the CONFLICT copy, not the owner-move refusal", async () => {
+    api.tx.update.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    const d = await openShared({ status: "reconciled" });
+    await d.findByRole("switch", { name: "Compartir" });
+    fill(d, "Cuenta", "pp");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await d.findByText("Esto entra en conflicto con datos existentes.")).toBeInTheDocument();
+    expect(d.queryByText("No se puede cambiar de dueño: ya hay un reembolso de una de sus partes.")).toBeNull();
+  });
+
+  it("F19 a late preview refusal for values changed since is dropped, and the last answer stays aria-busy", async () => {
+    const late = deferred<SplitPreviewDto>();
+    const current = deferred<SplitPreviewDto>();
+    api.split.preview.mockResolvedValueOnce(evenTwo).mockReturnValueOnce(late.promise).mockReturnValueOnce(current.promise);
+    renderPage();
+    const d = await sharedExpense();
+    expect(await person(d, "Ana Prueba").findByText("$15.000")).toBeInTheDocument();
+    fill(d, "Monto", "40.000");
+    await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(2));
+    fill(d, "Monto", "50.000");
+    await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(3));
+    await act(async () => late.reject(partInvalid(0, "invalidAmount")));
+    expect(person(d, "Ana Prueba").queryByText("Monto no válido")).toBeNull();
+    expect(person(d, "Ana Prueba").getByText("$15.000")).toBeInTheDocument();
+    expect(remainderLine(d)).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("F20 picking a friend in Porcentaje moves focus to that row's value input", async () => {
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, "Porcentaje"));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    fireEvent.change(parts(d).getByRole("combobox", { name: "Nombre" }), { target: { value: "jav" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Javiera Prueba" }));
+    await waitFor(() =>
+      expect(person(d, "Javiera Prueba").getByRole("textbox", { name: "Porcentaje" })).toHaveFocus(),
+    );
+  });
+
+  it("F22 an Ingreso refused with notAnExpense shows its message under Tipo", async () => {
+    api.tx.create.mockRejectedValue(splitInvalid("notAnExpense"));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
+    fill(d, "Categoría", "c9");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    const message = await d.findByText("Solo los gastos se comparten; apaga Compartir para guardar.");
+    expect(d.getByRole("group", { name: "Tipo" })).toHaveAccessibleDescription(message.textContent!);
+  });
+
+  it("F23 AC10 asks the split again for each new installment total, and an installment error asks to fix the cuotas", async () => {
+    api.installment.preview
+      .mockResolvedValueOnce(installmentPreview("$627.000"))
+      .mockResolvedValueOnce(installmentPreview("$700.000"))
+      .mockRejectedValueOnce(new ApiError("VALIDATION", "x", { installments: "errors.field.invalid" }));
+    renderPage();
+    const d = await openNew();
+    fireEvent.click(d.getByRole("radio", { name: "En cuotas" }));
+    fill(d, "Tarjeta", "pa");
+    fill(d, "Categoría", "c1");
+    fill(d, "Precio", "600.000");
+    fill(d, "Cuotas", "6");
+    fill(d, "Valor cuota", "104.500");
+    fill(d, "Fecha de compra", "2026-12-20");
+    fireEvent.click(await d.findByRole("switch", { name: "Compartir" }));
+    await waitFor(() => expect(lastPreview()?.amount.amount).toBe("$627.000"));
+    fill(d, "Cuotas", "12");
+    await waitFor(() => expect(lastPreview()?.amount.amount).toBe("$700.000"));
+    fill(d, "Cuotas", "0");
+    await waitFor(() => expect(remainderLine(d)).toHaveTextContent("Corrige las cuotas para repartirlas."));
+  });
+
+  it("F23 AC11 members pending blocks Guardar on En cuotas and on an edit", async () => {
+    api.app.bootstrap.mockReturnValue(new Promise(() => {}));
+    api.tx.get.mockResolvedValue(sharedDetail);
+    renderPage();
+    const d = await openNew();
+    fireEvent.click(d.getByRole("radio", { name: "En cuotas" }));
+    expect(d.getByRole("button", { name: "Guardar" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(d.getByRole("button", { name: "Guardar" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(await screen.findByRole("row", { name: /Movimiento e1/ }));
+    const e = within(await screen.findByRole("dialog", { name: "Editar transacción" }));
+    await waitFor(() => expect(control(e, "Monto")).toHaveValue("$30.000"));
+    expect(e.getByRole("button", { name: "Guardar" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("F23 AC19 a shared delete that succeeds closes the dialog and shows the undo toast", async () => {
+    const d = await openShared();
+    await d.findByRole("switch", { name: "Compartir" });
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Editar transacción" })).toBeNull());
+    expect(await screen.findByText("Transacción eliminada")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deshacer" })).toBeInTheDocument();
+  });
+
+  it("F26 reopening a stored split's mode after another brings back its stored values", async () => {
+    const d = await openShared();
+    const pedro = () => person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" });
+    await waitFor(() => expect(pedro()).not.toHaveValue(""));
+    const stored = (pedro() as HTMLInputElement).value;
+    fireEvent.click(mode(d, "Porcentaje"));
+    fireEvent.click(mode(d, "Montos fijos"));
+    expect(pedro()).toHaveValue(stored);
+  });
+
+  it("F30 while a shared entry's tx_delete runs, Eliminar keeps focus and is aria-busy and aria-disabled, not disabled", async () => {
+    api.tx.delete.mockReturnValueOnce(new Promise(() => {}));
+    const d = await openShared();
+    await d.findByRole("switch", { name: "Compartir" });
+    const remove = d.getByRole("button", { name: "Eliminar" });
+    remove.focus();
+    fireEvent.click(remove);
+    await waitFor(() => expect(remove).toHaveAttribute("aria-busy", "true"));
+    expect(remove).toHaveAttribute("aria-disabled", "true");
+    expect(remove).toBeEnabled();
+    expect(remove).toHaveFocus();
+    fireEvent.click(remove);
+    expect(api.tx.delete).toHaveBeenCalledTimes(1);
   });
 });
