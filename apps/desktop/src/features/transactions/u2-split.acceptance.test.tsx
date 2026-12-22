@@ -1325,7 +1325,7 @@ describe("U2 remediation", () => {
     api.tx.list.mockResolvedValue({
       items: [
         row("s1", { description: "Cena Prueba", isShared: true, payerMemberId: "m-2", amount: money("−$30.000") }),
-        row("t1", { description: "Farmacia Prueba", attributedMemberId: "m-1" }),
+        row("t1", { description: "Farmacia Prueba", attributedMemberId: "m-2" }),
         row("u1", { description: "Luz Prueba" }),
       ],
       nextCursor: null,
@@ -1335,8 +1335,9 @@ describe("U2 remediation", () => {
     const shared = await screen.findByRole("row", { name: /Cena Prueba/ });
     expect(dotOf(shared)).toHaveClass("bg-member-b");
     expect(within(shared).getByText("P")).toHaveAttribute("aria-hidden", "true");
+    // Pedro is member_b: a missing or wrong colour would draw member_a, the default.
     const attributed = screen.getByRole("row", { name: /Farmacia Prueba/ });
-    expect(dotOf(attributed)).toHaveClass("bg-member-a");
+    expect(dotOf(attributed)).toHaveClass("bg-member-b");
     expect(dotOf(screen.getByRole("row", { name: /Luz Prueba/ }))).toBeNull();
     // The page renders here without the app shell's landmarks: axe checks the list itself.
     await expectNoAxeViolations(shared.closest("[role=table], [role=grid], table") as HTMLElement);
