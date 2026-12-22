@@ -149,6 +149,7 @@ function AccountForm({
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
   const [moved, setMoved] = useState(false);
+  const save = useRef<HTMLButtonElement>(null);
   useEffect(() => onBusy(isSubmitting), [isSubmitting, onBusy]);
 
   const submit = handleSubmit(async (values) => {
@@ -170,7 +171,6 @@ function AccountForm({
       if (ApiError.from(err).code === "CONFLICT") save.current?.focus();
     }
   });
-  const save = useRef<HTMLButtonElement>(null);
 
   const archive = async () => {
     try {
