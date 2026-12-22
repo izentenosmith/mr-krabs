@@ -1689,3 +1689,40 @@ fn f01_restore_after_an_unshare_brings_back_the_entry_as_it_was_deleted() {
     );
     env.rows(json!({ "view": "combined" }));
 }
+
+/// F3: the AC 17 lock holds through a delete. A shared expense deleted while its paying
+/// account moved to household scope, or to the partner as owner, answers CONFLICT on restore
+/// and stays deleted; restoring onto an unchanged account still succeeds.
+#[test]
+fn f03_restore_refuses_a_shared_entry_whose_account_changed_scope_or_owner() {
+    let mut env = Env::new("f03");
+    let me = env.me();
+    let partner = env.add_partner();
+    let base = |name: &str| json!({ "name": name, "kind": "checking", "currency": "CLP", "scope": "personal" });
+    let changes = [
+        (
+            "Tarjeta A",
+            with(base("Tarjeta A"), "scope", json!("household")),
+        ),
+        (
+            "Tarjeta B",
+            with(base("Tarjeta B"), "ownerMemberId", json!(partner)),
+        ),
+    ];
+    for (name, change) in changes {
+        let card = env.personal(name, None, "CLP");
+        let id = env.create(shared(&card, "30.000", equal(vec![m(&me), m(&partner)])));
+        env.ok("tx_delete", json!({ "id": id }));
+        env.ok("account_update", json!({ "id": card, "input": change }));
+        let before = env.state();
+        let e = env.err("tx_restore", json!({ "id": id }));
+        assert_eq!(e.code, ErrorCode::Conflict, "{name}: {e}");
+        assert_eq!(env.state(), before, "{name}: stays deleted");
+    }
+    // Contrast: an unchanged account restores.
+    let card = env.personal("Tarjeta C", None, "CLP");
+    let id = env.create(shared(&card, "30.000", equal(vec![m(&me), m(&partner)])));
+    env.ok("tx_delete", json!({ "id": id }));
+    env.ok("tx_restore", json!({ "id": id }));
+    assert_eq!(shares(&env.get(&id)).len(), 2);
+}

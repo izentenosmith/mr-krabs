@@ -324,8 +324,32 @@ impl App {
                 .validate(&self.ledger_context(&journal.postings())?)
                 .map_err(|e| tx_error(None, e))?;
             self.check_category(&journal, true)?;
+            self.ensure_payer_still_owns(&entry, &account.posting.leg)?;
             self.set_deleted(&entry, &legs, false)
         })
+    }
+
+    /// A shared expense comes back only on a personal account its payer still owns: the AC 17
+    /// lock does not see a deleted entry, so its account may have moved meanwhile (F3,
+    /// DEC-203 Q11 (4)).
+    fn ensure_payer_still_owns(&self, entry: &EntryRow, paid_from: &Leg) -> Result<(), ApiError> {
+        if self.store.shares_of_entry(&entry.id)?.is_empty() {
+            return Ok(());
+        }
+        let account = match paid_from {
+            Leg::Account(id) => self.store.account(id)?,
+            _ => None,
+        };
+        let owned = account
+            .is_some_and(|a| a.scope == "personal" && a.owner_member_id == entry.payer_member_id);
+        if owned {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the shared expense's account changed scope or owner since it was deleted",
+            ))
+        }
     }
 
     /// Writes an FX exchange: one `fx_exchange` entry of four legs (DEC-104 Q10).
@@ -766,7 +790,8 @@ impl App {
         };
         let (receivable, mut legs): (Vec<&PostingRow>, Vec<&PostingRow>) =
             rows.into_iter().partition(|p| is_receivable(p));
-        if !self.store.participants_sharing(id)?.is_empty() {
+        let shares = self.store.shares_of_entry(id)?;
+        if shares.iter().any(|s| s.participant_id.is_some()) {
             // Ids are UUIDv7, so the greatest is the newest.
             legs.extend(receivable.into_iter().max_by(|a, b| a.id.cmp(&b.id)));
         }
