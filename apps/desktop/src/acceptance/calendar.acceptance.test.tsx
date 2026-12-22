@@ -483,3 +483,14 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     expect(screen.getByRole("button", { name: "Mes anterior" })).toBeEnabled();
   });
 });
+
+describe("M3 F9 — ⌘1–3 from the page's content", () => {
+  it("⌘1 with focus on a day cell moves focus to the page title (the content swaps, MASTER §5.1)", async () => {
+    renderApp("/calendar");
+    await grid();
+    const cell = within(screen.getByRole("row", { name: /^Supermercado/ })).getAllByRole("gridcell")[6]!;
+    act(() => cell.focus());
+    fireEvent.keyDown(cell, { key: "1", metaKey: true });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Calendario" })).toHaveFocus());
+  });
+});

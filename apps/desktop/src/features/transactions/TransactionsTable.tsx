@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
@@ -13,7 +13,11 @@ export interface TransactionsTableProps {
   loadingMore: boolean;
   onLoadMore: () => void;
   onOpen: (row: TxRowDto) => void;
+  /** Mío: a shared row adds "mi parte {display}" under its full amount (DEC-207). */
+  showMyShare?: boolean;
 }
+
+const ShowMyShare = createContext(false);
 
 const ROW_HEIGHT = 36; // MASTER §4: table rows 36px.
 
@@ -85,7 +89,15 @@ function AmountCell({ row }: { row: TxRowDto }) {
   const text = row.fxAmounts
     ? t("tx.fxAmounts", { out: row.fxAmounts.out.display, in: row.fxAmounts.in.display })
     : row.amount.display;
-  return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>;
+  const share = useContext(ShowMyShare) ? row.myShare : null;
+  if (!share) return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>;
+  // Rust's share, never computed here; two tight lines fit the 36px row.
+  return (
+    <span className="flex flex-col items-end leading-tight">
+      <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>
+      <span className="text-muted-foreground text-xs tabular-nums">{t("tx.myShare", { amount: share.display })}</span>
+    </span>
+  );
 }
 
 /** The description; an installment purchase adds its number of installments. */
@@ -135,6 +147,7 @@ export function TransactionsTable({
   loadingMore,
   onLoadMore,
   onOpen,
+  showMyShare = false,
 }: TransactionsTableProps) {
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
   const modelRows = table.getRowModel().rows;
@@ -182,6 +195,7 @@ export function TransactionsTable({
   }, [hasMore, loadingMore, lastIndex, modelRows.length, onLoadMore]);
 
   return (
+    <ShowMyShare.Provider value={showMyShare}>
     <div className="bg-card rounded-lg border">
       <table role="table" className="w-full text-[13px]" aria-rowcount={modelRows.length + 1}>
         <thead role="rowgroup" className="bg-card sticky top-0 z-10 block border-b">
@@ -255,5 +269,6 @@ export function TransactionsTable({
         </tbody>
       </table>
     </div>
+    </ShowMyShare.Provider>
   );
 }

@@ -11,7 +11,7 @@ function CardRoutePage() {
   const { t } = useTranslation();
   const { accountId } = cardRoute.useParams();
   const navigate = cardRoute.useNavigate();
-  const accounts = useQuery(accountsListQuery);
+  const accounts = useQuery(accountsListQuery("combined"));
   // A linked USD section has no page of its own: an old or hand-typed URL goes to its CLP
   // card's, replacing history (cards.md Layout, DEC-115).
   const owner = accounts.data?.find((s) => s.account.linkedAccountId === accountId)?.account.id;

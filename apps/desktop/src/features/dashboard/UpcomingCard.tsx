@@ -74,6 +74,8 @@ export function UpcomingCard() {
   return (
     <section
       ref={card}
+      // Próximos reads combined in every lens (DEC-208): a switch never swaps it.
+      data-lens-steady
       aria-label={t("upcoming.title")}
       aria-busy={upcoming.isFetching || undefined}
       onFocus={(e) => {

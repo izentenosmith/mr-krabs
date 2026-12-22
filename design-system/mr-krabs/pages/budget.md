@@ -326,8 +326,10 @@ Everything not stated here is the matrix as above.
     (C0b merged, K1 not yet), the not-available toast shows (MASTER §7.2) and nothing is copied. In Todo, where
   nothing is editable, it is `aria-disabled` (R4: never native `disabled`), described by
   (`aria-describedby`, MASTER §5.1 "Disabled with a reason") a visible `text-xs
-  text-muted-foreground` reason line beside it, "Cambia a Mío u Hogar para copiar."
-  *(proposed, DEC-203)*
+  text-muted-foreground` reason line, "Cambia a Mío u Hogar para copiar." The line sits on its own
+  row under the header row, its end aligned with Copiar's end edge, on one line
+  (`whitespace-nowrap`): beside the button it wrapped to three lines at 1024 wide. Nothing in the
+  header row moves when the line appears (DEC-223) *(proposed, DEC-203)*.
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)
