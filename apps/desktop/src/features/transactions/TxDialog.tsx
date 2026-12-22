@@ -241,12 +241,15 @@ function useDelete(onDelete: (() => Promise<void>) | undefined) {
   return { deleting, remove, refusal, button };
 }
 
+/** A delete in flight keeps Eliminar focused: aria-disabled and aria-busy, never native `disabled` (R4). */
 function DeleteButton({
   disabled,
+  deleting,
   onClick,
   buttonRef,
 }: {
   disabled: boolean;
+  deleting: boolean;
   onClick: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
@@ -257,8 +260,9 @@ function DeleteButton({
       type="button"
       variant="ghost"
       className="text-destructive sm:mr-auto"
-      disabled={disabled}
-      onClick={onClick}
+      aria-disabled={disabled || undefined}
+      aria-busy={deleting || undefined}
+      onClick={() => !disabled && onClick()}
     >
       {t("tx.form.delete")}
     </Button>
@@ -301,7 +305,9 @@ function ReadOnlyBody({
       </div>
       <DeleteRefusal error={refusal} />
       <DialogFooter>
-        {onDelete && <DeleteButton buttonRef={button} disabled={deleting} onClick={() => void remove()} />}
+        {onDelete && (
+          <DeleteButton buttonRef={button} disabled={deleting} deleting={deleting} onClick={() => void remove()} />
+        )}
         <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
           {t("tx.form.close")}
         </Button>
@@ -802,7 +808,9 @@ function TxForm({
       )}
 
       <DialogFooter>
-        {onDelete && <DeleteButton buttonRef={deleteButton} disabled={busy} onClick={() => !busy && void remove()} />}
+        {onDelete && (
+          <DeleteButton buttonRef={deleteButton} disabled={busy} deleting={deleting} onClick={() => void remove()} />
+        )}
         <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
         </Button>

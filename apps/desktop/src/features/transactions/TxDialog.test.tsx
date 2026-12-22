@@ -60,10 +60,11 @@ describe("TxDialog", () => {
     fireEvent.click(button);
     fireEvent.click(button);
     expect(onDelete).toHaveBeenCalledTimes(1);
-    expect(button).toBeDisabled();
+    // R4: aria-disabled while in flight, so Eliminar keeps focus (M3 U2 F30).
+    expect(button).toHaveAttribute("aria-disabled", "true");
     expect(d.getByRole("button", { name: "Guardar" })).toBeDisabled();
     finish();
-    await waitFor(() => expect(button).toBeEnabled());
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
   });
 
   it("each type radio carries the MASTER §5 focus ring (F10)", () => {
