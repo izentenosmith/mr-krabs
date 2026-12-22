@@ -1,11 +1,12 @@
 // Failure paths of the page that the acceptance suite doesn't name one by one:
 // opening a row, loading more rows, and a first page that fails for another reason.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError, type TxRowDto } from "@mr-krabs/api-client";
 
 import { Toaster } from "@/components/ui/sonner";
+import { chooseLens } from "@/features/lens/lens";
 import { createAppQueryClient } from "@/lib/query-client";
 
 import { TransactionsPage } from "./TransactionsPage";
@@ -80,6 +81,11 @@ const row: TxRowDto = {
   amount: { minor: "1", currency: "CLP", display: "−$1.000" },
   status: "pending",
   installments: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  isShared: false,
+  myShare: null,
+  isSettlement: false,
 };
 
 let lastClient: QueryClient;
@@ -145,6 +151,22 @@ describe("TransactionsPage dialog identity", () => {
       items: [row, { ...row, id: "t2", description: "Otra Prueba" }],
       nextCursor: null,
     });
+  });
+
+  it("M3 F4: an opening still pending when the lens switches is abandoned: no dialog opens after the switch", async () => {
+    const slow = deferred<ReturnType<typeof detail>>();
+    api.tx.get.mockReturnValue(slow.promise);
+    renderPage();
+    fireEvent.click(await screen.findByRole("row", { name: /Feria Prueba/ }));
+    await waitFor(() => expect(api.tx.get).toHaveBeenCalled());
+    try {
+      act(() => chooseLens("personal"));
+      await act(async () => slow.resolve(detail("t1", "Feria Prueba")));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      act(() => chooseLens("combined"));
+    }
   });
 
   it("a late tx_get never turns an open create form into an edit (F1)", async () => {

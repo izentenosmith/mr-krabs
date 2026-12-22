@@ -305,7 +305,8 @@ fn req37_available_is_the_limit_less_used_in_clp_and_the_usd_section_is_listed_a
     assert_eq!(s["available"]["minor"], "700000");
     assert_eq!(s["linked"]["accountId"], section.as_str());
     assert_eq!(s["linked"]["used"]["minor"], "4000");
-    assert_eq!(s["linked"]["state"], "notIncluded");
+    // No USD rate: listed apart, not counted in `used` (F2: `noRate`, was `notIncluded`).
+    assert_eq!(s["linked"]["state"], "noRate");
     // The section's cycles follow the CLP card's days.
     assert_eq!(s["linked"]["open"]["to"], "2026-11-20");
 }
@@ -503,6 +504,14 @@ fn req38_an_installment_purchase_is_read_only_and_deletes_and_restores_with_its_
                  "categoryId": household(), "amount": clp("1.000"), "date": "2026-11-02" } }),
     );
     assert_eq!(e.code, ErrorCode::Validation);
+    assert_eq!(
+        e.fields
+            .as_ref()
+            .and_then(|f| f.get("type"))
+            .map(String::as_str),
+        Some("errors.field.notEditable"),
+        "{e:?}"
+    );
     assert_eq!(
         env.ok("tx_get", json!({ "id": id }))["amount"]["minor"],
         "627000"

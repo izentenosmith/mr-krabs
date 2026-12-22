@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { ApiError } from "@mr-krabs/api-client";
 
 import { FormError } from "@/components/form/FormError";
+import { answerCopyKey } from "@/lib/api-errors";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import { LockedButton } from "./LockedButton";
@@ -38,15 +39,15 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState<string>();
+  const [failure, setFailure] = useState<{ code: string; messageKey: string }>();
   const confirm = async () => {
     if (busy) return;
     setBusy(true);
-    setCode(undefined);
+    setFailure(undefined);
     try {
       await onConfirm();
     } catch (raw) {
-      setCode(ApiError.from(raw).code);
+      setFailure({ code: ApiError.from(raw).code, messageKey: answerCopyKey(raw) });
     } finally {
       setBusy(false);
     }
@@ -65,7 +66,7 @@ export function ConfirmDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{body}</DialogDescription>
         </DialogHeader>
-        <FormError code={code} />
+        <FormError code={failure?.code} messageKey={failure?.messageKey} />
         <DialogFooter>
           <LockedButton ref={cancel} type="button" variant="outline" locked={busy} onClick={onCancel}>
             {cancelLabel}

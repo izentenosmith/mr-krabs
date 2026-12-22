@@ -11,7 +11,7 @@ use mrk_domain::{
 use mrk_money::{Currency, Money};
 use mrk_store::BudgetLineAmount;
 
-use crate::api::{BudgetCellDto, BudgetCopyInput, BudgetScope, BudgetSetInput};
+use crate::api::{BudgetCellDto, BudgetCopyInput, BudgetScope, BudgetSetInput, View};
 use crate::categories::category_tree_of;
 use crate::support::{check_id, command, currency_code, field_error, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
@@ -100,6 +100,23 @@ impl App {
     /// The number of lines written into `to`.
     pub fn budget_copy_month(&mut self, input: BudgetCopyInput) -> Result<u32, ApiError> {
         command("budget_copy_month", || {
+            // DEC-202 Q7 (X-200 d): a lens copies its own lines; Todo copies none.
+            match input.view {
+                None => {}
+                Some(View::Combined) => {
+                    return Err(field_error(
+                        ErrorCode::Validation,
+                        "view",
+                        "notAllowed",
+                        "the combined view copies no budget lines",
+                    ));
+                }
+                Some(View::Personal | View::Household) => {
+                    return Err(ApiError::not_implemented(
+                        "budget_copy_month with a personal or household view",
+                    ));
+                }
+            }
             period("from", &input.from)?;
             period("to", &input.to)?;
             if input.overwrite == Some(true) {

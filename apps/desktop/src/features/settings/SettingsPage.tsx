@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
@@ -8,9 +8,11 @@ import { api, ApiError, type BudgetMode, type SettingsDto } from "@mr-krabs/api-
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
+import { focusPageTitle } from "@/lib/page-focus";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 
+import { MembersSection } from "./MembersSection";
 import { settingsKey, useSettings } from "./useSettings";
 
 
@@ -20,9 +22,19 @@ const MODES: { value: BudgetMode; label: "perInstallment" | "atPurchase" }[] = [
 ];
 
 /** A settings card (settings.md): max 720px, stacked 24px apart. */
-function SettingsCard({ title, children, busy }: { title: string; children: ReactNode; busy?: boolean }) {
+function SettingsCard({
+  title,
+  children,
+  busy,
+  ref,
+}: {
+  title: string;
+  children: ReactNode;
+  busy?: boolean;
+  ref?: Ref<HTMLElement>;
+}) {
   return (
-    <section aria-busy={busy || undefined} className="bg-card flex max-w-[720px] flex-col gap-3 rounded-lg border p-4">
+    <section ref={ref} aria-busy={busy || undefined} className="bg-card flex max-w-[720px] flex-col gap-3 rounded-lg border p-4">
       <h3 className="text-base font-semibold">{title}</h3>
       {children}
     </section>
@@ -30,8 +42,26 @@ function SettingsCard({ title, children, busy }: { title: string; children: Reac
 }
 
 /** settings.md: Ajustes — the default budget mode for new installment plans and the base currency. */
-export function SettingsPage() {
+export function SettingsPage({
+  section,
+  onSectionShown,
+}: {
+  /** Arrive at this card: the title takes focus, the card is scrolled into view. */
+  section?: "hogar";
+  onSectionShown?: () => void;
+} = {}) {
   const { t } = useTranslation();
+  const hogar = useRef<HTMLElement>(null);
+  // R13 then the card (settings.md Focus): the title takes focus without scrolling, then the
+  // Hogar card's top comes into view; the param is dropped so it happens once.
+  useEffect(() => {
+    if (section !== "hogar") return;
+    focusPageTitle({ preventScroll: true });
+    hogar.current?.scrollIntoView({ block: "start" });
+    onSectionShown?.();
+    // Once per arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
   const settings = useSettings();
   const state = settings.data
     ? null
@@ -64,13 +94,14 @@ export function SettingsPage() {
           <BudgetModeGroup saved={s.budgetMode} />
         ))}
       </SettingsCard>
-      <SettingsCard title={t("settings.householdCard")} busy={state === "loading"}>
+      <SettingsCard ref={hogar} title={t("settings.householdCard")} busy={state === "loading"}>
         {body((s) => (
           <p className="flex gap-6 text-sm">
             <span className="text-muted-foreground">{t("settings.baseCurrency")}</span>
             <span>{t(`currency.${s.baseCurrency}` as "currency.CLP", { defaultValue: s.baseCurrency })}</span>
           </p>
         ))}
+        <MembersSection />
       </SettingsCard>
     </section>
   );

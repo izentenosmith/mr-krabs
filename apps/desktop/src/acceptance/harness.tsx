@@ -61,6 +61,7 @@ export function account(
       statementDay: null,
       dueDay: null,
       linkedAccountId: null,
+      systemRole: null,
       ...extra,
     },
     // `minor` deliberately disagrees with `display`: the UI must show `display` verbatim.

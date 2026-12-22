@@ -62,6 +62,7 @@ function account(id: string, name: string, extra: Partial<AccountDto> = {}): Acc
     statementDay: null,
     dueDay: null,
     linkedAccountId: null,
+    systemRole: null,
     ...extra,
   };
 }
@@ -168,6 +169,10 @@ const purchaseDetail: TxDetailDto = {
     })),
   },
   toAmount: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+  isSettlement: false,
 };
 
 function node(id: string, name: string, extra: Partial<CategoryNodeDto> = {}): CategoryNodeDto {
@@ -404,6 +409,20 @@ describe("U1 card fields and card page — acceptance", () => {
     await title();
     expect(await screen.findByText("Sobre el cupo")).toBeInTheDocument();
     expect(screen.queryByText("Cerca del límite")).not.toBeInTheDocument();
+  });
+
+  it("M3 F2: in Mío the card page still reads the combined accounts: its USD section keeps its name", async () => {
+    localStorage.setItem("mrk.lens", "personal");
+    api.account.list.mockImplementation(async ({ view }: { view: string }) =>
+      (view === "combined" ? [card, usdSection, otherUsdCard, checking] : [checking]).map(summaryOf),
+    );
+    try {
+      renderAt("/cards/k1");
+      await title();
+      expect(await screen.findByRole("region", { name: /Sección en dólares.*Visa Prueba USD/ })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem("mrk.lens");
+    }
   });
 
   it("card page: the USD section card shows its strings and the note for its state; Cuotas pendientes lists both cards' plans in order", async () => {

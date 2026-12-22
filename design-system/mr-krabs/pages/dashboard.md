@@ -239,3 +239,50 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 - The card is independent of the stepper, so a step never refetches it; every refetch has the same
   input (`days`), so the previous rows stay under `aria-busy` while it loads (R9 a), and only the
   latest answer is shown.
+
+## M3
+
+- **Lens (M3):** every card reads the lens (MASTER §5.1) as its report's `view`; a switch follows
+  MASTER §5.1 (focus stays on the switcher; each card drops the previous lens's answer, R9).
+  Próximos asks `report_upcoming {view}` (C0's `UpcomingQuery.view`, default `combined`) and lists
+  the items whose account is in the lens (DEC-202 Q7). *(proposed, DEC-203)*
+- **Member filter on spending** (DEC-201 Q6): with two members, the spending card's header gains a
+  native `<select>` "Miembro" ("Todos" and each member; en "Member", "Everyone") sending
+  `report_spending {memberId}` (C0's `SpendingQuery.memberId`: entries attributed to that member,
+  as K1 defines it). It is the card's own input: changing it keeps focus on the select and the
+  plot keeps its data with `aria-busy` until the answer (R9 b); an answer for a previous member is
+  dropped. Not URL state. *(proposed, DEC-203)*
+- **Member filter: details** (X-203; builder U2) *(proposed, DEC-203)*:
+  - The spending card is "Gastos por grupo". The select sits at the end of the card's header row,
+    after the title, `h-8`, named by a visually hidden `<label>` "Miembro"; its options come from
+    `app_bootstrap`'s `members` (no dot: a native `<option>` has no colour), "Todos" first and
+    selected by default.
+  - With one member, or while `app_bootstrap` is pending or failed, the select is not rendered and
+    the card asks without `memberId` (today's behaviour).
+  - The choice survives a lens switch and a month change (the card's state while the page is
+    mounted); leaving Resumen resets it to "Todos".
+  - While a member is chosen: the table's caption reads "Gastos por grupo de {miembro}, {mes}";
+    each group's drill-down link also carries the member (`memberId=`, the Transacciones member
+    filter), so its total matches the row; the "No amounts" state reads "No hay gastos atribuidos
+    a {miembro} en este período." with the same "Ir a Transacciones" link-button, carrying
+    `memberId`.
+  - The tiles and the cash-flow chart are never filtered by member: only this card reads
+    `memberId`.
+- **Copy (M3)** *(proposed, DEC-203)*:
+
+| Key | es-CL | en |
+|---|---|---|
+| member filter | Miembro | Member |
+| all members | Todos | Everyone |
+| caption by member | Gastos por grupo de {miembro}, {mes} | Spending by group for {member}, {month} |
+| empty by member | No hay gastos atribuidos a {miembro} en este período. | No spending attributed to {member} in this period. |
+
+- **Focus (M3):** *(proposed, DEC-203)* a switch from the switcher keeps focus there. Each card
+  swaps only its body to "Cargando…"; its header (title, and on spending the member select)
+  stays. A ⌘1–3 press from a card's body follows MASTER §5.1 (focus moves to the page title); from
+  a header control it does not move focus. The member select keeps focus on change.
+- **Scrolling (M3):** *(proposed, DEC-203)* a lens switch keeps the window's scroll position (R1), clamped.
+- **Late results (M3):** *(proposed, DEC-203)* each card drops an answer for a previous lens or member (R9); the
+  member select's answer keeps the plot with `aria-busy` (R9 b).
+- **Accessibility (axe, M3):** *(proposed, DEC-203)* the dashboard's Vitest tests include an axe check with two
+  members and the member select shown (M9/DEC-903 Q8).

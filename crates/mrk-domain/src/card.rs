@@ -242,6 +242,30 @@ pub fn billed(
     Ok(total)
 }
 
+/// What is left to pay of a closed statement on `today` (DEC-126 item 1): its `billed`
+/// amount less the payments to the card (positive legs, refunds included) dated after its
+/// statement date (`cycle.to`) up to `today`, floored at 0. A payment on or before the
+/// statement date is already inside `billed` (DEC-116); for a cycle not yet closed on `today`
+/// nothing is after its statement date, so it is `billed`.
+pub fn left_to_pay(
+    billed: Money,
+    cycle: &Cycle,
+    legs: &[CardLeg],
+    today: &str,
+) -> Result<Money, CardError> {
+    let mut left = billed;
+    for l in legs.iter().filter(|l| {
+        l.amount.minor > 0 && l.date.as_str() > cycle.to.as_str() && l.date.as_str() <= today
+    }) {
+        left = left.checked_sub(l.amount)?;
+    }
+    Ok(if left.minor > 0 {
+        left
+    } else {
+        Money::zero(billed.currency)
+    })
+}
+
 /// What the card owes on `as_of` (DEC-102 Q4): every live leg up to that date, an installment
 /// purchase owing its whole total from its date. Positive = owed.
 pub fn used(legs: &[CardLeg], as_of: &str, currency: CurrencyCode) -> Result<Money, CardError> {
@@ -549,6 +573,64 @@ mod tests {
         assert_eq!(billed(&cycle, &legs, &inst, c).unwrap(), clp(22_000));
         assert_eq!(used(&legs, "2026-11-20", c).unwrap(), clp(72_000));
         assert_eq!(used(&legs, "2026-12-31", c).unwrap(), clp(171_000));
+    }
+
+    #[test]
+    fn left_to_pay_subtracts_the_payments_after_the_statement_date_up_to_today() {
+        let cycle = cyc("2026-10-21", "2026-11-20", "2026-12-05");
+        let leg = |date: &str, minor| CardLeg {
+            date: date.into(),
+            amount: clp(minor),
+            installment_purchase: false,
+        };
+        let left = |legs: &[CardLeg], today| left_to_pay(clp(50_000), &cycle, legs, today).unwrap();
+        // Before or on the statement date: already inside billed (DEC-116).
+        assert_eq!(
+            left(&[leg("2026-11-10", 50_000)], "2026-12-03"),
+            clp(50_000)
+        );
+        assert_eq!(
+            left(&[leg("2026-11-20", 50_000)], "2026-12-03"),
+            clp(50_000)
+        );
+        // After it, up to today.
+        assert_eq!(left(&[leg("2026-11-21", 50_000)], "2026-12-03"), clp(0));
+        assert_eq!(left(&[leg("2026-12-03", 50_000)], "2026-12-03"), clp(0));
+        // Partial.
+        assert_eq!(
+            left(&[leg("2026-12-02", 20_000)], "2026-12-03"),
+            clp(30_000)
+        );
+        assert_eq!(
+            left(
+                &[leg("2026-11-25", 20_000), leg("2026-12-01", 5_000)],
+                "2026-12-03"
+            ),
+            clp(25_000)
+        );
+        // Over-payment floors at 0.
+        assert_eq!(left(&[leg("2026-12-02", 80_000)], "2026-12-03"), clp(0));
+        // After today: not paid yet.
+        assert_eq!(
+            left(&[leg("2026-12-04", 50_000)], "2026-12-03"),
+            clp(50_000)
+        );
+        // A charge after the statement date belongs to the next cycle.
+        assert_eq!(
+            left(&[leg("2026-12-01", -70_000)], "2026-12-03"),
+            clp(50_000)
+        );
+        // A cycle not closed on today: nothing is after its statement date.
+        let open = cyc("2026-11-21", "2026-12-20", "2027-01-05");
+        assert_eq!(
+            left_to_pay(clp(9_000), &open, &[leg("2026-12-10", 4_000)], "2026-12-15").unwrap(),
+            clp(9_000)
+        );
+        // Billed at or below 0 is nothing to pay.
+        assert_eq!(
+            left_to_pay(clp(-3_000), &cycle, &[], "2026-12-03").unwrap(),
+            clp(0)
+        );
     }
 
     #[test]

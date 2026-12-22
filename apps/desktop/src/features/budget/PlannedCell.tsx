@@ -85,6 +85,8 @@ export function PlannedCell({
 
   if (!edit) {
     const onKeyDown = (e: KeyboardEvent) => {
+      // ⌘1–3 are the lens shortcuts, not a typed digit (as the grid's own cell keys).
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key !== "Enter" && !DIGIT.test(e.key)) return;
       e.preventDefault();
       e.stopPropagation();

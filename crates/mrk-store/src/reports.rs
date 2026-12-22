@@ -15,7 +15,41 @@ pub struct DatedPosting {
     pub entry_kind: String,
 }
 
+/// A live share (`entry_share`) of a live entry: exactly one of `member_id` and
+/// `participant_id` is set (schema CHECK).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryShareRow {
+    pub entry_id: String,
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    pub amount_minor: i64,
+    pub currency_code: String,
+}
+
 impl Store {
+    /// Every live share of every live entry, by entry and share id. Reports keep the ones of
+    /// the entries they read (~5 000 entries a year: a full read is cheap).
+    pub fn entry_shares(&self) -> Result<Vec<EntryShareRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.entry_id, s.member_id, s.participant_id, s.amount_minor, s.currency_code \
+             FROM entry_share s JOIN journal_entry e ON e.id = s.entry_id \
+             WHERE s.deleted = 0 AND e.deleted = 0 \
+             ORDER BY s.entry_id, s.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(EntryShareRow {
+                    entry_id: r.get(0)?,
+                    member_id: r.get(1)?,
+                    participant_id: r.get(2)?,
+                    amount_minor: r.get(3)?,
+                    currency_code: r.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Every live posting of every live entry dated `from..=to` (civil dates), by date, entry
     /// and posting id (`ix_entry_date`).
     pub fn postings_between(&self, from: &str, to: &str) -> Result<Vec<DatedPosting>> {

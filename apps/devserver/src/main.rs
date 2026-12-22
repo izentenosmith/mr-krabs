@@ -237,19 +237,101 @@ mod tests {
         assert_eq!(page["nextCursor"], Value::Null);
     }
 
-    /// REQ-35: an M4 contract stub is served over HTTP as 501 NOT_IMPLEMENTED.
+    /// F2 replaced the last M4 stub: `report_net_worth` is served over HTTP (REQ-49), and
+    /// NOT_IMPLEMENTED → 501 stays in `status_for`.
     #[tokio::test]
-    async fn m4_stub_is_501_over_http() {
-        // F1 built fx_rate_list; report_net_worth stays a stub until F2.
-        let req = Request::post("/api/invoke/report_net_worth")
-            .header("content-type", "application/json")
-            .body(Body::from(
+    async fn report_net_worth_is_served_over_http() {
+        let router = test_router();
+        let post = |name: &str, body: &str| {
+            Request::post(format!("/api/invoke/{name}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let created = router
+            .clone()
+            .oneshot(post(
+                "household_create",
+                r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let resp = router
+            .oneshot(post(
+                "report_net_worth",
                 r#"{"query":{"from":"2026-01","to":"2026-12","view":"combined"}}"#,
             ))
+            .await
             .unwrap();
-        let resp = test_router().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body_json(resp).await["code"], "NOT_IMPLEMENTED");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let nw = body_json(resp).await;
+        assert_eq!(nw["points"].as_array().unwrap().len(), 12);
+        assert_eq!(nw["isEmpty"], true);
+        assert_eq!(
+            status_for(ErrorCode::NotImplemented),
+            StatusCode::NOT_IMPLEMENTED
+        );
+    }
+
+    /// REQ-200: an M3 stub answers 501 NOT_IMPLEMENTED over HTTP and is listed.
+    #[tokio::test]
+    async fn m3_stub_is_501_over_http() {
+        let clp = |amount: &str| serde_json::json!({ "amount": amount, "currency": "CLP" });
+        let calls = [
+            (
+                "member_add",
+                serde_json::json!({ "input": { "displayName": "Pareja", "color": "member_b" } }),
+            ),
+            (
+                "member_update",
+                serde_json::json!({ "input": { "id": "m", "displayName": "Yo" } }),
+            ),
+            (
+                "split_preview",
+                serde_json::json!({ "input": { "accountId": "a", "amount": clp("15.000"),
+                    "split": { "mode": "equal", "parts": [{ "memberId": "m" }] } } }),
+            ),
+            ("participant_list", serde_json::json!({})),
+            (
+                "participant_rename",
+                serde_json::json!({ "input": { "id": "p", "name": "Ana" } }),
+            ),
+            ("settle_up_summary", serde_json::json!({})),
+            (
+                "settlement_create",
+                serde_json::json!({ "input": { "fromAccountId": "a", "toAccountId": "b",
+                    "amount": clp("7.500"), "date": "2026-12-21" } }),
+            ),
+            (
+                "reimbursement_create",
+                serde_json::json!({ "input": { "participantId": "p", "shareIds": ["s"],
+                    "toAccountId": "a", "date": "2026-12-21" } }),
+            ),
+        ];
+        let router = test_router();
+        for (name, args) in calls {
+            let req = Request::post(format!("/api/invoke/{name}"))
+                .header("content-type", "application/json")
+                .body(Body::from(args.to_string()))
+                .unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED, "{name}");
+            assert_eq!(body_json(resp).await["code"], "NOT_IMPLEMENTED", "{name}");
+        }
+        let listed = body_json(
+            router
+                .oneshot(Request::get("/api/commands").body(Body::empty()).unwrap())
+                .await
+                .unwrap(),
+        )
+        .await;
+        for name in ["member_add", "settle_up_summary", "reimbursement_create"] {
+            assert!(
+                listed.as_array().unwrap().contains(&Value::from(name)),
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]
