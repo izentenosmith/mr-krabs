@@ -392,6 +392,16 @@ export const esCL = {
     myShare: "mi parte {{amount}}",
     title: "Transacciones",
     new: "Nuevo",
+    // pages/transactions.md "M9: Exportar CSV…" (M9/DEC-913)
+    export: {
+      button: "Exportar CSV…",
+      inFlight: "Exportando…",
+      done_one: "Se exportó {{count}} transacción a {{file}}.",
+      done_other: "Se exportaron {{count}} transacciones a {{file}}.",
+      unwritable: "No se pudo guardar el archivo. Elige otra carpeta o nombre.",
+      fileName: "transacciones.csv",
+      filterName: "CSV",
+    },
     filterLabel: "Filtrar por cuenta",
     allAccounts: "Todas las cuentas",
     // pages/transactions.md "The filter line" (DEC-61)
