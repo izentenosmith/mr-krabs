@@ -24,7 +24,7 @@ EOF
 #!/bin/bash
 # Never write under the real home: if HOME was not redirected, do nothing.
 [ "\$HOME" != "$REAL_HOME" ] || exit 3
-echo \$\$ >"\$HOME/fake.pid"
+echo \$\$ >"$1/fake.pid"
 mode=$2
 data="\$HOME/$DATA_REL"; logs="\$HOME/$LOGS_REL"
 [ "\$mode" = exits ] && exit 1
@@ -49,13 +49,11 @@ real_state() {
 
 # The fake's process is gone after the check returns.
 assert_quit() {
-  local pidfile
-  pidfile="$(find "$T" -name fake.pid 2>/dev/null | head -1)"
-  [ -n "$pidfile" ] || return 0
-  if kill -0 "$(cat "$pidfile")" 2>/dev/null; then
-    kill "$(cat "$pidfile")" 2>/dev/null
-    fail "the app was left running"
-  fi
+  local left
+  left="$(find "$T" -name fake.pid -exec cat {} + 2>/dev/null | while read -r p; do
+    kill -0 "$p" 2>/dev/null && { kill "$p" 2>/dev/null; echo "$p"; }
+  done)"
+  [ -z "$left" ] || fail "the app was left running (pid $left)"
 }
 
 # Criterion: a launch that creates the DB at the expected schema and the log line is
