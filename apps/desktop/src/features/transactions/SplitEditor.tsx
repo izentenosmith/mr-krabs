@@ -31,6 +31,8 @@ export interface SplitEditorProps {
   household: boolean;
   /** "En cuotas" whose installment preview has not answered a total. */
   waitingInstallments: boolean;
+  /** "En cuotas" whose installment total is being asked again: the line stays aria-busy. */
+  waitingTotal?: boolean;
   preview: LivePreview<SplitPreviewDto>;
   /** The split an edit opened with: its values come back when its mode is chosen again. */
   stored?: SplitState;
@@ -256,10 +258,11 @@ export function SplitEditor(props: SplitEditorProps) {
 }
 
 /** The remainder line: Rust's total and which way the parts miss it (`remainderKind`). */
-function RemainderLine({ preview, waitingInstallments }: SplitEditorProps) {
+function RemainderLine({ preview, waitingInstallments, waitingTotal }: SplitEditorProps) {
   const { t } = useTranslation();
   const data = preview.status === "ready" ? preview.data : preview.status === "invalid" ? preview.last : undefined;
-  const busy = (preview.status === "ready" && preview.busy) || (preview.status === "invalid" && !!preview.last);
+  const busy =
+    !!(waitingTotal && data) || (preview.status === "ready" && preview.busy) || (preview.status === "invalid" && !!preview.last);
   let content: React.ReactNode;
   if (waitingInstallments) content = <Muted>{t("tx.split.fixInstallments")}</Muted>;
   else if (preview.status === "notAvailable")

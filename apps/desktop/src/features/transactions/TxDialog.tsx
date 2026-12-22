@@ -628,6 +628,7 @@ function TxForm({
           // No preview for a type that can't share either (transactions.md "Type changes").
           household={householdSource || !shareable}
           waitingInstallments={waitingInstallments}
+          waitingTotal={type === "installment_purchase" && preview.status === "ready" && preview.busy}
           preview={splitPreview}
           stored={storedSplit}
           rowErrors={rowErrors}
