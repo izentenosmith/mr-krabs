@@ -70,9 +70,9 @@ export function BudgetPage() {
   const queryClient = useQueryClient();
   const [month, setMonth] = useShownMonth();
   const [mode, setMode] = useState<Mode>("month");
-  // The lens whose copy is in flight: it is busy there only (ledger F19).
-  const [copyingIn, setCopyingIn] = useState<View | null>(null);
-  const copying = copyingIn === view;
+  // The lenses with a copy in flight: each Copiar is busy until its own answer (F19, F47).
+  const [copyingIn, setCopyingIn] = useState<readonly View[]>([]);
+  const copying = copyingIn.includes(view);
   const year = monthParts(month).year;
   const readOnly = view === "combined";
   // The lens now, for answers that arrive after a switch.
@@ -141,7 +141,7 @@ export function BudgetPage() {
   const copy = async () => {
     const from = addMonths(month, -1);
     const sentIn = view;
-    setCopyingIn(sentIn);
+    setCopyingIn((c) => [...c, sentIn]);
     try {
       // Only the lens's own lines (DEC-202 Q7); Todo never gets here (aria-disabled).
       const count = await api.budget.copyMonth({ from, to: month, overwrite: false, view: sentIn });
@@ -149,11 +149,13 @@ export function BudgetPage() {
       if (lensNow.current === sentIn) toast(copiedMessage(t, count, names.inText(from)));
       void refresh();
     } catch (raw) {
+      // Like the count, a failure is told only while its lens is shown.
+      if (lensNow.current !== sentIn) return;
       const f = writeFailure(raw, t);
       if (f.kind === "notAvailable") notAvailableToast(t);
       else toast.error(f.message);
     } finally {
-      setCopyingIn(null);
+      setCopyingIn((c) => c.filter((v) => v !== sentIn));
     }
   };
 

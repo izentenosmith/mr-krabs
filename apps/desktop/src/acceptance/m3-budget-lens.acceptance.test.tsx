@@ -161,6 +161,32 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(screen.queryByText(/^Se copiaron 3 montos/)).not.toBeInTheDocument();
   });
 
+  it("B3 edge (F47): with copies in flight in two lenses each Copiar stays busy until its own answer; a failure toasts only in its lens", async () => {
+    await openIn("personal");
+    const mine = deferred<number>();
+    const ours = deferred<number>();
+    api.budget.copyMonth.mockReturnValueOnce(mine.promise).mockReturnValueOnce(ours.promise);
+    const errorSpy = vi.spyOn(toast, "error");
+    fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
+    fireEvent.click(await lensItem("household"));
+    await screen.findAllByText(/-household$/);
+    fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
+    expect(screen.getByRole("button", { name: "Copiar mes anterior" })).toHaveAttribute("aria-busy", "true");
+    // Mío's copy fails while Hogar is shown: no toast here, and Hogar's Copiar stays busy.
+    await act(async () => mine.reject(new ApiError("INTERNAL", "x")));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Copiar mes anterior" })).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(await lensItem("personal"));
+    await screen.findAllByText(/-personal$/);
+    expect(screen.getByRole("button", { name: "Copiar mes anterior" })).not.toHaveAttribute("aria-busy");
+    fireEvent.click(await lensItem("household"));
+    await screen.findAllByText(/-household$/);
+    await act(async () => ours.resolve(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copiar mes anterior" })).not.toHaveAttribute("aria-busy"));
+    expect(api.budget.copyMonth).toHaveBeenCalledTimes(2);
+  });
+
   it("B5 edge: ⌘1–3 inside an open planned-cell input do nothing; the input keeps the keys", async () => {
     await openIn("household");
     fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
