@@ -1,0 +1,103 @@
+import type { MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
+
+/**
+ * The split editor's model (pages/transactions.md "M3"): who is in the split and what was typed.
+ * Amounts, percentages and the remainder are Rust's (`split_preview`, `tx_create`); nothing
+ * here computes money (CLAUDE.md rule 5). Members come first, the payer before the other;
+ * friends follow in the order they were added.
+ */
+export interface SplitRow {
+  key: string;
+  /** A member's row; otherwise a friend's. */
+  memberId?: string;
+  /** A friend picked from `participant_list`; a friend typed by name has none. */
+  participantId?: string;
+  /** A friend's name as shown in its combobox (a member's name comes from `members`). */
+  name: string;
+  /** "Participa" in Partes iguales (members only). */
+  included: boolean;
+  /** Porcentaje / Montos fijos, es-CL text as typed. */
+  value: string;
+}
+
+export interface SplitState {
+  on: boolean;
+  mode: ShareMode;
+  rows: SplitRow[];
+}
+
+let nextKey = 0;
+export const newRowKey = () => `row-${++nextKey}`;
+
+const memberRow = (m: MemberDto, extra: Partial<SplitRow> = {}): SplitRow => ({
+  key: `member-${m.id}`,
+  memberId: m.id,
+  name: "",
+  included: true,
+  value: "",
+  ...extra,
+});
+
+/** A new entry's split (off), or an edited entry's stored one (DEC-200 Q3: `equal` or `fixed`). */
+export function initialSplit(members: MemberDto[], detail?: TxDetailDto): SplitState {
+  const split = detail?.split;
+  if (!split) return { on: false, mode: "equal", rows: members.map((m) => memberRow(m)) };
+  const valueOf = (amount: { display: string }) => (split.mode === "equal" ? "" : amount.display);
+  const rows = members.map((m) => {
+    const share = split.shares.find((s) => s.memberId === m.id);
+    return memberRow(m, { included: !!share, value: share ? valueOf(share.amount) : "" });
+  });
+  for (const s of split.shares) {
+    if (!s.participantId) continue;
+    rows.push({
+      key: `friend-${s.participantId}`,
+      participantId: s.participantId,
+      name: s.participantName ?? "",
+      included: true,
+      value: valueOf(s.amount),
+    });
+  }
+  return { on: true, mode: split.mode, rows };
+}
+
+/** Members first, the payer (the paying account's owner) before the other; then friends. */
+export function orderedRows(rows: SplitRow[], payerId: string | null): SplitRow[] {
+  const members = rows.filter((r) => r.memberId);
+  const payer = members.filter((r) => r.memberId === payerId);
+  return [...payer, ...members.filter((r) => r.memberId !== payerId), ...rows.filter((r) => !r.memberId)];
+}
+
+/** A friend row that names someone: picked, or a typed name. */
+const named = (r: SplitRow) => !!r.participantId || r.name.trim() !== "";
+
+/** The rows sent: an unchecked member in Partes iguales and an empty friend row are not. */
+export function sentRows(state: SplitState, payerId: string | null): SplitRow[] {
+  return orderedRows(state.rows, payerId).filter((r) => (r.memberId ? state.mode !== "equal" || r.included : named(r)));
+}
+
+/** The wire split, as shown (C0: `value` omitted for `equal` and for an empty input). */
+export function toSplitInput(state: SplitState, payerId: string | null): SplitInput {
+  return {
+    mode: state.mode,
+    parts: sentRows(state, payerId).map((r) => {
+      const who = r.memberId
+        ? { memberId: r.memberId }
+        : r.participantId
+          ? { participantId: r.participantId }
+          : { newParticipantName: r.name.trim() };
+      const value = r.value.trim();
+      return state.mode !== "equal" && value !== "" ? { ...who, value } : who;
+    }),
+  };
+}
+
+/** Rust's part for a row, matched by who it is. */
+export function partOf(parts: SplitPreviewPartDto[], row: SplitRow): SplitPreviewPartDto | undefined {
+  return parts.find((p) =>
+    row.memberId
+      ? p.memberId === row.memberId
+      : row.participantId
+        ? p.participantId === row.participantId
+        : p.newParticipantName !== null && p.newParticipantName === row.name.trim(),
+  );
+}

@@ -74,7 +74,8 @@ export function TransactionsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
-  const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
+  const { accounts, accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
+    useTxDialogData();
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { accountId, ...filter }],
     queryFn: ({ pageParam }) =>
@@ -186,11 +187,15 @@ export function TransactionsPage({
     void refresh();
   };
 
-  const remove = (key: number, id: string) =>
-    txDelete.remove(id, () => {
-      focusAfter.arm(id, focusNuevo);
-      close(key);
-    });
+  const remove = (key: number, detail: TxDetailDto) =>
+    txDelete.remove(
+      detail.id,
+      () => {
+        focusAfter.arm(detail.id, focusNuevo);
+        close(key);
+      },
+      !!detail.split,
+    );
 
   return (
     <section ref={section} className="flex min-h-0 flex-1 flex-col gap-4">
@@ -245,6 +250,7 @@ export function TransactionsPage({
           loadingMore={list.isFetchingNextPage}
           onLoadMore={() => void loadMore()}
           onOpen={(row) => void open(row)}
+          members={household.status === "ready" ? household.members : undefined}
         />
       )}
       {dialog && (
@@ -257,10 +263,11 @@ export function TransactionsPage({
           accounts={accountOptions}
           categories={categories}
           budgetMode={budgetMode}
+          household={household}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
-          onDelete={dialog.mode === "edit" ? () => remove(dialog.key, dialog.detail.id) : undefined}
+          onDelete={dialog.mode === "edit" ? () => remove(dialog.key, dialog.detail) : undefined}
         />
       )}
     </section>

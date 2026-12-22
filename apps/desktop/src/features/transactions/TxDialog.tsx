@@ -2,23 +2,35 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
-import type {
-  AccountDto,
-  BudgetMode,
-  InstallmentPreviewDto,
-  InstallmentPreviewInput,
-  NewTxInput,
-  TxDetailDto,
+import { CircleAlertIcon } from "lucide-react";
+import {
+  api,
+  ApiError,
+  type AccountDto,
+  type BudgetMode,
+  type InstallmentPreviewDto,
+  type InstallmentPreviewInput,
+  type MemberDto,
+  type NewTxInput,
+  type ParticipantDto,
+  type SplitPreviewDto,
+  type SplitPreviewInput,
+  type TxDetailDto,
 } from "@mr-krabs/api-client";
 
+import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
+import { SplitEditor } from "./SplitEditor";
+import { initialSplit, toSplitInput, type SplitState } from "./splitForm";
+import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
   REQUIRED,
@@ -100,7 +112,26 @@ export interface TxDialogProps {
   onCloseAutoFocus?: (event: Event) => void;
   /** Names a category by id, archived ones included, for the read-only summary. */
   categoryName?: (id: string) => string | undefined;
+  /**
+   * The household's members (`app_bootstrap`, pages/transactions.md "M3"): Compartir, Pagó and
+   * Atribuir a. Omitted, the dialog has none of them (M1–M4 callers).
+   */
+  household?: HouseholdState;
+  /** `split_preview`, for the "Partes" region; the real command by default. */
+  previewSplit?: (input: SplitPreviewInput) => Promise<SplitPreviewDto>;
 }
+
+/** The members as `app_bootstrap` answered them, and the friends `participant_list` knows. */
+export type HouseholdState =
+  | { status: "pending" }
+  | { status: "error"; retry: () => void }
+  | { status: "ready"; members: MemberDto[]; participants: ParticipantDto[] };
+
+/** `split_preview`; one module-level function, so the debounce sees one identity. */
+export const askSplitPreview = (input: SplitPreviewInput) => api.split.preview(input);
+
+/** A split refusal's reason (`errors.field.<reason>` on `split`, K1). */
+const splitReason = (e: ApiError) => e.fields?.split?.replace(/^errors\.field\./, "");
 
 /** Options in order, consecutive ones of the same root inside one `<optgroup>`. */
 function CategoryOptionList({ options }: { options: CategoryOption[] }) {
@@ -155,7 +186,13 @@ export function TxDialog(props: TxDialogProps) {
         // Bounded to the window: the fields scroll between header and footer (transactions.md
         // Scrolling); wide enough for the five type labels at 1024×700 (#30, DEC-115).
         className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
+        aria-busy={busy || undefined}
         onCloseAutoFocus={props.onCloseAutoFocus}
+        // Esc closes an open name list first, the dialog only on a second Esc (transactions.md Keyboard).
+        onEscapeKeyDown={(e) => {
+          const el = document.activeElement;
+          if (el?.getAttribute("role") === "combobox" && el.getAttribute("aria-expanded") === "true") e.preventDefault();
+        }}
         onOpenAutoFocus={(e) => {
           if (!readOnly) return;
           e.preventDefault();
@@ -175,27 +212,68 @@ export function TxDialog(props: TxDialogProps) {
   );
 }
 
-/** "Eliminar" in edit mode (M1's undoable delete; the caller owns undo): `deleting` while it runs. */
+/**
+ * "Eliminar" in edit mode (M1's undoable delete; the caller owns undo): `deleting` while it runs.
+ * A caller that rejects (an entry with shares, transactions.md "Reimbursed external share") gets
+ * the refusal back as `refusal`, shown in the dialog with focus on Eliminar.
+ */
 function useDelete(onDelete: (() => Promise<void>) | undefined) {
   const [deleting, setDeleting] = useState(false);
+  const [refusal, setRefusal] = useState<ApiError | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const remove = async () => {
     if (!onDelete || deleting) return;
     setDeleting(true);
+    setRefusal(null);
     try {
       await onDelete();
+    } catch (raw) {
+      setRefusal(ApiError.from(raw));
     } finally {
       setDeleting(false);
     }
   };
-  return { deleting, remove };
+  // After the refusal renders, so the re-enabled button can take focus.
+  useEffect(() => {
+    if (refusal) button.current?.focus();
+  }, [refusal]);
+  return { deleting, remove, refusal, button };
 }
 
-function DeleteButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+function DeleteButton({
+  disabled,
+  onClick,
+  buttonRef,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+}) {
   const { t } = useTranslation();
   return (
-    <Button type="button" variant="ghost" className="text-destructive sm:mr-auto" disabled={disabled} onClick={onClick}>
+    <Button
+      ref={buttonRef}
+      type="button"
+      variant="ghost"
+      className="text-destructive sm:mr-auto"
+      disabled={disabled}
+      onClick={onClick}
+    >
       {t("tx.form.delete")}
     </Button>
+  );
+}
+
+/** A refused delete of an entry with shares (DEC-203 Q11 (3)). */
+function DeleteRefusal({ error }: { error: ApiError | null }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return error.code === "CONFLICT" ? (
+    <ErrorAlert>
+      <p>{t("tx.split.reimbursedConflict")}</p>
+    </ErrorAlert>
+  ) : (
+    <FormError code={error.code} />
   );
 }
 
@@ -213,15 +291,16 @@ function ReadOnlyBody({
   closeRef,
 }: BodyProps & { detail: TxDetailDto; closeRef: React.Ref<HTMLButtonElement> }) {
   const { t } = useTranslation();
-  const { deleting, remove } = useDelete(onDelete);
+  const { deleting, remove, refusal, button } = useDelete(onDelete);
   useEffect(() => onBusy(deleting), [deleting, onBusy]);
   return (
     <>
       <div className="min-h-0 overflow-y-auto">
         <TxSummary detail={detail} accounts={accounts} categories={categories} categoryName={categoryName} />
       </div>
+      <DeleteRefusal error={refusal} />
       <DialogFooter>
-        {onDelete && <DeleteButton disabled={deleting} onClick={() => void remove()} />}
+        {onDelete && <DeleteButton buttonRef={button} disabled={deleting} onClick={() => void remove()} />}
         <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
           {t("tx.form.close")}
         </Button>
@@ -241,10 +320,12 @@ function TxForm({
   onDelete,
   budgetMode,
   previewInstallments = askPreview,
+  household,
+  previewSplit = askSplitPreview,
   onBusy,
 }: BodyProps) {
   const { t } = useTranslation();
-  const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } = useForm<TxFormValues>({
+  const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
     defaultValues: initial
       ? editDefaults(initial, keepsCategory(categories, initial))
@@ -280,6 +361,8 @@ function TxForm({
   const typeField = register("type", {
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const next = e.target.value as TxType;
+      setShareKept(split.on);
+      setTypeError(null);
       clearErrors("categoryId"); // a message about the old type's category no longer applies (#33 F18)
       const account = getValues("accountId");
       const card = getValues("cardId");
@@ -331,7 +414,69 @@ function TxForm({
     setValue("interestCategoryId", suggestedInterest);
   }, [suggestedInterest, getValues, setValue]);
 
-  const { deleting, remove } = useDelete(onDelete);
+  // ---------- M3: Compartir, Pagó, Atribuir a (pages/transactions.md "M3") ----------
+  const members = useMemo(
+    () => (household?.status === "ready" ? household.members : []),
+    [household],
+  );
+  const participants = household?.status === "ready" ? household.participants : [];
+  const membersWaiting = household?.status === "pending" || household?.status === "error";
+  const [split, setSplit] = useState<SplitState>(() => initialSplit(members, initial));
+  // The split the dialog opened with: its values come back when its mode is chosen again.
+  const [storedSplit] = useState(() => (initial?.split ? initialSplit(members, initial) : undefined));
+  // Members that answer after the dialog opened (app_bootstrap was pending) get their rows.
+  useEffect(() => {
+    setSplit((s) => {
+      const missing = members.filter((m) => !s.rows.some((r) => r.memberId === m.id));
+      if (missing.length === 0) return s;
+      const seeded = initialSplit(missing, initial).rows.filter((r) => r.memberId);
+      return { ...s, rows: [...s.rows, ...seeded] };
+    });
+  }, [members, initial]);
+  // Once Compartir was on, the switch stays on a type or account that can't share, until the
+  // type or account changes again, so turning it off never removes the focused control.
+  const [shareKept, setShareKept] = useState(false);
+  const [typeError, setTypeError] = useState<string | null>(null);
+  const [splitMessage, setSplitMessage] = useState<string | null>(null);
+  const [attributionCleared, setAttributionCleared] = useState(false);
+  const typeGroup = useRef<HTMLFieldSetElement>(null);
+  const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+
+  const sourceId = type === "installment_purchase" ? cardId : accountId;
+  const source = accounts.find((a) => a.id === sourceId);
+  const personal = source?.scope === "personal";
+  const payerId = personal ? (source?.ownerMemberId ?? null) : null;
+  const payer = members.find((m) => m.id === payerId);
+  const shareable = type === "expense" || type === "installment_purchase";
+  const shareShown = members.length > 0 && (split.on || shareKept || (shareable && personal));
+  const partsShown = shareShown && split.on;
+  const householdSource = !!source && !personal;
+  const twoMembers = members.length === 2;
+  const waitingInstallments = type === "installment_purchase" && preview.status !== "ready";
+  const amount = watch("amount");
+  const splitAmount =
+    type === "installment_purchase" ? (preview.status === "ready" ? preview.data.total.display : "") : amount.trim();
+  const splitInput = useMemo<SplitPreviewInput | null>(() => {
+    if (!partsShown || !shareable || !personal || splitAmount === "") return null;
+    return {
+      accountId: sourceId,
+      amount: { amount: splitAmount, currency: source?.currency ?? "" },
+      split: toSplitInput(split, payerId),
+    };
+  }, [partsShown, shareable, personal, splitAmount, sourceId, source, split, payerId]);
+  const splitPreview = useLivePreview(splitInput, previewSplit);
+
+  const toggleShare = (on: boolean) => {
+    setShareKept(on || shareKept);
+    setSplitMessage(null);
+    if (on) {
+      setAttributionCleared(getValues("attributedMemberId") !== "");
+      setValue("attributedMemberId", "");
+    } else setAttributionCleared(false);
+    setSplit((s) => ({ ...s, on }));
+  };
+
+  const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete);
   const saving = formState.isSubmitting;
   const busy = deleting || saving;
   useEffect(() => onBusy(busy), [busy, onBusy]);
@@ -342,19 +487,68 @@ function TxForm({
     setValue("categoryId", getValues("categoryId"));
   }, [categoryOptions, setValue, getValues]);
 
-  const submit = handleSubmit(async (v) => {
+  // While app_bootstrap is pending or failed, an edit would resend without its split: only a new
+  // Gasto from a household account (which can't be shared) saves (transactions.md States).
+  const membersBlockSave =
+    membersWaiting &&
+    shareable &&
+    !(household?.status === "error" && mode === "create" && type === "expense" && householdSource);
+
+  const validated = handleSubmit(async (v) => {
+    setSplitMessage(null);
+    if (membersBlockSave) return;
     // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
-    const source = sourceAccount(v);
-    if (!accounts.some((a) => a.id === v[source])) {
-      setError(source, { type: "required", message: REQUIRED });
+    const sourceField = sourceAccount(v);
+    if (!accounts.some((a) => a.id === v[sourceField])) {
+      setError(sourceField, { type: "required", message: REQUIRED });
       return;
     }
     try {
-      await onSubmit(toInput(v, accounts));
+      await onSubmit(toInput(v, accounts, split.on ? { split: toSplitInput(split, payerId) } : {}));
     } catch (raw) {
-      applyServerErrors(raw, setError, fieldMapFor(v.type));
+      const error = ApiError.from(raw);
+      const reason = error.code === "VALIDATION" ? splitReason(error) : undefined;
+      if (reason === "householdAccount") {
+        setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
+        setFocus(sourceField);
+      } else if (reason === "notAnExpense") {
+        setTypeError("errors.field.notAnExpense");
+        focusType();
+      } else if (reason) {
+        // Whole-split refusals: the message in the form, focus stays on Guardar (transactions.md Focus).
+        setSplitMessage(
+          reason === "missing" || reason === "over"
+            ? "tx.split.fixedMismatch"
+            : reason === "noSecondPerson" || reason === "empty" || reason === "noMember"
+              ? "tx.split.nobody"
+              : reason === "externalZero"
+                ? "tx.split.participantZero"
+                : "errors.code.VALIDATION",
+        );
+      } else if (
+        error.code === "CONFLICT" &&
+        initial?.split &&
+        accounts.find((a) => a.id === initial.accountId)?.ownerMemberId !== source?.ownerMemberId
+      ) {
+        // DEC-210: moving to the other member's account is refused only for a reimbursed share.
+        setSplitMessage("tx.split.ownerChangeRefused");
+        setFocus("accountId");
+      } else applyServerErrors(raw, setError, fieldMapFor(v.type));
     }
   });
+
+  // A transfer's or exchange's input has no `split`: the contract's shape check, before any
+  // other field's (no request; transactions.md "Type changes").
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    setTypeError(null);
+    if (split.on && (type === "transfer" || type === "fx_exchange")) {
+      e.preventDefault();
+      setTypeError("tx.split.typeCannotShare");
+      focusType();
+      return;
+    }
+    return validated(e);
+  };
 
   const categoryField = (options: typeof categoryOptions, label = t("tx.form.category")) => (
     <Field key="category" label={label} error={err("categoryId")}>
@@ -371,9 +565,59 @@ function TxForm({
   );
   const accountField = (label: string) => (
     <Field key="account" label={label} error={err("accountId")}>
-      <select {...register("accountId")} className={controlClass}>
+      <select {...register("accountId", { onChange: () => setShareKept(split.on) })} className={controlClass}>
         <option value="">{t("tx.form.choose")}</option>
         <AccountOptions accounts={accounts} />
+      </select>
+    </Field>
+  );
+  // After Cuenta / Tarjeta: who paid (derived, DEC-200 Q3), or why a household account isn't shared.
+  const paymentNotes = (
+    <>
+      {twoMembers && shareable && payer && (
+        <p className="-mt-2 text-xs">{t("tx.split.paidBy", { name: payer.displayName })}</p>
+      )}
+      {partsShown && householdSource && (
+        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
+      )}
+    </>
+  );
+  const shareFields = shareShown && (
+    <>
+      <div className="flex items-center gap-2">
+        <Switch id="tx-share" checked={split.on} onCheckedChange={toggleShare} />
+        <label htmlFor="tx-share" className="text-sm font-medium">
+          {t("tx.split.share")}
+        </label>
+      </div>
+      {split.on && attributionCleared && (
+        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
+      )}
+      {partsShown && (
+        <SplitEditor
+          state={split}
+          onChange={setSplit}
+          members={members}
+          participants={participants}
+          payerId={payerId}
+          currency={source?.currency ?? ""}
+          household={householdSource}
+          waitingInstallments={waitingInstallments}
+          preview={splitPreview}
+          stored={storedSplit}
+        />
+      )}
+    </>
+  );
+  const attributionField = twoMembers && type === "expense" && !split.on && (
+    <Field label={t("tx.split.attributeTo")} error={err("attributedMemberId")}>
+      <select {...register("attributedMemberId")} className={controlClass}>
+        <option value="">{t("tx.split.nobodyOption")}</option>
+        {members.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.displayName}
+          </option>
+        ))}
       </select>
     </Field>
   );
@@ -390,11 +634,14 @@ function TxForm({
       <input type="date" {...register("date")} className={controlClass} />
     </Field>
   );
+  // Tab order (transactions.md Keyboard): … Descripción → Compartir → Partes → Atribuir a → Nota.
   const textFields = (
     <>
       <Field label={t("tx.form.description")} error={err("description")}>
         <input {...register("description")} className={controlClass} />
       </Field>
+      {shareFields}
+      {attributionField}
       <Field label={t("tx.form.memo")} error={err("memo")}>
         <input {...register("memo")} className={controlClass} />
       </Field>
@@ -404,7 +651,11 @@ function TxForm({
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
       <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
-        <fieldset className="flex gap-1 rounded-md border p-1">
+        <fieldset
+          ref={typeGroup}
+          className="flex gap-1 rounded-md border p-1"
+          aria-describedby={typeError ? "tx-type-error" : undefined}
+        >
           <legend className="sr-only">{t("tx.type.legend")}</legend>
           {(mode === "create" ? TX_TYPES : TX_TYPES.slice(0, 3)).map((value) => (
             <label
@@ -416,6 +667,12 @@ function TxForm({
             </label>
           ))}
         </fieldset>
+        {typeError && (
+          <p id="tx-type-error" className="text-destructive -mt-2 flex items-center gap-1 text-xs">
+            <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+            {t(typeError as "tx.split.typeCannotShare")}
+          </p>
+        )}
 
         {type === "installment_purchase" ? (
           <>
@@ -426,6 +683,7 @@ function TxForm({
               </select>
             </Field>
             {cards.length === 0 && <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.noCard")}</p>}
+            {paymentNotes}
             {categoryField(expenseOptions)}
             <Field label={t("tx.form.price")} error={err("price")}>
               <MoneyInput currency={currencyOf(cardId)} {...register("price")} />
@@ -461,8 +719,15 @@ function TxForm({
             </Field>
             <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.budgetModeHint")}</p>
             {dateField(t("tx.form.purchaseDate"))}
-            {textFields}
+            <Field label={t("tx.form.description")} error={err("description")}>
+              <input {...register("description")} className={controlClass} />
+            </Field>
+            <Field label={t("tx.form.memo")} error={err("memo")}>
+              <input {...register("memo")} className={controlClass} />
+            </Field>
             <InstallmentPreview state={preview} />
+            {/* After the cuotas fields (transactions.md "Where it shows"); no attribution on a purchase. */}
+            {shareFields}
           </>
         ) : type === "fx_exchange" ? (
           <>
@@ -480,6 +745,7 @@ function TxForm({
         ) : (
           <>
             {accountField(t(type === "transfer" ? "tx.form.from" : "tx.form.account"))}
+            {type !== "transfer" && paymentNotes}
             {type === "transfer" ? toAccountField : categoryField(categoryOptions)}
             <div className="grid grid-cols-2 gap-4">
               <Field label={t("tx.form.amount")} error={err("amount")}>
@@ -494,9 +760,23 @@ function TxForm({
       </div>
       {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
       <FormError code={formState.errors.root?.server?.type as string | undefined} />
+      {splitMessage && (
+        <ErrorAlert>
+          <p>{t(splitMessage as "tx.split.nobody")}</p>
+        </ErrorAlert>
+      )}
+      <DeleteRefusal error={refusal} />
+      {household?.status === "error" && (
+        <ErrorAlert>
+          <p>{t("tx.split.membersFailed")}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
+            {t("shell.retry")}
+          </Button>
+        </ErrorAlert>
+      )}
 
       <DialogFooter>
-        {onDelete && <DeleteButton disabled={busy} onClick={() => !busy && void remove()} />}
+        {onDelete && <DeleteButton buttonRef={deleteButton} disabled={busy} onClick={() => !busy && void remove()} />}
         <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
         </Button>
@@ -504,9 +784,9 @@ function TxForm({
         <Button
           type="submit"
           disabled={deleting}
-          aria-disabled={saving || undefined}
+          aria-disabled={saving || membersBlockSave || undefined}
           aria-busy={saving || undefined}
-          onClick={(e) => saving && e.preventDefault()}
+          onClick={(e) => (saving || membersBlockSave) && e.preventDefault()}
         >
           {t("tx.form.save")}
         </Button>

@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ArrowLeftRight, Check, CircleCheck, Clock } from "lucide-react";
-import type { LegStatus, TxKind, TxRowDto } from "@mr-krabs/api-client";
+import { ArrowLeftRight, Check, CircleCheck, Clock, Users } from "lucide-react";
+import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
 import { cn } from "@/lib/utils";
 
@@ -13,7 +13,13 @@ export interface TransactionsTableProps {
   loadingMore: boolean;
   onLoadMore: () => void;
   onOpen: (row: TxRowDto) => void;
+  /** The household's members, to name a shared row's payer and an attributed row's member (M3). */
+  members?: MemberDto[];
 }
+
+const NO_MEMBERS: MemberDto[] = [];
+/** The members, for the module-level cells (the columns are defined once). */
+const MembersContext = createContext<MemberDto[]>(NO_MEMBERS);
 
 const ROW_HEIGHT = 36; // MASTER §4: table rows 36px.
 
@@ -88,15 +94,31 @@ function AmountCell({ row }: { row: TxRowDto }) {
   return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>;
 }
 
-/** The description; an installment purchase adds its number of installments. */
+/**
+ * The description; an installment purchase adds its number of installments. M3 (transactions.md
+ * "List rows"): a shared row adds who paid (read as "Pagó {nombre}") and "Compartido"; an
+ * attributed row adds its member's name. Identity is always text, never colour alone (MASTER §2).
+ */
 function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
+  const members = useContext(MembersContext);
+  const nameOf = (id: string | null) => members.find((m) => m.id === id)?.displayName;
+  const payer = row.isShared ? nameOf(row.payerMemberId) : undefined;
+  const attributed = !row.isShared ? nameOf(row.attributedMemberId) : undefined;
   return (
     <>
       {row.description}
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
+      {row.isShared && (
+        <span className="text-muted-foreground ml-2 inline-flex items-center gap-1 text-xs">
+          {payer && <span className="sr-only">{t("tx.split.paidBy", { name: payer })}</span>}
+          <Users aria-hidden className="size-3" />
+          {t("tx.split.shared")}
+        </span>
+      )}
+      {attributed && <span className="text-muted-foreground ml-2 text-xs">{attributed}</span>}
     </>
   );
 }
@@ -135,6 +157,7 @@ export function TransactionsTable({
   loadingMore,
   onLoadMore,
   onOpen,
+  members = NO_MEMBERS,
 }: TransactionsTableProps) {
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
   const modelRows = table.getRowModel().rows;
@@ -182,6 +205,7 @@ export function TransactionsTable({
   }, [hasMore, loadingMore, lastIndex, modelRows.length, onLoadMore]);
 
   return (
+    <MembersContext.Provider value={members}>
     <div className="bg-card rounded-lg border">
       <table role="table" className="w-full text-[13px]" aria-rowcount={modelRows.length + 1}>
         <thead role="rowgroup" className="bg-card sticky top-0 z-10 block border-b">
@@ -255,5 +279,6 @@ export function TransactionsTable({
         </tbody>
       </table>
     </div>
+    </MembersContext.Provider>
   );
 }

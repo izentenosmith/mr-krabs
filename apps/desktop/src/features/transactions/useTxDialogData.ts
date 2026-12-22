@@ -3,12 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type CategoryKind } from "@mr-krabs/api-client";
 
 import { accountsListQuery } from "@/features/accounts/queries";
+import { useBootstrap } from "@/features/shell/bootstrap";
 import { isNotImplemented } from "@/lib/api-errors";
 
 import { categoryOptions } from "./categoryOptions";
-import type { CategoryOptions } from "./TxDialog";
+import type { CategoryOptions, HouseholdState } from "./TxDialog";
 
 // M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
+const NO_PARTICIPANTS: never[] = [];
+
 /** One kind's live category tree for the picker (REQ-13). */
 export const treeQuery = (kind: CategoryKind) => ({
   queryKey: ["categories", "tree", kind] as const,
@@ -40,9 +43,24 @@ export function useTxDialogData() {
     }),
     [expenseTree.data, incomeTree.data],
   );
+  // M3: the members (Compartir, Pagó, Atribuir a) and the friends the split offers by name. A
+  // failed `participant_list` offers no names; the combobox still takes a new one.
+  const bootstrap = useBootstrap();
+  const participants = useQuery({ queryKey: ["participants"], queryFn: () => api.participant.list() });
+  const household = useMemo<HouseholdState>(
+    () =>
+      bootstrap.data
+        ? { status: "ready", members: bootstrap.data.members, participants: participants.data ?? NO_PARTICIPANTS }
+        : bootstrap.isError
+          ? { status: "error", retry: () => void bootstrap.refetch() }
+          : { status: "pending" },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `refetch` is stable per query
+    [bootstrap.data, bootstrap.isError, participants.data],
+  );
   const support = [accounts, expenseTree, incomeTree];
   return {
     accounts,
+    household,
     accountOptions,
     budgetMode: settings.data?.budgetMode,
     categories,

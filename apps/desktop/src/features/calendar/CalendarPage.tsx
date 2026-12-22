@@ -113,6 +113,7 @@ export function CalendarPage() {
           accounts={dialogData.accountOptions}
           categories={dialogData.categories}
           budgetMode={dialogData.budgetMode}
+          household={dialogData.household}
           onOpenChange={(isOpen) => !isOpen && close(quickAdd)}
           onSubmit={(input) => save(quickAdd, input)}
         />

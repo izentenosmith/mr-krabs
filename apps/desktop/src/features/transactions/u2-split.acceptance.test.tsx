@@ -488,6 +488,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     fireEvent.change(attribute, { target: { value: "m-2" } });
 
     const share = d.getByRole("switch", { name: "Compartir" });
+    share.focus();
     fireEvent.click(share);
     expect(d.queryByLabelText("Atribuir a")).toBeNull();
     expect(d.getByText("Al compartir, se quita la atribución.")).toBeInTheDocument();
@@ -757,7 +758,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
 
   it("AC18 an owner move refused for a reimbursed share: the form message and focus on Cuenta (DEC-210)", async () => {
     api.tx.get.mockResolvedValue(sharedDetail);
-    api.tx.update.mockRejectedValue(new ApiError("CONFLICT", "x", { accountId: "errors.field.reimbursed" }));
+    api.tx.update.mockRejectedValue(new ApiError("CONFLICT", "x"));
     renderPage();
     fireEvent.click(await screen.findByRole("row", { name: /Movimiento e1/ }));
     const d = within(await screen.findByRole("dialog", { name: "Editar transacción" }));
