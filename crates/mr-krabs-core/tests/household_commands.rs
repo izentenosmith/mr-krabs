@@ -1596,3 +1596,48 @@ fn ac30_a_part_error_is_keyed_by_its_index() {
     assert!(keys.keys().all(|k| !k.starts_with("split.parts")), "{e:?}");
     assert_eq!(env.state(), before);
 }
+
+// ───────────────────────── remediation (ledger iteration 2) ─────────────────────────
+
+/// F2: Por cobrar is app-owned, so no transaction a user enters posts to it: as the paying
+/// account (split or not), as either side of a transfer, or by editing an entry onto it. Each
+/// refusal is VALIDATION on the field that names it and writes nothing; an ordinary personal
+/// account still pays a split.
+#[test]
+fn f02_por_cobrar_cannot_be_a_leg_of_a_user_transaction() {
+    let mut env = Env::new("f02");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = || equal(vec![m(&me), m(&partner), friend("Ana")]);
+    env.create(shared(&card, "15.000", split()));
+    let pc = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    let plain = env.create(expense(&card, "1.000"));
+    let before = env.state();
+
+    let e = env.err(
+        "tx_create",
+        json!({ "input": shared(&pc, "15.000", split()) }),
+    );
+    assert_eq!(e.code, ErrorCode::Validation, "split from Por cobrar: {e}");
+    field(&e, ErrorCode::Validation, "accountId");
+    let e = env.err("tx_create", json!({ "input": expense(&pc, "1.000") }));
+    field(&e, ErrorCode::Validation, "accountId");
+    for (from, to, path) in [(&card, &pc, "toAccountId"), (&pc, &card, "fromAccountId")] {
+        let t = json!({ "type": "transfer", "fromAccountId": from, "toAccountId": to,
+            "amount": clp("1.000"), "date": "2026-11-21" });
+        let e = env.err("tx_create", json!({ "input": t }));
+        field(&e, ErrorCode::Validation, path);
+    }
+    let e = env.err(
+        "tx_update",
+        json!({ "id": plain, "input": expense(&pc, "1.000") }),
+    );
+    field(&e, ErrorCode::Validation, "accountId");
+    assert_eq!(env.state(), before, "a refusal writes nothing");
+
+    // Contrast: the same split from an ordinary personal account still succeeds and reads back.
+    let ok = env.create(shared(&card, "15.000", split()));
+    env.get(&ok);
+    env.rows(json!({ "view": "combined" }));
+}

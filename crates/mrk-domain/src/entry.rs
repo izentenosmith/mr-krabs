@@ -61,6 +61,9 @@ pub struct JournalEntry {
 pub struct AccountInfo {
     pub currency: CurrencyCode,
     pub archived: bool,
+    /// Kept by the app ("Por cobrar"): only the app's own writes post to it, never an entry a
+    /// user enters (F2).
+    pub app_owned: bool,
 }
 
 /// The accounts an entry may post to, by id.
@@ -249,7 +252,8 @@ impl JournalEntry {
     }
 }
 
-/// Every account leg's account exists in `ctx`, is not archived and has the leg's currency.
+/// Every account leg's account exists in `ctx`, is neither archived nor app-owned, and has the
+/// leg's currency.
 pub(crate) fn check_account_legs(
     postings: &[Posting],
     ctx: &LedgerContext,
@@ -262,6 +266,9 @@ pub(crate) fn check_account_legs(
                 .ok_or_else(|| DomainError::UnknownAccount(id.clone()))?;
             if info.archived {
                 return Err(DomainError::ArchivedAccount(id.clone()));
+            }
+            if info.app_owned {
+                return Err(DomainError::AppOwnedAccount(id.clone()));
             }
             if info.currency != p.amount.currency {
                 return Err(DomainError::CurrencyMismatch {

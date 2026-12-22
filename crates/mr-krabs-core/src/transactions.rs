@@ -20,7 +20,9 @@ use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
 use crate::reports::report_share;
-use crate::shares::{HouseholdPart, insert_shares, participant_of, share_money, share_row};
+use crate::shares::{
+    HouseholdPart, RECEIVABLE, insert_shares, participant_of, share_money, share_row,
+};
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
@@ -643,7 +645,8 @@ impl App {
     }
 
     /// The accounts the postings touch, live ones only (X-6): an unknown id stays out, so
-    /// validation answers `UnknownAccount`.
+    /// validation answers `UnknownAccount`. A "Por cobrar" is app-owned, so validation refuses
+    /// it (F2): only a split's receivable leg posts to it, written after this check.
     pub(crate) fn ledger_context(&self, postings: &[Posting]) -> Result<LedgerContext, ApiError> {
         let mut ctx = LedgerContext::default();
         for p in postings {
@@ -655,6 +658,7 @@ impl App {
                         AccountInfo {
                             currency: currency_code(&a.currency_code)?,
                             archived: a.is_archived,
+                            app_owned: a.system_role.as_deref() == Some(RECEIVABLE),
                         },
                     );
                 }
@@ -1315,6 +1319,7 @@ pub(crate) fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
             _ => Some(("amount", "currencyMismatch".to_owned())),
         },
         DomainError::ArchivedAccount(a) => Some(field("archived", a)),
+        DomainError::AppOwnedAccount(a) => Some(field("notAllowed", a)),
         DomainError::UnknownAccount(a) => Some(field("notFound", a)),
         _ => None,
     };
@@ -1338,6 +1343,9 @@ fn fx_error(input: Option<&FxExchangeInput>, e: DomainError) -> ApiError {
         }
         DomainError::ArchivedAccount(a) => {
             side(a, "fromAccountId", "toAccountId").map(|f| (f, "archived"))
+        }
+        DomainError::AppOwnedAccount(a) => {
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, "notAllowed"))
         }
         DomainError::UnknownAccount(a) => {
             side(a, "fromAccountId", "toAccountId").map(|f| (f, "notFound"))
