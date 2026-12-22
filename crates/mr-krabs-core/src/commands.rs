@@ -17,7 +17,7 @@ use crate::api::{
     MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef, ParticipantRenameInput,
     RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput, RecurringPostInput,
     RecurringRuleInput, ReimbursementInput, SettingsUpdateInput, SettlementInput, SpendingQuery,
-    SplitPreviewInput, TxQuery, UpcomingQuery,
+    SplitPreviewInput, TxExportCsvInput, TxQuery, UpcomingQuery,
 };
 use crate::{ApiError, App, ErrorCode};
 
@@ -80,6 +80,8 @@ pub const COMMANDS: &[&str] = &[
     "settle_up_summary",
     "settlement_create",
     "reimbursement_create",
+    // M9 (DEC-902 Q5, REQ-906)
+    "tx_export_csv",
 ];
 
 #[derive(serde::Deserialize)]
@@ -305,6 +307,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "reimbursement_create" => {
             let a: Input<ReimbursementInput> = from_args(args)?;
             to_value(app.reimbursement_create(a.input)?)
+        }
+        "tx_export_csv" => {
+            let a: Input<TxExportCsvInput> = from_args(args)?;
+            to_value(app.tx_export_csv(a.input)?)
         }
         other => Err(ApiError::new(
             ErrorCode::UnknownCommand,
@@ -544,6 +550,14 @@ mod tests {
     }
 
     /// Valid documented arguments for every M3 command (REQ-200, the shapes in bindings.ts).
+    /// Valid documented arguments for every M9 command (DEC-902 Q5, the shapes in bindings.ts).
+    fn m9_calls() -> Vec<(&'static str, Value)> {
+        vec![(
+            "tx_export_csv",
+            json!({ "input": { "query": { "view": "combined" }, "path": "/tmp/mrk-e1.csv" } }),
+        )]
+    }
+
     fn m3_calls() -> Vec<(&'static str, Value)> {
         let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
         vec![
@@ -1263,7 +1277,8 @@ mod tests {
         expected.extend(m2_calls().iter().map(|(n, _)| *n));
         expected.extend(m4_calls().iter().map(|(n, _)| *n));
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8);
+        expected.extend(m9_calls().iter().map(|(n, _)| *n));
+        assert_eq!(COMMANDS.len(), 47 + 8 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1278,6 +1293,7 @@ mod tests {
             .chain(m2_calls())
             .chain(m4_calls())
             .chain(m3_calls())
+            .chain(m9_calls())
         {
             if ["app_bootstrap", "settings_get"].contains(&name)
                 || M4_NO_ARGS.contains(&name)
@@ -1543,6 +1559,7 @@ mod tests {
             .chain(m2_calls())
             .chain(m4_calls())
             .chain(m3_calls())
+            .chain(m9_calls())
             .chain([("money_parse", json!({ "input": {} }))]);
         for (name, args) in calls {
             let signature = source
@@ -1592,6 +1609,8 @@ mod tests {
             .register::<NewTxInput>()
             .register::<TxQuery>()
             .register::<Page<TxRowDto>>()
+            .register::<TxExportCsvInput>()
+            .register::<TxExportCsvDto>()
             .register::<TxDetailDto>()
             .register::<CategoryDto>()
             .register::<CategoryInput>()

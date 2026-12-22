@@ -88,3 +88,29 @@ export function createPromptOpenFile(prompt: (message: string) => string | null 
     return path ? path : null;
   };
 }
+
+/**
+ * `dialog_save_file` (docs/04 "Shell-only", M9 E1): the path the user chose in a save dialog,
+ * or `null` when they cancelled. Like `OpenFile`, the picker is convenience, not a boundary:
+ * Rust checks the path it is given (DEC-902 Q5). Declared by acceptance-tests; tdd builds it.
+ */
+export type SaveFile = (options?: { defaultPath?: string; filters?: FileFilter[] }) => Promise<string | null>;
+
+const saveNotImplemented = () => new ApiError("NOT_IMPLEMENTED", "dialog_save_file is not implemented yet");
+
+/** Inside the Tauri app: the native save dialog (`tauri-plugin-dialog`, `dialog:allow-save`). */
+export const tauriSaveFile: SaveFile = async () => {
+  throw saveNotImplemented();
+};
+
+/** No save dialog: what `createApi` uses unless its transport passes one. */
+export const noSaveFile: SaveFile = async () => {
+  throw saveNotImplemented();
+};
+
+/** Dev only (devserver over HTTP): the developer types a path on the devserver's machine. */
+export function createPromptSaveFile(_prompt?: (message: string) => string | null): SaveFile {
+  return async () => {
+    throw saveNotImplemented();
+  };
+}

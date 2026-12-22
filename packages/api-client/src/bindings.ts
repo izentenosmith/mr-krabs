@@ -1466,6 +1466,21 @@ export type TxDetailDto = {
 	isSettlement: boolean,
 };
 
+/**  What `tx_export_csv` wrote: the number of data lines (rows), header excluded. */
+export type TxExportCsvDto = {
+	rows: number,
+};
+
+/**
+ *  `tx_export_csv` (DEC-902 Q5): every `tx_list` row for `query` (the page's lens and
+ *  filters; no `cursor` or `limit`), written as an es-CL spreadsheet CSV to `path`, the file
+ *  the shell's save dialog returned. The path is untrusted input and is never logged.
+ */
+export type TxExportCsvInput = {
+	query: TxQuery,
+	path: string,
+};
+
 /**
  *  What an entry is, derived in core from its legs. An installment purchase is an expense
  *  and an FX exchange a transfer (`classify`, ADR-0009); `TxDetailDto.installment` and

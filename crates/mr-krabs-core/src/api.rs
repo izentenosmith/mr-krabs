@@ -1069,6 +1069,25 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
+// ───────────────────────────── M9: CSV export ─────────────────────────────
+
+/// `tx_export_csv` (DEC-902 Q5): every `tx_list` row for `query` (the page's lens and
+/// filters; no `cursor` or `limit`), written as an es-CL spreadsheet CSV to `path`, the file
+/// the shell's save dialog returned. The path is untrusted input and is never logged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TxExportCsvInput {
+    pub query: TxQuery,
+    pub path: String,
+}
+
+/// What `tx_export_csv` wrote: the number of data lines (rows), header excluded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TxExportCsvDto {
+    pub rows: u32,
+}
+
 // ───────────────────────────── M4: settings ─────────────────────────────
 
 /// `settings_update` (docs/04 `SettingsPatch`): an omitted field is left unchanged. Unknown

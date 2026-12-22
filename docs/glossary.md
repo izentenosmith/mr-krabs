@@ -6,6 +6,7 @@
 | Bank statement | Cartola / Estado de cuenta | Periodic document from the bank; *estado de cuenta* usually refers to credit cards. |
 | Billing date | Fecha de facturación | Card statement cut-off day. |
 | Due date | Fecha de pago / vencimiento | Day the card bill must be paid. |
+| Export | Exportar | Write the transactions list, under its lens and filters, to a CSV file the user picks (M9/DEC-902 Q5). |
 | Installments | Cuotas | Purchase paid in N monthly parts. |
 | Common expenses | Gastos comunes | Building/condo maintenance fee. |
 | Rent / mortgage payment | Arriendo / Dividendo | Housing costs. |

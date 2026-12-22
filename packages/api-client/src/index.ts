@@ -1,3 +1,4 @@
+import { ApiError } from "./errors";
 import {
   createHttpInvoke,
   createPromptOpenFile,
@@ -64,6 +65,8 @@ import type {
   SettingsUpdateInput,
   SpendingQuery,
   TxDetailDto,
+  TxExportCsvDto,
+  TxExportCsvInput,
   TxQuery,
   TxRowDto,
   UpcomingDto,
@@ -87,9 +90,12 @@ export {
   createPromptOpenFile,
   detectTransport,
   noOpenFile,
+  createPromptSaveFile,
+  noSaveFile,
   type FileFilter,
   type Invoke,
   type OpenFile,
+  type SaveFile,
   type TransportKind,
 } from "./transport";
 
@@ -210,6 +216,9 @@ export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
       update: (id: string, input: NewTxInput) => invoke<TxDetailDto>("tx_update", { id, input }),
       delete: (id: string) => invoke<null>("tx_delete", { id }),
       restore: (id: string) => invoke<null>("tx_restore", { id }),
+      /** M9 E1 (DEC-902 Q5): declared by acceptance-tests; tdd builds it. */
+      exportCsv: (_input: TxExportCsvInput): Promise<TxExportCsvDto> =>
+        Promise.reject(new ApiError("NOT_IMPLEMENTED", "tx_export_csv is not wired yet")),
     },
   };
 }

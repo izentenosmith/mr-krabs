@@ -22,6 +22,7 @@ use mr_krabs_core::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
 };
+use mr_krabs_core::api::{TxExportCsvDto, TxExportCsvInput};
 use mr_krabs_core::{ApiError, App, HealthDto, MoneyDto, MoneyInput};
 use tauri::{Manager, State};
 
@@ -402,6 +403,14 @@ fn reimbursement_create(
     with_core_mut(&core, |app| app.reimbursement_create(input))
 }
 
+#[tauri::command]
+fn tx_export_csv(
+    core: State<'_, Core>,
+    input: TxExportCsvInput,
+) -> Result<TxExportCsvDto, ApiError> {
+    with_core(&core, |app| app.tx_export_csv(input))
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -501,6 +510,7 @@ pub fn run() {
             settle_up_summary,
             settlement_create,
             reimbursement_create,
+            tx_export_csv,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mr Krabs");
