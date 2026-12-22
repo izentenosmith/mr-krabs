@@ -233,6 +233,7 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     let interest_fees = seed_id("expense.debt.interest_fees");
     let software = seed_id("expense.subscriptions.software");
     let streaming = seed_id("expense.subscriptions.streaming");
+    let common_charges = seed_id("expense.fixed.common_charges");
     let salary = seed_id("income.salary");
     let variable = seed_id("expense.variable");
 
@@ -331,6 +332,15 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     .await;
     assert_eq!(manual["rate"], "945,50");
     assert_eq!(manual["source"], "manual");
+    // A mistyped rate for 12-02 (ten times too high), then deleted: had it stayed, the 12-02
+    // USD purchase would convert at it.
+    let typo = post(
+        &app,
+        "fx_rate_upsert",
+        json!({ "input": { "base": "USD", "quote": "CLP", "date": "2026-12-02", "rate": "9.455,00" } }),
+    )
+    .await;
+    post(&app, "fx_rate_delete", json!({ "id": typo["id"] })).await;
     for (date, rate) in [
         ("2026-09-30", "39.000"),
         ("2026-10-31", "39.100"),
@@ -461,6 +471,7 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     assert_eq!(r["installment"]["firstDueMonth"], "2026-12");
     assert_eq!(r["installment"]["interest"]["minor"], "30000");
     assert_eq!(r["installment"]["interestCategoryId"], interest_fees);
+    assert_eq!(r["installment"]["interestRate"], "0,83");
     assert_eq!(r["amount"]["minor"], "630000");
 
     expense(
@@ -558,12 +569,29 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     )
     .await;
 
-    // Since last run on 12-03: every unpaid occurrence up to today, by date; each window has
-    // ended (rent 11-01 and 12-01, electricity 11-15, streaming 11-15, salary 11-30), so all
-    // are overdue; only each rule's oldest one is actionable.
+    // Common charges on the 30th, payable for 5 days: on 12-03 the 11-30 occurrence is still
+    // in its window (to 12-05), so it is due but not overdue.
+    let common = rule(
+        &app,
+        json!({
+            "name": "Gastos comunes", "kind": "bill",
+            "template": { "type": "expense", "accountId": checking, "categoryId": common_charges },
+            "recurrence": monthly(30), "startDate": "2026-11-30", "windowDays": 5,
+            "amount": { "mode": "exact", "amount": clp("120.000") }
+        }),
+    )
+    .await;
+
+    // Since last run on 12-03: every unpaid occurrence up to today, by date. Windows ended for
+    // rent 11-01 and 12-01, electricity (11-15), streaming (11-15) and salary (11-30): overdue.
+    // Common charges' window runs to 12-05: not overdue. Only each rule's oldest one is
+    // actionable.
     let since = post(&app, "recurring_since_last_run", json!({})).await;
     let o = |name: &str, date: &str, actionable: bool| -> (String, String, bool, bool) {
         (name.into(), date.into(), true, actionable)
+    };
+    let due = |name: &str, date: &str| -> (String, String, bool, bool) {
+        (name.into(), date.into(), false, true)
     };
     assert_eq!(
         occurrences(&since),
@@ -572,6 +600,7 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
             o("Luz", "2026-11-10", true),
             o("Streaming", "2026-11-15", true),
             o("Sueldo", "2026-11-25", true),
+            due("Gastos comunes", "2026-11-30"),
             o("Arriendo", "2026-12-01", false),
         ]
     );
@@ -629,10 +658,16 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     )
     .await;
     let since = post(&app, "recurring_since_last_run", json!({})).await;
-    assert_eq!(occurrences(&since), vec![o("Arriendo", "2026-12-01", true)]);
+    assert_eq!(
+        occurrences(&since),
+        vec![
+            due("Gastos comunes", "2026-11-30"),
+            o("Arriendo", "2026-12-01", true)
+        ]
+    );
 
     // Detection: the three unlinked "Internet" payments, a month apart on the 8th, all
-    // 25.990. Linked and posted entries are not offered; nothing else repeats three times.
+    // 25.990. No other account, category and description repeats three times.
     let suggestions = post(&app, "recurring_detect", json!({ "query": {} })).await;
     let suggestions = suggestions.as_array().unwrap();
     assert_eq!(suggestions.len(), 1, "{suggestions:?}");
@@ -650,6 +685,15 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     assert_eq!(s["amount"]["amount"]["minor"], "25990");
     assert_eq!(s["count"], 3);
     assert_eq!(s["lastDate"], "2026-11-08");
+    // Dismissed on this device, it is not offered again.
+    post(
+        &app,
+        "recurring_dismiss",
+        json!({ "input": { "key": s["key"] } }),
+    )
+    .await;
+    let suggestions = post(&app, "recurring_detect", json!({ "query": {} })).await;
+    assert_eq!(suggestions, json!([]));
 
     // ── 5. FR-BU-06: electricity was paid 52.000, outside 30.000–45.000 ──
     let rules = post(&app, "recurring_list", json!({})).await;
@@ -681,12 +725,14 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     );
 
     // ── 6. report_upcoming, 30 days from 12-03 (to 2027-01-02) ──
-    // Overdue first (rent 12-01), then by date; on one date a card's payment comes before the
+    // Overdue first: rent 12-01 comes before common charges 11-30, which is earlier but still
+    // in its window. Then by date; on one date a card's payment comes before the
     // cuotas it includes. Visa's next due is 12-05 for the cycle 10-26..11-25: Supermercado
     // 80.000 + cuotas due in December (Pasajes 2/3 100.000, Refrigerador 1/6 105.000) =
     // 285.000. The USD section bills nothing in that cycle, so it is not listed.
     let expected_upcoming = vec![
         item("occurrence", "2026-12-01", "Arriendo", None, true),
+        item("occurrence", "2026-11-30", "Gastos comunes", None, false),
         item("card_due", "2026-12-05", "Visa", Some(285_000), false),
         item(
             "installment",
@@ -705,13 +751,14 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
         item("occurrence", "2026-12-10", "Luz", None, false),
         item("occurrence", "2026-12-15", "Streaming", None, false),
         item("occurrence", "2026-12-25", "Sueldo", None, false),
+        item("occurrence", "2026-12-30", "Gastos comunes", None, false),
         item("occurrence", "2027-01-01", "Arriendo", None, false),
     ];
     let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
     assert_eq!(upcoming(&coming), expected_upcoming);
     assert_eq!(counts(&coming["excluded"]), vec![]);
     assert_eq!(counts(&coming["converted"]), vec![]);
-    let card_item = &coming["items"][1];
+    let card_item = &coming["items"][2];
     assert_eq!(card_item["cardId"], visa);
 
     // The statement is paid on 12-03, after its statement date (11-25) and before its due
@@ -998,4 +1045,26 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     )
     .await;
     assert_eq!(worth_again, worth);
+    // The skip, the link and the posts survived too: only common charges and rent are pending.
+    let since = post(&app, "recurring_since_last_run", json!({})).await;
+    assert_eq!(
+        occurrences(&since),
+        vec![
+            due("Gastos comunes", "2026-11-30"),
+            o("Arriendo", "2026-12-01", true)
+        ]
+    );
+    // Deleting a rule removes it and its pending occurrences; entries are untouched (DEC-118).
+    post(&app, "recurring_delete", json!({ "id": common })).await;
+    let rules = post(&app, "recurring_list", json!({})).await;
+    let names: Vec<&str> = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| str_of(r, "name"))
+        .collect();
+    assert!(!names.contains(&"Gastos comunes"), "{names:?}");
+    assert_eq!(names.len(), 4);
+    let since = post(&app, "recurring_since_last_run", json!({})).await;
+    assert_eq!(occurrences(&since), vec![o("Arriendo", "2026-12-01", true)]);
 }

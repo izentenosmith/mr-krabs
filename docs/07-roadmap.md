@@ -92,8 +92,8 @@ gantt
 - Card accounts (limit, cycle, due day, national/international sections), installment plans + schedule, budget mode.
 - Recurring rules (bills with expected, approximate or ranged amounts, salaries with pay-day window, subscriptions), `report_upcoming`, recurring-pattern detection and the "since last run" list (FR-TX-09).
 - FX rates (manual + CSV), USD/UF support, `fx_exchange` entries; net worth report.
-- **Done when:** for a month, the household records card purchases (cuotas, national and international), sees each card's cycle, due date and limit, gets its bills and salaries listed as upcoming or "since last run" and posts them in one click, sees out-of-range bills flagged, enters USD/UF rates by hand or CSV, records an FX exchange, and every report converts other currencies into CLP. ✅ (every M4 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below).
-- **Delivered** (PRs #58–#73 into `dev`; design review 2026-12-06, DEC-100–DEC-105):
+- **Done when:** for a month, the household records card purchases (cuotas, national and international), sees each card's cycle, due date and limit, gets its bills and salaries listed as upcoming or "since last run" and posts them in one click, sees out-of-range bills flagged, enters USD/UF rates by hand or CSV, records an FX exchange, and every report (matrix, calendar, cash flow, spending, net worth) converts other currencies into CLP. ✅ (every M4 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below).
+- **Delivered** (PRs #58–#73 into `dev`, except #71, which is not M4; design review 2026-12-06, DEC-100–DEC-105):
   - Contract (#60): every M4 DTO and command in the specta bindings, registered as stubs first; none answers `NOT_IMPLEMENTED` now. Money (#59): exact `rust_decimal` rates, `convert` half to even, the `fecha;valor` parser. ✅
   - Cards (#63): card fields, cycles, billed/used/available, `card_summary`, installment purchases with interest legs and their preview. Recurring (#62): rules, occurrences, post/skip/link with candidates, since last run, detection, the FR-BU-06 flag. FX (#64): rates, CSV import, FX exchange. ✅
   - Reports: `report_upcoming` (#69); budget mode per installment or at purchase in every month report (#70); conversion in every report and `report_net_worth` by kind (#73, DEC-125). ✅
@@ -105,6 +105,7 @@ gantt
   - Owner check #1: a real rate export, the Tauri file picker and Patrimonio in `pnpm tauri dev` (DEC-126 item 3).
   - Resumen's cash-flow tooltip may overflow at the plot edges (X-106); `installment_plan` refuses a last cuota in 9999-12 (X-108); the sidebar account editor's Guardar drops focus to the body (X-109).
   - Tracked minors: #60 the write-nothing helper should count the recurring and share tables; #62 F1 (since last run has no cap), F3 (detection's rule cover matches by name only), F6 (no reconciliation lock on `recurring_link`); #64 F32, F35, F39; #65 F42–F45, F47, F50, F54; #66 F55, F57, F61, F62, F70, F71; #67 F72, F73, F75, F76, F78, F80, F74-c, F74-e, F90, F69; #68 the scroll-in focus retry and the kept-row spacer test; #70 F18, F20–F23; #73 F4 (no cap on the net-worth and cash-flow month range), F13, F29, F30.
+  - `report_upcoming` counts every item in another currency as `excluded` and never fills `converted`, rate or not (raised by J1 to the M4 nexus).
   - Before M7: natural-key rows (`fx_rate`, `budget_line`) need a merge rule (X-104).
 
 ### M5 · Import I
