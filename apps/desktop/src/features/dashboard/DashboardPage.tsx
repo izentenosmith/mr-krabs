@@ -101,6 +101,11 @@ export function DashboardPage() {
     placeholderData: (previous, query) =>
       (query?.queryKey[2] as { from?: string } | undefined)?.from === month ? previous : undefined,
   });
+  // The member whose answer is on screen: while a member change is asked, the kept plot is the
+  // previous member's, and its caption, links and empty copy say so.
+  const answered = useRef(member);
+  if (spending.data && !spending.isPlaceholderData) answered.current = member;
+  const shownMember = spending.isPlaceholderData ? answered.current : member;
   const retry = useRef<HTMLButtonElement>(null);
   const stepperLabel = useRef<HTMLButtonElement>(null);
   const cashFlowNotAvailable = cashFlow.isError && isNotImplemented(cashFlow.error);
@@ -228,9 +233,9 @@ export function DashboardPage() {
           <>
             <ExcludedNotice report={spending.data} period={names.inText(month)} />
             {spendingIsEmpty(spending.data) ? (
-              <Empty member={member} />
+              <Empty member={shownMember} />
             ) : (
-              <SpendingByGroup spending={spending.data} month={month} member={member} />
+              <SpendingByGroup spending={spending.data} month={month} member={shownMember} />
             )}
           </>
         ) : spendingNotAvailable ? (
