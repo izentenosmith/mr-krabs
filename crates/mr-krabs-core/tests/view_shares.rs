@@ -1271,3 +1271,290 @@ fn v1_f24_partly_converted_entries_add_up_in_any_order_and_sign() {
         }
     }
 }
+
+// ─────────────── Próximos per view (`feat/view-shares-upcoming`, DEC-202 Q7, DEC-208) ───────────────
+// `report_upcoming {view}` keeps an item when its account is in the view: a card payment due and
+// an installment by their card, an occurrence by its rule's accounts (either one, Q-view-shares-3
+// A). Today is 2026-12-10 and the horizon 30 days (to 2027-01-09); cards are 20/5, so a card
+// expense on 1 Dec is due 5 Jan and the 2nd cuota of a 2 Nov purchase too.
+
+const TODAY: &str = "2026-12-10";
+
+/// The Próximos items in `view` (`None`: no view sent).
+fn upcoming(env: &mut Env, view: Option<&str>) -> Value {
+    env.app.set_today(Some(TODAY)).unwrap();
+    let mut query = json!({ "days": 30 });
+    if let Some(view) = view {
+        query["view"] = json!(view);
+    }
+    env.ok("report_upcoming", json!({ "query": query }))
+}
+/// The names of the items of `kind` (`occurrence` | `card_due` | `installment`) in `view`,
+/// sorted and without repeats: an occurrence by its rule, a card due by its card, an
+/// installment by its description.
+fn listed(env: &mut Env, kind: &str, view: &str) -> Vec<String> {
+    let report = upcoming(env, Some(view));
+    let mut names: Vec<String> = report["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["type"] == kind)
+        .map(|i| {
+            let key = match kind {
+                "occurrence" => "ruleName",
+                "card_due" => "accountName",
+                _ => "description",
+            };
+            i[key].as_str().unwrap().to_owned()
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_owned()).collect()
+}
+/// My card, a household card and the partner's card (20/5, CLP).
+fn three_cards(env: &mut Env) -> [String; 3] {
+    let me = env.me.clone();
+    [
+        env.account("Visa mía", "credit_card", "CLP", Some(&me)),
+        env.account("Visa casa", "credit_card", "CLP", None),
+        env.account("Visa suya", "credit_card", "CLP", Some(PARTNER)),
+    ]
+}
+/// A monthly expense rule on `account` (from 15 Dec), in the account's currency.
+fn bill(env: &mut Env, name: &str, account: &str, amount: Value) -> String {
+    env.ok(
+        "recurring_upsert",
+        json!({ "input": {
+            "name": name, "kind": "bill",
+            "template": { "type": "expense", "accountId": account, "categoryId": household() },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 15 },
+            "startDate": "2026-12-15", "amount": { "mode": "exact", "amount": amount }
+        } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+/// A 6-cuota purchase on `card` dated 2 Nov (its 2nd cuota due 5 Jan).
+fn cuotas(env: &mut Env, card: &str, description: &str) -> String {
+    env.ok(
+        "tx_create",
+        json!({ "input": {
+            "type": "installment_purchase", "accountId": card, "categoryId": household(),
+            "price": { "amount": "600.000", "currency": "CLP" }, "installments": 6,
+            "installmentAmount": { "amount": "100.000", "currency": "CLP" },
+            "date": "2026-11-02", "description": description
+        } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Tracer: a payment due on my card, on a household card and on the partner's card lists in
+/// Personal (mine), Household (the household's) and Combined (all three); the partner's
+/// Personal lists theirs.
+#[test]
+fn v1u_ac1_a_card_payment_due_follows_its_cards_scope() {
+    let mut env = Env::new("u-ac1");
+    for card in three_cards(&mut env) {
+        env.spend(&card, &household(), "50.000", "CLP", "2026-12-01");
+    }
+    let all = names(&["Visa casa", "Visa mía", "Visa suya"]);
+    assert_eq!(listed(&mut env, "card_due", "combined"), all);
+    assert_eq!(
+        listed(&mut env, "card_due", "personal"),
+        names(&["Visa mía"])
+    );
+    assert_eq!(
+        listed(&mut env, "card_due", "household"),
+        names(&["Visa casa"])
+    );
+    env.become_member(PARTNER);
+    assert_eq!(
+        listed(&mut env, "card_due", "personal"),
+        names(&["Visa suya"])
+    );
+}
+
+/// An installment due on each of the three cards follows the same rule.
+#[test]
+fn v1u_ac2_an_installment_due_follows_its_cards_scope() {
+    let mut env = Env::new("u-ac2");
+    let [mine, house, theirs] = three_cards(&mut env);
+    cuotas(&mut env, &mine, "Cuota mía");
+    cuotas(&mut env, &house, "Cuota casa");
+    cuotas(&mut env, &theirs, "Cuota suya");
+    let all = names(&["Cuota casa", "Cuota mía", "Cuota suya"]);
+    assert_eq!(listed(&mut env, "installment", "combined"), all);
+    assert_eq!(
+        listed(&mut env, "installment", "personal"),
+        names(&["Cuota mía"])
+    );
+    assert_eq!(
+        listed(&mut env, "installment", "household"),
+        names(&["Cuota casa"])
+    );
+    env.become_member(PARTNER);
+    assert_eq!(
+        listed(&mut env, "installment", "personal"),
+        names(&["Cuota suya"])
+    );
+}
+
+/// An occurrence of an expense rule on my account, a household account and the partner's
+/// account follows the same rule.
+#[test]
+fn v1u_ac3_a_recurring_occurrence_follows_its_accounts_scope() {
+    let mut env = Env::new("u-ac3");
+    let me = env.me.clone();
+    let mine = env.account("Mía", "checking", "CLP", Some(&me));
+    let house = env.account("Casa", "checking", "CLP", None);
+    let theirs = env.account("Suya", "checking", "CLP", Some(PARTNER));
+    let amount = json!({ "amount": "20.000", "currency": "CLP" });
+    bill(&mut env, "Gas mío", &mine, amount.clone());
+    bill(&mut env, "Luz casa", &house, amount.clone());
+    bill(&mut env, "Agua suya", &theirs, amount);
+    let all = names(&["Agua suya", "Gas mío", "Luz casa"]);
+    assert_eq!(listed(&mut env, "occurrence", "combined"), all);
+    assert_eq!(
+        listed(&mut env, "occurrence", "personal"),
+        names(&["Gas mío"])
+    );
+    assert_eq!(
+        listed(&mut env, "occurrence", "household"),
+        names(&["Luz casa"])
+    );
+    env.become_member(PARTNER);
+    assert_eq!(
+        listed(&mut env, "occurrence", "personal"),
+        names(&["Agua suya"])
+    );
+}
+
+/// A transfer rule from a household account to my account lists in Personal, Household and
+/// Combined (either account in view, Q-view-shares-3 A); one between two of the partner's
+/// accounts only in Combined (and the partner's Personal).
+#[test]
+fn v1u_ac4_a_transfer_rule_shows_when_either_account_is_in_view() {
+    let mut env = Env::new("u-ac4");
+    let me = env.me.clone();
+    let mine = env.account("Mía", "checking", "CLP", Some(&me));
+    let house = env.account("Casa", "checking", "CLP", None);
+    let theirs = env.account("Suya", "checking", "CLP", Some(PARTNER));
+    let savings = env.account("Ahorro", "savings", "CLP", Some(PARTNER));
+    for (name, from, to) in [
+        ("Mesada", &house, &mine),
+        ("Ahorro suyo", &theirs, &savings),
+    ] {
+        env.ok(
+            "recurring_upsert",
+            json!({ "input": {
+                "name": name, "kind": "transfer",
+                "template": { "type": "transfer", "fromAccountId": from, "toAccountId": to },
+                "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 15 },
+                "startDate": "2026-12-15",
+                "amount": { "mode": "exact", "amount": { "amount": "10.000", "currency": "CLP" } }
+            } }),
+        );
+    }
+    assert_eq!(
+        listed(&mut env, "occurrence", "combined"),
+        names(&["Ahorro suyo", "Mesada"])
+    );
+    assert_eq!(
+        listed(&mut env, "occurrence", "personal"),
+        names(&["Mesada"])
+    );
+    assert_eq!(
+        listed(&mut env, "occurrence", "household"),
+        names(&["Mesada"])
+    );
+    env.become_member(PARTNER);
+    assert_eq!(
+        listed(&mut env, "occurrence", "personal"),
+        names(&["Ahorro suyo"])
+    );
+}
+
+/// `excluded` counts only the items listed in the view: a USD bill on the partner's account is
+/// counted in Combined, not in my Personal; one on my account in Personal and Combined, not
+/// Household.
+#[test]
+fn v1u_ac5_excluded_counts_only_the_items_in_the_view() {
+    let mut env = Env::new("u-ac5");
+    let me = env.me.clone();
+    let mine = env.account("Mía USD", "checking", "USD", Some(&me));
+    let theirs = env.account("Suya USD", "checking", "USD", Some(PARTNER));
+    let amount = json!({ "amount": "12,00", "currency": "USD" });
+    bill(&mut env, "Hosting mío", &mine, amount.clone());
+    bill(&mut env, "Hosting suyo", &theirs, amount);
+    let excluded = |env: &mut Env, view: &str| counts(&upcoming(env, Some(view))["excluded"]);
+    assert_eq!(excluded(&mut env, "combined"), vec![("USD".to_owned(), 2)]);
+    assert_eq!(excluded(&mut env, "personal"), usd1());
+    assert_eq!(excluded(&mut env, "household"), vec![]);
+}
+
+/// An omitted view answers as `combined`, listing every item; Personal and Household list
+/// fewer (the contrast).
+#[test]
+fn v1u_ac6_no_view_answers_as_combined() {
+    let mut env = Env::new("u-ac6");
+    let [mine, house, theirs] = three_cards(&mut env);
+    for card in [&mine, &house, &theirs] {
+        env.spend(card, &household(), "50.000", "CLP", "2026-12-01");
+    }
+    cuotas(&mut env, &theirs, "Cuota suya");
+    let none = upcoming(&mut env, None);
+    let combined = upcoming(&mut env, Some("combined"));
+    assert_eq!(none, combined, "no view = combined");
+    let size = |r: &Value| r["items"].as_array().unwrap().len();
+    assert_eq!(size(&combined), 4, "three payments and a cuota");
+    for view in ["personal", "household"] {
+        let filtered = upcoming(&mut env, Some(view));
+        assert_eq!(size(&filtered), 1, "{view} lists its own card only");
+    }
+}
+
+/// Shares play no part: a shared purchase on the partner's card, with a member share of mine,
+/// is not in my Personal Próximos nor in Household; one on a household card is in Household
+/// and not in my Personal.
+#[test]
+fn v1u_ac7_shares_play_no_part_in_proximos() {
+    let mut env = Env::new("u-ac7");
+    let [_, house, theirs] = three_cards(&mut env);
+    let on_theirs = cuotas(&mut env, &theirs, "Compartida suya");
+    env.split(&on_theirs, 300_000, 300_000);
+    let on_house = cuotas(&mut env, &house, "Compartida casa");
+    env.split(&on_house, 300_000, 300_000);
+    assert_eq!(
+        listed(&mut env, "installment", "combined"),
+        names(&["Compartida casa", "Compartida suya"])
+    );
+    assert_eq!(listed(&mut env, "installment", "personal"), names(&[]));
+    assert_eq!(
+        listed(&mut env, "installment", "household"),
+        names(&["Compartida casa"])
+    );
+}
+
+/// Personal and Household answer (no `NOT_IMPLEMENTED`), with nothing to list on an empty
+/// household.
+#[test]
+fn v1u_ac8_personal_and_household_answer() {
+    let mut env = Env::new("u-ac8");
+    for view in ["personal", "household"] {
+        env.app.set_today(Some(TODAY)).unwrap();
+        let answer = env
+            .call(
+                "report_upcoming",
+                json!({ "query": { "days": 30, "view": view } }),
+            )
+            .unwrap_or_else(|e| panic!("{view}: {:?} {e}", e.code));
+        assert_eq!(answer["items"], json!([]), "{view}");
+    }
+}
