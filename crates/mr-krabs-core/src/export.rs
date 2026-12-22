@@ -1,6 +1,7 @@
 //! M9 E1: CSV export of the transactions list (DEC-902 Q5, REQ-906): every `tx_list` row for
 //! the page's lens and filters, as an es-CL spreadsheet reads it. The columns are DEC-911's;
-//! text columns are neutralised against formula injection (DEC-912); words are fixed es-CL
+//! text columns, member names included, are neutralised against formula injection (DEC-912,
+//! DEC-917); words are fixed es-CL
 //! (Q-csv-export-1 → A). The path is untrusted input: it is checked, never logged and never
 //! put in a message.
 
@@ -169,8 +170,7 @@ fn record(
     let member = |id: &Option<String>| {
         id.as_ref()
             .and_then(|id| members.get(id))
-            .cloned()
-            .unwrap_or_default()
+            .map_or_else(String::new, |name| neutral(name))
     };
     let (other_amount, other_currency) = match &r.fx_amounts {
         // Seen from the source (money out), the other side is what came in; seen from the
@@ -226,7 +226,8 @@ fn status_word(status: LegStatus) -> &'static str {
     }
 }
 
-/// DEC-912: a text field a spreadsheet would read as a formula gets a leading `'`.
+/// DEC-912: a text field a spreadsheet would read as a formula gets a leading `'`; DEC-917
+/// extends it to the member names.
 fn neutral(text: &str) -> String {
     if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{text}")
