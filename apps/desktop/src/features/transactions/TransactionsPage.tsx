@@ -82,10 +82,15 @@ export function TransactionsPage({
   const lastOpen = useRef(0);
   const { accounts, accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
     useTxDialogData();
+  const members = household.status === "ready" ? household.members : undefined;
+  const member = memberId === undefined ? undefined : members?.find((m) => m.id === memberId)?.displayName;
+  const unknownMember = memberId !== undefined && members !== undefined && member === undefined;
+  // An unknown member id is never sent: the list asks for everyone while the URL drops it (below).
+  const listMemberId = unknownMember ? undefined : memberId;
   const list = useInfiniteQuery({
-    queryKey: [...txListKey, { accountId, memberId, ...filter }],
+    queryKey: [...txListKey, { accountId, memberId: listMemberId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view: VIEW, accountId, memberId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view: VIEW, accountId, memberId: listMemberId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -117,8 +122,6 @@ export function TransactionsPage({
         : firstLoad(trees.expense) || firstLoad(trees.income)
           ? undefined
           : t("tx.someCategory");
-  const members = household.status === "ready" ? household.members : undefined;
-  const member = memberId === undefined ? undefined : members?.find((m) => m.id === memberId)?.displayName;
   const drillShown = categoryId !== undefined ? category !== undefined : period !== undefined;
   // A category still being named hides the whole line, so the member alone never understates it.
   const drillWaiting = categoryId !== undefined && category === undefined;
@@ -139,7 +142,6 @@ export function TransactionsPage({
     if (unknownAccount) onAccountIdChange(undefined, { replace: true });
   }, [unknownAccount, onAccountIdChange]);
   // The same for a member id the household doesn't have.
-  const unknownMember = memberId !== undefined && members !== undefined && member === undefined;
   useEffect(() => {
     if (unknownMember) onMemberIdChange?.(undefined, { replace: true });
   }, [unknownMember, onMemberIdChange]);
