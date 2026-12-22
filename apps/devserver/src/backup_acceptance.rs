@@ -396,54 +396,61 @@ async fn req904_keeps_only_the_newest_three_pre_restore_copies() {
 
 // ───────────────────────────── REQ-905 ─────────────────────────────
 
-/// A synthetic database at schema 2 (0001 + 0002 applied, no device row: schema 2 cannot hold
-/// a key-less local device), with a household and its member.
-fn schema2_db(path: &FsPath) {
+/// The schema a backup one version behind the app was taken at (N-1).
+fn previous_schema() -> u32 {
+    mrk_store::MIGRATIONS.len() as u32 - 1
+}
+
+/// A synthetic database at schema N-1, built from the first N-1 entries of the real migration
+/// list (as `Store::migrate` applies them: foreign keys off, each one in a transaction), with a
+/// household and its member. No device row: schema 2 cannot hold a key-less local device.
+fn previous_schema_db(path: &FsPath) {
     let c = rusqlite::Connection::open(path).unwrap();
-    // As `Store::migrate` applies them: foreign keys off, each migration in a transaction.
     c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-    for sql in [
-        include_str!("../../../crates/mrk-store/migrations/0001_init.sql"),
-        include_str!("../../../crates/mrk-store/migrations/0002_ledger_legs_and_category_keys.sql"),
-    ] {
+    for (_, sql) in mrk_store::MIGRATIONS
+        .iter()
+        .take(previous_schema() as usize)
+    {
         c.execute_batch(&format!("BEGIN;\n{sql}\nCOMMIT;")).unwrap();
     }
     c.execute_batch(
         "INSERT INTO household (id, name, base_currency_code, budget_mode, locale, hlc, hlc_device) \
-         VALUES ('0190f000-0000-7000-8000-000000000001', 'Casa v2', 'CLP', 'per_installment', 'es-CL', 1, 'fixture'); \
+         VALUES ('0190f000-0000-7000-8000-000000000001', 'Casa previa', 'CLP', 'per_installment', 'es-CL', 1, 'fixture'); \
          INSERT INTO member (id, household_id, display_name, hlc, hlc_device) \
-         VALUES ('0190f000-0000-7000-8000-000000000002', '0190f000-0000-7000-8000-000000000001', 'Miembro v2', 1, 'fixture'); \
-         PRAGMA user_version = 2;",
+         VALUES ('0190f000-0000-7000-8000-000000000002', '0190f000-0000-7000-8000-000000000001', 'Miembro previo', 1, 'fixture');",
     )
     .unwrap();
+    c.pragma_update(None, "user_version", previous_schema())
+        .unwrap();
 }
 
-/// REQ-905: a backup taken at schema 2 restores at the latest schema with its rows intact.
+/// REQ-905: a backup taken at schema N-1 restores at the latest schema with its rows intact.
 #[tokio::test]
-async fn req905_restoring_a_schema2_backup_migrates_it_forward() {
-    let f = fixture("b1-v2").await;
+async fn req905_restoring_a_previous_schema_backup_migrates_it_forward() {
+    let f = fixture("b1-prev").await;
     let folder = backups_dir(&f);
-    let v2 = f.dir.0.join("v2.sqlite");
-    schema2_db(&v2);
+    let prev = f.dir.0.join("prev.sqlite");
+    previous_schema_db(&prev);
     let file = forge(
         &folder,
-        "v2.mrkbackup",
-        &json!({ "format": 1, "schemaVersion": 2, "appVersion": "0.1.0" }),
-        &std::fs::read(&v2).unwrap(),
+        "prev.mrkbackup",
+        &json!({ "format": 1, "schemaVersion": previous_schema(), "appVersion": "0.1.0" }),
+        &std::fs::read(&prev).unwrap(),
     );
 
     let dto = post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
     let health = post(&f.app, "app_health", json!({})).await;
-    assert_eq!(dto["backupSchemaVersion"], 2);
+    assert_eq!(dto["backupSchemaVersion"], previous_schema());
     assert_eq!(
         health["schemaVersion"].as_u64(),
         Some(latest_schema(&health))
     );
+    assert_eq!(health["schemaVersion"], previous_schema() + 1);
     assert_eq!(dto["schemaVersion"], health["schemaVersion"]);
 
     let boot = post(&f.app, "app_bootstrap", json!({})).await;
-    assert_eq!(boot["household"]["name"], "Casa v2");
-    assert_eq!(boot["members"][0]["displayName"], "Miembro v2");
+    assert_eq!(boot["household"]["name"], "Casa previa");
+    assert_eq!(boot["members"][0]["displayName"], "Miembro previo");
     assert_eq!(descriptions(&f.app).await, Vec::<String>::new());
 }
 

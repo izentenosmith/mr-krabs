@@ -2467,6 +2467,7 @@ dependencies = [
  "http-body-util",
  "jiff",
  "mr-krabs-core",
+ "mrk-store",
  "rusqlite",
  "serde_json",
  "tokio",
