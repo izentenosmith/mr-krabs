@@ -83,7 +83,11 @@ export function TransactionsPage({
   const { accounts, accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
     useTxDialogData();
   const members = household.status === "ready" ? household.members : undefined;
-  const member = memberId === undefined ? undefined : members?.find((m) => m.id === memberId)?.displayName;
+  // With one member there is no member filter (DEC-201 Q6): their id is dropped like an unknown one.
+  const member =
+    memberId === undefined || (members?.length ?? 0) < 2
+      ? undefined
+      : members?.find((m) => m.id === memberId)?.displayName;
   const unknownMember = memberId !== undefined && members !== undefined && member === undefined;
   // An unknown member id is never sent: the list asks for everyone while the URL drops it (below).
   const listMemberId = unknownMember ? undefined : memberId;
