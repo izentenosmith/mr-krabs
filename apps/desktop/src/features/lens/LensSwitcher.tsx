@@ -64,7 +64,8 @@ export function LensSwitcher() {
         <ToggleGroupItem
           key={value}
           value={value}
-          className="flex-1"
+          // A raised pill (DEC-221): the sidebar is `accent`, so the pressed item takes `background`.
+          className="text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:hover:bg-background flex-1 data-[state=on]:shadow-xs"
           aria-keyshortcuts={`Meta+${i + 1}`}
           title={t("lens.tooltip", { lens: t(`lens.${value}`), n: i + 1 })}
         >
