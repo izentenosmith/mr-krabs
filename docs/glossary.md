@@ -34,4 +34,11 @@
 | Since last run | Desde la última vez | Every unpaid occurrence from a rule's next date up to today, offered to record, link or skip (DEC-103 Q7). |
 | Converted | Convertido | A posting or balance in another currency counted in a report after conversion with the latest rate on or before its date, rounded half to even (DEC-100 Q3, ADR-0014). Its opposite is *sin convertir* (the UI's wording; the reason, no rate on or before the date, is *sin tasa*): left out of totals. |
 | FX exchange | Cambio de moneda | A transfer between two accounts in different currencies (`kind = fx_exchange`, four legs): an amount leaves one and another arrives in the other; never income or expense (DEC-104 Q10). |
+| Share | Parte | One person's amount of a shared expense (`entry_share`): a member's or an external participant's; the parts sum exactly to the amount paid from the paying account — the category legs plus any "Por cobrar" leg (DEC-200 Q3, docs/03). *(proposed, DEC-203)* |
+| Receivable | Por cobrar | A system `other_asset` account per owner and currency (`system_role = receivable`) holding what external participants owe; created by core on first need (DEC-201 Q5). *(proposed, DEC-203)* |
+| External participant | Participante externo | A person outside the household (a friend) who takes a share of an expense; their share goes to the payer's Por cobrar until reimbursed (DEC-201 Q5). *(proposed, DEC-203)* |
+| Lens (view) | Vista (Mío / Hogar / Todo) | Which money a screen counts: Personal, Household or Combined; chosen with the sidebar switcher, per window (DEC-200 Q2, DEC-203 Q10). *(proposed, DEC-203)* |
+| Attribution | Atribución | A label naming the member an unshared expense is for; feeds the member filter, never changes a view (DEC-201 Q6). *(proposed, DEC-203)* |
+| Settlement | Pago entre miembros | A transfer from the debtor member's personal account to the creditor's that lowers the settle-up balance (`kind = settlement`); never an expense (DEC-201 Q4). *(proposed, DEC-203)* |
+| Settle up | Liquidar cuentas | The page and the per-currency running balance of what one member owes the other (DEC-203 Q11). *(proposed, DEC-203)* |
 | Net worth | Patrimonio | Assets − liabilities at a month end (today for the current month), each balance converted at that date; cards include future installments (DEC-103 Q9). |

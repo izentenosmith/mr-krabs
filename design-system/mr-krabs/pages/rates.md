@@ -195,3 +195,8 @@ shows the result, unless the user moved focus meanwhile, R10; a cancel returns t
   gone, and R7/R11 forbid leaving focus on the body. Focus follows Eliminar's order (R6): the next
   row's menu button, else the previous, else "Nueva tasa" if it is enabled, else the page title
   (R11 c, d). It moves only when focus was on the removed row; any other refetch moves nothing.
+
+## M3
+
+- **Lens (M3):** lens-independent — rates belong to the household, not to a view.
+  *(proposed, DEC-203)*
