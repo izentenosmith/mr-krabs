@@ -189,3 +189,8 @@ The shared treegrid keys (budget.md), with these page-specific departures, state
   toast is still showing counts as that last undoable action. Category deletes cannot be undone.
 - Every row shortcut **ignores key events that come from an input** (the inline rename), so
   text editing keeps the macOS keys. There is no delete shortcut.
+
+## M3
+
+- **Lens (M3):** lens-independent — categories are shared by every lens (M2/DEC-30). The tree
+  never shows lens-dependent amounts. *(proposed, DEC-203)*

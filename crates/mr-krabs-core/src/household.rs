@@ -4,8 +4,8 @@
 use mrk_store::{HouseholdRow, MemberRow};
 
 use crate::api::{
-    BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberDto, SettingsDto,
-    SettingsUpdateInput,
+    BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberColor, MemberDto,
+    SettingsDto, SettingsUpdateInput,
 };
 use crate::support::{Fields, command, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, seed_catalogue};
@@ -61,7 +61,9 @@ impl App {
             let me = MemberRow {
                 id: new_id(),
                 display_name: my_name,
-                color: None,
+                // The creator holds `member_a`; `member_add` gives the partner `member_b`
+                // (X-200 b). Households created earlier keep a null colour until K1 writes it.
+                color: Some(wire(MemberColor::MemberA)),
             };
             let (categories, accounts) = seed_catalogue(&household)?;
             self.store.write(|w| {
@@ -138,6 +140,6 @@ fn member_dto(m: MemberRow) -> MemberDto {
     MemberDto {
         id: m.id,
         display_name: m.display_name,
-        color: m.color,
+        color: m.color.as_deref().and_then(MemberColor::from_stored),
     }
 }

@@ -84,6 +84,7 @@ function summary(id: string, name: string, currency = "CLP"): AccountSummaryDto 
       statementDay: null,
       dueDay: null,
       linkedAccountId: null,
+      systemRole: null,
     },
     balance: { minor: "1", currency, display: "$1" },
   };
@@ -134,6 +135,11 @@ function row(id: string, kind: TxKind, extra: Partial<TxRowDto> = {}): TxRowDto 
     amount: { minor: "7", currency: "CLP", display: "$0" },
     status: "pending",
     installments: null,
+    payerMemberId: null,
+    attributedMemberId: null,
+    isShared: false,
+    myShare: null,
+    isSettlement: false,
     ...extra,
   };
 }
@@ -174,6 +180,10 @@ const expenseDetail: TxDetailDto = {
   recurringRuleId: null,
   installment: null,
   toAmount: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+  isSettlement: false,
 };
 
 function page(items: TxRowDto[], nextCursor: string | null = null): Page<TxRowDto> {

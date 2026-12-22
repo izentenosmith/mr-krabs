@@ -27,9 +27,13 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 ```
 
 - **Header row** (MASTER §5.4) with the period stepper (months; the shared shown month, default
-  the current month). No primary button. `view: "combined"`: the M2 lens (personal / household)
-  arrives with FR-HH-03 (M3) and then applies here as on every report (DEC-103 Q9: the M2/DEC-30
-  view filter).
+  the current month). No primary button.
+- **Lens (M3):** the page reads the lens (MASTER §5.1) as `report_net_worth {view}`
+  *(proposed, DEC-203)*: net worth counts the accounts in view at full balance (DEC-202 Q7) —
+  Mío: my personal accounts, my "Por cobrar" included; Hogar: household accounts; Todo: every
+  account, both members' "Por cobrar" included. What one member owes the other is not net worth
+  in any lens: it lives on Liquidar cuentas (`pages/settle-up.md`). A lens switch follows MASTER
+  §5.1 (focus stays on the switcher; the previous lens's answer is dropped, R9).
 - **Range:** the 12 month-end points ending with the shown month (`from`/`to` from the period
   helper's `monthWindow`, MASTER §5.4). *(approved, M4/DEC-115: 12 points, as
   Resumen's cash flow.)*

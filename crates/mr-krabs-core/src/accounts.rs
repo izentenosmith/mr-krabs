@@ -67,6 +67,7 @@ impl StoredOpening {
 impl App {
     pub fn account_create(&mut self, input: AccountInput) -> Result<AccountDto, ApiError> {
         command("account_create", || {
+            ensure_no_owner("account_create", &input)?;
             let me = self.me()?;
             let (mut row, opening) = account_from_input(None, &input, &me)?;
             self.set_card_fields(&mut row, &input)?;
@@ -88,6 +89,7 @@ impl App {
         input: AccountInput,
     ) -> Result<AccountDto, ApiError> {
         command("account_update", || {
+            ensure_no_owner("account_update", &input)?;
             let me = self.me()?;
             let existing = self.live_account(&id)?;
             let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
@@ -535,6 +537,17 @@ fn remove_opening(w: &Write<'_>, row: &AccountRow, s: StoredOpening) -> Result<(
     Ok(())
 }
 
+/// `ownerMemberId` answers `NOT_IMPLEMENTED` until K1 lands, before anything is read or
+/// written (REQ-200).
+fn ensure_no_owner(command: &str, input: &AccountInput) -> Result<(), ApiError> {
+    match input.owner_member_id {
+        Some(_) => Err(ApiError::not_implemented(&format!(
+            "{command} with ownerMemberId"
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
     Ok(AccountDto {
         id: a.id.clone(),
@@ -560,5 +573,7 @@ fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
         statement_day: a.statement_day,
         due_day: a.due_day,
         linked_account_id: a.linked_account_id.clone(),
+        // K1's migration adds `account.system_role` (DEC-201 Q5); none until then.
+        system_role: None,
     })
 }
