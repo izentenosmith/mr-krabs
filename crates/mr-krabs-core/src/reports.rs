@@ -351,7 +351,7 @@ impl App {
     }
 
     /// The live accounts, archived ones included (history keeps them).
-    fn report_accounts(&self) -> Result<Vec<ReportAccount>, ApiError> {
+    pub(crate) fn report_accounts(&self) -> Result<Vec<ReportAccount>, ApiError> {
         self.store
             .accounts()?
             .into_iter()
@@ -366,7 +366,7 @@ impl App {
             .collect()
     }
 
-    fn viewer(&self, view: View) -> Result<Viewer, ApiError> {
+    pub(crate) fn viewer(&self, view: View) -> Result<Viewer, ApiError> {
         Ok(Viewer {
             view: match view {
                 View::Personal => report::View::Personal,

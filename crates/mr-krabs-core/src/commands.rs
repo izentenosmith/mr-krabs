@@ -760,14 +760,6 @@ mod tests {
                                    "memberId": "m1" } }),
             ),
             ("recurring_upsert", json!({ "input": rule })),
-            (
-                "report_upcoming",
-                json!({ "query": { "days": 30, "view": "personal" } }),
-            ),
-            (
-                "report_upcoming",
-                json!({ "query": { "days": 30, "view": "household" } }),
-            ),
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
@@ -1076,10 +1068,6 @@ mod tests {
                     "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
                     "startDate": "bad", "split": split
                 } }),
-            ),
-            (
-                "report_upcoming",
-                json!({ "query": { "days": 0, "view": "personal" } }),
             ),
             (
                 "tx_create",
