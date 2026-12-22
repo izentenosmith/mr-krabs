@@ -120,7 +120,9 @@ export function TransactionsPage({
   const members = household.status === "ready" ? household.members : undefined;
   const member = memberId === undefined ? undefined : members?.find((m) => m.id === memberId)?.displayName;
   const drillShown = categoryId !== undefined ? category !== undefined : period !== undefined;
-  const lineShown = !!onClearDrillDown && (drillShown || member !== undefined);
+  // A category still being named hides the whole line, so the member alone never understates it.
+  const drillWaiting = categoryId !== undefined && category === undefined;
+  const lineShown = !!onClearDrillDown && !drillWaiting && (drillShown || member !== undefined);
   const clearDrillDown = () => {
     onClearDrillDown?.();
     title.current?.focus(); // the line goes away: focus isn't lost with it
