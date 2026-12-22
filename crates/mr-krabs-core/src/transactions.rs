@@ -225,7 +225,7 @@ impl App {
             }
             let vis = self.visibility(&postings)?;
             self.store.write(|w| {
-                self.write_part(w, &part, vis)?;
+                self.write_part(w, &part)?;
                 w.update_entry(
                     &EntryRow {
                         entry_date: c.date,
@@ -568,7 +568,7 @@ impl App {
             .collect();
         let vis = self.visibility(&postings)?;
         self.store.write(|w| {
-            self.write_part(w, part, vis)?;
+            self.write_part(w, part)?;
             w.insert_entry(row, &rows, vis)?;
             if let Some(s) = &part.split {
                 for share in &s.shares {
@@ -602,12 +602,7 @@ impl App {
     }
 
     /// Stores what a split creates before its entry: new friends and the receivable.
-    fn write_part(
-        &self,
-        w: &mrk_store::Write<'_>,
-        part: &HouseholdPart,
-        _vis: Visibility,
-    ) -> Result<(), ApiError> {
+    fn write_part(&self, w: &mrk_store::Write<'_>, part: &HouseholdPart) -> Result<(), ApiError> {
         let Some(s) = &part.split else {
             return Ok(());
         };
