@@ -133,10 +133,7 @@ impl App {
         total: Money,
         input: &api::SplitInput,
     ) -> Result<(String, PlannedSplit), ApiError> {
-        let scope = match account.owner_member_id.clone() {
-            Some(owner) if account.scope == "personal" => Scope::Personal { owner },
-            _ => Scope::Household,
-        };
+        let scope = paying_scope(account);
         let payer = payer_of(kind, &scope).map_err(share_error)?;
         let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
         let (domain_input, new_participants) = self.resolve(input, total)?;
@@ -318,10 +315,7 @@ impl App {
                 "the amount must be positive",
             ));
         }
-        let scope = match account.owner_member_id.clone() {
-            Some(owner) if account.scope == "personal" => Scope::Personal { owner },
-            _ => Scope::Household,
-        };
+        let scope = paying_scope(&account);
         let payer = payer_of(EntryKind::Expense, &scope).map_err(share_error)?;
         let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
         let (domain, _) = self.resolve(&input.split, total)?;
@@ -447,6 +441,14 @@ impl App {
             ShownMode::Fixed => ShareMode::Fixed,
         };
         Ok(Some(SplitDto { mode, shares }))
+    }
+}
+
+/// The scope of the account an expense is paid from, as the share rules read it.
+fn paying_scope(account: &AccountRow) -> Scope {
+    match account.owner_member_id.clone() {
+        Some(owner) if account.scope == "personal" => Scope::Personal { owner },
+        _ => Scope::Household,
     }
 }
 
