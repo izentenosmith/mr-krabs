@@ -27,9 +27,10 @@ export function AccountsSidebarContainer() {
     // cache entry and is never shown.
     placeholderData: keepPreviousData,
   });
-  // The lens of the rows on screen: the current one once its answer is in.
+  // The lens of the section on screen: the current one once its answer is in, rows or a
+  // failure (a failure replaces the rows too, ledger F15).
   const shown = useRef(view);
-  if (!list.isPlaceholderData && list.data) shown.current = view;
+  if (!list.isPlaceholderData && (list.data || list.isError)) shown.current = view;
 
   return (
     <>

@@ -76,7 +76,16 @@ export function AccountsSidebar({
       className="flex flex-col gap-2"
       onFocus={() => (focusInside.current = true)}
       onBlur={(e) => {
-        if (e.relatedTarget && !section.current?.contains(e.relatedTarget)) focusInside.current = false;
+        if (e.relatedTarget) {
+          if (!section.current?.contains(e.relatedTarget)) focusInside.current = false;
+          return;
+        }
+        // To no element: a click on the page's background leaves the row in place (focus left the
+        // sidebar); a row the new lens removed is gone by then (focus is still the sidebar's).
+        const left = e.target;
+        queueMicrotask(() => {
+          if (left.isConnected) focusInside.current = false;
+        });
       }}
     >
       <div className="flex items-center justify-between px-2">

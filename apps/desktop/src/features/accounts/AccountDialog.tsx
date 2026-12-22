@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { AccountDetailDto, AccountDto, AccountInput } from "@mr-krabs/api-client";
+import { ApiError, type AccountDetailDto, type AccountDto, type AccountInput } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -159,12 +159,18 @@ function AccountForm({
         (values.scope !== detail.account.scope ||
           (withOwner && values.scope === "personal" && values.ownerMemberId !== detail.account.ownerMemberId)),
     );
+    const input = toInput(values, withOwner);
+    // An unchanged Dueño is not sent: Rust reads a sent owner as a move (ledger F25).
+    if (detail && input.ownerMemberId === detail.account.ownerMemberId) delete input.ownerMemberId;
     try {
-      await onSubmit(toInput(values, withOwner));
+      await onSubmit(input);
     } catch (err) {
       applyServerErrors(err, setError, FIELD_MAP);
+      // CONFLICT: focus on Guardar, wherever the submit came from (Enter in a field, ledger F8).
+      if (ApiError.from(err).code === "CONFLICT") save.current?.focus();
     }
   });
+  const save = useRef<HTMLButtonElement>(null);
 
   const archive = async () => {
     try {
@@ -355,6 +361,7 @@ function AccountForm({
           </Button>
           {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
           <Button
+            ref={save}
             type="submit"
             aria-disabled={blocked || undefined}
             aria-busy={isSubmitting || undefined}

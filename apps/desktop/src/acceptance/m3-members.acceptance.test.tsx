@@ -422,6 +422,41 @@ describe("M3 U1 — account dialog Ámbito, Visibilidad, Dueño (Q-ui-lens-membe
     expect(within(dialog).getByRole("combobox", { name: "Visibilidad" })).toHaveValue("shared_full");
   });
 
+  it("D2 edge (F25): an edit that leaves Dueño unchanged sends no ownerMemberId", async () => {
+    state = twoMembers;
+    const personal = account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" });
+    api.account.list.mockResolvedValue([personal]);
+    api.account.get.mockResolvedValue(detail(personal, null));
+    api.account.update.mockResolvedValueOnce(personal);
+    renderApp("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Editar Cuenta Mía" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("combobox", { name: "Dueño" })).toHaveValue("m-1");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Cuenta Renombrada" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.account.update).toHaveBeenCalled());
+    const input = api.account.update.mock.calls[0]![1] as { name: string; ownerMemberId?: string | null };
+    expect(input.name).toBe("Cuenta Renombrada");
+    expect(input).not.toHaveProperty("ownerMemberId");
+  });
+
+  it("D2 edge (F8): CONFLICT after Enter in a field puts focus on Guardar", async () => {
+    state = twoMembers;
+    const personal = account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" });
+    api.account.list.mockResolvedValue([personal]);
+    api.account.get.mockResolvedValue(detail(personal, null));
+    api.account.update.mockRejectedValueOnce(new ApiError("CONFLICT", "x"));
+    renderApp("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Editar Cuenta Mía" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(await within(dialog).findByRole("combobox", { name: "Dueño" }), { target: { value: "m-2" } });
+    const name = within(dialog).getByRole("textbox", { name: "Nombre" });
+    act(() => name.focus());
+    fireEvent.submit(name.closest("form")!);
+    await within(dialog).findByRole("alert");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Guardar" })).toHaveFocus());
+  });
+
   it("D2 edge: CONFLICT on a scope or owner change shows the form-level shared-expenses message, focus on Guardar", async () => {
     state = twoMembers;
     const personal = account("p1", "Cuenta Mía", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" });
