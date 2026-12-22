@@ -120,6 +120,8 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     const copy = screen.getByRole("button", { name: "Copiar mes anterior" });
     expect(copy).toHaveAttribute("aria-disabled", "true");
     expect(copy).not.toBeDisabled(); // R4: never native disabled
+    // F20: it looks disabled as a locked button does (Button's disabled styles, on aria-disabled).
+    expect(copy).toHaveClass("aria-disabled:pointer-events-none", "aria-disabled:opacity-50");
     const reason = screen.getByText("Cambia a Mío u Hogar para copiar.");
     // pages/budget.md (DEC-223): its own row under the header, end-aligned, on one line.
     expect(reason.closest("header")).toBeNull();
@@ -140,6 +142,21 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     await grid();
     if (view !== "combined") fireEvent.click(await lensItem(view));
     expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
+  it("B3 edge (F19): Copiar's busy state belongs to the lens that started it, and its toast shows only in that lens", async () => {
+    await openIn("personal");
+    const answer = deferred<number>();
+    api.budget.copyMonth.mockReturnValueOnce(answer.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
+    expect(screen.getByRole("button", { name: "Copiar mes anterior" })).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(await lensItem("household"));
+    await screen.findAllByText(/-household$/);
+    const copy = screen.getByRole("button", { name: "Copiar mes anterior" });
+    expect(copy).not.toHaveAttribute("aria-busy");
+    expect(copy).toBeEnabled();
+    await act(async () => answer.resolve(3));
+    expect(screen.queryByText(/^Se copiaron 3 montos/)).not.toBeInTheDocument();
   });
 
   it("B5 edge: ⌘1–3 inside an open planned-cell input do nothing; the input keeps the keys", async () => {

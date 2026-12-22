@@ -70,7 +70,9 @@ export function BudgetPage() {
   const queryClient = useQueryClient();
   const [month, setMonth] = useShownMonth();
   const [mode, setMode] = useState<Mode>("month");
-  const [copying, setCopying] = useState(false);
+  // The lens whose copy is in flight: it is busy there only (ledger F19).
+  const [copyingIn, setCopyingIn] = useState<View | null>(null);
+  const copying = copyingIn === view;
   const year = monthParts(month).year;
   const readOnly = view === "combined";
   // The lens now, for answers that arrive after a switch.
@@ -138,18 +140,20 @@ export function BudgetPage() {
 
   const copy = async () => {
     const from = addMonths(month, -1);
-    setCopying(true);
+    const sentIn = view;
+    setCopyingIn(sentIn);
     try {
       // Only the lens's own lines (DEC-202 Q7); Todo never gets here (aria-disabled).
-      const count = await api.budget.copyMonth({ from, to: month, overwrite: false, view });
-      toast(copiedMessage(t, count, names.inText(from)));
+      const count = await api.budget.copyMonth({ from, to: month, overwrite: false, view: sentIn });
+      // The count is that lens's lines: it is told only while that lens is shown.
+      if (lensNow.current === sentIn) toast(copiedMessage(t, count, names.inText(from)));
       void refresh();
     } catch (raw) {
       const f = writeFailure(raw, t);
       if (f.kind === "notAvailable") notAvailableToast(t);
       else toast.error(f.message);
     } finally {
-      setCopying(false);
+      setCopyingIn(null);
     }
   };
 
@@ -192,6 +196,8 @@ export function BudgetPage() {
           <div className="ml-auto flex items-center gap-2">
             <Button
               variant="outline"
+              // Looks as Button's own `disabled:` styles do (as LockedButton, ledger F20).
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
               // Todo edits no line: never native `disabled` (R4), the reason line says why.
               onClick={() => !readOnly && void copy()}
               disabled={notAvailable || copying}
