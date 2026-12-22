@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
-import { api, type BreakdownDto, type CashFlowDto, type View } from "@mr-krabs/api-client";
+import { api, type BreakdownDto, type CashFlowDto, type MemberDto, type View } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -13,6 +13,7 @@ import { PeriodStepper } from "@/components/report/PeriodStepper";
 import { isZero } from "@/components/report/ReportAmount";
 import { Button } from "@/components/ui/button";
 import { useShownMonth } from "@/features/period/usePeriod";
+import { useBootstrap } from "@/features/shell/bootstrap";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { isNotImplemented } from "@/lib/api-errors";
 import { monthWindow } from "@/lib/period";
@@ -46,14 +47,18 @@ function Section({ children, busy }: { children: ReactNode; busy?: boolean }) {
   );
 }
 
-function Empty() {
+function Empty({ member }: { member?: MemberDto }) {
   const { t } = useTranslation();
   return (
     <div className="text-muted-foreground flex flex-col items-center gap-2 py-6 text-center">
       <Inbox aria-hidden className="size-6" />
-      <p className="text-sm">{t("dashboard.empty")}</p>
+      <p className="text-sm">
+        {member ? t("dashboard.emptyBy", { member: member.displayName }) : t("dashboard.empty")}
+      </p>
       <Button asChild variant="outline" size="sm">
-        <Link to="/transactions">{t("dashboard.goToTransactions")}</Link>
+        <Link to="/transactions" search={member ? { memberId: member.id } : {}}>
+          {t("dashboard.goToTransactions")}
+        </Link>
       </Button>
     </div>
   );
@@ -81,9 +86,19 @@ export function DashboardPage() {
     queryFn: () => api.report.cashFlow({ ...window12, view: VIEW }),
     placeholderData: fromChart ? keepPreviousData : undefined,
   });
+  // The spending card's member filter (dashboard.md "Member filter", DEC-201 Q6): its own
+  // state, not URL state; with fewer than two members it is not offered and asks for everyone.
+  const boot = useBootstrap();
+  const members = boot.data?.members ?? [];
+  const [memberId, setMemberId] = useState<string>();
+  const member = members.length > 1 ? members.find((m) => m.id === memberId) : undefined;
+  const spendingQuery = { from: month, to: month, view: VIEW, ...(member ? { memberId: member.id } : {}) };
   const spending = useQuery({
-    queryKey: ["report", "spending", { from: month, to: month, view: VIEW }],
-    queryFn: () => api.report.spending({ from: month, to: month, view: VIEW }),
+    queryKey: ["report", "spending", spendingQuery],
+    queryFn: () => api.report.spending(spendingQuery),
+    // A member change keeps the plot, aria-busy, until its answer (R9 b); a month change doesn't.
+    placeholderData: (previous, query) =>
+      (query?.queryKey[2] as { from?: string } | undefined)?.from === month ? previous : undefined,
   });
   const retry = useRef<HTMLButtonElement>(null);
   const stepperLabel = useRef<HTMLButtonElement>(null);
@@ -183,17 +198,43 @@ export function DashboardPage() {
       </Section>
 
       <Section busy={spending.isFetching && !spending.isPending}>
-        <h3 className="text-base font-semibold">
-          {t("dashboard.spending")}
-          <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
-        </h3>
+        <div className="flex items-center gap-3">
+          <h3 className="text-base font-semibold">
+            {t("dashboard.spending")}
+            <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
+          </h3>
+          {members.length > 1 && (
+            <>
+              <label htmlFor="spending-member" className="sr-only">
+                {t("dashboard.memberFilter")}
+              </label>
+              <select
+                id="spending-member"
+                value={member?.id ?? ""}
+                onChange={(e) => setMemberId(e.target.value || undefined)}
+                className="border-input focus-visible:ring-ring/50 ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+              >
+                <option value="">{t("dashboard.memberAll")}</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
         {spending.isError && !spendingNotAvailable && (
           <LoadError error={spending.error} onRetry={() => void spending.refetch()} />
         )}
         {spending.data ? (
           <>
             <ExcludedNotice report={spending.data} period={names.inText(month)} />
-            {spendingIsEmpty(spending.data) ? <Empty /> : <SpendingByGroup spending={spending.data} month={month} />}
+            {spendingIsEmpty(spending.data) ? (
+              <Empty member={member} />
+            ) : (
+              <SpendingByGroup spending={spending.data} month={month} member={member} />
+            )}
           </>
         ) : spendingNotAvailable ? (
           <NotAvailable />

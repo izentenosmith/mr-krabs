@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { TransactionsSearch } from "@/routes/transactions";
 
 /** A drill-down target: a category (with descendants) and one period (budget.md "Drill-down"). */
-export type DrillDownSearch = Pick<TransactionsSearch, "categoryId"> &
+export type DrillDownSearch = Pick<TransactionsSearch, "categoryId" | "memberId"> &
   ({ month: string } | { day: string } | { year: string });
 
 /**
