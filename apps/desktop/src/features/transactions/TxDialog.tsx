@@ -29,7 +29,7 @@ import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, toSplitInput, type SplitState } from "./splitForm";
+import { initialSplit, partErrors, toSplitInput, type SplitState } from "./splitForm";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
@@ -438,6 +438,9 @@ function TxForm({
   const [shareKept, setShareKept] = useState(false);
   const [typeError, setTypeError] = useState<string | null>(null);
   const [splitMessage, setSplitMessage] = useState<string | null>(null);
+  // A refused save's per-part errors (X-206), until the split changes; the bump moves focus.
+  const [savePartErrors, setSavePartErrors] = useState<Record<string, string>>({});
+  const [focusSplitError, setFocusSplitError] = useState(0);
   const [attributionCleared, setAttributionCleared] = useState(false);
   const typeGroup = useRef<HTMLFieldSetElement>(null);
   const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
@@ -465,6 +468,15 @@ function TxForm({
     };
   }, [partsShown, shareable, personal, splitAmount, sourceId, source, split, payerId]);
   const splitPreview = useLivePreview(splitInput, previewSplit);
+  // The preview's per-part refusal shows while it answers the split on screen.
+  const rowErrors = {
+    ...(splitPreview.status === "invalid" && !splitPreview.busy ? partErrors(splitPreview.fields, split, payerId) : {}),
+    ...savePartErrors,
+  };
+  const changeSplit = (next: SplitState) => {
+    setSavePartErrors({});
+    setSplit(next);
+  };
 
   const toggleShare = (on: boolean) => {
     setShareKept(on || shareKept);
@@ -496,6 +508,7 @@ function TxForm({
 
   const validated = handleSubmit(async (v) => {
     setSplitMessage(null);
+    setSavePartErrors({});
     if (membersBlockSave) return;
     // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
     const sourceField = sourceAccount(v);
@@ -508,7 +521,12 @@ function TxForm({
     } catch (raw) {
       const error = ApiError.from(raw);
       const reason = error.code === "VALIDATION" ? splitReason(error) : undefined;
-      if (reason === "householdAccount") {
+      const refusedParts = error.code === "VALIDATION" && split.on ? partErrors(error.fields, split, payerId) : {};
+      if (Object.keys(refusedParts).length > 0) {
+        // A part Rust names: its message under its row, focus on its input (transactions.md Focus).
+        setSavePartErrors(refusedParts);
+        setFocusSplitError((n) => n + 1);
+      } else if (reason === "householdAccount") {
         setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
         setFocus(sourceField);
       } else if (reason === "notAnExpense") {
@@ -596,7 +614,7 @@ function TxForm({
       {partsShown && (
         <SplitEditor
           state={split}
-          onChange={setSplit}
+          onChange={changeSplit}
           members={members}
           participants={participants}
           payerId={payerId}
@@ -605,6 +623,8 @@ function TxForm({
           waitingInstallments={waitingInstallments}
           preview={splitPreview}
           stored={storedSplit}
+          rowErrors={rowErrors}
+          focusError={focusSplitError}
         />
       )}
     </>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError } from "@mr-krabs/api-client";
+import { ApiError, type FieldErrors } from "@mr-krabs/api-client";
 
 /** pages/transactions.md "Preview": asked 300 ms after the last change, never per keystroke. */
 export const PREVIEW_DEBOUNCE_MS = 300;
@@ -11,7 +11,7 @@ export const PREVIEW_DEBOUNCE_MS = 300;
 export type LivePreview<D> =
   | { status: "empty" }
   | { status: "ready"; data: D; busy: boolean }
-  | { status: "invalid" | "notAvailable" | "error"; busy: boolean; last?: D };
+  | { status: "invalid" | "notAvailable" | "error"; busy: boolean; last?: D; fields?: FieldErrors | null };
 
 /**
  * A preview command for the input being typed (the installment schedule, the split). `input`
@@ -42,11 +42,12 @@ export function useLivePreview<I, D>(input: I | null, ask: ((input: I) => Promis
         },
         (raw: unknown) => {
           if (asked.current !== key) return;
-          const code = ApiError.from(raw).code;
+          const { code, fields } = ApiError.from(raw);
           setState({
             status: code === "VALIDATION" ? "invalid" : code === "NOT_IMPLEMENTED" ? "notAvailable" : "error",
             busy: false,
             last: last.current,
+            fields,
           });
         },
       );

@@ -1,4 +1,4 @@
-import type { MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
+import type { FieldErrors, MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
 
 /**
  * The split editor's model (pages/transactions.md "M3"): who is in the split and what was typed.
@@ -100,4 +100,25 @@ export function partOf(parts: SplitPreviewPartDto[], row: SplitRow): SplitPrevie
         ? p.participantId === row.participantId
         : p.newParticipantName !== null && p.newParticipantName === row.name.trim(),
   );
+}
+
+const PART_FIELD = /^split\.parts\.(\d+)$/;
+
+/**
+ * Per-part refusals (X-206: `split.parts.<i>`, `i` the index in the sent `parts`) keyed by the
+ * row they name, as their `errors.field.*` keys. Whole-split refusals (`split`) are not here.
+ */
+export function partErrors(
+  fields: FieldErrors | null | undefined,
+  state: SplitState,
+  payerId: string | null,
+): Record<string, string> {
+  const sent = sentRows(state, payerId);
+  const out: Record<string, string> = {};
+  for (const [field, key] of Object.entries(fields ?? {})) {
+    const index = PART_FIELD.exec(field)?.[1];
+    const row = index === undefined ? undefined : sent[Number(index)];
+    if (row && key) out[row.key] = key;
+  }
+  return out;
 }

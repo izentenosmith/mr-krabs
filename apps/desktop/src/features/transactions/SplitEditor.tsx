@@ -7,6 +7,7 @@ import { controlClass } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
 import { newRowKey, orderedRows, partOf, type SplitRow, type SplitState } from "./splitForm";
@@ -33,6 +34,10 @@ export interface SplitEditorProps {
   preview: LivePreview<SplitPreviewDto>;
   /** The split an edit opened with: its values come back when its mode is chosen again. */
   stored?: SplitState;
+  /** Rust's per-part refusals by row key (`errors.field.*` keys, X-206), shown under each row. */
+  rowErrors?: Record<string, string>;
+  /** Bumped by a refused save: focus goes to the first refused row's input (transactions.md Focus). */
+  focusError?: number;
 }
 
 /**
@@ -41,7 +46,8 @@ export interface SplitEditorProps {
  * are Rust's `display` strings; R1's rule editor mounts it too (DEC-202 Q8).
  */
 export function SplitEditor(props: SplitEditorProps) {
-  const { state, onChange, members, participants, payerId, currency, household, stored } = props;
+  const { state, onChange, members, participants, payerId, currency, household, stored, rowErrors = {}, focusError } =
+    props;
   const { t } = useTranslation();
   const rows = orderedRows(state.rows, payerId);
   const rowEls = useRef(new Map<string, HTMLDivElement>());
@@ -59,6 +65,25 @@ export function SplitEditor(props: SplitEditorProps) {
     target?.focus();
     target?.scrollIntoView?.({ block: "nearest" });
   });
+  // A refused save names a row: its value input (else its name, else its first control) takes focus.
+  const errorKeys = useRef(rowErrors);
+  errorKeys.current = rowErrors;
+  useEffect(() => {
+    if (!focusError) return;
+    const first = orderedRows(state.rows, payerId).find((r) => errorKeys.current[r.key]);
+    const el = first && rowEls.current.get(first.key);
+    const target = ["[data-value-input]", "[role=combobox]", "input"]
+      .map((selector) => el?.querySelector<HTMLElement>(selector))
+      .find(Boolean);
+    target?.focus();
+    // Only a new refusal moves focus, not a row or value change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusError]);
+  const rowError = (r: SplitRow) => {
+    const key = rowErrors[r.key];
+    if (!key) return undefined;
+    return key === "errors.field.externalZero" ? t("tx.split.participantZero") : fieldMessage(t, key);
+  };
 
   const data =
     props.preview.status === "ready" ? props.preview.data : props.preview.status === "invalid" ? props.preview.last : undefined;
@@ -125,8 +150,9 @@ export function SplitEditor(props: SplitEditorProps) {
             }}
             role="group"
             aria-label={nameOf(r)}
-            className="flex min-h-9 items-center gap-2 text-sm"
+            className="grid gap-1"
           >
+            <div className="flex min-h-9 items-center gap-2 text-sm">
             {r.memberId ? (
               <>
                 {state.mode === "equal" && (
@@ -171,6 +197,8 @@ export function SplitEditor(props: SplitEditorProps) {
                   inputMode="decimal"
                   autoComplete="off"
                   aria-label={t("tx.split.percent")}
+                  aria-invalid={rowError(r) ? true : undefined}
+                  aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}
                   onChange={(e) => update(r.key, { value: e.target.value })}
                   className={cn(controlClass, "pr-6 text-right tabular-nums")}
@@ -186,6 +214,8 @@ export function SplitEditor(props: SplitEditorProps) {
                   data-value-input
                   currency={currency}
                   aria-label={t("tx.split.amount")}
+                  aria-invalid={rowError(r) ? true : undefined}
+                  aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}
                   onChange={(e) => update(r.key, { value: e.target.value })}
                 />
@@ -203,6 +233,13 @@ export function SplitEditor(props: SplitEditorProps) {
               >
                 <XIcon aria-hidden />
               </Button>
+            )}
+            </div>
+            {rowError(r) && (
+              <p id={`split-error-${r.key}`} className="text-destructive flex items-center gap-1 text-xs">
+                <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+                {rowError(r)}
+              </p>
             )}
           </div>
         ))}

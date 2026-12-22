@@ -188,6 +188,9 @@ const installmentPreview = (total: string): InstallmentPreviewDto => ({
 
 const notImplemented = () => new ApiError("NOT_IMPLEMENTED", "x");
 const splitInvalid = (reason: string) => new ApiError("VALIDATION", "x", { split: `errors.field.${reason}` });
+// X-206 (Q-ui-split-editor-4 A): a per-part refusal names the part's index in the sent `parts`.
+const partInvalid = (i: number, reason: string) =>
+  new ApiError("VALIDATION", "x", { [`split.parts.${i}`]: `errors.field.${reason}` });
 
 // ---------- harness ----------
 
@@ -655,6 +658,44 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(remainderLine(d)).toHaveAttribute("aria-busy", "true"));
     expect(remainderLine(d)).toHaveTextContent(/Total \$30\.000.*Cuadra/);
+  });
+
+  it("AC15 a preview VALIDATION naming a part (split.parts.<i>) shows its message under that row until the values answer", async () => {
+    renderPage();
+    const d = await sharedExpense();
+    expect(await person(d, "Ana Prueba").findByText("$15.000")).toBeInTheDocument();
+    fireEvent.click(mode(d, "Montos fijos"));
+    await waitFor(() => expect(lastPreview()?.split.mode).toBe("fixed"));
+    api.split.preview.mockRejectedValue(partInvalid(1, "invalidAmount"));
+    const pedro = person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" });
+    fireEvent.change(pedro, { target: { value: "abc" } });
+    expect(await person(d, "Pedro Prueba").findByText("Monto no válido")).toBeInTheDocument();
+    expect(person(d, "Ana Prueba").queryByText("Monto no válido")).toBeNull();
+    expect(pedro).toHaveAttribute("aria-invalid", "true");
+    expect(remainderLine(d)).toHaveAttribute("aria-busy", "true");
+
+    api.split.preview.mockResolvedValue(evenTwo);
+    fireEvent.change(pedro, { target: { value: "15.000" } });
+    await waitFor(() => expect(person(d, "Pedro Prueba").queryByText("Monto no válido")).toBeNull());
+    expect(pedro).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("AC18 a save VALIDATION on a part (split.parts.<i>): the row's message and focus on its input, no form-level message", async () => {
+    api.tx.create.mockRejectedValue(partInvalid(2, "externalZero"));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, "Montos fijos"));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    const name = parts(d).getByRole("combobox", { name: "Nombre" });
+    fireEvent.change(name, { target: { value: "Tomás Prueba" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    const save = d.getByRole("button", { name: "Guardar" });
+    save.focus();
+    fireEvent.click(save);
+    const friend = person(d, "Tomás Prueba");
+    expect(await friend.findByText("Quita a esta persona o asígnale un monto.")).toBeInTheDocument();
+    await waitFor(() => expect(friend.getByRole("textbox", { name: "Monto" })).toHaveFocus());
+    expect(d.queryByText("Revisa los datos ingresados.")).toBeNull();
   });
 
   it("AC16 late preview: an answer for changed values is dropped; the last one stays aria-busy; focus never moves", async () => {
