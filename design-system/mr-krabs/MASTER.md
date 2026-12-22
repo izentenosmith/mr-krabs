@@ -254,9 +254,10 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   is `role="radiogroup"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
   `aria-keyshortcuts` ("Meta+1", "Meta+2", "Meta+3"); its tooltip reads "Mío (⌘1)" etc. One item
   is always pressed: clicking the pressed item does nothing (the group is never empty).
-- **Look** *(approved, DEC-221)*: the group sits on the sidebar's `muted` surface. The pressed
-  item is `bg-background text-foreground shadow-xs`; the other items are
-  `text-muted-foreground` on the sidebar surface, with no fill. Measured 2026-12-21 (WCAG 2.x):
+- **Look** *(approved, DEC-221; DEC-224)*: the group sits on the sidebar's `muted` surface. The
+  pressed item is `bg-background text-foreground shadow-xs font-medium` with a 2px `foreground`
+  bar under its label (DEC-224); the other items are `text-muted-foreground` on the sidebar
+  surface, with no fill and no bar. Measured 2026-12-21 (WCAG 2.x):
 
   | Check | Light | Dark |
   |---|---|---|
@@ -264,10 +265,13 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   | other items' text (`muted-foreground` on `muted`) | 6.92 | 5.71 |
   | pressed fill against the sidebar (`background` on `muted`) | 1.05 | 1.22 |
   | pressed text against other items' text (`foreground` / `muted-foreground`) | 2.36 | 2.34 |
+  | pressed bar against the sidebar (`foreground` on `muted`) | 16.30 | 13.35 |
+  | pressed bar against the pill (`foreground` on `background`) | 17.06 | 16.30 |
 
   Every label passes 4.5:1. The pressed fill and the text-colour change are each below 3:1
-  against what surrounds them, so the `shadow-xs` edge carries the pressed state visually, with
-  `aria-checked` for assistive technology.
+  against what surrounds them; the `foreground` bar is the state cue that passes 3:1 (WCAG
+  1.4.11) in both themes, with `font-medium` and the pill as extra cues and `aria-checked` for
+  assistive technology.
 - **Shortcuts:** ⌘1 / ⌘2 / ⌘3 choose Mío / Hogar / Todo from anywhere in the window (§5
   Keyboard), except while a dialog is open (the lens never changes under a dialog) and while an
   inline edit holds the keys (budget.md: every key goes to the input); there they do nothing and
