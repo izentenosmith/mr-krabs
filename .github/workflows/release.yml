@@ -1,0 +1,78 @@
+# Release (DEC-902 Q6, DEC-901 Q2): a tag vX.Y.Z on main (or vX.Y.Z-rc.N on dev) whose
+# version equals the workspace Cargo.toml, apps/desktop/package.json and tauri.conf.json
+# builds the universal .dmg and puts it in a DRAFT GitHub Release (a pre-release for -rc).
+# The owner publishes the draft. No updater. A dispatch is a dry run: it builds and checks
+# the bundle ad-hoc and creates no release.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # origin/main and origin/dev for the branch rule
+      - name: Version check (tag = the three version fields, on its branch)
+        id: check
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$(tools/release/check-version.sh --on-branch "$GITHUB_REF_NAME")"
+          else
+            version="$(tools/release/check-version.sh "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)")"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Version $version"
+
+  bundle:
+    needs: version
+    uses: ./.github/workflows/macos-bundle.yml
+    with:
+      signing: ${{ github.ref_type == 'tag' && 'auto' || 'adhoc' }}
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+
+  draft-release:
+    needs: [version, bundle]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.bundle.outputs.artifact }}
+          path: dist
+      - name: Draft release with the .dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          shopt -s nullglob
+          dmgs=(dist/*.dmg)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one .dmg, found ${#dmgs[@]}"; exit 1; }
+          pre=()
+          case "$TAG" in *-rc.*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" "${dmgs[0]}" --draft "${pre[@]}" --verify-tag \
+            --title "Mr Krabs $TAG" \
+            --notes "Mr Krabs $VERSION (universal .dmg). Draft: the owner checks it (docs/08-development.md, Cutting a release) and publishes it. Not notarized unless the release notes say so: right-click → Open, or System Settings → Privacy & Security → Open Anyway."

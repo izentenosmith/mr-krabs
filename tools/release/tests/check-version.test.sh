@@ -3,15 +3,17 @@
 
 CHECK="$RELEASE_DIR/check-version.sh"
 
-# Criterion: v0.1.0 passes on this repo; v0.1.1 fails naming all three files; a fixture
+# Criterion: the repo's own version passes; the next patch fails naming all three files; a fixture
 # where only one file differs names only that file. rc tags compare their X.Y.Z.
 test_tag_must_equal_the_three_version_fields() {
-  run "$CHECK" v0.1.0 "$REPO_ROOT"
-  assert_code 0 "the repo is at 0.1.0"
-  assert_eq "$OUT" "0.1.0"
+  repo_version="$(jq -r .version "$REPO_ROOT/apps/desktop/src-tauri/tauri.conf.json")"
+  run "$CHECK" "v$repo_version" "$REPO_ROOT"
+  assert_code 0 "the repo is at $repo_version"
+  assert_eq "$OUT" "$repo_version"
 
-  run "$CHECK" v0.1.1 "$REPO_ROOT"
-  assert_nonzero "v0.1.1 does not match"
+  next_patch="$(echo "$repo_version" | awk -F. '{ print $1 "." $2 "." $3 + 1 }')"
+  run "$CHECK" "v$next_patch" "$REPO_ROOT"
+  assert_nonzero "v$next_patch does not match"
   assert_out_has "Cargo.toml"
   assert_out_has "apps/desktop/package.json"
   assert_out_has "apps/desktop/src-tauri/tauri.conf.json"

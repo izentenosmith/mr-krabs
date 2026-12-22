@@ -71,3 +71,19 @@ The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`); the container s
 ## Logs (desktop app)
 
 The Tauri shell writes a daily-rotated `mrkrabs.*.log` (14 files kept) to the app log directory, `~/Library/Logs/cl.mrkrabs.app/` on macOS. `RUST_LOG` overrides the default `info` level. There is no remote sink.
+
+## Cutting a release (macOS)
+
+Releases are universal `.dmg` files in a **draft** GitHub Release, built by `.github/workflows/release.yml` from a version tag (ADR "pending_release-signing", DEC-902 Q6). Nothing is published until the owner publishes the draft. There is no updater.
+
+1. Bump the version to `X.Y.Z` in all three places: `[workspace.package]` in `Cargo.toml`, `apps/desktop/package.json` and `apps/desktop/src-tauri/tauri.conf.json`. Then open a PR into `dev`. It runs `package.yml`, which builds, inspects and launch-checks an ad-hoc `.dmg` and uploads it as an artifact.
+2. Merge `dev` into `main` (owner approval). For an owner check before that, tag a pre-release on `dev` instead: `vX.Y.Z-rc.N`.
+3. Tag and push: `git tag vX.Y.Z origin/main && git push origin vX.Y.Z`.
+4. The workflow first runs `tools/release/check-version.sh --on-branch`. The tag must equal the three versions, and its commit must be on `main` (`-rc` tags: on `dev`). It then builds, inspects (`tools/release/inspect-bundle.sh`) and launch-checks (`tools/release/launch-check.sh`) the `.dmg`, and creates the draft (a pre-release for `-rc`).
+5. Download the `.dmg` from the draft and install it on a Mac. Open it with right-click → Open, or System Settings → Privacy & Security → Open Anyway, unless it is Developer ID signed. Run the owner checklist, then publish the draft.
+
+**Signing.** Without secrets the app is ad-hoc signed (`bundle.macOS.signingIdentity: "-"`). Developer ID signing and notarization switch on when **all six** repository secrets are set: `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` (App Store Connect key id) and `APPLE_API_KEY_P8` (the key's contents). A partial set fails the run and names what is missing. PR builds never use the secrets.
+
+**Checks in CI.** The app inside the `.dmg` must be `arm64` + `x86_64`, at the tagged version, with identifier `cl.mrkrabs.app` and the expected signature. Launched with `HOME` in a temp dir, it must create `mrkrabs.sqlite` at the current schema (the number of `MIGRATIONS` entries) and log `mr krabs started`. Otherwise the run fails with `launch check: NOT VERIFIED — <reason>`. The scripts' own tests run natively on a Mac: `bash tools/release/tests/run.sh`.
+
+**Undo.** Delete a bad draft. For a published release, unpublish or delete it and remove the tag: `git push origin :refs/tags/vX.Y.Z`.
