@@ -829,17 +829,24 @@ impl Names {
     /// My share of a shared entry, the sum of my member shares (DEC-207: the row keeps the
     /// full amount); `None` when the entry is not shared.
     fn my_share(&self, entry_id: &str) -> Result<Option<MoneyDto>, ApiError> {
-        let mut mine: Option<Money> = None;
-        for s in self.shares.iter().filter(|s| s.entry_id == entry_id) {
-            let amount = share_money(s)?;
-            let sum = mine.unwrap_or_else(|| Money::zero(amount.currency));
-            mine = Some(if s.member_id.is_some() && s.member_id == self.me {
-                sum.checked_add(amount).map_err(ApiError::internal)?
-            } else {
-                sum
-            });
+        let shares: Vec<&EntryShareRow> = self
+            .shares
+            .iter()
+            .filter(|s| s.entry_id == entry_id)
+            .collect();
+        let Some(first) = shares.first() else {
+            return Ok(None);
+        };
+        let mut mine = Money::zero(share_money(first)?.currency);
+        for s in shares
+            .iter()
+            .filter(|s| s.member_id.is_some() && s.member_id == self.me)
+        {
+            mine = mine
+                .checked_add(share_money(s)?)
+                .map_err(ApiError::internal)?;
         }
-        Ok(mine.map(MoneyDto::from_money))
+        Ok(Some(MoneyDto::from_money(mine)))
     }
 }
 
