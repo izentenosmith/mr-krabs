@@ -88,7 +88,7 @@ household account, an income or a transfer, an unknown member, an external parti
 settlement that is not between two members' personal accounts in one currency with amount > 0.
 A split error about one part is keyed `split.parts.<i>`, `i` its index in the parts sent
 (`externalZero`, `invalidPercent`, `invalidAmount`, `valueRequired`, `negative`,
-`unknownParticipant`, `invalidName`; X-206, M1/DEC-6); every other split refusal stays on `split`;
+`unknownParticipant`, `invalidName`, `invalidPart`, `unknownMember`; X-206, M1/DEC-6); every other split refusal stays on `split`;
 `CONFLICT` for a third member, a scope or owner change of an account with shared entries,
 deleting an entry whose external share is reimbursed, a `tx_update` that removes or changes
 a reimbursed share, and a `tx_update` that moves a shared entry to the other member's account
