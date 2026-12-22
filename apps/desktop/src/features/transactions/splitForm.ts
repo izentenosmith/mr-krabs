@@ -1,4 +1,7 @@
+import type { TFunction } from "i18next";
 import type { FieldErrors, MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
+
+import { fieldMessage } from "@/lib/api-errors";
 
 /**
  * The split editor's model (pages/transactions.md "M3"): who is in the split and what was typed.
@@ -126,6 +129,10 @@ export function partErrors(
 /** A per-part refusal's message key: a friend's zero share has its own copy (transactions.md). */
 export const partMessage = (key: string) =>
   key === "errors.field.externalZero" ? "tx.split.participantZero" : key;
+
+/** A split message key as text: Rust's `errors.field.*` through the field copy, ours as is. */
+export const splitText = (t: TFunction, key: string) =>
+  key.startsWith("errors.field.") ? fieldMessage(t, key) : t(key as "tx.split.nobody");
 
 /** The form-level message for a whole-split refusal (`split: errors.field.<reason>`, K1). */
 export function wholeSplitMessage(reason: string) {

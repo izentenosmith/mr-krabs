@@ -7,10 +7,9 @@ import { controlClass } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
-import { newRowKey, orderedRows, partMessage, partOf, type SplitRow, type SplitState } from "./splitForm";
+import { newRowKey, orderedRows, partMessage, partOf, splitText, type SplitRow, type SplitState } from "./splitForm";
 import type { LivePreview } from "./useLivePreview";
 
 const MODES: ShareMode[] = ["equal", "percent", "fixed"];
@@ -84,8 +83,7 @@ export function SplitEditor(props: SplitEditorProps) {
   const rowError = (r: SplitRow) => {
     const key = rowErrors[r.key];
     if (!key) return undefined;
-    const message = partMessage(key);
-    return message === key ? fieldMessage(t, key) : t(message as "tx.split.participantZero");
+    return splitText(t, partMessage(key));
   };
 
   const data =

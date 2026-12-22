@@ -30,7 +30,7 @@ import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, partErrors, partMessage, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
+import { initialSplit, partErrors, partMessage, splitText, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
@@ -797,7 +797,7 @@ function TxForm({
       {splitMessages.length > 0 && (
         <ErrorAlert>
           {splitMessages.map((key) => (
-            <p key={key}>{key.startsWith("errors.field.") ? fieldMessage(t, key) : t(key as "tx.split.nobody")}</p>
+            <p key={key}>{splitText(t, key)}</p>
           ))}
         </ErrorAlert>
       )}
