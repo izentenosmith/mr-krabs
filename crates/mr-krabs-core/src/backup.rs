@@ -95,6 +95,14 @@ fn io_internal(e: io::Error) -> ApiError {
     ApiError::internal(format!("io: {}", e.kind()))
 }
 
+/// A consistent copy of `store` at `dest` (VACUUM INTO). SQLite's error text names the target
+/// file, so it does not leave here (no path in an error).
+fn snapshot_into(store: &Store, dest: &Path) -> Result<(), ApiError> {
+    store
+        .snapshot_to(dest)
+        .map_err(|_| ApiError::internal("the database copy failed"))
+}
+
 /// Removes the file (and its SQLite side files) when dropped, unless kept.
 struct TempFile(Option<PathBuf>);
 
@@ -165,7 +173,7 @@ impl App {
             .unwrap_or_else(std::env::temp_dir)
             .join(format!("mrkrabs.backup-{}.tmp", uuid::Uuid::now_v7()));
         let snapshot = TempFile::new(scratch);
-        self.store.snapshot_to(snapshot.path())?;
+        snapshot_into(&self.store, snapshot.path())?;
 
         let header = Header {
             format: FORMAT,
@@ -261,7 +269,7 @@ impl App {
             );
             let dest = data_dir.join(&name);
             if !dest.exists() {
-                self.store.snapshot_to(&dest)?;
+                snapshot_into(&self.store, &dest)?;
                 return Ok(name);
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -278,16 +286,19 @@ impl App {
     ) -> Result<(), ApiError> {
         let candidate = TempFile::new(candidate.to_path_buf());
         let old = std::mem::replace(&mut self.store, Store::open_in_memory()?);
-        let renamed = old.close().map_err(ApiError::from).and_then(|()| {
-            for side in ["-wal", "-shm"] {
-                match fs::remove_file(with_suffix(live, side)) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(io_internal(e)),
+        let renamed = old
+            .close()
+            .map_err(|_| ApiError::internal("the database could not be closed"))
+            .and_then(|()| {
+                for side in ["-wal", "-shm"] {
+                    match fs::remove_file(with_suffix(live, side)) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(io_internal(e)),
+                    }
                 }
-            }
-            fs::rename(candidate.path(), live).map_err(io_internal)
-        });
+                fs::rename(candidate.path(), live).map_err(io_internal)
+            });
         if let Err(e) = renamed {
             // Nothing was replaced: the live file is reopened as it is.
             self.store = App::open(live)?.store;
@@ -490,6 +501,20 @@ fn prune_pre_restore(data_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F4: SQLite's VACUUM INTO error names its target file; the error that leaves must not.
+    #[test]
+    fn a_failed_snapshot_names_no_path() {
+        let store = Store::open_in_memory().unwrap();
+        let dest = Path::new("/nonexistent-b1-folder/inner/copy.sqlite");
+        let e = snapshot_into(&store, dest).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert!(
+            !e.message.contains("nonexistent-b1-folder"),
+            "path leaked: {}",
+            e.message
+        );
+    }
 
     #[test]
     fn passphrase_needs_eight_unicode_scalar_values() {
