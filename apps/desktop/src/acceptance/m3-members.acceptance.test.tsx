@@ -29,6 +29,8 @@ const settings: SettingsDto = { baseCurrency: "CLP", locale: "es-CL", budgetMode
 const title = () => screen.findByRole("heading", { level: 2, name: "Ajustes" });
 const hogarCard = async () => (await screen.findByRole("heading", { level: 3, name: "Hogar" })).closest("section") as HTMLElement;
 const members = async () => within(await hogarCard()).findByRole("list", { name: "Miembros" });
+/** A member row's dot (aria-hidden: it is drawn next to the name, never read). */
+const dotOf = (row: HTMLElement) => row.querySelector("span[aria-hidden].rounded-full");
 const memberRow = async (name: string) =>
   within(await members()).getByText(name).closest("li") as HTMLElement;
 
@@ -121,6 +123,9 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     // Nothing is painted from the dialog's choice before Rust's refetch answers.
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(await memberRow("Pareja Prueba")).toBeInTheDocument();
+    // F37: the dots keep their colours until the refetch answers.
+    expect(dotOf(await memberRow("Pareja Prueba"))).toHaveClass("bg-member-b");
+    expect(dotOf(await memberRow("Persona Prueba"))).toHaveClass("bg-member-a");
     await act(async () =>
       refetch.resolve({
         ...twoMembers,
@@ -131,6 +136,33 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
       }),
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "Editar Pareja Nueva" })).toHaveFocus());
+    expect(dotOf(await memberRow("Pareja Nueva"))).toHaveClass("bg-member-a");
+    expect(dotOf(await memberRow("Persona Prueba"))).toHaveClass("bg-member-b");
+  });
+
+  it("H2 edge (F31): Guardar with nothing changed closes the dialog and sends no member_update", async () => {
+    state = twoMembers;
+    renderApp("/settings");
+    fireEvent.click(within(await memberRow("Pareja Prueba")).getByRole("button", { name: "Editar Pareja Prueba" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar miembro" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.member.update).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Editar Pareja Prueba" })).toHaveFocus());
+  });
+
+  it("H2 edge (F28): Miembros lists me first whatever order the household stores", async () => {
+    state = { ...twoMembers, members: [partner, me] };
+    renderApp("/settings");
+    const items = within(await members()).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Persona Prueba");
+    expect(items[1]).toHaveTextContent("Pareja Prueba");
+  });
+
+  it("H6 edge (F36): a member whose colour is null draws the member-a dot next to the name", async () => {
+    state = { ...oneMember, members: [{ ...me, color: null }], me: { ...me, color: null } };
+    renderApp("/settings");
+    expect(dotOf(await memberRow("Persona Prueba"))).toHaveClass("bg-member-a");
   });
 
   it("H2 an edit sends only the fields that changed", async () => {
@@ -200,6 +232,33 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
   });
 
+  it("H3 edge (F39): in the household-full state Esc closes the dialog and focus goes to the title", async () => {
+    api.member.add.mockImplementationOnce(() => {
+      state = twoMembers;
+      return Promise.reject(new ApiError("CONFLICT", "x"));
+    });
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Otra Prueba" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await within(dialog).findByRole("alert");
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+  });
+
+  it("H4 edge (F39): member_update NOT_IMPLEMENTED shows Aún no disponible in the edit dialog", async () => {
+    state = twoMembers;
+    api.member.update.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "member_update"));
+    renderApp("/settings");
+    fireEvent.click(within(await memberRow("Pareja Prueba")).getByRole("button", { name: "Editar Pareja Prueba" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Pareja Nueva" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
   it("H4 edge: NOT_IMPLEMENTED (K1 not merged) shows Aún no disponible in the dialog", async () => {
     api.member.add.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "member_add"));
     renderApp("/settings");
@@ -234,12 +293,20 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
       scrolled.push(this);
     });
     const history = createMemoryHistory({ initialEntries: ["/settings?section=hogar"] });
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    const entries = history.length;
     renderApp("/settings?section=hogar", testQueryClient(), history);
     const heading = await title();
     await waitFor(() => expect(heading).toHaveFocus());
+    // F33: the section's move to the title never scrolls; the card is what comes into view.
+    const i = focus.mock.contexts.lastIndexOf(heading);
+    expect(focus.mock.calls[i]?.[0]).toEqual({ preventScroll: true });
     const card = await hogarCard();
     await waitFor(() => expect(scrolled).toContain(card));
     await waitFor(() => expect(history.location.search).not.toContain("section"));
+    // F38: the param goes by replacing the entry, not by pushing one.
+    expect(history.length).toBe(entries);
+    focus.mockRestore();
     spy.mockRestore();
   });
 

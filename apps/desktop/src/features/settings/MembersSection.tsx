@@ -6,7 +6,7 @@ import { api, type MemberColor, type MemberDto, type MemberUpdateInput } from "@
 
 import { focusPageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
-import { bootstrapKey, useBootstrap } from "@/features/shell/bootstrap";
+import { bootstrapKey, useBootstrap, usePeople } from "@/features/shell/bootstrap";
 
 import { MemberDialog } from "./MemberDialog";
 import { colorOf, MemberDot } from "@/components/MemberDot";
@@ -31,7 +31,9 @@ export function MembersSection() {
   const addButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
 
-  const members = boot.data?.members ?? [];
+  // Me first, then the partner, whatever order the household stores (MASTER §5.1).
+  const people = usePeople();
+  const members = people?.members ?? boot.data?.members ?? [];
   const meId = boot.data?.me?.id;
   const editButton = (id: string) => list.current?.querySelector<HTMLElement>(`[data-member-id="${CSS.escape(id)}"]`);
 
@@ -69,6 +71,8 @@ export function MembersSection() {
     const input: MemberUpdateInput = { id: member.id };
     if (values.displayName !== member.displayName) input.displayName = values.displayName;
     if (values.color !== colorOf(member)) input.color = values.color;
+    // Nothing changed: nothing to send (ledger F31).
+    if (input.displayName === undefined && input.color === undefined) return saved({ to: "member", id: member.id });
     const answer = await api.member.update(input);
     saved({ to: "member", id: answer.id });
   };
