@@ -581,7 +581,7 @@ describe("U2 budget matrix", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
     await grid();
     fireEvent.click(await screen.findByRole("button", { name: "Copiar mes anterior" }));
-    expect(api.budget.copyMonth).toHaveBeenLastCalledWith({ from: "2026-12", to: "2027-01", overwrite: false });
+    expect(api.budget.copyMonth).toHaveBeenLastCalledWith({ from: "2026-12", to: "2027-01", overwrite: false, view: "household" });
   });
 
   it("AC14 edge: budget_matrix NOT_IMPLEMENTED shows 'Aún no disponible' and disables the controls", async () => {
