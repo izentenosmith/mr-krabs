@@ -93,6 +93,25 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Editar Pareja Prueba" })).toHaveFocus());
   });
 
+  it("H1 edge (F48): if the user moves focus while the members refetch after an add, focus stays where they put it (MASTER R10)", async () => {
+    renderApp("/settings");
+    const add = within(await hogarCard()).getByRole("button", { name: "Agregar miembro" });
+    fireEvent.click(add);
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    api.member.add.mockResolvedValueOnce({ id: "m-2", displayName: "Pareja Prueba", color: "member_b" });
+    const refetch = deferred<BootstrapDto>();
+    api.app.bootstrap.mockReturnValueOnce(refetch.promise);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Pareja Prueba" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(add).toHaveFocus());
+    const elsewhere = screen.getByRole("heading", { level: 2, name: "Ajustes" });
+    act(() => elsewhere.focus());
+    await act(async () => refetch.resolve(twoMembers));
+    expect(await screen.findByRole("button", { name: "Editar Pareja Prueba" })).toBeInTheDocument();
+    expect(elsewhere).toHaveFocus();
+  });
+
   it("H2 two members: no Agregar; the partner has no Mac yet; Editar sends the changes, the swap note shows, focus lands on the saved member's Editar", async () => {
     state = twoMembers;
     renderApp("/settings");

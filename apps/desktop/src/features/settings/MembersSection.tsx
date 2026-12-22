@@ -38,14 +38,18 @@ export function MembersSection() {
   const editButton = (id: string) => list.current?.querySelector<HTMLElement>(`[data-member-id="${CSS.escape(id)}"]`);
 
   // The member just added: focus moves to its "Editar" once the list shows it (a failed
-  // refetch never shows it, so focus stays on the opener).
+  // refetch never shows it, so focus stays on the opener). If the user moved focus
+  // meanwhile, nothing moves (MASTER R10): only from the opener, the closing dialog or
+  // nowhere (the opener goes in the render that shows the row).
   const arriving = useRef<string | null>(null);
   useLayoutEffect(() => {
     const id = arriving.current;
     const target = id ? editButton(id) : null;
     if (!target) return;
     arriving.current = null;
-    target.focus();
+    const at = document.activeElement;
+    const resting = !at || at === document.body || at === addButton.current || !!at.closest('[role="dialog"]');
+    if (resting) target.focus();
   });
 
   const show = (next: Open) => {
