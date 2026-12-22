@@ -3,24 +3,21 @@
 //! computed by `mrk_domain::share`; its attribution (DEC-201 Q6); and the split read back.
 //! Every amount is computed in `mrk-domain`; core only loads rows, resolves ids and stores.
 
-use std::collections::BTreeMap;
-
 use mrk_domain::report::Scope;
 use mrk_domain::{
-    EntryKind, JournalEntry, Participant, Posting, Remaining, ReportPosting, ReportShare, Share,
-    ShareError, ShownMode, SplitInput, normalize_name, part_hints, payer_of, remaining, shown_mode,
-    split, with_receivable,
+    EntryKind, JournalEntry, Participant, Posting, Remaining, Share, ShareError, ShownMode,
+    SplitInput, normalize_name, part_hints, payer_of, remaining, shown_mode, split,
+    with_receivable,
 };
 use mrk_money::{Currency, Money, parse_percent_es_cl};
-use mrk_store::{AccountRow, EntryFilter, EntryRow, EntryShareRow, ParticipantRow};
+use mrk_store::{AccountRow, EntryShareRow, ParticipantRow};
 
 use crate::api::{
     self, CategoryTxInput, PercentDto, RemainderKind, ShareDto, ShareMode, SplitDto,
-    SplitPreviewDto, SplitPreviewInput, SplitPreviewPartDto, View,
+    SplitPreviewDto, SplitPreviewInput, SplitPreviewPartDto,
 };
 use crate::household::NAME_MAX;
-use crate::reports::report_share;
-use crate::support::{check_id, field_error, new_id, parse_amount, stored_leg, wire};
+use crate::support::{check_id, field_error, new_id, parse_amount, wire};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 /// `account.system_role` of the "Por cobrar" accounts (DEC-201 Q5).
@@ -541,65 +538,4 @@ pub(crate) fn share_error(e: ShareError) -> ApiError {
         ShareError::Money(_) => ("outOfRange", "the amount is out of range"),
     };
     split_error(reason, message)
-}
-
-impl App {
-    /// One page of `tx_list` entries (`filter.limit` of them at most). Mío's candidates
-    /// (`share_member_id`) are kept as the reports see them, by V1's one rule
-    /// (`Viewer::sees_entry`, DEC-207): my entries, and the shared ones I hold a member share
-    /// of. Candidates it drops are read past, so a page stays full while entries remain.
-    pub(crate) fn entry_page_in_view(
-        &self,
-        mut filter: EntryFilter,
-        view: View,
-        limit: u32,
-    ) -> Result<Vec<EntryRow>, ApiError> {
-        if filter.share_member_id.is_none() {
-            return Ok(self.store.entry_page(&filter)?);
-        }
-        let viewer = self.viewer(view)?;
-        let accounts = self.report_accounts()?;
-        let mut shares: BTreeMap<String, Vec<ReportShare>> = BTreeMap::new();
-        for s in self.store.entry_shares()? {
-            shares
-                .entry(s.entry_id.clone())
-                .or_default()
-                .push(report_share(s)?);
-        }
-        let mut kept = Vec::new();
-        loop {
-            let batch = self.store.entry_page(&filter)?;
-            let exhausted = batch.len() < filter.limit as usize;
-            filter.after = batch.last().map(|e| (e.entry_date.clone(), e.id.clone()));
-            let ids: Vec<String> = batch.iter().map(|e| e.id.clone()).collect();
-            let mut legs: BTreeMap<String, Vec<ReportPosting>> = BTreeMap::new();
-            for p in self
-                .store
-                .postings_of(&ids)?
-                .into_iter()
-                .filter(|p| !p.deleted)
-            {
-                let leg = stored_leg(&p)?.posting;
-                legs.entry(p.entry_id.clone())
-                    .or_default()
-                    .push(ReportPosting {
-                        entry_id: p.entry_id,
-                        entry_date: String::new(),
-                        opening_balance: false,
-                        leg: leg.leg,
-                        amount: leg.amount,
-                    });
-            }
-            for e in batch {
-                let entry_legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                let entry_shares = shares.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                if viewer.sees_entry(entry_legs, &accounts, entry_shares) {
-                    kept.push(e);
-                }
-            }
-            if exhausted || kept.len() > limit as usize {
-                return Ok(kept);
-            }
-        }
-    }
 }
