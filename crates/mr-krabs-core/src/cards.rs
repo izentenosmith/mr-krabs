@@ -460,10 +460,11 @@ impl App {
     }
 
     /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's next
-    /// payment with its billed amount (DEC-116), listed when billed is positive, and each
+    /// payment with what is left to pay, older debt included, listed while it is above 0, and each
     /// installment whose due date falls in the horizon, saying whether its card's payment is
     /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
-    /// has no due date: neither is listed.
+    /// has no due date: neither is listed. An archived card takes no payment, so it is left out
+    /// (DEC-135); a card and its linked section each go by their own state.
     pub(crate) fn upcoming_cards(
         &self,
         today: &str,
@@ -471,7 +472,10 @@ impl App {
     ) -> Result<(Vec<UpcomingCardDueDto>, Vec<UpcomingInstallmentDto>), ApiError> {
         let accounts = self.store.accounts()?;
         let card_kind = wire(AccountKind::CreditCard);
-        let cards: Vec<&AccountRow> = accounts.iter().filter(|a| a.kind == card_kind).collect();
+        let cards: Vec<&AccountRow> = accounts
+            .iter()
+            .filter(|a| a.kind == card_kind && !a.is_archived)
+            .collect();
         let ids: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
         let book = CardBook::load(self, &ids, today)?;
         let mut dues = Vec::new();
@@ -483,8 +487,7 @@ impl App {
             };
             let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
             let billed = book.billed(card, &cycle, today)?;
-            let left = card::left_to_pay(billed, &cycle, &book.legs_of(&card.id, today), today)
-                .map_err(ApiError::internal)?;
+            let left = book.left_to_pay(card, &cycle, today)?;
             if cycle.due.as_str() <= end && left.minor > 0 {
                 dues.push(UpcomingCardDueDto {
                     date: cycle.due,
@@ -774,11 +777,25 @@ impl CardBook {
             .collect()
     }
 
-    /// What `cycle` bills on an account on `as_of` (DEC-102 Q4, DEC-116).
+    /// What `cycle` bills on an account on `as_of` (DEC-102 Q4, DEC-132).
     fn billed(&self, account: &AccountRow, cycle: &Cycle, as_of: &str) -> Result<Money, ApiError> {
         let currency = currency_code(&account.currency_code)?;
         let legs = self.legs_of(&account.id, as_of);
-        card::billed(cycle, &legs, &self.due_of(&account.id)?, currency).map_err(ApiError::internal)
+        card::billed(cycle, &legs, &self.due_of(&account.id)?, as_of, currency)
+            .map_err(ApiError::internal)
+    }
+
+    /// What is left to pay on `today` of an account's statements up to `cycle` (DEC-133).
+    fn left_to_pay(
+        &self,
+        account: &AccountRow,
+        cycle: &Cycle,
+        today: &str,
+    ) -> Result<Money, ApiError> {
+        let currency = currency_code(&account.currency_code)?;
+        let legs = self.legs_of(&account.id, today);
+        card::left_to_pay(cycle, &legs, &self.due_of(&account.id)?, today, currency)
+            .map_err(ApiError::internal)
     }
 
     /// Used, closed cycle and open cycle of one account on `as_of`.

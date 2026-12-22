@@ -481,7 +481,7 @@ fn p1b_ac1_a_statement_paid_before_its_due_date_is_not_listed() {
 }
 
 /// P1b AC2 — a partial payment after the statement date leaves the remainder to pay; billed
-/// keeps DEC-116's meaning (the cycle's charges less the payments in it).
+/// stays what the statement asked for.
 #[test]
 fn p1b_ac2_a_partial_payment_leaves_the_remainder() {
     let (mut env, card) = billed_statement();
@@ -575,4 +575,341 @@ fn p1b_ac5_a_linked_usd_section_pays_down_in_usd() {
         Vec::<&Value>::new()
     );
     assert_eq!(report["excluded"], json!([]));
+}
+
+// ──────────────── P1c: a payment pays the oldest unpaid statement first (DEC-132) ────────────────
+// Card 20/5: the cycle 21 Oct–20 Nov is due 5 Dec, the cycle 21 Nov–20 Dec is due 5 Jan.
+
+fn spend(env: &mut Env, card: &str, amount: Value, date: &str) {
+    env.tx(
+        json!({ "type": "expense", "accountId": card, "categoryId": household(),
+                   "amount": amount, "date": date }),
+    );
+}
+
+/// `(closed billed, open billed, used)` of a card as of `date`, in minor units.
+fn figures(env: &mut Env, card: &str, date: &str) -> (i64, i64, i64) {
+    let s = env.ok(
+        "card_summary",
+        json!({ "query": { "accountId": card, "asOf": date } }),
+    );
+    let minor = |v: &Value| v["minor"].as_str().unwrap().parse().unwrap();
+    (
+        minor(&s["closed"]["billed"]),
+        minor(&s["open"]["billed"]),
+        minor(&s["used"]),
+    )
+}
+
+/// `(due date, left to pay)` of each card payment listed.
+fn left(env: &mut Env) -> Vec<(String, i64)> {
+    let items = env.items(30);
+    card_dues(&items)
+        .iter()
+        .map(|d| {
+            (
+                d["date"].as_str().unwrap().to_owned(),
+                d["leftToPay"]["minor"].as_str().unwrap().parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// 50.000 billed on 20 Nov and 30.000 bought on 8 Dec, seen on 10 Dec.
+fn two_statements() -> (Env, String) {
+    let (mut env, card) = billed_statement();
+    spend(&mut env, &card, clp("30.000"), "2026-12-08");
+    env.app.set_today(Some("2026-12-10")).unwrap();
+    (env, card)
+}
+
+/// P1c AC1 — X-111's probe: the payment that settled the closed statement does not lower the
+/// open cycle too.
+#[test]
+fn p1c_ac1_a_payment_of_the_closed_statement_does_not_lower_the_open_cycle() {
+    let (mut env, card) = two_statements();
+    pay(&mut env, &card, clp("50.000"), "2026-12-02");
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-10"),
+        (50_000, 30_000, 30_000)
+    );
+    assert_eq!(left(&mut env), [("2027-01-05".into(), 30_000)]);
+}
+
+/// P1c AC2 — a partial payment: the remainder stays on the closed statement.
+#[test]
+fn p1c_ac2_a_partial_payment_leaves_the_open_cycle_whole() {
+    let (mut env, card) = two_statements();
+    pay(&mut env, &card, clp("20.000"), "2026-12-02");
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-10"),
+        (50_000, 30_000, 60_000)
+    );
+    // On 10 Dec the 30.000 still owed of November is carried in the next payment (DEC-133).
+    assert_eq!(left(&mut env), [("2027-01-05".into(), 60_000)]);
+    env.app.set_today(Some("2026-12-03")).unwrap();
+    assert_eq!(left(&mut env), [("2026-12-05".into(), 30_000)]);
+}
+
+/// P1c AC3 — an overpayment: only the excess lowers the open cycle.
+#[test]
+fn p1c_ac3_only_the_excess_of_an_overpayment_lowers_the_open_cycle() {
+    let (mut env, card) = two_statements();
+    pay(&mut env, &card, clp("60.000"), "2026-12-02");
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-10"),
+        (50_000, 20_000, 20_000)
+    );
+    assert_eq!(left(&mut env), [("2027-01-05".into(), 20_000)]);
+}
+
+/// P1c AC4 — October's bill paid inside November's cycle does not lower November's.
+#[test]
+fn p1c_ac4_a_payment_of_the_statement_before_does_not_lower_the_closed_one() {
+    let (mut env, card) = billed_statement();
+    spend(&mut env, &card, clp("40.000"), "2026-10-10");
+    pay(&mut env, &card, clp("40.000"), "2026-11-03");
+    assert_eq!(figures(&mut env, &card, "2026-12-03"), (50_000, 0, 50_000));
+    assert_eq!(left(&mut env), [("2026-12-05".into(), 50_000)]);
+}
+
+/// P1c AC5 — a payment dated after today is not applied to any cycle before its date.
+#[test]
+fn p1c_ac5_a_future_payment_is_not_applied_early() {
+    let (mut env, card) = two_statements();
+    pay(&mut env, &card, clp("80.000"), "2026-12-11");
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-10"),
+        (50_000, 30_000, 80_000)
+    );
+    assert_eq!(left(&mut env), [("2027-01-05".into(), 80_000)]);
+    assert_eq!(figures(&mut env, &card, "2026-12-11"), (50_000, 0, 0));
+}
+
+/// P1c AC6 — each currency section allocates its own payments.
+#[test]
+fn p1c_ac6_a_linked_section_allocates_in_its_own_currency() {
+    let mut env = Env::new("2026-12-10");
+    let section = env.card("Visa USD", "USD", json!({}));
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+    );
+    let dollars =
+        env.account(json!({ "name": "Cuenta USD", "kind": "checking", "currency": "USD" }));
+    spend(&mut env, &card, clp("50.000"), "2026-11-01");
+    spend(&mut env, &card, clp("30.000"), "2026-12-08");
+    spend(&mut env, &section, usd("100,00"), "2026-11-01");
+    spend(&mut env, &section, usd("20,00"), "2026-12-08");
+    env.tx(
+        json!({ "type": "transfer", "fromAccountId": dollars, "toAccountId": section,
+                   "amount": usd("105,00"), "date": "2026-12-02" }),
+    );
+    let s = env.ok("card_summary", json!({ "query": { "accountId": card } }));
+    assert_eq!(s["closed"]["billed"]["minor"], "50000");
+    assert_eq!(s["open"]["billed"]["minor"], "30000");
+    assert_eq!(s["linked"]["closed"]["billed"]["minor"], "10000");
+    assert_eq!(s["linked"]["open"]["billed"]["minor"], "1500");
+    assert_eq!(s["linked"]["open"]["billed"]["currency"], "USD");
+}
+
+/// P1c AC7 — the installments due in a statement are paid with it, before the next cycle.
+#[test]
+fn p1c_ac7_a_payment_covers_the_statements_installments_first() {
+    let mut env = Env::new("2026-12-10");
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    // 1 de 3 is due 5 Dec, 2 de 3 on 5 Jan.
+    env.tx(purchase(&card, clp, "300.000", 3, "100.000", "2026-11-02"));
+    pay(&mut env, &card, clp("120.000"), "2026-12-02");
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-10"),
+        (100_000, 80_000, 180_000)
+    );
+    assert_eq!(left(&mut env), [("2027-01-05".into(), 80_000)]);
+}
+
+/// P1c AC8 — a statement overpaid before it closed bills 0 and the rest reaches the next cycle;
+/// a credit past the open cycle's charges shows there, negative (Q-3).
+#[test]
+fn p1c_ac8_a_credit_moves_on_and_shows_on_the_open_cycle() {
+    let (mut env, card) = two_statements();
+    pay(&mut env, &card, clp("70.000"), "2026-11-10");
+    assert_eq!(figures(&mut env, &card, "2026-12-10"), (0, 10_000, 10_000));
+    pay(&mut env, &card, clp("40.000"), "2026-12-09");
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-10"),
+        (0, -30_000, -30_000)
+    );
+    assert_eq!(left(&mut env), []);
+}
+
+/// P1c AC9 — debt from before the closed statement is paid first and is part of what is left to
+/// pay (DEC-133): an opening balance and a past installment, each on its own date.
+#[test]
+fn p1c_ac9_older_debt_is_paid_before_the_closed_statement() {
+    let mut env = Env::new("2026-12-03");
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5,
+                "openingBalance": { "amount": clp("-40.000"), "date": "2026-09-01" } }),
+    );
+    // Bought 10 Oct: 1 de 3 was due 5 Nov, 2 de 3 is in the statement due 5 Dec.
+    env.tx(purchase(&card, clp, "30.000", 3, "10.000", "2026-10-10"));
+    spend(&mut env, &card, clp("50.000"), "2026-11-01");
+    assert_eq!(left(&mut env), [("2026-12-05".into(), 110_000)]);
+    // 40.000 opening + 10.000 past installment, then 5.000 of the closed statement.
+    pay(&mut env, &card, clp("55.000"), "2026-12-02");
+    assert_eq!(left(&mut env), [("2026-12-05".into(), 55_000)]);
+    assert_eq!(
+        figures(&mut env, &card, "2026-12-03"),
+        (60_000, 10_000, 65_000)
+    );
+}
+
+/// The one card payment listed: `(due date, billed, left to pay)`.
+fn due(env: &mut Env) -> (String, i64, i64) {
+    let items = env.items(30);
+    let dues = card_dues(&items);
+    assert_eq!(dues.len(), 1, "{dues:?}");
+    let minor = |k: &str| dues[0][k]["minor"].as_str().unwrap().parse().unwrap();
+    (
+        dues[0]["date"].as_str().unwrap().to_owned(),
+        minor("billed"),
+        minor("leftToPay"),
+    )
+}
+
+/// P1c AC11 — DEC-133's worked example: 100.000 due in November was never paid and the
+/// statement due 5 Dec bills 285.000. Left to pay carries both; billed does not.
+#[test]
+fn p1c_ac11_left_to_pay_includes_older_unpaid_debt() {
+    let mut env = Env::new("2026-12-03");
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 25, "dueDay": 5 }));
+    // 1 de 3 was due 5 Nov.
+    env.tx(named_purchase(
+        &card,
+        clp,
+        "300.000",
+        3,
+        "100.000",
+        "2026-10-10",
+        "Pasajes",
+    ));
+    // The statement due 5 Dec: 80.000 + 105.000 + Pasajes 2 de 3.
+    spend(&mut env, &card, clp("80.000"), "2026-11-10");
+    env.tx(purchase(&card, clp, "630.000", 6, "105.000", "2026-11-20"));
+    let on = |left| ("2026-12-05".to_owned(), 285_000, left);
+    assert_eq!(due(&mut env), on(385_000));
+    pay(&mut env, &card, clp("200.000"), "2026-12-02");
+    assert_eq!(due(&mut env), on(185_000));
+    pay(&mut env, &card, clp("85.000"), "2026-12-03");
+    assert_eq!(due(&mut env), on(100_000));
+    // Still listed, so its cuotas are still included in it; the last 100.000 settles it.
+    let listed = |env: &mut Env| -> Vec<Value> {
+        env.items(20)
+            .iter()
+            .filter(|i| i["type"] == "installment")
+            .map(|i| i["paymentListed"].clone())
+            .collect()
+    };
+    assert_eq!(listed(&mut env), [true, true]);
+    pay(&mut env, &card, clp("100.000"), "2026-12-03");
+    assert_eq!(left(&mut env), []);
+    assert_eq!(listed(&mut env), [false, false]);
+}
+
+/// P1c AC12 — a statement whose due date passed unpaid is carried in the next payment (X-116).
+#[test]
+fn p1c_ac12_an_overdue_statement_is_carried_in_the_next_payment() {
+    let (mut env, card) = two_statements();
+    assert_eq!(due(&mut env), ("2027-01-05".into(), 30_000, 80_000));
+    pay(&mut env, &card, clp("50.000"), "2026-12-09");
+    assert_eq!(due(&mut env), ("2027-01-05".into(), 30_000, 30_000));
+}
+
+/// P1c AC13 — a statement that bills nothing itself is listed while older debt is unpaid.
+#[test]
+fn p1c_ac13_a_statement_at_zero_is_listed_while_older_debt_is_unpaid() {
+    let mut env = Env::new("2026-12-03");
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5,
+                "openingBalance": { "amount": clp("-40.000"), "date": "2026-09-01" } }),
+    );
+    assert_eq!(due(&mut env), ("2026-12-05".into(), 0, 40_000));
+    pay(&mut env, &card, clp("40.000"), "2026-12-02");
+    assert_eq!(left(&mut env), []);
+}
+
+/// P1c AC14 — an archived card is not listed, neither its payment nor its cuotas (DEC-135): no
+/// payment to it can be recorded. What it owes still counts everywhere else.
+#[test]
+fn p1c_ac14_an_archived_card_is_not_listed() {
+    let (mut env, card) = two_statements();
+    env.tx(purchase(&card, clp, "300.000", 3, "100.000", "2026-12-01"));
+    let worth = json!({ "query": { "from": "2026-12", "to": "2026-12", "view": "household" } });
+    let before = (
+        figures(&mut env, &card, "2026-12-10"),
+        env.ok("report_net_worth", worth.clone()),
+    );
+    // Net worth holds the debt: 50.000 + 30.000 + 3 × 100.000.
+    assert_eq!(before.1["points"][0]["liabilities"]["minor"], "380000");
+    assert_eq!(
+        rows(&env.items(30)),
+        [
+            row("card_due", "2027-01-05", "Visa — pago"),
+            row("installment", "2027-01-05", "Refrigerador 1 de 3"),
+        ]
+    );
+    env.ok("account_archive", json!({ "id": card }));
+    assert_eq!(env.items(30), Vec::<Value>::new());
+    let after = (
+        figures(&mut env, &card, "2026-12-10"),
+        env.ok("report_net_worth", worth),
+    );
+    assert_eq!(after, before);
+}
+
+/// P1c AC15 — a card and its linked section are archived one by one: each is listed by its own
+/// state, and a live section keeps its archived card's due date.
+#[test]
+fn p1c_ac15_an_archived_card_or_section_does_not_hide_the_other() {
+    let owing = || {
+        let mut env = Env::new("2026-12-03");
+        let section = env.card("Visa USD", "USD", json!({}));
+        let card = env.card(
+            "Visa",
+            "CLP",
+            json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+        );
+        spend(&mut env, &card, clp("50.000"), "2026-11-01");
+        env.tx(purchase(&section, usd, "300", 3, "100", "2026-11-02"));
+        (env, card, section)
+    };
+    let visa = row("card_due", "2026-12-05", "Visa — pago");
+    let section_rows = [
+        row("card_due", "2026-12-05", "Visa USD — pago"),
+        row("installment", "2026-12-05", "Refrigerador 1 de 3"),
+    ];
+
+    let (mut env, _, section) = owing();
+    assert_eq!(
+        rows(&env.items(30)),
+        [
+            visa.clone(),
+            section_rows[0].clone(),
+            section_rows[1].clone()
+        ]
+    );
+    env.ok("account_archive", json!({ "id": section }));
+    let report = env.upcoming(30);
+    assert_eq!(rows(report["items"].as_array().unwrap()), [visa]);
+    assert_eq!(report["excluded"], json!([]));
+
+    let (mut env, card, _) = owing();
+    env.ok("account_archive", json!({ "id": card }));
+    assert_eq!(rows(&env.items(30)), section_rows);
 }

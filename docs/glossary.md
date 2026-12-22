@@ -27,7 +27,7 @@
 | Savings rate | Tasa de ahorro | Saved/invested ÷ income, computed and formatted in Rust (`PercentDto`); none when income is 0 (DEC-29 Q7, X-17). |
 | Roll-up | Consolidación (subtotal) | A parent category's planned and actual amounts include its own and all its descendants', at any depth (FR-BU-08, DEC-30 Q9). |
 | Credit (in a category) | Crédito | An actual below zero: refunds larger than spending in the period. |
-| Billed amount | Monto facturado | What a card cycle asks to be paid on its due date: the cycle's card postings that are not installment purchases, plus the installments due that month, minus payments; derived in Rust, never stored (DEC-102 Q4). |
+| Billed amount | Monto facturado | What a card cycle asks to be paid on its due date: the cycle's card postings that are not installment purchases, plus the installments due that month, minus the payments that reach it. A payment pays the oldest unpaid statement first; only the excess lowers the next cycle (DEC-132). Derived in Rust, never stored (DEC-102 Q4). |
 | Used / available limit | Cupo utilizado / disponible | Used = everything a card owes, future installments included; available = the credit limit − used (DEC-102 Q4). |
 | Budget mode | Imputación de cuotas | How reports place an installment purchase: at purchase (`at_purchase`) or in each installment's month (`per_installment`). Each plan keeps its own; the household setting is the default for new plans; the ledger never changes with it (DEC-100 Q2, ADR-0013). |
 | Occurrence | Ocurrencia | One expected date of a recurring rule, with its window (date … date + window days); paid only when an entry carries the rule (DEC-102 Q6, DEC-103 Q7). |
