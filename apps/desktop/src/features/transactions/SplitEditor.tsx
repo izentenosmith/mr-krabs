@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
-import { newRowKey, orderedRows, partOf, type SplitRow, type SplitState } from "./splitForm";
+import { newRowKey, orderedRows, partMessage, partOf, type SplitRow, type SplitState } from "./splitForm";
 import type { LivePreview } from "./useLivePreview";
 
 const MODES: ShareMode[] = ["equal", "percent", "fixed"];
@@ -84,7 +84,8 @@ export function SplitEditor(props: SplitEditorProps) {
   const rowError = (r: SplitRow) => {
     const key = rowErrors[r.key];
     if (!key) return undefined;
-    return key === "errors.field.externalZero" ? t("tx.split.participantZero") : fieldMessage(t, key);
+    const message = partMessage(key);
+    return message === key ? fieldMessage(t, key) : t(message as "tx.split.participantZero");
   };
 
   const data =

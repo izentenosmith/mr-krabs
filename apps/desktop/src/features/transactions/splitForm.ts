@@ -123,6 +123,10 @@ export function partErrors(
   return out;
 }
 
+/** A per-part refusal's message key: a friend's zero share has its own copy (transactions.md). */
+export const partMessage = (key: string) =>
+  key === "errors.field.externalZero" ? "tx.split.participantZero" : key;
+
 /** The form-level message for a whole-split refusal (`split: errors.field.<reason>`, K1). */
 export function wholeSplitMessage(reason: string) {
   switch (reason) {

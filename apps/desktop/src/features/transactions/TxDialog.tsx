@@ -30,7 +30,7 @@ import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, partErrors, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
+import { initialSplit, partErrors, partMessage, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
@@ -444,7 +444,8 @@ function TxForm({
   // type or account changes again, so turning it off never removes the focused control.
   const [shareKept, setShareKept] = useState(false);
   const [typeError, setTypeError] = useState<string | null>(null);
-  const [splitMessage, setSplitMessage] = useState<string | null>(null);
+  // Form-level split messages (i18n keys): a whole-split refusal, or parts no longer on screen.
+  const [splitMessages, setSplitMessages] = useState<string[]>([]);
   // A refused save's per-part errors (X-206), until the split changes; the bump moves focus.
   const [savePartErrors, setSavePartErrors] = useState<Record<string, string>>({});
   const [focusSplitError, setFocusSplitError] = useState(0);
@@ -490,7 +491,7 @@ function TxForm({
 
   const toggleShare = (on: boolean) => {
     setShareKept(on || shareKept);
-    setSplitMessage(null);
+    setSplitMessages([]);
     setSavePartErrors({});
     if (on) {
       setAttributionCleared(getValues("attributedMemberId") !== "");
@@ -518,7 +519,7 @@ function TxForm({
     !(household?.status === "error" && mode === "create" && type === "expense" && householdSource);
 
   const validated = handleSubmit(async (v) => {
-    setSplitMessage(null);
+    setSplitMessages([]);
     setSavePartErrors({});
     if (membersBlockSave) return;
     // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
@@ -533,13 +534,14 @@ function TxForm({
       const error = ApiError.from(raw);
       const reason = error.code === "VALIDATION" ? splitReason(error) : undefined;
       const named = error.code === "VALIDATION" && split.on ? partErrors(error.fields, split, payerId) : {};
-      const refusedParts = Object.fromEntries(
-        Object.entries(named).filter(([key]) => latestSplit.current.rows.some((r) => r.key === key)),
-      );
-      const goneReason = Object.values(named)[0]?.replace(/^errors\.field\./, "");
-      if (Object.keys(refusedParts).length > 0) {
+      // Rust's indexes name the split that was sent: they map to rows only while it is on screen.
+      const latest = latestSplit.current;
+      const sentShown =
+        latest.on && JSON.stringify(toSplitInput(latest, payerId)) === JSON.stringify(toSplitInput(split, payerId));
+      const partKeys = [...new Set(Object.values(named).map(partMessage))];
+      if (partKeys.length > 0 && sentShown) {
         // A part Rust names: its message under its row, focus on its input (transactions.md Focus).
-        setSavePartErrors(refusedParts);
+        setSavePartErrors(named);
         setFocusSplitError((n) => n + 1);
       } else if (reason === "householdAccount") {
         setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
@@ -547,12 +549,12 @@ function TxForm({
       } else if (reason === "notAnExpense") {
         setTypeError("errors.field.notAnExpense");
         focusType();
-      } else if (goneReason) {
-        // The part it names was removed while saving: the message in the form, no focus move.
-        setSplitMessage(wholeSplitMessage(goneReason));
+      } else if (partKeys.length > 0) {
+        // The split changed while saving: each part's message in the form, no focus move.
+        setSplitMessages(partKeys);
       } else if (reason) {
         // Whole-split refusals: the message in the form, focus stays on Guardar (transactions.md Focus).
-        setSplitMessage(wholeSplitMessage(reason));
+        setSplitMessages([wholeSplitMessage(reason)]);
       } else if (
         error.code === "CONFLICT" &&
         initial?.split &&
@@ -561,7 +563,7 @@ function TxForm({
         accounts.find((a) => a.id === initial.accountId)?.ownerMemberId !== source?.ownerMemberId
       ) {
         // DEC-210: moving to the other member's account is refused only for a reimbursed share.
-        setSplitMessage("tx.split.ownerChangeRefused");
+        setSplitMessages(["tx.split.ownerChangeRefused"]);
         setFocus("accountId");
       } else applyServerErrors(raw, setError, fieldMapFor(v.type));
     }
@@ -792,9 +794,11 @@ function TxForm({
       </div>
       {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
       <FormError code={formState.errors.root?.server?.type as string | undefined} />
-      {splitMessage && (
+      {splitMessages.length > 0 && (
         <ErrorAlert>
-          <p>{t(splitMessage as "tx.split.nobody")}</p>
+          {splitMessages.map((key) => (
+            <p key={key}>{key.startsWith("errors.field.") ? fieldMessage(t, key) : t(key as "tx.split.nobody")}</p>
+          ))}
         </ErrorAlert>
       )}
       <DeleteRefusal error={refusal} />
