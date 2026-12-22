@@ -51,6 +51,9 @@ const STANDALONE = new Set(
   ),
 );
 
+/** Whether a field key's copy reads without its field beside it (DEC-127). */
+export const isStandalone = (key: string) => STANDALONE.has(key);
+
 /** The standalone field copy a VALIDATION carries for `paths` of its fields, if any. */
 function standaloneKey(error: ApiError, paths: string[]) {
   if (error.code !== "VALIDATION") return undefined;
@@ -68,7 +71,7 @@ export function answerCopyKey(raw: unknown) {
 }
 
 /** Only `errors.field.*` keys with copy: a value naming any other key reads as generic. */
-export function hasFieldCopy(key: string) {
+function hasFieldCopy(key: string) {
   return key.startsWith("errors.field.") && hasCopy(key);
 }
 

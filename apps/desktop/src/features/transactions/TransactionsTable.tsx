@@ -116,7 +116,8 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
   const members = useContext(MembersContext);
   const memberOf = (id: string | null) => members.find((m) => m.id === id);
-  const payer = row.isShared ? memberOf(row.payerMemberId) : undefined;
+  // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
+  const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
   const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
   return (
     <>

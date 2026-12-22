@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import type { FieldErrors, MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
 
-import { fieldMessage, hasFieldCopy } from "@/lib/api-errors";
+import { fieldMessage, isStandalone } from "@/lib/api-errors";
 
 /**
  * The split editor's model (pages/transactions.md "M3"): who is in the split and what was typed.
@@ -132,11 +132,12 @@ export const partMessage = (key: string) =>
 
 /**
  * A per-part refusal's key for the form-level alert, where no row stands beside it: field
- * copy that needs its field ("Revisa este campo") reads as the generic VALIDATION copy.
+ * copy that needs its field ("Revisa este campo") reads as the generic VALIDATION copy
+ * (DEC-127); our own split copy and standalone field copy read as they are.
  */
 export const alertMessage = (key: string) => {
   const message = partMessage(key);
-  return message.startsWith("errors.field.") && !hasFieldCopy(message) ? "errors.code.VALIDATION" : message;
+  return message.startsWith("errors.field.") && !isStandalone(message) ? "errors.code.VALIDATION" : message;
 };
 
 /** A split message key as text: Rust's `errors.field.*` through the field copy, ours as is. */
