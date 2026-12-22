@@ -169,6 +169,17 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     expect(within(select).queryByRole("option", { name: /Cuenta Mío/ })).not.toBeInTheDocument();
   });
 
+  it("L4 (F46) Recurrentes' rule dialog offers every account whatever the lens", async () => {
+    api.recurring.list.mockResolvedValue([]);
+    renderApp("/recurring");
+    fireEvent.click(await lensItem("personal"));
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    fireEvent.click(await screen.findByRole("button", { name: "Nueva regla" }));
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    await waitFor(() => expect(within(dialog).getAllByRole("option", { name: /Cuenta Hogar/ }).length).toBeGreaterThan(0));
+    expect(within(dialog).getAllByRole("option", { name: /Cuenta Mío/ }).length).toBeGreaterThan(0);
+  });
+
   it.each([
     ["Categorías", "/categories"],
     ["Recurrentes", "/recurring"],
