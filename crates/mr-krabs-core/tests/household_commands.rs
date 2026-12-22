@@ -1978,3 +1978,23 @@ fn f09_an_edit_keeping_a_reimbursed_share_keeps_its_link() {
     assert_eq!(out["description"], "Otro");
     assert_eq!(linked(&env), before, "same row, same link");
 }
+
+/// F10 (AC 11, AC 26): myShare is my member share, not the payer's: the partner pays 30 000
+/// split 60/40 partner/me, and my row shows 12 000 in Combined and in Mío.
+#[test]
+fn f10_my_share_is_mine_when_the_partner_pays_unequally() {
+    let mut env = Env::new("f10");
+    let me = env.me();
+    let partner = env.add_partner();
+    let theirs = env.personal("Cuenta pareja", Some(&partner), "CLP");
+    let id = env.create(shared(
+        &theirs,
+        "30.000",
+        percent(vec![valued(m(&partner), "60"), valued(m(&me), "40")]),
+    ));
+    for view in ["combined", "personal"] {
+        let row = env.row(json!({ "view": view }), &id);
+        assert_eq!(row["payerMemberId"], json!(partner), "{view}");
+        assert_eq!(minor(&row["myShare"]), 12_000, "{view}");
+    }
+}
