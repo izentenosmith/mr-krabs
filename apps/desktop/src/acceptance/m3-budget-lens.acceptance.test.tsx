@@ -121,6 +121,8 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(copy).toHaveAttribute("aria-disabled", "true");
     expect(copy).not.toBeDisabled(); // R4: never native disabled
     expect(screen.getByText("Cambia a Mío u Hogar para copiar.")).toBeInTheDocument();
+    // DEC-216: the reason line is the control's description.
+    expect(copy).toHaveAccessibleDescription("Cambia a Mío u Hogar para copiar.");
     fireEvent.click(copy);
     expect(api.budget.copyMonth).not.toHaveBeenCalled();
   });

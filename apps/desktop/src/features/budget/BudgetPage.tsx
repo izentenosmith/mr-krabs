@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -64,6 +64,7 @@ const NO_PLAN_YET = {
 /** Presupuesto: the plan-vs-real matrix (pages/budget.md, REQ-28). */
 export function BudgetPage() {
   const { t } = useTranslation();
+  const copyReasonId = useId();
   const view = useLens();
   const names = usePeriodNames();
   const queryClient = useQueryClient();
@@ -186,13 +187,18 @@ export function BudgetPage() {
         <PeriodStepper month={month} onChange={setMonth} unit={mode} disabled={notAvailable} />
         {mode === "month" && (
           <div className="ml-auto flex items-center gap-2">
-            {readOnly && <span className="text-muted-foreground text-xs">{t("budget.copyCombined")}</span>}
+            {readOnly && (
+              <span id={copyReasonId} className="text-muted-foreground text-xs">
+                {t("budget.copyCombined")}
+              </span>
+            )}
             <Button
               variant="outline"
               // Todo edits no line: never native `disabled` (R4), the reason line says why.
               onClick={() => !readOnly && void copy()}
               disabled={notAvailable || copying}
               aria-disabled={readOnly || undefined}
+              aria-describedby={readOnly ? copyReasonId : undefined}
               aria-busy={copying || undefined}
             >
               {t("budget.copy")}
