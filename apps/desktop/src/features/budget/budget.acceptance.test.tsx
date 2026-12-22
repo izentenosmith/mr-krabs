@@ -561,7 +561,7 @@ describe("U2 budget matrix", () => {
     api.budget.copyMonth.mockReturnValueOnce(answer.promise);
     const copy = screen.getByRole("button", { name: "Copiar mes anterior" });
     fireEvent.click(copy);
-    expect(api.budget.copyMonth).toHaveBeenCalledWith({ from: "2026-10", to: "2026-11", overwrite: false });
+    expect(api.budget.copyMonth).toHaveBeenCalledWith({ from: "2026-10", to: "2026-11", overwrite: false, view: "household" });
     expect(copy).toBeDisabled();
     expect(copy).toHaveAttribute("aria-busy", "true");
     const before = api.budget.matrix.mock.calls.length;

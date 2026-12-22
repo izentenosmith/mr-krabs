@@ -138,7 +138,8 @@ export function BudgetPage() {
     const from = addMonths(month, -1);
     setCopying(true);
     try {
-      const count = await api.budget.copyMonth({ from, to: month, overwrite: false });
+      // Only the lens's own lines (DEC-202 Q7); Todo never gets here (aria-disabled).
+      const count = await api.budget.copyMonth({ from, to: month, overwrite: false, view });
       toast(copiedMessage(t, count, names.inText(from)));
       void refresh();
     } catch (raw) {
