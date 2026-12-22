@@ -156,6 +156,8 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(copy).not.toHaveAttribute("aria-busy");
     expect(copy).toBeEnabled();
     await act(async () => answer.resolve(3));
+    // sonner draws a toast on a timer: give it the time it would need before saying none came.
+    await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(screen.queryByText(/^Se copiaron 3 montos/)).not.toBeInTheDocument();
   });
 
