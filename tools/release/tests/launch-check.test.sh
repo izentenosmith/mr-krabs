@@ -8,7 +8,8 @@ REAL_HOME="$HOME"
 DATA_REL="Library/Application Support/cl.mrkrabs.app"
 LOGS_REL="Library/Logs/cl.mrkrabs.app"
 
-# fake_app <dir> <mode> — modes: ok, exits, no-db, old-schema, no-log, no-start-line
+# fake_app <dir> <mode> — modes: ok, exits, no-db, old-schema, no-log, no-start-line,
+# dies-after-log (writes the DB and the start line, then exits 1.5 s later)
 fake_app() {
   local app="$1/Mr Krabs.app"
   mkdir -p "$app/Contents/MacOS"
@@ -36,6 +37,7 @@ case "\$mode" in
   no-start-line) echo "INFO something else" >"\$logs/mrkrabs.2026-12-21.log" ;;
   *) echo "2026-12-21T00:00:00Z  INFO mr_krabs_desktop_lib: mr krabs started version=\"0.1.0\"" >"\$logs/mrkrabs.2026-12-21.log" ;;
 esac
+[ "\$mode" = dies-after-log ] && { sleep 1.5; exit 1; }
 while :; do sleep 1; done
 EOF
   chmod +x "$app/Contents/MacOS/mr-krabs-desktop"
@@ -96,4 +98,21 @@ test_incomplete_launches_are_not_verified() {
   run "$LAUNCH" "$T/nope.app" 3
   assert_nonzero "a missing app"
   assert_out_has "NOT VERIFIED"
+}
+
+# Criterion (F12): verified only if the app is still running after the DB and the start line
+# were seen — an app that dies right after logging is NOT VERIFIED.
+test_an_app_that_dies_after_logging_is_not_verified() {
+  mktmp
+  mkdir "$T/ok" "$T/dies"
+  fake_app "$T/ok" ok
+  LAUNCH_TIMEOUT=10 run "$LAUNCH" "$T/ok/Mr Krabs.app" 3
+  assert_code 0 "contrast: an app that stays up"
+  fake_app "$T/dies" dies-after-log
+  LAUNCH_TIMEOUT=10 run "$LAUNCH" "$T/dies/Mr Krabs.app" 3
+  assert_nonzero "died after logging"
+  assert_out_has "launch check: NOT VERIFIED — "
+  assert_out_has "exited"
+  assert_out_lacks "launch check: verified"
+  assert_quit
 }

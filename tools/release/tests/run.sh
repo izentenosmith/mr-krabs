@@ -9,8 +9,22 @@ here="$(cd "$(dirname "$0")" && pwd)"
 passed=0 failed=0
 failures=""
 for file in "$@"; do
-  # List the file's test functions without running anything else in it.
-  tests="$(grep -oE '^test_[A-Za-z0-9_]+\(\)' "$file" | tr -d '()')"
+  # The file's test functions, however declared: source it (with lib.sh) in a subshell and
+  # list the test_* functions it defines that lib.sh does not.
+  tests="$(
+    # shellcheck source=/dev/null
+    . "$here/lib.sh" >/dev/null 2>&1
+    before="$(declare -F | awk '{ print $3 }')"
+    # shellcheck source=/dev/null
+    . "$file" >/dev/null 2>&1
+    declare -F | awk '{ print $3 }' | grep '^test_' | grep -vxF "$before"
+  )"
+  if [ -z "$tests" ]; then
+    failed=$((failed + 1))
+    failures="$failures $(basename "$file")"
+    echo "FAIL $(basename "$file"): no test_* functions"
+    continue
+  fi
   for t in $tests; do
     name="$(basename "$file")::$t"
     err="$(mktemp "${TMPDIR:-/tmp}/mrk-release-test-err.XXXXXX")"

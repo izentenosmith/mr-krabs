@@ -44,3 +44,39 @@ version_tree() {
   printf '{\n  "name": "@mr-krabs/desktop",\n  "version": "%s",\n  "dependencies": { "x": "1.2.3" }\n}\n' "$3" >"$1/apps/desktop/package.json"
   printf '{\n  "productName": "Mr Krabs",\n  "version": "%s",\n  "identifier": "cl.mrkrabs.app"\n}\n' "$4" >"$1/apps/desktop/src-tauri/tauri.conf.json"
 }
+
+# Synthetic macOS bundles (clang, Xcode CLT) shaped like Tauri's, for the inspect/dmg tests.
+# make_app <dir> <archs "arm64 x86_64"> <version> <identifier> <adhoc|unsigned>
+# Writes "<dir>/Mr Krabs.app" shaped like Tauri's bundle.
+make_app() {
+  local app="$1/Mr Krabs.app" a archflags=""
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+  for a in $2; do archflags="$archflags -arch $a"; done
+  printf 'int main(void){return 0;}\n' >"$1/main.c"
+  # shellcheck disable=SC2086
+  clang $archflags -o "$app/Contents/MacOS/mr-krabs-desktop" "$1/main.c" || fail "clang"
+  rm -f "$1/main.c"
+  cat >"$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>mr-krabs-desktop</string>
+  <key>CFBundleIdentifier</key><string>$4</string>
+  <key>CFBundleName</key><string>Mr Krabs</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$3</string>
+  <key>CFBundleVersion</key><string>$3</string>
+</dict></plist>
+EOF
+  case "$5" in
+    adhoc) codesign --force --deep -s - "$app" >/dev/null 2>&1 || fail "codesign" ;;
+    unsigned) codesign --remove-signature "$app/Contents/MacOS/mr-krabs-desktop" || fail "unsign" ;;
+  esac
+}
+
+# make_dmg <dir-holding-the-app> <out.dmg>
+make_dmg() {
+  hdiutil create -quiet -volname "Mr Krabs" -srcfolder "$1" -format UDZO -ov "$2" ||
+    fail "hdiutil create"
+}
+

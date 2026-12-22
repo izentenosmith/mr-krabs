@@ -4,40 +4,6 @@
 
 INSPECT="$RELEASE_DIR/inspect-bundle.sh"
 
-# make_app <dir> <archs "arm64 x86_64"> <version> <identifier> <adhoc|unsigned>
-# Writes "<dir>/Mr Krabs.app" shaped like Tauri's bundle.
-make_app() {
-  local app="$1/Mr Krabs.app" a archflags=""
-  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-  for a in $2; do archflags="$archflags -arch $a"; done
-  printf 'int main(void){return 0;}\n' >"$1/main.c"
-  # shellcheck disable=SC2086
-  clang $archflags -o "$app/Contents/MacOS/mr-krabs-desktop" "$1/main.c" || fail "clang"
-  rm -f "$1/main.c"
-  cat >"$app/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>mr-krabs-desktop</string>
-  <key>CFBundleIdentifier</key><string>$4</string>
-  <key>CFBundleName</key><string>Mr Krabs</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$3</string>
-  <key>CFBundleVersion</key><string>$3</string>
-</dict></plist>
-EOF
-  case "$5" in
-    adhoc) codesign --force --deep -s - "$app" >/dev/null 2>&1 || fail "codesign" ;;
-    unsigned) codesign --remove-signature "$app/Contents/MacOS/mr-krabs-desktop" || fail "unsign" ;;
-  esac
-}
-
-# make_dmg <dir-holding-the-app> <out.dmg>
-make_dmg() {
-  hdiutil create -quiet -volname "Mr Krabs" -srcfolder "$1" -format UDZO -ov "$2" ||
-    fail "hdiutil create"
-}
-
 # Criterion (happy path, part of the tracer bullet): the app inside the .dmg is universal,
 # at the expected version and identifier, ad-hoc signed — and inspection says so.
 test_inspects_the_app_inside_the_dmg() {
@@ -92,4 +58,34 @@ test_each_wrong_property_fails_naming_its_check() {
 
   run "$INSPECT" "$T/ok/Mr Krabs.app" 0.1.0 sometimes
   assert_nonzero "unknown signing mode"
+}
+
+# Criterion (F16): with INSPECT_COPY_TO, a passing inspection prints the app: line and leaves
+# a launchable copy there; without it, nothing is copied; a failing one copies nothing.
+test_inspect_copies_the_app_for_the_launch_check() {
+  mktmp
+  mkdir "$T/stage" "$T/copy" "$T/nocopy" "$T/badcopy"
+  make_app "$T/stage" "arm64 x86_64" 0.1.0 cl.mrkrabs.app adhoc
+  make_dmg "$T/stage" "$T/x.dmg"
+  INSPECT_COPY_TO="$T/copy" run "$INSPECT" "$T/x.dmg" 0.1.0 adhoc
+  assert_code 0
+  assert_out_has "app: $T/copy/Mr Krabs.app"
+  [ -x "$T/copy/Mr Krabs.app/Contents/MacOS/mr-krabs-desktop" ] || fail "no copied executable"
+  codesign --verify --deep --strict "$T/copy/Mr Krabs.app" 2>/dev/null || fail "the copy lost its signature"
+
+  (cd "$T/nocopy" && run "$INSPECT" "$T/x.dmg" 0.1.0 adhoc && [ "$CODE" = 0 ]) || fail "plain inspect"
+  [ -z "$(ls -A "$T/nocopy")" ] || fail "copied without INSPECT_COPY_TO"
+
+  INSPECT_COPY_TO="$T/badcopy" run "$INSPECT" "$T/x.dmg" 9.9.9 adhoc
+  assert_nonzero
+  [ -z "$(ls -A "$T/badcopy")" ] || fail "copied after a failed inspection"
+}
+
+# Never-logged (F18): the Developer ID pass line names the mode, never the certificate's
+# Authority (the owner's name and team id). Read from the script: no cert exists here.
+test_developer_id_line_does_not_print_the_authority() {
+  line="$(grep -n 'pass signature' "$INSPECT")"
+  [ -n "$line" ] || fail "no signature pass line"
+  case "$line" in *'$authority'* | *'${authority'*) fail "the pass line prints the Authority: $line" ;; esac
+  grep -q 'pass signature "developer-id (notarized, stapled)"' "$INSPECT" || fail "developer-id pass line"
 }

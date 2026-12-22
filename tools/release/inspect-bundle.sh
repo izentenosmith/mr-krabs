@@ -63,15 +63,19 @@ sig="$(codesign -dv --verbose=2 "$app" 2>&1)"
 if ! codesign --verify --deep --strict "$app" >/dev/null 2>&1; then
   bad signature "codesign --verify --deep --strict fails: $(printf '%s' "$sig" | head -1)"
 elif [ "$want_signing" = adhoc ]; then
-  if printf '%s\n' "$sig" | grep -qx 'Signature=adhoc'; then pass signature adhoc; else bad signature "want ad-hoc, got: $(printf '%s\n' "$sig" | grep -E '^(Signature|Authority)=' | head -1)"; fi
+  if printf '%s\n' "$sig" | grep -qx 'Signature=adhoc'; then pass signature adhoc; else bad signature "want ad-hoc, got: $(printf '%s\n' "$sig" | grep -E '^Signature' | head -1)"; fi
 else
-  authority="$(printf '%s\n' "$sig" | grep -m1 '^Authority=Developer ID Application: ' | sed 's/^Authority=//')"
-  if [ -z "$authority" ]; then
-    bad signature "want Developer ID, got: $(printf '%s\n' "$sig" | grep -E '^(Signature|Authority)=' | head -1)"
+  if ! printf '%s\n' "$sig" | grep -q '^Authority=Developer ID Application: '; then
+    bad signature "want Developer ID, got: $(printf '%s\n' "$sig" | grep -E '^Signature=' | head -1)"
   elif ! xcrun stapler validate "$app" >/dev/null 2>&1; then
-    bad signature "Developer ID signed but no stapled notarization ticket"
+    bad signature "Developer ID signed but the app has no stapled notarization ticket"
+  elif [ -n "$mnt" ] && ! codesign --verify --strict "$target" >/dev/null 2>&1; then
+    bad signature "the .dmg itself is not validly signed"
+  elif [ -n "$mnt" ] && ! xcrun stapler validate "$target" >/dev/null 2>&1; then
+    bad signature "the .dmg has no stapled notarization ticket"
   else
-    pass signature "$authority (notarized, stapled)"
+    # The Authority line names the certificate's owner: never printed (CLAUDE.md rule 7).
+    pass signature "developer-id (notarized, stapled)"
   fi
 fi
 

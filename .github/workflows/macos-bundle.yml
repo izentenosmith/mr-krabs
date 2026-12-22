@@ -1,34 +1,25 @@
-# Builds the universal macOS .dmg, inspects the app inside it, launch-checks it and uploads
-# it as an artifact (DEC-904 Q10). Called by package.yml (PRs, always ad-hoc) and
-# release.yml (tags). Signing (DEC-901 Q2): `signing: adhoc` never reads a secret;
-# `signing: auto` asks tools/release/signing-mode.sh — no secrets → ad-hoc, all six →
-# Developer ID sign + notarize + staple, a partial set → the run fails.
+# Builds the universal macOS .dmg ad-hoc signed, inspects the app inside it, launch-checks it
+# and uploads the .dmg plus a zip of the inspected .app (DEC-904 Q10). Called by package.yml
+# (PRs) and release.yml (tags). This workflow never sees a secret (DEC-916): Developer ID
+# signing happens afterwards in release.yml's `sign` job, in the protected `release`
+# environment, on the app built here.
 name: macos-bundle
 
 on:
   workflow_call:
     inputs:
-      signing:
-        description: "adhoc, or auto (Developer ID when all six signing secrets exist; tags only)"
+      version:
+        description: "Expected app version (release: the tag's X.Y.Z). Empty: tauri.conf.json's."
         type: string
-        required: true
+        required: false
+        default: ''
     outputs:
       artifact:
-        description: Name of the uploaded .dmg artifact
+        description: Name of the uploaded ad-hoc .dmg artifact
         value: ${{ jobs.bundle.outputs.artifact }}
-    secrets:
-      APPLE_CERTIFICATE:
-        required: false
-      APPLE_CERTIFICATE_PASSWORD:
-        required: false
-      APPLE_SIGNING_IDENTITY:
-        required: false
-      APPLE_API_ISSUER:
-        required: false
-      APPLE_API_KEY:
-        required: false
-      APPLE_API_KEY_P8:
-        required: false
+      app-artifact:
+        description: Name of the uploaded zip of the inspected ad-hoc .app
+        value: ${{ jobs.bundle.outputs.app-artifact }}
 
 permissions:
   contents: read
@@ -39,38 +30,12 @@ env:
 jobs:
   bundle:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     outputs:
       artifact: ${{ steps.dmg.outputs.artifact }}
+      app-artifact: ${{ steps.dmg.outputs.app-artifact }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Signing mode
-        id: mode
-        env:
-          SIGNING: ${{ inputs.signing }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          case "$SIGNING" in
-            adhoc) mode=adhoc ;;
-            auto) mode="$(tools/release/signing-mode.sh)" || exit 1 ;;
-            *) echo "::error::signing must be adhoc or auto, got [$SIGNING]"; exit 1 ;;
-          esac
-          # Developer ID only for a release tag: PR and dispatch builds never sign.
-          if [ "$mode" = developer-id ]; then
-            case "$GITHUB_REF" in
-              refs/tags/v*) ;;
-              *) echo "::error::Developer ID signing runs only for refs/tags/v* (got $GITHUB_REF)"; exit 1 ;;
-            esac
-          fi
-          echo "mode=$mode" >>"$GITHUB_OUTPUT"
-          echo "Signing mode: $mode"
-
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -78,7 +43,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      # Release builds start clean: a tag run could otherwise restore a default-branch cache.
       - uses: Swatinem/rust-cache@v2
+        if: github.ref_type != 'tag'
         with:
           key: universal-apple-darwin
 
@@ -86,28 +53,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build (ad-hoc)
-        if: steps.mode.outputs.mode == 'adhoc'
         run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
-
-      - name: App Store Connect key
-        if: steps.mode.outputs.mode == 'developer-id'
-        env:
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          umask 077
-          printf '%s\n' "$APPLE_API_KEY_P8" >"$RUNNER_TEMP/AuthKey.p8"
-
-      - name: Build (Developer ID — Tauri signs, notarizes and staples the app)
-        if: steps.mode.outputs.mode == 'developer-id'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-        run: |
-          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-          pnpm tauri build --target universal-apple-darwin --bundles app,dmg
 
       - name: Locate the .dmg
         id: dmg
@@ -118,36 +64,26 @@ jobs:
           version="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
           {
             echo "path=${dmgs[0]}"
-            echo "version=$version"
             echo "artifact=mr-krabs-$version-universal-dmg"
+            echo "app-artifact=mr-krabs-$version-universal-app"
           } >>"$GITHUB_OUTPUT"
-
-      - name: Notarize and staple the .dmg
-        if: steps.mode.outputs.mode == 'developer-id'
-        env:
-          DMG: ${{ steps.dmg.outputs.path }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-        run: |
-          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/AuthKey.p8" \
-            --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
-          xcrun stapler staple "$DMG"
-
-      - name: Remove the App Store Connect key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
 
       - name: Inspect the app inside the .dmg
         env:
           DMG: ${{ steps.dmg.outputs.path }}
-          VERSION: ${{ steps.dmg.outputs.version }}
-          MODE: ${{ steps.mode.outputs.mode }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
+          [ -n "$VERSION" ] || VERSION="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
           mkdir -p "$RUNNER_TEMP/launch"
-          INSPECT_COPY_TO="$RUNNER_TEMP/launch" tools/release/inspect-bundle.sh "$DMG" "$VERSION" "$MODE" |
+          INSPECT_COPY_TO="$RUNNER_TEMP/launch" tools/release/inspect-bundle.sh "$DMG" "$VERSION" adhoc |
             tee "$RUNNER_TEMP/inspect.txt"
-          { echo "### macOS bundle"; echo '```'; cat "$RUNNER_TEMP/inspect.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          { echo "### macOS bundle (ad-hoc)"; echo '```'; cat "$RUNNER_TEMP/inspect.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Zip the inspected app (for the sign job)
+        run: |
+          app="$(find "$RUNNER_TEMP/launch" -maxdepth 1 -name '*.app' -type d | head -1)"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"
 
       - name: Launch check (temp HOME)
         run: |
@@ -161,5 +97,12 @@ jobs:
         with:
           name: ${{ steps.dmg.outputs.artifact }}
           path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.dmg.outputs.app-artifact }}
+          path: ${{ runner.temp }}/app.zip
           if-no-files-found: error
           retention-days: 14

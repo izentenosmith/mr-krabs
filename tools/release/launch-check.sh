@@ -3,7 +3,8 @@
 # CFFIXED_USER_HOME) in a fresh temp dir, waits until
 #   $HOME/Library/Application Support/cl.mrkrabs.app/mrkrabs.sqlite is at the expected schema
 #   $HOME/Library/Logs/cl.mrkrabs.app/mrkrabs.*.log holds the "mr krabs started" line
-# then quits the app. Anything short of that within LAUNCH_TIMEOUT seconds (default 120) is
+# and the app is still running LAUNCH_SETTLE seconds (default 3) after both were seen, then
+# quits the app. Anything short of that within LAUNCH_TIMEOUT seconds (default 120) is
 # "NOT VERIFIED" with its reason, and a non-zero exit: never a pass, never skipped.
 # Usage: launch-check.sh <App.app> <expected-schema>
 set -u
@@ -11,6 +12,7 @@ set -u
 app="${1-}"
 want_schema="${2-}"
 timeout="${LAUNCH_TIMEOUT:-120}"
+settle="${LAUNCH_SETTLE:-3}"
 
 not_verified() { echo "launch check: NOT VERIFIED — $*"; exit 1; }
 
@@ -74,6 +76,15 @@ while :; do
   elif [ -z "$log" ]; then
     reason="the log has no 'mr krabs started' line"
   else
+    # Still up after the start line: an app that dies right after logging is not a launch.
+    sleep "$settle"
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid"
+      code=$?
+      pid=""
+      show_diagnostics
+      not_verified "the app exited (code $code) ${settle}s after logging 'mr krabs started'"
+    fi
     quit_app
     echo "launch check: verified (schema $schema, log $(basename "$log"))"
     exit 0
