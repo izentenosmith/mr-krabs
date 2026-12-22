@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { ApiError, type BootstrapDto, type BreakdownDto, type MemberDto, type MoneyDto } from "@mr-krabs/api-client";
 
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
+import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 
 import { expectNoAxeViolations } from "@/test/axe";
@@ -345,5 +346,23 @@ describe("U2 member filters — remediation", () => {
     await screen.findByRole("combobox", { name: "Miembro" });
     await screen.findByText("$600");
     await expectNoAxeViolations();
+  });
+
+  it("V3 a lens switch drops the spending card's previous answer, even with a member chosen", async () => {
+    renderAt("/");
+    const select = await screen.findByRole("combobox", { name: "Miembro" });
+    fireEvent.change(select, { target: { value: "m-2" } });
+    await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: "m-2" })));
+    await spendingCard().findByText("$600");
+    api.report.spending.mockReturnValueOnce(new Promise(() => {}));
+    try {
+      act(() => chooseLens("personal"));
+      await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ view: "personal", memberId: "m-2" })));
+      expect(spendingCard().queryByText("$600")).toBeNull();
+      expect(spendingCard().getByText("Cargando…")).toBeInTheDocument();
+    } finally {
+      act(() => chooseLens("combined"));
+      localStorage.clear();
+    }
   });
 });
