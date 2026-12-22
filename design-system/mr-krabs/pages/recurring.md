@@ -470,3 +470,45 @@ became actionable is reached the same way, by position, never by jumping to it.)
   gone, R11 a).
 - **Banner count:** follows the latest since-last-run answer only; an answer that arrives after
   the user hid the banner changes nothing visible.
+
+## M3
+
+- **Lens (M3):** lens-independent — the rule list, detection and since-last-run show every rule
+  whatever the lens (a rule is not a report). *(proposed, DEC-203)*
+- **Split rules** (DEC-202 Q8; builder R1 `feat/recurring-shares`, after U2): a Gasto rule paid
+  from a personal account shows the split editor of `pages/transactions.md` ("Compartir", rows,
+  "Agregar a alguien", its Focus, Scrolling and Late results; not its preview or remainder line), with two modes
+  only: **Partes iguales** and **Porcentaje**. A rule stores **weights** in basis points
+  (`RecurringRuleInput.split`, `RuleSplitDto.parts[].weight` as `PercentDto`, docs/03), never
+  amounts: each occurrence is split by Rust over its confirmed amount with `allocate` (M4/DEC-117:
+  template legs store direction only). "Montos fijos" is not offered (a rule's amount varies); a
+  rule's preview line reads "Cada ocurrencia se reparte con estos pesos." (en "Each occurrence is
+  split with these weights."). Nothing is computed before save (no command previews weights,
+  and the UI does no arithmetic): Partes iguales member rows show only their "Participa" checkbox and participant rows only
+  their name and `X` (as `pages/transactions.md`);
+  Porcentaje rows show the typed text; there is no remainder line and no `split_preview` (a rule
+  has no fixed amount). On save Rust validates the weights — percentages that do not sum to
+  100 % are `VALIDATION` on `shares`, shown as the form-level message "Los porcentajes deben
+  sumar 100 %." Editing a saved rule opens in the mode Rust derives from its weights (C0b's
+  `RuleSplitDto.mode`, Q-m3-design-system-4 → A: equal when the weights are an equal split,
+  else percent) — the UI never compares weights. In Partes iguales each stored member's
+  "Participa" is checked and each stored participant is a row; in Porcentaje each input is seeded with the weight's exact es-CL text
+  as Rust formats it (`PercentDto.display` is rounded to tenths, so seeding reads C0b's
+  `RuleSplitPartDto.weightText`, Q-7 a), sent back as typed and parsed by Rust. Posting an
+  occurrence from since-last-run creates a shared entry with those weights; the user edits it
+  afterwards like any entry. *(proposed, DEC-203)*
+- **Focus (M3):** *(proposed, DEC-203)* the split editor's Focus rules of `pages/transactions.md` apply inside the
+  rule dialog; save and cancel follow the rule dialog's existing rules. A lens switch changes
+  nothing here (lens-independent).
+- **Scrolling (M3):** *(proposed, DEC-203)* the rule dialog's body scrolls as the transaction dialog's does with
+  Compartir on (`max-h-64` Partes region beyond 6 rows).
+- **Late results (M3):** *(proposed, DEC-203)* the rule list does not refetch on a lens switch; rule saves follow the
+  page's existing Late results (R4–R7).
+- **Accessibility (axe, M3):** *(proposed, DEC-203)* the rule dialog's Vitest tests include an
+  axe check with Compartir on in each of the two modes (M9/DEC-903 Q8).
+- **Copy (M3):** *(proposed, DEC-203)*
+
+| Key | es-CL | en |
+|---|---|---|
+| weights note | Cada ocurrencia se reparte con estos pesos. | Each occurrence is split with these weights. |
+| weights sum | Los porcentajes deben sumar 100 %. | The percentages must add up to 100 %. |

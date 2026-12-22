@@ -30,6 +30,11 @@ export type AccountDto = {
 	dueDay: number | null,
 	/**  A card's other-currency section (e.g. its USD account), linked from the CLP account. */
 	linkedAccountId: string | null,
+	/**
+	 *  `receivable` on the "Por cobrar" account core creates per owner and currency
+	 *  (DEC-201 Q5); `null` on every account the user creates.
+	 */
+	systemRole: AccountSystemRole | null,
 };
 
 /**
@@ -60,6 +65,12 @@ export type AccountInput = {
 	 *  other card's section and has none of its own.
 	 */
 	linkedAccountId?: string | null,
+	/**
+	 *  The member a personal account belongs to (DEC-201 Q4). Omitted on `account_create` = me;
+	 *  omitted on `account_update` = the owner is unchanged (never a silent reassignment, C0
+	 *  F8). Personal accounts only (else `VALIDATION`).
+	 */
+	ownerMemberId?: string | null,
 };
 
 export type AccountKind = "checking" | "savings" | "cuenta_vista" | "cash" | "credit_card" | "loan" | "mortgage" | "investment" | "other_asset" | "other_liability";
@@ -77,6 +88,11 @@ export type AccountSummaryDto = {
 	account: AccountDto,
 	balance: MoneyDto,
 };
+
+/**  What a system-created account is for (DEC-201 Q5). */
+export type AccountSystemRole = 
+/**  "Por cobrar": what friends owe, one per owner and currency. */
+"receivable";
 
 export type AmountExpectationDto = {
 	mode: "exact",
@@ -139,7 +155,7 @@ export type BreakdownDto = {
 	rows: BreakdownRowDto[],
 	total: MoneyDto,
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -179,11 +195,18 @@ export type BudgetCellDto = {
  *  `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
  *  slots only, never overwriting (DEC-30 Q9). Household lines and my own personal lines are
  *  copied; lines of categories archived in effect or deleted are skipped. Answers the number
- *  of lines written.
+ *  of lines written. No other key is accepted.
  */
 export type BudgetCopyInput = {
 	from: string,
 	to: string,
+	/**
+	 *  The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
+	 *  that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
+	 *  (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
+	 *  and my personal lines), so the M2 page is unchanged until it sends a lens.
+	 */
+	view?: View | null,
 	/**
 	 *  Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
 	 *  Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
@@ -200,7 +223,7 @@ export type BudgetMatrixDto = {
 	rows: BudgetMatrixRowDto[],
 	summary: BudgetMatrixSummaryDto,
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -276,7 +299,7 @@ export type CalendarDto = {
 	rows: CalendarRowDto[],
 	dayTotals: CalendarDayTotalsDto,
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -335,8 +358,9 @@ export type CardSectionDto = {
 };
 
 /**
- *  Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
- *  conversion lands (F2), which adds `included` and `noRate`.
+ *  Whether a linked section counts in its card's `used` (cards.md): `included` when a rate on
+ *  or before today converts it (DEC-102 Q4), `noRate` when none does. `notIncluded` was the
+ *  answer before FX conversion (F2) and is no longer given.
  */
 export type CardSectionState = "notIncluded" | "included" | "noRate";
 
@@ -347,8 +371,9 @@ export type CardSummaryDto = {
 	statementDay: number | null,
 	dueDay: number | null,
 	/**
-	 *  What the card owes in total, future installments included, in its own currency. The
-	 *  linked section is not counted until FX conversion lands (F2; `linked.state`).
+	 *  What the card owes in total, future installments included, in its own currency, plus
+	 *  the linked section's `used` converted at the latest rate on or before today when there
+	 *  is one (`linked.state`).
 	 */
 	used: MoneyDto,
 	/**  `creditLimit − used`; `null` without a limit. */
@@ -387,7 +412,7 @@ export type CashFlowDto = {
 	/**  One entry per month, `from` first. */
 	months: CashFlowMonthDto[],
 	excluded: ExcludedDto[],
-	/**  Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2). */
+	/**  Postings converted into the base currency, by currency (DEC-100 Q3). */
 	converted: ConvertedDto[],
 };
 
@@ -525,6 +550,17 @@ export type CategoryTxInput = {
 	memo?: string | null,
 	/**  Links the entry to a rule (it pays the rule's next occurrence) or clears the link. */
 	recurringLink?: RecurringLinkPatch | null,
+	/**
+	 *  Shares the expense between members and friends (DEC-200 Q3). On `tx_update` it
+	 *  replaces the split: omitted = not shared (DEC-203 Q11, "edit resends the split"). An
+	 *  edit that removes or changes a share a friend has reimbursed is `CONFLICT` (Q11 (3)).
+	 */
+	split?: SplitInput | null,
+	/**
+	 *  Whose expense an unshared expense is (DEC-201 Q6); never with `split`. On `tx_update`
+	 *  omitted = not attributed.
+	 */
+	attributedMemberId?: string | null,
 };
 
 /**
@@ -581,6 +617,7 @@ export type FxAmountsDto = {
 /**
  *  `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
  *  (different currencies); the four-leg entry of docs/03, a transfer (DEC-104 Q10).
+ *  No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
  */
 export type FxExchangeInput = {
 	fromAccountId: string,
@@ -716,6 +753,7 @@ export type InstallmentPreviewInput = {
 /**
  *  `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
  *  category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
+ *  No other key is accepted (`attributedMemberId` is `VALIDATION`, C0 F1).
  */
 export type InstallmentPurchaseInput = {
 	/**  A `credit_card` account. */
@@ -742,6 +780,11 @@ export type InstallmentPurchaseInput = {
 	date: string,
 	description?: string | null,
 	memo?: string | null,
+	/**
+	 *  Shares the purchase between members and friends (DEC-202 Q7), as on an expense. The
+	 *  shares sum to the entry's category-leg total: `price` plus interest (D0 Q-4).
+	 */
+	split?: SplitInput | null,
 };
 
 /**  Status of an account leg (ADR-0009); a reconciled leg can't be edited (`CONFLICT`). */
@@ -749,10 +792,39 @@ export type LegStatus = "pending" | "cleared" | "reconciled";
 
 export type Locale = "es-CL" | "en";
 
+/**
+ *  A member's colour: a design-system token (`--member-a`, `--member-b`), never a hex value
+ *  (DEC-200 Q1).
+ */
+export type MemberColor = "member_a" | "member_b";
+
 export type MemberDto = {
 	id: string,
 	displayName: string,
-	color: string | null,
+	/**  A design-system token, never a raw colour (DEC-200 Q1); `null` until one is chosen. */
+	color: MemberColor | null,
+};
+
+/**
+ *  `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. The
+ *  household's creator holds `member_a` (K1 writes it first where it is still null, Q-2 A).
+ *  `color` must be the colour no member holds; a held colour is `VALIDATION` on `color`,
+ *  never a swap or a silent change (X-200 b, Q-m3-contract-2-3 A). Only `member_update`
+ *  swaps, when it picks the colour the other member holds.
+ */
+export type MemberInput = {
+	displayName: string,
+	color: MemberColor,
+};
+
+/**
+ *  `member_update`: an omitted field is left unchanged. Choosing the colour the other member
+ *  holds swaps both members' colours in one write (X-200 b).
+ */
+export type MemberUpdateInput = {
+	id: string,
+	displayName?: string | null,
+	color?: MemberColor | null,
 };
 
 /**
@@ -783,7 +855,13 @@ export type NetWorthDto = {
 	points: NetWorthPointDto[],
 	/**  Accounts with no rate on or before a point's date, by currency. */
 	excluded: ExcludedDto[],
+	/**  Accounts whose balance was converted at some point, by currency. */
 	converted: ConvertedDto[],
+	/**
+	 *  No account in view has a balance in the window (X-103): the page's empty state.
+	 *  Always sent; typed optional because X-103 reads an absent flag as `false`.
+	 */
+	isEmpty?: boolean,
 };
 
 /**  A point as chart coordinates: liabilities negative. */
@@ -875,6 +953,14 @@ export type OccurrenceRef = {
 	occurrenceDate: string,
 };
 
+export type OpenShareDto = {
+	shareId: string,
+	entryId: string,
+	date: string,
+	description: string,
+	amount: MoneyDto,
+};
+
 export type OpeningBalanceDto = {
 	amount: MoneyDto,
 	date: string,
@@ -902,6 +988,19 @@ export type PaidOccurrenceDto = {
 	flag: OccurrenceFlag | null,
 };
 
+/**  A friend outside the household (FR-HH-08). */
+export type ParticipantDto = {
+	id: string,
+	name: string,
+	/**  Has shares; a participant in use cannot be deleted (DEC-201 Q5). */
+	inUse: boolean,
+};
+
+export type ParticipantRenameInput = {
+	id: string,
+	name: string,
+};
+
 /**
  *  A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
  *  with one decimal, e.g. `"12,7 %"` (half away from zero; the space before `%` is a
@@ -927,6 +1026,20 @@ export type RangeAmountDto = {
 export type RangeAmountInput = {
 	min: MoneyInput,
 	max: MoneyInput,
+};
+
+/**
+ *  What one friend owes one member (the Por cobrar account's owner) in one currency, with the
+ *  open shares a reimbursement can close: one row per friend, owner and currency (X-200 e).
+ */
+export type ReceivableDto = {
+	/**  Whose Por cobrar account holds these shares (DEC-201 Q5): the member who paid. */
+	ownerMemberId: string,
+	participantId: string,
+	participantName: string,
+	currency: string,
+	amount: MoneyDto,
+	shares: OpenShareDto[],
 };
 
 /**
@@ -1003,6 +1116,8 @@ export type RecurringRuleDto = {
 	currency: string,
 	description: string,
 	lastPaid: PaidOccurrenceDto | null,
+	/**  The rule's share weights (DEC-202 Q8); `null` when occurrences are not shared. */
+	split: RuleSplitDto | null,
 };
 
 /**  `recurring_upsert`: without `id` creates a rule, with it replaces that rule. */
@@ -1023,6 +1138,11 @@ export type RecurringRuleInput = {
 	amount?: AmountExpectationInput | null,
 	/**  The posted entry's description; defaults to `name`. */
 	description?: string | null,
+	/**
+	 *  How each occurrence is shared (DEC-202 Q8): stored as basis-point weights, applied to
+	 *  the confirmed amount with `allocate`, never scaled from template legs (DEC-117).
+	 */
+	split?: SplitInput | null,
 };
 
 /**  A pattern `recurring_detect` found in unlinked entries (DEC-103 Q8). */
@@ -1065,6 +1185,23 @@ export type RecurringTemplateInput = {
 	type: "transfer",
 } & TemplateTransferInput;
 
+/**
+ *  `reimbursement_create`: a friend pays back whole shares of one currency into
+ *  `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5). The shares must sit in one Por
+ *  cobrar account (one owner, one `ReceivableDto`), else `VALIDATION` (X-200 e). The entry
+ *  has `isSettlement: false` (X-200 f).
+ */
+export type ReimbursementInput = {
+	participantId: string,
+	shareIds: string[],
+	toAccountId: string,
+	date: string,
+	description?: string | null,
+};
+
+/**  Which way a split preview misses its total (X-200 a). */
+export type RemainderKind = "missing" | "over";
+
 /**  A category row of a report: where it sits in the tree. */
 export type ReportCategoryDto = {
 	id: string,
@@ -1082,6 +1219,30 @@ export type ReportCategoryDto = {
 	isGroup: boolean,
 };
 
+export type RuleSharePartDto = {
+	memberId: string | null,
+	participantId: string | null,
+	participantName: string | null,
+	/**  Basis points; the parts sum to 10000. */
+	weight: PercentDto,
+	/**
+	 *  The stored weight as the es-CL text a `percent` part takes (`SharePartInput.value`,
+	 *  e.g. `"60"`, `"33,33"`), formatted in Rust from `weight` so editing the rule reopens
+	 *  Porcentaje with the stored value; it parses back to the same basis points (D0 Q-7).
+	 */
+	weightText: string,
+};
+
+/**  A recurring rule's share weights (DEC-202 Q8). */
+export type RuleSplitDto = {
+	/**
+	 *  Derived in Rust from the stored weights, never stored: `equal` when the weights
+	 *  reproduce an equal split, else `percent`; never `fixed` (D0 Q-4).
+	 */
+	mode: ShareMode,
+	parts: RuleSharePartDto[],
+};
+
 export type SettingsDto = {
 	baseCurrency: string,
 	locale: Locale,
@@ -1097,11 +1258,137 @@ export type SettingsUpdateInput = {
 	budgetMode?: BudgetMode | null,
 };
 
+/**
+ *  The running net balance in one currency: `debtor` owes `creditor` `amount` (≥ 0; both
+ *  ids `null` when it is 0).
+ */
+export type SettleBalanceDto = {
+	currency: string,
+	debtorMemberId: string | null,
+	creditorMemberId: string | null,
+	amount: MoneyDto,
+};
+
+/**
+ *  `settle_up_summary`: who owes whom, per currency, never converted (DEC-202 Q7,
+ *  DEC-203 Q11). Every list is empty while there is one member and nothing is shared.
+ */
+export type SettleUpDto = {
+	balances: SettleBalanceDto[],
+	/**  The entries since each currency's balance was last zero, newest first. */
+	entries: SettleUpEntryDto[],
+	receivables: ReceivableDto[],
+};
+
+/**
+ *  A shared expense (`amount` = what the other member owes its payer) or a settlement
+ *  (`amount` = what was paid; `payerMemberId` = who paid it).
+ */
+export type SettleUpEntryDto = {
+	entryId: string,
+	date: string,
+	description: string,
+	currency: string,
+	kind: SettleUpEntryKind,
+	payerMemberId: string,
+	amount: MoneyDto,
+};
+
+export type SettleUpEntryKind = "shared" | "settlement";
+
+/**
+ *  `settlement_create`: from the debtor's personal account to the creditor's, one currency,
+ *  amount > 0; partial and over-payment allowed (DEC-201 Q4, DEC-203 Q11).
+ */
+export type SettlementInput = {
+	fromAccountId: string,
+	toAccountId: string,
+	amount: MoneyInput,
+	date: string,
+	description?: string | null,
+};
+
+/**  One stored share of an entry. */
+export type ShareDto = {
+	id: string,
+	memberId: string | null,
+	participantId: string | null,
+	participantName: string | null,
+	amount: MoneyDto,
+	/**  The reimbursement that closed a friend's share (DEC-201 Q5); always `null` for members. */
+	settledEntryId: string | null,
+};
+
+/**
+ *  How a split is typed (DEC-200 Q3). Read back, a split is `equal` when equal parts
+ *  reproduce its amounts, else `fixed`.
+ */
+export type ShareMode = "equal" | "percent" | "fixed";
+
+/**
+ *  One person's part: exactly one of `memberId`, `participantId` or `newParticipantName`
+ *  (a friend created inline, matched by name ignoring case and accents, DEC-201 Q5).
+ */
+export type SharePartInput = {
+	memberId?: string | null,
+	participantId?: string | null,
+	newParticipantName?: string | null,
+	/**
+	 *  es-CL text: a percentage for `percent` (e.g. `"33,33"`), an amount for `fixed`;
+	 *  omitted for `equal`.
+	 */
+	value?: string | null,
+};
+
 /**  `report_spending`: expense by category, `from`..=`to` (both `YYYY-MM`). */
 export type SpendingQuery = {
 	from: string,
 	to: string,
 	view: View,
+	/**  Only expenses attributed to this member (DEC-201 Q6). */
+	memberId?: string | null,
+};
+
+/**  A shared expense's split as read back (`mode` is `equal` or `fixed`, DEC-200 Q3). */
+export type SplitDto = {
+	mode: ShareMode,
+	shares: ShareDto[],
+};
+
+/**  A split as typed in the dialog; Rust computes the amounts (exact sum, `allocate`). */
+export type SplitInput = {
+	mode: ShareMode,
+	parts: SharePartInput[],
+};
+
+export type SplitPreviewDto = {
+	total: MoneyDto,
+	parts: SplitPreviewPartDto[],
+	/**  |`total` − Σ parts|, unsigned; `remainderKind` says which way (CLAUDE.md rule 5). */
+	remainder: MoneyDto,
+	/**
+	 *  `missing` when the parts fall short of `total` ("faltan $X"), `over` when they exceed
+	 *  it; `null` when exact (X-200 a).
+	 */
+	remainderKind: RemainderKind | null,
+	isValid: boolean,
+};
+
+/**  `split_preview`: the dialog's live split, computed in Rust (DEC-203 Q10). */
+export type SplitPreviewInput = {
+	/**  The paying account (personal, DEC-200 Q2). */
+	accountId: string,
+	amount: MoneyInput,
+	split: SplitInput,
+};
+
+export type SplitPreviewPartDto = {
+	memberId: string | null,
+	participantId: string | null,
+	newParticipantName: string | null,
+	amount: MoneyDto,
+	/**  The part's share of `total`. */
+	percent: PercentDto,
 };
 
 export type TemplateCategoryDto = {
@@ -1128,7 +1415,11 @@ export type TemplateTransferInput = {
 	toAccountId: string,
 };
 
-/**  Money moved between two of the household's accounts in the same currency. */
+/**
+ *  Money moved between two of the household's accounts in the same currency.
+ *  No other key is accepted: a transfer is never shared or attributed (DEC-203 Q11), so
+ *  `split` or `attributedMemberId` here is `VALIDATION`, never a silent drop (C0 F1).
+ */
 export type TransferInput = {
 	fromAccountId: string,
 	toAccountId: string,
@@ -1162,6 +1453,17 @@ export type TxDetailDto = {
 	installment: InstallmentPlanDto | null,
 	/**  Set on an FX exchange: what arrived in `toAccountId` (`amount` is what left). */
 	toAmount: MoneyDto | null,
+	/**  The member who paid a shared expense (the paying account's owner, DEC-200 Q3). */
+	payerMemberId: string | null,
+	/**  Whose expense an unshared expense is (DEC-201 Q6). */
+	attributedMemberId: string | null,
+	/**  The shares of a shared expense; `null` when it is not shared. */
+	split: SplitDto | null,
+	/**
+	 *  A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
+	 *  reimbursement is `false` (X-200 f).
+	 */
+	isSettlement: boolean,
 };
 
 /**
@@ -1180,6 +1482,8 @@ export type TxQuery = {
 	accountId?: string | null,
 	/**  Entries with a leg in this category or any of its descendants (drill-down). */
 	categoryId?: string | null,
+	/**  Only entries attributed to this member (DEC-201 Q6). */
+	memberId?: string | null,
 	/**  Inclusive civil dates. */
 	from?: string | null,
 	to?: string | null,
@@ -1221,6 +1525,22 @@ export type TxRowDto = {
 	 *  in TS only so rows built by hand need not spell it.
 	 */
 	fxAmounts?: FxAmountsDto | null,
+	/**  The member who paid a shared expense (the paying account's owner, DEC-200 Q3). */
+	payerMemberId: string | null,
+	/**  Whose expense an unshared expense is (DEC-201 Q6). */
+	attributedMemberId: string | null,
+	/**  Whether the entry has shares (DEC-200 Q3). */
+	isShared: boolean,
+	/**
+	 *  A settlement between members (DEC-201 Q4); its `kind` stays `transfer` (ADR-0009). A
+	 *  friend's reimbursement is not one: `false` (X-200 f).
+	 */
+	isSettlement: boolean,
+	/**
+	 *  My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
+	 *  `amount` stays the entry's full amount.
+	 */
+	myShare: MoneyDto | null,
 };
 
 /**  A card's next due date and what it bills. */
@@ -1277,6 +1597,11 @@ export type UpcomingItemDto =
 /**  `report_upcoming`: what is due from today to today + `days` (DEC-103 Q7). */
 export type UpcomingQuery = {
 	days: number,
+	/**
+	 *  Omitted = `combined` (today's result). Próximos filters by its account's scope per
+	 *  view (DEC-202 Q7).
+	 */
+	view?: View | null,
 };
 
 /**  Which accounts and entries a screen shows (Personal / Household / Combined tabs). */

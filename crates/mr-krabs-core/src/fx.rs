@@ -4,10 +4,12 @@
 
 use std::io::Read;
 
+use mrk_domain::fx::Rates;
 use mrk_domain::validate_civil_date;
 use mrk_import::{MAX_RATE_CSV_BYTES, RateCsvError, RateCsvProblem, parse_rate_csv};
 use mrk_money::{
-    Currency, Decimal, format_rate_es_cl, format_rate_stored, parse_rate_es_cl, parse_rate_stored,
+    Currency, Decimal, FxRate, format_rate_es_cl, format_rate_stored, parse_rate_es_cl,
+    parse_rate_stored,
 };
 use mrk_store::{FxRateFilter, FxRateRow};
 
@@ -18,6 +20,19 @@ use crate::support::{Fields, check_id, command, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode};
 
 impl App {
+    /// Every live rate, loaded once for a report to convert with (ADR-0014). A row whose
+    /// currency is not built in or whose text does not parse (only sync or a hand edit can
+    /// store one) is skipped, as reports skip rows they cannot read.
+    pub(crate) fn rates(&self) -> Result<Rates, ApiError> {
+        let rows = self.store.fx_rates(&FxRateFilter::default())?;
+        Ok(Rates::new(rows.into_iter().filter_map(|r| {
+            let base = Currency::built_in(&r.base_code)?;
+            let quote = Currency::built_in(&r.quote_code)?;
+            let rate = FxRate::from_stored(base, quote, &r.rate).ok()?;
+            Some((r.rate_date, rate))
+        })))
+    }
+
     pub fn fx_rate_list(&self, query: FxRateQuery) -> Result<Vec<FxRateDto>, ApiError> {
         command("fx_rate_list", || {
             let mut f = Fields::default();

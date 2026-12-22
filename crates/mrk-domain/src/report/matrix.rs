@@ -16,7 +16,8 @@ use crate::category::CategoryKind;
 /// cells (planned and actual rolled up through the tree, diff = planned − actual) and a year
 /// total, plus the monthly income, expense, saved and free cash flow and their year total
 /// (X-17). The "total expenses" line is `expense.actual` of a month or of `year_total`.
-/// Actuals are attributed to the entry date (DEC-29 Q6). Year 1970–9999, else `InvalidYear`.
+/// Actuals are attributed to the entry date (DEC-29 Q6), other currencies converted
+/// (ADR-0014). Year 1970–9999, else `InvalidYear`.
 pub fn budget_matrix(
     data: &ReportData,
     viewer: &Viewer,
@@ -116,6 +117,7 @@ pub fn budget_matrix(
         months: summary,
         year_total,
         excluded: excluded_list(excluded),
+        converted: excluded_list(flows.converted_entries(|_| true)),
     })
 }
 

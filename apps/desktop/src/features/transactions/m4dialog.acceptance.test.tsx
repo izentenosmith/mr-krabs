@@ -61,6 +61,7 @@ function account(id: string, name: string, extra: Partial<AccountDto> = {}): Acc
       statementDay: null,
       dueDay: null,
       linkedAccountId: null,
+      systemRole: null,
       ...extra,
     },
     balance: money("$1"),
@@ -150,6 +151,10 @@ const purchaseDetail: TxDetailDto = {
     ],
   },
   toAmount: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+  isSettlement: false,
 };
 
 const fxDetail: TxDetailDto = {
@@ -167,6 +172,10 @@ const fxDetail: TxDetailDto = {
   recurringRuleId: null,
   installment: null,
   toAmount: money("$95.000"),
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+  isSettlement: false,
 };
 
 const preview = (total: string): InstallmentPreviewDto => ({

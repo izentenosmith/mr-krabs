@@ -157,7 +157,8 @@ pub struct HouseholdDto {
 pub struct MemberDto {
     pub id: String,
     pub display_name: String,
-    pub color: Option<String>,
+    /// A design-system token, never a raw colour (DEC-200 Q1); `null` until one is chosen.
+    pub color: Option<MemberColor>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -245,6 +246,9 @@ pub struct AccountDto {
     pub due_day: Option<u8>,
     /// A card's other-currency section (e.g. its USD account), linked from the CLP account.
     pub linked_account_id: Option<String>,
+    /// `receivable` on the "Por cobrar" account core creates per owner and currency
+    /// (DEC-201 Q5); `null` on every account the user creates.
+    pub system_role: Option<AccountSystemRole>,
 }
 
 /// A sidebar row: the account and its balance, computed in Rust from its live legs.
@@ -313,6 +317,11 @@ pub struct AccountInput {
     /// other card's section and has none of its own.
     #[specta(optional)]
     pub linked_account_id: Option<String>,
+    /// The member a personal account belongs to (DEC-201 Q4). Omitted on `account_create` = me;
+    /// omitted on `account_update` = the owner is unchanged (never a silent reassignment, C0
+    /// F8). Personal accounts only (else `VALIDATION`).
+    #[specta(optional)]
+    pub owner_member_id: Option<String>,
 }
 
 impl AccountInput {
@@ -483,12 +492,18 @@ pub struct BudgetCellDto {
 /// `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
 /// slots only, never overwriting (DEC-30 Q9). Household lines and my own personal lines are
 /// copied; lines of categories archived in effect or deleted are skipped. Answers the number
-/// of lines written.
+/// of lines written. No other key is accepted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetCopyInput {
     pub from: String,
     pub to: String,
+    /// The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
+    /// that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
+    /// (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
+    /// and my personal lines), so the M2 page is unchanged until it sends a lens.
+    #[specta(optional)]
+    pub view: Option<View>,
     /// Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
     /// Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
     /// nothing (Q-budget-commands-1).
@@ -498,10 +513,10 @@ pub struct BudgetCopyInput {
 
 // ───────────────────────────── reports ─────────────────────────────
 //
-// Every report totals the household's base currency only; postings in other currencies are
-// left out and counted in `excluded` (DEC-29 Q8). From F2 (DEC-100 Q3) they are converted with
-// the latest rate on or before their date and counted in `converted`; `excluded` then means
-// "no rate". Until F2, `converted` is always empty. Actuals are by entry date, net of refunds,
+// Every report totals the household's base currency. Postings in other currencies are
+// converted with the latest rate on or before their date, half to even per posting, and
+// counted in `converted`; with no such rate they are left out and counted in `excluded`
+// (DEC-100 Q3, ADR-0014; M2's DEC-29 Q8 left them all out). Actuals are by entry date, net of refunds,
 // and positive in the row's own direction (spent for expense, received for income); transfers
 // are never income or expense (DEC-29 Q7). A group row's amounts are its own plus all its
 // descendants' (roll-up, DEC-30 Q9). Rows are in category-tree order (depth-first, siblings
@@ -626,7 +641,7 @@ pub struct BudgetMatrixDto {
     pub rows: Vec<BudgetMatrixRowDto>,
     pub summary: BudgetMatrixSummaryDto,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -667,7 +682,7 @@ pub struct CalendarDto {
     pub rows: Vec<CalendarRowDto>,
     pub day_totals: CalendarDayTotalsDto,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -721,7 +736,7 @@ pub struct CashFlowDto {
     /// One entry per month, `from` first.
     pub months: Vec<CashFlowMonthDto>,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -732,6 +747,9 @@ pub struct SpendingQuery {
     pub from: String,
     pub to: String,
     pub view: View,
+    /// Only expenses attributed to this member (DEC-201 Q6).
+    #[specta(optional)]
+    pub member_id: Option<String>,
 }
 
 /// One category's spending (rolled up) and its share of `total`.
@@ -760,7 +778,7 @@ pub struct BreakdownDto {
     pub rows: Vec<BreakdownRowDto>,
     pub total: MoneyDto,
     pub excluded: Vec<ExcludedDto>,
-    /// Postings converted into the base currency, by currency (DEC-100 Q3; empty until F2).
+    /// Postings converted into the base currency, by currency (DEC-100 Q3).
     pub converted: Vec<ConvertedDto>,
 }
 
@@ -800,8 +818,9 @@ pub struct RecurringLinkPatch {
 
 /// `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
 /// category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
+/// No other key is accepted (`attributedMemberId` is `VALIDATION`, C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstallmentPurchaseInput {
     /// A `credit_card` account.
     pub account_id: String,
@@ -831,12 +850,17 @@ pub struct InstallmentPurchaseInput {
     pub description: Option<String>,
     #[specta(optional)]
     pub memo: Option<String>,
+    /// Shares the purchase between members and friends (DEC-202 Q7), as on an expense. The
+    /// shares sum to the entry's category-leg total: `price` plus interest (D0 Q-4).
+    #[specta(optional)]
+    pub split: Option<SplitInput>,
 }
 
 /// `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
 /// (different currencies); the four-leg entry of docs/03, a transfer (DEC-104 Q10).
+/// No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FxExchangeInput {
     pub from_account_id: String,
     pub from_amount: MoneyInput,
@@ -865,11 +889,29 @@ pub struct CategoryTxInput {
     /// Links the entry to a rule (it pays the rule's next occurrence) or clears the link.
     #[specta(optional)]
     pub recurring_link: Option<RecurringLinkPatch>,
+    /// Shares the expense between members and friends (DEC-200 Q3). On `tx_update` it
+    /// replaces the split: omitted = not shared (DEC-203 Q11, "edit resends the split"). An
+    /// edit that removes or changes a share a friend has reimbursed is `CONFLICT` (Q11 (3)).
+    #[specta(optional)]
+    pub split: Option<SplitInput>,
+    /// Whose expense an unshared expense is (DEC-201 Q6); never with `split`. On `tx_update`
+    /// omitted = not attributed.
+    #[specta(optional)]
+    pub attributed_member_id: Option<String>,
+}
+
+impl CategoryTxInput {
+    /// Whether the input uses any M3 field (`split`, `attributedMemberId`).
+    pub fn has_household_fields(&self) -> bool {
+        self.split.is_some() || self.attributed_member_id.is_some()
+    }
 }
 
 /// Money moved between two of the household's accounts in the same currency.
+/// No other key is accepted: a transfer is never shared or attributed (DEC-203 Q11), so
+/// `split` or `attributedMemberId` here is `VALIDATION`, never a silent drop (C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TransferInput {
     pub from_account_id: String,
     pub to_account_id: String,
@@ -934,6 +976,18 @@ pub struct TxRowDto {
     /// in TS only so rows built by hand need not spell it.
     #[specta(optional)]
     pub fx_amounts: Option<FxAmountsDto>,
+    /// The member who paid a shared expense (the paying account's owner, DEC-200 Q3).
+    pub payer_member_id: Option<String>,
+    /// Whose expense an unshared expense is (DEC-201 Q6).
+    pub attributed_member_id: Option<String>,
+    /// Whether the entry has shares (DEC-200 Q3).
+    pub is_shared: bool,
+    /// A settlement between members (DEC-201 Q4); its `kind` stays `transfer` (ADR-0009). A
+    /// friend's reimbursement is not one: `false` (X-200 f).
+    pub is_settlement: bool,
+    /// My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
+    /// `amount` stays the entry's full amount.
+    pub my_share: Option<MoneyDto>,
 }
 
 /// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
@@ -969,6 +1023,15 @@ pub struct TxDetailDto {
     pub installment: Option<InstallmentPlanDto>,
     /// Set on an FX exchange: what arrived in `toAccountId` (`amount` is what left).
     pub to_amount: Option<MoneyDto>,
+    /// The member who paid a shared expense (the paying account's owner, DEC-200 Q3).
+    pub payer_member_id: Option<String>,
+    /// Whose expense an unshared expense is (DEC-201 Q6).
+    pub attributed_member_id: Option<String>,
+    /// The shares of a shared expense; `null` when it is not shared.
+    pub split: Option<SplitDto>,
+    /// A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
+    /// reimbursement is `false` (X-200 f).
+    pub is_settlement: bool,
 }
 
 /// `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -982,6 +1045,9 @@ pub struct TxQuery {
     /// Entries with a leg in this category or any of its descendants (drill-down).
     #[specta(optional)]
     pub category_id: Option<String>,
+    /// Only entries attributed to this member (DEC-201 Q6).
+    #[specta(optional)]
+    pub member_id: Option<String>,
     /// Inclusive civil dates.
     #[specta(optional)]
     pub from: Option<String>,
@@ -1050,8 +1116,9 @@ pub enum CardLimitState {
     Over,
 }
 
-/// Whether a linked section counts in its card's `used` (cards.md): `notIncluded` until FX
-/// conversion lands (F2), which adds `included` and `noRate`.
+/// Whether a linked section counts in its card's `used` (cards.md): `included` when a rate on
+/// or before today converts it (DEC-102 Q4), `noRate` when none does. `notIncluded` was the
+/// answer before FX conversion (F2) and is no longer given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum CardSectionState {
@@ -1082,8 +1149,9 @@ pub struct CardSummaryDto {
     pub credit_limit: Option<MoneyDto>,
     pub statement_day: Option<u8>,
     pub due_day: Option<u8>,
-    /// What the card owes in total, future installments included, in its own currency. The
-    /// linked section is not counted until FX conversion lands (F2; `linked.state`).
+    /// What the card owes in total, future installments included, in its own currency, plus
+    /// the linked section's `used` converted at the latest rate on or before today when there
+    /// is one (`linked.state`).
     pub used: MoneyDto,
     /// `creditLimit − used`; `null` without a limit.
     pub available: Option<MoneyDto>,
@@ -1349,6 +1417,10 @@ pub struct RecurringRuleInput {
     /// The posted entry's description; defaults to `name`.
     #[specta(optional)]
     pub description: Option<String>,
+    /// How each occurrence is shared (DEC-202 Q8): stored as basis-point weights, applied to
+    /// the confirmed amount with `allocate`, never scaled from template legs (DEC-117).
+    #[specta(optional)]
+    pub split: Option<SplitInput>,
 }
 
 /// FR-BU-06: whether a paid amount met the rule's expectation (bounds inclusive).
@@ -1386,6 +1458,8 @@ pub struct RecurringRuleDto {
     pub currency: String,
     pub description: String,
     pub last_paid: Option<PaidOccurrenceDto>,
+    /// The rule's share weights (DEC-202 Q8); `null` when occurrences are not shared.
+    pub split: Option<RuleSplitDto>,
 }
 
 /// An unpaid occurrence of a rule: due on `date`, payable until `windowEnd`.
@@ -1490,6 +1564,10 @@ pub struct RecurringDismissInput {
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingQuery {
     pub days: u16,
+    /// Omitted = `combined` (today's result). Próximos filters by its account's scope per
+    /// view (DEC-202 Q7).
+    #[specta(optional)]
+    pub view: Option<View>,
 }
 
 /// An installment due in the horizon.
@@ -1584,7 +1662,12 @@ pub struct NetWorthDto {
     pub points: Vec<NetWorthPointDto>,
     /// Accounts with no rate on or before a point's date, by currency.
     pub excluded: Vec<ExcludedDto>,
+    /// Accounts whose balance was converted at some point, by currency.
     pub converted: Vec<ConvertedDto>,
+    /// No account in view has a balance in the window (X-103): the page's empty state.
+    /// Always sent; typed optional because X-103 reads an absent flag as `false`.
+    #[specta(optional)]
+    pub is_empty: bool,
 }
 
 // ───────────────────────────── M4: FX rates ─────────────────────────────
@@ -1656,6 +1739,296 @@ pub struct FxImportResultDto {
     pub unchanged: u32,
 }
 
+// ───────────────────────────── M3: members and shares ─────────────────────────────
+
+/// A member's colour: a design-system token (`--member-a`, `--member-b`), never a hex value
+/// (DEC-200 Q1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberColor {
+    MemberA,
+    MemberB,
+}
+
+impl MemberColor {
+    /// The stored token (`member.color`); anything else reads as no colour.
+    pub fn from_stored(s: &str) -> Option<Self> {
+        match s {
+            "member_a" => Some(Self::MemberA),
+            "member_b" => Some(Self::MemberB),
+            _ => None,
+        }
+    }
+}
+
+/// What a system-created account is for (DEC-201 Q5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSystemRole {
+    /// "Por cobrar": what friends owe, one per owner and currency.
+    Receivable,
+}
+
+/// `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. The
+/// household's creator holds `member_a` (K1 writes it first where it is still null, Q-2 A).
+/// `color` must be the colour no member holds; a held colour is `VALIDATION` on `color`,
+/// never a swap or a silent change (X-200 b, Q-m3-contract-2-3 A). Only `member_update`
+/// swaps, when it picks the colour the other member holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemberInput {
+    pub display_name: String,
+    pub color: MemberColor,
+}
+
+/// `member_update`: an omitted field is left unchanged. Choosing the colour the other member
+/// holds swaps both members' colours in one write (X-200 b).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemberUpdateInput {
+    pub id: String,
+    #[specta(optional)]
+    pub display_name: Option<String>,
+    #[specta(optional)]
+    pub color: Option<MemberColor>,
+}
+
+/// How a split is typed (DEC-200 Q3). Read back, a split is `equal` when equal parts
+/// reproduce its amounts, else `fixed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareMode {
+    Equal,
+    Percent,
+    Fixed,
+}
+
+/// A split as typed in the dialog; Rust computes the amounts (exact sum, `allocate`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SplitInput {
+    pub mode: ShareMode,
+    pub parts: Vec<SharePartInput>,
+}
+
+/// One person's part: exactly one of `memberId`, `participantId` or `newParticipantName`
+/// (a friend created inline, matched by name ignoring case and accents, DEC-201 Q5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SharePartInput {
+    #[specta(optional)]
+    pub member_id: Option<String>,
+    #[specta(optional)]
+    pub participant_id: Option<String>,
+    #[specta(optional)]
+    pub new_participant_name: Option<String>,
+    /// es-CL text: a percentage for `percent` (e.g. `"33,33"`), an amount for `fixed`;
+    /// omitted for `equal`.
+    #[specta(optional)]
+    pub value: Option<String>,
+}
+
+/// One stored share of an entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareDto {
+    pub id: String,
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    pub participant_name: Option<String>,
+    pub amount: MoneyDto,
+    /// The reimbursement that closed a friend's share (DEC-201 Q5); always `null` for members.
+    pub settled_entry_id: Option<String>,
+}
+
+/// A shared expense's split as read back (`mode` is `equal` or `fixed`, DEC-200 Q3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitDto {
+    pub mode: ShareMode,
+    pub shares: Vec<ShareDto>,
+}
+
+/// `split_preview`: the dialog's live split, computed in Rust (DEC-203 Q10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SplitPreviewInput {
+    /// The paying account (personal, DEC-200 Q2).
+    pub account_id: String,
+    pub amount: MoneyInput,
+    pub split: SplitInput,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitPreviewPartDto {
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    pub new_participant_name: Option<String>,
+    pub amount: MoneyDto,
+    /// The part's share of `total`.
+    pub percent: PercentDto,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitPreviewDto {
+    pub total: MoneyDto,
+    pub parts: Vec<SplitPreviewPartDto>,
+    /// |`total` − Σ parts|, unsigned; `remainderKind` says which way (CLAUDE.md rule 5).
+    pub remainder: MoneyDto,
+    /// `missing` when the parts fall short of `total` ("faltan $X"), `over` when they exceed
+    /// it; `null` when exact (X-200 a).
+    pub remainder_kind: Option<RemainderKind>,
+    pub is_valid: bool,
+}
+
+/// Which way a split preview misses its total (X-200 a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemainderKind {
+    Missing,
+    Over,
+}
+
+/// A friend outside the household (FR-HH-08).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ParticipantDto {
+    pub id: String,
+    pub name: String,
+    /// Has shares; a participant in use cannot be deleted (DEC-201 Q5).
+    pub in_use: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParticipantRenameInput {
+    pub id: String,
+    pub name: String,
+}
+
+/// A recurring rule's share weights (DEC-202 Q8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleSplitDto {
+    /// Derived in Rust from the stored weights, never stored: `equal` when the weights
+    /// reproduce an equal split, else `percent`; never `fixed` (D0 Q-4).
+    pub mode: ShareMode,
+    pub parts: Vec<RuleSharePartDto>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleSharePartDto {
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    pub participant_name: Option<String>,
+    /// Basis points; the parts sum to 10000.
+    pub weight: PercentDto,
+    /// The stored weight as the es-CL text a `percent` part takes (`SharePartInput.value`,
+    /// e.g. `"60"`, `"33,33"`), formatted in Rust from `weight` so editing the rule reopens
+    /// Porcentaje with the stored value; it parses back to the same basis points (D0 Q-7).
+    pub weight_text: String,
+}
+
+// ───────────────────────────── M3: settle-up ─────────────────────────────
+
+/// `settle_up_summary`: who owes whom, per currency, never converted (DEC-202 Q7,
+/// DEC-203 Q11). Every list is empty while there is one member and nothing is shared.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettleUpDto {
+    pub balances: Vec<SettleBalanceDto>,
+    /// The entries since each currency's balance was last zero, newest first.
+    pub entries: Vec<SettleUpEntryDto>,
+    pub receivables: Vec<ReceivableDto>,
+}
+
+/// The running net balance in one currency: `debtor` owes `creditor` `amount` (≥ 0; both
+/// ids `null` when it is 0).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettleBalanceDto {
+    pub currency: String,
+    pub debtor_member_id: Option<String>,
+    pub creditor_member_id: Option<String>,
+    pub amount: MoneyDto,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SettleUpEntryKind {
+    Shared,
+    Settlement,
+}
+
+/// A shared expense (`amount` = what the other member owes its payer) or a settlement
+/// (`amount` = what was paid; `payerMemberId` = who paid it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettleUpEntryDto {
+    pub entry_id: String,
+    pub date: String,
+    pub description: String,
+    pub currency: String,
+    pub kind: SettleUpEntryKind,
+    pub payer_member_id: String,
+    pub amount: MoneyDto,
+}
+
+/// What one friend owes one member (the Por cobrar account's owner) in one currency, with the
+/// open shares a reimbursement can close: one row per friend, owner and currency (X-200 e).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceivableDto {
+    /// Whose Por cobrar account holds these shares (DEC-201 Q5): the member who paid.
+    pub owner_member_id: String,
+    pub participant_id: String,
+    pub participant_name: String,
+    pub currency: String,
+    pub amount: MoneyDto,
+    pub shares: Vec<OpenShareDto>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenShareDto {
+    pub share_id: String,
+    pub entry_id: String,
+    pub date: String,
+    pub description: String,
+    pub amount: MoneyDto,
+}
+
+/// `settlement_create`: from the debtor's personal account to the creditor's, one currency,
+/// amount > 0; partial and over-payment allowed (DEC-201 Q4, DEC-203 Q11).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettlementInput {
+    pub from_account_id: String,
+    pub to_account_id: String,
+    pub amount: MoneyInput,
+    pub date: String,
+    #[specta(optional)]
+    pub description: Option<String>,
+}
+
+/// `reimbursement_create`: a friend pays back whole shares of one currency into
+/// `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5). The shares must sit in one Por
+/// cobrar account (one owner, one `ReceivableDto`), else `VALIDATION` (X-200 e). The entry
+/// has `isSettlement: false` (X-200 f).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReimbursementInput {
+    pub participant_id: String,
+    pub share_ids: Vec<String>,
+    pub to_account_id: String,
+    pub date: String,
+    #[specta(optional)]
+    pub description: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1687,6 +2060,7 @@ mod tests {
             statement_day: None,
             due_day: None,
             linked_account_id: None,
+            system_role: None,
         }
     }
 
@@ -1713,7 +2087,8 @@ mod tests {
             "creditLimit": null,
             "statementDay": null,
             "dueDay": null,
-            "linkedAccountId": null
+            "linkedAccountId": null,
+            "systemRole": null
           },
           "balance": {
             "minor": "-12500",
@@ -1742,6 +2117,11 @@ mod tests {
                 status: LegStatus::Cleared,
                 installments: None,
                 fx_amounts: None,
+                payer_member_id: None,
+                attributed_member_id: None,
+                is_shared: false,
+                is_settlement: false,
+                my_share: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -1766,7 +2146,12 @@ mod tests {
               },
               "status": "cleared",
               "installments": null,
-              "fxAmounts": null
+              "fxAmounts": null,
+              "payerMemberId": null,
+              "attributedMemberId": null,
+              "isShared": false,
+              "isSettlement": false,
+              "myShare": null
             }
           ],
           "nextCursor": "opaque"
@@ -1864,6 +2249,10 @@ mod tests {
             recurring_rule_id: None,
             installment: None,
             to_amount: None,
+            payer_member_id: None,
+            attributed_member_id: None,
+            split: None,
+            is_settlement: false,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -1884,7 +2273,11 @@ mod tests {
           "deleted": false,
           "recurringRuleId": null,
           "installment": null,
-          "toAmount": null
+          "toAmount": null,
+          "payerMemberId": null,
+          "attributedMemberId": null,
+          "split": null,
+          "isSettlement": false
         }
         "#);
     }
@@ -1912,6 +2305,8 @@ mod tests {
                 description: None,
                 memo: None,
                 recurring_link: None,
+                split: None,
+                attributed_member_id: None,
             })
         );
         let income: NewTxInput = serde_json::from_value(json!({
@@ -2459,6 +2854,7 @@ mod tests {
                 date: "2026-12-01".into(),
                 description: Some("Notebook".into()),
                 memo: Some("m".into()),
+                split: None,
             })
         );
         let x: NewTxInput = serde_json::from_value(json!({
@@ -2542,6 +2938,7 @@ mod tests {
                     max: clp("2.100.000"),
                 })),
                 description: Some("Sueldo".into()),
+                split: None,
             }
         );
         let t: RecurringTemplateInput = serde_json::from_value(
@@ -2594,7 +2991,7 @@ mod tests {
             (Some("2025-12-01"), Some("2026-11-30"))
         );
         let u: UpcomingQuery = serde_json::from_value(json!({ "days": 30 })).unwrap();
-        assert_eq!(u.days, 30);
+        assert_eq!((u.days, u.view), (30, None));
         let n: NetWorthQuery = serde_json::from_value(
             json!({ "from": "2026-01", "to": "2026-12", "view": "household" }),
         )
@@ -2889,6 +3286,10 @@ mod tests {
                 schedule: schedule(),
             }),
             to_amount: None,
+            payer_member_id: None,
+            attributed_member_id: None,
+            split: None,
+            is_settlement: false,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],
@@ -2987,6 +3388,7 @@ mod tests {
                 amount: money("41000", "$41.000"),
                 flag: Some(OccurrenceFlag::OutOfRange),
             }),
+            split: None,
         };
         assert_eq!(
             serde_json::to_value(&rule).unwrap(),
@@ -3003,7 +3405,8 @@ mod tests {
                 "lastPaid": {
                     "date": "2026-11-30", "entryId": "tx-9",
                     "amount": m("41000", "$41.000"), "flag": "out_of_range"
-                }
+                },
+                "split": null
             })
         );
         let transfer = RecurringTemplateDto::Transfer(TemplateTransferDto {
@@ -3151,6 +3554,7 @@ mod tests {
                 currency: "UF".into(),
                 count: 1,
             }],
+            is_empty: false,
         };
         assert_eq!(
             serde_json::to_value(&dto).unwrap(),
@@ -3168,7 +3572,8 @@ mod tests {
                     }
                 }],
                 "excluded": [],
-                "converted": [{ "currency": "UF", "count": 1 }]
+                "converted": [{ "currency": "UF", "count": 1 }],
+                "isEmpty": false
             })
         );
     }
@@ -3205,6 +3610,401 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&settings).unwrap(),
             json!({ "budgetMode": "at_purchase" })
+        );
+    }
+
+    // ───────────────────────────── M3 (REQ-200) ─────────────────────────────
+
+    fn clp_in(amount: &str) -> MoneyInput {
+        MoneyInput {
+            amount: amount.into(),
+            currency: "CLP".into(),
+        }
+    }
+
+    #[test]
+    fn m3_inputs_read_every_field_by_its_wire_name() {
+        let m: MemberInput =
+            serde_json::from_value(json!({ "displayName": "Pareja", "color": "member_b" }))
+                .unwrap();
+        assert_eq!(
+            m,
+            MemberInput {
+                display_name: "Pareja".into(),
+                color: MemberColor::MemberB
+            }
+        );
+        let u: MemberUpdateInput =
+            serde_json::from_value(json!({ "id": "m", "displayName": "Yo", "color": "member_a" }))
+                .unwrap();
+        assert_eq!(
+            u,
+            MemberUpdateInput {
+                id: "m".into(),
+                display_name: Some("Yo".into()),
+                color: Some(MemberColor::MemberA)
+            }
+        );
+        let split = json!({ "mode": "fixed", "parts": [
+            { "memberId": "m", "value": "10.000" },
+            { "participantId": "p", "value": "2.500" },
+            { "newParticipantName": "Ana", "value": "2.500" }
+        ] });
+        let expected_split = SplitInput {
+            mode: ShareMode::Fixed,
+            parts: vec![
+                SharePartInput {
+                    member_id: Some("m".into()),
+                    participant_id: None,
+                    new_participant_name: None,
+                    value: Some("10.000".into()),
+                },
+                SharePartInput {
+                    member_id: None,
+                    participant_id: Some("p".into()),
+                    new_participant_name: None,
+                    value: Some("2.500".into()),
+                },
+                SharePartInput {
+                    member_id: None,
+                    participant_id: None,
+                    new_participant_name: Some("Ana".into()),
+                    value: Some("2.500".into()),
+                },
+            ],
+        };
+        let p: SplitPreviewInput = serde_json::from_value(json!({
+            "accountId": "a", "amount": { "amount": "15.000", "currency": "CLP" }, "split": split
+        }))
+        .unwrap();
+        assert_eq!(
+            p,
+            SplitPreviewInput {
+                account_id: "a".into(),
+                amount: clp_in("15.000"),
+                split: expected_split.clone()
+            }
+        );
+        let r: ParticipantRenameInput =
+            serde_json::from_value(json!({ "id": "p", "name": "Ana María" })).unwrap();
+        assert_eq!((r.id.as_str(), r.name.as_str()), ("p", "Ana María"));
+        let s: SettlementInput = serde_json::from_value(json!({
+            "fromAccountId": "a", "toAccountId": "b",
+            "amount": { "amount": "7.500", "currency": "CLP" },
+            "date": "2026-12-21", "description": "Liquidación"
+        }))
+        .unwrap();
+        assert_eq!(
+            s,
+            SettlementInput {
+                from_account_id: "a".into(),
+                to_account_id: "b".into(),
+                amount: clp_in("7.500"),
+                date: "2026-12-21".into(),
+                description: Some("Liquidación".into())
+            }
+        );
+        let r: ReimbursementInput = serde_json::from_value(json!({
+            "participantId": "p", "shareIds": ["s1", "s2"], "toAccountId": "a",
+            "date": "2026-12-21", "description": "Ana"
+        }))
+        .unwrap();
+        assert_eq!(
+            r,
+            ReimbursementInput {
+                participant_id: "p".into(),
+                share_ids: vec!["s1".into(), "s2".into()],
+                to_account_id: "a".into(),
+                date: "2026-12-21".into(),
+                description: Some("Ana".into())
+            }
+        );
+        // The additive fields on existing inputs.
+        let tx: NewTxInput = serde_json::from_value(json!({
+            "type": "expense", "accountId": "a", "categoryId": "c",
+            "amount": { "amount": "15.000", "currency": "CLP" }, "date": "2026-12-21",
+            "split": split, "attributedMemberId": "m"
+        }))
+        .unwrap();
+        let NewTxInput::Expense(c) = tx else {
+            panic!("expense")
+        };
+        assert_eq!(
+            (c.split, c.attributed_member_id.as_deref()),
+            (Some(expected_split.clone()), Some("m"))
+        );
+        let a: AccountInput = serde_json::from_value(json!({
+            "name": "Mía", "kind": "checking", "currency": "CLP", "scope": "personal",
+            "ownerMemberId": "m"
+        }))
+        .unwrap();
+        assert_eq!(a.owner_member_id.as_deref(), Some("m"));
+        let q: TxQuery =
+            serde_json::from_value(json!({ "view": "personal", "memberId": "m" })).unwrap();
+        assert_eq!(q.member_id.as_deref(), Some("m"));
+        let q: SpendingQuery = serde_json::from_value(
+            json!({ "from": "2026-12", "to": "2026-12", "view": "combined", "memberId": "m" }),
+        )
+        .unwrap();
+        assert_eq!(q.member_id.as_deref(), Some("m"));
+        let q: UpcomingQuery =
+            serde_json::from_value(json!({ "days": 30, "view": "household" })).unwrap();
+        assert_eq!(q.view, Some(View::Household));
+        let rule: RecurringRuleInput = serde_json::from_value(json!({
+            "name": "Arriendo", "kind": "bill",
+            "template": { "type": "expense", "accountId": "a", "categoryId": "c" },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+            "startDate": "2027-01-05",
+            "split": { "mode": "percent", "parts": [
+                { "memberId": "m1", "value": "60" }, { "memberId": "m2", "value": "40" }
+            ] }
+        }))
+        .unwrap();
+        assert_eq!(rule.split.map(|s| s.parts.len()), Some(2));
+    }
+
+    #[test]
+    fn m3_inputs_parse_with_optionals_omitted() {
+        let u: MemberUpdateInput = serde_json::from_value(json!({ "id": "m" })).unwrap();
+        assert_eq!((u.display_name, u.color), (None, None));
+        let e: SplitInput = serde_json::from_value(
+            json!({ "mode": "equal", "parts": [{ "memberId": "m1" }, { "memberId": "m2" }] }),
+        )
+        .unwrap();
+        assert_eq!(e.parts[1].value, None);
+        let s: SettlementInput = serde_json::from_value(json!({
+            "fromAccountId": "a", "toAccountId": "b",
+            "amount": { "amount": "1", "currency": "CLP" }, "date": "2026-12-21"
+        }))
+        .unwrap();
+        assert_eq!(s.description, None);
+        let c: CategoryTxInput = serde_json::from_value(json!({
+            "accountId": "a", "categoryId": "c",
+            "amount": { "amount": "1", "currency": "CLP" }, "date": "2026-12-21"
+        }))
+        .unwrap();
+        assert!(!c.has_household_fields());
+        let a: AccountInput = serde_json::from_value(json!({
+            "name": "Ahorro", "kind": "savings", "currency": "CLP"
+        }))
+        .unwrap();
+        assert_eq!(a.owner_member_id, None);
+    }
+
+    #[test]
+    fn m3_inputs_refuse_unknown_keys_and_raw_colours() {
+        for bad in [
+            json!({ "displayName": "X", "color": "member_a", "colour": "x" }),
+            json!({ "displayName": "X", "color": "#00ff00" }),
+            json!({ "displayName": "X" }),
+        ] {
+            assert!(
+                serde_json::from_value::<MemberInput>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+        for bad in [
+            json!({ "mode": "halves", "parts": [] }),
+            json!({ "mode": "equal", "parts": [{ "member": "m" }] }),
+        ] {
+            assert!(
+                serde_json::from_value::<SplitInput>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn member_and_split_wire_shapes() {
+        let member = MemberDto {
+            id: "m2".into(),
+            display_name: "Pareja".into(),
+            color: Some(MemberColor::MemberB),
+        };
+        assert_eq!(
+            serde_json::to_value(&member).unwrap(),
+            json!({ "id": "m2", "displayName": "Pareja", "color": "member_b" })
+        );
+        assert_eq!(
+            MemberColor::from_stored("member_a"),
+            Some(MemberColor::MemberA)
+        );
+        assert_eq!(MemberColor::from_stored("#123456"), None);
+        let split = SplitDto {
+            mode: ShareMode::Equal,
+            shares: vec![
+                ShareDto {
+                    id: "s1".into(),
+                    member_id: Some("m1".into()),
+                    participant_id: None,
+                    participant_name: None,
+                    amount: money("5000", "$5.000"),
+                    settled_entry_id: None,
+                },
+                ShareDto {
+                    id: "s3".into(),
+                    member_id: None,
+                    participant_id: Some("p".into()),
+                    participant_name: Some("Ana".into()),
+                    amount: money("5000", "$5.000"),
+                    settled_entry_id: Some("tx-9".into()),
+                },
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&split).unwrap(),
+            json!({ "mode": "equal", "shares": [
+                { "id": "s1", "memberId": "m1", "participantId": null, "participantName": null,
+                  "amount": m("5000", "$5.000"), "settledEntryId": null },
+                { "id": "s3", "memberId": null, "participantId": "p", "participantName": "Ana",
+                  "amount": m("5000", "$5.000"), "settledEntryId": "tx-9" }
+            ] })
+        );
+        let preview = SplitPreviewDto {
+            total: money("15000", "$15.000"),
+            parts: vec![SplitPreviewPartDto {
+                member_id: None,
+                participant_id: None,
+                new_participant_name: Some("Ana".into()),
+                amount: money("5000", "$5.000"),
+                percent: PercentDto::from_bp(3333),
+            }],
+            remainder: money("10000", "$10.000"),
+            remainder_kind: Some(RemainderKind::Missing),
+            is_valid: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&preview).unwrap(),
+            json!({
+                "total": m("15000", "$15.000"),
+                "parts": [{
+                    "memberId": null, "participantId": null, "newParticipantName": "Ana",
+                    "amount": m("5000", "$5.000"),
+                    "percent": { "bp": 3333, "display": "33,3\u{a0}%" }
+                }],
+                "remainder": m("10000", "$10.000"),
+                "remainderKind": "missing",
+                "isValid": false
+            })
+        );
+        let over = SplitPreviewDto {
+            remainder_kind: Some(RemainderKind::Over),
+            ..preview.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&over).unwrap()["remainderKind"],
+            "over"
+        );
+        let exact = SplitPreviewDto {
+            remainder: money("0", "$0"),
+            remainder_kind: None,
+            is_valid: true,
+            ..preview
+        };
+        let exact = serde_json::to_value(&exact).unwrap();
+        assert_eq!(
+            (&exact["remainder"], &exact["remainderKind"]),
+            (&m("0", "$0"), &serde_json::Value::Null)
+        );
+        let participant = ParticipantDto {
+            id: "p".into(),
+            name: "Ana".into(),
+            in_use: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&participant).unwrap(),
+            json!({ "id": "p", "name": "Ana", "inUse": true })
+        );
+        let rule = RuleSplitDto {
+            mode: ShareMode::Percent,
+            parts: vec![RuleSharePartDto {
+                member_id: Some("m1".into()),
+                participant_id: None,
+                participant_name: None,
+                weight: PercentDto::from_bp(6000),
+                weight_text: "60".into(),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&rule).unwrap(),
+            json!({ "mode": "percent", "parts": [{
+                "memberId": "m1", "participantId": null, "participantName": null,
+                "weight": { "bp": 6000, "display": "60,0\u{a0}%" },
+                "weightText": "60"
+            }] })
+        );
+        assert_eq!(
+            serde_json::to_value(AccountSystemRole::Receivable).unwrap(),
+            json!("receivable")
+        );
+    }
+
+    #[test]
+    fn settle_up_wire_shape() {
+        let dto = SettleUpDto {
+            balances: vec![SettleBalanceDto {
+                currency: "CLP".into(),
+                debtor_member_id: Some("m2".into()),
+                creditor_member_id: Some("m1".into()),
+                amount: money("7500", "$7.500"),
+            }],
+            entries: vec![
+                SettleUpEntryDto {
+                    entry_id: "tx-1".into(),
+                    date: "2026-12-02".into(),
+                    description: "Supermercado".into(),
+                    currency: "CLP".into(),
+                    kind: SettleUpEntryKind::Shared,
+                    payer_member_id: "m1".into(),
+                    amount: money("10000", "$10.000"),
+                },
+                SettleUpEntryDto {
+                    entry_id: "tx-2".into(),
+                    date: "2026-12-01".into(),
+                    description: "Liquidación".into(),
+                    currency: "CLP".into(),
+                    kind: SettleUpEntryKind::Settlement,
+                    payer_member_id: "m2".into(),
+                    amount: money("2500", "$2.500"),
+                },
+            ],
+            receivables: vec![ReceivableDto {
+                owner_member_id: "m1".into(),
+                participant_id: "p".into(),
+                participant_name: "Ana".into(),
+                currency: "CLP".into(),
+                amount: money("5000", "$5.000"),
+                shares: vec![OpenShareDto {
+                    share_id: "s3".into(),
+                    entry_id: "tx-1".into(),
+                    date: "2026-12-02".into(),
+                    description: "Supermercado".into(),
+                    amount: money("5000", "$5.000"),
+                }],
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&dto).unwrap(),
+            json!({
+                "balances": [{
+                    "currency": "CLP", "debtorMemberId": "m2", "creditorMemberId": "m1",
+                    "amount": m("7500", "$7.500")
+                }],
+                "entries": [
+                    { "entryId": "tx-1", "date": "2026-12-02", "description": "Supermercado",
+                      "currency": "CLP", "kind": "shared", "payerMemberId": "m1",
+                      "amount": m("10000", "$10.000") },
+                    { "entryId": "tx-2", "date": "2026-12-01", "description": "Liquidación",
+                      "currency": "CLP", "kind": "settlement", "payerMemberId": "m2",
+                      "amount": m("2500", "$2.500") }
+                ],
+                "receivables": [{
+                    "ownerMemberId": "m1", "participantId": "p", "participantName": "Ana", "currency": "CLP",
+                    "amount": m("5000", "$5.000"),
+                    "shares": [{ "shareId": "s3", "entryId": "tx-1", "date": "2026-12-02",
+                                 "description": "Supermercado", "amount": m("5000", "$5.000") }]
+                }]
+            })
         );
     }
 }
