@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
 import { api, type BreakdownDto, type CashFlowDto, type MemberDto, type View } from "@mr-krabs/api-client";
 
+import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
@@ -215,11 +216,7 @@ export function DashboardPage() {
                 className="border-input focus-visible:ring-ring/50 ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
               >
                 <option value="">{t("dashboard.memberAll")}</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName}
-                  </option>
-                ))}
+                <MemberOptions members={members} />
               </select>
             </>
           )}

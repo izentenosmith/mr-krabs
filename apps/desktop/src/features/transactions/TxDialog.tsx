@@ -22,6 +22,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
@@ -633,11 +634,7 @@ function TxForm({
     <Field label={t("tx.split.attributeTo")} error={err("attributedMemberId")}>
       <select {...register("attributedMemberId")} className={controlClass}>
         <option value="">{t("tx.split.nobodyOption")}</option>
-        {members.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.displayName}
-          </option>
-        ))}
+        <MemberOptions members={members} />
       </select>
     </Field>
   );

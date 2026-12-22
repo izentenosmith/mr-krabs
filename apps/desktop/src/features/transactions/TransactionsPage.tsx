@@ -10,6 +10,7 @@ import {
   type View,
 } from "@mr-krabs/api-client";
 
+import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -240,11 +241,7 @@ export function TransactionsPage({
               className="border-input focus-visible:ring-ring/50 h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
             >
               <option value="">{t("tx.member.all")}</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.displayName}
-                </option>
-              ))}
+              <MemberOptions members={members} />
             </select>
           </>
         )}
