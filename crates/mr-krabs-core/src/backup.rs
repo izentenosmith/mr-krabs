@@ -346,8 +346,9 @@ fn encrypt_into(
     file.sync_all().map_err(io_internal)
 }
 
-/// Links the finished `partial` file under the first free `mrkrabs-<local time>[-n].mrkbackup`
-/// name in `folder` (a hard link fails rather than replace), then removes `partial`.
+/// Puts the finished `partial` file under the first free `mrkrabs-<local time>[-n].mrkbackup`
+/// name in `folder`: `create_new` claims the name (it fails rather than replace someone's file),
+/// then the rename replaces only that empty claim. No hard links, which exFAT/FAT drives lack.
 fn publish_without_overwrite(partial: &Path, folder: &Path) -> Result<String, ApiError> {
     let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
     for n in 1..1000u32 {
@@ -356,11 +357,19 @@ fn publish_without_overwrite(partial: &Path, folder: &Path) -> Result<String, Ap
         } else {
             format!("mrkrabs-{stamp}-{n}.mrkbackup")
         };
-        match fs::hard_link(partial, folder.join(&name)) {
-            Ok(()) => return Ok(name),
+        let dest = folder.join(&name);
+        match File::options().write(true).create_new(true).open(&dest) {
+            Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(io_internal(e)),
         }
+        return match fs::rename(partial, &dest) {
+            Ok(()) => Ok(name),
+            Err(e) => {
+                let _ = fs::remove_file(&dest);
+                Err(io_internal(e))
+            }
+        };
     }
     Err(ApiError::new(
         ErrorCode::Conflict,
