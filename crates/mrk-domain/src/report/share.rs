@@ -11,10 +11,8 @@ use std::collections::BTreeMap;
 
 use mrk_money::Money;
 
-use super::flows::{account_legs, spread};
-use super::{
-    ReportAccount, ReportError, ReportPosting, ReportShare, Scope, ShareHolder, View, Viewer,
-};
+use super::flows::spread;
+use super::{ReportError, ReportShare, Scope, ShareHolder, View, Viewer};
 
 /// How much of an entry's category legs a viewer counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,24 +32,6 @@ pub(crate) struct AccountLeg<'a> {
 }
 
 impl Viewer {
-    /// Whether the viewer sees one entry, by the rule the reports count it with (DEC-200 Q2,
-    /// DEC-207): `legs` are the entry's live postings, `accounts` the known accounts, `shares`
-    /// the entry's live shares. Unshared, when one of its account legs is in view; shared, in
-    /// Household and Combined always, and in Personal when I hold a member share.
-    pub fn sees_entry(
-        &self,
-        legs: &[ReportPosting],
-        accounts: &[ReportAccount],
-        shares: &[ReportShare],
-    ) -> bool {
-        let accounts: BTreeMap<&str, &ReportAccount> =
-            accounts.iter().map(|a| (a.id.as_str(), a)).collect();
-        let legs: Vec<&ReportPosting> = legs.iter().collect();
-        let shares: Vec<&ReportShare> = shares.iter().collect();
-        self.portion(&account_legs(&legs, &accounts), &shares)
-            .is_some()
-    }
-
     /// Whether the viewer sees an entry that has category legs, and how much of it: `None`
     /// when out of view. `accounts` are its account legs on known accounts, in posting order
     /// (none: the entry is in no view); `shares` its live shares.
@@ -186,51 +166,6 @@ mod tests {
         assert_eq!((sum(&a), sum(&b)), (5, 5));
         assert_eq!(a[0].minor + b[0].minor, 5);
         assert_eq!(a[1].minor + b[1].minor, 5);
-    }
-
-    /// A list sees an entry as the reports count it: my unshared expense, and a partner-paid
-    /// one I hold a member share of, are in Personal; their unshared one, and a shared one I
-    /// hold no member share of, are not; Household sees every shared entry.
-    #[test]
-    fn sees_entry_follows_the_report_rule() {
-        use crate::ledger::Leg;
-        let personal = |id: &str, owner: &str| ReportAccount {
-            id: id.into(),
-            kind: super::super::AccountKind::Checking,
-            scope: Scope::Personal {
-                owner: owner.into(),
-            },
-        };
-        let accounts = [personal("mine", "me"), personal("theirs", "them")];
-        let legs = |account: &str| {
-            [
-                (Leg::Account(account.into()), -10),
-                (Leg::Category("food".into()), 10),
-            ]
-            .map(|(leg, minor)| ReportPosting {
-                entry_id: "e".into(),
-                entry_date: "2026-12-01".into(),
-                opening_balance: false,
-                leg,
-                amount: clp(minor),
-            })
-        };
-        let share = |member: &str| ReportShare {
-            entry_id: "e".into(),
-            holder: ShareHolder::Member(member.into()),
-            amount: clp(5),
-        };
-        let viewer = |view| Viewer {
-            view,
-            me: "me".into(),
-        };
-        let personal_view = viewer(View::Personal);
-        assert!(personal_view.sees_entry(&legs("mine"), &accounts, &[]));
-        assert!(!personal_view.sees_entry(&legs("theirs"), &accounts, &[]));
-        let both = [share("them"), share("me")];
-        assert!(personal_view.sees_entry(&legs("theirs"), &accounts, &both));
-        assert!(!personal_view.sees_entry(&legs("mine"), &accounts, &[share("them")]));
-        assert!(viewer(View::Household).sees_entry(&legs("theirs"), &accounts, &both));
     }
 
     proptest! {
