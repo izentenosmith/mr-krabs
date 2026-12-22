@@ -464,6 +464,7 @@ export const en: Messages<typeof esCL> = {
       filter: "Member",
       all: "Everyone",
       noRows: "No transactions match this filter.",
+      joined: "{{filter}} · {{member}}",
     },
   },
   budget: {

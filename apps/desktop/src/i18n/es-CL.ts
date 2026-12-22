@@ -467,6 +467,7 @@ export const esCL = {
       filter: "Miembro",
       all: "Todos",
       noRows: "No hay movimientos con este filtro.",
+      joined: "{{filter}} · {{member}}",
     },
   },
   budget: {

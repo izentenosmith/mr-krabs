@@ -43,9 +43,12 @@ export interface DrillDown {
 
 export interface TransactionsPageProps {
   accountId?: string;
+  /** The member filter (`?memberId=`, DEC-201 Q6): entries attributed to that member. */
+  memberId?: string;
   filter?: TxFilter;
   drillDown?: DrillDown;
   onAccountIdChange: (accountId: string | undefined, options?: { replace?: boolean }) => void;
+  onMemberIdChange?: (memberId: string | undefined, options?: { replace?: boolean }) => void;
   /** Removes the drill-down from the URL, keeping the account filter (DEC-61). */
   onClearDrillDown?: () => void;
 }
@@ -62,9 +65,11 @@ type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) &
 
 export function TransactionsPage({
   accountId,
+  memberId,
   filter = NO_FILTER,
   drillDown,
   onAccountIdChange,
+  onMemberIdChange,
   onClearDrillDown,
 }: TransactionsPageProps) {
   const { t } = useTranslation();
@@ -77,9 +82,9 @@ export function TransactionsPage({
   const { accounts, accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
     useTxDialogData();
   const list = useInfiniteQuery({
-    queryKey: [...txListKey, { accountId, ...filter }],
+    queryKey: [...txListKey, { accountId, memberId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view: VIEW, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view: VIEW, accountId, memberId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -111,7 +116,10 @@ export function TransactionsPage({
         : firstLoad(trees.expense) || firstLoad(trees.income)
           ? undefined
           : t("tx.someCategory");
-  const lineShown = !!onClearDrillDown && (categoryId !== undefined ? category !== undefined : period !== undefined);
+  const members = household.status === "ready" ? household.members : undefined;
+  const member = memberId === undefined ? undefined : members?.find((m) => m.id === memberId)?.displayName;
+  const drillShown = categoryId !== undefined ? category !== undefined : period !== undefined;
+  const lineShown = !!onClearDrillDown && (drillShown || member !== undefined);
   const clearDrillDown = () => {
     onClearDrillDown?.();
     title.current?.focus(); // the line goes away: focus isn't lost with it
@@ -127,6 +135,11 @@ export function TransactionsPage({
   useEffect(() => {
     if (unknownAccount) onAccountIdChange(undefined, { replace: true });
   }, [unknownAccount, onAccountIdChange]);
+  // The same for a member id the household doesn't have.
+  const unknownMember = memberId !== undefined && members !== undefined && member === undefined;
+  useEffect(() => {
+    if (unknownMember) onMemberIdChange?.(undefined, { replace: true });
+  }, [unknownMember, onMemberIdChange]);
 
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
   const txDelete = useTxDelete();
@@ -215,12 +228,39 @@ export function TransactionsPage({
           <option value="">{t("tx.allAccounts")}</option>
           <AccountOptions accounts={accountOptions} />
         </select>
+        {members && members.length > 1 && onMemberIdChange && (
+          <>
+            <label htmlFor="tx-member" className="sr-only">
+              {t("tx.member.filter")}
+            </label>
+            <select
+              id="tx-member"
+              value={memberId ?? ""}
+              onChange={(e) => onMemberIdChange(e.target.value || undefined)}
+              className="border-input focus-visible:ring-ring/50 h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+            >
+              <option value="">{t("tx.member.all")}</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}
         </Button>
       </header>
-      {lineShown && <DrillDownLine category={category} period={period} onClear={clearDrillDown} />}
+      {lineShown && (
+        <DrillDownLine
+          category={drillShown ? category : undefined}
+          period={drillShown ? period : undefined}
+          member={member}
+          onClear={clearDrillDown}
+        />
+      )}
       {supportFailure && !notAvailable && (
         // One alert for every failed load; its retry retries them all (F43).
         <LoadError
@@ -241,6 +281,12 @@ export function TransactionsPage({
         supportFailure ? null : (
           <LoadError error={list.error} onRetry={() => void list.refetch()} />
         )
+      ) : rows.length === 0 && member !== undefined ? (
+        <StateBlock icon={Inbox} title={t("tx.member.noRows")}>
+          <Button variant="ghost" size="sm" onClick={clearDrillDown}>
+            {t("tx.clearFilter")}
+          </Button>
+        </StateBlock>
       ) : rows.length === 0 ? (
         <StateBlock icon={Inbox} title={t("tx.emptyTitle")} body={t("tx.emptyBody")} />
       ) : (
@@ -250,7 +296,7 @@ export function TransactionsPage({
           loadingMore={list.isFetchingNextPage}
           onLoadMore={() => void loadMore()}
           onOpen={(row) => void open(row)}
-          members={household.status === "ready" ? household.members : undefined}
+          members={members}
         />
       )}
       {dialog && (
