@@ -569,6 +569,7 @@ impl App {
                 .collect(),
             receivables: self.receivable_ids()?.into_iter().collect(),
             shares: self.store.entry_shares()?,
+            me: self.store.local_member_id()?,
         })
     }
 
@@ -844,11 +845,33 @@ pub(crate) struct Names {
     pub(crate) categories: BTreeMap<String, String>,
     pub(crate) receivables: BTreeSet<String>,
     pub(crate) shares: Vec<EntryShareRow>,
+    /// This device's member, whose share a row shows (DEC-207).
+    pub(crate) me: Option<String>,
 }
 
 impl Names {
     fn of(map: &BTreeMap<String, String>, id: &str) -> String {
         map.get(id).cloned().unwrap_or_default()
+    }
+
+    fn is_shared(&self, entry_id: &str) -> bool {
+        self.shares.iter().any(|s| s.entry_id == entry_id)
+    }
+
+    /// My share of a shared entry, the sum of my member shares (DEC-207: the row keeps the
+    /// full amount); `None` when the entry is not shared.
+    fn my_share(&self, entry_id: &str) -> Result<Option<MoneyDto>, ApiError> {
+        let mut mine: Option<Money> = None;
+        for s in self.shares.iter().filter(|s| s.entry_id == entry_id) {
+            let amount = share_money(s)?;
+            let sum = mine.unwrap_or_else(|| Money::zero(amount.currency));
+            mine = Some(if s.member_id.is_some() && s.member_id == self.me {
+                sum.checked_add(amount).map_err(ApiError::internal)?
+            } else {
+                sum
+            });
+        }
+        Ok(mine.map(MoneyDto::from_money))
     }
 }
 
@@ -921,9 +944,9 @@ pub(crate) fn tx_row(
         },
         payer_member_id: entry.payer_member_id.clone(),
         attributed_member_id: entry.attributed_member_id.clone(),
-        is_shared: names.shares.iter().any(|s| s.entry_id == entry.id),
+        is_shared: names.is_shared(&entry.id),
         is_settlement: false,
-        my_share: None,
+        my_share: names.my_share(&entry.id)?,
     })
 }
 
@@ -977,11 +1000,11 @@ fn installment_row(
         status: status_of(parts.account)?,
         installments: Some(installments),
         fx_amounts: None,
-        payer_member_id: None,
+        payer_member_id: entry.payer_member_id.clone(),
         attributed_member_id: None,
-        is_shared: false,
+        is_shared: names.is_shared(&entry.id),
         is_settlement: false,
-        my_share: None,
+        my_share: names.my_share(&entry.id)?,
     })
 }
 

@@ -15,8 +15,8 @@ use mrk_money::{Currency, Money, parse_percent_es_cl};
 use mrk_store::{AccountRow, EntryFilter, EntryRow, EntryShareRow, ParticipantRow};
 
 use crate::api::{
-    self, CategoryTxInput, PercentDto, ShareDto, ShareMode, SplitDto, SplitPreviewDto,
-    SplitPreviewInput, SplitPreviewPartDto, View,
+    self, CategoryTxInput, PercentDto, RemainderKind, ShareDto, ShareMode, SplitDto,
+    SplitPreviewDto, SplitPreviewInput, SplitPreviewPartDto, View,
 };
 use crate::household::NAME_MAX;
 use crate::reports::report_share;
@@ -357,7 +357,17 @@ impl App {
         Ok(SplitPreviewDto {
             total: MoneyDto::from_money(total),
             parts,
-            remainder: MoneyDto::from_money(remainder),
+            // Unsigned, with the side it falls on (X-200 a): > 0 missing, < 0 over.
+            remainder_kind: match remainder.minor.signum() {
+                1 => Some(RemainderKind::Missing),
+                -1 => Some(RemainderKind::Over),
+                _ => None,
+            },
+            remainder: MoneyDto::from_money(if remainder.minor < 0 {
+                remainder.checked_neg().map_err(ApiError::internal)?
+            } else {
+                remainder
+            }),
             is_valid,
         })
     }

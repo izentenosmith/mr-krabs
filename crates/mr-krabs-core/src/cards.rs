@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use mrk_domain::card::{
     self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
 };
-use mrk_domain::{LegStatus, Posting, validate_balanced, validate_civil_date};
+use mrk_domain::{EntryKind, LegStatus, Posting, validate_balanced, validate_civil_date};
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
@@ -18,6 +18,7 @@ use crate::api::{
     InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
     MoneyInput, PercentDto, TxDetailDto, TxKind, UpcomingCardDueDto, UpcomingInstallmentDto,
 };
+use crate::shares::{share_row, split_error};
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
     posting_row, wire,
@@ -230,6 +231,22 @@ impl App {
                 "the card is archived",
             ));
         }
+        // A shared purchase (C0b, D0 Q-4): its members' shares sum to the card leg, price
+        // plus interest, so a friend cannot take a part of it here.
+        let split = match &input.split {
+            Some(split) => {
+                let (payer, planned) =
+                    self.plan_split(&c.card, EntryKind::Expense, c.plan.total, split)?;
+                if !planned.external_total.is_zero() {
+                    return Err(split_error(
+                        "notWithInstallments",
+                        "an installment purchase is shared between members only",
+                    ));
+                }
+                Some((payer, planned.shares))
+            }
+            None => None,
+        };
         let budget_mode = match input.budget_mode {
             Some(m) => m,
             None => self.household_budget_mode()?,
@@ -265,7 +282,7 @@ impl App {
             kind: INSTALLMENT_PURCHASE.into(),
             description: description.unwrap_or_default(),
             memo: memo.unwrap_or_default(),
-            payer_member_id: None,
+            payer_member_id: split.as_ref().map(|(payer, _)| payer.clone()),
             attributed_member_id: None,
             deleted: false,
             // An installment purchase never pays a recurring occurrence (M4).
@@ -297,6 +314,9 @@ impl App {
                 w.insert_installment(i, vis)?;
             }
             w.insert_installment_entry(&entry, &plan.id, &rows, vis)?;
+            for share in split.iter().flat_map(|(_, shares)| shares) {
+                w.insert_share(&share_row(&entry.id, share), vis)?;
+            }
             // Every balance must stay representable (as `ensure_balances`).
             self.balances().map(|_| ())
         })?;
@@ -351,9 +371,13 @@ impl App {
             status: crate::transactions::status_of(parts.account)?,
             deleted: entry.deleted,
             recurring_rule_id: None,
-            payer_member_id: None,
+            payer_member_id: entry.payer_member_id.clone(),
             attributed_member_id: None,
-            split: None,
+            split: self.split_dto(
+                &self.shares_of(&entry.id)?,
+                total,
+                entry.payer_member_id.as_deref(),
+            )?,
             is_settlement: false,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),

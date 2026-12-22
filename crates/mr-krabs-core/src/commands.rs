@@ -916,16 +916,18 @@ mod tests {
                 if input["type"] == "transfer" {
                     calls.push(("tx_update", json!({ "id": id, "input": input })));
                 }
-                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, so its
-                // `split` waits for K1; everything else here is VALIDATION.
-                let expected = if input["type"] == "installment_purchase" && *key == "split" {
-                    ErrorCode::NotImplemented
-                } else {
-                    ErrorCode::Validation
-                };
+                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, and K1 built
+                // it: this one is paid from a household card, so its `split` is VALIDATION on
+                // `split`, as every other extra here is VALIDATION.
                 for (name, args) in calls {
                     let e = dispatch(&mut app, name, args).unwrap_err();
-                    assert_eq!(e.code, expected, "{name} {input}: {e}");
+                    assert_eq!(e.code, ErrorCode::Validation, "{name} {input}: {e}");
+                    if input["type"] == "installment_purchase" && *key == "split" {
+                        assert!(
+                            e.fields.as_ref().is_some_and(|f| f.contains_key("split")),
+                            "{e:?}"
+                        );
+                    }
                 }
             }
         }
@@ -1051,8 +1053,8 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// REQ-200 (F2): every M3 guard still on an existing command (R1's, V1's) runs before any
-    /// lookup or check:
+    /// REQ-200 (F2): every M3 guard still on an existing command (R1's and the budget lens)
+    /// runs before any lookup or check:
     /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
     /// out-of-range horizon, an empty name), before onboarding and after.
     #[test]
@@ -1067,13 +1069,6 @@ mod tests {
                     "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
                     "startDate": "bad", "split": split
                 } }),
-            ),
-            (
-                "tx_create",
-                json!({ "input": { "type": "installment_purchase", "accountId": "nope",
-                                   "categoryId": "nope", "price": clp("1.000"),
-                                   "installments": 0, "installmentAmount": clp("0"),
-                                   "date": "bad", "split": split } }),
             ),
             (
                 "budget_copy_month",
