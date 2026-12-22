@@ -973,7 +973,7 @@ describe("U2 remediation", () => {
     fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
     const focused = document.activeElement;
     await act(async () => answer.reject(partInvalid(2, "externalZero")));
-    expect(await d.findByText(zero)).toBeInTheDocument();
+    expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
     expect(document.activeElement).toBe(focused);
   });
 
@@ -1131,5 +1131,114 @@ describe("U2 remediation", () => {
     expect(remove).toHaveFocus();
     fireEvent.click(remove);
     expect(api.tx.delete).toHaveBeenCalledTimes(1);
+  });
+
+  // ---------- tyr-verdict round 2: remediation slices ----------
+
+  it("F42 a part refusal that arrives after Compartir was turned off shows the form-level split message", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
+    await act(async () => answer.reject(partInvalid(2, "externalZero")));
+    expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
+  });
+
+  it("F54 a refusal naming a member unchecked during the save shows form-level, not under the unchecked row", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" }));
+    await act(async () => answer.reject(partInvalid(1, "invalidAmount")));
+    expect(await within(await d.findByRole("alert")).findByText("Monto no válido")).toBeInTheDocument();
+    expect(person(d, "Pedro Prueba").queryByText("Monto no válido")).toBeNull();
+  });
+
+  it("F54 a refusal naming two parts, one removed during the save, shows both messages", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
+    await act(async () =>
+      answer.reject(
+        new ApiError("VALIDATION", "x", { "split.parts.1": "errors.field.invalidAmount", "split.parts.2": "errors.field.externalZero" }),
+      ),
+    );
+    const alert = within(await d.findByRole("alert"));
+    expect(alert.getByText("Monto no válido")).toBeInTheDocument();
+    expect(alert.getByText(zero)).toBeInTheDocument();
+  });
+
+  it("F43 while a save is in flight, clicking Eliminar does not delete", async () => {
+    api.tx.update.mockReturnValueOnce(new Promise(() => {}));
+    const d = await openShared();
+    await d.findByRole("switch", { name: "Compartir" });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    await pause(50);
+    expect(api.tx.delete).not.toHaveBeenCalled();
+  });
+
+  it("F47 members failed: Guardar on a Gasto from a personal card sends nothing", async () => {
+    api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    renderPage();
+    const d = await openNew();
+    fill(d, "Cuenta", "pa");
+    fill(d, "Categoría", "c1");
+    fill(d, "Monto", "30.000");
+    fill(d, "Fecha", "2026-12-20");
+    await d.findByText("No se pudieron cargar los miembros.");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await pause(50);
+    expect(api.tx.create).not.toHaveBeenCalled();
+  });
+
+  it("F47 members pending: Guardar on a filled En cuotas sends nothing", async () => {
+    api.app.bootstrap.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    const d = await openNew();
+    fireEvent.click(d.getByRole("radio", { name: "En cuotas" }));
+    fill(d, "Tarjeta", "pa");
+    fill(d, "Categoría", "c1");
+    fill(d, "Precio", "600.000");
+    fill(d, "Cuotas", "6");
+    fill(d, "Valor cuota", "104.500");
+    fill(d, "Fecha de compra", "2026-12-20");
+    await waitFor(() => expect(api.installment.preview).toHaveBeenCalled());
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await pause(50);
+    expect(api.tx.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["outOfRange", "Está fuera del rango permitido"],
+    ["invalid", "Valor no válido"],
+    ["percentNotHundred", "Revisa los datos ingresados."],
+  ])("F57 a whole-split refusal (%s) shows its field copy, or the generic VALIDATION copy without one", async (reason, text) => {
+    api.tx.create.mockRejectedValue(splitInvalid(reason));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await within(await d.findByRole("alert")).findByText(text)).toBeInTheDocument();
+  });
+
+  it("F59 picking a friend in Montos fijos moves focus to that row's Monto", async () => {
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, "Montos fijos"));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    fireEvent.change(parts(d).getByRole("combobox", { name: "Nombre" }), { target: { value: "jav" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Javiera Prueba" }));
+    await waitFor(() => expect(person(d, "Javiera Prueba").getByRole("textbox", { name: "Monto" })).toHaveFocus());
   });
 });

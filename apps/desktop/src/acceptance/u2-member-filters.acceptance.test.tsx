@@ -3,7 +3,7 @@
 // Resumen spending card's "Miembro" select (pages/dashboard.md "M3"). Through the whole App
 // against a mocked `api`; one test per criterion of the worktree's `.workflow/brief.md`.
 import { createMemoryHistory } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type BootstrapDto, type BreakdownDto, type MemberDto, type MoneyDto } from "@mr-krabs/api-client";
 
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
@@ -75,6 +75,9 @@ beforeEach(() => {
   api.category.tree.mockResolvedValue([]);
 });
 afterEach(() => vi.clearAllMocks());
+
+/** Resumen's "Gastos por grupo" card. */
+const spendingCard = () => within(screen.getByRole("combobox", { name: "Miembro" }).closest("section")!);
 
 function renderAt(url: string) {
   const history = createMemoryHistory({ initialEntries: [url] });
@@ -219,7 +222,9 @@ describe("U2 member filters — remediation", () => {
     await screen.findByRole("button", { name: "Nuevo" });
     expect(screen.queryByText("Filtrado por Pedro Prueba")).toBeNull();
     await act(async () => tree.resolve([]));
-    expect(await screen.findByText(/noviembre 2026 · Pedro Prueba/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("Filtrado por una categoría que ya no existe · noviembre 2026 · Pedro Prueba"),
+    ).toBeInTheDocument();
   });
 
   it("F33 an unknown ?memberId= is never sent to tx_list and leaves the URL with history replaced", async () => {
@@ -238,6 +243,7 @@ describe("U2 member filters — remediation", () => {
     fireEvent.click(screen.getByRole("button", { name: /mes anterior/i }));
     await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ from: "2026-10" })));
     expect(screen.queryByText("$600")).toBeNull();
+    expect(spendingCard().getByText("Cargando…")).toBeInTheDocument();
   });
 
   it("F36 with a member and a period drill-down, the filter line joins both with ' · '", async () => {
@@ -248,7 +254,10 @@ describe("U2 member filters — remediation", () => {
   it("F37 the member empty state's Quitar filtro clears the member from the URL", async () => {
     const history = renderAt("/transactions?memberId=m-2");
     await screen.findByText("No hay movimientos con este filtro.");
-    fireEvent.click(screen.getAllByRole("button", { name: "Quitar filtro" }).at(-1)!);
+    const line = screen.getByText("Filtrado por Pedro Prueba").parentElement!;
+    const own = screen.getAllByRole("button", { name: "Quitar filtro" }).filter((b) => !line.contains(b));
+    expect(own).toHaveLength(1);
+    fireEvent.click(own[0]!);
     await waitFor(() => expect(history.location.search).not.toContain("memberId"));
   });
 
@@ -270,5 +279,48 @@ describe("U2 member filters — remediation", () => {
     fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Nuevo" })).toBeNull());
     expect(await screen.findByRole("combobox", { name: "Miembro" })).toHaveValue("");
+  });
+
+  // ---------- tyr-verdict round 2: remediation slices ----------
+
+  it("F48 returning to Resumen from Transacciones does not ask app_bootstrap again", async () => {
+    renderAt("/transactions");
+    await screen.findByRole("button", { name: "Nuevo" });
+    await waitFor(() => expect(api.tx.list).toHaveBeenCalled());
+    const calls = api.app.bootstrap.mock.calls.length;
+    fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
+    await screen.findByText("$600");
+    expect(api.app.bootstrap.mock.calls.length).toBe(calls);
+  });
+
+  it("F47 opening a card page from Resumen does not ask app_bootstrap again", async () => {
+    const history = renderAt("/");
+    await screen.findByText("$600");
+    const calls = api.app.bootstrap.mock.calls.length;
+    act(() => history.push("/cards/c-1"));
+    await waitFor(() => expect(screen.queryByText("$600")).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.app.bootstrap.mock.calls.length).toBe(calls);
+  });
+
+  it("F49 while a member change is asked over a kept empty answer, the empty state names the answer's member", async () => {
+    api.report.spending.mockResolvedValue(noSpending);
+    renderAt("/");
+    const select = await screen.findByRole("combobox", { name: "Miembro" });
+    await waitFor(() => expect(spendingCard().getByText("No hay montos en este período.")).toBeInTheDocument());
+    api.report.spending.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.change(select, { target: { value: "m-2" } });
+    await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: "m-2" })));
+    expect(spendingCard().getByText("No hay montos en este período.")).toBeInTheDocument();
+    expect(screen.queryByText(/atribuidos a Pedro Prueba/)).toBeNull();
+  });
+
+  it("F51 with one member, ?memberId= is not sent, not named and is dropped from the URL", async () => {
+    api.app.bootstrap.mockResolvedValue(boot([ana]));
+    const history = renderAt("/transactions?memberId=m-1");
+    await waitFor(() => expect(history.location.search).not.toContain("memberId"));
+    await waitFor(() => expect(api.tx.list).toHaveBeenCalled());
+    expect(api.tx.list.mock.calls.every(([q]) => q.memberId === undefined)).toBe(true);
+    expect(screen.queryByText("Filtrado por Ana Prueba")).toBeNull();
   });
 });
