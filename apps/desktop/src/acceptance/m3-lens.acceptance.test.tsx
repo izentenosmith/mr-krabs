@@ -52,6 +52,21 @@ const accountsFor = (view: View): AccountSummaryDto[] =>
           account("h1", "Cuenta Hogar", "checking", "$2"),
         ];
 
+const upcomingItem = (name: string) => ({
+  type: "occurrence" as const,
+  ruleId: `r-${name}`,
+  ruleName: name,
+  kind: "bill" as const,
+  date: "2026-11-25",
+  windowEnd: "2026-11-25",
+  currency: "CLP",
+  expected: null,
+  overdue: false,
+  actionable: true,
+  ruleNextDate: "2026-11-25",
+});
+const answer = (...names: string[]) => ({ items: names.map(upcomingItem), excluded: [], converted: [] });
+
 beforeEach(() => {
   localStorage.clear();
   void i18n.changeLanguage("es-CL");
@@ -159,20 +174,6 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
   });
 
   it("L5 (DEC-229) Próximos never renders a previous lens's answer", async () => {
-    const upcomingItem = (name: string) => ({
-      type: "occurrence" as const,
-      ruleId: `r-${name}`,
-      ruleName: name,
-      kind: "bill" as const,
-      date: "2026-11-25",
-      windowEnd: "2026-11-25",
-      currency: "CLP",
-      expected: null,
-      overdue: false,
-      actionable: true,
-      ruleNextDate: "2026-11-25",
-    });
-    const answer = (name: string) => ({ items: [upcomingItem(name)], excluded: [], converted: [] });
     const mine = deferred<ReturnType<typeof answer>>();
     api.report.upcoming.mockImplementation(({ view }: { view?: View }) =>
       view === "personal" ? mine.promise : Promise.resolve(answer(view === "household" ? "Regla Hogar" : "Regla Todo")),
@@ -182,6 +183,8 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     fireEvent.click(await lensItem("personal"));
     await waitFor(() => expect(lastView(api.report.upcoming)).toBe("personal"));
     expect(screen.queryByText("Regla Todo")).not.toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Próximos" });
+    expect(within(card).getByText("Cargando…")).toBeInTheDocument();
     fireEvent.click(await lensItem("household"));
     expect(await screen.findByText("Regla Hogar")).toBeInTheDocument();
     await act(async () => mine.resolve(answer("Regla tardía Mío")));
@@ -307,6 +310,23 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(row).toHaveFocus();
     expect(api.tx.list.mock.calls.length).toBe(calls);
+  });
+
+  it("L7 (DEC-229): ⌘1 with focus on a Próximos row moves focus to the page title, and the new lens's rows never take it back", async () => {
+    const mine = deferred<ReturnType<typeof answer>>();
+    api.report.upcoming.mockImplementation(({ view }: { view?: View }) =>
+      view === "personal" ? mine.promise : Promise.resolve(answer("Regla Uno", "Regla Dos")),
+    );
+    renderApp("/");
+    await screen.findByText("Regla Dos");
+    const row = screen.getByText("Regla Dos").closest<HTMLElement>("[data-upcoming]")!;
+    act(() => row.focus());
+    cmd("1", row);
+    const title = screen.getByRole("heading", { level: 2, name: "Resumen" });
+    await waitFor(() => expect(title).toHaveFocus());
+    await act(async () => mine.resolve(answer("Regla Mía Uno", "Regla Mía Dos")));
+    expect(await screen.findByText("Regla Mía Dos")).toBeInTheDocument();
+    expect(title).toHaveFocus();
   });
 
   it("L7 (DEC-229): ⌘1 with focus in Próximos, now a region that swaps, moves focus to the page title", async () => {
