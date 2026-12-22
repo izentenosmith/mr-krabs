@@ -1726,3 +1726,34 @@ fn f03_restore_refuses_a_shared_entry_whose_account_changed_scope_or_owner() {
     env.ok("tx_restore", json!({ "id": id }));
     assert_eq!(shares(&env.get(&id)).len(), 2);
 }
+
+/// F4: a friend-split expense that pays a recurring rule leaves the rule readable: its last
+/// paid occurrence is the card leg's 15 000, and report_upcoming still answers.
+#[test]
+fn f04_a_friend_split_paying_a_rule_leaves_the_rule_readable() {
+    let mut env = Env::new("f04");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let rule = env.ok(
+        "recurring_upsert",
+        json!({ "input": {
+            "name": "Super", "kind": "bill",
+            "template": { "type": "expense", "accountId": card, "categoryId": food() },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 21 },
+            "startDate": "2026-11-21",
+            "amount": { "mode": "exact", "amount": clp("15.000") }
+        } }),
+    );
+    let mut input = shared(
+        &card,
+        "15.000",
+        equal(vec![m(&me), m(&partner), friend("Ana")]),
+    );
+    input["recurringLink"] = json!({ "ruleId": rule["id"] });
+    let id = env.create(input);
+    let listed = env.ok("recurring_list", json!({}));
+    assert_eq!(listed[0]["lastPaid"]["entryId"], json!(id));
+    assert_eq!(minor(&listed[0]["lastPaid"]["amount"]), 15_000);
+    env.ok("report_upcoming", json!({ "query": { "days": 30 } }));
+}

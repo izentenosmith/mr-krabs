@@ -1016,6 +1016,8 @@ impl App {
             .filter(|p| !p.deleted)
             .map(stored_leg)
             .collect::<Result<_, _>>()?;
+        // A friend split's receivable leg folds back into its category leg first (F4).
+        let legs = self.folded(&legs)?;
         let (account_leg, counter) = roles(&legs).map_err(ApiError::internal)?;
         let on_rule_account = [account_leg, counter]
             .into_iter()
