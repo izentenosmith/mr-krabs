@@ -1,0 +1,46 @@
+# shellcheck shell=bash disable=SC2016,SC2034  # sourced by run.sh; literal $ patterns and shared OUT/CODE/T are intended
+# Tiny assertion helpers for the release-tooling tests (bash 3.2, macOS /bin/bash).
+# Sourced by each *.test.sh; run.sh runs every test_* function in a fresh subshell.
+
+RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$RELEASE_DIR/../.." && pwd)"
+
+# run <cmd...>: runs a command, capturing stdout+stderr in $OUT and the exit code in $CODE.
+run() {
+  OUT="$("$@" 2>&1)"
+  CODE=$?
+}
+
+fail() {
+  echo "    FAIL: $*" >&2
+  [ -n "${OUT+x}" ] && printf '    output (exit %s):\n%s\n' "$CODE" "$(printf '%s\n' "$OUT" | sed 's/^/      | /')" >&2
+  exit 1
+}
+
+assert_code() { [ "$CODE" = "$1" ] || fail "expected exit $1, got $CODE${2:+ — $2}"; }
+assert_nonzero() { [ "$CODE" != 0 ] || fail "expected a non-zero exit${1:+ — $1}"; }
+assert_out_has() {
+  case "$OUT" in *"$1"*) ;; *) fail "output lacks: $1" ;; esac
+}
+assert_out_lacks() {
+  case "$OUT" in *"$1"*) fail "output must not contain: $1" ;; esac
+}
+assert_eq() { [ "$1" = "$2" ] || fail "expected [$2], got [$1]${3:+ — $3}"; }
+
+# mktmp: sets $T to a fresh temp dir, removed when the test's subshell exits.
+# Call it directly (not in $(...)), so the trap belongs to the test's subshell.
+mktmp() {
+  T="$(mktemp -d "${TMPDIR:-/tmp}/mrk-release-test.XXXXXX")"
+  T="$(cd "$T" && pwd -P)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$T'" EXIT
+}
+
+# version_tree <dir> <cargo> <package.json> <tauri.conf>: a fixture tree with the three
+# version fields check-version.sh reads, laid out as in the repo.
+version_tree() {
+  mkdir -p "$1/apps/desktop/src-tauri"
+  printf '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "%s"\nedition = "2024"\n\n[workspace.dependencies]\nfoo = { version = "9.9.9" }\n' "$2" >"$1/Cargo.toml"
+  printf '{\n  "name": "@mr-krabs/desktop",\n  "version": "%s",\n  "dependencies": { "x": "1.2.3" }\n}\n' "$3" >"$1/apps/desktop/package.json"
+  printf '{\n  "productName": "Mr Krabs",\n  "version": "%s",\n  "identifier": "cl.mrkrabs.app"\n}\n' "$4" >"$1/apps/desktop/src-tauri/tauri.conf.json"
+}
