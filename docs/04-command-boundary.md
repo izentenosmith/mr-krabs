@@ -85,7 +85,10 @@ entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
 `NOT_IMPLEMENTED` when a new M3 input field is present until K1 builds it. Errors (DEC-203 Q11):
 `VALIDATION` for a fixed split that does not sum (on `split`, the key naming `missing` or `over`; the amount comes from `split_preview`, never the error: Q-household-commands-5 → A, DEC-202 Q9), a split with no second person or with no member (`noSecondPerson`, `noMember`: D0 Q-10, F181), shares on a
 household account, an income or a transfer, an unknown member, an external participant at 0, and a
-settlement that is not between two members' personal accounts in one currency with amount > 0;
+settlement that is not between two members' personal accounts in one currency with amount > 0.
+A split error about one part is keyed `split.parts.<i>`, `i` its index in the parts sent
+(`externalZero`, `invalidPercent`, `invalidAmount`, `valueRequired`, `negative`,
+`unknownParticipant`, `invalidName`; X-206, M1/DEC-6); every other split refusal stays on `split`;
 `CONFLICT` for a third member, a scope or owner change of an account with shared entries,
 deleting an entry whose external share is reimbursed, a `tx_update` that removes or changes
 a reimbursed share, and a `tx_update` that moves a shared entry to the other member's account
