@@ -234,31 +234,14 @@ function CreateDialog({ folder, onDone, onCancel, returnFocus }: FlowProps & { f
       onCancel={onCancel}
       returnFocus={returnFocus}
       title={t("backup.createTitle")}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!write.busy) void submit(e);
-      }}
+      onSubmit={submit}
     >
       <p className="text-sm">{t("backup.folder", { name: lastSegment(folder) })}</p>
       <Field label={t("backup.passphrase")} error={message(formState.errors.passphrase?.message)}>
-        <input
-          type="password"
-          autoComplete="new-password"
-          className={controlClass}
-          readOnly={write.busy}
-          aria-disabled={write.busy || undefined}
-          {...register("passphrase")}
-        />
+        <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("passphrase")} />
       </Field>
       <Field label={t("backup.passphraseRepeat")} error={message(formState.errors.repeat?.message)}>
-        <input
-          type="password"
-          autoComplete="new-password"
-          className={controlClass}
-          readOnly={write.busy}
-          aria-disabled={write.busy || undefined}
-          {...register("repeat")}
-        />
+        <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("repeat")} />
       </Field>
       <Unrecoverable />
       {write.error && <FocusedError key={write.error.n} code={write.error.code} />}
@@ -311,20 +294,10 @@ function RestoreDialog({ file, onDone, onCancel, returnFocus }: FlowProps & { fi
         e.preventDefault();
         cancelRef.current?.focus();
       }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!write.busy) void submit(e);
-      }}
+      onSubmit={submit}
     >
       <Field label={t("backup.passphrase")} error={fieldMessage(t, formState.errors.passphrase?.message)}>
-        <input
-          type="password"
-          autoComplete="current-password"
-          className={controlClass}
-          readOnly={write.busy}
-          aria-disabled={write.busy || undefined}
-          {...register("passphrase")}
-        />
+        <PassphraseInput busy={write.busy} autoComplete="current-password" {...register("passphrase")} />
       </Field>
       <Unrecoverable small />
       {write.error && <FocusedError key={write.error.n} code={write.error.code} />}
@@ -337,6 +310,19 @@ function RestoreDialog({ file, onDone, onCancel, returnFocus }: FlowProps & { fi
         cancelRef={cancelRef}
       />
     </PassphraseDialog>
+  );
+}
+
+/** A passphrase field: read-only while a write runs, never natively disabled (R4). */
+function PassphraseInput({ busy, ...props }: { busy: boolean } & React.ComponentProps<"input">) {
+  return (
+    <input
+      type="password"
+      className={controlClass}
+      readOnly={busy}
+      aria-disabled={busy || undefined}
+      {...props}
+    />
   );
 }
 
@@ -356,7 +342,7 @@ function PassphraseDialog({
   description?: string;
   alert?: boolean;
   onOpenAutoFocus?: (e: Event) => void;
-  onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit: () => Promise<void>;
   children: ReactNode;
 }) {
   return (
@@ -376,7 +362,12 @@ function PassphraseDialog({
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <form onSubmit={onSubmit} noValidate aria-busy={busy || undefined} className="grid gap-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy) void onSubmit();
+          }}
+          noValidate aria-busy={busy || undefined} className="grid gap-4">
           {children}
         </form>
       </DialogContent>
