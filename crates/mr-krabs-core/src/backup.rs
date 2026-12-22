@@ -451,6 +451,14 @@ fn check_and_migrate(candidate: &Path, header: &Header) -> Result<u32, ApiError>
     {
         return Err(invalid("the backup database has broken references"));
     }
+    // ADR-0002: a Mr Krabs database never holds triggers or views.
+    if store
+        .sql_logic_object_count()
+        .map_err(|_| invalid("the backup database cannot be read"))?
+        > 0
+    {
+        return Err(invalid("the backup database holds triggers or views"));
+    }
     store
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;

@@ -570,6 +570,42 @@ async fn edge_invalid_payloads_are_refused_as_invalid() {
     refused_restore(&f, &no_magic, PASS, "BACKUP_INVALID").await;
 }
 
+/// F1 (ADR-0002): a backup whose database holds a trigger or a view is not a Mr Krabs database
+/// → BACKUP_INVALID, and SQL logic never reaches the live file.
+#[tokio::test]
+async fn edge_restore_refuses_a_database_with_triggers_or_views() {
+    let f = fixture("b1-sqllogic").await;
+    let folder = backups_dir(&f);
+    let health = post(&f.app, "app_health", json!({})).await;
+    let header = json!({
+        "format": 1,
+        "schemaVersion": latest_schema(&health),
+        "appVersion": health["version"].clone(),
+    });
+    let (file, _) = backup(&f, &folder).await;
+    let src = f.dir.0.join("plain.sqlite");
+    std::fs::write(
+        &src,
+        age_decrypt(split(&std::fs::read(&file).unwrap()).1, PASS),
+    )
+    .unwrap();
+
+    for (name, edit) in [
+        (
+            "trigger.mrkbackup",
+            "CREATE TRIGGER zero_members AFTER INSERT ON member \
+             BEGIN UPDATE member SET display_name = ''; END;",
+        ),
+        (
+            "view.mrkbackup",
+            "CREATE VIEW member_names AS SELECT display_name FROM member;",
+        ),
+    ] {
+        let logic = forge(&folder, name, &header, &edited_copy(&src, &f.dir.0, edit));
+        refused_restore(&f, &logic, PASS, "BACKUP_INVALID").await;
+    }
+}
+
 /// DEC-907: a backup passphrase needs at least 8 Unicode scalar values. 7 (here 14 bytes) →
 /// VALIDATION with nothing written; exactly 8 is accepted; restore does not check the length.
 #[tokio::test]
