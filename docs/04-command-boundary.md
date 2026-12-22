@@ -89,6 +89,7 @@ settlement that is not between two members' personal accounts in one currency wi
 A split error about one part is keyed `split.parts.<i>`, `i` its index in the parts sent
 (`externalZero`, `invalidPercent`, `invalidAmount`, `valueRequired`, `negative`,
 `unknownParticipant`, `invalidName`, `invalidPart`, `unknownMember`; X-206, M1/DEC-6); every other split refusal stays on `split`;
+`split_preview` checks a split the way the commit does: an error about one part is the same keyed `VALIDATION`, and a split not complete as a whole (missing/over, percent not 100, no second person, no member, the household keeping no part) answers `isValid: false` where the commit refuses it (F5, F15);
 `VALIDATION` with `notAllowed` on the account field (`accountId`, `fromAccountId`, `toAccountId`) for an entry a user enters (`tx_create`, `tx_update`, FX, a recurring template) that names a "Por cobrar" account: it is app-owned, and only a split's receivable leg posts to it (F2, K1 remediation);
 `CONFLICT` for a third member, a scope or owner change of an account with shared entries,
 deleting an entry whose external share is reimbursed, a `tx_update` that removes or changes

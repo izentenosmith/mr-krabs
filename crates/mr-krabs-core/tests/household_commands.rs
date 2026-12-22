@@ -1757,3 +1757,74 @@ fn f04_a_friend_split_paying_a_rule_leaves_the_rule_readable() {
     assert_eq!(minor(&listed[0]["lastPaid"]["amount"]), 15_000);
     env.ok("report_upcoming", json!({ "query": { "days": 30 } }));
 }
+
+/// The preview input for `split` of `amount` paid from `account`.
+fn preview(account: &str, amount: &str, split: Value) -> Value {
+    json!({ "input": { "accountId": account, "amount": clp(amount), "split": split } })
+}
+
+/// F5: a friend's fixed part at 0 is an error about one part, so split_preview answers it as
+/// tx_create does, VALIDATION with `split.parts.<i>` = `externalZero`; a split that only falls
+/// short stays `isValid: false`.
+#[test]
+fn f05_split_preview_keys_a_friend_at_zero_as_tx_create_does() {
+    let mut env = Env::new("f05");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let at_zero = fixed(vec![
+        valued(m(&me), "10.000"),
+        valued(m(&partner), "5.000"),
+        valued(friend("Ana"), "0"),
+    ]);
+    let want = Some("errors.field.externalZero".to_owned());
+    let e = env.err(
+        "tx_create",
+        json!({ "input": shared(&card, "15.000", at_zero.clone()) }),
+    );
+    assert_eq!(
+        e.fields.unwrap_or_default().get("split.parts.2").cloned(),
+        want,
+        "create"
+    );
+    let before = env.state();
+    let e = env.err("split_preview", preview(&card, "15.000", at_zero));
+    assert_eq!(e.code, ErrorCode::Validation, "{e}");
+    assert_eq!(
+        e.fields.unwrap_or_default().get("split.parts.2").cloned(),
+        want,
+        "preview"
+    );
+    assert_eq!(env.state(), before);
+    // Contrast: a split that falls short is incomplete, not an error.
+    let short = fixed(vec![valued(m(&me), "10.000"), valued(m(&partner), "4.000")]);
+    let p = env.ok("split_preview", preview(&card, "15.000", short));
+    assert_eq!(p["isValid"], false);
+    assert_eq!(p["remainderKind"], "missing");
+}
+
+/// F15: split_preview's `isValid` agrees with the commit: a split where the household keeps no
+/// part (me 0, Ana everything) is `isValid: false` and tx_create refuses it; me 5 000 / Ana
+/// 10 000 is valid and commits.
+#[test]
+fn f15_split_preview_is_valid_only_when_tx_create_accepts() {
+    let mut env = Env::new("f15");
+    let me = env.me();
+    let _partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let none_kept = fixed(vec![valued(m(&me), "0"), valued(friend("Ana"), "15.000")]);
+    let p = env.ok("split_preview", preview(&card, "15.000", none_kept.clone()));
+    assert_eq!(p["isValid"], false, "{p}");
+    let e = env.err(
+        "tx_create",
+        json!({ "input": shared(&card, "15.000", none_kept) }),
+    );
+    assert_eq!(e.code, ErrorCode::Validation, "{e}");
+    let kept = fixed(vec![
+        valued(m(&me), "5.000"),
+        valued(friend("Ana"), "10.000"),
+    ]);
+    let p = env.ok("split_preview", preview(&card, "15.000", kept.clone()));
+    assert_eq!(p["isValid"], true, "{p}");
+    env.create(shared(&card, "15.000", kept));
+}

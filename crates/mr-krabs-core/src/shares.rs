@@ -5,7 +5,7 @@
 
 use mrk_domain::report::Scope;
 use mrk_domain::{
-    EntryKind, JournalEntry, Participant, Posting, Remaining, Share, ShareError, ShownMode,
+    EntryKind, JournalEntry, Participant, Posting, Remaining, Share, ShareError, ShownMode, Split,
     SplitInput, normalize_name, part_hints, payer_of, remaining, shown_mode, split,
     with_receivable,
 };
@@ -24,6 +24,15 @@ use crate::{ApiError, App, ErrorCode, MoneyDto};
 pub(crate) const RECEIVABLE: &str = "receivable";
 /// The name core gives a receivable it creates.
 const RECEIVABLE_NAME: &str = "Por cobrar";
+
+/// A split as [`App::check_split`] leaves it: the parts resolved, and the computed shares or
+/// why the split is not complete yet.
+struct CheckedSplit {
+    payer: String,
+    domain: SplitInput,
+    new_participants: Vec<ParticipantRow>,
+    outcome: Result<Split, ApiError>,
+}
 
 /// What an expense or income carries besides its two legs.
 #[derive(Default)]
@@ -130,12 +139,9 @@ impl App {
         total: Money,
         input: &api::SplitInput,
     ) -> Result<(String, PlannedSplit), ApiError> {
-        let scope = paying_scope(account);
-        let payer = payer_of(kind, &scope).map_err(share_error)?;
-        let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
-        let (domain_input, new_participants) = self.resolve(input, total)?;
-        let computed = split(total, &payer, &members, &domain_input)
-            .map_err(|e| split_refused(e, &domain_input))?;
+        let checked = self.check_split(account, kind, total, input)?;
+        let (payer, new_participants) = (checked.payer, checked.new_participants);
+        let computed = checked.outcome?;
         let receivable = if computed.external_total.is_zero() {
             None
         } else {
@@ -150,6 +156,44 @@ impl App {
                 receivable,
             },
         ))
+    }
+
+    /// Checks a split of `total` paid from `account` the one way both `split_preview` and the
+    /// commit do (N2, F5, F15). An error about one part, or a malformed split, is the outer
+    /// error; a split that is not complete as a whole (missing/over, percent not 100, no second
+    /// person, no member, the household keeping no part) is the inner one, which the preview
+    /// answers as `isValid: false` and the commit refuses.
+    fn check_split(
+        &self,
+        account: &AccountRow,
+        kind: EntryKind,
+        total: Money,
+        input: &api::SplitInput,
+    ) -> Result<CheckedSplit, ApiError> {
+        let scope = paying_scope(account);
+        let payer = payer_of(kind, &scope).map_err(share_error)?;
+        let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
+        let (domain, new_participants) = self.resolve(input, total)?;
+        let outcome = match split(total, &payer, &members, &domain) {
+            Ok(s) if s.member_total.is_zero() && !s.external_total.is_zero() => Err(split_error(
+                "noHouseholdPart",
+                "the household keeps no part",
+            )),
+            Ok(s) => Ok(s),
+            Err(
+                e @ (ShareError::FixedMismatch { .. }
+                | ShareError::PercentNotHundred { .. }
+                | ShareError::NoSecondPerson
+                | ShareError::NoMember),
+            ) => Err(split_refused(e, &domain)),
+            Err(e) => return Err(split_refused(e, &domain)),
+        };
+        Ok(CheckedSplit {
+            payer,
+            domain,
+            new_participants,
+            outcome,
+        })
     }
 
     /// The split as typed, with friends resolved to ids: an existing one by id or by name
@@ -318,21 +362,9 @@ impl App {
                 "the amount must be positive",
             ));
         }
-        let scope = paying_scope(&account);
-        let payer = payer_of(EntryKind::Expense, &scope).map_err(share_error)?;
-        let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
-        let (domain, _) = self.resolve(&input.split, total)?;
-        let is_valid = match split(total, &payer, &members, &domain) {
-            Ok(_) => true,
-            Err(
-                ShareError::FixedMismatch { .. }
-                | ShareError::PercentNotHundred { .. }
-                | ShareError::NoSecondPerson
-                | ShareError::NoMember
-                | ShareError::ExternalZero(_),
-            ) => false,
-            Err(e) => return Err(split_refused(e, &domain)),
-        };
+        let checked = self.check_split(&account, EntryKind::Expense, total, &input.split)?;
+        let (payer, domain) = (checked.payer, checked.domain);
+        let is_valid = checked.outcome.is_ok();
         let hints = part_hints(total, &payer, &domain).map_err(share_error)?;
         let remainder = match remaining(total, &domain).map_err(share_error)? {
             Remaining::None => Money::zero(total.currency),
