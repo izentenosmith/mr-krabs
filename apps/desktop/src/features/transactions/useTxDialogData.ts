@@ -47,7 +47,7 @@ export function useTxDialogData() {
   );
   // M3: the members (Compartir, Pagó, Atribuir a) and the friends the split offers by name. A
   // failed `participant_list` offers no names; the combobox still takes a new one.
-  const bootstrap = useBootstrap();
+  const bootstrap = useBootstrap({ refetchOnMount: false });
   const participants = useQuery({ queryKey: ["participants"], queryFn: () => api.participant.list() });
   const household = useMemo<HouseholdState>(
     () =>

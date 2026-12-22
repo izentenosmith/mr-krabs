@@ -89,7 +89,7 @@ export function DashboardPage() {
   });
   // The spending card's member filter (dashboard.md "Member filter", DEC-201 Q6): its own
   // state, not URL state; with fewer than two members it is not offered and asks for everyone.
-  const boot = useBootstrap();
+  const boot = useBootstrap({ refetchOnMount: false });
   const members = boot.data?.members ?? [];
   const [memberId, setMemberId] = useState<string>();
   const member = members.length > 1 ? members.find((m) => m.id === memberId) : undefined;
