@@ -474,6 +474,9 @@ function TxForm({
     ...(splitPreview.status === "invalid" && !splitPreview.busy ? partErrors(splitPreview.fields, split, payerId) : {}),
     ...savePartErrors,
   };
+  // The split on screen now: a refusal answers the split that was sent, which may have changed.
+  const latestSplit = useRef(split);
+  latestSplit.current = split;
   const changeSplit = (next: SplitState) => {
     setSavePartErrors({});
     setSplit(next);
@@ -523,7 +526,11 @@ function TxForm({
     } catch (raw) {
       const error = ApiError.from(raw);
       const reason = error.code === "VALIDATION" ? splitReason(error) : undefined;
-      const refusedParts = error.code === "VALIDATION" && split.on ? partErrors(error.fields, split, payerId) : {};
+      const named = error.code === "VALIDATION" && split.on ? partErrors(error.fields, split, payerId) : {};
+      const refusedParts = Object.fromEntries(
+        Object.entries(named).filter(([key]) => latestSplit.current.rows.some((r) => r.key === key)),
+      );
+      const goneReason = Object.values(named)[0]?.replace(/^errors\.field\./, "");
       if (Object.keys(refusedParts).length > 0) {
         // A part Rust names: its message under its row, focus on its input (transactions.md Focus).
         setSavePartErrors(refusedParts);
@@ -534,6 +541,9 @@ function TxForm({
       } else if (reason === "notAnExpense") {
         setTypeError("errors.field.notAnExpense");
         focusType();
+      } else if (goneReason) {
+        // The part it names was removed while saving: the message in the form, no focus move.
+        setSplitMessage(wholeSplitMessage(goneReason));
       } else if (reason) {
         // Whole-split refusals: the message in the form, focus stays on Guardar (transactions.md Focus).
         setSplitMessage(wholeSplitMessage(reason));
