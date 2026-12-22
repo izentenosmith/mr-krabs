@@ -10,6 +10,8 @@ import { categoryOptions } from "./categoryOptions";
 import type { CategoryOptions, HouseholdState } from "./TxDialog";
 
 // M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
+
+/** While `participant_list` has no answer: one identity, so `household` stays memoized. */
 const NO_PARTICIPANTS: never[] = [];
 
 /** One kind's live category tree for the picker (REQ-13). */
