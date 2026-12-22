@@ -25,6 +25,7 @@ import type {
 
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -1142,9 +1143,12 @@ describe("U2 remediation", () => {
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
+    const share = d.getByRole("switch", { name: "Compartir" });
+    act(() => share.focus());
+    fireEvent.click(share);
     await act(async () => answer.reject(partInvalid(2, "externalZero")));
     expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
+    expect(share).toHaveFocus();
   });
 
   it("F54 a refusal naming a member unchecked during the save shows form-level, not under the unchecked row", async () => {
@@ -1154,10 +1158,13 @@ describe("U2 remediation", () => {
     const d = await sharedExpense();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" }));
+    const takesPart = person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" });
+    act(() => takesPart.focus());
+    fireEvent.click(takesPart);
     await act(async () => answer.reject(partInvalid(1, "invalidAmount")));
     expect(await within(await d.findByRole("alert")).findByText("Monto no válido")).toBeInTheDocument();
     expect(person(d, "Pedro Prueba").queryByText("Monto no válido")).toBeNull();
+    expect(takesPart).toHaveFocus();
   });
 
   it("F54 a refusal naming two parts, one removed during the save, shows both messages", async () => {
@@ -1240,5 +1247,113 @@ describe("U2 remediation", () => {
     fireEvent.change(parts(d).getByRole("combobox", { name: "Nombre" }), { target: { value: "jav" } });
     fireEvent.click(await screen.findByRole("option", { name: "Javiera Prueba" }));
     await waitFor(() => expect(person(d, "Javiera Prueba").getByRole("textbox", { name: "Monto" })).toHaveFocus());
+  });
+
+  // ---------- tyr-verdict round 3 and Q-ui-split-editor-5: remediation slices ----------
+
+  it("F64 a refusal naming a part whose row was removed and re-added during the save shows in the form alert", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    const name = parts(d).getByRole("combobox", { name: "Nombre" });
+    fireEvent.change(name, { target: { value: "Tomás Prueba" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    await act(async () => answer.reject(partInvalid(2, "externalZero")));
+    expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
+  });
+
+  it("F73 a part reason without copy shows the generic VALIDATION copy in the form alert", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
+    await act(async () => answer.reject(partInvalid(2, "someNewReason")));
+    const alert = within(await d.findByRole("alert"));
+    expect(alert.getByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(alert.queryByText("Revisa este campo")).toBeNull();
+  });
+
+  it("F65 the form alert shows each distinct message once", async () => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
+    await act(async () =>
+      answer.reject(
+        new ApiError("VALIDATION", "x", { "split.parts.1": "errors.field.someNewReason", "split.parts.2": "errors.field.otherNewReason" }),
+      ),
+    );
+    const alert = within(await d.findByRole("alert"));
+    expect(alert.getAllByText("Revisa los datos ingresados.")).toHaveLength(1);
+  });
+
+  it("F67 Guardar on Transferencia clears an earlier split alert", async () => {
+    api.tx.create.mockRejectedValueOnce(splitInvalid("percentNotHundred"));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await within(await d.findByRole("alert")).findByText("Revisa los datos ingresados.");
+    fireEvent.click(d.getByRole("radio", { name: "Transferencia" }));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await pause(50);
+    expect(d.queryByText("Revisa los datos ingresados.")).toBeNull();
+  });
+
+  it("F44 while a save is in flight, Eliminar is aria-disabled with the R4 locked look", async () => {
+    api.tx.update.mockReturnValueOnce(new Promise(() => {}));
+    const d = await openShared();
+    await d.findByRole("switch", { name: "Compartir" });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
+    const remove = d.getByRole("button", { name: "Eliminar" });
+    expect(remove).toHaveAttribute("aria-disabled", "true");
+    expect(remove).toHaveClass("aria-disabled:opacity-50", "aria-disabled:pointer-events-none");
+  });
+
+  it("AC12 marks: a shared row shows its payer's dot and initial hidden from AT; an attributed row shows its member's dot", async () => {
+    api.tx.list.mockResolvedValue({
+      items: [
+        row("s1", { description: "Cena Prueba", isShared: true, payerMemberId: "m-2", amount: money("−$30.000") }),
+        row("t1", { description: "Farmacia Prueba", attributedMemberId: "m-1" }),
+        row("u1", { description: "Luz Prueba" }),
+      ],
+      nextCursor: null,
+    });
+    renderPage();
+    const dotOf = (el: HTMLElement) => el.querySelector("span[aria-hidden].rounded-full");
+    const shared = await screen.findByRole("row", { name: /Cena Prueba/ });
+    expect(dotOf(shared)).toHaveClass("bg-member-b");
+    expect(within(shared).getByText("P")).toHaveAttribute("aria-hidden", "true");
+    const attributed = screen.getByRole("row", { name: /Farmacia Prueba/ });
+    expect(dotOf(attributed)).toHaveClass("bg-member-a");
+    expect(dotOf(screen.getByRole("row", { name: /Luz Prueba/ }))).toBeNull();
+    await expectNoAxeViolations();
+  });
+
+  it.each(["Partes iguales", "Porcentaje", "Montos fijos"])("AC20 axe: the dialog with Compartir on in %s", async (name) => {
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, name));
+    await expectNoAxeViolations(screen.getByRole("dialog"));
+  });
+
+  it("AC20 axe: the dialog with a friend row and a VALIDATION shown", async () => {
+    api.tx.create.mockRejectedValueOnce(partInvalid(2, "externalZero"));
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await d.findByText(zero);
+    await expectNoAxeViolations(screen.getByRole("dialog"));
   });
 });

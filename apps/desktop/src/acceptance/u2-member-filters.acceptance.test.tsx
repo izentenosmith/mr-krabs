@@ -9,6 +9,8 @@ import { ApiError, type BootstrapDto, type BreakdownDto, type MemberDto, type Mo
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { setShownMonth } from "@/features/period/usePeriod";
 
+import { expectNoAxeViolations } from "@/test/axe";
+
 import { household, renderApp, testQueryClient } from "./harness";
 
 const api = vi.hoisted(() => ({
@@ -322,5 +324,26 @@ describe("U2 member filters — remediation", () => {
     await waitFor(() => expect(api.tx.list).toHaveBeenCalled());
     expect(api.tx.list.mock.calls.every(([q]) => q.memberId === undefined)).toBe(true);
     expect(screen.queryByText("Filtrado por Ana Prueba")).toBeNull();
+  });
+
+  // ---------- tyr-verdict round 3: remediation slices ----------
+
+  it("F72 a kept empty answer for Pedro, while Ana is asked, still names Pedro", async () => {
+    api.report.spending.mockResolvedValue(noSpending);
+    renderAt("/");
+    const select = await screen.findByRole("combobox", { name: "Miembro" });
+    fireEvent.change(select, { target: { value: "m-2" } });
+    expect(await spendingCard().findByText("No hay gastos atribuidos a Pedro Prueba en este período.")).toBeInTheDocument();
+    api.report.spending.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.change(select, { target: { value: "m-1" } });
+    await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: "m-1" })));
+    expect(spendingCard().getByText("No hay gastos atribuidos a Pedro Prueba en este período.")).toBeInTheDocument();
+  });
+
+  it("AC20 axe: Resumen with two members and the Miembro select shown", async () => {
+    renderAt("/");
+    await screen.findByRole("combobox", { name: "Miembro" });
+    await screen.findByText("$600");
+    await expectNoAxeViolations();
   });
 });
