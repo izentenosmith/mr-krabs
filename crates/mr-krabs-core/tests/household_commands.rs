@@ -2227,3 +2227,48 @@ fn f27_a_reimbursed_share_cannot_move_to_another_friend() {
     assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
     assert_eq!(env.state(), before);
 }
+
+/// F20 (DEC-202 Q10): a typed friend's name that differs from a stored one only by a
+/// zero-width or combining character is that friend, not a new one; a name with no visible
+/// character answers VALIDATION on its part and writes nothing.
+#[test]
+fn f20_invisible_characters_do_not_make_a_new_friend() {
+    let mut env = Env::new("f20");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
+    for look_alike in ["An\u{200B}a", "Ana\u{FEFF}", "A\u{301}na"] {
+        env.create(shared(
+            &card,
+            "10.000",
+            equal(vec![m(&me), friend(look_alike)]),
+        ));
+    }
+    let friends = env.participants();
+    assert_eq!(friends.len(), 1, "{friends:?}");
+    let before = env.state();
+    for blank in ["\u{200B}", "\u{200B}\u{FEFF} ", "\u{301}"] {
+        let e = env.err(
+            "tx_create",
+            json!({ "input": shared(&card, "10.000", equal(vec![m(&me), friend(blank)])) }),
+        );
+        field(&e, ErrorCode::Validation, "split.parts.1");
+    }
+    assert_eq!(env.state(), before);
+}
+
+/// F23: split_preview of 10 000 named friends answers within one second.
+#[test]
+fn f23_a_ten_thousand_part_preview_answers_within_a_second() {
+    let mut env = Env::new("f23");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let mut parts = vec![m(&me)];
+    parts.extend((0..10_000).map(|i| friend(&format!("Amigo {i}"))));
+    let args = preview(&card, "100.010.000", equal(parts));
+    let started = std::time::Instant::now();
+    let p = env.ok("split_preview", args);
+    let took = started.elapsed();
+    assert_eq!(p["parts"].as_array().unwrap().len(), 10_001);
+    assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
+}

@@ -169,17 +169,23 @@ impl Store {
 
     /// Every posting (live or deleted) of the given entries, by entry then id.
     pub fn postings_of(&self, entry_ids: &[String]) -> Result<Vec<PostingRow>> {
-        if entry_ids.is_empty() {
-            return Ok(Vec::new());
+        // SQLite binds at most 32 766 parameters a statement: the ids go in sorted chunks, so
+        // the rows still come in `(entry_id, id)` order however many there are (F24).
+        let mut ids: Vec<&String> = entry_ids.iter().collect();
+        ids.sort();
+        ids.dedup();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(POSTINGS_OF_CHUNK) {
+            let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {POSTING_COLS} FROM posting WHERE entry_id IN ({}) \
+                 ORDER BY entry_id, id",
+                marks.join(", ")
+            ))?;
+            for row in stmt.query_map(rusqlite::params_from_iter(chunk), posting_row)? {
+                rows.push(row?);
+            }
         }
-        let marks: Vec<String> = (1..=entry_ids.len()).map(|i| format!("?{i}")).collect();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {POSTING_COLS} FROM posting WHERE entry_id IN ({}) ORDER BY entry_id, id",
-            marks.join(", ")
-        ))?;
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(entry_ids), posting_row)?
-            .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
     }
 
@@ -218,6 +224,9 @@ impl Store {
 /// categories, from those categories' live legs (`ix_posting_category`), bound as `?11…`.
 /// `?9` is the attributed member; `?10` widens the scope to the entries that member holds a
 /// share of.
+/// Ids per `postings_of` statement, well under SQLite's 32 766 bound parameters.
+const POSTINGS_OF_CHUNK: usize = 500;
+
 fn page_sql(by_account: bool, categories: Option<usize>) -> String {
     let account = if by_account {
         "e.id IN (SELECT p.entry_id FROM posting p \
@@ -365,6 +374,15 @@ mod tests {
         // Candidates come from the account's legs; no walk over every entry by date.
         assert!(!p.contains("SCAN e"), "{p}");
         assert!(p.contains("ix_posting_account"), "{p}");
+    }
+
+    /// F24: more entry ids than SQLite binds in one statement still answer, in order.
+    #[test]
+    fn postings_of_answers_past_sqlites_parameter_bound() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.migrate().unwrap();
+        let ids: Vec<String> = (0..33_000).map(|i| format!("e{i:05}")).collect();
+        assert!(s.postings_of(&ids).unwrap().is_empty());
     }
 
     #[test]

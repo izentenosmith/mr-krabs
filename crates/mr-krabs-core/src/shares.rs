@@ -3,6 +3,8 @@
 //! computed by `mrk_domain::share`; its attribution (DEC-201 Q6); and the split read back.
 //! Every amount is computed in `mrk-domain`; core only loads rows, resolves ids and stores.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use mrk_domain::report::Scope;
 use mrk_domain::{
     EntryKind, JournalEntry, Participant, Posting, Remaining, Share, ShareError, ShownMode, Split,
@@ -206,41 +208,48 @@ impl App {
         let currency = Currency::built_in(total.currency.as_str())
             .ok_or_else(|| ApiError::internal("a stored currency is built in"))?;
         let stored = self.store.participants()?;
+        // Looked up once, not per part: 10 000 named parts stay linear (F23).
+        let known_ids: BTreeSet<&str> = stored.iter().map(|s| s.id.as_str()).collect();
+        let mut by_key: BTreeMap<String, String> = BTreeMap::new();
+        for s in &stored {
+            by_key
+                .entry(participant_key(&s.name))
+                .or_insert_with(|| s.id.clone());
+        }
         let mut new: Vec<ParticipantRow> = Vec::new();
         let mut people = Vec::with_capacity(input.parts.len());
         for (i, p) in input.parts.iter().enumerate() {
             let who = match (&p.member_id, &p.participant_id, &p.new_participant_name) {
                 (Some(m), None, None) => Participant::Member(m.clone()),
                 (None, Some(id), None) => {
-                    if check_id(id).is_err() || !stored.iter().any(|s| &s.id == id) {
+                    if check_id(id).is_err() || !known_ids.contains(id.as_str()) {
                         return Err(part_error(i, "unknownParticipant", "no such participant"));
                     }
                     Participant::External(id.clone())
                 }
                 (None, None, Some(name)) => {
                     let name = name.trim();
-                    if name.is_empty() || name.chars().count() > NAME_MAX {
+                    let key = participant_key(name);
+                    // A name with no visible character is no name (F20).
+                    if key.is_empty() || name.chars().count() > NAME_MAX {
                         return Err(part_error(
                             i,
                             "invalidName",
                             "a participant name is required",
                         ));
                     }
-                    let key = normalize_name(name);
-                    let found = stored
-                        .iter()
-                        .chain(new.iter())
-                        .find(|s| normalize_name(&s.name) == key)
-                        .map(|s| s.id.clone());
-                    let id = found.unwrap_or_else(|| {
-                        let row = ParticipantRow {
-                            id: new_id(),
-                            name: name.to_owned(),
-                        };
-                        let id = row.id.clone();
-                        new.push(row);
-                        id
-                    });
+                    let id = by_key
+                        .entry(key)
+                        .or_insert_with(|| {
+                            let row = ParticipantRow {
+                                id: new_id(),
+                                name: name.to_owned(),
+                            };
+                            let id = row.id.clone();
+                            new.push(row);
+                            id
+                        })
+                        .clone();
                     Participant::External(id)
                 }
                 _ => {
@@ -610,4 +619,15 @@ pub(crate) fn share_error(e: ShareError) -> ApiError {
         ShareError::Money(_) => ("outOfRange", "the amount is out of range"),
     };
     split_error(reason, message)
+}
+
+/// The key a friend's name is matched by: the category-name key (case, accents, spaces)
+/// with invisible characters left out, so a name differing only by a zero-width or combining
+/// character is the same friend, and one with no visible character is empty (F20).
+fn participant_key(name: &str) -> String {
+    let visible: String = name
+        .chars()
+        .filter(|c| !matches!(c, '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{AD}'))
+        .collect();
+    normalize_name(&visible)
 }
