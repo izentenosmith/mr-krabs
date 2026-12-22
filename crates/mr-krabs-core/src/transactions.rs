@@ -156,21 +156,18 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            // DEC-109: an installment purchase is read-only; delete and re-enter it. Refused
+            // before the M3 guard, so a shared one is never "not implemented yet" (C0b F1).
+            if matches!(input, NewTxInput::InstallmentPurchase(_)) {
+                return Err(installment_not_editable());
+            }
             ensure_no_household_fields("tx_update", &input)?;
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
-            // DEC-109: an installment purchase is read-only; delete and re-enter it.
-            if entry.kind == INSTALLMENT_PURCHASE
-                || matches!(input, NewTxInput::InstallmentPurchase(_))
-            {
-                return Err(field_error(
-                    ErrorCode::Validation,
-                    "type",
-                    "notEditable",
-                    "an installment purchase cannot be edited",
-                ));
+            if entry.kind == INSTALLMENT_PURCHASE {
+                return Err(installment_not_editable());
             }
             // Locked before anything else: a reconciled entry answers CONFLICT whatever the
             // edit, header-only included (X-6 F1).
@@ -781,6 +778,7 @@ pub(crate) fn tx_row(
         attributed_member_id: None,
         is_shared: false,
         is_settlement: false,
+        my_share: None,
     })
 }
 
@@ -838,6 +836,7 @@ fn installment_row(
         attributed_member_id: None,
         is_shared: false,
         is_settlement: false,
+        my_share: None,
     })
 }
 
@@ -874,14 +873,27 @@ fn api_status(s: LegStatus) -> api::LegStatus {
     }
 }
 
-/// The M3 parts of an expense or income (`split`, `attributedMemberId`) answer
-/// `NOT_IMPLEMENTED` until K1 lands, before anything is read or written (REQ-200), rather than
-/// being ignored.
+/// DEC-109: an installment purchase is never edited, as an entry or as an edit's input.
+fn installment_not_editable() -> ApiError {
+    field_error(
+        ErrorCode::Validation,
+        "type",
+        "notEditable",
+        "an installment purchase cannot be edited",
+    )
+}
+
+/// The M3 parts of an expense or income (`split`, `attributedMemberId`) and a shared
+/// installment purchase answer `NOT_IMPLEMENTED` until K1 lands, before anything is read or
+/// written (REQ-200), rather than being ignored.
 fn ensure_no_household_fields(command: &str, input: &NewTxInput) -> Result<(), ApiError> {
     match input {
         NewTxInput::Expense(c) | NewTxInput::Income(c) if c.has_household_fields() => Err(
             ApiError::not_implemented(&format!("{command} with split or attributedMemberId")),
         ),
+        NewTxInput::InstallmentPurchase(i) if i.split.is_some() => Err(ApiError::not_implemented(
+            &format!("{command} with a shared installment purchase"),
+        )),
         _ => Ok(()),
     }
 }

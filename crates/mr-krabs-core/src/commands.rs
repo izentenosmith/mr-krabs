@@ -835,7 +835,8 @@ mod tests {
         )
         .unwrap();
         let bootstrap = dispatch(&mut app, "app_bootstrap", json!({})).unwrap();
-        assert_eq!(bootstrap["me"]["color"], Value::Null);
+        // C0b (X-200 b): household_create gives me `member_a`.
+        assert_eq!(bootstrap["me"]["color"], "member_a");
     }
 
     /// REQ-200 (F1): only an expense or income takes the M3 fields. A transfer, installment
@@ -897,13 +898,139 @@ mod tests {
                 if input["type"] == "transfer" {
                     calls.push(("tx_update", json!({ "id": id, "input": input })));
                 }
+                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, so its
+                // `split` waits for K1; everything else here is VALIDATION.
+                let expected = if input["type"] == "installment_purchase" && *key == "split" {
+                    ErrorCode::NotImplemented
+                } else {
+                    ErrorCode::Validation
+                };
                 for (name, args) in calls {
                     let e = dispatch(&mut app, name, args).unwrap_err();
-                    assert_eq!(e.code, ErrorCode::Validation, "{name} {input}: {e}");
+                    assert_eq!(e.code, expected, "{name} {input}: {e}");
                 }
             }
         }
+        // C0b F1 (DEC-109): an installment purchase is never edited, so `tx_update` with an
+        // installment input is VALIDATION `type: notEditable`, shared or not, before any
+        // lookup: an unknown id answers the same (C0b F11).
+        for (id, split) in [
+            (id.clone(), None),
+            (
+                id.clone(),
+                Some(json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] })),
+            ),
+            (json!("nope"), None),
+            (
+                json!("nope"),
+                Some(json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] })),
+            ),
+        ] {
+            let mut input = json!({ "type": "installment_purchase", "accountId": card,
+                "categoryId": food, "price": clp("12.000"), "installments": 3,
+                "installmentAmount": clp("4.000"), "date": "2026-12-01" });
+            if let Some(split) = split {
+                input["split"] = split;
+            }
+            let e =
+                dispatch(&mut app, "tx_update", json!({ "id": id, "input": input })).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Validation, "{input}: {e}");
+            assert_eq!(
+                e.fields
+                    .as_ref()
+                    .and_then(|f| f.get("type"))
+                    .map(String::as_str),
+                Some("errors.field.notEditable"),
+                "{e:?}"
+            );
+        }
         assert_eq!(m3_row_counts(&app), before);
+    }
+
+    /// C0b tracer (DEC-207): a list row keeps the entry's full amount and carries `myShare`,
+    /// my share of a shared row computed in Rust; null on an unshared row.
+    #[test]
+    fn list_rows_carry_my_share_and_keep_the_full_amount() {
+        let mut app = household_app();
+        let account = checking_account(&mut app);
+        let food = crate::seed::seed_id("expense.food.supermarket");
+        let expense = json!({ "type": "expense", "accountId": account, "categoryId": food,
+            "amount": { "amount": "15.000", "currency": "CLP" }, "date": "2026-12-01" });
+        dispatch(&mut app, "tx_create", json!({ "input": expense })).unwrap();
+        let page = dispatch(
+            &mut app,
+            "tx_list",
+            json!({ "query": { "view": "combined" } }),
+        )
+        .unwrap();
+        let row = &page["items"][0];
+        assert!(row.as_object().unwrap().contains_key("myShare"), "{row}");
+        assert_eq!(row["myShare"], Value::Null);
+        assert_eq!(row["amount"]["minor"], "-15000");
+    }
+
+    /// C0b (X-200 b): the household's creator holds `member_a`; the partner will get
+    /// `member_b` from `member_add` (K1).
+    #[test]
+    fn household_create_gives_me_member_a() {
+        let mut app = household_app();
+        let bootstrap = dispatch(&mut app, "app_bootstrap", json!({})).unwrap();
+        assert_eq!(bootstrap["me"]["color"], "member_a");
+    }
+
+    /// C0b (X-200 d, DEC-202 Q7, Q-m3-contract-2-1 A): `budget_copy_month` takes a lens.
+    /// Personal and household wait for their slice (NOT_IMPLEMENTED); Todo copies nothing
+    /// (VALIDATION on `view`); an unknown lens or key is VALIDATION; all write nothing.
+    /// Omitted, it copies as today.
+    #[test]
+    fn budget_copy_month_takes_a_lens() {
+        let mut app = household_app();
+        let food = crate::seed::seed_id("expense.food.supermarket");
+        dispatch(
+            &mut app,
+            "budget_set",
+            json!({ "input": { "period": "2026-11", "categoryId": food, "scope": "household",
+                               "amount": "100.000" } }),
+        )
+        .unwrap();
+        let copy = |view: Value| {
+            json!({ "input": { "from": "2026-11", "to": "2026-12",
+                                                    "view": view } })
+        };
+        let before = m3_row_counts(&app);
+        let lines_before = counts(&app, &["budget_line"]);
+        for (args, code) in [
+            (copy(json!("personal")), ErrorCode::NotImplemented),
+            (copy(json!("household")), ErrorCode::NotImplemented),
+            (copy(json!("combined")), ErrorCode::Validation),
+            (copy(json!("mine")), ErrorCode::Validation),
+            (
+                json!({ "input": { "from": "2026-11", "to": "2026-12", "nope": 1 } }),
+                ErrorCode::Validation,
+            ),
+        ] {
+            let e = dispatch(&mut app, "budget_copy_month", args.clone()).unwrap_err();
+            assert_eq!(e.code, code, "{args}: {e}");
+            if args["input"]["view"] == "combined" {
+                assert_eq!(
+                    e.fields
+                        .as_ref()
+                        .and_then(|f| f.get("view"))
+                        .map(String::as_str),
+                    Some("errors.field.notAllowed"),
+                    "{e:?}"
+                );
+            }
+        }
+        assert_eq!(m3_row_counts(&app), before);
+        assert_eq!(counts(&app, &["budget_line"]), lines_before);
+        let n = dispatch(
+            &mut app,
+            "budget_copy_month",
+            json!({ "input": { "from": "2026-11", "to": "2026-12" } }),
+        )
+        .unwrap();
+        assert_eq!(n, 1);
     }
 
     /// REQ-200 (F2): every M3 guard on an existing command runs before any lookup or check:
@@ -953,6 +1080,18 @@ mod tests {
             (
                 "report_upcoming",
                 json!({ "query": { "days": 0, "view": "personal" } }),
+            ),
+            (
+                "tx_create",
+                json!({ "input": { "type": "installment_purchase", "accountId": "nope",
+                                   "categoryId": "nope", "price": clp("1.000"),
+                                   "installments": 0, "installmentAmount": clp("0"),
+                                   "date": "bad", "split": split } }),
+            ),
+            (
+                "budget_copy_month",
+                json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
+                                   "view": "personal" } }),
             ),
         ];
         for mut app in [app(), household_app()] {

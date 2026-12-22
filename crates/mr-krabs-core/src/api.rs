@@ -492,12 +492,18 @@ pub struct BudgetCellDto {
 /// `budget_copy_month`: copies `from`'s live lines into `to` (both `YYYY-MM`), filling empty
 /// slots only, never overwriting (DEC-30 Q9). Household lines and my own personal lines are
 /// copied; lines of categories archived in effect or deleted are skipped. Answers the number
-/// of lines written.
+/// of lines written. No other key is accepted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetCopyInput {
     pub from: String,
     pub to: String,
+    /// The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
+    /// that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
+    /// (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
+    /// and my personal lines), so the M2 page is unchanged until it sends a lens.
+    #[specta(optional)]
+    pub view: Option<View>,
     /// Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
     /// Q9). `true` answers `VALIDATION` with `overwrite: errors.field.notAllowed` and writes
     /// nothing (Q-budget-commands-1).
@@ -812,7 +818,7 @@ pub struct RecurringLinkPatch {
 
 /// `installment_purchase`: one entry — card −(installments × installmentAmount), purchase
 /// category +price, interest category +(total − price) — and its schedule (DEC-102 Q5).
-/// No other key is accepted (`split`, `attributedMemberId` are `VALIDATION`, C0 F1).
+/// No other key is accepted (`attributedMemberId` is `VALIDATION`, C0 F1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstallmentPurchaseInput {
@@ -844,6 +850,10 @@ pub struct InstallmentPurchaseInput {
     pub description: Option<String>,
     #[specta(optional)]
     pub memo: Option<String>,
+    /// Shares the purchase between members and friends (DEC-202 Q7), as on an expense. The
+    /// shares sum to the entry's category-leg total: `price` plus interest (D0 Q-4).
+    #[specta(optional)]
+    pub split: Option<SplitInput>,
 }
 
 /// `fx_exchange`: `fromAmount` leaves `fromAccountId`, `toAmount` arrives in `toAccountId`
@@ -880,7 +890,8 @@ pub struct CategoryTxInput {
     #[specta(optional)]
     pub recurring_link: Option<RecurringLinkPatch>,
     /// Shares the expense between members and friends (DEC-200 Q3). On `tx_update` it
-    /// replaces the split: omitted = not shared (DEC-203 Q11, "edit resends the split").
+    /// replaces the split: omitted = not shared (DEC-203 Q11, "edit resends the split"). An
+    /// edit that removes or changes a share a friend has reimbursed is `CONFLICT` (Q11 (3)).
     #[specta(optional)]
     pub split: Option<SplitInput>,
     /// Whose expense an unshared expense is (DEC-201 Q6); never with `split`. On `tx_update`
@@ -971,9 +982,12 @@ pub struct TxRowDto {
     pub attributed_member_id: Option<String>,
     /// Whether the entry has shares (DEC-200 Q3).
     pub is_shared: bool,
-    /// A settlement between members or a reimbursement from a friend (DEC-201 Q4–Q5); its
-    /// `kind` stays `transfer` (ADR-0009).
+    /// A settlement between members (DEC-201 Q4); its `kind` stays `transfer` (ADR-0009). A
+    /// friend's reimbursement is not one: `false` (X-200 f).
     pub is_settlement: bool,
+    /// My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
+    /// `amount` stays the entry's full amount.
+    pub my_share: Option<MoneyDto>,
 }
 
 /// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
@@ -1015,7 +1029,8 @@ pub struct TxDetailDto {
     pub attributed_member_id: Option<String>,
     /// The shares of a shared expense; `null` when it is not shared.
     pub split: Option<SplitDto>,
-    /// A settlement or reimbursement (its `kind` stays `transfer`, ADR-0009).
+    /// A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
+    /// reimbursement is `false` (X-200 f).
     pub is_settlement: bool,
 }
 
@@ -1754,7 +1769,11 @@ pub enum AccountSystemRole {
     Receivable,
 }
 
-/// `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members.
+/// `member_add`: the partner, added on this Mac (DEC-200 Q1); exactly two members. The
+/// household's creator holds `member_a` (K1 writes it first where it is still null, Q-2 A).
+/// `color` must be the colour no member holds; a held colour is `VALIDATION` on `color`,
+/// never a swap or a silent change (X-200 b, Q-m3-contract-2-3 A). Only `member_update`
+/// swaps, when it picks the colour the other member holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemberInput {
@@ -1762,7 +1781,8 @@ pub struct MemberInput {
     pub color: MemberColor,
 }
 
-/// `member_update`: an omitted field is left unchanged.
+/// `member_update`: an omitted field is left unchanged. Choosing the colour the other member
+/// holds swaps both members' colours in one write (X-200 b).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemberUpdateInput {
@@ -1855,9 +1875,20 @@ pub struct SplitPreviewPartDto {
 pub struct SplitPreviewDto {
     pub total: MoneyDto,
     pub parts: Vec<SplitPreviewPartDto>,
-    /// `total` − Σ parts: > 0 is missing ("faltan $X"), < 0 is over, 0 when exact.
+    /// |`total` − Σ parts|, unsigned; `remainderKind` says which way (CLAUDE.md rule 5).
     pub remainder: MoneyDto,
+    /// `missing` when the parts fall short of `total` ("faltan $X"), `over` when they exceed
+    /// it; `null` when exact (X-200 a).
+    pub remainder_kind: Option<RemainderKind>,
     pub is_valid: bool,
+}
+
+/// Which way a split preview misses its total (X-200 a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemainderKind {
+    Missing,
+    Over,
 }
 
 /// A friend outside the household (FR-HH-08).
@@ -1881,6 +1912,9 @@ pub struct ParticipantRenameInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleSplitDto {
+    /// Derived in Rust from the stored weights, never stored: `equal` when the weights
+    /// reproduce an equal split, else `percent`; never `fixed` (D0 Q-4).
+    pub mode: ShareMode,
     pub parts: Vec<RuleSharePartDto>,
 }
 
@@ -1892,6 +1926,10 @@ pub struct RuleSharePartDto {
     pub participant_name: Option<String>,
     /// Basis points; the parts sum to 10000.
     pub weight: PercentDto,
+    /// The stored weight as the es-CL text a `percent` part takes (`SharePartInput.value`,
+    /// e.g. `"60"`, `"33,33"`), formatted in Rust from `weight` so editing the rule reopens
+    /// Porcentaje with the stored value; it parses back to the same basis points (D0 Q-7).
+    pub weight_text: String,
 }
 
 // ───────────────────────────── M3: settle-up ─────────────────────────────
@@ -1939,10 +1977,13 @@ pub struct SettleUpEntryDto {
     pub amount: MoneyDto,
 }
 
-/// What one friend owes in one currency, with the open shares a reimbursement can close.
+/// What one friend owes one member (the Por cobrar account's owner) in one currency, with the
+/// open shares a reimbursement can close: one row per friend, owner and currency (X-200 e).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReceivableDto {
+    /// Whose Por cobrar account holds these shares (DEC-201 Q5): the member who paid.
+    pub owner_member_id: String,
     pub participant_id: String,
     pub participant_name: String,
     pub currency: String,
@@ -1974,7 +2015,9 @@ pub struct SettlementInput {
 }
 
 /// `reimbursement_create`: a friend pays back whole shares of one currency into
-/// `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5).
+/// `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5). The shares must sit in one Por
+/// cobrar account (one owner, one `ReceivableDto`), else `VALIDATION` (X-200 e). The entry
+/// has `isSettlement: false` (X-200 f).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReimbursementInput {
@@ -2078,6 +2121,7 @@ mod tests {
                 attributed_member_id: None,
                 is_shared: false,
                 is_settlement: false,
+                my_share: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -2106,7 +2150,8 @@ mod tests {
               "payerMemberId": null,
               "attributedMemberId": null,
               "isShared": false,
-              "isSettlement": false
+              "isSettlement": false,
+              "myShare": null
             }
           ],
           "nextCursor": "opaque"
@@ -2809,6 +2854,7 @@ mod tests {
                 date: "2026-12-01".into(),
                 description: Some("Notebook".into()),
                 memo: Some("m".into()),
+                split: None,
             })
         );
         let x: NewTxInput = serde_json::from_value(json!({
@@ -3824,6 +3870,7 @@ mod tests {
                 percent: PercentDto::from_bp(3333),
             }],
             remainder: money("10000", "$10.000"),
+            remainder_kind: Some(RemainderKind::Missing),
             is_valid: false,
         };
         assert_eq!(
@@ -3836,8 +3883,28 @@ mod tests {
                     "percent": { "bp": 3333, "display": "33,3\u{a0}%" }
                 }],
                 "remainder": m("10000", "$10.000"),
+                "remainderKind": "missing",
                 "isValid": false
             })
+        );
+        let over = SplitPreviewDto {
+            remainder_kind: Some(RemainderKind::Over),
+            ..preview.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&over).unwrap()["remainderKind"],
+            "over"
+        );
+        let exact = SplitPreviewDto {
+            remainder: money("0", "$0"),
+            remainder_kind: None,
+            is_valid: true,
+            ..preview
+        };
+        let exact = serde_json::to_value(&exact).unwrap();
+        assert_eq!(
+            (&exact["remainder"], &exact["remainderKind"]),
+            (&m("0", "$0"), &serde_json::Value::Null)
         );
         let participant = ParticipantDto {
             id: "p".into(),
@@ -3849,18 +3916,21 @@ mod tests {
             json!({ "id": "p", "name": "Ana", "inUse": true })
         );
         let rule = RuleSplitDto {
+            mode: ShareMode::Percent,
             parts: vec![RuleSharePartDto {
                 member_id: Some("m1".into()),
                 participant_id: None,
                 participant_name: None,
                 weight: PercentDto::from_bp(6000),
+                weight_text: "60".into(),
             }],
         };
         assert_eq!(
             serde_json::to_value(&rule).unwrap(),
-            json!({ "parts": [{
+            json!({ "mode": "percent", "parts": [{
                 "memberId": "m1", "participantId": null, "participantName": null,
-                "weight": { "bp": 6000, "display": "60,0\u{a0}%" }
+                "weight": { "bp": 6000, "display": "60,0\u{a0}%" },
+                "weightText": "60"
             }] })
         );
         assert_eq!(
@@ -3899,6 +3969,7 @@ mod tests {
                 },
             ],
             receivables: vec![ReceivableDto {
+                owner_member_id: "m1".into(),
                 participant_id: "p".into(),
                 participant_name: "Ana".into(),
                 currency: "CLP".into(),
@@ -3928,7 +3999,7 @@ mod tests {
                       "amount": m("2500", "$2.500") }
                 ],
                 "receivables": [{
-                    "participantId": "p", "participantName": "Ana", "currency": "CLP",
+                    "ownerMemberId": "m1", "participantId": "p", "participantName": "Ana", "currency": "CLP",
                     "amount": m("5000", "$5.000"),
                     "shares": [{ "shareId": "s3", "entryId": "tx-1", "date": "2026-12-02",
                                  "description": "Supermercado", "amount": m("5000", "$5.000") }]

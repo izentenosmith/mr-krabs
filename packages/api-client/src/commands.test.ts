@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, createApi, type AccountInput, type Invoke, type NewTxInput } from "./index";
+import {
+  ApiError,
+  createApi,
+  type AccountInput,
+  type BudgetCopyInput,
+  type Invoke,
+  type NewTxInput,
+} from "./index";
 
 /** Records every invoke call; answers like a core stub that is not built yet. */
 function recorder() {
@@ -281,6 +288,18 @@ describe("M3 commands (C0, REQ-200)", () => {
     const shared = { ...expense, split } satisfies NewTxInput;
     const attributed = { ...expense, attributedMemberId: "m1" } satisfies NewTxInput;
     const owned = { ...account, scope: "personal", ownerMemberId: "m2" } satisfies AccountInput;
+    // C0b (X-200 c, d).
+    const sharedInstallment = {
+      type: "installment_purchase",
+      accountId: "c",
+      categoryId: "k",
+      price: { amount: "12.000", currency: "CLP" },
+      installments: 3,
+      installmentAmount: { amount: "4.000", currency: "CLP" },
+      date: "2026-12-01",
+      split,
+    } satisfies NewTxInput;
+    const lensCopy = { from: "2026-11", to: "2026-12", view: "personal" } satisfies BudgetCopyInput;
     await Promise.allSettled([
       api.tx.create(shared),
       api.tx.update("t", attributed),
@@ -288,6 +307,8 @@ describe("M3 commands (C0, REQ-200)", () => {
       api.tx.list({ view: "combined", memberId: "m1" }),
       api.report.spending({ from: "2026-12", to: "2026-12", view: "combined", memberId: "m1" }),
       api.report.upcoming({ days: 30, view: "personal" }),
+      api.tx.create(sharedInstallment),
+      api.budget.copyMonth(lensCopy),
     ]);
     expect(calls).toEqual([
       ["tx_create", { input: shared }],
@@ -299,6 +320,8 @@ describe("M3 commands (C0, REQ-200)", () => {
         { query: { from: "2026-12", to: "2026-12", view: "combined", memberId: "m1" } },
       ],
       ["report_upcoming", { query: { days: 30, view: "personal" } }],
+      ["tx_create", { input: sharedInstallment }],
+      ["budget_copy_month", { input: lensCopy }],
     ]);
   });
 });

@@ -505,6 +505,14 @@ fn req38_an_installment_purchase_is_read_only_and_deletes_and_restores_with_its_
     );
     assert_eq!(e.code, ErrorCode::Validation);
     assert_eq!(
+        e.fields
+            .as_ref()
+            .and_then(|f| f.get("type"))
+            .map(String::as_str),
+        Some("errors.field.notEditable"),
+        "{e:?}"
+    );
+    assert_eq!(
         env.ok("tx_get", json!({ "id": id }))["amount"]["minor"],
         "627000"
     );
