@@ -1,13 +1,16 @@
-import { ApiError } from "./errors";
 import {
   createHttpInvoke,
   createPromptOpenFile,
+  createPromptSaveFile,
   detectTransport,
   noOpenFile,
+  noSaveFile,
   tauriInvoke,
   tauriOpenFile,
+  tauriSaveFile,
   type Invoke,
   type OpenFile,
+  type SaveFile,
 } from "./transport";
 import type {
   AccountDetailDto,
@@ -99,7 +102,7 @@ export {
   type TransportKind,
 } from "./transport";
 
-export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
+export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile, saveFile: SaveFile = noSaveFile) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
   // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4
@@ -113,6 +116,8 @@ export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
     /** Shell-only, not a core command: the user's file pick (`dialog_open_file`). */
     dialog: {
       openFile: openFile,
+      /** `dialog_save_file` (M9 E1): where the CSV export writes, or null when cancelled. */
+      saveFile: saveFile,
     },
     app: {
       health: () => invoke<HealthDto>("app_health"),
@@ -216,9 +221,8 @@ export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile) {
       update: (id: string, input: NewTxInput) => invoke<TxDetailDto>("tx_update", { id, input }),
       delete: (id: string) => invoke<null>("tx_delete", { id }),
       restore: (id: string) => invoke<null>("tx_restore", { id }),
-      /** M9 E1 (DEC-902 Q5): declared by acceptance-tests; tdd builds it. */
-      exportCsv: (_input: TxExportCsvInput): Promise<TxExportCsvDto> =>
-        Promise.reject(new ApiError("NOT_IMPLEMENTED", "tx_export_csv is not wired yet")),
+      /** M9 E1 (DEC-902 Q5): the whole list under `input.query`, written to `input.path`. */
+      exportCsv: (input: TxExportCsvInput) => invoke<TxExportCsvDto>("tx_export_csv", { input }),
     },
   };
 }
@@ -233,5 +237,5 @@ export const transport = detectTransport();
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
 export const api: Api =
   transport === "tauri"
-    ? createApi(tauriInvoke, tauriOpenFile)
-    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile());
+    ? createApi(tauriInvoke, tauriOpenFile, tauriSaveFile)
+    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptSaveFile());
