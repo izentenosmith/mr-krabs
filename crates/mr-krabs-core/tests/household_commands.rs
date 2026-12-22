@@ -2193,3 +2193,34 @@ fn f30_combined_lists_a_friend_split_as_one_expense_row() {
     assert_eq!(minor(&mine[0]["myShare"]), 5_000);
     assert_eq!(mine[0]["accountId"], json!(card));
 }
+
+/// F27 (DEC-203 Q11 (3)): a reimbursed friend share cannot move to another friend, even
+/// when another part of the same amount is left: Ana's reimbursed 5 000 given to Cata is
+/// CONFLICT and writes nothing.
+#[test]
+fn f27_a_reimbursed_share_cannot_move_to_another_friend() {
+    let mut env = Env::new("f27");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(
+        &card,
+        "15.000",
+        equal(vec![m(&me), friend("Ana"), friend("Bea")]),
+    ));
+    let paid = env.create(expense(&card, "5.000"));
+    let ana = env.texts("SELECT id FROM external_participant WHERE name = 'Ana'");
+    env.exec(&format!(
+        "UPDATE entry_share SET settled_entry_id = '{paid}' \
+         WHERE entry_id = '{id}' AND participant_id = '{}'",
+        ana[0]
+    ));
+    let before = env.state();
+    let moved = shared(
+        &card,
+        "15.000",
+        equal(vec![m(&me), friend("Bea"), friend("Cata")]),
+    );
+    let e = env.err("tx_update", json!({ "id": id, "input": moved }));
+    assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+    assert_eq!(env.state(), before);
+}
