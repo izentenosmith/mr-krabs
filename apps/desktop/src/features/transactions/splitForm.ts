@@ -135,6 +135,11 @@ export function wholeSplitMessage(reason: string) {
       return "tx.split.nobody";
     case "externalZero":
       return "tx.split.participantZero";
+    // Reasons with their own field copy (K1's share_error).
+    case "currencyMismatch":
+    case "outOfRange":
+    case "invalid":
+      return `errors.field.${reason}`;
     default:
       return "errors.code.VALIDATION";
   }
