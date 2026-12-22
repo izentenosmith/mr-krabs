@@ -1945,3 +1945,36 @@ fn f08_widened_lists_page_through_every_row() {
         assert_eq!(sizes, vec![2, 1], "{view}");
     }
 }
+
+/// F9 (AC 20, DEC-203 Q11 (3)): an edit that keeps a reimbursed friend share unchanged is
+/// allowed, and the share keeps its row and its reimbursement link.
+#[test]
+fn f09_an_edit_keeping_a_reimbursed_share_keeps_its_link() {
+    let mut env = Env::new("f09");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = || equal(vec![m(&me), m(&partner), friend("Ana")]);
+    let id = env.create(shared(&card, "15.000", split()));
+    let paid = env.create(expense(&card, "5.000"));
+    env.exec(&format!(
+        "UPDATE entry_share SET settled_entry_id = '{paid}' \
+         WHERE entry_id = '{id}' AND participant_id IS NOT NULL"
+    ));
+    let linked = |env: &Env| {
+        env.texts(&format!(
+            "SELECT id || ':' || settled_entry_id FROM entry_share \
+             WHERE entry_id = '{id}' AND deleted = 0 AND settled_entry_id IS NOT NULL"
+        ))
+    };
+    let before = linked(&env);
+    assert_eq!(before.len(), 1);
+    let edit = with(
+        shared(&card, "15.000", split()),
+        "description",
+        json!("Otro"),
+    );
+    let out = env.update(&id, edit);
+    assert_eq!(out["description"], "Otro");
+    assert_eq!(linked(&env), before, "same row, same link");
+}
