@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AccountDetailDto, AccountInput, AccountKind } from "@mr-krabs/api-client";
+import type { AccountDetailDto, AccountInput, AccountKind, AccountScope, Visibility } from "@mr-krabs/api-client";
 
 import { filled, REQUIRED, requiredText } from "@/components/form/required";
 
@@ -11,12 +11,19 @@ import { ACCOUNT_KINDS } from "./groups";
  * parses and validates it (CLAUDE.md rule 5).
  */
 
+export const SCOPES = ["household", "personal"] as const satisfies readonly AccountScope[];
+export const VISIBILITIES = ["private", "shared_summary", "shared_full"] as const satisfies readonly Visibility[];
+
 // Shape only: whether the amount is valid is decided by Rust (`parse_es_cl`).
 export const schema = z
   .object({
     name: requiredText(),
     kind: z.enum(ACCOUNT_KINDS as [AccountKind, ...AccountKind[]]),
     currency: z.string(),
+    // Ámbito, Visibilidad (personal only) and Dueño (personal, two members) — MASTER §5.1.
+    scope: z.enum(SCOPES),
+    visibility: z.enum(VISIBILITIES),
+    ownerMemberId: z.string(),
     institution: z.string(),
     numberMask: z.string(),
     openingAmount: z.string(),
@@ -38,6 +45,9 @@ export const FIELD_MAP = {
   name: "name",
   kind: "kind",
   currency: "currency",
+  scope: "scope",
+  visibility: "visibility",
+  ownerMemberId: "ownerMemberId",
   institution: "institution",
   numberMask: "numberMask",
   "openingBalance.amount": "openingAmount",
@@ -59,11 +69,16 @@ function today() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function emptyValues(currency: string): FormValues {
+/** `meId`: the Dueño preset on a new personal account (me). */
+export function emptyValues(currency: string, meId = ""): FormValues {
   return {
     name: "",
     kind: "checking",
     currency,
+    scope: "household",
+    // Rust's default for a personal account (FR-PV-01); not sent for a household one.
+    visibility: "shared_summary",
+    ownerMemberId: meId,
     institution: "",
     numberMask: "",
     openingAmount: "",
@@ -72,11 +87,15 @@ export function emptyValues(currency: string): FormValues {
   };
 }
 
-export function valuesFrom({ account, openingBalance }: AccountDetailDto): FormValues {
+export function valuesFrom({ account, openingBalance }: AccountDetailDto, meId = ""): FormValues {
   return {
     name: account.name,
     kind: account.kind,
     currency: account.currency,
+    scope: account.scope,
+    // A household account is shared_full; switching it to personal starts from Rust's default.
+    visibility: account.scope === "personal" ? account.visibility : "shared_summary",
+    ownerMemberId: account.ownerMemberId ?? meId,
     institution: account.institution ?? "",
     numberMask: account.numberMask ?? "",
     // The core's display text parses back to the same amount (parse_es_cl strips "$").
@@ -92,13 +111,20 @@ export function valuesFrom({ account, openingBalance }: AccountDetailDto): FormV
 
 const orNull = (s: string) => (filled(s) ? s.trim() : null);
 
-export function toInput(v: FormValues, detail?: AccountDetailDto): AccountInput {
+/**
+ * `withOwner`: Dueño is shown (two members), so the owner is sent; otherwise it is omitted
+ * (create: me; update: unchanged, C0 F8). A household account sends no visibility (Rust's
+ * `shared_full`) and no owner.
+ */
+export function toInput(v: FormValues, withOwner = false): AccountInput {
+  const personal = v.scope === "personal";
   return {
     name: v.name.trim(),
     kind: v.kind,
     currency: v.currency,
-    // account_update replaces the whole account (X-4 D5): keep what the form doesn't edit.
-    ...(detail && { scope: detail.account.scope, visibility: detail.account.visibility }),
+    scope: v.scope,
+    ...(personal && { visibility: v.visibility }),
+    ...(personal && withOwner && filled(v.ownerMemberId) && { ownerMemberId: v.ownerMemberId }),
     institution: orNull(v.institution),
     numberMask: orNull(v.numberMask),
     openingBalance: filled(v.openingAmount)

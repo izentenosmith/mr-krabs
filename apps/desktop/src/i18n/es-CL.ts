@@ -2,6 +2,35 @@ export const esCL = {
   app: {
     tagline: "Finanzas personales y del hogar · local-first",
   },
+  lens: {
+    label: "Vista",
+    personal: "Mío",
+    household: "Hogar",
+    combined: "Todo",
+    tooltip: "{{lens}} (⌘{{n}})",
+  },
+  members: {
+    title: "Miembros",
+    me: "(tú)",
+    noDevice: "Aún sin Mac vinculado",
+    add: "Agregar miembro",
+    edit: "Editar",
+    editName: "Editar {{name}}",
+    addTitle: "Agregar miembro",
+    editTitle: "Editar miembro",
+    name: "Nombre",
+    color: "Color",
+    colors: {
+      member_a: "Magenta",
+      member_b: "Azul pizarra",
+    },
+    colorTaken: "{{name}} ya usa este color.",
+    swapNote: "{{other}} pasará a usar {{color}}.",
+    householdFull: "El hogar ya tiene dos miembros.",
+    cancel: "Cancelar",
+    save: "Guardar",
+    close: "Cerrar",
+  },
   shell: {
     brand: "Mr Krabs",
     nav: "Principal",
@@ -217,6 +246,18 @@ export const esCL = {
     CLF: "CLF — Unidad de Fomento (UF)",
   },
   accounts: {
+    ownedBy: "de {{name}}",
+    scope: "Ámbito",
+    scopes: { household: "Hogar", personal: "Personal" },
+    owner: "Dueño",
+    visibility: "Visibilidad",
+    visibilities: { private: "Privada", shared_summary: "Resumen compartido", shared_full: "Completa" },
+    visibilityHints: {
+      private: "Tu pareja no ve esta cuenta.",
+      shared_summary: "Tu pareja ve solo el saldo.",
+      shared_full: "Tu pareja ve el saldo y los movimientos.",
+    },
+    scopeConflict: "Esta cuenta tiene gastos compartidos; no se puede cambiar su ámbito ni su dueño. Puedes archivarla.",
     title: "Cuentas",
     new: "Nueva cuenta",
     edit: "Editar {{name}}",
@@ -348,6 +389,7 @@ export const esCL = {
     },
   },
   tx: {
+    myShare: "mi parte {{amount}}",
     title: "Transacciones",
     new: "Nuevo",
     filterLabel: "Filtrar por cuenta",
@@ -434,7 +476,7 @@ export const esCL = {
   budget: {
     title: "Presupuesto",
     gridLabel: "Presupuesto de {{period}}",
-    mode: "Vista",
+    mode: "Periodo",
     modeMonth: "Mes",
     modeYear: "Año",
     copy: "Copiar mes anterior",
@@ -456,6 +498,14 @@ export const esCL = {
     noAmount: "Sin monto",
     plannedName: "{{value}}, editar planificado de {{category}}, {{period}}",
     plannedOwnName: "{{value}}, editar monto propio de {{category}}, {{period}}",
+    plannedReadOnlyName: "{{value}}, planificado de {{category}}, {{period}}, solo lectura en Todo",
+    combinedNotice:
+      "En Todo, Planificado suma tus montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2).",
+    copyCombined: "Cambia a Mío u Hogar para copiar.",
+    noPlanYetPersonal:
+      "Aún no tienes presupuesto personal para {{period}}. Escribe un monto en Planificado o copia el mes anterior.",
+    noPlanYetCombined:
+      "Aún no hay presupuesto para {{period}}. Cambia a Mío u Hogar para escribir montos o copiar el mes anterior.",
     plannedInput: "Planificado de {{category}}",
     groupHint: "Monto propio del grupo; el total suma sus subcategorías.",
     drillName: "{{value}}{{credit}}, ver movimientos de {{category}}, {{period}}",

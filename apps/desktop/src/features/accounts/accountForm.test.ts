@@ -9,17 +9,16 @@ describe("account form mapping (S6 N4)", () => {
     expect(v.openingDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it("detail → values → input keeps the opening balance as Rust's text and what the form doesn't edit", () => {
+  it("detail → values → input keeps the opening balance as Rust's text; a household account sends no visibility (MASTER §5.1)", () => {
     const summary = account("a-1", "Cuenta Prueba", "checking", "$0", { institution: "Banco", numberMask: null });
     const d = detail(summary, { amount: { minor: "1", currency: "CLP", display: "$1.000" }, date: "2026-01-02" });
     const values = valuesFrom(d);
     expect(values).toMatchObject({ institution: "Banco", numberMask: "", openingAmount: "$1.000", openingDate: "2026-01-02" });
-    expect(toInput({ ...values, name: "  Nueva  " }, d)).toEqual({
+    expect(toInput({ ...values, name: "  Nueva  " })).toEqual({
       name: "Nueva",
       kind: "checking",
       currency: "CLP",
       scope: "household",
-      visibility: "shared_full",
       institution: "Banco",
       numberMask: null,
       openingBalance: { amount: { amount: "$1.000", currency: "CLP" }, date: "2026-01-02" },

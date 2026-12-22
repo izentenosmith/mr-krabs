@@ -1,13 +1,15 @@
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
-import type { AccountSummaryDto } from "@mr-krabs/api-client";
+import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { errorCopyKey } from "@/lib/api-errors";
+import { focusPageTitle } from "@/lib/page-focus";
 import { cn } from "@/lib/utils";
 
 import { groupAccounts, type AccountGroupId } from "./groups";
@@ -25,6 +27,14 @@ export interface AccountsSidebarProps {
   onCreate: () => void;
   onEdit: (id: string) => void;
   onRetry: () => void;
+  /** The household's members: with two, a personal row shows its owner's mark (MASTER §5.1). */
+  members?: MemberDto[];
+  /**
+   * The lens the shown rows belong to. The list keeps its rows through a lens switch until the
+   * new lens answers (MASTER §5.1, an R9 exception); when that answer removes the row holding
+   * focus, focus moves to the page title.
+   */
+  shownView?: View;
 }
 
 /** Accounts section of the sidebar (MASTER §5.1). Shows `balance.display` as received. */
@@ -35,12 +45,49 @@ export function AccountsSidebar({
   onCreate,
   onEdit,
   onRetry,
+  members = [],
+  shownView,
 }: AccountsSidebarProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const section = useRef<HTMLElement>(null);
+  // Whether focus is in the list; a removed element moves focus to the body without a target.
+  const focusInside = useRef(false);
+  const lastView = useRef(shownView);
+  useLayoutEffect(() => {
+    if (lastView.current === shownView) return;
+    lastView.current = shownView;
+    if (focusInside.current && !section.current?.contains(document.activeElement)) {
+      focusInside.current = false;
+      focusPageTitle({ preventScroll: true });
+    }
+  }, [shownView]);
+  const initials = members.length === 2 ? memberInitials(members) : undefined;
+  const ownerOf = (id: string): Owner | undefined => {
+    const member = members.find((m) => m.id === id);
+    return member && initials ? { member, initial: initials.get(id)! } : undefined;
+  };
 
   return (
-    <section aria-labelledby={titleId} aria-busy={state.status === "loading" || undefined} className="flex flex-col gap-2">
+    <section
+      ref={section}
+      aria-labelledby={titleId}
+      aria-busy={state.status === "loading" || undefined}
+      className="flex flex-col gap-2"
+      onFocus={() => (focusInside.current = true)}
+      onBlur={(e) => {
+        if (e.relatedTarget) {
+          if (!section.current?.contains(e.relatedTarget)) focusInside.current = false;
+          return;
+        }
+        // To no element: a click on the page's background leaves the row in place (focus left the
+        // sidebar); a row the new lens removed is gone by then (focus is still the sidebar's).
+        const left = e.target;
+        queueMicrotask(() => {
+          if (left.isConnected) focusInside.current = false;
+        });
+      }}
+    >
       <div className="flex items-center justify-between px-2">
         <h2 id={titleId} className="text-muted-foreground text-xs font-medium">
           {t("accounts.title")}
@@ -80,6 +127,7 @@ export function AccountsSidebar({
             id={group.id}
             accounts={group.accounts}
             pageOf={(id) => cardPageOf(id, state.accounts)}
+            ownerOf={ownerOf}
             onEdit={onEdit}
           />
         ))}
@@ -111,11 +159,13 @@ function AccountGroup({
   id,
   accounts,
   pageOf,
+  ownerOf,
   onEdit,
 }: {
   id: AccountGroupId;
   accounts: AccountSummaryDto[];
   pageOf: (id: string) => string | undefined;
+  ownerOf: (memberId: string) => Owner | undefined;
   onEdit: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -142,6 +192,9 @@ function AccountGroup({
               ) : (
                 <span className="truncate">{account.name}</span>
               )}
+              {account.scope === "personal" && account.ownerMemberId && (
+                <OwnerMark owner={ownerOf(account.ownerMemberId)} />
+              )}
               {account.scope === "personal" && (
                 <span className="text-scope-personal shrink-0">
                   <UserIcon className="size-3.5" aria-hidden />
@@ -156,19 +209,45 @@ function AccountGroup({
               )}
             </span>
             <span className="text-sm tabular-nums">{balance.display}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={t("accounts.edit", { name: account.name })}
-              onClick={() => onEdit(account.id)}
-            >
-              <PencilIcon />
-            </Button>
+            {/* Core creates and names "Por cobrar": it is never edited by hand (DEC-201 Q5). */}
+            {account.systemRole !== "receivable" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                aria-label={t("accounts.edit", { name: account.name })}
+                onClick={() => onEdit(account.id)}
+              >
+                <PencilIcon />
+              </Button>
+            )}
           </li>
           );
         })}
       </ul>
     </div>
+  );
+}
+
+interface Owner {
+  member: MemberDto;
+  initial: string;
+}
+
+/**
+ * A personal row's owner (MASTER §5.1): the dot, the initial as text, and "de {nombre}" for
+ * assistive tech, so identity is never colour alone (§2). Only with two members.
+ */
+function OwnerMark({ owner }: { owner: Owner | undefined }) {
+  const { t } = useTranslation();
+  if (!owner) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <MemberDot color={owner.member.color} />
+      <span aria-hidden className="text-muted-foreground text-xs font-medium">
+        {owner.initial}
+      </span>
+      <span className="sr-only">{t("accounts.ownedBy", { name: owner.member.displayName })}</span>
+    </span>
   );
 }
