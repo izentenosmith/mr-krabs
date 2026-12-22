@@ -1338,7 +1338,8 @@ describe("U2 remediation", () => {
     const attributed = screen.getByRole("row", { name: /Farmacia Prueba/ });
     expect(dotOf(attributed)).toHaveClass("bg-member-a");
     expect(dotOf(screen.getByRole("row", { name: /Luz Prueba/ }))).toBeNull();
-    await expectNoAxeViolations();
+    // The page renders here without the app shell's landmarks: axe checks the list itself.
+    await expectNoAxeViolations(shared.closest("[role=table], [role=grid], table") as HTMLElement);
   });
 
   it.each(["Partes iguales", "Porcentaje", "Montos fijos"])("AC20 axe: the dialog with Compartir on in %s", async (name) => {

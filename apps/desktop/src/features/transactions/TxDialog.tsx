@@ -26,11 +26,12 @@ import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { LockedButton } from "@/features/recurring/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, partErrors, partMessage, splitText, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
+import { alertMessage, initialSplit, partErrors, splitText, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
@@ -255,17 +256,17 @@ function DeleteButton({
 }) {
   const { t } = useTranslation();
   return (
-    <Button
+    <LockedButton
       ref={buttonRef}
       type="button"
       variant="ghost"
       className="text-destructive sm:mr-auto"
-      aria-disabled={disabled || undefined}
+      locked={disabled}
       aria-busy={deleting || undefined}
-      onClick={() => !disabled && onClick()}
+      onClick={onClick}
     >
       {t("tx.form.delete")}
-    </Button>
+    </LockedButton>
   );
 }
 
@@ -536,9 +537,12 @@ function TxForm({
       const named = error.code === "VALIDATION" && split.on ? partErrors(error.fields, split, payerId) : {};
       // Rust's indexes name the split that was sent: they map to rows only while it is on screen.
       const latest = latestSplit.current;
+      // Same rows (a row removed and added again has a new key) and the same input.
       const sentShown =
-        latest.on && JSON.stringify(toSplitInput(latest, payerId)) === JSON.stringify(toSplitInput(split, payerId));
-      const partKeys = [...new Set(Object.values(named).map(partMessage))];
+        latest.on &&
+        Object.keys(named).every((key) => latest.rows.some((r) => r.key === key)) &&
+        JSON.stringify(toSplitInput(latest, payerId)) === JSON.stringify(toSplitInput(split, payerId));
+      const partKeys = [...new Set(Object.values(named).map(alertMessage))];
       if (partKeys.length > 0 && sentShown) {
         // A part Rust names: its message under its row, focus on its input (transactions.md Focus).
         setSavePartErrors(named);
@@ -575,6 +579,9 @@ function TxForm({
     setTypeError(null);
     if (split.on && (type === "transfer" || type === "fx_exchange")) {
       e.preventDefault();
+      // A new save: the previous save's split messages no longer answer anything.
+      setSplitMessages([]);
+      setSavePartErrors({});
       setTypeError("tx.split.typeCannotShare");
       focusType();
       return;

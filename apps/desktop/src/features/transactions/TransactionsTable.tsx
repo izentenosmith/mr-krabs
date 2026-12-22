@@ -5,6 +5,7 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeftRight, Check, CircleCheck, Clock, Users } from "lucide-react";
 import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
+import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
 
 export interface TransactionsTableProps {
@@ -114,9 +115,9 @@ function AmountCell({ row }: { row: TxRowDto }) {
 function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
   const members = useContext(MembersContext);
-  const nameOf = (id: string | null) => members.find((m) => m.id === id)?.displayName;
-  const payer = row.isShared ? nameOf(row.payerMemberId) : undefined;
-  const attributed = !row.isShared ? nameOf(row.attributedMemberId) : undefined;
+  const memberOf = (id: string | null) => members.find((m) => m.id === id);
+  const payer = row.isShared ? memberOf(row.payerMemberId) : undefined;
+  const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
   return (
     <>
       {row.description}
@@ -125,12 +126,25 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
       )}
       {row.isShared && (
         <span className="text-muted-foreground ml-2 inline-flex items-center gap-1 text-xs">
-          {payer && <span className="sr-only">{t("tx.split.paidBy", { name: payer })}</span>}
+          {payer && (
+            <>
+              <MemberDot color={payer.color} />
+              <span aria-hidden className="font-medium">
+                {memberInitials(members).get(payer.id)}
+              </span>
+              <span className="sr-only">{t("tx.split.paidBy", { name: payer.displayName })}</span>
+            </>
+          )}
           <Users aria-hidden className="size-3" />
           {t("tx.split.shared")}
         </span>
       )}
-      {attributed && <span className="text-muted-foreground ml-2 text-xs">{attributed}</span>}
+      {attributed && (
+        <span className="text-muted-foreground ml-2 inline-flex items-center gap-1 text-xs">
+          <MemberDot color={attributed.color} />
+          {attributed.displayName}
+        </span>
+      )}
     </>
   );
 }

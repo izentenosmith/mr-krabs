@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import type { FieldErrors, MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
 
-import { fieldMessage } from "@/lib/api-errors";
+import { fieldMessage, hasFieldCopy } from "@/lib/api-errors";
 
 /**
  * The split editor's model (pages/transactions.md "M3"): who is in the split and what was typed.
@@ -129,6 +129,15 @@ export function partErrors(
 /** A per-part refusal's message key: a friend's zero share has its own copy (transactions.md). */
 export const partMessage = (key: string) =>
   key === "errors.field.externalZero" ? "tx.split.participantZero" : key;
+
+/**
+ * A per-part refusal's key for the form-level alert, where no row stands beside it: field
+ * copy that needs its field ("Revisa este campo") reads as the generic VALIDATION copy.
+ */
+export const alertMessage = (key: string) => {
+  const message = partMessage(key);
+  return message.startsWith("errors.field.") && !hasFieldCopy(message) ? "errors.code.VALIDATION" : message;
+};
 
 /** A split message key as text: Rust's `errors.field.*` through the field copy, ours as is. */
 export const splitText = (t: TFunction, key: string) =>

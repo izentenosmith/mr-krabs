@@ -68,7 +68,7 @@ export function answerCopyKey(raw: unknown) {
 }
 
 /** Only `errors.field.*` keys with copy: a value naming any other key reads as generic. */
-function hasFieldCopy(key: string) {
+export function hasFieldCopy(key: string) {
   return key.startsWith("errors.field.") && hasCopy(key);
 }
 
