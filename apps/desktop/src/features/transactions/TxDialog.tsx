@@ -631,8 +631,8 @@ function TxForm({
           participants={participants}
           payerId={payerId}
           currency={source?.currency ?? ""}
-          // No preview for a type that can't share either (transactions.md "Type changes").
-          household={householdSource || !shareable}
+          // A household account or a type that can't share (transactions.md "Type changes").
+          noPreview={householdSource || !shareable}
           waitingInstallments={waitingInstallments}
           waitingTotal={type === "installment_purchase" && preview.status === "ready" && preview.busy}
           preview={splitPreview}

@@ -27,8 +27,8 @@ export interface SplitEditorProps {
   payerId: string | null;
   /** The paying account's currency, for Montos fijos. */
   currency: string;
-  /** A household account: no preview, amounts "—", no total line. */
-  household: boolean;
+  /** Nothing to preview (a household account, or a type that can't share): amounts "—", no total line, no payer mark. */
+  noPreview: boolean;
   /** "En cuotas" whose installment preview has not answered a total. */
   waitingInstallments: boolean;
   /** "En cuotas" whose installment total is being asked again: the line stays aria-busy. */
@@ -48,7 +48,7 @@ export interface SplitEditorProps {
  * are Rust's `display` strings; R1's rule editor mounts it too (DEC-202 Q8).
  */
 export function SplitEditor(props: SplitEditorProps) {
-  const { state, onChange, members, participants, payerId, currency, household, stored, rowErrors = {}, focusError } =
+  const { state, onChange, members, participants, payerId, currency, noPreview, stored, rowErrors = {}, focusError } =
     props;
   const { t } = useTranslation();
   const rows = orderedRows(state.rows, payerId);
@@ -119,7 +119,7 @@ export function SplitEditor(props: SplitEditorProps) {
     participants.filter((p) => !state.rows.some((r) => r.key !== row.key && r.participantId === p.id));
 
   const amountOf = (r: SplitRow) => {
-    if (household || !data || (state.mode === "equal" && r.memberId && !r.included)) return "—";
+    if (noPreview || !data || (state.mode === "equal" && r.memberId && !r.included)) return "—";
     const part = partOf(data.parts, r);
     if (!part) return "—";
     return state.mode === "fixed" ? part.percent.display : part.amount.display;
@@ -168,7 +168,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 )}
                 <span className="min-w-0 flex-1 truncate">
                   {memberName(r.memberId)}
-                  {!household && r.memberId === payerId && (
+                  {!noPreview && r.memberId === payerId && (
                     <span className="text-muted-foreground ml-1">{t("tx.split.payerSuffix")}</span>
                   )}
                 </span>
@@ -252,7 +252,7 @@ export function SplitEditor(props: SplitEditorProps) {
         {t("tx.split.add")}
       </Button>
 
-      {!household && <RemainderLine {...props} />}
+      {!noPreview && <RemainderLine {...props} />}
     </div>
   );
 }
