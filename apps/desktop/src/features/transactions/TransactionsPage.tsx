@@ -85,6 +85,16 @@ export function TransactionsPage({
     useTxDialogData(view);
   const filterAccounts = useQuery(accountsListQuery("combined"));
   const filterOptions = useMemo(() => filterAccounts.data?.map((a) => a.account) ?? [], [filterAccounts.data]);
+  // A row the lens lists may sit partly on an account outside it (a transfer between my
+  // personal account and a household one): its edit also offers the row's own accounts, so
+  // they show and go back unchanged (F13). New entries keep the lens's accounts.
+  const edited = dialog?.mode === "edit" ? dialog.detail : null;
+  const dialogAccounts = useMemo(() => {
+    if (!edited) return accountOptions;
+    const own = [edited.accountId, edited.toAccountId];
+    const missing = filterOptions.filter((a) => own.includes(a.id) && !accountOptions.some((o) => o.id === a.id));
+    return missing.length ? [...accountOptions, ...missing] : accountOptions;
+  }, [edited, accountOptions, filterOptions]);
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { view, accountId, ...filter }],
     queryFn: ({ pageParam }) =>
@@ -267,7 +277,7 @@ export function TransactionsPage({
           onOpenChange={(isOpen) => !isOpen && close(dialog.key)}
           mode={dialog.mode}
           initial={dialog.mode === "edit" ? dialog.detail : undefined}
-          accounts={accountOptions}
+          accounts={dialogAccounts}
           categories={categories}
           budgetMode={budgetMode}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}

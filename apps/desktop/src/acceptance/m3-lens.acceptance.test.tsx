@@ -18,7 +18,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   account: { list: vi.fn(), get: vi.fn() },
   category: { tree: vi.fn() },
-  tx: { list: vi.fn(), get: vi.fn() },
+  tx: { list: vi.fn(), get: vi.fn(), update: vi.fn() },
   budget: { matrix: vi.fn(), set: vi.fn(), copyMonth: vi.fn() },
   report: { cashFlow: vi.fn(), spending: vi.fn(), upcoming: vi.fn(), netWorth: vi.fn(), monthCalendar: vi.fn() },
   recurring: { list: vi.fn(), sinceLastRun: vi.fn() },
@@ -167,6 +167,42 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     const select = within(dialog).getByRole("combobox", { name: "Cuenta" });
     await waitFor(() => expect(within(select).getByRole("option", { name: /Cuenta Hogar/ })).toBeInTheDocument());
     expect(within(select).queryByRole("option", { name: /Cuenta Mío/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["from a household account", "h1", "p1"],
+    ["to a household account", "p1", "h1"],
+  ])("L4 (F13) in Mío a listed transfer %s opens with its stored accounts and Guardar sends them unchanged", async (_case, from, to) => {
+    api.tx.get.mockResolvedValue({
+      id: "t-personal",
+      kind: "transfer",
+      date: "2026-11-20",
+      description: "Fila Mío",
+      memo: "",
+      accountId: from,
+      categoryId: null,
+      toAccountId: to,
+      amount: { minor: "1000", currency: "CLP", display: "$1.000" },
+      status: "cleared",
+      deleted: false,
+      recurringRuleId: null,
+      installment: null,
+      toAmount: null,
+      payerMemberId: null,
+      attributedMemberId: null,
+      split: null,
+      isSettlement: false,
+    });
+    api.tx.update.mockImplementation((id: string) => Promise.resolve({ id }));
+    renderApp("/transactions");
+    fireEvent.click(await lensItem("personal"));
+    fireEvent.click(await screen.findByRole("row", { name: /Fila Mío/ }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: "Desde" })).toHaveValue(from));
+    expect(within(dialog).getByRole("combobox", { name: "Hacia" })).toHaveValue(to);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.update).toHaveBeenCalled());
+    expect(api.tx.update.mock.calls[0]![1]).toMatchObject({ fromAccountId: from, toAccountId: to, amount: { currency: "CLP" } });
   });
 
   it("L4 (F46) Recurrentes' rule dialog offers every account whatever the lens", async () => {
