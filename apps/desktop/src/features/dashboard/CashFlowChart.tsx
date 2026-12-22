@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { CashFlowMonthDto } from "@mr-krabs/api-client";
 
+import { bandPercent, tooltipPlacement } from "@/components/chart/tooltipPlacement";
 import { usePlotKeyboard } from "@/components/chart/usePlotKeyboard";
 import { createViewModeStore, type ViewMode } from "@/components/chart/useWindowViewMode";
 import { ReportAmount, creditSuffix } from "@/components/report/ReportAmount";
@@ -224,8 +225,8 @@ function Plot({
         {activeMonth && active !== null && (
           <div
             role="tooltip"
-            className="bg-popover pointer-events-none absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
-            style={{ left: `${((active + 0.5) / months.length) * 100}%` }}
+            className="bg-popover pointer-events-none absolute top-0 z-40 w-max max-w-full rounded-md border p-2 text-xs shadow-md"
+            style={tooltipPlacement(bandPercent(active, months.length))}
           >
             <p className="mb-1 font-medium">{names.label(activeMonth.month)}</p>
             <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5">

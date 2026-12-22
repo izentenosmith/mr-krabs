@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { useSettings } from "@/features/settings/useSettings";
 import { isNotImplemented } from "@/lib/api-errors";
+import { currencyLabel } from "@/lib/currency-label";
 import { today } from "@/lib/period";
 
 import { DeleteRateDialog } from "./DeleteRateDialog";
@@ -60,7 +61,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
   const base = settings.data?.baseCurrency;
   const offered = base ? CURRENCIES.filter((c) => c !== base) : [];
   const currency = offered.find((c) => c === requested) ?? offered[0];
-  const label = (c: string) => (c === "CLF" ? t("rates.uf") : c);
+  const label = (c: string) => currencyLabel(t, c);
 
   const list = useQuery({
     queryKey: ratesKey(currency ?? "", base ?? ""),
@@ -268,6 +269,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
           currency={dialog.currency}
           currencyLabel={label(dialog.currency)}
           base={dialog.base}
+          baseLabel={label(dialog.base)}
           edit={dialog.type === "edit" ? { date: dialog.rate.date, rate: dialog.rate.rate } : undefined}
           defaultDate={today()}
           onOpenChange={(o) => o || setDialog(null)}
@@ -286,7 +288,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
       {dialog?.type === "import" && (
         <ImportRatesDialog
           currencyLabel={label(dialog.currency)}
-          base={dialog.base}
+          baseLabel={label(dialog.base)}
           onOpenChange={(o) => o || setDialog(null)}
           pickFile={() => api.dialog.openFile({ filters: [{ name: "CSV", extensions: ["csv", "txt"] }] })}
           onImport={(path, overwrite) => importCsv(dialog, path, overwrite)}

@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { useTxDialogData } from "@/features/transactions/useTxDialogData";
-import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { answerCopyKey, errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { focusPageTitle, takeTitleFocusRequest } from "@/lib/page-focus";
 
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -76,7 +76,7 @@ function useRefetchFailureToast(qs: UseQueryResult[], quiet: boolean) {
 /** An action outside a form failed (MASTER §7.2): the not-available toast, else its error copy. */
 function actionErrorToast(t: TFunction, raw: unknown) {
   if (isNotImplemented(raw)) notAvailableToast(t);
-  else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+  else toast.error(t(answerCopyKey(raw)));
 }
 
 /** pages/recurring.md: Recurrentes — since last run, rules and detection (REQ-52). */
@@ -356,7 +356,7 @@ export function RecurringPage() {
       ]);
       if (error.code === "NOT_FOUND") return await done(t("recurring.postDialog.notPending"));
       if (fresh.data && !fresh.data.some((o) => occurrenceId(o) === id)) {
-        return await done(t(errorCopyKey("VALIDATION")));
+        return await done(t(answerCopyKey(raw)));
       }
       throw raw;
     } finally {
