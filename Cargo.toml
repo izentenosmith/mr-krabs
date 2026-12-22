@@ -54,6 +54,8 @@ rust_decimal = { version = "1", default-features = false, features = ["std"] }
 # Declared here so M1 crates share one version: UUIDv7 ids, civil dates (docs/02-architecture.md).
 uuid = { version = "1", features = ["v5", "v7", "serde"] }
 jiff = { version = "0.2", features = ["serde"] }
+# Backup file format v1 (DEC-902 Q4): age with a scrypt passphrase recipient, read forever.
+age = { version = "0.11", default-features = false }
 # Wire contract: DTOs derive specta::Type; a core test exports packages/api-client/src/bindings.ts
 # (docs/04, design Q4). Pre-1.0, so pinned exactly; bump all three together.
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }

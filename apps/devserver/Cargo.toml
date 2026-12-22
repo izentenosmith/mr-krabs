@@ -22,6 +22,9 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 # JRN-1 reads the change log straight from the database file (no command exposes it).
 rusqlite.workspace = true
+# B1 acceptance tests read and forge backup files in format v1 as an outside tool would.
+age.workspace = true
+jiff.workspace = true
 
 [lints]
 workspace = true
