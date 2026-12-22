@@ -550,6 +550,8 @@ function TxForm({
       } else if (
         error.code === "CONFLICT" &&
         initial?.split &&
+        // A reconciled entry's CONFLICT is its lock, not a reimbursed share (X-6 F1).
+        initial.status !== "reconciled" &&
         accounts.find((a) => a.id === initial.accountId)?.ownerMemberId !== source?.ownerMemberId
       ) {
         // DEC-210: moving to the other member's account is refused only for a reimbursed share.
