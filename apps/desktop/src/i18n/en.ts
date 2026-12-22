@@ -28,6 +28,7 @@ export const en: Messages<typeof esCL> = {
       member_a: "Magenta",
       member_b: "Slate blue",
     },
+    colorTaken: "{{name}} already uses this colour.",
     swapNote: "{{other}} will use {{color}}.",
     householdFull: "The household already has two members.",
     cancel: "Cancel",

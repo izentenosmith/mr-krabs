@@ -139,6 +139,31 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     expect(screen.getByRole("dialog", { name: "Agregar miembro" })).toBeInTheDocument();
   });
 
+  it("H3 edge (F5): VALIDATION on color shows its message under Color and moves focus to the colour group", async () => {
+    api.member.add.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { color: "errors.field.inUse" }));
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Pareja Prueba" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    const group = within(dialog).getByRole("radiogroup", { name: "Color" });
+    await waitFor(() => expect(group).toHaveAccessibleDescription("Revisa este campo"));
+    expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus();
+  });
+
+  it("H1 (F6): adding, the colour me holds is aria-disabled with its reason; choosing it does nothing and no swap is promised", async () => {
+    renderApp("/settings");
+    fireEvent.click(within(await hogarCard()).getByRole("button", { name: "Agregar miembro" }));
+    const dialog = await screen.findByRole("dialog", { name: "Agregar miembro" });
+    const mine = within(dialog).getByRole("radio", { name: /Magenta/ });
+    expect(mine).toHaveAttribute("aria-disabled", "true");
+    expect(mine).toHaveAccessibleDescription("Persona Prueba ya usa este color.");
+    fireEvent.click(mine);
+    expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toBeChecked();
+    expect(mine).not.toBeChecked();
+    expect(within(dialog).queryByText(/pasará a usar/)).not.toBeInTheDocument();
+  });
+
   it("H3 edge: CONFLICT on add (a third member) shows the household-full alert; Guardar goes, Cerrar closes to the title", async () => {
     api.member.add.mockImplementationOnce(() => {
       state = twoMembers; // another window added the partner meanwhile

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -52,15 +52,36 @@ export function MemberDialog({
 }: MemberDialogProps) {
   const { t } = useTranslation();
   const preset: MemberColor = member ? colorOf(member) : otherColor(colorOf(other));
-  const { register, handleSubmit, setError, watch, setFocus, formState } = useForm<FormValues>({
+  const { register, handleSubmit, setError, setValue, watch, setFocus, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { displayName: member?.displayName ?? "", color: preset },
   });
   const [full, setFull] = useState(false); // CONFLICT on add: the household has two members
   const saving = formState.isSubmitting;
   const color = watch("color");
-  const swapsWith = other && colorOf(other) === color ? other : null;
+  // Adding: the colour the other member (me) holds is taken, never a swap (member_add refuses
+  // it, settings.md). Editing: choosing it swaps the two members' colours in one write.
+  const taken = !member && other ? colorOf(other) : null;
+  const swapsWith = member && other && colorOf(other) === color ? other : null;
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
+  const legendId = useId();
+  const takenId = useId();
+  const colorErrorId = useId();
+  const colorError = err("color");
+  const group = useRef<HTMLDivElement>(null);
+  // The radios are disabled while saving, so focus moves to the chosen one once it ends.
+  const [focusColor, setFocusColor] = useState(false);
+  useEffect(() => {
+    if (!focusColor || saving) return;
+    setFocusColor(false);
+    group.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+  }, [focusColor, saving]);
+  // A taken colour is never chosen: a click or an arrow key onto it keeps the other one.
+  const colorField = register("color", {
+    onChange: (e: { target: { value: string } }) => {
+      if (taken && e.target.value === taken) setValue("color", otherColor(taken));
+    },
+  });
 
   const submit = handleSubmit(async (v) => {
     try {
@@ -73,6 +94,7 @@ export function MemberDialog({
       }
       applyServerErrors(raw, setError, FIELD_MAP);
       if (error.fields?.displayName) setFocus("displayName");
+      else if (error.fields?.color) setFocusColor(true);
     }
   });
 
@@ -95,18 +117,46 @@ export function MemberDialog({
             <input className={controlClass} autoComplete="off" readOnly={saving} {...register("displayName")} />
           </Field>
           <fieldset className="flex flex-col gap-2">
-            <legend id="member-color" className="mb-1.5 text-sm font-medium">
+            <legend id={legendId} className="mb-1.5 text-sm font-medium">
               {t("members.color")}
             </legend>
-            <div role="radiogroup" aria-labelledby="member-color" className="flex gap-4">
+            <div
+              ref={group}
+              role="radiogroup"
+              aria-labelledby={legendId}
+              aria-invalid={colorError ? true : undefined}
+              aria-describedby={colorError ? colorErrorId : undefined}
+              className="flex gap-4"
+            >
               {COLORS.map((value) => (
                 <label key={value} className="flex items-center gap-2 text-sm">
-                  <input type="radio" value={value} disabled={saving} {...register("color")} className="accent-primary" />
+                  <input
+                    type="radio"
+                    value={value}
+                    disabled={saving}
+                    {...colorField}
+                    // Taken: aria-disabled with its reason (MASTER "Disabled with a reason"); a click
+                    // or an arrow key onto it changes nothing.
+                    aria-disabled={value === taken || undefined}
+                    aria-describedby={value === taken ? takenId : undefined}
+                    onClick={(e) => value === taken && e.preventDefault()}
+                    className="accent-primary"
+                  />
                   <MemberDot color={value} className="size-3" />
                   {t(`members.colors.${value}`)}
                 </label>
               ))}
             </div>
+            {taken && other && (
+              <p id={takenId} className="text-muted-foreground text-xs">
+                {t("members.colorTaken", { name: other.displayName })}
+              </p>
+            )}
+            {colorError && (
+              <p id={colorErrorId} className="text-destructive text-sm">
+                {colorError}
+              </p>
+            )}
             {swapsWith && (
               <p className="text-muted-foreground text-xs">
                 {t("members.swapNote", { other: swapsWith.displayName, color: t(`members.colors.${otherColor(color)}`) })}

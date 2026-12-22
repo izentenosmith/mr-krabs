@@ -24,6 +24,7 @@ export const esCL = {
       member_a: "Magenta",
       member_b: "Azul pizarra",
     },
+    colorTaken: "{{name}} ya usa este color.",
     swapNote: "{{other}} pasará a usar {{color}}.",
     householdFull: "El hogar ya tiene dos miembros.",
     cancel: "Cancelar",
