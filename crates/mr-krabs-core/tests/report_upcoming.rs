@@ -439,3 +439,140 @@ fn ac8_a_usd_recurring_rule_is_counted_in_excluded() {
     );
     assert_eq!(report["converted"], json!([]));
 }
+
+// ──────────────── P1b: left to pay (DEC-126 item 1, Q-report-upcoming-3 → B) ────────────────
+// The card-due item carries left to pay = the closed statement's billed less the payments dated
+// after its statement date up to today, floored at 0; at 0 it is not listed. Card 20/5: the
+// cycle 21 Oct–20 Nov is due 5 Dec. Build plan: `artifacts/upcoming-left-to-pay.agent-brief.md`.
+
+fn pay(env: &mut Env, to: &str, amount: Value, date: &str) {
+    let from = env.checking.clone();
+    env.tx(
+        json!({ "type": "transfer", "fromAccountId": from, "toAccountId": to,
+                   "amount": amount, "date": date }),
+    );
+}
+
+fn card_dues(items: &[Value]) -> Vec<&Value> {
+    items.iter().filter(|i| i["type"] == "card_due").collect()
+}
+
+/// A statement billed 50.000 on a 20/5 card, today 3 Dec.
+fn billed_statement() -> (Env, String) {
+    let mut env = Env::new("2026-12-03");
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    env.tx(
+        json!({ "type": "expense", "accountId": card, "categoryId": household(),
+                   "amount": clp("50.000"), "date": "2026-11-01" }),
+    );
+    (env, card)
+}
+
+/// P1b AC1 — P1's probe: the statement paid in full on 2 Dec, before its 5 Dec due date, is
+/// no longer listed.
+#[test]
+fn p1b_ac1_a_statement_paid_before_its_due_date_is_not_listed() {
+    let (mut env, card) = billed_statement();
+    let before = env.items(30);
+    assert_eq!(card_dues(&before).len(), 1, "billed and unpaid: listed");
+    assert_eq!(card_dues(&before)[0]["leftToPay"]["minor"], "50000");
+    pay(&mut env, &card, clp("50.000"), "2026-12-02");
+    assert_eq!(card_dues(&env.items(30)), Vec::<&Value>::new());
+}
+
+/// P1b AC2 — a partial payment after the statement date leaves the remainder to pay; billed
+/// keeps DEC-116's meaning (the cycle's charges less the payments in it).
+#[test]
+fn p1b_ac2_a_partial_payment_leaves_the_remainder() {
+    let (mut env, card) = billed_statement();
+    pay(&mut env, &card, clp("20.000"), "2026-12-02");
+    let items = env.items(30);
+    let dues = card_dues(&items);
+    assert_eq!(dues.len(), 1);
+    assert_eq!(dues[0]["date"], "2026-12-05");
+    assert_eq!(dues[0]["leftToPay"]["minor"], "30000");
+    assert_eq!(dues[0]["leftToPay"]["currency"], "CLP");
+    assert_eq!(dues[0]["billed"]["minor"], "50000");
+}
+
+/// P1b AC3 — a cuota whose card payment is paid in full is not "included in" a listed payment.
+#[test]
+fn p1b_ac3_a_cuota_is_not_included_in_a_payment_that_is_gone() {
+    let mut env = Env::new("2026-12-03");
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    // Bought 2 Nov, in the cycle due 5 Dec: 1 de 3 is billed in that statement.
+    env.tx(purchase(&card, clp, "300.000", 3, "100.000", "2026-11-02"));
+    let before = env.items(20);
+    assert_eq!(
+        rows(&before),
+        [
+            row("card_due", "2026-12-05", "Visa — pago"),
+            row("installment", "2026-12-05", "Refrigerador 1 de 3"),
+        ]
+    );
+    assert_eq!(before[1]["paymentListed"], true);
+
+    pay(&mut env, &card, clp("100.000"), "2026-12-01");
+    let after = env.items(20);
+    assert_eq!(
+        rows(&after),
+        [row("installment", "2026-12-05", "Refrigerador 1 de 3")]
+    );
+    assert_eq!(after[0]["paymentListed"], false);
+}
+
+/// P1b AC4 — a payment dated after today has not been made yet: it does not lower left to pay.
+#[test]
+fn p1b_ac4_a_payment_dated_after_today_does_not_count() {
+    let (mut env, card) = billed_statement();
+    pay(&mut env, &card, clp("50.000"), "2026-12-04");
+    let items = env.items(30);
+    let dues = card_dues(&items);
+    assert_eq!(dues.len(), 1);
+    assert_eq!(dues[0]["leftToPay"]["minor"], "50000");
+}
+
+/// P1b AC5 — a linked USD section follows the same rule in its own currency, unconverted.
+#[test]
+fn p1b_ac5_a_linked_usd_section_pays_down_in_usd() {
+    let mut env = Env::new("2026-12-03");
+    let section = env.card("Visa USD", "USD", json!({}));
+    env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+    );
+    let dollars =
+        env.account(json!({ "name": "Cuenta USD", "kind": "checking", "currency": "USD" }));
+    env.tx(
+        json!({ "type": "expense", "accountId": section, "categoryId": household(),
+                   "amount": usd("100,00"), "date": "2026-11-10" }),
+    );
+    env.tx(
+        json!({ "type": "transfer", "fromAccountId": dollars, "toAccountId": section,
+                   "amount": usd("40,00"), "date": "2026-11-25" }),
+    );
+    let report = env.upcoming(30);
+    let items = report["items"].as_array().unwrap();
+    let dues = card_dues(items);
+    assert_eq!(dues.len(), 1);
+    assert_eq!(dues[0]["accountId"], section.as_str());
+    assert_eq!(dues[0]["leftToPay"]["currency"], "USD");
+    assert_eq!(dues[0]["leftToPay"]["minor"], "6000");
+    assert_eq!(dues[0]["billed"]["minor"], "10000");
+    assert_eq!(
+        report["excluded"],
+        json!([{ "currency": "USD", "count": 1 }])
+    );
+
+    env.tx(
+        json!({ "type": "transfer", "fromAccountId": dollars, "toAccountId": section,
+                   "amount": usd("60,00"), "date": "2026-12-01" }),
+    );
+    let report = env.upcoming(30);
+    assert_eq!(
+        card_dues(report["items"].as_array().unwrap()),
+        Vec::<&Value>::new()
+    );
+    assert_eq!(report["excluded"], json!([]));
+}

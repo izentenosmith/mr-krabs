@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
-import { api, type BreakdownDto, type CashFlowDto, type MemberDto, type View } from "@mr-krabs/api-client";
+import { api, type BreakdownDto, type CashFlowDto, type MemberDto } from "@mr-krabs/api-client";
+
+import { keepPreviousInLens, useLens } from "@/features/lens/lens";
 
 import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
@@ -24,8 +26,6 @@ import { SpendingByGroup } from "./SpendingByGroup";
 import { StatTiles } from "./StatTiles";
 import { UpcomingCard } from "./UpcomingCard";
 
-// M2 reads the combined view (budget.md "View and scope"); the lens switcher is M3's.
-const VIEW: View = "combined";
 
 
 /** dashboard.md "No amounts": every amount zero and no excluded currency. */
@@ -77,15 +77,16 @@ function Loading() {
 /** dashboard.md: Resumen — stat tiles, the 12-month cash flow and spending by group (REQ-30). */
 export function DashboardPage() {
   const { t } = useTranslation();
+  const view = useLens();
   const names = usePeriodNames();
   const [month, setMonth] = useShownMonth();
   // Enter in the chart keeps the previous window on screen while the new one loads.
   const [fromChart, setFromChart] = useState(false);
   const window12 = monthWindow(month);
   const cashFlow = useQuery({
-    queryKey: ["report", "cashFlow", { ...window12, view: VIEW }],
-    queryFn: () => api.report.cashFlow({ ...window12, view: VIEW }),
-    placeholderData: fromChart ? keepPreviousData : undefined,
+    queryKey: ["report", "cashFlow", { ...window12, view }],
+    queryFn: () => api.report.cashFlow({ ...window12, view }),
+    placeholderData: fromChart ? keepPreviousInLens(view) : undefined,
   });
   // The spending card's member filter (dashboard.md "Member filter", DEC-201 Q6): its own
   // state, not URL state; with fewer than two members it is not offered and asks for everyone.
@@ -93,13 +94,15 @@ export function DashboardPage() {
   const members = boot.data?.members ?? [];
   const [memberId, setMemberId] = useState<string>();
   const member = members.length > 1 ? members.find((m) => m.id === memberId) : undefined;
-  const spendingQuery = { from: month, to: month, view: VIEW, ...(member ? { memberId: member.id } : {}) };
+  const spendingQuery = { from: month, to: month, view, ...(member ? { memberId: member.id } : {}) };
   const spending = useQuery({
     queryKey: ["report", "spending", spendingQuery],
     queryFn: () => api.report.spending(spendingQuery),
-    // A member change keeps the plot, aria-busy, until its answer (R9 b); a month change doesn't.
-    placeholderData: (previous, query) =>
-      (query?.queryKey[2] as { from?: string } | undefined)?.from === month ? previous : undefined,
+    // A member change keeps the plot, aria-busy, until its answer (R9 b); a month or lens change doesn't.
+    placeholderData: (previous, query) => {
+      const asked = query?.queryKey[2] as { from?: string; view?: string } | undefined;
+      return asked?.from === month && asked.view === view ? previous : undefined;
+    },
   });
   // The member whose answer is on screen: while a member change is asked, the kept plot is the
   // previous member's, and its caption, links and empty copy say so.
@@ -142,7 +145,7 @@ export function DashboardPage() {
   );
 
   return (
-    <section className="flex flex-col gap-6">
+    <section data-lens-region className="flex flex-col gap-6">
       <header className="flex h-11 items-center gap-3">
         <PageTitle>{t("dashboard.title")}</PageTitle>
         <div className="ml-auto">

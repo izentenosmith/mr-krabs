@@ -88,6 +88,20 @@ describe("TxDialog", () => {
     expect(await d.findByRole("alert")).toHaveTextContent("Revisa los datos ingresados.");
   });
 
+  it("DEC-127: notTemplate on the recurring link (no control) reads as its own copy in the form-level alert", async () => {
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValue(new ApiError("VALIDATION", "dev", { recurringLink: "errors.field.notTemplate" }));
+    const { d } = renderDialog({ onSubmit });
+    fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await d.findByRole("alert")).toHaveTextContent(
+      "El movimiento debe usar la cuenta y la categoría de la regla que paga",
+    );
+  });
+
   it("a server field value outside errors.field.* shows the generic field text (F17)", async () => {
     const onSubmit = vi.fn().mockRejectedValue(new ApiError("VALIDATION", "dev", { amount: "tx.title" }));
     const { d } = renderDialog({ onSubmit });

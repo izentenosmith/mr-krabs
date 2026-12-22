@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type AccountDetailDto, type AccountInput } from "@mr-krabs/api-client";
 
-import { useBootstrap } from "@/features/shell/bootstrap";
+import { useBootstrap, usePeople } from "@/features/shell/bootstrap";
 import { failureState } from "@/lib/api-errors";
 
 import { AccountDialog, type AccountDialogState } from "./AccountDialog";
@@ -34,8 +34,9 @@ export function AccountDialogContainer({
     queryFn: () => api.account.get(editId!),
     enabled: editId !== null,
   });
-  const accounts = useQuery(accountsListQuery);
+  const accounts = useQuery(accountsListQuery("combined"));
   const baseCurrency = bootstrap.data?.household?.baseCurrency;
+  const people = usePeople();
 
   const done = async () => {
     onSaved?.();
@@ -68,6 +69,7 @@ export function AccountDialogContainer({
       onSubmit={submit}
       onArchive={archive}
       onCloseAutoFocus={onCloseAutoFocus}
+      people={people}
     />
   );
 }

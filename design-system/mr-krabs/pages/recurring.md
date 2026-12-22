@@ -373,14 +373,14 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
 | review / hide | Revisar / Ocultar aviso | Review / Hide notice |
 
-### Field messages (R1's field codes) *(proposed, DEC-126)*
+### Field messages (R1's field codes) *(approved, DEC-127)*
 
 R1 answers `VALIDATION` with these codes in `ApiError.fields` (wire field → `errors.field.<code>`).
 Each code has one text, used wherever its field message shows: under the field it names when the
 form has that field (MASTER §7.1), otherwise as the dialog's form-level message (Registrar item 3,
 Omitir), or as the `toast.error` of Registrar item 1 and of an action outside a form (§7.2). Like
-the other `errors.field.*` messages they end without a period. They replace the generic
-"Revisa los datos ingresados." these codes show today (`AWAITING_COPY`, Q-ui-recurring-5).
+the other `errors.field.*` messages they end without a period. They replaced the generic
+"Revisa los datos ingresados." these codes showed until DEC-127 (Q-ui-recurring-5).
 
 | Code | Field · command | Where it shows | es-CL | en |
 |---|---|---|---|---|

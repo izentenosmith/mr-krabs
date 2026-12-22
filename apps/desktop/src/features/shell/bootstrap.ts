@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@mr-krabs/api-client";
+import { api, type MemberDto } from "@mr-krabs/api-client";
 
 import { applyHouseholdLanguage } from "@/i18n/language";
 
@@ -20,4 +20,19 @@ export function useBootstrap(options: { refetchOnMount?: boolean } = {}) {
       return boot;
     },
   });
+}
+
+export interface People {
+  /** The household's members, me first. */
+  members: MemberDto[];
+  meId: string;
+}
+
+/** The household's members with me first (MASTER §5.1 Dueño); `undefined` until bootstrap answers. */
+export function usePeople(): People | undefined {
+  const boot = useBootstrap().data;
+  const meId = boot?.me?.id;
+  if (!meId) return undefined;
+  const me = boot.members.filter((m) => m.id === meId);
+  return { meId, members: [...me, ...boot.members.filter((m) => m.id !== meId)] };
 }

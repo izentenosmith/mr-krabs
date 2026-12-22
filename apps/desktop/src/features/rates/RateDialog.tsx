@@ -28,6 +28,8 @@ export interface RateDialogProps {
   currency: string;
   currencyLabel: string;
   base: string;
+  /** `base` as text names it (`currencyLabel`): the rate input's suffix. */
+  baseLabel: string;
   /** Edit: the rate's date (read-only) and Rust's es-CL text. Create: today's date. */
   edit?: { date: string; rate: string };
   defaultDate: string;
@@ -43,6 +45,7 @@ export function RateDialog({
   currency,
   currencyLabel,
   base,
+  baseLabel,
   edit,
   defaultDate,
   onOpenChange,
@@ -106,7 +109,7 @@ export function RateDialog({
                 className={cn(controlClass, "text-right tabular-nums")}
                 {...register("rate")}
               />
-              <span className="text-muted-foreground shrink-0 text-sm">{base}</span>
+              <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
             </div>
             {rateError && (
               <p id={`${rateId}-error`} className="text-destructive flex items-center gap-1 text-xs">

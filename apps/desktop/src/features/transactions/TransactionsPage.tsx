@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
 import {
@@ -7,11 +7,12 @@ import {
   type NewTxInput,
   type TxDetailDto,
   type TxRowDto,
-  type View,
 } from "@mr-krabs/api-client";
 
 import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
+import { accountsListQuery } from "@/features/accounts/queries";
+import { useLens } from "@/features/lens/lens";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -58,8 +59,6 @@ const NO_FILTER: TxFilter = {};
 
 const PAGE_SIZE = 100; // design Q8
 const NO_ROWS: TxRowDto[] = [];
-// M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
-const VIEW: View = "combined";
 
 /** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
 type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
@@ -80,8 +79,16 @@ export function TransactionsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
-  const { accounts, accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
-    useTxDialogData();
+  // The lens is part of the key: an answer for a previous lens lands in its own entry and is
+  // never rendered here (MASTER §5.1 Late results).
+  const view = useLens();
+  // A lens switch abandons an opening still waiting for tx_get: its row may not be listed in
+  // the new lens (ledger F4). An open dialog holds the lens keys, so none is open here.
+  useEffect(() => {
+    lastOpen.current += 1;
+  }, [view]);
+  const { accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
+    useTxDialogData(view);
   const members = household.status === "ready" ? household.members : undefined;
   // With one member there is no member filter (DEC-201 Q6): their id is dropped like an unknown one.
   const member =
@@ -91,10 +98,22 @@ export function TransactionsPage({
   const unknownMember = memberId !== undefined && members !== undefined && member === undefined;
   // An unknown member id is never sent: the list asks for everyone while the URL drops it (below).
   const listMemberId = unknownMember ? undefined : memberId;
+  const filterAccounts = useQuery(accountsListQuery("combined"));
+  const filterOptions = useMemo(() => filterAccounts.data?.map((a) => a.account) ?? [], [filterAccounts.data]);
+  // A row the lens lists may sit partly on an account outside it (a transfer between my
+  // personal account and a household one): its edit also offers the row's own accounts, so
+  // they show and go back unchanged (F13). New entries keep the lens's accounts.
+  const edited = dialog?.mode === "edit" ? dialog.detail : null;
+  const dialogAccounts = useMemo(() => {
+    if (!edited) return accountOptions;
+    const own = [edited.accountId, edited.toAccountId];
+    const missing = filterOptions.filter((a) => own.includes(a.id) && !accountOptions.some((o) => o.id === a.id));
+    return missing.length ? [...accountOptions, ...missing] : accountOptions;
+  }, [edited, accountOptions, filterOptions]);
   const list = useInfiniteQuery({
-    queryKey: [...txListKey, { accountId, memberId: listMemberId, ...filter }],
+    queryKey: [...txListKey, { view, accountId, memberId: listMemberId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view: VIEW, accountId, memberId: listMemberId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view, accountId, memberId: listMemberId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -140,8 +159,10 @@ export function TransactionsPage({
 
   // An account id the household doesn't have (deleted, or a stale link) would filter the
   // list while the select shows "Todas las cuentas": drop it once the accounts are known (F33).
+  // The filter is not the lens (MASTER §5.1): it lists and checks the household's accounts in
+  // every lens, so a switch never drops it (ledger F3).
   const unknownAccount =
-    accountId !== undefined && accounts.isSuccess && !accountOptions.some((a) => a.id === accountId);
+    accountId !== undefined && filterAccounts.isSuccess && !filterOptions.some((a) => a.id === accountId);
   useEffect(() => {
     if (unknownAccount) onAccountIdChange(undefined, { replace: true });
   }, [unknownAccount, onAccountIdChange]);
@@ -220,7 +241,7 @@ export function TransactionsPage({
     );
 
   return (
-    <section ref={section} className="flex min-h-0 flex-1 flex-col gap-4">
+    <section ref={section} data-lens-region className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
@@ -235,7 +256,7 @@ export function TransactionsPage({
           className="border-input focus-visible:ring-ring/50 ml-auto h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
         >
           <option value="">{t("tx.allAccounts")}</option>
-          <AccountOptions accounts={accountOptions} />
+          <AccountOptions accounts={filterOptions} />
         </select>
         {members && members.length > 1 && onMemberIdChange && (
           <>
@@ -302,6 +323,7 @@ export function TransactionsPage({
           onLoadMore={() => void loadMore()}
           onOpen={(row) => void open(row)}
           members={members}
+          showMyShare={view === "personal"}
         />
       )}
       {dialog && (
@@ -311,7 +333,7 @@ export function TransactionsPage({
           onOpenChange={(isOpen) => !isOpen && close(dialog.key)}
           mode={dialog.mode}
           initial={dialog.mode === "edit" ? dialog.detail : undefined}
-          accounts={accountOptions}
+          accounts={dialogAccounts}
           categories={categories}
           budgetMode={budgetMode}
           household={household}

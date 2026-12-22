@@ -137,7 +137,7 @@ period the DTO covers ("en noviembre 2026", "en 2026", "de dic 2025 a nov 2026")
 
 | Line | When | es-CL | en |
 |---|---|---|---|
-| Not converted *(corrected to the shipped M2 string, X-105, DEC-126)* | `excluded` not empty | "{n} movimientos en {moneda} sin convertir en {período} · No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} not converted in {period} · Not included in the totals." + link "Add rates" |
+| Not converted *(corrected to the shipped M2 string, X-105, DEC-127)* | `excluded` not empty | "{n} movimientos en {moneda} sin convertir en {período} · No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} not converted in {period} · Not included in the totals." + link "Add rates" |
 | Converted | `converted` not empty | "{n} movimientos en {moneda} convertidos a {base} con la última tasa a su fecha {período}." | "{n} entries in {currency} converted to {base} at the latest rate on or before their date {period}." |
 
 - The not-converted wording is M2's and stays true in both meanings (before F2 nothing is
@@ -326,8 +326,10 @@ Everything not stated here is the matrix as above.
     (C0b merged, K1 not yet), the not-available toast shows (MASTER §7.2) and nothing is copied. In Todo, where
   nothing is editable, it is `aria-disabled` (R4: never native `disabled`), described by
   (`aria-describedby`, MASTER §5.1 "Disabled with a reason") a visible `text-xs
-  text-muted-foreground` reason line beside it, "Cambia a Mío u Hogar para copiar."
-  *(proposed, DEC-203)*
+  text-muted-foreground` reason line, "Cambia a Mío u Hogar para copiar." The line sits on its own
+  row under the header row, its end aligned with Copiar's end edge, on one line
+  (`whitespace-nowrap`): beside the button it wrapped to three lines at 1024 wide. Nothing in the
+  header row moves when the line appears (DEC-223) *(proposed, DEC-203)*.
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)

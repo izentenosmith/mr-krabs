@@ -483,13 +483,16 @@ impl App {
             };
             let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
             let billed = book.billed(card, &cycle, today)?;
-            if cycle.due.as_str() <= end && billed.minor > 0 {
+            let left = card::left_to_pay(billed, &cycle, &book.legs_of(&card.id, today), today)
+                .map_err(ApiError::internal)?;
+            if cycle.due.as_str() <= end && left.minor > 0 {
                 dues.push(UpcomingCardDueDto {
                     date: cycle.due,
                     account_id: card.id.clone(),
                     account_name: card.name.clone(),
                     card_id: owner.id.clone(),
                     billed: MoneyDto::from_money(billed),
+                    left_to_pay: MoneyDto::from_money(left),
                 });
             }
             for (plan, entry_id) in book.plans.iter().filter(|(p, _)| p.account_id == card.id) {

@@ -5,6 +5,7 @@ import { Settings } from "lucide-react";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
 import { LaunchBanner } from "@/features/recurring/LaunchBanner";
+import { LensSwitcher } from "@/features/lens/LensSwitcher";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 import { cn } from "@/lib/utils";
 import { useIsGridPage } from "@/routes/grid-page";
@@ -57,6 +58,8 @@ export function AppLayout() {
           <img src="/favicon.png" alt="" className="size-5" />
           <span className="text-sm font-semibold">{t("shell.brand")}</span>
         </div>
+        {/* MASTER §5.1: the lens, under the brand and above the nav. */}
+        <LensSwitcher />
         <nav aria-label={t("shell.nav")}>
           <ul className="flex flex-col gap-0.5">
             {navItems.map((item) => (
