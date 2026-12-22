@@ -200,7 +200,8 @@ impl App {
                     Participant::External(id)
                 }
                 _ => {
-                    return Err(split_error(
+                    return Err(part_error(
+                        i,
                         "invalidPart",
                         "a part names exactly one person",
                     ));
@@ -522,10 +523,16 @@ fn part_error(i: usize, reason: &str, message: &str) -> ApiError {
     )
 }
 
-/// A split rule's refusal: on the part it names when it names one (X-206), else on `split`.
+/// A split rule's refusal: on the part it names when it names one (X-206), else on `split`
+/// (an unknown payer is not a part).
 fn split_refused(e: ShareError, input: &SplitInput) -> ApiError {
     let (who, reason, message) = match &e {
         ShareError::NegativeShare(p) => (p.clone(), "negative", "a share is negative"),
+        ShareError::UnknownMember(id) => (
+            Participant::Member(id.clone()),
+            "unknownMember",
+            "no such member",
+        ),
         ShareError::ExternalZero(id) => (
             Participant::External(id.clone()),
             "externalZero",

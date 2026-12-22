@@ -979,16 +979,20 @@ fn ac19_malformed_splits_are_validation() {
     let ana = env.participants()[0]["id"].as_str().unwrap().to_owned();
     // The field each refusal is keyed on: a per-part error on its part (X-206).
     let bad = vec![
-        ("no person", "split", equal(vec![m(&me), json!({})])),
+        ("no person", "split.parts.1", equal(vec![m(&me), json!({})])),
         (
             "two people in one part",
-            "split",
+            "split.parts.1",
             equal(vec![
                 m(&me),
                 json!({ "memberId": partner, "newParticipantName": "X" }),
             ]),
         ),
-        ("unknown member", "split", equal(vec![m(&me), m(unknown())])),
+        (
+            "unknown member",
+            "split.parts.1",
+            equal(vec![m(&me), m(unknown())]),
+        ),
         (
             "unknown participant",
             "split.parts.1",
@@ -1497,6 +1501,24 @@ fn ac30_a_part_error_is_keyed_by_its_index() {
     let id = env.create(shared(&card, "15.000", equal(vec![m(&me), m(&partner)])));
     let unknown = "01a29ae8-0000-7000-8000-000000000000";
     let per_part = [
+        (
+            equal(vec![m(&me), json!({})]),
+            "split.parts.1",
+            "invalidPart",
+        ),
+        (
+            equal(vec![
+                m(&me),
+                json!({ "memberId": partner, "newParticipantName": "X" }),
+            ]),
+            "split.parts.1",
+            "invalidPart",
+        ),
+        (
+            equal(vec![m(&me), m(unknown)]),
+            "split.parts.1",
+            "unknownMember",
+        ),
         (
             equal(vec![m(&me), p(unknown)]),
             "split.parts.1",
