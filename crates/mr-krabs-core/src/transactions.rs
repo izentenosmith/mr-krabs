@@ -95,63 +95,67 @@ impl App {
     }
 
     pub fn tx_list(&self, query: TxQuery) -> Result<Page<TxRowDto>, ApiError> {
-        command("tx_list", || {
-            if query.member_id.is_some() {
-                return Err(ApiError::not_implemented("tx_list with memberId"));
-            }
-            let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
-            let Some(filter) = self.list_filter(&query, limit)? else {
-                return Ok(Page {
-                    items: Vec::new(),
-                    next_cursor: None,
-                });
-            };
-            let mut entries = self.store.entry_page(&filter)?;
-            let next_cursor = (entries.len() > limit as usize).then(|| {
-                entries.truncate(limit as usize);
-                entries
-                    .last()
-                    .map(|e| format!("{}{CURSOR_SEP}{}", e.entry_date, e.id))
-                    .unwrap_or_default()
+        command("tx_list", || self.list_page(&query))
+    }
+
+    /// One page of `tx_list`, outside its command span: the CSV export (M9 E1) reads every
+    /// page through here under its own.
+    pub(crate) fn list_page(&self, query: &TxQuery) -> Result<Page<TxRowDto>, ApiError> {
+        if query.member_id.is_some() {
+            return Err(ApiError::not_implemented("tx_list with memberId"));
+        }
+        let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
+        let Some(filter) = self.list_filter(query, limit)? else {
+            return Ok(Page {
+                items: Vec::new(),
+                next_cursor: None,
             });
-            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
-            let installment: BTreeSet<&str> = entries
-                .iter()
-                .filter(|e| e.kind == INSTALLMENT_PURCHASE)
-                .map(|e| e.id.as_str())
-                .collect();
-            let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
-            // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
-            let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
-            for p in self
-                .store
-                .postings_of(&ids)?
-                .into_iter()
-                .filter(|p| !p.deleted)
-            {
-                if installment.contains(p.entry_id.as_str()) {
-                    rows.entry(p.entry_id.clone()).or_default().push(p);
-                } else {
-                    legs.entry(p.entry_id.clone())
-                        .or_default()
-                        .push(stored_leg(&p)?);
-                }
+        };
+        let mut entries = self.store.entry_page(&filter)?;
+        let next_cursor = (entries.len() > limit as usize).then(|| {
+            entries.truncate(limit as usize);
+            entries
+                .last()
+                .map(|e| format!("{}{CURSOR_SEP}{}", e.entry_date, e.id))
+                .unwrap_or_default()
+        });
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let installment: BTreeSet<&str> = entries
+            .iter()
+            .filter(|e| e.kind == INSTALLMENT_PURCHASE)
+            .map(|e| e.id.as_str())
+            .collect();
+        let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
+        // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
+        let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
+        for p in self
+            .store
+            .postings_of(&ids)?
+            .into_iter()
+            .filter(|p| !p.deleted)
+        {
+            if installment.contains(p.entry_id.as_str()) {
+                rows.entry(p.entry_id.clone()).or_default().push(p);
+            } else {
+                legs.entry(p.entry_id.clone())
+                    .or_default()
+                    .push(stored_leg(&p)?);
             }
-            let names = self.names()?;
-            let items = entries
-                .iter()
-                .map(|e| {
-                    if e.kind == INSTALLMENT_PURCHASE {
-                        let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                        let n = self.installment_count(&e.id)?;
-                        return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
-                    }
-                    let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                    tx_row(e, legs, query.account_id.as_deref(), &names)
-                })
-                .collect::<Result<_, _>>()?;
-            Ok(Page { items, next_cursor })
-        })
+        }
+        let names = self.names()?;
+        let items = entries
+            .iter()
+            .map(|e| {
+                if e.kind == INSTALLMENT_PURCHASE {
+                    let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+                    let n = self.installment_count(&e.id)?;
+                    return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
+                }
+                let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+                tx_row(e, legs, query.account_id.as_deref(), &names)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Page { items, next_cursor })
     }
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
