@@ -72,10 +72,11 @@ export function TransactionsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
-  const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } = useTxDialogData();
   // The lens is part of the key: an answer for a previous lens lands in its own entry and is
   // never rendered here (MASTER §5.1 Late results).
   const view = useLens();
+  const { accounts, accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } =
+    useTxDialogData(view);
   const list = useInfiniteQuery({
     queryKey: [...txListKey, { view, accountId, ...filter }],
     queryFn: ({ pageParam }) =>

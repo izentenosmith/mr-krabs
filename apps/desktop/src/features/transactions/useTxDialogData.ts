@@ -1,15 +1,13 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type CategoryKind } from "@mr-krabs/api-client";
+import { api, type CategoryKind, type View } from "@mr-krabs/api-client";
 
 import { accountsListQuery } from "@/features/accounts/queries";
-import { useLens } from "@/features/lens/lens";
 import { isNotImplemented } from "@/lib/api-errors";
 
 import { categoryOptions } from "./categoryOptions";
 import type { CategoryOptions } from "./TxDialog";
 
-// M1 has one member, so the combined view is everything (Q1); the lens switcher (M3) sets it.
 /** One kind's live category tree for the picker (REQ-13). */
 export const treeQuery = (kind: CategoryKind) => ({
   queryKey: ["categories", "tree", kind] as const,
@@ -22,12 +20,13 @@ export const firstLoad = (q: { isPending: boolean; errorUpdateCount: number }) =
   q.isPending && q.errorUpdateCount === 0;
 
 /**
- * What the transaction dialog needs, wherever it opens (Transacciones, the calendar's
- * quick-add): the household's accounts and the category picker's live trees.
+ * What the transaction dialog needs, wherever it opens: the accounts in `view` and the
+ * category picker's live trees. Lens pages (Transacciones, Calendario) pass the lens; the
+ * lens-independent ones (card pages, Recurrentes) keep `combined` (MASTER §5.1).
  */
-export function useTxDialogData() {
+export function useTxDialogData(view: View = "combined") {
   // Same key and arguments as the accounts sidebar (S6), so both share one cache entry.
-  const accounts = useQuery(accountsListQuery(useLens()));
+  const accounts = useQuery(accountsListQuery(view));
   // The household's default budget mode for new installment plans (DEC-100 Q2); `undefined`
   // while unknown, so the dialog offers "Como en Ajustes" and sends none (#31, DEC-115).
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get() });

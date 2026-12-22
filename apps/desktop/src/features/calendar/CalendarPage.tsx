@@ -35,7 +35,7 @@ export function CalendarPage() {
     queryKey: calendarKey(month, view),
     queryFn: () => api.report.monthCalendar({ month, view }),
   });
-  const dialogData = useTxDialogData();
+  const dialogData = useTxDialogData(view);
   const grid = useRef<ReportGridHandle>(null);
   // One quick-add at a time; `key` identifies the opening.
   const [quickAdd, setQuickAdd] = useState<(QuickAddTarget & { key: number }) | null>(null);
