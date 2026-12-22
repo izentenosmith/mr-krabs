@@ -26,5 +26,5 @@ const FILL: Record<MemberColor, string> = { member_a: "bg-member-a", member_b: "
  * member's name — so it is hidden from assistive tech.
  */
 export function MemberDot({ color, className }: { color: MemberColor | null; className?: string }) {
-  return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", FILL[color ?? "member_a"], className)} />;
+  return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", FILL[colorOf({ color })], className)} />;
 }

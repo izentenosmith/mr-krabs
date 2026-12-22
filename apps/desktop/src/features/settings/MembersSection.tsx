@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { bootstrapKey, useBootstrap } from "@/features/shell/bootstrap";
 
 import { MemberDialog } from "./MemberDialog";
-import { MemberDot } from "@/components/MemberDot";
+import { colorOf, MemberDot } from "@/components/MemberDot";
 
 type Open = { mode: "add" } | { mode: "edit"; member: MemberDto };
 /** Where focus lands when the dialog closes (settings.md Focus). */
@@ -55,7 +55,7 @@ export function MembersSection() {
     // Only what changed (an omitted field is left unchanged).
     const input: MemberUpdateInput = { id: member.id };
     if (values.displayName !== member.displayName) input.displayName = values.displayName;
-    if (values.color !== (member.color ?? "member_a")) input.color = values.color;
+    if (values.color !== colorOf(member)) input.color = values.color;
     const answer = await api.member.update(input);
     saved({ to: "member", id: answer.id });
   };
