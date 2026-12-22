@@ -62,12 +62,13 @@ export function LensSwitcher() {
         <ToggleGroupItem
           key={value}
           value={value}
-          // A raised pill (DEC-221): the sidebar is `accent`, so the pressed item takes `background`.
-          className="text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:hover:bg-background flex-1 data-[state=on]:shadow-xs"
+          // A raised pill (DEC-221): the sidebar is `accent`, so the pressed item takes `background`;
+          // the pill alone is under 3:1, so its label is also medium (the others normal) over a 2px bar (DEC-224).
+          className="group text-muted-foreground font-normal data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:hover:bg-background flex-1 data-[state=on]:font-medium data-[state=on]:shadow-xs"
           aria-keyshortcuts={`Meta+${i + 1}`}
           title={t("lens.tooltip", { lens: t(`lens.${value}`), n: i + 1 })}
         >
-          {t(`lens.${value}`)}
+          <span className="group-data-[state=on]:border-foreground border-b-2 border-transparent">{t(`lens.${value}`)}</span>
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
