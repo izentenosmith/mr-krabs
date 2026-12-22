@@ -785,7 +785,7 @@ mod tests {
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-            if ["recurring_upsert", "report_upcoming"].contains(&name) {
+            if name == "recurring_upsert" {
                 assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
             } else {
                 assert_ne!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
