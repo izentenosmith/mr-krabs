@@ -388,6 +388,7 @@ export const esCL = {
     },
   },
   tx: {
+    myShare: "mi parte {{amount}}",
     title: "Transacciones",
     new: "Nuevo",
     filterLabel: "Filtrar por cuenta",

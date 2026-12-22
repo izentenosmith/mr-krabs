@@ -246,6 +246,7 @@ export function TransactionsPage({
           loadingMore={list.isFetchingNextPage}
           onLoadMore={() => void loadMore()}
           onOpen={(row) => void open(row)}
+          showMyShare={view === "personal"}
         />
       )}
       {dialog && (

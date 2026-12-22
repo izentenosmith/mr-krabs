@@ -330,6 +330,21 @@ describe("M3 U1 — Mío list: full amount plus mi parte (DEC-207)", () => {
     const own = screen.getByText("Propia Prueba").closest('[role="row"]') as HTMLElement;
     expect(within(own).queryByText(/mi parte/)).not.toBeInTheDocument();
   });
+
+  it("MP1 contrast: in Todo and Hogar a shared row shows only its full amount, even with myShare", async () => {
+    api.tx.list.mockImplementation(() =>
+      Promise.resolve(
+        txPage(txRow("s", "Compartida Prueba", { isShared: true, myShare: { minor: "3", currency: "CLP", display: "$22.995" } })),
+      ),
+    );
+    renderApp("/transactions");
+    const row = async () => (await screen.findByText("Compartida Prueba")).closest('[role="row"]') as HTMLElement;
+    expect(within(await row()).getByText("−$45.990")).toBeInTheDocument();
+    expect(within(await row()).queryByText(/mi parte/)).not.toBeInTheDocument();
+    fireEvent.click(await lensItem("household"));
+    await waitFor(() => expect(lastView(api.tx.list)).toBe("household"));
+    expect(within(await row()).queryByText(/mi parte/)).not.toBeInTheDocument();
+  });
 });
 
 describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {

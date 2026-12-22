@@ -387,6 +387,7 @@ export const en: Messages<typeof esCL> = {
     },
   },
   tx: {
+    myShare: "my share {{amount}}",
     title: "Transactions",
     new: "New",
     filterLabel: "Filter by account",
