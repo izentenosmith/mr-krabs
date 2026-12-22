@@ -35,12 +35,17 @@ export function Field({ label, error, hint, children }: FieldProps) {
           {hint}
         </p>
       )}
-      {error && (
-        <p id={errorId} className="text-destructive flex items-center gap-1 text-xs">
-          <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
-          {error}
-        </p>
-      )}
+      {error && <FieldError id={errorId}>{error}</FieldError>}
     </div>
+  );
+}
+
+/** A field's error line (MASTER §7.1), for a control Field does not wrap (a radio group). */
+export function FieldError({ id, children }: { id: string; children: string }) {
+  return (
+    <p id={id} className="text-destructive flex items-center gap-1 text-xs">
+      <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+      {children}
+    </p>
   );
 }
