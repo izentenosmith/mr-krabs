@@ -2024,3 +2024,39 @@ fn f11_split_preview_answers_each_parts_percent_of_the_total() {
     assert!(parts.iter().all(shown), "{p}");
     assert!(parts.iter().all(|x| minor(&x["amount"]) == 10_000), "{p}");
 }
+
+/// F12 (AC 15, D0 Q-4): a shared installment purchase with interest is split on what the card
+/// owes, price plus interest: 6 x 110 000 on a price of 600 000 is 330 000 each, and the
+/// shares sum to the card leg.
+#[test]
+fn f12_a_shared_installment_purchase_splits_price_plus_interest() {
+    let mut env = Env::new("f12");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.account_with(json!({
+        "name": "Visa", "kind": "credit_card", "currency": "CLP", "scope": "personal",
+        "statementDay": 25, "dueDay": 5
+    }));
+    let created = env.ok(
+        "tx_create",
+        json!({ "input": {
+            "type": "installment_purchase", "accountId": card, "categoryId": food(),
+            "price": clp("600.000"), "installments": 6, "installmentAmount": clp("110.000"),
+            "interestCategoryId": seed_id("expense.variable.repairs"),
+            "date": "2026-11-21", "description": "Refrigerador",
+            "split": equal(vec![m(&me), m(&partner)])
+        } }),
+    );
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        shares(&env.get(&id)),
+        pairs(&[(&me, 330_000), (&partner, 330_000)])
+    );
+    let card_leg: i64 = env
+        .legs(&id)
+        .iter()
+        .filter(|l| l.1.as_deref() == Some(card.as_str()))
+        .map(|l| l.3)
+        .sum();
+    assert_eq!(card_leg, -660_000);
+}
