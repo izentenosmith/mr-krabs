@@ -76,6 +76,11 @@ export function TransactionsPage({
   // The lens is part of the key: an answer for a previous lens lands in its own entry and is
   // never rendered here (MASTER §5.1 Late results).
   const view = useLens();
+  // A lens switch abandons an opening still waiting for tx_get: its row may not be listed in
+  // the new lens (ledger F4). An open dialog holds the lens keys, so none is open here.
+  useEffect(() => {
+    lastOpen.current += 1;
+  }, [view]);
   const { accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } =
     useTxDialogData(view);
   const filterAccounts = useQuery(accountsListQuery("combined"));
