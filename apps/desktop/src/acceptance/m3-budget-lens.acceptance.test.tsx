@@ -273,6 +273,26 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     fireEvent.keyDown(plannedButton("Transporte"), { key: "Enter" });
     expect(screen.getByRole("textbox", { name: /Planificado de Transporte/ })).toBeInTheDocument();
   });
+
+  it("B6 edge (F52): with the destination lens cached, no edit starts there while the write is in flight; one starts once it answers", async () => {
+    await openIn("household");
+    fireEvent.click(await lensItem("personal"));
+    await screen.findAllByText(/-personal$/);
+    const answer = deferred<null>();
+    api.budget.set.mockReturnValueOnce(answer.promise);
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Planificado de Supermercado/ });
+    fireEvent.change(input, { target: { value: "50" } });
+    fireEvent.blur(input);
+    fireEvent.click(await lensItem("household"));
+    // Cached: Hogar's grid is drawn at once, with no "Cargando…" in between.
+    expect(screen.getAllByText(/-household$/).length).toBeGreaterThan(0);
+    fireEvent.keyDown(plannedButton("Transporte"), { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: /Planificado de Transporte/ })).not.toBeInTheDocument();
+    await act(async () => answer.resolve(null));
+    fireEvent.keyDown(plannedButton("Transporte"), { key: "Enter" });
+    expect(screen.getByRole("textbox", { name: /Planificado de Transporte/ })).toBeInTheDocument();
+  });
 });
 
 describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
