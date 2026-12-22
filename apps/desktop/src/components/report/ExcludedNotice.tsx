@@ -5,6 +5,7 @@ import { Info } from "lucide-react";
 import type { ConvertedDto, ExcludedDto } from "@mr-krabs/api-client";
 
 import { focusPageTitle } from "@/components/PageTitle";
+import { currencyLabel } from "@/lib/currency-label";
 
 /** What a report DTO carries for its other-currency notes (DEC-100 Q3). */
 export interface CurrencyNotes {
@@ -33,7 +34,7 @@ export function ExcludedNotice({
   if (excluded.length === 0 && converted.length === 0) return null;
   const key = unit === "accounts" ? "report.accounts" : "report.excluded";
   const join = (items: { currency: string; count: number }[], part: "count" | "convertedCount") =>
-    items.map((e) => t(`${key}.${part}`, { count: e.count, currency: e.currency })).join(" · ");
+    items.map((e) => t(`${key}.${part}`, { count: e.count, currency: currencyLabel(t, e.currency) })).join(" · ");
   return (
     <div className="flex flex-col gap-0.5">
       {excluded.length > 0 && (
@@ -49,7 +50,7 @@ export function ExcludedNotice({
         <p className="text-muted-foreground flex items-start gap-1.5 text-xs">
           <Info aria-hidden className="mt-px size-3.5 shrink-0" />
           <span>
-            {t(`${key}.convertedLine`, { counts: join(converted, "convertedCount"), base: baseCurrency, period })}
+            {t(`${key}.convertedLine`, { counts: join(converted, "convertedCount"), base: currencyLabel(t, baseCurrency), period })}
           </span>
         </p>
       )}

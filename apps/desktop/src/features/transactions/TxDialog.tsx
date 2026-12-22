@@ -493,7 +493,10 @@ function TxForm({
 
       </div>
       {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
-      <FormError code={formState.errors.root?.server?.type as string | undefined} />
+      <FormError
+        code={formState.errors.root?.server?.type as string | undefined}
+        messageKey={formState.errors.root?.server?.message}
+      />
 
       <DialogFooter>
         {onDelete && <DeleteButton disabled={busy} onClick={() => !busy && void remove()} />}

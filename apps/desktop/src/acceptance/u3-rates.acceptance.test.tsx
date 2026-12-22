@@ -6,6 +6,8 @@ import { ApiError, type FxImportResultDto, type FxRateDto, type FxRateQuery } fr
 
 import { createMemoryHistory } from "@tanstack/react-router";
 
+import i18n from "@/i18n";
+import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
 import { today } from "@/lib/period";
 
 import { renderApp, testQueryClient, withHousehold } from "./harness";
@@ -103,6 +105,20 @@ describe("U3 B — Tasas de cambio", () => {
     ]);
     expect(screen.getByRole("button", { name: "Nueva tasa" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Importar CSV" })).toBeEnabled();
+  });
+
+  it("D1 F20: with a UF base, the import title and the rate dialog name it «UF», never «CLF»", async () => {
+    api.settings.get.mockResolvedValue({ ...withHousehold.settings, baseCurrency: "CLF" });
+    renderApp("/rates");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Importar CSV" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Importar CSV" }));
+    const importDialog = await screen.findByRole("dialog", { name: "Importar tasas CLP → UF" });
+    fireEvent.keyDown(importDialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const rateDialog = await screen.findByRole("dialog", { name: "Nueva tasa CLP" });
+    expect(within(rateDialog).getByText("UF")).toBeInTheDocument();
+    expect(rateDialog).not.toHaveTextContent(/CLF/);
   });
 
   it("B2: ?currency= preselects; an unknown one falls back to the first; switching reads the new pair", async () => {
@@ -304,8 +320,8 @@ describe("U3 B — Tasas de cambio", () => {
     [{ file: "tooLarge" }, "El archivo supera 1 MB."],
     [{ file: "tooManyRows" }, "El archivo tiene más de 10.000 líneas."],
     [{ file: "encoding" }, "El archivo no es texto."],
-    // F69: no copy of its own yet (owner's call); the form's VALIDATION copy until it lands.
-    [{ file: "unreadable" }, "Revisa los datos ingresados."],
+    // F69: its own copy (rates.md, DEC-127), not the form's generic VALIDATION copy.
+    [{ file: "unreadable" }, "No se pudo leer el archivo. Elige otro."],
   ])("B8: rejection %o reads «%s»", async (fields, text) => {
     api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", fields));
     renderApp("/rates");
@@ -314,6 +330,23 @@ describe("U3 B — Tasas de cambio", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Elegir archivo…" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(text);
+  });
+
+  it("D1 F3: in English, an unreadable file reads its own en copy", async () => {
+    act(() => chooseLanguage("en")); // a device choice: bootstrap would re-apply the household es-CL
+    try {
+      api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { file: "unreadable" }));
+      renderApp("/rates");
+      await table();
+      fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Choose file…" }));
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent("The file could not be read. Choose another one.");
+    } finally {
+      localStorage.removeItem("mrk.uiLanguage");
+      loadLanguagePreference(); // no device choice again
+      await act(() => i18n.changeLanguage("es-CL"));
+    }
   });
 
   it("B8: while importing the button is busy, a second press does nothing and the dialog cannot close", async () => {
