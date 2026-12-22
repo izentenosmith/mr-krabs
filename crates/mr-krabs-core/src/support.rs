@@ -24,7 +24,9 @@ pub(crate) fn command<T>(
     name: &'static str,
     run: impl FnOnce() -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
-    let span = tracing::info_span!("command", command = name);
+    // A command that writes rows records how many (`rows`, M9 E1); others leave it empty,
+    // and an empty field is not printed.
+    let span = tracing::info_span!("command", command = name, rows = tracing::field::Empty);
     let _entered = span.enter();
     let started = Instant::now();
     let out = run();

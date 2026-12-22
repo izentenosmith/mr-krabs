@@ -1,14 +1,271 @@
-//! M9 E1: CSV export of the transactions list (DEC-902 Q5, REQ-906). Declared by
-//! acceptance-tests; answers `NOT_IMPLEMENTED` until tdd builds it.
+//! M9 E1: CSV export of the transactions list (DEC-902 Q5, REQ-906): every `tx_list` row for
+//! the page's lens and filters, as an es-CL spreadsheet reads it. The columns are DEC-911's;
+//! text columns are neutralised against formula injection (DEC-912); words are fixed es-CL
+//! (Q-csv-export-1 → A). The path is untrusted input: it is checked, never logged and never
+//! put in a message.
 
-use crate::api::{TxExportCsvDto, TxExportCsvInput};
-use crate::support::command;
-use crate::{ApiError, App};
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use mrk_domain::CategoryTree;
+use mrk_money::{Currency, format_plain_es_cl};
+
+use crate::api::{
+    LegStatus, MoneyDto, TxExportCsvDto, TxExportCsvInput, TxKind, TxQuery, TxRowDto,
+};
+use crate::categories::category_tree_of;
+use crate::support::{command, new_id};
+use crate::{ApiError, App, ErrorCode};
+
+/// DEC-911: the header, in order. `Monto` is the full amount in every lens.
+const HEADER: [&str; 16] = [
+    "Fecha",
+    "Tipo",
+    "Descripción",
+    "Cuenta",
+    "Categoría",
+    "Otra cuenta",
+    "Monto",
+    "Moneda",
+    "Mi parte",
+    "Estado",
+    "Cuotas",
+    "Compartido",
+    "Pagó",
+    "Atribuido a",
+    "Monto en otra cuenta",
+    "Moneda en otra cuenta",
+];
+
+/// Rows read per `tx_list` page (its maximum).
+const PAGE: u32 = 500;
+
+/// DEC-902 Q5: a category path's separator.
+const PATH_SEP: &str = " › ";
 
 impl App {
-    pub fn tx_export_csv(&self, _input: TxExportCsvInput) -> Result<TxExportCsvDto, ApiError> {
+    pub fn tx_export_csv(&self, input: TxExportCsvInput) -> Result<TxExportCsvDto, ApiError> {
         command("tx_export_csv", || {
-            Err(ApiError::not_implemented("tx_export_csv"))
+            let TxExportCsvInput { query, path } = input;
+            if query.cursor.is_some() || query.limit.is_some() {
+                return Err(ApiError::new(
+                    ErrorCode::Validation,
+                    "the export takes the whole list: no cursor or limit",
+                )
+                .with_field("query", "invalid"));
+            }
+            let path = checked_path(&path)?;
+            let rows = self.all_rows(query)?;
+            let tree = category_tree_of(&self.store.category_rows()?)?;
+            let members: BTreeMap<String, String> = self
+                .store
+                .members()?
+                .into_iter()
+                .map(|m| (m.id, m.display_name))
+                .collect();
+            let csv = to_csv(&rows, &tree, &members)?;
+            write_replacing(path, csv.as_bytes())?;
+            let count = u32::try_from(rows.len()).map_err(ApiError::internal)?;
+            tracing::Span::current().record("rows", count);
+            Ok(TxExportCsvDto { rows: count })
         })
     }
+
+    /// Every page of `tx_list` for `query`, in its order.
+    fn all_rows(&self, mut query: TxQuery) -> Result<Vec<TxRowDto>, ApiError> {
+        query.limit = Some(PAGE);
+        let mut rows = Vec::new();
+        loop {
+            let page = self.list_page(&query)?;
+            rows.extend(page.items);
+            match page.next_cursor {
+                Some(next) => query.cursor = Some(next),
+                None => return Ok(rows),
+            }
+        }
+    }
+}
+
+/// The save dialog's path, if it names a `.csv` file in a folder that exists: absolute, the
+/// extension in any case, and not a folder itself. Anything else is `invalid` on `path`.
+fn checked_path(path: &str) -> Result<&Path, ApiError> {
+    let p = Path::new(path);
+    let ok = p.is_absolute()
+        && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+        && p.parent().is_some_and(Path::is_dir)
+        && !p.is_dir();
+    if ok {
+        Ok(p)
+    } else {
+        Err(ApiError::new(
+            ErrorCode::Validation,
+            "the export needs an absolute .csv file path in an existing folder",
+        )
+        .with_field("path", "invalid"))
+    }
+}
+
+/// Writes `bytes` to a new file beside `path`, then renames it over `path`, so a failed write
+/// leaves `path` as it was and no partial file behind. Any IO failure is `unwritable`; the
+/// message carries the error kind only, never the path.
+fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    let unwritable = |e: std::io::Error| {
+        ApiError::new(
+            ErrorCode::Validation,
+            format!("the file could not be written ({:?})", e.kind()),
+        )
+        .with_field("path", "unwritable")
+    };
+    let dir = path
+        .parent()
+        .ok_or_else(|| unwritable(std::io::ErrorKind::NotFound.into()))?;
+    let temp = dir.join(format!(".mrk-export-{}.tmp", new_id()));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, path));
+    written.map_err(|e| {
+        // The temp file may not exist (creating it failed); nothing else to undo.
+        let _ = fs::remove_file(&temp);
+        unwritable(e)
+    })
+}
+
+/// The whole file: a UTF-8 BOM, the header, one record per row, every record ended by CRLF.
+fn to_csv(
+    rows: &[TxRowDto],
+    tree: &CategoryTree,
+    members: &BTreeMap<String, String>,
+) -> Result<String, ApiError> {
+    let mut out = String::from("\u{FEFF}");
+    push_record(&mut out, HEADER.iter().map(|h| (*h).to_owned()));
+    for r in rows {
+        push_record(&mut out, record(r, tree, members)?);
+    }
+    Ok(out)
+}
+
+/// One row's sixteen fields, in `HEADER` order.
+fn record(
+    r: &TxRowDto,
+    tree: &CategoryTree,
+    members: &BTreeMap<String, String>,
+) -> Result<[String; 16], ApiError> {
+    let category = match &r.category_id {
+        Some(id) => tree
+            .path(id)
+            .map(|names| names.join(PATH_SEP))
+            .or_else(|| r.category_name.clone())
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    let member = |id: &Option<String>| {
+        id.as_ref()
+            .and_then(|id| members.get(id))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (other_amount, other_currency) = match &r.fx_amounts {
+        // Seen from the source (money out), the other side is what came in; seen from the
+        // destination, it is what left the source, negative.
+        Some(fx) if minor(&r.amount)? < 0 => (plain(&fx.in_)?, fx.in_.currency.clone()),
+        Some(fx) => {
+            let out = minor(&fx.out)?.checked_neg().ok_or_else(overflow)?;
+            (
+                format_plain_es_cl(out, units(&fx.out)),
+                fx.out.currency.clone(),
+            )
+        }
+        None => (String::new(), String::new()),
+    };
+    Ok([
+        r.date.clone(),
+        kind_word(r.kind).to_owned(),
+        neutral(&r.description),
+        neutral(&r.account_name),
+        neutral(&category),
+        neutral(r.counter_account_name.as_deref().unwrap_or("")),
+        plain(&r.amount)?,
+        r.amount.currency.clone(),
+        r.my_share
+            .as_ref()
+            .map(plain)
+            .transpose()?
+            .unwrap_or_default(),
+        status_word(r.status).to_owned(),
+        r.installments.map(|n| n.to_string()).unwrap_or_default(),
+        if r.is_shared { "Sí" } else { "" }.to_owned(),
+        member(&r.payer_member_id),
+        member(&r.attributed_member_id),
+        other_amount,
+        other_currency,
+    ])
+}
+
+fn kind_word(kind: TxKind) -> &'static str {
+    match kind {
+        TxKind::Expense => "Gasto",
+        TxKind::Income => "Ingreso",
+        TxKind::Transfer => "Transferencia",
+        TxKind::OpeningBalance => "Saldo inicial",
+    }
+}
+
+fn status_word(status: LegStatus) -> &'static str {
+    match status {
+        LegStatus::Pending => "Pendiente",
+        LegStatus::Cleared => "Liquidado",
+        LegStatus::Reconciled => "Conciliado",
+    }
+}
+
+/// DEC-912: a text field a spreadsheet would read as a formula gets a leading `'`.
+fn neutral(text: &str) -> String {
+    if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{text}")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// RFC 4180: a field holding `;`, `"`, CR or LF is quoted, its quotes doubled.
+fn push_record(out: &mut String, fields: impl IntoIterator<Item = String>) {
+    for (i, f) in fields.into_iter().enumerate() {
+        if i > 0 {
+            out.push(';');
+        }
+        if f.contains([';', '"', '\r', '\n']) {
+            out.push('"');
+            out.push_str(&f.replace('"', "\"\""));
+            out.push('"');
+        } else {
+            out.push_str(&f);
+        }
+    }
+    out.push_str("\r\n");
+}
+
+/// A row's amount as the CSV writes it: signed, decimal comma, no grouping, no symbol.
+fn plain(m: &MoneyDto) -> Result<String, ApiError> {
+    Ok(format_plain_es_cl(minor(m)?, units(m)))
+}
+
+fn minor(m: &MoneyDto) -> Result<i64, ApiError> {
+    m.minor.parse().map_err(ApiError::internal)
+}
+
+/// Digits after the comma for the amount's currency (built in; `tx_list` sends no other).
+fn units(m: &MoneyDto) -> u8 {
+    Currency::built_in(&m.currency).map_or(0, |c| c.minor_units)
+}
+
+fn overflow() -> ApiError {
+    ApiError::internal("amount out of range")
 }
