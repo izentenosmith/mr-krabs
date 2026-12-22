@@ -122,3 +122,20 @@ export function partErrors(
   }
   return out;
 }
+
+/** The form-level message for a whole-split refusal (`split: errors.field.<reason>`, K1). */
+export function wholeSplitMessage(reason: string) {
+  switch (reason) {
+    case "missing":
+    case "over":
+      return "tx.split.fixedMismatch";
+    case "noSecondPerson":
+    case "empty":
+    case "noMember":
+      return "tx.split.nobody";
+    case "externalZero":
+      return "tx.split.participantZero";
+    default:
+      return "errors.code.VALIDATION";
+  }
+}

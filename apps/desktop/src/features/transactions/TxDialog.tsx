@@ -30,7 +30,7 @@ import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, partErrors, toSplitInput, type SplitState } from "./splitForm";
+import { initialSplit, partErrors, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
@@ -535,15 +535,7 @@ function TxForm({
         focusType();
       } else if (reason) {
         // Whole-split refusals: the message in the form, focus stays on Guardar (transactions.md Focus).
-        setSplitMessage(
-          reason === "missing" || reason === "over"
-            ? "tx.split.fixedMismatch"
-            : reason === "noSecondPerson" || reason === "empty" || reason === "noMember"
-              ? "tx.split.nobody"
-              : reason === "externalZero"
-                ? "tx.split.participantZero"
-                : "errors.code.VALIDATION",
-        );
+        setSplitMessage(wholeSplitMessage(reason));
       } else if (
         error.code === "CONFLICT" &&
         initial?.split &&
