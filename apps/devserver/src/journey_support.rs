@@ -1,4 +1,4 @@
-//! What the journeys (JRN-1, JRN-2) share: a database file in a temp directory, the devserver
+//! What the journeys (JRN-1, JRN-2, JRN-3) share: a database file in a temp directory, the devserver
 //! as `main` builds it on that file, and `POST /api/invoke/<command>` over the router.
 
 use std::path::{Path as FsPath, PathBuf};
