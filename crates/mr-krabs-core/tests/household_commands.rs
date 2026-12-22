@@ -1998,3 +1998,29 @@ fn f10_my_share_is_mine_when_the_partner_pays_unequally() {
         assert_eq!(minor(&row["myShare"]), 12_000, "{view}");
     }
 }
+
+/// F11 (AC 9): split_preview answers each part's percent of the total: 30 000 split equally
+/// three ways is 10 000 each, 33,3 % (bp 3 333, each part rounded on its own).
+#[test]
+fn f11_split_preview_answers_each_parts_percent_of_the_total() {
+    let mut env = Env::new("f11");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = equal(vec![m(&me), m(&partner), friend("Ana")]);
+    let p = env.ok("split_preview", preview(&card, "30.000", split));
+    let parts = p["parts"].as_array().unwrap();
+    let bp: Vec<i64> = parts
+        .iter()
+        .map(|x| x["percent"]["bp"].as_i64().unwrap())
+        .collect();
+    assert_eq!(bp, vec![3_333, 3_333, 3_333], "{p}");
+    let shown = |x: &Value| {
+        x["percent"]["display"]
+            .as_str()
+            .unwrap()
+            .starts_with("33,3")
+    };
+    assert!(parts.iter().all(shown), "{p}");
+    assert!(parts.iter().all(|x| minor(&x["amount"]) == 10_000), "{p}");
+}
