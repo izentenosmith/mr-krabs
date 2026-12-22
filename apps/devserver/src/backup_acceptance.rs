@@ -675,32 +675,73 @@ async fn abuse_a_stolen_backup_reveals_nothing_without_the_passphrase() {
     }
 }
 
-/// An in-memory `tracing` writer.
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+/// Set in the child process [`never_logged_passphrase_paths_or_content`] starts: the file its
+/// global subscriber writes every log line to.
+const LOG_CHILD: &str = "MRK_B1_LOG_CAPTURE";
 
 /// Never logged: across a backup, a restore and each refusal, no log line at any level holds
 /// the passphrase, a folder or file path, or a synthetic description/amount.
-#[tokio::test(flavor = "current_thread")]
+///
+/// `tracing` caches each callsite's interest process-wide, so a thread-local subscriber in a
+/// test binary that runs tests in parallel misses lines at random. The test therefore reruns
+/// itself in a child process, where a global subscriber at TRACE sees every line, and checks
+/// what the child wrote.
+#[tokio::test]
 async fn never_logged_passphrase_paths_or_content() {
-    let capture = Capture::default();
-    let writer = capture.clone();
-    let subscriber = tracing_subscriber::fmt()
+    if let Some(out) = std::env::var_os(LOG_CHILD) {
+        return log_scenario(PathBuf::from(out)).await;
+    }
+    let dir = TempDir::new("b1-logs-parent");
+    let out = dir.0.join("logs.txt");
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "backup_acceptance::never_logged_passphrase_paths_or_content",
+            "--exact",
+            "--test-threads=1",
+        ])
+        .env(LOG_CHILD, &out)
+        .output()
+        .unwrap();
+    // Its output is kept out of this run's (its own `test result` line would be counted).
+    assert!(
+        child.status.success(),
+        "the logging scenario failed: {}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let logs = std::fs::read_to_string(&out).unwrap();
+    let paths = std::fs::read_to_string(out.with_extension("paths")).unwrap();
+    assert!(
+        logs.contains("backup created"),
+        "no backup log line: {logs}"
+    );
+    assert!(
+        logs.contains("backup restored"),
+        "no restore log line: {logs}"
+    );
+    assert!(logs.contains("BackupPassphrase"), "no refusal code: {logs}");
+    let mut secrets = vec![
+        PASS.to_owned(),
+        "wrong passphrase".to_owned(),
+        MARKER.to_owned(),
+        "45990".to_owned(),
+        "45.990".to_owned(),
+    ];
+    secrets.extend(paths.lines().map(str::to_owned));
+    for secret in &secrets {
+        assert!(!logs.contains(secret.as_str()), "{secret:?} logged");
+    }
+}
+
+/// The child's half: a global subscriber at TRACE into `out`, then a backup, a restore and two
+/// refusals. The paths it used go to `out.paths` for the parent to look for.
+async fn log_scenario(out: PathBuf) {
+    let file = std::fs::File::create(&out).unwrap();
+    tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+        .with_writer(Mutex::new(file))
+        .init();
 
     let f = fixture("b1-logs").await;
     let folder = backups_dir(&f);
@@ -716,20 +757,12 @@ async fn never_logged_passphrase_paths_or_content() {
     std::fs::write(&bad, b"nope").unwrap();
     let _ = call(&f.app, "backup_restore", restore_args(&bad, PASS)).await;
 
-    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("backup"), "no backup log line at all: {logs}");
-    for secret in [
-        PASS,
-        "wrong passphrase",
-        MARKER,
-        "45990",
-        "45.990",
-        &folder.display().to_string(),
-        &f.db.parent().unwrap().display().to_string(),
-        file.file_name().unwrap().to_str().unwrap(),
-    ] {
-        assert!(!logs.contains(secret), "{secret:?} logged");
-    }
+    let paths = [
+        folder.display().to_string(),
+        f.db.parent().unwrap().display().to_string(),
+        file.file_name().unwrap().to_string_lossy().into_owned(),
+    ];
+    std::fs::write(out.with_extension("paths"), paths.join("\n")).unwrap();
 }
 
 /// The capability stays `core:default` + `dialog:allow-open`: no save, fs, shell or http.
