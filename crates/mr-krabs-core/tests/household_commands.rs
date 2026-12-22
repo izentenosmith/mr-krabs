@@ -2153,3 +2153,43 @@ fn f18_an_unparsable_total_is_not_echoed_in_the_error() {
         assert!(!e.message.contains("45.991"), "{}", e.message);
     }
 }
+
+/// F28 (AC 9): a fixed split below the total names the remainder missing, above it over.
+#[test]
+fn f28_a_fixed_split_names_missing_and_over_correctly() {
+    let mut env = Env::new("f28");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    for (parts, kind, rest) in [
+        (("4.000", "5.000"), "missing", 1_000),
+        (("6.000", "5.000"), "over", 1_000),
+    ] {
+        let split = fixed(vec![valued(m(&me), parts.0), valued(m(&partner), parts.1)]);
+        let p = env.ok("split_preview", preview(&card, "10.000", split));
+        assert_eq!(p["remainderKind"], kind, "{p}");
+        assert_eq!(minor(&p["remainder"]), rest, "{p}");
+        assert_eq!(p["isValid"], false, "{p}");
+    }
+}
+
+/// F30 (AC 11): tx_list combined shows a friend split as one expense row at the full amount,
+/// with my share; the "Por cobrar" leg is no row of its own.
+#[test]
+fn f30_combined_lists_a_friend_split_as_one_expense_row() {
+    let mut env = Env::new("f30");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(
+        &card,
+        "15.000",
+        equal(vec![m(&me), friend("Ana"), friend("Bea")]),
+    ));
+    let rows = env.rows(json!({ "view": "combined" }));
+    let mine: Vec<&Value> = rows.iter().filter(|r| r["id"] == json!(id)).collect();
+    assert_eq!(mine.len(), 1, "{rows:?}");
+    assert_eq!(mine[0]["kind"], "expense", "{rows:?}");
+    assert_eq!(minor(&mine[0]["amount"]), -15_000);
+    assert_eq!(minor(&mine[0]["myShare"]), 5_000);
+    assert_eq!(mine[0]["accountId"], json!(card));
+}
