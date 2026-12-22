@@ -134,7 +134,8 @@ impl App {
         let payer = payer_of(kind, &scope).map_err(share_error)?;
         let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
         let (domain_input, new_participants) = self.resolve(input, total)?;
-        let computed = split(total, &payer, &members, &domain_input).map_err(share_error)?;
+        let computed = split(total, &payer, &members, &domain_input)
+            .map_err(|e| split_refused(e, &domain_input))?;
         let receivable = if computed.external_total.is_zero() {
             None
         } else {
@@ -163,19 +164,23 @@ impl App {
         let stored = self.store.participants()?;
         let mut new: Vec<ParticipantRow> = Vec::new();
         let mut people = Vec::with_capacity(input.parts.len());
-        for p in &input.parts {
+        for (i, p) in input.parts.iter().enumerate() {
             let who = match (&p.member_id, &p.participant_id, &p.new_participant_name) {
                 (Some(m), None, None) => Participant::Member(m.clone()),
                 (None, Some(id), None) => {
                     if check_id(id).is_err() || !stored.iter().any(|s| &s.id == id) {
-                        return Err(split_error("unknownParticipant", "no such participant"));
+                        return Err(part_error(i, "unknownParticipant", "no such participant"));
                     }
                     Participant::External(id.clone())
                 }
                 (None, None, Some(name)) => {
                     let name = name.trim();
                     if name.is_empty() || name.chars().count() > NAME_MAX {
-                        return Err(split_error("invalidName", "a participant name is required"));
+                        return Err(part_error(
+                            i,
+                            "invalidName",
+                            "a participant name is required",
+                        ));
                     }
                     let key = normalize_name(name);
                     let found = stored
@@ -201,16 +206,16 @@ impl App {
                     ));
                 }
             };
-            people.push((who, p.value.as_deref()));
+            people.push((i, who, p.value.as_deref()));
         }
         let domain = match input.mode {
-            ShareMode::Equal => SplitInput::Equal(people.into_iter().map(|(p, _)| p).collect()),
+            ShareMode::Equal => SplitInput::Equal(people.into_iter().map(|(_, p, _)| p).collect()),
             ShareMode::Percent => SplitInput::Percent(
                 people
                     .into_iter()
-                    .map(|(p, v)| {
-                        let bp = parse_percent_es_cl(required(v)?)
-                            .map_err(|_| split_error("invalidPercent", "not a percentage"))?;
+                    .map(|(i, p, v)| {
+                        let bp = parse_percent_es_cl(required(i, v)?)
+                            .map_err(|_| part_error(i, "invalidPercent", "not a percentage"))?;
                         Ok((p, bp))
                     })
                     .collect::<Result<_, ApiError>>()?,
@@ -218,9 +223,9 @@ impl App {
             ShareMode::Fixed => SplitInput::Fixed(
                 people
                     .into_iter()
-                    .map(|(p, v)| {
-                        let amount = parse_amount("split", required(v)?, currency)
-                            .map_err(|_| split_error("invalidAmount", "not an amount"))?;
+                    .map(|(i, p, v)| {
+                        let amount = parse_amount("split", required(i, v)?, currency)
+                            .map_err(|_| part_error(i, "invalidAmount", "not an amount"))?;
                         Ok((p, amount))
                     })
                     .collect::<Result<_, ApiError>>()?,
@@ -325,7 +330,7 @@ impl App {
                 | ShareError::NoMember
                 | ShareError::ExternalZero(_),
             ) => false,
-            Err(e) => return Err(share_error(e)),
+            Err(e) => return Err(split_refused(e, &domain)),
         };
         let hints = part_hints(total, &payer, &domain).map_err(share_error)?;
         let remainder = match remaining(total, &domain).map_err(share_error)? {
@@ -463,8 +468,8 @@ fn paying_scope(account: &AccountRow) -> Scope {
 }
 
 /// A percent or fixed part's value, which those modes require.
-fn required(v: Option<&str>) -> Result<&str, ApiError> {
-    v.ok_or_else(|| split_error("valueRequired", "a percent or fixed part needs a value"))
+fn required(i: usize, v: Option<&str>) -> Result<&str, ApiError> {
+    v.ok_or_else(|| part_error(i, "valueRequired", "a percent or fixed part needs a value"))
 }
 
 /// A stored share as money.
@@ -505,6 +510,34 @@ pub(crate) fn share_row(entry_id: &str, s: &Share) -> EntryShareRow {
 /// (DEC-202 Q9).
 pub(crate) fn split_error(reason: &str, message: &str) -> ApiError {
     field_error(ErrorCode::Validation, "split", reason, message)
+}
+
+/// `VALIDATION` on the part at index `i` of the parts sent, `split.parts.<i>` (X-206).
+fn part_error(i: usize, reason: &str, message: &str) -> ApiError {
+    field_error(
+        ErrorCode::Validation,
+        &format!("split.parts.{i}"),
+        reason,
+        message,
+    )
+}
+
+/// A split rule's refusal: on the part it names when it names one (X-206), else on `split`.
+fn split_refused(e: ShareError, input: &SplitInput) -> ApiError {
+    let (who, reason, message) = match &e {
+        ShareError::NegativeShare(p) => (p.clone(), "negative", "a share is negative"),
+        ShareError::ExternalZero(id) => (
+            Participant::External(id.clone()),
+            "externalZero",
+            "a friend's share is zero",
+        ),
+        _ => return share_error(e),
+    };
+    let Some(i) = input.participants().iter().position(|q| **q == who) else {
+        return share_error(e);
+    };
+    tracing::debug!(rule = reason, part = i, "split refused");
+    part_error(i, reason, message)
 }
 
 /// A split rule's refusal on `split`; the reason says which rule, never an amount.

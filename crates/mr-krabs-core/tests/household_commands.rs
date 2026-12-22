@@ -977,46 +977,56 @@ fn ac19_malformed_splits_are_validation() {
     let card = env.personal("Mi tarjeta", None, "CLP");
     env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
     let ana = env.participants()[0]["id"].as_str().unwrap().to_owned();
+    // The field each refusal is keyed on: a per-part error on its part (X-206).
     let bad = vec![
-        ("no person", equal(vec![m(&me), json!({})])),
+        ("no person", "split", equal(vec![m(&me), json!({})])),
         (
             "two people in one part",
+            "split",
             equal(vec![
                 m(&me),
                 json!({ "memberId": partner, "newParticipantName": "X" }),
             ]),
         ),
-        ("unknown member", equal(vec![m(&me), m(unknown())])),
-        ("unknown participant", equal(vec![m(&me), p(unknown())])),
-        ("duplicate", equal(vec![m(&me), m(&me)])),
+        ("unknown member", "split", equal(vec![m(&me), m(unknown())])),
+        (
+            "unknown participant",
+            "split.parts.1",
+            equal(vec![m(&me), p(unknown())]),
+        ),
+        ("duplicate", "split", equal(vec![m(&me), m(&me)])),
         (
             "friend at zero",
+            "split.parts.1",
             fixed(vec![valued(m(&me), "10.000"), valued(p(&ana), "0")]),
         ),
         (
             "percent not 100",
+            "split",
             percent(vec![valued(m(&me), "60"), valued(m(&partner), "30")]),
         ),
         (
             "fixed does not sum",
+            "split",
             fixed(vec![valued(m(&me), "4.000"), valued(m(&partner), "5.000")]),
         ),
         (
             "not a number",
+            "split.parts.0",
             percent(vec![valued(m(&me), "abc"), valued(m(&partner), "50")]),
         ),
-        ("empty", equal(vec![])),
+        ("empty", "split", equal(vec![])),
     ];
     let before = env.state();
-    for (why, split) in bad {
+    for (why, key, split) in bad {
         let e = env.err(
             "tx_create",
             json!({ "input": shared(&card, "10.000", split) }),
         );
         assert_eq!(e.code, ErrorCode::Validation, "{why}: {e}");
         assert!(
-            e.fields.as_ref().is_some_and(|f| f.contains_key("split")),
-            "{why}: expected a field error on split: {e} {:?}",
+            e.fields.as_ref().is_some_and(|f| f.contains_key(key)),
+            "{why}: expected a field error on {key}: {e} {:?}",
             e.fields
         );
     }
@@ -1473,5 +1483,94 @@ fn ac29_a_split_needs_a_second_person_and_a_member() {
         );
         assert_eq!(p["isValid"], false, "preview {why}: {p}");
     }
+    assert_eq!(env.state(), before);
+}
+
+/// AC 30 (X-206): an error about one part is keyed `split.parts.<i>` (its index in the parts
+/// sent) on create, update and preview; a whole-split rule stays on `split`.
+#[test]
+fn ac30_a_part_error_is_keyed_by_its_index() {
+    let mut env = Env::new("ac30");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(&card, "15.000", equal(vec![m(&me), m(&partner)])));
+    let unknown = "01a29ae8-0000-7000-8000-000000000000";
+    let per_part = [
+        (
+            equal(vec![m(&me), p(unknown)]),
+            "split.parts.1",
+            "unknownParticipant",
+        ),
+        (
+            equal(vec![m(&me), m(&partner), friend("  ")]),
+            "split.parts.2",
+            "invalidName",
+        ),
+        (
+            percent(vec![valued(m(&me), "50"), valued(m(&partner), "abc")]),
+            "split.parts.1",
+            "invalidPercent",
+        ),
+        (
+            fixed(vec![valued(m(&me), "15.000"), valued(m(&partner), "abc")]),
+            "split.parts.1",
+            "invalidAmount",
+        ),
+        (
+            percent(vec![valued(m(&me), "50"), m(&partner)]),
+            "split.parts.1",
+            "valueRequired",
+        ),
+        (
+            fixed(vec![
+                valued(m(&me), "20.000"),
+                valued(m(&partner), "-5.000"),
+            ]),
+            "split.parts.1",
+            "negative",
+        ),
+        (
+            fixed(vec![
+                valued(m(&me), "10.000"),
+                valued(m(&partner), "5.000"),
+                valued(friend("Ana"), "0"),
+            ]),
+            "split.parts.2",
+            "externalZero",
+        ),
+    ];
+    let before = env.state();
+    let key_of = |e: &ApiError| e.fields.clone().unwrap_or_default();
+    for (split, path, why) in per_part {
+        let want = format!("errors.field.{why}");
+        let e = env.err(
+            "tx_create",
+            json!({ "input": shared(&card, "15.000", split.clone()) }),
+        );
+        assert_eq!(e.code, ErrorCode::Validation, "create {why}: {e}");
+        assert_eq!(key_of(&e).get(path), Some(&want), "create {why}: {e:?}");
+        let e = env.err(
+            "tx_update",
+            json!({ "id": id, "input": shared(&card, "15.000", split.clone()) }),
+        );
+        assert_eq!(key_of(&e).get(path), Some(&want), "update {why}: {e:?}");
+        let preview = json!({ "input": { "accountId": card, "amount": clp("15.000"),
+                                         "split": split } });
+        match env.call("split_preview", preview) {
+            // A rule the dialog shows while typing: not saveable, not an error.
+            Ok(p) => assert_eq!(p["isValid"], false, "preview {why}: {p}"),
+            Err(e) => assert_eq!(key_of(&e).get(path), Some(&want), "preview {why}: {e:?}"),
+        }
+    }
+    // Contrast: a whole-split rule stays on `split`.
+    let e = env.err(
+        "tx_create",
+        json!({ "input": shared(&card, "15.000",
+                percent(vec![valued(m(&me), "50"), valued(m(&partner), "40")])) }),
+    );
+    let keys = key_of(&e);
+    assert!(keys.contains_key("split"), "{e:?}");
+    assert!(keys.keys().all(|k| !k.starts_with("split.parts")), "{e:?}");
     assert_eq!(env.state(), before);
 }

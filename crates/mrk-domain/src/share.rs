@@ -203,7 +203,8 @@ pub fn split(
 const FULL_BP: i64 = 10_000;
 
 impl SplitInput {
-    fn participants(&self) -> Vec<&Participant> {
+    /// The people of the split, in the order they were given.
+    pub fn participants(&self) -> Vec<&Participant> {
         match self {
             SplitInput::Equal(people) => people.iter().collect(),
             SplitInput::Percent(parts) => parts.iter().map(|(p, _)| p).collect(),
