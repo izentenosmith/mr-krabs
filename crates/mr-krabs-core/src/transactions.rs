@@ -415,7 +415,13 @@ impl App {
     ) -> Result<(), ApiError> {
         let postings: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
         let vis = self.visibility(&postings)?;
-        let rows = self.store.entry_postings(&entry.id)?;
+        // Only the legs given: a restore must not bring back a leg an edit removed (F1).
+        let rows: Vec<PostingRow> = self
+            .store
+            .entry_postings(&entry.id)?
+            .into_iter()
+            .filter(|p| legs.iter().any(|l| l.id == p.id))
+            .collect();
         self.store.write(|w| {
             w.update_entry(
                 &EntryRow {
@@ -730,14 +736,41 @@ impl App {
     pub(crate) fn stored_entry(&self, id: &str) -> Result<(EntryRow, Vec<StoredLeg>), ApiError> {
         check_id(id)?;
         let entry = self.store.entry(id)?.ok_or_else(|| not_found(id))?;
-        let legs = self
-            .store
-            .entry_postings(id)?
-            .iter()
-            .filter(|p| p.deleted == entry.deleted)
+        let rows = self.store.entry_postings(id)?;
+        let mut rows: Vec<&PostingRow> =
+            rows.iter().filter(|p| p.deleted == entry.deleted).collect();
+        if entry.deleted {
+            rows = self.legs_when_deleted(id, rows)?;
+        }
+        let legs = rows
+            .into_iter()
             .map(stored_leg)
             .collect::<Result<Vec<_>, _>>()?;
         Ok((entry, legs))
+    }
+
+    /// A deleted entry's legs as they stood when it was deleted. Its deleted postings also hold
+    /// receivable legs an earlier edit removed (an unshare), while an edit keeps every other
+    /// leg's id; its shares are untouched by the delete. So the newest receivable leg belongs
+    /// to it while a friend still holds a share, and none does otherwise (F1).
+    fn legs_when_deleted<'a>(
+        &self,
+        id: &str,
+        rows: Vec<&'a PostingRow>,
+    ) -> Result<Vec<&'a PostingRow>, ApiError> {
+        let receivables = self.receivable_ids()?;
+        let is_receivable = |p: &PostingRow| {
+            p.account_id
+                .as_ref()
+                .is_some_and(|a| receivables.contains(a))
+        };
+        let (receivable, mut legs): (Vec<&PostingRow>, Vec<&PostingRow>) =
+            rows.into_iter().partition(|p| is_receivable(p));
+        if !self.store.participants_sharing(id)?.is_empty() {
+            // Ids are UUIDv7, so the greatest is the newest.
+            legs.extend(receivable.into_iter().max_by(|a, b| a.id.cmp(&b.id)));
+        }
+        Ok(legs)
     }
 
     pub(crate) fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {

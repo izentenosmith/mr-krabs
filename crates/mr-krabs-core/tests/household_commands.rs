@@ -1641,3 +1641,51 @@ fn f02_por_cobrar_cannot_be_a_leg_of_a_user_transaction() {
     env.get(&ok);
     env.rows(json!({ "view": "combined" }));
 }
+
+/// F1: a restore brings back the entry as it stood when it was deleted. An entry shared with a
+/// friend, then unshared, then deleted, comes back as a plain two-leg expense; one unshared,
+/// reshared and deleted comes back with its friend's share and one receivable leg.
+#[test]
+fn f01_restore_after_an_unshare_brings_back_the_entry_as_it_was_deleted() {
+    let mut env = Env::new("f01");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = || equal(vec![m(&me), m(&partner), friend("Ana")]);
+
+    let unshared = env.create(shared(&card, "15.000", split()));
+    env.update(&unshared, expense(&card, "15.000"));
+    let before = env.get(&unshared);
+    env.ok("tx_delete", json!({ "id": unshared }));
+    env.ok("tx_restore", json!({ "id": unshared }));
+    assert_eq!(
+        env.get(&unshared),
+        before,
+        "comes back unshared, as deleted"
+    );
+    assert_eq!(
+        sorted(env.legs(&unshared)),
+        sorted(vec![
+            leg("account", Some(&card), None, -15_000),
+            leg("category", None, Some(&food()), 15_000),
+        ])
+    );
+
+    let reshared = env.create(shared(&card, "15.000", split()));
+    env.update(&reshared, expense(&card, "15.000"));
+    env.update(&reshared, shared(&card, "15.000", split()));
+    let before = env.get(&reshared);
+    env.ok("tx_delete", json!({ "id": reshared }));
+    env.ok("tx_restore", json!({ "id": reshared }));
+    assert_eq!(env.get(&reshared), before, "comes back shared, as deleted");
+    let pc = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        sorted(env.legs(&reshared)),
+        sorted(vec![
+            leg("account", Some(&card), None, -15_000),
+            leg("category", None, Some(&food()), 10_000),
+            leg("account", Some(&pc), None, 5_000),
+        ])
+    );
+    env.rows(json!({ "view": "combined" }));
+}

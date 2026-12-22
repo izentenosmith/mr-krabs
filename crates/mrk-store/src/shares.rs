@@ -23,6 +23,19 @@ impl Store {
         Ok(rows)
     }
 
+    /// Ids of the friends holding a live share of `entry_id`, whether or not the entry itself
+    /// is deleted (a deleted entry keeps its shares, F1).
+    pub fn participants_sharing(&self, entry_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT participant_id FROM entry_share \
+             WHERE entry_id = ?1 AND deleted = 0 AND participant_id IS NOT NULL",
+        )?;
+        let rows = stmt
+            .query_map([entry_id], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Live participants, by id.
     pub fn participants(&self) -> Result<Vec<ParticipantRow>> {
         let mut stmt = self
