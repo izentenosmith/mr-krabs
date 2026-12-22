@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
@@ -35,6 +35,17 @@ export function MembersSection() {
   const meId = boot.data?.me?.id;
   const editButton = (id: string) => list.current?.querySelector<HTMLElement>(`[data-member-id="${CSS.escape(id)}"]`);
 
+  // The member just added: focus moves to its "Editar" once the list shows it (a failed
+  // refetch never shows it, so focus stays on the opener).
+  const arriving = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = arriving.current;
+    const target = id ? editButton(id) : null;
+    if (!target) return;
+    arriving.current = null;
+    target.focus();
+  });
+
   const show = (next: Open) => {
     landing.current = { to: "opener" };
     setOpen(next);
@@ -47,9 +58,11 @@ export function MembersSection() {
 
   const submit = async (target: Open, values: { displayName: string; color: MemberColor }) => {
     if (target.mode === "add") {
-      await api.member.add(values);
-      // "Agregar miembro" is gone with two members: focus moves once, to the title (R6, R11 d).
-      return saved({ to: "title" });
+      const added = await api.member.add(values);
+      // settings.md Focus (DEC-219): focus rests on "Agregar miembro" while the members refetch;
+      // it goes with the new row's arrival, and focus moves to that row's "Editar".
+      arriving.current = added.id;
+      return saved({ to: "member", id: added.id });
     }
     const { member } = target;
     // Only what changed (an omitted field is left unchanged).
@@ -65,7 +78,11 @@ export function MembersSection() {
     e.preventDefault();
     const to = landing.current;
     if (to.to === "title") return focusPageTitle();
-    if (to.to === "member") return editButton(to.id)?.focus();
+    if (to.to === "member") {
+      // An added member's row may not be listed yet: until it is, focus rests on the opener.
+      const target = editButton(to.id) ?? (open.mode === "add" ? addButton.current : null);
+      return target?.isConnected ? target.focus() : focusPageTitle();
+    }
     // Cancel: back to the opener (R11 b).
     const opener = open.mode === "add" ? addButton.current : editButton(open.member.id);
     if (opener?.isConnected) opener.focus();
