@@ -388,7 +388,7 @@ export const en: Messages<typeof esCL> = {
       unknown: "Check this field",
       duplicate: "A category with this name already exists here.",
       mergeRequired: "This category is in use (deleted transactions count too): choose where to move what uses it.",
-      passphraseTooShort: "The passphrase needs at least 8 characters.",
+      passphraseTooShort: "The passphrase must be at least 8 characters.",
       notActionable: "First record or skip this rule's oldest pending date",
       notOccurrence: "This date is not one of the rule's dates; choose a pending one",
       noLaterOccurrence: "The rule has no more dates; check the next date and the frequency",

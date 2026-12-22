@@ -333,7 +333,7 @@ check #2).
 | BACKUP_PASSPHRASE | La contraseña no es correcta o el archivo está dañado. | The passphrase is wrong or the file is damaged. |
 | BACKUP_TOO_NEW | Este respaldo es de una versión más nueva de Mr Krabs. Actualiza la aplicación para restaurarlo. | This backup is from a newer version of Mr Krabs. Update the app to restore it. |
 | BACKUP_INVALID | El archivo no es un respaldo válido de Mr Krabs. | This file isn't a valid Mr Krabs backup. |
-| errors.field.passphraseTooShort *(proposed, Q-backup-restore-7)* | La contraseña debe tener al menos 8 caracteres. | The passphrase needs at least 8 characters. |
+| errors.field.passphraseTooShort *(approved, DEC-914)* | La contraseña debe tener al menos 8 caracteres. | The passphrase must be at least 8 characters. |
 
 ## Keyboard and focus (MASTER §7.3)
 
