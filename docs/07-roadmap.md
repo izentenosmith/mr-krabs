@@ -105,7 +105,7 @@ gantt
   - Owner check #1: a real rate export, the Tauri file picker and Patrimonio in `pnpm tauri dev` (DEC-126 item 3).
   - Resumen's cash-flow tooltip may overflow at the plot edges (X-106); `installment_plan` refuses a last cuota in 9999-12 (X-108); the sidebar account editor's Guardar drops focus to the body (X-109).
   - Tracked minors: #60 the write-nothing helper should count the recurring and share tables; #62 F1 (since last run has no cap), F3 (detection's rule cover matches by name only), F6 (no reconciliation lock on `recurring_link`); #64 F32, F35, F39; #65 F42–F45, F47, F50, F54; #66 F55, F57, F61, F62, F70, F71; #67 F72, F73, F75, F76, F78, F80, F74-c, F74-e, F90, F69; #68 the scroll-in focus retry and the kept-row spacer test; #70 F18, F20–F23; #73 F4 (no cap on the net-worth and cash-flow month range), F13, F29, F30.
-  - `report_upcoming` counts every item in another currency as `excluded` and never fills `converted`, rate or not (raised by J1 to the M4 nexus).
+  - `report_upcoming` keeps each item in its own currency and counts other currencies in `excluded`, never `converted`: by design (Q-fx-reports-3).
   - Before M7: natural-key rows (`fx_rate`, `budget_line`) need a merge rule (X-104).
 
 ### M5 · Import I

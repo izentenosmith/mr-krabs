@@ -2,11 +2,13 @@
 //! exchange, all converted into CLP"), end to end through the HTTP shell on a real database
 //! file: a household in CLP with a checking account, USD savings, a CLP Visa with a linked USD
 //! section, a UF mortgage and a personal account; USD rates from a `fecha;valor` file and by
-//! hand, UF rates by hand; an FX exchange; two installment purchases, one per budget mode;
-//! USD card purchases (one before any rate); recurring rent, electricity, a subscription and a
-//! salary, posted, linked and skipped since the last run; detection; the FR-BU-06 flag;
-//! `report_upcoming`; the matrix and calendar in both budget modes; converted cash flow and
-//! spending; `card_summary`; net worth by kind (DEC-125); and the same numbers after a reopen.
+//! hand, UF rates by hand, and a mistyped rate deleted; an FX exchange; two installment
+//! purchases, one per budget mode; USD card purchases (one before any rate); recurring rent,
+//! electricity, a subscription, a salary and common charges still in their window, posted,
+//! linked and skipped since the last run; detection and a dismissed suggestion; the FR-BU-06
+//! flag; `report_upcoming`; the matrix and calendar in both budget modes; converted cash flow
+//! and spending; `card_summary`; net worth by kind (DEC-125); the same numbers after a
+//! reopen; and a rule deleted.
 //!
 //! "Today" is fixed at 2026-12-03 with `App::set_today`, the test hook R1's tests use: no
 //! command sets it. Every other step is an HTTP request to [`crate::router`]. Amounts are
@@ -340,6 +342,8 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
         json!({ "input": { "base": "USD", "quote": "CLP", "date": "2026-12-02", "rate": "9.455,00" } }),
     )
     .await;
+    assert_eq!(typo["date"], "2026-12-02");
+    assert_eq!(typo["rate"], "9.455,00");
     post(&app, "fx_rate_delete", json!({ "id": typo["id"] })).await;
     for (date, rate) in [
         ("2026-09-30", "39.000"),
@@ -1054,7 +1058,7 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
             o("Arriendo", "2026-12-01", true)
         ]
     );
-    // Deleting a rule removes it and its pending occurrences; entries are untouched (DEC-118).
+    // Deleting a rule removes it and its pending occurrences.
     post(&app, "recurring_delete", json!({ "id": common })).await;
     let rules = post(&app, "recurring_list", json!({})).await;
     let names: Vec<&str> = rules
