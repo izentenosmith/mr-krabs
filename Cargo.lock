@@ -2418,6 +2418,7 @@ dependencies = [
 name = "mr-krabs-core"
 version = "0.1.0"
 dependencies = [
+ "age",
  "insta",
  "jiff",
  "mrk-ai",

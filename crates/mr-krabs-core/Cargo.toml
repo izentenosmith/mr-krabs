@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+age.workspace = true
 mrk-money.workspace = true
 mrk-domain.workspace = true
 mrk-store.workspace = true

@@ -91,9 +91,12 @@ fn run(app: &Shared, command: &str, args: Value) -> Response {
 
 fn status_for(code: ErrorCode) -> StatusCode {
     match code {
-        ErrorCode::Validation | ErrorCode::CurrencyMismatch | ErrorCode::UnbalancedEntry => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        ErrorCode::Validation
+        | ErrorCode::CurrencyMismatch
+        | ErrorCode::UnbalancedEntry
+        | ErrorCode::BackupPassphrase
+        | ErrorCode::BackupTooNew
+        | ErrorCode::BackupInvalid => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCode::NotFound | ErrorCode::UnknownCommand => StatusCode::NOT_FOUND,
         ErrorCode::Conflict => StatusCode::CONFLICT,
         ErrorCode::NotImplemented => StatusCode::NOT_IMPLEMENTED,
