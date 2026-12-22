@@ -1048,6 +1048,11 @@ async fn e1_c13_nothing_sensitive_is_logged() {
         .finish();
     let path = h.out("registro-secreto.csv");
     {
+        // With one dispatcher registered, tracing-core computes a callsite's interest from
+        // whichever thread registers it, so tests running in parallel without a subscriber
+        // would hide this test's events. A second live dispatcher makes every callsite ask
+        // all of them, this subscriber included.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let _guard = tracing::subscriber::set_default(subscriber);
         export_ok(&h.app, json!({ "view": "combined" }), &path).await;
         let _ = export(&h.app, json!({ "view": "combined" }), &h.out("x.txt")).await;
