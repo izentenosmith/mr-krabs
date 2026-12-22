@@ -145,8 +145,9 @@ fn occurrences(list: &Value) -> Vec<(String, String, bool, bool)> {
         .collect()
 }
 
-/// `report_upcoming`'s items as `(type, date, name, amount minor or null, flag)`: the flag is
-/// `overdue` for an occurrence and `paymentListed` for an installment.
+/// `report_upcoming`'s items as `(type, date, name, amount minor or null, flag)`: the amount is
+/// a card payment's left to pay and an installment's amount; the flag is `overdue` for an
+/// occurrence and `paymentListed` for an installment.
 fn upcoming(dto: &Value) -> Vec<(String, String, String, Option<i64>, bool)> {
     dto["items"]
         .as_array()
@@ -167,7 +168,7 @@ fn upcoming(dto: &Value) -> Vec<(String, String, String, Option<i64>, bool)> {
                     kind,
                     date,
                     str_of(i, "accountName").to_owned(),
-                    Some(minor(&i["billed"])),
+                    Some(minor(&i["leftToPay"])),
                     false,
                 ),
                 _ => (
@@ -764,20 +765,36 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     assert_eq!(counts(&coming["converted"]), vec![]);
     let card_item = &coming["items"][2];
     assert_eq!(card_item["cardId"], visa);
+    assert_eq!(minor(&card_item["billed"]), 285_000);
 
-    // The statement is paid on 12-03, after its statement date (11-25) and before its due
-    // date. How such a payment counts — against the closed statement's left to pay (DEC-126
-    // item 1, P1b #74) and/or the open cycle's billed (DEC-116) — awaits the owner's ruling on
-    // P1b's double-count finding.
-    // TODO(J1, the ruling on P1b's double count): assert Próximos after this payment.
-    create(
-        &app,
+    // Left to pay (DEC-126 item 1): the statement less the payments dated after its statement
+    // date (11-25) up to today. 200.000 paid on 12-02 leaves 85.000 listed, still with its
+    // cuotas; the other 85.000 on 12-03 pays it off, so it is no longer listed and its cuotas'
+    // payment is not listed either.
+    let pay = |amount: &str, date: &str| {
         json!({
             "type": "transfer", "fromAccountId": checking, "toAccountId": visa,
-            "amount": clp("285.000"), "date": "2026-12-03", "description": "Pago Visa"
-        }),
-    )
-    .await;
+            "amount": clp(amount), "date": date, "description": "Pago Visa"
+        })
+    };
+    create(&app, pay("200.000", "2026-12-02")).await;
+    let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
+    let mut partly_paid = expected_upcoming.clone();
+    partly_paid[2] = item("card_due", "2026-12-05", "Visa", Some(85_000), false);
+    assert_eq!(upcoming(&coming), partly_paid);
+    assert_eq!(minor(&coming["items"][2]["billed"]), 285_000);
+    create(&app, pay("85.000", "2026-12-03")).await;
+    let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
+    let mut paid_off = expected_upcoming.clone();
+    paid_off.remove(2);
+    paid_off[2].4 = false;
+    paid_off[3].4 = false;
+    assert_eq!(upcoming(&coming), paid_off);
+    assert_eq!(paid_off[2].2, "Pasajes 2/3");
+    assert_eq!(paid_off[3].2, "Refrigerador 1/6");
+    // TODO(J1, X-111: the owner's ruling on the double count): these payments, dated after
+    // the statement date, also lower the open cycle's billed (DEC-116); assert the next card
+    // payment and `card_summary.open.billed` once the owner rules.
 
     // ── 7. Matrix and calendar in both budget modes ──
     // A plan for the household line in December, to show plan vs real.
@@ -912,7 +929,7 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     assert_eq!(counts(&spending["converted"]), usd(1));
 
     // On 12-03 the Visa owes Pasajes 300.000 + Supermercado 80.000 + Refrigerador 630.000 −
-    // payment 285.000 = 725.000, plus its USD section's 20,00 + 33,33 = 53,33 USD at today's
+    // payments 200.000 + 85.000 = 725.000, plus its USD section's 20,00 + 33,33 = 53,33 USD at today's
     // rate 945,50 = 50.423,515 → 50.424: used 775.424 of 2.000.000, available 1.224.576,
     // 3877 bp (38,8 %).
     let card = post(
@@ -940,8 +957,8 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
         cycle(&card["closed"]),
         c("2026-10-26", "2026-11-25", "2026-12-05", 285_000)
     );
-    // The open cycle's dates; its billed holds the 12-03 payment.
-    // TODO(J1, the ruling on P1b's double count): assert the open cycle's billed.
+    // The open cycle's dates; its billed holds the two payments.
+    // TODO(J1, X-111: the owner's ruling on the double count): assert the open cycle's billed.
     let open = cycle(&card["open"]);
     assert_eq!(
         (open.0.as_str(), open.1.as_str(), open.2.as_str()),
@@ -990,8 +1007,8 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     //   Nov 30 (940, 39.200): checking 2.948.020 − 25.990 − 650.000 − 52.000 + 1.850.000 =
     //     4.070.030; savings 940.000; Visa −1.010.000; Visa USD −18.800; mortgage
     //     −98.000.000 → 5.010.030 / 99.028.800 / −94.018.770.
-    //   Dec 03 (945,50, 39.250): checking 4.070.030 − 45.000 − 470.000 − 285.000 =
-    //     3.270.030; savings 1.500,00 USD = 1.418.250; Visa −725.000; Visa USD −53,33 =
+    //   Dec 03 (945,50, 39.250): checking 4.070.030 − 45.000 − 470.000 − 200.000 − 85.000
+    //     = 3.270.030; savings 1.500,00 USD = 1.418.250; Visa −725.000; Visa USD −53,33 =
     //     −50.424; mortgage −98.125.000 → 4.688.280 / 98.900.424 / −94.212.144.
     let worth = post(
         &app,
