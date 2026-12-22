@@ -1555,8 +1555,9 @@ export type UpcomingCardDueDto = {
 	/**  The cycle's billed amount, as in `CardCycleDto`. */
 	billed: MoneyDto,
 	/**
-	 *  The item's amount: what the payments up to today leave of the cycle, the oldest
-	 *  statement paid first (DEC-126 item 1, DEC-132). Listed only while it is above 0.
+	 *  The item's amount: everything unpaid on the card's statements up to and including this
+	 *  one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
+	 *  unpaid. Listed only while it is above 0.
 	 */
 	leftToPay: MoneyDto,
 };

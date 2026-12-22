@@ -460,7 +460,7 @@ impl App {
     }
 
     /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's next
-    /// payment with its billed amount, listed while some of it is left to pay, and each
+    /// payment with what is left to pay, older debt included, listed while it is above 0, and each
     /// installment whose due date falls in the horizon, saying whether its card's payment is
     /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
     /// has no due date: neither is listed.
@@ -781,7 +781,7 @@ impl CardBook {
             .map_err(ApiError::internal)
     }
 
-    /// What is left to pay of `cycle` on an account on `today` (DEC-126 item 1, DEC-132).
+    /// What is left to pay on `today` of an account's statements up to `cycle` (DEC-133).
     fn left_to_pay(
         &self,
         account: &AccountRow,
