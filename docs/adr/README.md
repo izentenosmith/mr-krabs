@@ -18,6 +18,6 @@
 | [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at the latest rate on or before its date, then sum | Accepted |
 | [0015](0015-one-household-create-per-household.md) | One `household_create` per household; later devices join and link to an existing member | Proposed (DEC-200, DEC-203) |
 | [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Proposed (DEC-202, DEC-203) |
-| [pending](pending_release-signing.md) | Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater | Proposed (DEC-901, DEC-902, DEC-904) |
+| [pending](pending_release-signing.md) | Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater | Proposed (DEC-901, DEC-902, DEC-904, DEC-916) |
 
 Template: Context → Decision → Consequences.

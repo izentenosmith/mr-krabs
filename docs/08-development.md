@@ -82,7 +82,17 @@ Releases are universal `.dmg` files in a **draft** GitHub Release, built by `.gi
 4. The workflow first runs `tools/release/check-version.sh --on-branch`. The tag must equal the three versions, and its commit must be on `main` (`-rc` tags: on `dev`). It then builds, inspects (`tools/release/inspect-bundle.sh`) and launch-checks (`tools/release/launch-check.sh`) the `.dmg`, and creates the draft (a pre-release for `-rc`).
 5. Download the `.dmg` from the draft and install it on a Mac. Open it with right-click → Open, or System Settings → Privacy & Security → Open Anyway, unless it is Developer ID signed. Run the owner checklist, then publish the draft.
 
-**Signing.** Without secrets the app is ad-hoc signed (`bundle.macOS.signingIdentity: "-"`). Developer ID signing and notarization switch on when **all six** repository secrets are set: `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` (App Store Connect key id) and `APPLE_API_KEY_P8` (the key's contents). A partial set fails the run and names what is missing. PR builds never use the secrets.
+**Signing (DEC-916).** Builds never see a secret: they are always ad-hoc (`bundle.macOS.signingIdentity: "-"`). For a pushed `v*` tag, release.yml's `sign` job runs in the protected GitHub environment `release`. When **all six** of its secrets are set, it Developer ID signs, notarizes and staples the app and the `.dmg`. The secrets are `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` (App Store Connect key id) and `APPLE_API_KEY_P8` (the key's contents). With none set it passes the ad-hoc `.dmg` through, and a partial set fails, naming what is missing. Every release waits for the environment's reviewer (the owner). One-time setup on GitHub:
+
+- **Settings → Environments → New environment `release`**:
+  - **Deployment branches and tags:** "Selected branches and tags", with a single tag rule `v*`.
+  - **Required reviewers:** the owner.
+  - **Environment secrets:** the six above. Put them here, never as repository secrets.
+- **Settings → Rules → Rulesets → New tag ruleset**:
+  - Target: tags matching `v*`.
+  - Enforcement: Active.
+  - Rules: restrict creations, updates and deletions.
+  - Bypass list: the owner only.
 
 **Checks in CI.** The app inside the `.dmg` must be `arm64` + `x86_64`, at the tagged version, with identifier `cl.mrkrabs.app` and the expected signature. Launched with `HOME` in a temp dir, it must create `mrkrabs.sqlite` at the current schema (the number of `MIGRATIONS` entries) and log `mr krabs started`. Otherwise the run fails with `launch check: NOT VERIFIED — <reason>`. The scripts' own tests run natively on a Mac: `bash tools/release/tests/run.sh`.
 

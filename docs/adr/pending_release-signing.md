@@ -1,6 +1,7 @@
 # ADR-00NN · Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater
 
-**Status:** Proposed (2026-12-22, owner decisions DEC-901 Q2, DEC-902 Q6, DEC-904 Q10 during M9).
+**Status:** Proposed (2026-12-22, owner decisions DEC-901 Q2, DEC-902 Q6, DEC-904 Q10 and DEC-916
+during M9).
 The number is assigned when this is merged.
 
 ## Context
@@ -17,13 +18,24 @@ calls and a feed. Nothing here has proved that a built bundle launches and creat
   building (`tools/release/check-version.sh`).
 - **Artifact.** One universal (`arm64` + `x86_64`) `.dmg` goes into a **draft** GitHub Release, which
   the owner publishes. No updater: updates are manual.
-- **Signing.** `tauri.conf.json` signs ad-hoc (`signingIdentity: "-"`). Developer ID signing and
-  notarization (Tauri signs, notarizes and staples the app; `notarytool` and `stapler` do the same
-  for the `.dmg`) switch on when the owner sets six GitHub secrets: `APPLE_CERTIFICATE`,
+- **Signing (DEC-916).** The build never sees a secret. `macos-bundle.yml` builds and checks the
+  `.dmg` ad-hoc (`signingIdentity: "-"`) for PRs, dispatches and tags alike, and declares no
+  secrets. For a pushed `v*` tag only, a separate `sign` job in release.yml runs in the protected
+  GitHub environment **`release`**. That environment holds the six secrets: `APPLE_CERTIFICATE`,
   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` and
-  `APPLE_API_KEY_P8`. With some of them set and others missing, the run fails and names the
-  missing ones (`tools/release/signing-mode.sh`), so a release never goes out ad-hoc while it is
-  believed to be signed. PR builds and dispatch dry runs never receive or use the secrets.
+  `APPLE_API_KEY_P8`. The owner restricts it to `v*` tags and makes themself its required reviewer.
+  A tag ruleset limits who may create `v*` tags. The job uses only SHA-pinned `actions/*` and
+  Apple's tools, never pnpm, cargo or Tauri:
+  1. Import the certificate into a temporary keychain.
+  2. Sign the built app with the hardened runtime, then notarize and staple it.
+  3. Rebuild the `.dmg` around it (`make-dmg.sh`), then sign, notarize and staple the `.dmg`.
+  4. Inspect the result and launch-check it.
+
+  With none of the secrets in the environment, the job passes the ad-hoc `.dmg` through. With some
+  set and others missing, it fails and names the missing ones (`signing-mode.sh`), so a release
+  never goes out ad-hoc while it is believed to be signed. `signing-mode.sh` also refuses Developer
+  ID for any ref other than `refs/tags/v*`. Only `sign` reads the secrets. PR builds and dispatch
+  dry runs never receive them.
 - **Proof in CI.** Every release and every PR that touches the shell or the release tooling builds
   the same `.dmg` and inspects the app inside it: both architectures, version, identifier
   `cl.mrkrabs.app`, and an ad-hoc or Developer ID signature. It then launches the app with `HOME`
@@ -32,6 +44,9 @@ calls and a feed. Nothing here has proved that a built bundle launches and creat
   **NOT VERIFIED**, and no draft is created.
 
 ## Alternatives
+- **Let Tauri sign inside the build job** (the first version of this ADR). Simpler, but every npm and
+  crate build script would run next to the certificate and the notarization key, and any
+  write-access tag push would run its own workflow with them. Rejected (DEC-916).
 - **Pay for Developer ID now.** No Gatekeeper warning, but a yearly cost with no outside users.
   Deferred: turning it on later is a secrets change, not a code change.
 - **Updater.** Automatic updates, but it needs a signing key, network calls and a hosted feed, and
@@ -46,5 +61,11 @@ calls and a feed. Nothing here has proved that a built bundle launches and creat
   check the draft, then publish.
 - A release whose app does not launch on the runner is not published. If GitHub's runner cannot
   open the window at all, the owner decides (DEC-904 Q10); the check is not loosened.
-- The `.dmg` itself contains no secret. Secret values are never printed, and the App Store Connect
-  key exists only as a `0600` file under the runner's temp dir, removed in an `always()` step.
+- The `.dmg` itself contains no secret. Secret values are never printed. The certificate and the App
+  Store Connect key exist only as `0600` files under the sign job's temp dir, and the temporary
+  keychain is deleted in an `always()` step. The inspection never prints the certificate's
+  Authority, which names its owner.
+- Every release waits for the owner's approval of the `release` environment, which is also when
+  the owner sees the version and the commit before anything is signed.
+- A Developer ID `.dmg` is a plain window holding the app and an Applications link, without
+  Tauri's dmg styling.
