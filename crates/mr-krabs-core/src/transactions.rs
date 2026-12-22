@@ -163,10 +163,7 @@ impl App {
             let (entry, stored) = self.editable(&id)?;
             // A shared expense's receivable leg folds back into its category leg: the entry
             // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
-            let receivables = self.receivable_ids()?;
-            let (legs, receivable_leg) =
-                fold_receivable(&stored, |a| receivables.iter().any(|r| r == a))
-                    .map_err(internal)?;
+            let (legs, receivable_leg) = self.fold(&stored)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
@@ -651,14 +648,15 @@ impl App {
     }
 
     /// The legs as edited and read: a shared expense's receivable leg folded back into its
-    /// category leg (`fold_receivable`).
-    pub(crate) fn folded(&self, legs: &[StoredLeg]) -> Result<Vec<StoredLeg>, ApiError> {
+    /// category leg (`fold_receivable`), and that receivable leg.
+    fn fold(&self, legs: &[StoredLeg]) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), ApiError> {
         let receivables = self.receivable_ids()?;
-        Ok(
-            fold_receivable(legs, |a| receivables.iter().any(|r| r == a))
-                .map_err(internal)?
-                .0,
-        )
+        fold_receivable(legs, |a| receivables.iter().any(|r| r == a)).map_err(internal)
+    }
+
+    /// The legs as edited and read, without the receivable leg (see [`App::fold`]).
+    pub(crate) fn folded(&self, legs: &[StoredLeg]) -> Result<Vec<StoredLeg>, ApiError> {
+        Ok(self.fold(legs)?.0)
     }
 
     /// Run inside a write, after it: every balance must still be representable, or the write
