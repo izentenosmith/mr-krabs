@@ -365,6 +365,35 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
   });
 
+  it("L7 edge (F15): when the new lens's account list fails with focus on a sidebar row, focus moves to the page title", async () => {
+    renderApp("/transactions");
+    const edit = await screen.findByRole("button", { name: "Editar Cuenta Hogar" });
+    act(() => edit.focus());
+    const mineAccounts = deferred<AccountSummaryDto[]>();
+    api.account.list.mockReturnValueOnce(mineAccounts.promise);
+    cmd("1", edit);
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    await act(async () => mineAccounts.reject(new ApiError("INTERNAL", "x")));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+  });
+
+  it("L7 edge (F16): focus that left the sidebar before the answer is not moved to the title", async () => {
+    renderApp("/transactions");
+    const edit = await screen.findByRole("button", { name: "Editar Cuenta Hogar" });
+    act(() => edit.focus());
+    const mineAccounts = deferred<AccountSummaryDto[]>();
+    api.account.list.mockReturnValueOnce(mineAccounts.promise);
+    cmd("1", edit);
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    // The user clicks the page's background: focus leaves the sidebar for no element.
+    act(() => edit.blur());
+    await act(async () => mineAccounts.resolve(accountsFor("personal")));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).not.toHaveFocus();
+  });
+
   it("L7 ⌘1 with focus on a sidebar account the new lens keeps: focus stays on it", async () => {
     renderApp("/transactions");
     const edit = await screen.findByRole("button", { name: "Editar Cuenta Mío" });
