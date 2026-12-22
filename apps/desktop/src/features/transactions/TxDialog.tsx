@@ -655,16 +655,22 @@ function TxForm({
     </Field>
   );
   // Tab order (transactions.md Keyboard): … Descripción → Compartir → Partes → Atribuir a → Nota.
+  const descriptionField = (
+    <Field label={t("tx.form.description")} error={err("description")}>
+      <input {...register("description")} className={controlClass} />
+    </Field>
+  );
+  const memoField = (
+    <Field label={t("tx.form.memo")} error={err("memo")}>
+      <input {...register("memo")} className={controlClass} />
+    </Field>
+  );
   const textFields = (
     <>
-      <Field label={t("tx.form.description")} error={err("description")}>
-        <input {...register("description")} className={controlClass} />
-      </Field>
+      {descriptionField}
       {shareFields}
       {attributionField}
-      <Field label={t("tx.form.memo")} error={err("memo")}>
-        <input {...register("memo")} className={controlClass} />
-      </Field>
+      {memoField}
     </>
   );
 
@@ -739,12 +745,8 @@ function TxForm({
             </Field>
             <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.budgetModeHint")}</p>
             {dateField(t("tx.form.purchaseDate"))}
-            <Field label={t("tx.form.description")} error={err("description")}>
-              <input {...register("description")} className={controlClass} />
-            </Field>
-            <Field label={t("tx.form.memo")} error={err("memo")}>
-              <input {...register("memo")} className={controlClass} />
-            </Field>
+            {descriptionField}
+            {memoField}
             <InstallmentPreview state={preview} />
             {/* After the cuotas fields (transactions.md "Where it shows"); no attribution on a purchase. */}
             {shareFields}
