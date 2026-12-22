@@ -269,3 +269,34 @@ fn units(m: &MoneyDto) -> u8 {
 fn overflow() -> ApiError {
     ApiError::internal("amount out of range")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C11, at the writer seam: a write that fails after the temp file is written (here the
+    /// rename, onto a folder) is `unwritable`, leaves what was at `path` as it was, and leaves
+    /// no temp file beside it.
+    #[test]
+    fn a_write_failing_midway_leaves_the_target_and_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("mrk-e1-writer-{}", new_id()));
+        let target = dir.join("existente.csv");
+        fs::create_dir_all(target.join("dentro")).unwrap();
+        let err = write_replacing(&target, b"nuevo").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Validation);
+        assert_eq!(
+            err.fields
+                .as_ref()
+                .and_then(|f| f.get("path"))
+                .map(String::as_str),
+            Some("unwritable")
+        );
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["existente.csv"], "a temp file was left beside it");
+        assert!(target.join("dentro").is_dir(), "the target was changed");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
