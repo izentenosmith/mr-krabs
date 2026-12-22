@@ -274,6 +274,47 @@ fn overflow() -> ApiError {
 mod tests {
     use super::*;
 
+    /// DEC-917: `Pagó` and `Atribuido a` are neutralised as DEC-912's text columns. (On dev
+    /// `tx_list` sends both ids as null, so this is the seam that can show it.)
+    #[test]
+    fn member_names_are_neutralised() {
+        let row = TxRowDto {
+            id: "t".into(),
+            date: "2026-11-03".into(),
+            kind: TxKind::Expense,
+            description: "Feria".into(),
+            account_id: "a".into(),
+            account_name: "Cuenta".into(),
+            category_id: None,
+            category_name: None,
+            counter_account_id: None,
+            counter_account_name: None,
+            amount: MoneyDto {
+                minor: "-1000".into(),
+                currency: "CLP".into(),
+                display: "−$1.000".into(),
+            },
+            status: LegStatus::Cleared,
+            installments: None,
+            fx_amounts: None,
+            payer_member_id: Some("m1".into()),
+            attributed_member_id: Some("m2".into()),
+            is_shared: true,
+            is_settlement: false,
+            my_share: None,
+        };
+        let members = BTreeMap::from([
+            ("m1".to_owned(), "=Ana".to_owned()),
+            ("m2".to_owned(), "@Beto".to_owned()),
+        ]);
+        let fields = record(&row, &CategoryTree::new(&[]), &members).unwrap();
+        assert_eq!(fields[12], "'=Ana");
+        assert_eq!(fields[13], "'@Beto");
+        let members = BTreeMap::from([("m1".to_owned(), "Ana".to_owned())]);
+        let fields = record(&row, &CategoryTree::new(&[]), &members).unwrap();
+        assert_eq!((fields[12].as_str(), fields[13].as_str()), ("Ana", ""));
+    }
+
     /// C11, at the writer seam: a write that fails after the temp file is written (here the
     /// rename, onto a folder) is `unwritable`, leaves what was at `path` as it was, and leaves
     /// no temp file beside it.

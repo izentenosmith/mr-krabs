@@ -571,7 +571,7 @@ async fn e1_c03_each_filter_gives_the_rows_tx_list_gives() {
 }
 
 /// C04: each lens gives `tx_list`'s rows for that view; the M3 columns (DEC-911) carry the
-/// row's own fields (`myShare`, `isShared`, the payer's and attributed member's names),
+/// row's own fields (`myShare`, `isShared`, the payer's and attributed member's names, neutralised as DEC-912 per DEC-917),
 /// empty where the row has none. (On dev `tx_list` sends those as null/false until M3's
 /// member slices fill them; the export reads them from `tx_list`, so it follows.) The
 /// personal export's bytes are `GOLDEN_PERSONAL`.
@@ -621,12 +621,12 @@ async fn e1_c04_the_lens_gives_the_rows_tx_list_gives() {
             assert_eq!(csv.get(i, "Compartido"), shared, "{view} {r}");
             assert_eq!(
                 csv.get(i, "Pagó"),
-                name_of(&r["payerMemberId"]),
+                neutral(&name_of(&r["payerMemberId"])),
                 "{view} {r}"
             );
             assert_eq!(
                 csv.get(i, "Atribuido a"),
-                name_of(&r["attributedMemberId"]),
+                neutral(&name_of(&r["attributedMemberId"])),
                 "{view} {r}"
             );
         }
