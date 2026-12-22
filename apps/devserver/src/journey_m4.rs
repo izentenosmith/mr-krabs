@@ -714,9 +714,11 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     let card_item = &coming["items"][1];
     assert_eq!(card_item["cardId"], visa);
 
-    // The statement is paid on 12-03, before its due date. A payment lowers the cycle it falls
-    // in (DEC-116: 11-26..12-25), so today the closed statement still bills 285.000 and
-    // Próximos still lists it (left to pay, DEC-126 item 1, is P1b's).
+    // The statement is paid on 12-03, after its statement date (11-25) and before its due
+    // date. How such a payment counts — against the closed statement's left to pay (DEC-126
+    // item 1, P1b #74) and/or the open cycle's billed (DEC-116) — awaits the owner's ruling on
+    // P1b's double-count finding.
+    // TODO(J1, the ruling on P1b's double count): assert Próximos after this payment.
     create(
         &app,
         json!({
@@ -725,8 +727,6 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
         }),
     )
     .await;
-    let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
-    assert_eq!(upcoming(&coming), expected_upcoming);
 
     // ── 7. Matrix and calendar in both budget modes ──
     // A plan for the household line in December, to show plan vs real.
@@ -889,11 +889,12 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
         cycle(&card["closed"]),
         c("2026-10-26", "2026-11-25", "2026-12-05", 285_000)
     );
-    // The open cycle holds the payment (−285.000) and bills January's cuotas (100.000 +
-    // 105.000): −80.000.
+    // The open cycle's dates; its billed holds the 12-03 payment.
+    // TODO(J1, the ruling on P1b's double count): assert the open cycle's billed.
+    let open = cycle(&card["open"]);
     assert_eq!(
-        cycle(&card["open"]),
-        c("2026-11-26", "2026-12-25", "2027-01-05", -80_000)
+        (open.0.as_str(), open.1.as_str(), open.2.as_str()),
+        ("2026-11-26", "2026-12-25", "2027-01-05")
     );
     let section = &card["linked"];
     assert_eq!(section["accountId"], visa_usd);
