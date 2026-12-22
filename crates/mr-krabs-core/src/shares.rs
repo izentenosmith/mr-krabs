@@ -444,6 +444,19 @@ impl App {
     }
 }
 
+/// Stores a new entry's shares.
+pub(crate) fn insert_shares(
+    w: &mrk_store::Write<'_>,
+    entry_id: &str,
+    shares: &[Share],
+    vis: mrk_store::Visibility,
+) -> Result<(), ApiError> {
+    for share in shares {
+        w.insert_share(&share_row(entry_id, share), vis)?;
+    }
+    Ok(())
+}
+
 /// The scope of the account an expense is paid from, as the share rules read it.
 fn paying_scope(account: &AccountRow) -> Scope {
     match account.owner_member_id.clone() {

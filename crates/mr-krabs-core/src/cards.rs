@@ -18,7 +18,7 @@ use crate::api::{
     InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
     MoneyInput, PercentDto, TxDetailDto, TxKind, UpcomingCardDueDto, UpcomingInstallmentDto,
 };
-use crate::shares::{share_row, split_error};
+use crate::shares::{insert_shares, split_error};
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
     posting_row, wire,
@@ -314,8 +314,8 @@ impl App {
                 w.insert_installment(i, vis)?;
             }
             w.insert_installment_entry(&entry, &plan.id, &rows, vis)?;
-            for share in split.iter().flat_map(|(_, shares)| shares) {
-                w.insert_share(&share_row(&entry.id, share), vis)?;
+            if let Some((_, shares)) = &split {
+                insert_shares(w, &entry.id, shares, vis)?;
             }
             // Every balance must stay representable (as `ensure_balances`).
             self.balances().map(|_| ())

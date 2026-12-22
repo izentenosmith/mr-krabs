@@ -19,7 +19,7 @@ use crate::api::{
 use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
-use crate::shares::{HouseholdPart, participant_of, share_money, share_row};
+use crate::shares::{HouseholdPart, insert_shares, participant_of, share_money, share_row};
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
@@ -571,9 +571,7 @@ impl App {
             self.write_part(w, part)?;
             w.insert_entry(row, &rows, vis)?;
             if let Some(s) = &part.split {
-                for share in &s.shares {
-                    w.insert_share(&share_row(&row.id, share), vis)?;
-                }
+                insert_shares(w, &row.id, &s.shares, vis)?;
             }
             if let Some(l) = link {
                 w.update_recurring_rule(&l.rule, l.vis)?;
