@@ -15,6 +15,7 @@ mod fx_exchange;
 pub mod ledger;
 pub mod recurring;
 pub mod report;
+pub mod share;
 pub mod upcoming;
 
 pub use balance::{BalanceRow, account_balances};
@@ -41,6 +42,12 @@ pub use report::{
     AccountKind, BudgetMatrix, BudgetMode, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth,
     CategoryTree, Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar, NetWorth,
     NetWorthData, NetWorthPoint, ReportAccount, ReportBudgetLine, ReportCategory, ReportData,
-    ReportError, ReportInstallment, ReportPlan, ReportPosting, Scope, Spending, SpendingRow,
-    TreeRow, View, Viewer, budget_matrix, cash_flow, month_calendar, net_worth, spending,
+    ReportError, ReportInstallment, ReportPlan, ReportPosting, ReportShare, Scope, ShareHolder,
+    Spending, SpendingRow, TreeRow, View, Viewer, budget_matrix, cash_flow, month_calendar,
+    net_worth, spending,
+};
+pub use share::{
+    CurrencyBalance, Net, Participant, Remaining, Settlement, Share, ShareError, SharedEntry,
+    ShownMode, Split, SplitInput, payer_of, remaining, settle_up, shown_mode, split,
+    validate_settlement,
 };

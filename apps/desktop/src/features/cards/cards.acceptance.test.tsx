@@ -62,6 +62,7 @@ function account(id: string, name: string, extra: Partial<AccountDto> = {}): Acc
     statementDay: null,
     dueDay: null,
     linkedAccountId: null,
+    systemRole: null,
     ...extra,
   };
 }
@@ -168,6 +169,10 @@ const purchaseDetail: TxDetailDto = {
     })),
   },
   toAmount: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+  isSettlement: false,
 };
 
 function node(id: string, name: string, extra: Partial<CategoryNodeDto> = {}): CategoryNodeDto {

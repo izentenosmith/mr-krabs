@@ -168,6 +168,8 @@ fn tx_input(
                 description,
                 memo: None,
                 recurring_link: None,
+                split: None,
+                attributed_member_id: None,
             };
             if matches!(template, RecurringTemplateInput::Income(_)) {
                 NewTxInput::Income(c)
@@ -375,6 +377,9 @@ impl App {
         input: RecurringRuleInput,
     ) -> Result<RecurringRuleDto, ApiError> {
         command("recurring_upsert", || {
+            if input.split.is_some() {
+                return Err(ApiError::not_implemented("recurring_upsert with split"));
+            }
             let existing = match &input.id {
                 Some(id) => Some(self.live_rule(id, "id")?),
                 None => None,
@@ -981,6 +986,7 @@ impl App {
             currency: rule.currency().to_owned(),
             description: rule.row.description.clone(),
             last_paid: self.last_paid(rule)?,
+            split: None,
         })
     }
 

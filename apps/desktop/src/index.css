@@ -46,6 +46,9 @@
   --chart-1: #2a92bb;
   --chart-2: #5c48a2;
   --chart-3: #b54696;
+  /* Member colours (M3, MASTER §2 "Member colours"): marks only, never text. */
+  --member-a: #881d83;
+  --member-b: #646ea0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -83,6 +86,9 @@
     --chart-1: #2a92bb;
     --chart-2: #876fe4;
     --chart-3: #b54696;
+    /* Member colours (M3, MASTER §2 "Member colours"): marks only, never text. */
+    --member-a: #e175d9;
+    --member-b: #a8b4eb;
   }
 }
 
@@ -124,6 +130,8 @@
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
+  --color-member-a: var(--member-a);
+  --color-member-b: var(--member-b);
 }
 
 @layer base {

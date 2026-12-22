@@ -349,6 +349,10 @@ impl App {
             status: crate::transactions::status_of(parts.account)?,
             deleted: entry.deleted,
             recurring_rule_id: None,
+            payer_member_id: None,
+            attributed_member_id: None,
+            split: None,
+            is_settlement: false,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),

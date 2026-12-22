@@ -38,8 +38,8 @@ formats them, sign included.)
   primary button (MASTER §5).
 - **View and scope.** The page reads `view: "combined"` (as MASTER §5.1) and in-cell edits
   write `scope: "household"`. M2 has no way to write a personal line, so in M2 every planned
-  cell equals the household line it edits. Per-view editing (personal lines, the lens
-  switcher) is decided with FR-HH-03 in M3.
+  cell equals the household line it edits. From M3 the page reads the lens (MASTER §5.1) and
+  edits the lens's own lines: see "Per lens (M3)" *(proposed, DEC-203)*.
 - The matrix scrolls inside its own region (both axes); the header row and the notice stay put.
 
 ## Report grid (shared)
@@ -282,6 +282,96 @@ follow-up for the nexus.
 - **`NOT_IMPLEMENTED`:** the cell returns to its old value and MASTER §7.2's not-available
   toast shows; never `toast.error`.
 - **Any other error:** the cell returns to its old value and `toast.error` (MASTER §7.2).
+
+## Per lens (M3)
+
+*(proposed, DEC-203)* — ruled by DEC-202 Q7 (each lens edits its own lines; Todo's planned cells
+are read-only sums) on M2/DEC-30 Q9's views. Builder: U1 `feat/ui-lens-members` (DEC-204).
+
+- **Two groups, two names** (X-205): the sidebar's lens switcher keeps the accessible name "Vista"
+  (MASTER §5.1); this page's "Mes | Año" mode `ToggleGroup` is renamed "Periodo" ("Period"), so a
+  screen reader never hears two "Vista" groups on Presupuesto *(proposed, DEC-203)*.
+Everything not stated here is the matrix as above.
+
+- **Reads:** `budget_matrix {year, view}` with the lens's view: Mío → `personal`, Hogar →
+  `household`, Todo → `combined`. Real is that view's actual (DEC-200 Q2: in Mío a shared
+  entry counts at my share, scaled in Rust); the page does no arithmetic.
+- **Mío** — Planificado shows and edits **my personal lines**: `budget_set` with
+  `scope: "personal"`. The partner's personal lines are never shown or edited ("my" is the
+  member linked to this Mac, DEC-200 Q1).
+- **Hogar** — Planificado shows and edits **household lines**: `budget_set` with
+  `scope: "household"` (the M2 behaviour).
+- **Todo** — Planificado shows the sum of household lines and my personal lines as Rust sends it
+  (`combined`), **read-only**: the cell is a plain gridcell, not a button; Enter, double-click
+  and digits do nothing on it; it keeps its place in the grid's arrow-key navigation. Its
+  accessible name is "{display, or 'Sin monto'}, planificado de {categoría}, {mes}, solo lectura
+  en Todo". Above the matrix (both modes), the notice line: ⓘ "En Todo, Planificado suma tus
+  montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2)." —
+  `text-sm text-muted-foreground`, Lucide `Info`, information (never `warning`), placed with the
+  other-currency notes and staying put like them (R1).
+- **Group own line:** in Mío and Hogar a group's cell edits that lens's own line, with the
+  existing hint; in Todo the group shows its roll-up, read-only.
+- **"No plan yet"** speaks of the lens's lines: in Mío "Aún no tienes presupuesto personal para
+  {mes}…", in Hogar the M2 sentence, in Todo the M2 sentence without "Escribe un monto en
+  Planificado" (nothing is editable there): "Aún no hay presupuesto para {mes}. Cambia a Mío u
+  Hogar para escribir montos o copiar el mes anterior."
+- **Copiar mes anterior** depends on C0b's `BudgetCopyInput.view` (Q-m3-design-system-4 → A;
+  the merged contract has no such field and would drop it silently):
+  - **Until C0b merges**, the page sends no `view` and keeps M2's Copiar as it is in Mío and
+    Hogar: it copies household lines and my personal lines, and its toast counts every copied
+    line (M2's text).
+  - **Once C0b merges**, it copies only the lens's own lines (DEC-202 Q7: each lens edits its own
+    lines), in Mío my personal lines, in Hogar household lines, sending `budget_copy_month
+    {view}`, and its toast counts the lens's copied lines. If Rust answers `NOT_IMPLEMENTED`
+    (C0b merged, K1 not yet), the not-available toast shows (MASTER §7.2) and nothing is copied. In Todo, where
+  nothing is editable, it is `aria-disabled` (R4: never native `disabled`), described by
+  (`aria-describedby`, MASTER §5.1 "Disabled with a reason") a visible `text-xs
+  text-muted-foreground` reason line beside it, "Cambia a Mío u Hogar para copiar."
+  *(proposed, DEC-203)*
+- **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
+
+#### Focus (MASTER §7.3)
+
+- A lens switch from the switcher keeps focus on the switcher (MASTER §5.1). A ⌘1–3 press from
+  a Planificado or Real cell: the matrix swaps to "Cargando…" (R9 c), so focus moves to the page
+  title (MASTER §5.1, "⌘1–3 with focus inside a region that swaps") and the cell is not restored
+  *(proposed, DEC-203)*.
+- **An edit open when the lens switches:** a click on the switcher blurs the input, which
+  commits in the lens it was opened in (blur commit, as above); ⌘1–3 inside the input do nothing
+  (the input holds the keys, MASTER §5.1). The commit's answer follows Late results.
+
+#### Scrolling
+
+- Grid page as above (R1): the matrix scrolls inside its region; the Todo notice line stays put
+  above it; a switch keeps the region's scroll position, clamped.
+
+#### Late results
+
+- A matrix answer for the previous lens is dropped (MASTER §5.1, R9); the region shows
+  "Cargando…" until the current lens answers (R9 c: changed from a control outside it).
+  The lens is part of the cell identity R7 uses: an answer to a `budget_set` sent in another lens never
+  lands on a cell of the current lens, even when category and month match *(proposed, DEC-203)*.
+- A `budget_set` committed by the blur of a lens switch answers after the matrix it came from is
+  gone: R7 — success changes nothing but the refetch (in the new lens); `VALIDATION` shows its
+  field message as `toast.error` and no input reopens; focus does not move.
+- One write at a time (R4, R5) holds across lenses: while a `budget_set` is in flight no cell of
+  the new matrix can start an edit.
+
+#### Accessibility (axe)
+
+- The budget page's Vitest tests include an axe check in Mío (editable cells) and in Todo
+  (read-only cells and the notice) (M9/DEC-903 Q8).
+
+#### Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| read-only name | {monto o 'Sin monto'}, planificado de {categoría}, {mes}, solo lectura en Todo | {amount or 'No amount'}, planned for {category}, {month}, read-only in All |
+| combined notice | En Todo, Planificado suma tus montos personales y los del hogar. Para editarlo, cambia a Mío (⌘1) u Hogar (⌘2). | In All, Planned adds up your personal amounts and the household's. To edit it, switch to Mine (⌘1) or Household (⌘2). |
+| no plan (Mío) | Aún no tienes presupuesto personal para {mes}. Escribe un monto en Planificado o copia el mes anterior. | You have no personal budget for {month} yet. Type an amount in Planned or copy last month. |
+| copy disabled (Todo) | Cambia a Mío u Hogar para copiar. | Switch to Mine or Household to copy. |
+| mode group | Periodo | Period |
+| no plan (Todo) | Aún no hay presupuesto para {mes}. Cambia a Mío u Hogar para escribir montos o copiar el mes anterior. | There is no budget for {month} yet. Switch to Mine or Household to type amounts or copy last month. |
 
 ## Diferencia cells — `VarianceCell`
 
