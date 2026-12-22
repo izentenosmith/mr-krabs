@@ -913,3 +913,122 @@ fn p1c_ac15_an_archived_card_or_section_does_not_hide_the_other() {
     env.ok("account_archive", json!({ "id": card }));
     assert_eq!(rows(&env.items(30)), section_rows);
 }
+
+// ───────────── P1d: a statement has its own due month in a short month (X-115) ─────────────
+
+/// A card whose statement (30) and due (31) days both fall on the last day of a short month.
+fn card_30_31(today: &str) -> (Env, String) {
+    let mut env = Env::new(today);
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 30, "dueDay": 31 }));
+    (env, card)
+}
+
+/// One installment of 20.000 due in February 2027 and one of 70.000 due in March.
+fn february_and_march_installments(today: &str) -> (Env, String) {
+    let (mut env, card) = card_30_31(today);
+    for (amount, month) in [("20.000", "2027-02"), ("70.000", "2027-03")] {
+        let mut input = purchase(&card, clp, amount, 1, amount, "2027-01-10");
+        input["firstDueMonth"] = json!(month);
+        env.tx(input);
+    }
+    (env, card)
+}
+
+/// `(statement date, due date, billed)` of the last cycle closed before `date`.
+fn closed(env: &mut Env, card: &str, date: &str) -> (String, String, i64) {
+    let s = env.ok(
+        "card_summary",
+        json!({ "query": { "accountId": card, "asOf": date } }),
+    );
+    let c = &s["closed"];
+    (
+        c["to"].as_str().unwrap().to_owned(),
+        c["dueDate"].as_str().unwrap().to_owned(),
+        c["billed"]["minor"].as_str().unwrap().parse().unwrap(),
+    )
+}
+
+/// P1d AC1 — X-115: each installment is billed by one statement.
+#[test]
+fn p1d_ac1_each_installment_is_billed_by_its_own_statement() {
+    let (mut env, card) = february_and_march_installments("2027-04-01");
+    assert_eq!(
+        closed(&mut env, &card, "2027-03-01"),
+        ("2027-02-28".into(), "2027-02-28".into(), 20_000)
+    );
+    assert_eq!(
+        closed(&mut env, &card, "2027-03-31"),
+        ("2027-03-30".into(), "2027-03-31".into(), 70_000)
+    );
+}
+
+/// P1d AC2 — Próximos lists February's payment through its due date, then carries it (DEC-133).
+#[test]
+fn p1d_ac2_the_short_months_payment_is_listed_through_its_due_date() {
+    let (mut env, _) = february_and_march_installments("2027-02-27");
+    for today in ["2027-02-27", "2027-02-28"] {
+        env.app.set_today(Some(today)).unwrap();
+        assert_eq!(due(&mut env), ("2027-02-28".into(), 20_000, 20_000));
+        let february = env.items(1);
+        let cuota = february.iter().find(|i| i["type"] == "installment");
+        assert_eq!(cuota.unwrap()["date"], "2027-02-28");
+        assert_eq!(cuota.unwrap()["paymentListed"], true);
+    }
+    env.app.set_today(Some("2027-03-01")).unwrap();
+    assert_eq!(due(&mut env), ("2027-03-31".into(), 70_000, 90_000));
+}
+
+/// P1d AC3 — a 30-day month; and a payment made on the due date settles it.
+#[test]
+fn p1d_ac3_a_30_day_month_closes_and_is_due_on_its_last_day() {
+    let (mut env, card) = card_30_31("2027-04-29");
+    spend(&mut env, &card, clp("100.000"), "2027-04-10");
+    for today in ["2027-04-29", "2027-04-30"] {
+        env.app.set_today(Some(today)).unwrap();
+        assert_eq!(due(&mut env), ("2027-04-30".into(), 100_000, 100_000));
+    }
+    env.app.set_today(Some("2027-05-01")).unwrap();
+    assert_eq!(due(&mut env), ("2027-05-31".into(), 0, 100_000));
+    env.app.set_today(Some("2027-04-30")).unwrap();
+    pay(&mut env, &card, clp("100.000"), "2027-04-30");
+    assert_eq!(left(&mut env), []);
+    env.app.set_today(Some("2027-05-01")).unwrap();
+    assert_eq!(left(&mut env), []);
+}
+
+/// P1d AC4 — a new purchase starts in the month of the cycle it falls in, and that cycle
+/// bills it.
+#[test]
+fn p1d_ac4_a_purchase_in_the_short_month_is_first_due_in_it() {
+    let (mut env, card) = card_30_31("2027-04-01");
+    let mut first_due = |date: &str| {
+        let preview = env.ok(
+            "installment_plan_preview",
+            json!({ "input": { "accountId": card, "price": clp("60.000"), "installments": 2,
+                               "installmentAmount": clp("30.000"), "date": date } }),
+        );
+        preview["schedule"][0]["dueMonth"].clone()
+    };
+    assert_eq!(first_due("2027-02-10"), "2027-02");
+    assert_eq!(first_due("2027-02-28"), "2027-02");
+    assert_eq!(first_due("2027-03-01"), "2027-03");
+    env.tx(purchase(&card, clp, "60.000", 2, "30.000", "2027-02-10"));
+    assert_eq!(closed(&mut env, &card, "2027-03-01").2, 30_000);
+    assert_eq!(closed(&mut env, &card, "2027-03-31").2, 30_000);
+    assert_eq!(closed(&mut env, &card, "2027-05-01").2, 0);
+}
+
+/// P1d AC5 — a plan the old rule stored a month later (bought in February, first due in March)
+/// keeps its months, and each installment is billed once.
+#[test]
+fn p1d_ac5_a_plan_stored_by_the_old_rule_is_billed_once_per_installment() {
+    let (mut env, card) = card_30_31("2027-06-01");
+    let mut input = purchase(&card, clp, "50.000", 2, "25.000", "2027-02-10");
+    input["firstDueMonth"] = json!("2027-03");
+    env.tx(input);
+    let billed: Vec<i64> = ["2027-03-01", "2027-03-31", "2027-05-01", "2027-05-31"]
+        .iter()
+        .map(|on| closed(&mut env, &card, on).2)
+        .collect();
+    assert_eq!(billed, [0, 25_000, 25_000, 0]);
+}
