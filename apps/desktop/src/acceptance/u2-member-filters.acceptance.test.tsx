@@ -102,7 +102,7 @@ describe("M3 U2 member filters — acceptance", () => {
     expect(screen.getByRole("combobox", { name: "Miembro" })).toHaveValue("");
   });
 
-  it("AC13 Transacciones: opening with ?memberId= asks for that member; one member shows no select", async () => {
+  it("AC13 Transacciones: opening with ?memberId= asks for that member and names it in the filter line", async () => {
     renderAt("/transactions?memberId=m-1");
     await waitFor(() => expect(api.tx.list).toHaveBeenCalledWith(expect.objectContaining({ memberId: "m-1" })));
     expect(await screen.findByText("Filtrado por Ana Prueba")).toBeInTheDocument();
@@ -193,5 +193,82 @@ describe("M3 U2 member filters — acceptance", () => {
     await screen.findByText("$600");
     expect(screen.queryByRole("combobox", { name: "Miembro" })).toBeNull();
     expect(api.report.spending.mock.calls.every(([q]) => !q.memberId)).toBe(true);
+  });
+});
+
+// ---------- tyr-verdict round 1: remediation slices (.workflow/ledger.md) ----------
+
+describe("U2 member filters — remediation", () => {
+  it("F7 while Resumen's spending is busy after a member change, the caption and links name the member whose answer is on screen", async () => {
+    renderAt("/");
+    const select = await screen.findByRole("combobox", { name: "Miembro" });
+    await screen.findByText("$600");
+    api.report.spending.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.change(select, { target: { value: "m-2" } });
+    await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: "m-2" })));
+    expect(screen.getByText("$600")).toBeInTheDocument();
+    expect(screen.getByText("Gastos por grupo, noviembre 2026")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Comida/ }).getAttribute("href")).not.toContain("memberId");
+  });
+
+  it("F17 with a member and a category drill-down, the filter line waits for the category tree, then names all of it", async () => {
+    const tree = deferred<[]>();
+    api.category.tree.mockReturnValue(tree.promise);
+    renderAt("/transactions?memberId=m-2&categoryId=g1&month=2026-11");
+    await waitFor(() => expect(api.tx.list).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Nuevo" });
+    expect(screen.queryByText("Filtrado por Pedro Prueba")).toBeNull();
+    await act(async () => tree.resolve([]));
+    expect(await screen.findByText(/noviembre 2026 · Pedro Prueba/)).toBeInTheDocument();
+  });
+
+  it("F33 an unknown ?memberId= is never sent to tx_list and leaves the URL with history replaced", async () => {
+    const history = renderAt("/transactions?memberId=m-9");
+    const entries = history.length;
+    await waitFor(() => expect(history.location.search).not.toContain("memberId"));
+    await waitFor(() => expect(api.tx.list).toHaveBeenCalled());
+    expect(api.tx.list.mock.calls.every(([q]) => q.memberId === undefined)).toBe(true);
+    expect(history.length).toBe(entries);
+  });
+
+  it("F35 a month change on Resumen drops the previous month's spending until its answer", async () => {
+    renderAt("/");
+    await screen.findByText("$600");
+    api.report.spending.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: /mes anterior/i }));
+    await waitFor(() => expect(api.report.spending).toHaveBeenLastCalledWith(expect.objectContaining({ from: "2026-10" })));
+    expect(screen.queryByText("$600")).toBeNull();
+  });
+
+  it("F36 with a member and a period drill-down, the filter line joins both with ' · '", async () => {
+    renderAt("/transactions?memberId=m-2&month=2026-11");
+    expect(await screen.findByText("Filtrado por noviembre 2026 · Pedro Prueba")).toBeInTheDocument();
+  });
+
+  it("F37 the member empty state's Quitar filtro clears the member from the URL", async () => {
+    const history = renderAt("/transactions?memberId=m-2");
+    await screen.findByText("No hay movimientos con este filtro.");
+    fireEvent.click(screen.getAllByRole("button", { name: "Quitar filtro" }).at(-1)!);
+    await waitFor(() => expect(history.location.search).not.toContain("memberId"));
+  });
+
+  it("F39 opening Transacciones from Resumen does not ask app_bootstrap again", async () => {
+    renderAt("/");
+    await screen.findByText("$600");
+    const calls = api.app.bootstrap.mock.calls.length;
+    fireEvent.click(screen.getByRole("link", { name: "Transacciones" }));
+    await screen.findByRole("button", { name: "Nuevo" });
+    await waitFor(() => expect(api.tx.list).toHaveBeenCalled());
+    expect(api.app.bootstrap.mock.calls.length).toBe(calls);
+  });
+
+  it("F40 leaving Resumen and coming back resets the spending member to Todos", async () => {
+    renderAt("/");
+    fireEvent.change(await screen.findByRole("combobox", { name: "Miembro" }), { target: { value: "m-2" } });
+    fireEvent.click(screen.getByRole("link", { name: "Transacciones" }));
+    await screen.findByRole("button", { name: "Nuevo" });
+    fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Nuevo" })).toBeNull());
+    expect(await screen.findByRole("combobox", { name: "Miembro" })).toHaveValue("");
   });
 });

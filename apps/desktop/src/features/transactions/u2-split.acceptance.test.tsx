@@ -931,6 +931,19 @@ describe("U2 remediation", () => {
     expect(await d.findByText("No coincide con la moneda de la cuenta")).toBeInTheDocument();
   });
 
+  it("F9 after a save that created a friend, the next Nombre combobox offers that friend", async () => {
+    const tomas = { id: "p-2", name: "Tomás Prueba", inUse: true } as ParticipantDto;
+    api.participant.list.mockResolvedValueOnce([javiera]).mockResolvedValue([javiera, tomas]);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const next = await sharedExpense();
+    fireEvent.click(parts(next).getByRole("button", { name: "Agregar a alguien" }));
+    fireEvent.change(parts(next).getByRole("combobox", { name: "Nombre" }), { target: { value: "tom" } });
+    expect(await screen.findByRole("option", { name: "Tomás Prueba" })).toBeInTheDocument();
+  });
+
   it("F11 turning Compartir off and on after a refused save shows no row message until a new refusal", async () => {
     api.tx.create.mockRejectedValue(partInvalid(2, "externalZero"));
     renderPage();
