@@ -83,7 +83,7 @@ Q-7 a) *(proposed, DEC-203)*.
 unshared / unattributed (DEC-203 Q11: an edit resends the split). A `tx_update` that removes or changes a reimbursed share is `CONFLICT`, as deleting the
 entry is (DEC-203 Q11.3) *(proposed, DEC-203)*. Existing commands answer
 `NOT_IMPLEMENTED` when a new M3 input field is present until K1 builds it. Errors (DEC-203 Q11):
-`VALIDATION` for a fixed split that does not sum (on `shares`, with the remainder), shares on a
+`VALIDATION` for a fixed split that does not sum (on `split`, the key naming `missing` or `over`; the amount comes from `split_preview`, never the error: Q-household-commands-5 → A, DEC-202 Q9), a split with no second person or with no member (`noSecondPerson`, `noMember`: D0 Q-10, F181), shares on a
 household account, an income or a transfer, an unknown member, an external participant at 0, and a
 settlement that is not between two members' personal accounts in one currency with amount > 0;
 `CONFLICT` for a third member, a scope or owner change of an account with shared entries,
