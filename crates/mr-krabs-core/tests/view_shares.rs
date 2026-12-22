@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use mr_krabs_core::commands::dispatch;
 use mr_krabs_core::seed::seed_id;
-use mr_krabs_core::{ApiError, App};
+use mr_krabs_core::{ApiError, App, ErrorCode};
 use mrk_store::Store;
 use serde_json::{Value, json};
 
@@ -1543,7 +1543,7 @@ fn v1u_ac7_shares_play_no_part_in_proximos() {
 }
 
 /// Personal and Household answer (no `NOT_IMPLEMENTED`), with nothing to list on an empty
-/// household.
+/// household; 0 days is still refused on `days` under either view.
 #[test]
 fn v1u_ac8_personal_and_household_answer() {
     let mut env = Env::new("u-ac8");
@@ -1556,5 +1556,17 @@ fn v1u_ac8_personal_and_household_answer() {
             )
             .unwrap_or_else(|e| panic!("{view}: {:?} {e}", e.code));
         assert_eq!(answer["items"], json!([]), "{view}");
+        // The horizon is still checked under a view: 0 days is refused on `days`.
+        let e = env
+            .call(
+                "report_upcoming",
+                json!({ "query": { "days": 0, "view": view } }),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation, "{view} days 0: {e}");
+        assert!(
+            e.fields.as_ref().is_some_and(|f| f.contains_key("days")),
+            "{view} days 0: {e}"
+        );
     }
 }
