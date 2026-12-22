@@ -215,6 +215,8 @@ describe("B1 — Ajustes → Respaldo", () => {
     ).toBeInTheDocument();
     await expectNoAxeViolations();
 
+    // Another page's cached data, not shown now: it must not survive the restore.
+    qc.setQueryData(["another-page"], "before the restore");
     const bootstrapsBefore = api.app.bootstrap.mock.calls.length;
     const settingsBefore = api.settings.get.mock.calls.length;
     const answer = deferred<RestoreDto>();
@@ -228,12 +230,17 @@ describe("B1 — Ajustes → Respaldo", () => {
     fireEvent.click(busy);
     expect(api.backup.restore).toHaveBeenCalledOnce();
 
+    // As in the real app: the reset bootstrap stays in flight, so the shell remounts the page.
+    const reboot = deferred<typeof withHousehold>();
+    api.app.bootstrap.mockReturnValueOnce(reboot.promise);
     await act(async () => answer.resolve(restored));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(success).toHaveBeenCalledWith("Datos restaurados desde el respaldo.");
     await waitFor(() => expect(api.app.bootstrap.mock.calls.length).toBeGreaterThan(bootstrapsBefore));
+    await act(async () => reboot.resolve(withHousehold));
     await waitFor(() => expect(api.settings.get.mock.calls.length).toBeGreaterThan(settingsBefore));
     await waitFor(() => expect(screen.getByRole("button", { name: "Restaurar…" })).toHaveFocus());
+    expect(qc.getQueryData(["another-page"])).toBeUndefined();
     expect(kept(qc)).not.toContain(PASS);
   });
 

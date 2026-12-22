@@ -107,8 +107,10 @@ export function BackupSection() {
           onDone={() => {
             setFile(null);
             toast.success(t("backup.restored"));
-            // Every page shows the restored data at once (REQ-904).
-            void qc.resetQueries();
+            // Every page shows the restored data (REQ-904): shown queries refetch in place, so
+            // the shell doesn't remount and focus stays on "Restaurar…"; the rest load fresh.
+            qc.removeQueries({ type: "inactive" });
+            void qc.invalidateQueries();
           }}
           onCancel={() => setFile(null)}
           returnFocus={() => restoreRef.current?.focus()}
@@ -117,6 +119,7 @@ export function BackupSection() {
     </div>
   );
 }
+
 
 /** The can't-be-recovered warning (DEC-902 Q4). */
 function Unrecoverable({ small }: { small?: boolean }) {
