@@ -482,6 +482,7 @@ function TxForm({
   const toggleShare = (on: boolean) => {
     setShareKept(on || shareKept);
     setSplitMessage(null);
+    setSavePartErrors({});
     if (on) {
       setAttributionCleared(getValues("attributedMemberId") !== "");
       setValue("attributedMemberId", "");
