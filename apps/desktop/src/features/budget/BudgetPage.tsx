@@ -109,7 +109,9 @@ export function BudgetPage() {
 
   // An edit belongs to the month it began in: stepping the month ends it unsent (ledger F1).
   const { discard } = editor;
-  useEffect(() => discard(), [month, discard]);
+  // Another month or another lens: an open edit's cell is gone (a write already sent finishes
+  // in its own lens, R7). A cached lens keeps the grid mounted, so the switch itself drops it.
+  useEffect(() => discard(), [month, view, discard]);
 
   /** pages/budget.md "Saving": where focus goes once an edit closes. */
   const moveFocusAfterEdit = (editedKey: string, why: CloseReason) => {

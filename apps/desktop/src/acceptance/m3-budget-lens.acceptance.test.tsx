@@ -184,6 +184,47 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     // The Hogar matrix shows Hogar's amounts, never the personal write's text.
     expect(plannedButton("Supermercado")).toHaveAccessibleName(/^\$90-household, /);
   });
+
+  it("B6 edge (F1): a rejected edit is dropped on a switch, so a cached lens edits and the edit can start after the answer", async () => {
+    await openIn("personal");
+    fireEvent.click(await lensItem("household"));
+    await screen.findAllByText(/-household$/);
+    fireEvent.click(await lensItem("personal"));
+    await screen.findAllByText(/-personal$/);
+    api.budget.set.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }));
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Planificado de Supermercado/ });
+    fireEvent.change(input, { target: { value: "abc" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: /Planificado de Supermercado/ })).toHaveAccessibleDescription(/./));
+    fireEvent.blur(screen.getByRole("textbox"));
+    const hogar = await lensItem("household");
+    fireEvent.click(hogar);
+    await screen.findAllByText(/-household$/); // cached: no "Cargando…" in between
+    // The rejected Mío edit is gone: a Hogar cell starts its own edit.
+    fireEvent.keyDown(plannedButton("Transporte"), { key: "Enter" });
+    expect(screen.getByRole("textbox", { name: /Planificado de Transporte/ })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    // Back in Mío the dropped edit does not reopen.
+    fireEvent.click(await lensItem("personal"));
+    await screen.findAllByText(/-personal$/);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("B6 edge (F24): after an in-flight write answers, a cell of the new lens can start an edit", async () => {
+    await openIn("personal");
+    const answer = deferred<null>();
+    api.budget.set.mockReturnValueOnce(answer.promise);
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Planificado de Supermercado/ });
+    fireEvent.change(input, { target: { value: "50" } });
+    fireEvent.blur(input);
+    fireEvent.click(await lensItem("household"));
+    await screen.findAllByText(/-household$/);
+    await act(async () => answer.resolve(null));
+    fireEvent.keyDown(plannedButton("Transporte"), { key: "Enter" });
+    expect(screen.getByRole("textbox", { name: /Planificado de Transporte/ })).toBeInTheDocument();
+  });
 });
 
 describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
