@@ -83,7 +83,7 @@ fn rank(item: &UpcomingItemDto) -> Rank {
 fn currency_of(item: &UpcomingItemDto) -> &str {
     match item {
         UpcomingItemDto::Occurrence(o) => &o.currency,
-        UpcomingItemDto::CardDue(c) => &c.billed.currency,
+        UpcomingItemDto::CardDue(c) => &c.left_to_pay.currency,
         UpcomingItemDto::Installment(i) => &i.amount.currency,
     }
 }

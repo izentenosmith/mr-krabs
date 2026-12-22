@@ -112,7 +112,7 @@ export function UpcomingCard() {
                     ? t("upcoming.cardDue", { card: item.accountName })
                     : t("upcoming.installment", { purchase: item.description, k: item.number, n: item.installments });
               const amount =
-                item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.billed.display : item.amount.display;
+                item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
               const overdue = item.type === "occurrence" && item.overdue;
               return (
                 <li key={key} className="flex h-9 items-center gap-3">
