@@ -141,15 +141,17 @@ impl CardDays {
         Day::clamped(y, m, self.statement_day)
     }
 
-    /// The cycle closing on statement date `to`.
+    /// The cycle closing on statement date `to`. It is due in `to`'s month when the due day is
+    /// later than the statement day, else in the next one. The days are compared as configured,
+    /// not clamped, so every month is the due month of exactly one cycle (X-115); in a month
+    /// that clamps both to its last day, the statement is due the day it closes.
     fn cycle_ending(self, to: Day) -> Cycle {
-        let due_here = Day::clamped(to.year, to.month, self.due_day);
-        let due = if due_here > to {
-            due_here
+        let (y, m) = if self.due_day > self.statement_day {
+            (to.year, to.month)
         } else {
-            let (y, m) = to.next_month();
-            Day::clamped(y, m, self.due_day)
+            to.next_month()
         };
+        let due = Day::clamped(y, m, self.due_day);
         Cycle {
             from: self.statement_before(to).next_day().to_string(),
             to: to.to_string(),
@@ -550,6 +552,112 @@ mod tests {
         assert_eq!(same.open_cycle("2026-12-15").unwrap().due, "2027-01-15");
     }
 
+    /// Every statement/due day pair.
+    fn all_days() -> impl Iterator<Item = CardDays> {
+        DAYS.flat_map(|s| DAYS.map(move |d| CardDays::new(s, d).unwrap()))
+    }
+
+    /// The cycles of `days` closing in each month of 2026–2028 (2028 is a leap year).
+    fn three_years(days: CardDays) -> Vec<Cycle> {
+        (2026..=2028)
+            .flat_map(|y| (1..=12).map(move |m| Day::clamped(y, m, days.statement_day)))
+            .map(|to| days.open_cycle(&to.to_string()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn consecutive_cycles_are_due_in_consecutive_months_for_every_day_pair() {
+        for days in all_days() {
+            let cycles = three_years(days);
+            for y in &cycles {
+                assert!(y.to <= y.due, "{days:?} {y:?}");
+                assert_eq!(days.due_in(&y.due[..7]).unwrap(), y.due, "{days:?}");
+            }
+            for w in cycles.windows(2) {
+                let next = Day::parse(&w[0].due).unwrap().next_month();
+                let due = Day::parse(&w[1].due).unwrap();
+                assert_eq!((due.year, due.month), next, "{days:?} {w:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_installment_is_billed_by_the_one_cycle_listed_on_its_due_date() {
+        let c = clp(0).currency;
+        for days in all_days() {
+            let cycles = three_years(days);
+            for month in (1..=12).map(|m| format!("2027-{m:02}")) {
+                let inst = [DueInstallment {
+                    due_month: month.clone(),
+                    amount: clp(1_000),
+                }];
+                let billing: Vec<&Cycle> = cycles
+                    .iter()
+                    .filter(|y| !billed(y, &[], &inst, "2029-12-31", c).unwrap().is_zero())
+                    .collect();
+                let due = days.due_in(&month).unwrap();
+                assert_eq!(billing, [&days.next_due_cycle(&due).unwrap()], "{days:?}");
+                assert_eq!(billing[0].due, due, "{days:?}");
+                // A purchase in that cycle, first day to last, is first due with it.
+                for date in [&billing[0].from, &billing[0].to] {
+                    assert_eq!(days.first_due_month(date).unwrap(), month, "{days:?}");
+                }
+                // The day after, the next payment is the next month's.
+                let after = Day::parse(&due).unwrap();
+                let (y, m) = after.next_month();
+                assert_eq!(
+                    days.next_due_cycle(&after.next_day().to_string())
+                        .unwrap()
+                        .due,
+                    Day::clamped(y, m, days.due_day).to_string(),
+                    "{days:?}"
+                );
+            }
+        }
+    }
+
+    /// Against the rule before X-115, which compared the clamped days: only the pairs and months
+    /// that clamp together differ, and there the statement is due the day it closes.
+    #[test]
+    fn only_a_month_that_clamps_both_days_together_changes_its_due_date() {
+        let mut changed: Vec<(u8, u8, String)> = Vec::new();
+        for days in all_days() {
+            for y in three_years(days) {
+                let to = Day::parse(&y.to).unwrap();
+                let here = Day::clamped(to.year, to.month, days.due_day);
+                let old = if here > to {
+                    here
+                } else {
+                    let (year, month) = to.next_month();
+                    Day::clamped(year, month, days.due_day)
+                };
+                if old.to_string() != y.due {
+                    assert_eq!(y.due, y.to, "{days:?}");
+                    changed.push((days.statement_day, days.due_day, to.month_key()));
+                }
+            }
+        }
+        let mut expected = Vec::new();
+        for (s, d, months) in [
+            (28, 29, &["02"][..]),
+            (28, 30, &["02"]),
+            (28, 31, &["02"]),
+            (29, 30, &["02"]),
+            (29, 31, &["02"]),
+            (30, 31, &["02", "04", "06", "09", "11"]),
+        ] {
+            for y in 2026..=2028 {
+                for m in months {
+                    // 29 February exists in 2028, so a 28th statement is not pushed there.
+                    if !(y == 2028 && s == 28) {
+                        expected.push((s, d, format!("{y}-{m}")));
+                    }
+                }
+            }
+        }
+        assert_eq!(changed, expected);
+    }
+
     #[test]
     fn a_cycle_crosses_the_year() {
         let d = CardDays::new(10, 1).unwrap();
@@ -810,7 +918,7 @@ mod tests {
         /// no payment is counted twice and none is lost.
         #[test]
         fn payments_pay_the_oldest_statement_first_and_only_once(
-            sd in 1u8..=28, dd in 1u8..=28,
+            sd in 1u8..=31, dd in 1u8..=31,
             charges in prop::collection::vec((1u32..=12, 1u32..=28, 1i64..100_000), 0..12),
             payments in prop::collection::vec((1u32..=12, 1u32..=28, 1i64..200_000), 0..12),
             cuotas in prop::collection::vec((1u32..=12, 1i64..50_000), 0..6),
@@ -880,7 +988,7 @@ mod tests {
             let date = format!("{y:04}-{m:02}-{day:02}");
             let open = d.open_cycle(&date).unwrap();
             let closed = d.closed_cycle(&date).unwrap();
-            prop_assert!(open.from <= date && date <= open.to && open.to < open.due);
+            prop_assert!(open.from <= date && date <= open.to && open.to <= open.due);
             prop_assert!(closed.to < date);
             prop_assert_eq!(Day::parse(&closed.to).unwrap().next_day().to_string(), open.from.clone());
             // The statement date is the day clamped to the month's end.
