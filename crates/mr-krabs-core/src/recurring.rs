@@ -85,6 +85,14 @@ impl Rule {
             .find_map(|l| l.category_id.as_deref())
     }
 
+    /// Every account the rule posts to or from: one, or a transfer's two.
+    fn account_ids(&self) -> Vec<&str> {
+        [&self.source, &self.dest]
+            .into_iter()
+            .filter_map(|l| l.account_id.as_deref())
+            .collect()
+    }
+
     /// The destination account of a transfer rule.
     fn to_account_id(&self) -> Option<&str> {
         self.source
@@ -576,7 +584,7 @@ impl App {
     pub fn recurring_since_last_run(&self) -> Result<Vec<OccurrenceDto>, ApiError> {
         command("recurring_since_last_run", || {
             let today = self.today()?;
-            let mut out = self.pending_occurrences(today, today, usize::MAX)?;
+            let mut out = self.pending_occurrences(today, today, usize::MAX, &|_| true)?;
             out.sort_by(|a, b| {
                 (&a.date, &a.rule_name, &a.rule_id).cmp(&(&b.date, &b.rule_name, &b.rule_id))
             });
@@ -586,15 +594,20 @@ impl App {
 
     /// Every live rule's unpaid occurrences from its next date (its oldest pending one) up
     /// to `to`, at most `per_rule` each, unsorted: since last run and `report_upcoming`
-    /// (DEC-103 Q7). Overdue = the window ended before `today`.
+    /// (DEC-103 Q7). Overdue = the window ended before `today`. Only the rules one of whose
+    /// accounts `in_view` keeps are read (Próximos per view, DEC-202 Q7).
     pub(crate) fn pending_occurrences(
         &self,
         today: Date,
         to: Date,
         per_rule: usize,
+        in_view: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<OccurrenceDto>, ApiError> {
         let mut out = Vec::new();
         for rule in self.live_rules()? {
+            if !rule.account_ids().into_iter().any(in_view) {
+                continue;
+            }
             let expected = rule
                 .expectation
                 .map(|e| expectation_dto(e, rule.currency()))
