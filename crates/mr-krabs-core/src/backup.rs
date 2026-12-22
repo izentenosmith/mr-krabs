@@ -72,23 +72,19 @@ struct Header {
     app_version: String,
 }
 
-fn backup_error(code: ErrorCode, message: &str) -> ApiError {
-    ApiError::new(code, message)
-}
-
 fn passphrase_error() -> ApiError {
-    backup_error(
+    ApiError::new(
         ErrorCode::BackupPassphrase,
         "the passphrase is wrong or the backup is damaged",
     )
 }
 
 fn invalid(message: &str) -> ApiError {
-    backup_error(ErrorCode::BackupInvalid, message)
+    ApiError::new(ErrorCode::BackupInvalid, message)
 }
 
 fn too_new() -> ApiError {
-    backup_error(
+    ApiError::new(
         ErrorCode::BackupTooNew,
         "the backup is from a newer version of the app",
     )
@@ -214,9 +210,8 @@ impl App {
             .path()
             .map(Path::to_path_buf)
             .ok_or_else(|| ApiError::validation("restore needs a file-backed database"))?;
-        let data_dir = live
-            .parent()
-            .map(Path::to_path_buf)
+        let data_dir = self
+            .data_dir()
             .ok_or_else(|| ApiError::internal("the database file has no folder"))?;
 
         // 1. Header, then decrypt into a temp file beside the live one.
