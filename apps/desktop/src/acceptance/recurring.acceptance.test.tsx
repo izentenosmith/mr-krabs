@@ -542,7 +542,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     items: [
       { type: "occurrence", ...occ(rule(), "2026-11-05", { overdue: true }) },
       { type: "occurrence", ...occ(salary, "2026-12-20", { windowEnd: "2026-12-25" }) },
-      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$412.300"), leftToPay: money("$412.300") },
+      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$500.000"), leftToPay: money("$412.300") },
       {
         type: "installment",
         date: "2026-12-15",
@@ -575,6 +575,15 @@ describe("Resumen 'Próximos' (AC10)", () => {
     expect(within(card).getAllByRole("listitem").filter((li) => li.querySelector("[data-upcoming]"))).toHaveLength(8);
     expect(within(card).getByText("y 2 más")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Ver recurrentes" })).toBeInTheDocument();
+  });
+
+  it("P1b (DEC-126): a card payment shows what is left to pay, not its billed amount", async () => {
+    api.report.upcoming.mockResolvedValue(upcoming(0));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const row = (await within(card).findByRole("link", { name: "Visa Banco — pago" })).closest("li")!;
+    expect(within(row).getByText("$412.300")).toBeInTheDocument();
+    expect(within(card).queryByText("$500.000")).not.toBeInTheDocument();
   });
 
   it("not available (P1 not merged): the Hourglass block in the card; empty: its line", async () => {
