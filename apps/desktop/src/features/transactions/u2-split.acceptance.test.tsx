@@ -1093,6 +1093,21 @@ describe("U2 remediation", () => {
     expect(screen.getByRole("button", { name: "Deshacer" })).toBeInTheDocument();
   });
 
+  it("F25 the remainder line's separator and the percent suffix come from the catalogues", async () => {
+    i18n.addResource("es-CL", "translation", "tx.split.totalSeparator", "|");
+    i18n.addResource("es-CL", "translation", "tx.split.percentSign", "pct");
+    try {
+      renderPage();
+      const d = await sharedExpense();
+      await waitFor(() => expect(remainderLine(d)).toHaveTextContent("Total $30.000 |"));
+      fireEvent.click(mode(d, "Porcentaje"));
+      expect(person(d, "Ana Prueba").getByText("pct")).toBeInTheDocument();
+    } finally {
+      i18n.addResource("es-CL", "translation", "tx.split.totalSeparator", "·");
+      i18n.addResource("es-CL", "translation", "tx.split.percentSign", "%");
+    }
+  });
+
   it("F26 reopening a stored split's mode after another brings back its stored values", async () => {
     const d = await openShared();
     const pedro = () => person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" });

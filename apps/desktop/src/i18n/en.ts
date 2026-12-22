@@ -445,6 +445,9 @@ export const en: Messages<typeof esCL> = {
       checkParts: "Check the shares.",
       fillAmount: "Enter the amount to split it.",
       fixInstallments: "Fix the installments to split them.",
+      // The remainder line's separator after the total, and the Porcentaje input's suffix.
+      totalSeparator: "·",
+      percentSign: "%",
       notAvailable: "Preview not available yet.",
       error: "The split could not be calculated.",
       householdAccount: "Expenses from a household account already belong to the household; they are not shared.",

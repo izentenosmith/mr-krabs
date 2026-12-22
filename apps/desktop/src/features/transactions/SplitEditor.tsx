@@ -206,7 +206,7 @@ export function SplitEditor(props: SplitEditorProps) {
                   className={cn(controlClass, "pr-6 text-right tabular-nums")}
                 />
                 <span aria-hidden className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs">
-                  %
+                  {t("tx.split.percentSign")}
                 </span>
               </div>
             )}
@@ -279,7 +279,7 @@ function RemainderLine({ preview, waitingInstallments, waitingTotal }: SplitEdit
           : t("tx.split.checkParts");
     content = (
       <span className="flex items-center gap-2">
-        {t("tx.split.total", { total: data.total.display })} ·
+        {t("tx.split.total", { total: data.total.display })} {t("tx.split.totalSeparator")}
         <span className={cn("inline-flex items-center gap-1", data.isValid ? "text-success" : "text-warning")}>
           {data.isValid ? <CheckIcon className="size-4" aria-hidden /> : <CircleAlertIcon className="size-4" aria-hidden />}
           {word}

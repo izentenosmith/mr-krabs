@@ -448,6 +448,9 @@ export const esCL = {
       checkParts: "Revisa las partes.",
       fillAmount: "Completa el monto para repartirlo.",
       fixInstallments: "Corrige las cuotas para repartirlas.",
+      // The remainder line's separator after the total, and the Porcentaje input's suffix.
+      totalSeparator: "·",
+      percentSign: "%",
       notAvailable: "Vista previa aún no disponible.",
       error: "No se pudo calcular el reparto.",
       householdAccount: "Los gastos de una cuenta del hogar ya son del hogar; no se comparten.",
