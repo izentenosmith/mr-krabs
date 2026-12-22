@@ -221,49 +221,80 @@ pub struct DueInstallment {
     pub amount: Money,
 }
 
-/// What a cycle bills (DEC-102 Q4): its non-installment card legs (charges less payments)
-/// plus the installments due in its due date's month. Positive = owed.
+/// What `cycle` asks for (DEC-102 Q4): its non-installment charges plus the installments due
+/// in its due date's month, less what the payments up to its statement date (up to `as_of`
+/// while it is open) leave for it. A payment made after the statement date does not change it:
+/// see [`left_to_pay`]. Positive = owed. A closed cycle is never below 0, as what is left over
+/// belongs to the next one; the open cycle is negative when the card holds a credit.
 pub fn billed(
     cycle: &Cycle,
     legs: &[CardLeg],
     installments: &[DueInstallment],
+    as_of: &str,
     currency: CurrencyCode,
 ) -> Result<Money, CardError> {
-    let due_month = &cycle.due[..7];
-    let mut total = Money::zero(currency);
-    for l in legs.iter().filter(|l| {
-        !l.installment_purchase && l.date.as_str() >= cycle.from.as_str() && l.date <= cycle.to
-    }) {
-        total = total.checked_sub(l.amount)?;
-    }
-    for i in installments.iter().filter(|i| i.due_month == due_month) {
-        total = total.checked_add(i.amount)?;
-    }
-    Ok(total)
+    let closed = cycle.to.as_str() < as_of;
+    let paid_until = if closed { cycle.to.as_str() } else { as_of };
+    let owed = unpaid(cycle, legs, installments, paid_until, currency)?;
+    Ok(if closed { floor_at_zero(owed) } else { owed })
 }
 
-/// What is left to pay of a closed statement on `today` (DEC-126 item 1): its `billed`
-/// amount less the payments to the card (positive legs, refunds included) dated after its
-/// statement date (`cycle.to`) up to `today`, floored at 0. A payment on or before the
-/// statement date is already inside `billed` (DEC-116); for a cycle not yet closed on `today`
-/// nothing is after its statement date, so it is `billed`.
+/// What is left to pay of `cycle` on `today` (DEC-126 item 1): what the payments up to today
+/// leave of it, never below 0.
 pub fn left_to_pay(
-    billed: Money,
     cycle: &Cycle,
     legs: &[CardLeg],
+    installments: &[DueInstallment],
     today: &str,
+    currency: CurrencyCode,
 ) -> Result<Money, CardError> {
-    let mut left = billed;
-    for l in legs.iter().filter(|l| {
-        l.amount.minor > 0 && l.date.as_str() > cycle.to.as_str() && l.date.as_str() <= today
-    }) {
-        left = left.checked_sub(l.amount)?;
+    unpaid(cycle, legs, installments, today, currency).map(floor_at_zero)
+}
+
+/// What the payments dated up to `until` leave unpaid of `cycle`, the one rule for which
+/// statement a payment pays (DEC-132): the oldest first, so `cycle` gets only what exceeds
+/// every charge billed before it, and what exceeds `cycle` too (a negative result) is the next
+/// one's. Payments are the card's positive legs, refunds included; charges are its
+/// non-installment negative legs, by date, and its installments, by due month.
+fn unpaid(
+    cycle: &Cycle,
+    legs: &[CardLeg],
+    installments: &[DueInstallment],
+    until: &str,
+    currency: CurrencyCode,
+) -> Result<Money, CardError> {
+    let zero = Money::zero(currency);
+    let (mut older, mut own, mut paid) = (zero, zero, zero);
+    for l in legs
+        .iter()
+        .filter(|l| !l.installment_purchase && l.date.as_str() <= until)
+    {
+        if l.amount.minor > 0 {
+            paid = paid.checked_add(l.amount)?;
+        } else if l.date < cycle.from {
+            older = older.checked_sub(l.amount)?;
+        } else if l.date <= cycle.to {
+            own = own.checked_sub(l.amount)?;
+        }
     }
-    Ok(if left.minor > 0 {
-        left
+    let due_month = &cycle.due[..7];
+    for i in installments {
+        match i.due_month.as_str().cmp(due_month) {
+            std::cmp::Ordering::Less => older = older.checked_add(i.amount)?,
+            std::cmp::Ordering::Equal => own = own.checked_add(i.amount)?,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    let reaches_cycle = floor_at_zero(paid.checked_sub(older)?);
+    Ok(own.checked_sub(reaches_cycle)?)
+}
+
+fn floor_at_zero(m: Money) -> Money {
+    if m.minor > 0 {
+        m
     } else {
-        Money::zero(billed.currency)
-    })
+        Money::zero(m.currency)
+    }
 }
 
 /// What the card owes on `as_of` (DEC-102 Q4): every live leg up to that date, an installment
@@ -570,67 +601,116 @@ mod tests {
             },
         ];
         let c = clp(0).currency;
-        assert_eq!(billed(&cycle, &legs, &inst, c).unwrap(), clp(22_000));
+        assert_eq!(
+            billed(&cycle, &legs, &inst, "2026-11-25", c).unwrap(),
+            clp(22_000)
+        );
         assert_eq!(used(&legs, "2026-11-20", c).unwrap(), clp(72_000));
         assert_eq!(used(&legs, "2026-12-31", c).unwrap(), clp(171_000));
     }
 
-    #[test]
-    fn left_to_pay_subtracts_the_payments_after_the_statement_date_up_to_today() {
-        let cycle = cyc("2026-10-21", "2026-11-20", "2026-12-05");
-        let leg = |date: &str, minor| CardLeg {
+    fn leg(date: &str, minor: i64) -> CardLeg {
+        CardLeg {
             date: date.into(),
             amount: clp(minor),
             installment_purchase: false,
+        }
+    }
+
+    /// The cycles of a 20/5 card closed on 20 Nov and on 20 Dec.
+    fn november() -> Cycle {
+        cyc("2026-10-21", "2026-11-20", "2026-12-05")
+    }
+    fn december() -> Cycle {
+        cyc("2026-11-21", "2026-12-20", "2027-01-05")
+    }
+
+    /// November's billed and left to pay, and December's billed, on `on`.
+    fn on(legs: &[CardLeg], inst: &[DueInstallment], on: &str) -> (i64, i64, i64) {
+        let c = clp(0).currency;
+        (
+            billed(&november(), legs, inst, on, c).unwrap().minor,
+            left_to_pay(&november(), legs, inst, on, c).unwrap().minor,
+            billed(&december(), legs, inst, on, c).unwrap().minor,
+        )
+    }
+
+    #[test]
+    fn a_payment_pays_the_closed_statement_before_the_open_cycle() {
+        // 50.000 in November, 30.000 in December; one payment, seen on 10 December.
+        let paid = |date: &str, minor| {
+            on(
+                &[
+                    leg("2026-11-01", -50_000),
+                    leg("2026-12-08", -30_000),
+                    leg(date, minor),
+                ],
+                &[],
+                "2026-12-10",
+            )
         };
-        let left = |legs: &[CardLeg], today| left_to_pay(clp(50_000), &cycle, legs, today).unwrap();
-        // Before or on the statement date: already inside billed (DEC-116).
-        assert_eq!(
-            left(&[leg("2026-11-10", 50_000)], "2026-12-03"),
-            clp(50_000)
-        );
-        assert_eq!(
-            left(&[leg("2026-11-20", 50_000)], "2026-12-03"),
-            clp(50_000)
-        );
-        // After it, up to today.
-        assert_eq!(left(&[leg("2026-11-21", 50_000)], "2026-12-03"), clp(0));
-        assert_eq!(left(&[leg("2026-12-03", 50_000)], "2026-12-03"), clp(0));
-        // Partial.
-        assert_eq!(
-            left(&[leg("2026-12-02", 20_000)], "2026-12-03"),
-            clp(30_000)
-        );
-        assert_eq!(
-            left(
-                &[leg("2026-11-25", 20_000), leg("2026-12-01", 5_000)],
-                "2026-12-03"
-            ),
-            clp(25_000)
-        );
-        // Over-payment floors at 0.
-        assert_eq!(left(&[leg("2026-12-02", 80_000)], "2026-12-03"), clp(0));
+        // After the statement date: in full, in part, over, and past the open cycle's charges.
+        assert_eq!(paid("2026-12-02", 50_000), (50_000, 0, 30_000));
+        assert_eq!(paid("2026-12-02", 20_000), (50_000, 30_000, 30_000));
+        assert_eq!(paid("2026-12-02", 60_000), (50_000, 0, 20_000));
+        assert_eq!(paid("2026-12-02", 100_000), (50_000, 0, -20_000));
+        // The first day after the statement date, and today.
+        assert_eq!(paid("2026-11-21", 50_000), (50_000, 0, 30_000));
+        assert_eq!(paid("2026-12-10", 50_000), (50_000, 0, 30_000));
+        // Up to the statement date it is already in what the statement asks for.
+        assert_eq!(paid("2026-11-20", 20_000), (30_000, 30_000, 30_000));
+        assert_eq!(paid("2026-11-20", 60_000), (0, 0, 20_000));
         // After today: not paid yet.
-        assert_eq!(
-            left(&[leg("2026-12-04", 50_000)], "2026-12-03"),
-            clp(50_000)
-        );
-        // A charge after the statement date belongs to the next cycle.
-        assert_eq!(
-            left(&[leg("2026-12-01", -70_000)], "2026-12-03"),
-            clp(50_000)
-        );
-        // A cycle not closed on today: nothing is after its statement date.
-        let open = cyc("2026-11-21", "2026-12-20", "2027-01-05");
-        assert_eq!(
-            left_to_pay(clp(9_000), &open, &[leg("2026-12-10", 4_000)], "2026-12-15").unwrap(),
-            clp(9_000)
-        );
-        // Billed at or below 0 is nothing to pay.
-        assert_eq!(
-            left_to_pay(clp(-3_000), &cycle, &[], "2026-12-03").unwrap(),
-            clp(0)
-        );
+        assert_eq!(paid("2026-12-11", 50_000), (50_000, 50_000, 30_000));
+    }
+
+    #[test]
+    fn a_payment_pays_older_debt_first() {
+        // October's 40.000 paid inside November's cycle is not November's.
+        let mut legs = vec![
+            leg("2026-10-20", -40_000),
+            leg("2026-11-03", 40_000),
+            leg("2026-11-05", -50_000),
+        ];
+        assert_eq!(on(&legs, &[], "2026-12-03"), (50_000, 50_000, 0));
+        // Only what exceeds October reaches November, and what exceeds that, December.
+        legs[1].amount = clp(45_000);
+        assert_eq!(on(&legs, &[], "2026-12-03"), (45_000, 45_000, 0));
+        legs[1].amount = clp(30_000);
+        assert_eq!(on(&legs, &[], "2026-12-03"), (50_000, 50_000, 0));
+        legs.push(leg("2026-12-01", 65_000));
+        assert_eq!(on(&legs, &[], "2026-12-03"), (50_000, 0, -5_000));
+    }
+
+    #[test]
+    fn installments_are_paid_with_the_statement_they_are_due_in() {
+        let inst: Vec<_> = ["2026-11", "2026-12", "2027-01", "2027-02"]
+            .iter()
+            .map(|m| DueInstallment {
+                due_month: (*m).into(),
+                amount: clp(10_000),
+            })
+            .collect();
+        // The purchase itself is never a charge: it is billed through its installments.
+        let mut legs = vec![CardLeg {
+            installment_purchase: true,
+            ..leg("2026-10-10", -40_000)
+        }];
+        assert_eq!(on(&legs, &inst, "2026-12-03"), (10_000, 10_000, 10_000));
+        // November's installment first, then the statement's, then the open cycle's.
+        legs.push(leg("2026-12-01", 15_000));
+        assert_eq!(on(&legs, &inst, "2026-12-03"), (10_000, 5_000, 10_000));
+        legs.push(leg("2026-12-02", 9_000));
+        assert_eq!(on(&legs, &inst, "2026-12-03"), (10_000, 0, 6_000));
+    }
+
+    #[test]
+    fn a_cycle_is_open_through_its_statement_date() {
+        let c = clp(0).currency;
+        let legs = [leg("2026-11-20", 5_000)];
+        let november = |as_of| billed(&november(), &legs, &[], as_of, c).unwrap();
+        assert_eq!(november("2026-11-20"), clp(-5_000));
+        assert_eq!(november("2026-11-21"), clp(0));
     }
 
     #[test]
@@ -705,6 +785,60 @@ mod tests {
             prop_assert!(p.interest.minor >= 0);
             // The entry balances: card −total = price + interest.
             prop_assert_eq!(price + p.interest.minor, p.total.minor);
+        }
+
+        /// No payment is counted in two cycles and none is lost (DEC-132): what is left of every
+        /// closed statement plus what the open cycle bills is all that was charged less paid,
+        /// and a payment lowers that sum by exactly its amount.
+        #[test]
+        fn payments_lower_each_statement_once(
+            sd in 1u8..=28, dd in 1u8..=28,
+            charges in prop::collection::vec((1u32..=12, 1u32..=28, 1i64..100_000), 0..12),
+            payments in prop::collection::vec((1u32..=12, 1u32..=28, 1i64..200_000), 0..12),
+            cuotas in prop::collection::vec((1u32..=12, 1i64..50_000), 0..6),
+            (m, day) in (1u32..=12, 1u32..=28),
+        ) {
+            let c = clp(0).currency;
+            let days = CardDays::new(sd, dd).unwrap();
+            let today = format!("2026-{m:02}-{day:02}");
+            let date = |m: u32, d: u32| format!("2026-{m:02}-{d:02}");
+            let legs: Vec<CardLeg> = charges
+                .iter()
+                .map(|&(m, d, a)| leg(&date(m, d), -a))
+                .chain(payments.iter().map(|&(m, d, a)| leg(&date(m, d), a)))
+                .filter(|l| l.date <= today)
+                .collect();
+            let open = days.open_cycle(&today).unwrap();
+            let inst: Vec<DueInstallment> = cuotas
+                .iter()
+                .map(|&(m, a)| DueInstallment { due_month: format!("2026-{m:02}"), amount: clp(a) })
+                .filter(|i| i.due_month.as_str() <= &open.due[..7])
+                .collect();
+            // Every closed cycle back to before the first charge.
+            let mut total = billed(&open, &legs, &inst, &today, c).unwrap().minor;
+            let mut paid_off = true;
+            let mut cycle = days.closed_cycle(&today).unwrap();
+            while cycle.due.as_str() >= "2025-12" {
+                let left = left_to_pay(&cycle, &legs, &inst, &today, c).unwrap().minor;
+                let asked = billed(&cycle, &legs, &inst, &today, c).unwrap().minor;
+                prop_assert!(0 <= left && left <= asked);
+                paid_off &= left == 0;
+                total += left;
+                cycle = days.closed_cycle(&cycle.to).unwrap();
+            }
+            let owed: i64 = -legs.iter().map(|l| l.amount.minor).sum::<i64>()
+                + inst.iter().map(|i| i.amount.minor).sum::<i64>();
+            prop_assert_eq!(total, owed);
+            // Nothing reaches the open cycle while a closed statement is unpaid.
+            let from_open: i64 = legs
+                .iter()
+                .filter(|l| l.amount.minor < 0 && l.date >= open.from)
+                .map(|l| -l.amount.minor)
+                .chain(inst.iter().filter(|i| i.due_month == open.due[..7]).map(|i| i.amount.minor))
+                .sum();
+            if !paid_off {
+                prop_assert_eq!(billed(&open, &legs, &inst, &today, c).unwrap().minor, from_open);
+            }
         }
 
         #[test]
