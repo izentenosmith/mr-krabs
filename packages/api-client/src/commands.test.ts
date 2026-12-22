@@ -342,3 +342,17 @@ describe("ApiError fields", () => {
     expect(ApiError.from({ code: "NOT_FOUND", message: "nope" }).fields).toBeNull();
   });
 });
+
+describe("M9 commands (B1, REQ-903–905)", () => {
+  it("createApi sends backup_create and backup_restore with the Tauri argument keys", async () => {
+    const { calls, api } = recorder();
+    const create = { folder: "/Users/x/Respaldos", passphrase: "ocho car" };
+    const restore = { path: "/Users/x/Respaldos/mrkrabs-20261222-130000.mrkbackup", passphrase: "x" };
+    const results = await Promise.allSettled([api.backup.create(create), api.backup.restore(restore)]);
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(calls).toEqual([
+      ["backup_create", { input: create }],
+      ["backup_restore", { input: restore }],
+    ]);
+  });
+});
