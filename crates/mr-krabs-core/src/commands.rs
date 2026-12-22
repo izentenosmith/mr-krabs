@@ -646,10 +646,13 @@ mod tests {
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
             for (name, args) in m3_calls() {
+                let at = m3_row_counts(&app);
                 let r = dispatch(&mut app, name, args);
                 if K2_COMMANDS.contains(&name) {
                     let e = r.unwrap_err();
                     assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                    // A stub writes nothing, before onboarding and after (F31).
+                    assert_eq!(m3_row_counts(&app), at, "{name} wrote");
                 } else {
                     assert!(
                         !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
@@ -671,10 +674,13 @@ mod tests {
         for name in M3_NO_ARGS {
             for args in [json!({}), json!({ "anything": 1 })] {
                 let r = dispatch(&mut app, name, args);
-                assert!(
-                    !matches!(&r, Err(e) if e.code == ErrorCode::Validation),
-                    "{name}: {r:?}"
-                );
+                // K1's answers; K2's settle-up is still a stub (F32).
+                if K2_COMMANDS.contains(&name) {
+                    let e = r.unwrap_err();
+                    assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                } else {
+                    assert_eq!(r.unwrap(), json!([]), "{name}");
+                }
             }
         }
     }
@@ -785,11 +791,14 @@ mod tests {
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-            if name == "recurring_upsert" {
-                assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
+            // R1's recurring split is still a stub; K1's refuse the unknown, non-UUID ids
+            // (`m1`, `nope`) as VALIDATION before any lookup (F32).
+            let want = if name == "recurring_upsert" {
+                ErrorCode::NotImplemented
             } else {
-                assert_ne!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
-            }
+                ErrorCode::Validation
+            };
+            assert_eq!(e.code, want, "{name} {args}: {e}");
         }
         assert_eq!(m3_row_counts(&app), before);
 

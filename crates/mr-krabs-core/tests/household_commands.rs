@@ -954,7 +954,7 @@ fn ac18_split_and_attribution_refusals() {
         "tx_create",
         json!({ "input": with(shared(&card, "10.000", split), "attributedMemberId", json!(me)) }),
     );
-    assert_eq!(e.code, ErrorCode::Validation, "{e}");
+    field(&e, ErrorCode::Validation, "attributedMemberId");
     let e = env.err(
         "tx_create",
         json!({ "input": with(income(&card, "10.000"), "attributedMemberId", json!(me)) }),
@@ -975,7 +975,7 @@ fn ac19_malformed_splits_are_validation() {
     let me = env.me();
     let partner = env.add_partner();
     let card = env.personal("Mi tarjeta", None, "CLP");
-    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
+    let existing = env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
     let ana = env.participants()[0]["id"].as_str().unwrap().to_owned();
     // The field each refusal is keyed on: a per-part error on its part (X-206).
     let bad = vec![
@@ -1022,17 +1022,21 @@ fn ac19_malformed_splits_are_validation() {
         ("empty", "split", equal(vec![])),
     ];
     let before = env.state();
+    // On create and on update alike (F35).
     for (why, key, split) in bad {
-        let e = env.err(
-            "tx_create",
-            json!({ "input": shared(&card, "10.000", split) }),
-        );
-        assert_eq!(e.code, ErrorCode::Validation, "{why}: {e}");
-        assert!(
-            e.fields.as_ref().is_some_and(|f| f.contains_key(key)),
-            "{why}: expected a field error on {key}: {e} {:?}",
-            e.fields
-        );
+        let input = shared(&card, "10.000", split);
+        for (name, args) in [
+            ("tx_create", json!({ "input": input.clone() })),
+            ("tx_update", json!({ "id": existing, "input": input })),
+        ] {
+            let e = env.err(name, args);
+            assert_eq!(e.code, ErrorCode::Validation, "{name} {why}: {e}");
+            assert!(
+                e.fields.as_ref().is_some_and(|f| f.contains_key(key)),
+                "{name} {why}: expected a field error on {key}: {e} {:?}",
+                e.fields
+            );
+        }
     }
     assert_eq!(env.state(), before);
 }
@@ -1171,26 +1175,25 @@ fn ac23_k1_writes_are_stamped_and_logged() {
         );
     }
     assert!(has("journal_entry", &id));
-    for (t, id) in [
-        ("member", partner.as_str()),
-        ("account", rid.as_str()),
-        ("external_participant", ana.as_str()),
+    // Every row of these tables carries HLC stamps, not only the ones named above (stage-3
+    // strength, F33); seeded rows are written unstamped by design (ADR-0008) and are the only
+    // ones left out (their ids are UUIDv5, ADR-0008).
+    for (t, seeded) in [
+        ("member", ""),
+        ("account", " AND substr(id, 15, 1) <> '5'"),
+        ("external_participant", ""),
+        ("entry_share", ""),
+        ("journal_entry", ""),
+        ("posting", ""),
     ] {
         assert_eq!(
             env.int(&format!(
-                "SELECT count(*) FROM {t} WHERE id = '{id}' AND hlc > 0 AND hlc_device <> ''"
+                "SELECT count(*) FROM {t} WHERE (hlc <= 0 OR hlc_device = ''){seeded}"
             )),
-            1,
-            "{t} {id} carries HLC stamps"
+            0,
+            "{t} rows carry HLC stamps"
         );
     }
-    assert_eq!(
-        env.int(&format!(
-            "SELECT count(*) FROM entry_share WHERE entry_id = '{id}' AND (hlc <= 0 OR hlc_device = '')"
-        )),
-        0,
-        "shares carry HLC stamps"
-    );
     // A member update is logged too.
     let before = env.log().len();
     env.ok(
