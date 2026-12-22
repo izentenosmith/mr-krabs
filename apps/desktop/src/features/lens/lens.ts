@@ -11,7 +11,7 @@ export const LENSES = ["personal", "household", "combined"] as const satisfies r
 
 const KEY = "mrk.lens";
 
-const isLens = (v: unknown): v is View => LENSES.includes(v as View);
+export const isLens = (v: unknown): v is View => LENSES.includes(v as View);
 
 let lens: View = "combined";
 const listeners = new Set<() => void>();

@@ -1,14 +1,12 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import type { View } from "@mr-krabs/api-client";
-
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { focusPageTitle } from "@/lib/page-focus";
 
-import { chooseLens, LENSES, useLens } from "./lens";
+import { chooseLens, isLens, LENSES, useLens } from "./lens";
 
 /** ⌘1 / ⌘2 / ⌘3, in the order of `LENSES` (MASTER §5 Keyboard). */
-const SHORTCUT: Record<string, View> = { "1": "personal", "2": "household", "3": "combined" };
+const shortcutLens = (key: string) => (/^[1-9]$/.test(key) ? LENSES[Number(key) - 1] : undefined);
 
 /**
  * Focus sits in content a lens switch replaces: a lens page below its header row, or a
@@ -36,7 +34,7 @@ export function LensSwitcher() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const next = SHORTCUT[e.key];
+      const next = shortcutLens(e.key);
       if (!next || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (keysHeld(e.target)) return;
       e.preventDefault();
@@ -56,7 +54,7 @@ export function LensSwitcher() {
       value={lens}
       // Clicking the pressed item reports "": one lens is always chosen.
       onValueChange={(v) => {
-        if (LENSES.includes(v as View)) chooseLens(v as View);
+        if (isLens(v)) chooseLens(v);
       }}
       className="w-full"
     >
