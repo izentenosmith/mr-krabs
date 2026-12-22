@@ -2060,3 +2060,96 @@ fn f12_a_shared_installment_purchase_splits_price_plus_interest() {
         .sum();
     assert_eq!(card_leg, -660_000);
 }
+
+/// Whether the account `id` is archived, read from storage.
+fn archived(env: &Env, id: &str) -> bool {
+    env.texts(&format!(
+        "SELECT CAST(is_archived AS TEXT) FROM account WHERE id = '{id}'"
+    )) == vec!["1"]
+}
+
+/// F13: restoring a friend split whose "Por cobrar" was archived meanwhile brings the
+/// receivable back with it, as a new split does (unarchived): no live leg is left on an
+/// archived account.
+#[test]
+fn f13_restore_onto_an_archived_por_cobrar_leaves_no_live_leg_on_it() {
+    let mut env = Env::new("f13");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(&card, "15.000", equal(vec![m(&me), friend("Ana")])));
+    let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    env.ok("tx_delete", json!({ "id": id }));
+    env.ok("account_archive", json!({ "id": rid }));
+    env.ok("tx_restore", json!({ "id": id }));
+    let on_archived = env.texts(&format!(
+        "SELECT p.id FROM posting p JOIN account a ON a.id = p.account_id \
+         WHERE p.entry_id = '{id}' AND p.deleted = 0 AND a.is_archived = 1"
+    ));
+    assert!(on_archived.is_empty(), "{on_archived:?}");
+    assert!(!archived(&env, &rid));
+}
+
+/// F14: a memo-only edit of a friend split leaves its archived "Por cobrar" archived.
+#[test]
+fn f14_a_memo_only_edit_leaves_an_archived_por_cobrar_archived() {
+    let mut env = Env::new("f14");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = || equal(vec![m(&me), friend("Ana")]);
+    let id = env.create(shared(&card, "15.000", split()));
+    let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    env.ok("account_archive", json!({ "id": rid }));
+    env.update(
+        &id,
+        with(shared(&card, "15.000", split()), "memo", json!("nota")),
+    );
+    assert!(archived(&env, &rid), "a memo edit unarchived Por cobrar");
+}
+
+/// F17 (X-6 F1): a friend split whose "Por cobrar" leg is reconciled answers CONFLICT on
+/// any edit, a description-only one included, and writes nothing.
+#[test]
+fn f17_a_reconciled_por_cobrar_leg_locks_the_entry() {
+    let mut env = Env::new("f17");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = || equal(vec![m(&me), friend("Ana")]);
+    let id = env.create(shared(&card, "15.000", split()));
+    let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    env.exec(&format!(
+        "INSERT INTO reconciliation (id, account_id, statement_date, \
+             statement_balance_minor, status, hlc, hlc_device) \
+         VALUES ('rec-f17', '{rid}', '2026-11-30', 0, 'open', 0, ''); \
+         UPDATE posting SET status = 'reconciled', reconciliation_id = 'rec-f17' \
+         WHERE entry_id = '{id}' AND account_id = '{rid}'"
+    ));
+    let before = env.state();
+    let edit = with(
+        shared(&card, "15.000", split()),
+        "description",
+        json!("Otro"),
+    );
+    let e = env.err("tx_update", json!({ "id": id, "input": edit }));
+    assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+    assert_eq!(env.state(), before);
+}
+
+/// F18 (DEC-202 Q9): an unparsable split total answers VALIDATION on `amount` whose message
+/// does not echo the typed text, in split_preview and tx_create alike.
+#[test]
+fn f18_an_unparsable_total_is_not_echoed_in_the_error() {
+    let mut env = Env::new("f18");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let split = || equal(vec![m(&me), friend("Ana")]);
+    let p = env.err("split_preview", preview(&card, "45.991x", split()));
+    let c = env.err(
+        "tx_create",
+        json!({ "input": shared(&card, "45.991x", split()) }),
+    );
+    for e in [p, c] {
+        field(&e, ErrorCode::Validation, "amount");
+        assert!(!e.message.contains("45.991x"), "{}", e.message);
+        assert!(!e.message.contains("45.991"), "{}", e.message);
+    }
+}

@@ -173,8 +173,8 @@ impl App {
                 return Err(installment_not_editable());
             }
             // Locked before anything else: a reconciled entry answers CONFLICT whatever the
-            // edit, header-only included (X-6 F1).
-            ensure_unlocked(&legs).map_err(domain_error)?;
+            // edit, header-only included (X-6 F1), its receivable leg too (F17).
+            ensure_unlocked(&stored).map_err(domain_error)?;
             // DEC-109: an FX exchange is deleted and re-entered, never edited, and no entry
             // becomes one by an edit.
             if entry.kind == FX_EXCHANGE || matches!(input, NewTxInput::FxExchange(_)) {
@@ -209,8 +209,16 @@ impl App {
                 self.keep_link(rule, &old, &new_postings)?;
             }
             let old_shares = self.shares_of(&id)?;
-            let part =
+            let mut part =
                 self.household_part(category_input(&input), &plan.entry, classify(&new_postings))?;
+            // The "Por cobrar" the entry already uses stays as it is, archived or not: only a
+            // newly needed one is created or unarchived (F14).
+            if let Some(r) = part.split.as_mut().and_then(|s| s.receivable.as_mut())
+                && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
+                    == Some(r.account.id.as_str())
+            {
+                r.write = false;
+            }
             ensure_reimbursed_kept(&old_shares, &part)?;
             let postings = part.postings(&plan.entry)?;
             // A reimbursement was paid into the old "Por cobrar": its friend's share cannot
@@ -220,10 +228,6 @@ impl App {
                     != postings.get(2).and_then(account_of)
             {
                 return Err(reimbursed());
-            }
-            if !same_legs(&stored, &postings) {
-                // Re-splitting moves money between legs: a reconciled entry stays as it is.
-                ensure_unlocked(&stored).map_err(domain_error)?;
             }
             let vis = self.visibility(&postings)?;
             self.store.write(|w| {
@@ -445,6 +449,15 @@ impl App {
             .into_iter()
             .filter(|p| legs.iter().any(|l| l.id == p.id))
             .collect();
+        let receivables = self.receivable_ids()?;
+        let mut archived_receivables = Vec::new();
+        for p in &rows {
+            if let Some(a) = p.account_id.as_ref().filter(|a| receivables.contains(a))
+                && let Some(row) = self.store.account(a)?.filter(|r| r.is_archived)
+            {
+                archived_receivables.push(row);
+            }
+        }
         self.store.write(|w| {
             w.update_entry(
                 &EntryRow {
@@ -464,6 +477,14 @@ impl App {
             }
             if entry.kind == INSTALLMENT_PURCHASE {
                 self.set_plan_deleted(w, &entry.id, deleted, vis)?;
+            }
+            // A restored friend split brings its "Por cobrar" back, as a new split does: no
+            // live leg stays on an archived account (F13).
+            if !deleted {
+                for mut a in archived_receivables {
+                    a.is_archived = false;
+                    w.update_account(&a)?;
+                }
             }
             self.ensure_balances(false)
         })?;
@@ -1146,16 +1167,6 @@ fn ensure_reimbursed_kept(old: &[EntryShareRow], part: &HouseholdPart) -> Result
         }
     }
     Ok(())
-}
-
-/// Whether `new` is the stored legs' postings, in any order.
-fn same_legs(stored: &[StoredLeg], new: &[Posting]) -> bool {
-    let key = |p: &Posting| format!("{:?}", p);
-    let mut a: Vec<String> = stored.iter().map(|l| key(&l.posting)).collect();
-    let mut b: Vec<String> = new.iter().map(key).collect();
-    a.sort();
-    b.sort();
-    a == b
 }
 
 /// Replaces an entry's shares with the new split's: a share whose person and amount are
