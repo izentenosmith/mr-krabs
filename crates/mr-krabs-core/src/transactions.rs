@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
     AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
-    LegStatus, NewTx, Posting, ReportPosting, ReportShare, StoredLeg, TxType, classify,
-    ensure_unlocked, fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
+    LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, fold_receivable,
+    fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility};
@@ -19,7 +19,6 @@ use crate::api::{
 use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
-use crate::reports::report_share;
 use crate::shares::{
     HouseholdPart, RECEIVABLE, insert_shares, participant_of, share_money, share_row,
 };
@@ -109,7 +108,7 @@ impl App {
                     next_cursor: None,
                 });
             };
-            let mut entries = self.entry_page_in_view(filter.clone(), query.view, limit)?;
+            let mut entries = self.store.entry_page(&filter)?;
             let next_cursor = (entries.len() > limit as usize).then(|| {
                 entries.truncate(limit as usize);
                 entries
@@ -508,16 +507,20 @@ impl App {
         if let Some(m) = &query.member_id {
             self.check_member_filter(m)?;
         }
-        let mut share_member_id = None;
+        // Each view lists its own accounts' entries plus the shared entries it counts: all of
+        // them in Household (DEC-207, F7), the ones I hold a share of in Mío (DEC-233, F6).
+        let (mut share_member_id, mut shared_any) = (None, false);
         let scope = match query.view {
             View::Combined => None,
-            View::Household => Some(ScopeFilter {
-                scope: "household".into(),
-                owner_member_id: None,
-            }),
+            View::Household => {
+                shared_any = true;
+                Some(ScopeFilter {
+                    scope: "household".into(),
+                    owner_member_id: None,
+                })
+            }
             View::Personal => match self.store.local_member_id()? {
                 Some(me) => {
-                    // Mío also lists the shared entries I hold a share of (DEC-207).
                     share_member_id = Some(me.clone());
                     Some(ScopeFilter {
                         scope: "personal".into(),
@@ -535,6 +538,7 @@ impl App {
             category_ids,
             attributed_member_id: query.member_id.clone(),
             share_member_id,
+            shared_any,
             after: after.flatten(),
             // One more than the page: its presence says there is a next page.
             limit: limit + 1,
@@ -866,67 +870,6 @@ impl App {
             split,
             is_settlement: false,
         })
-    }
-}
-
-impl App {
-    /// One page of `tx_list` entries (`filter.limit` of them at most). Mío's candidates
-    /// (`share_member_id`) are kept as the reports see them, by V1's one rule
-    /// (`Viewer::sees_entry`, DEC-207): my entries, and the shared ones I hold a member share
-    /// of. Candidates it drops are read past, so a page stays full while entries remain.
-    pub(crate) fn entry_page_in_view(
-        &self,
-        mut filter: EntryFilter,
-        view: View,
-        limit: u32,
-    ) -> Result<Vec<EntryRow>, ApiError> {
-        if filter.share_member_id.is_none() {
-            return Ok(self.store.entry_page(&filter)?);
-        }
-        let viewer = self.viewer(view)?;
-        let accounts = self.report_accounts()?;
-        let mut shares: BTreeMap<String, Vec<ReportShare>> = BTreeMap::new();
-        for s in self.store.entry_shares()? {
-            shares
-                .entry(s.entry_id.clone())
-                .or_default()
-                .push(report_share(s)?);
-        }
-        let mut kept = Vec::new();
-        loop {
-            let batch = self.store.entry_page(&filter)?;
-            let exhausted = batch.len() < filter.limit as usize;
-            filter.after = batch.last().map(|e| (e.entry_date.clone(), e.id.clone()));
-            let ids: Vec<String> = batch.iter().map(|e| e.id.clone()).collect();
-            let mut legs: BTreeMap<String, Vec<ReportPosting>> = BTreeMap::new();
-            for p in self
-                .store
-                .postings_of(&ids)?
-                .into_iter()
-                .filter(|p| !p.deleted)
-            {
-                let leg = stored_leg(&p)?.posting;
-                legs.entry(p.entry_id.clone())
-                    .or_default()
-                    .push(ReportPosting {
-                        entry_id: p.entry_id,
-                        entry_date: String::new(),
-                        opening_balance: false,
-                        leg: leg.leg,
-                        amount: leg.amount,
-                    });
-            }
-            for e in batch {
-                let entry_legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                let entry_shares = shares.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                if viewer.sees_entry(entry_legs, &accounts, entry_shares) {
-                    kept.push(e);
-                }
-            }
-            if exhausted || kept.len() > limit as usize {
-                return Ok(kept);
-            }
-        }
     }
 }
 

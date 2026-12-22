@@ -1828,3 +1828,120 @@ fn f15_split_preview_is_valid_only_when_tx_create_accepts() {
     assert_eq!(p["isValid"], true, "{p}");
     env.create(shared(&card, "15.000", kept));
 }
+
+/// `report_spending` total for November in `view`.
+fn spent(env: &mut Env, view: &str) -> i64 {
+    let q = json!({ "from": "2026-11", "to": "2026-11", "view": view });
+    minor(&env.ok("report_spending", json!({ "query": q }))["total"])
+}
+
+/// F6 (DEC-233): Mío lists every entry with a posting on one of my accounts, so an expense I
+/// paid from my card and split between the partner and a friend is listed, at full amount
+/// with myShare 0, also filtered by that card; the reports still count only my share (0). The
+/// partner's unshared expense stays out.
+#[test]
+fn f06_mio_lists_an_expense_i_paid_without_holding_a_share() {
+    let mut env = Env::new("f06");
+    let _me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let theirs = env.personal("Cuenta pareja", Some(&partner), "CLP");
+    let id = env.create(shared(
+        &card,
+        "15.000",
+        equal(vec![m(&partner), friend("Ana")]),
+    ));
+    let other = env.create(expense(&theirs, "7.000"));
+    for query in [
+        json!({ "view": "personal" }),
+        json!({ "view": "personal", "accountId": card }),
+    ] {
+        let rows = env.rows(query.clone());
+        let row = rows
+            .iter()
+            .find(|r| r["id"] == json!(id))
+            .unwrap_or_else(|| panic!("{query}: my payment missing in Mío: {rows:?}"));
+        assert_eq!(minor(&row["amount"]), -15_000, "{query}");
+        assert_eq!(minor(&row["myShare"]), 0, "{query}");
+        assert!(rows.iter().all(|r| r["id"] != json!(other)), "{query}");
+    }
+    assert_eq!(
+        spent(&mut env, "personal"),
+        0,
+        "reports count only my share"
+    );
+}
+
+/// F7: the Household list, drilled down to a category, shows every shared expense the
+/// Household report counts there, including one paid from a personal account; an unshared
+/// expense on a personal account stays out of both.
+#[test]
+fn f07_household_list_drill_down_matches_the_household_report() {
+    let mut env = Env::new("f07");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(&card, "30.000", equal(vec![m(&me), m(&partner)])));
+    let solo = env.create(expense(&card, "4.000"));
+    assert_eq!(spent(&mut env, "household"), 30_000);
+    let rows = env.rows(json!({ "view": "household", "categoryId": food() }));
+    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, vec![&json!(id)], "{rows:?}");
+    assert!(rows.iter().all(|r| r["id"] != json!(solo)));
+}
+
+/// Every row of `view`, paged `limit` at a time: the ids, and each page's length.
+fn paged(env: &mut Env, view: &str, limit: u32) -> (Vec<String>, Vec<usize>) {
+    let (mut ids, mut sizes, mut cursor) = (Vec::new(), Vec::new(), Value::Null);
+    loop {
+        let mut q = json!({ "view": view, "limit": limit });
+        if !cursor.is_null() {
+            q["cursor"] = cursor;
+        }
+        let page = env.ok("tx_list", json!({ "query": q }));
+        let items = page["items"].as_array().unwrap();
+        sizes.push(items.len());
+        ids.extend(items.iter().map(|r| r["id"].as_str().unwrap().to_owned()));
+        cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            return (ids, sizes);
+        }
+    }
+}
+
+/// F8: the widened lists page like any other: two rows a page, a cursor while rows remain,
+/// and every row once, in Mío (three rows) and in Household (five rows) alike.
+#[test]
+fn f08_widened_lists_page_through_every_row() {
+    let mut env = Env::new("f08");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let house = env.household("Cuenta casa");
+    let theirs = env.personal("Cuenta pareja", Some(&partner), "CLP");
+    let split = || equal(vec![m(&me), m(&partner)]);
+    let mine = env.create(expense(&card, "1.000"));
+    let theirs_shared = env.create(shared(&theirs, "2.000", split()));
+    let mine_for_them = env.create(shared(
+        &card,
+        "3.000",
+        equal(vec![m(&partner), friend("Ana")]),
+    ));
+    let household = env.create(expense(&house, "4.000"));
+    // Out of both: the partner's own unshared expense.
+    env.create(expense(&theirs, "7.000"));
+    for (view, want) in [
+        ("personal", vec![&mine, &theirs_shared, &mine_for_them]),
+        (
+            "household",
+            vec![&theirs_shared, &mine_for_them, &household],
+        ),
+    ] {
+        let (mut got, sizes) = paged(&mut env, view, 2);
+        let mut want: Vec<String> = want.into_iter().cloned().collect();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want, "{view}");
+        assert_eq!(sizes, vec![2, 1], "{view}");
+    }
+}

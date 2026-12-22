@@ -52,8 +52,11 @@ pub struct EntryFilter {
     pub category_ids: Option<Vec<String>>,
     /// Only entries attributed to this member (DEC-201 Q6).
     pub attributed_member_id: Option<String>,
-    /// With `scope`: also the entries this member holds a live share of (DEC-207, Mío).
+    /// With `scope`: also the entries this member holds a live share of (DEC-207, DEC-233: Mío).
     pub share_member_id: Option<String>,
+    /// With `scope`: also every entry with a live share (DEC-207: Household counts a shared
+    /// entry whatever account paid it, F7).
+    pub shared_any: bool,
     /// Keyset: only entries strictly after `(entry_date, id)` in page order.
     pub after: Option<(String, String)>,
     pub limit: u32,
@@ -139,7 +142,7 @@ impl Store {
             f.account_id.is_some(),
             categories.map(<[String]>::len),
         ))?;
-        let fixed: [&dyn rusqlite::ToSql; 10] = [
+        let fixed: [&dyn rusqlite::ToSql; 11] = [
             &f.from,
             &f.to,
             &after_date,
@@ -150,6 +153,7 @@ impl Store {
             &f.limit,
             &f.attributed_member_id,
             &f.share_member_id,
+            &f.shared_any,
         ];
         let params = fixed.into_iter().chain(
             categories
@@ -222,7 +226,7 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
         "?5 IS NULL"
     };
     let category = if let Some(n) = categories {
-        let marks: Vec<String> = (11..11 + n).map(|i| format!("?{i}")).collect();
+        let marks: Vec<String> = (12..12 + n).map(|i| format!("?{i}")).collect();
         format!(
             "e.id IN (SELECT p.entry_id FROM posting p \
                  WHERE p.category_id IN ({}) AND p.deleted = 0 AND p.leg = 'category')",
@@ -243,7 +247,9 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
                  WHERE p.entry_id = e.id AND p.deleted = 0 AND p.leg = 'account' \
                    AND a.scope = ?6 AND a.owner_member_id IS ?7) \
                  OR (?10 IS NOT NULL AND EXISTS (SELECT 1 FROM entry_share s \
-                     WHERE s.entry_id = e.id AND s.deleted = 0 AND s.member_id = ?10))) \
+                     WHERE s.entry_id = e.id AND s.deleted = 0 AND s.member_id = ?10)) \
+                 OR (?11 AND EXISTS (SELECT 1 FROM entry_share s \
+                     WHERE s.entry_id = e.id AND s.deleted = 0))) \
          ORDER BY e.entry_date DESC, e.id DESC LIMIT ?8"
     )
 }
@@ -340,6 +346,7 @@ mod tests {
                         &101,
                         &None::<String>,
                         &None::<String>,
+                        &false,
                     ]
                     .into_iter()
                     .chain(categories.iter().map(|c| c as &dyn rusqlite::ToSql)),
