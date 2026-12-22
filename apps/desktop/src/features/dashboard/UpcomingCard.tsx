@@ -9,6 +9,7 @@ import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { useLens } from "@/features/lens/lens";
 import { KindLabel } from "@/features/recurring/KindLabel";
 import { RECURRING_PATH } from "@/features/recurring/LaunchBanner";
 import { Loading } from "@/features/recurring/Section";
@@ -29,9 +30,12 @@ const itemKey = (i: UpcomingItemDto) =>
 export function UpcomingCard() {
   const { t } = useTranslation();
   const names = usePeriodNames();
+  // The lens's items (DEC-202 Q7, DEC-229): a switch asks again and swaps the card to
+  // "Cargando…"; an answer for a previous lens is never shown (its key is not this one).
+  const view = useLens();
   const upcoming = useQuery({
-    queryKey: ["report", "upcoming", { days: UPCOMING_DAYS }],
-    queryFn: () => api.report.upcoming({ days: UPCOMING_DAYS }),
+    queryKey: ["report", "upcoming", { days: UPCOMING_DAYS, view }],
+    queryFn: () => api.report.upcoming({ days: UPCOMING_DAYS, view }),
   });
   const notAvailable = upcoming.isError && isNotImplemented(upcoming.error);
   const items = upcoming.data?.items ?? [];
@@ -74,8 +78,6 @@ export function UpcomingCard() {
   return (
     <section
       ref={card}
-      // Próximos reads combined in every lens (DEC-208): a switch never swaps it.
-      data-lens-steady
       aria-label={t("upcoming.title")}
       aria-busy={upcoming.isFetching || undefined}
       onFocus={(e) => {

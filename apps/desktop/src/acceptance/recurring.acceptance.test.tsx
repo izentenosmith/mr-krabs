@@ -587,7 +587,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     renderApp("/");
     const card = await screen.findByRole("region", { name: "Próximos" });
     expect(await within(card).findByText("Atrasado")).toBeInTheDocument();
-    expect(api.report.upcoming).toHaveBeenCalledWith({ days: 30 });
+    expect(api.report.upcoming).toHaveBeenCalledWith({ days: 30, view: "combined" });
     expect(within(card).getByText("20–25 dic")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Visa Banco — pago" })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Refrigerador 3 de 6" })).toBeInTheDocument();
