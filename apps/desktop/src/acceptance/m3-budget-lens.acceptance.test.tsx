@@ -233,3 +233,13 @@ describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
     await expectNoAxeViolations();
   });
 });
+
+describe("M3 F9 — ⌘1–3 from the page's content", () => {
+  it("⌘1 with focus on a planned cell moves focus to the page title (the content swaps, MASTER §5.1)", async () => {
+    await openIn("household");
+    const cell = plannedButton("Supermercado");
+    act(() => cell.focus());
+    fireEvent.keyDown(cell, { key: "1", metaKey: true });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Presupuesto" })).toHaveFocus());
+  });
+});

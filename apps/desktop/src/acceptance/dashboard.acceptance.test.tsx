@@ -450,3 +450,30 @@ describe("Resumen — refetch failures over data (tyr iteration 2)", () => {
     },
   );
 });
+
+describe("M3 F7 — a lens switch after a chart change", () => {
+  it("shows Cargando…, never the previous lens's chart", async () => {
+    renderApp("/");
+    const group = await plot();
+    api.report.cashFlow.mockImplementation(() => new Promise(() => {}));
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    fireEvent.keyDown(group, { key: "Enter" });
+    // Within one lens a chart change keeps the chart on screen while the next window loads.
+    expect(screen.getByRole("group", { name: /^Flujo de caja/ })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Vista" })).getByRole("radio", { name: /Mío/ }));
+    await waitFor(() => expect(api.report.cashFlow).toHaveBeenLastCalledWith(expect.objectContaining({ view: "personal" })));
+    expect(screen.queryByRole("group", { name: /^Flujo de caja/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getAllByText("Cargando…").length).toBeGreaterThan(0);
+  });
+});
+
+describe("M3 F9 — ⌘1–3 from the page's content", () => {
+  it("⌘1 with focus on the chart moves focus to the page title (the content swaps, MASTER §5.1)", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "1", metaKey: true });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+  });
+});
