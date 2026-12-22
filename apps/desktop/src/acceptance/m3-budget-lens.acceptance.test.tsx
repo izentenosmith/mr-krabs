@@ -120,7 +120,10 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     const copy = screen.getByRole("button", { name: "Copiar mes anterior" });
     expect(copy).toHaveAttribute("aria-disabled", "true");
     expect(copy).not.toBeDisabled(); // R4: never native disabled
-    expect(screen.getByText("Cambia a Mío u Hogar para copiar.")).toBeInTheDocument();
+    const reason = screen.getByText("Cambia a Mío u Hogar para copiar.");
+    // pages/budget.md (DEC-223): its own row under the header, end-aligned, on one line.
+    expect(reason.closest("header")).toBeNull();
+    expect(reason).toHaveClass("self-end", "whitespace-nowrap");
     // DEC-216: the reason line is the control's description.
     expect(copy).toHaveAccessibleDescription("Cambia a Mío u Hogar para copiar.");
     fireEvent.click(copy);

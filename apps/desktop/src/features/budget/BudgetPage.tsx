@@ -190,11 +190,6 @@ export function BudgetPage() {
         <PeriodStepper month={month} onChange={setMonth} unit={mode} disabled={notAvailable} />
         {mode === "month" && (
           <div className="ml-auto flex items-center gap-2">
-            {readOnly && (
-              <span id={copyReasonId} className="text-muted-foreground text-xs">
-                {t("budget.copyCombined")}
-              </span>
-            )}
             <Button
               variant="outline"
               // Todo edits no line: never native `disabled` (R4), the reason line says why.
@@ -209,6 +204,13 @@ export function BudgetPage() {
           </div>
         )}
       </header>
+      {mode === "month" && readOnly && (
+        // pages/budget.md (DEC-223): its own row under the header, end-aligned with Copiar, on one
+        // line; nothing in the header row moves when it appears.
+        <p id={copyReasonId} className="text-muted-foreground self-end text-xs whitespace-nowrap">
+          {t("budget.copyCombined")}
+        </p>
+      )}
       {dto && <ExcludedNotice report={dto} period={String(dto.year)} />}
       {readOnly && (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
