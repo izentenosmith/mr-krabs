@@ -1,14 +1,15 @@
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
-import type { AccountSummaryDto, MemberDto } from "@mr-krabs/api-client";
+import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { errorCopyKey } from "@/lib/api-errors";
+import { focusPageTitle } from "@/lib/page-focus";
 import { cn } from "@/lib/utils";
 
 import { groupAccounts, type AccountGroupId } from "./groups";
@@ -28,6 +29,12 @@ export interface AccountsSidebarProps {
   onRetry: () => void;
   /** The household's members: with two, a personal row shows its owner's mark (MASTER §5.1). */
   members?: MemberDto[];
+  /**
+   * The lens the shown rows belong to. The list keeps its rows through a lens switch until the
+   * new lens answers (MASTER §5.1, an R9 exception); when that answer removes the row holding
+   * focus, focus moves to the page title.
+   */
+  shownView?: View;
 }
 
 /** Accounts section of the sidebar (MASTER §5.1). Shows `balance.display` as received. */
@@ -39,9 +46,22 @@ export function AccountsSidebar({
   onEdit,
   onRetry,
   members = [],
+  shownView,
 }: AccountsSidebarProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const section = useRef<HTMLElement>(null);
+  // Whether focus is in the list; a removed element moves focus to the body without a target.
+  const focusInside = useRef(false);
+  const lastView = useRef(shownView);
+  useLayoutEffect(() => {
+    if (lastView.current === shownView) return;
+    lastView.current = shownView;
+    if (focusInside.current && !section.current?.contains(document.activeElement)) {
+      focusInside.current = false;
+      focusPageTitle({ preventScroll: true });
+    }
+  }, [shownView]);
   const initials = members.length === 2 ? memberInitials(members) : undefined;
   const ownerOf = (id: string): Owner | undefined => {
     const member = members.find((m) => m.id === id);
@@ -49,7 +69,16 @@ export function AccountsSidebar({
   };
 
   return (
-    <section aria-labelledby={titleId} aria-busy={state.status === "loading" || undefined} className="flex flex-col gap-2">
+    <section
+      ref={section}
+      aria-labelledby={titleId}
+      aria-busy={state.status === "loading" || undefined}
+      className="flex flex-col gap-2"
+      onFocus={() => (focusInside.current = true)}
+      onBlur={(e) => {
+        if (e.relatedTarget && !section.current?.contains(e.relatedTarget)) focusInside.current = false;
+      }}
+    >
       <div className="flex items-center justify-between px-2">
         <h2 id={titleId} className="text-muted-foreground text-xs font-medium">
           {t("accounts.title")}
@@ -133,8 +162,7 @@ function AccountGroup({
   const { t } = useTranslation();
   const captionId = useId();
   return (
-    // A lens switch swaps these rows (MASTER §5.1): ⌘1–3 on one sends focus to the page title.
-    <div role="group" aria-labelledby={captionId} data-lens-region className="flex flex-col">
+    <div role="group" aria-labelledby={captionId} className="flex flex-col">
       <p id={captionId} className="text-muted-foreground px-2 py-1 text-xs">
         {t(`accounts.group.${id}`)}
       </p>

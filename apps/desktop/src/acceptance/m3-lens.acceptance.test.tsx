@@ -242,7 +242,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     expect(screen.queryByText("Fila rápida Mío")).not.toBeInTheDocument();
   });
 
-  it("L6 a switch swaps lens regions to Cargando…: the sidebar keeps no previous-lens accounts as a placeholder", async () => {
+  it("L6 a switch swaps the page to Cargando…; the sidebar keeps its rows until the new lens answers, then shows only that lens", async () => {
     renderApp("/transactions");
     const sidebar = () => screen.getByRole("complementary");
     await waitFor(() => expect(within(sidebar()).getByText("Cuenta Hogar")).toBeInTheDocument());
@@ -251,10 +251,16 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     api.account.list.mockReturnValueOnce(mineAccounts.promise);
     api.tx.list.mockReturnValueOnce(mineTx.promise);
     fireEvent.click(await lensItem("personal"));
-    await waitFor(() => expect(within(sidebar()).queryByText("Cuenta Hogar")).not.toBeInTheDocument());
-    expect(within(sidebar()).getByText("Cargando…")).toBeInTheDocument();
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    // The page region swaps…
     expect(screen.queryByText("Fila Todo")).not.toBeInTheDocument();
     expect(within(screen.getByRole("main")).getByText("Cargando…")).toBeInTheDocument();
+    // …the sidebar does not (MASTER §5.1, an R9 exception).
+    expect(within(sidebar()).getByText("Cuenta Hogar")).toBeInTheDocument();
+    expect(within(sidebar()).queryByText("Cargando…")).not.toBeInTheDocument();
+    await act(async () => mineAccounts.resolve(accountsFor("personal")));
+    await waitFor(() => expect(within(sidebar()).queryByText("Cuenta Hogar")).not.toBeInTheDocument());
+    expect(within(sidebar()).getByText("Cuenta Mío")).toBeInTheDocument();
   });
 
   it("L7 ⌘1 with focus on a transaction row (a swapping region) moves focus to the page title", async () => {
@@ -267,13 +273,28 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
   });
 
-  it("L7 ⌘1 with focus on a sidebar account the new lens drops moves focus to the page title", async () => {
+  it("L7 ⌘1 with focus on a sidebar account the new lens drops: focus stays until the answer, then moves to the page title", async () => {
     renderApp("/transactions");
     const edit = await screen.findByRole("button", { name: "Editar Cuenta Hogar" });
     act(() => edit.focus());
+    const mineAccounts = deferred<AccountSummaryDto[]>();
+    api.account.list.mockReturnValueOnce(mineAccounts.promise);
     cmd("1", edit);
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    expect(edit).toHaveFocus();
+    await act(async () => mineAccounts.resolve(accountsFor("personal")));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+  });
+
+  it("L7 ⌘1 with focus on a sidebar account the new lens keeps: focus stays on it", async () => {
+    renderApp("/transactions");
+    const edit = await screen.findByRole("button", { name: "Editar Cuenta Mío" });
+    act(() => edit.focus());
+    cmd("1", edit);
+    await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Editar Cuenta Mío" })).toHaveFocus();
   });
 
   it("L7 ⌘2 on a lens-independent page with focus on a nav link leaves focus there", async () => {
@@ -312,12 +333,15 @@ describe("M3 U1 — Mío list: full amount plus mi parte (DEC-207)", () => {
 });
 
 describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
-  it("A1 Transacciones with the lens switcher has no axe violations, in Todo and in Mío", async () => {
+  it("A1 Transacciones with the lens switcher has no axe violations in each lens", async () => {
     renderApp("/transactions");
     await screen.findByText("Fila Todo");
     await expectNoAxeViolations();
     fireEvent.click(await lensItem("personal"));
     await screen.findByText("Fila Mío");
+    await expectNoAxeViolations();
+    fireEvent.click(await lensItem("household"));
+    await screen.findByText("Fila Hogar");
     await expectNoAxeViolations();
   });
 });

@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, type AccountSummaryDto } from "@mr-krabs/api-client";
 
-import { keepPreviousInLens, useLens } from "@/features/lens/lens";
+import { useLens } from "@/features/lens/lens";
 import { useBootstrap } from "@/features/shell/bootstrap";
 import { failureState } from "@/lib/api-errors";
 
@@ -22,9 +22,14 @@ export function AccountsSidebarContainer() {
   const list = useQuery({
     queryKey: [...accountsKey, "list", { includeArchived: showArchived, view }],
     queryFn: () => api.account.list({ view, includeArchived: showArchived }),
-    // Keep the rows on screen while the other archived view loads; a lens switch swaps them.
-    placeholderData: keepPreviousInLens(view),
+    // The rows stay on screen while another archived view or another lens loads (MASTER §5.1:
+    // the list never swaps to "Cargando…"); a late answer for a lens left behind lands in its own
+    // cache entry and is never shown.
+    placeholderData: keepPreviousData,
   });
+  // The lens of the rows on screen: the current one once its answer is in.
+  const shown = useRef(view);
+  if (!list.isPlaceholderData && list.data) shown.current = view;
 
   return (
     <>
@@ -36,6 +41,7 @@ export function AccountsSidebarContainer() {
         onEdit={(id) => setEditing({ mode: "edit", id })}
         onRetry={() => void list.refetch()}
         members={members}
+        shownView={shown.current}
       />
       {editing && <AccountDialogContainer editing={editing} onClose={() => setEditing(null)} />}
     </>
