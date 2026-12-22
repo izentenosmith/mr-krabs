@@ -257,30 +257,7 @@ impl App {
                         vis,
                     )?;
                 }
-                // The receivable leg: rewritten in place, added, or removed with the friends.
-                match (&receivable_leg, postings.get(2)) {
-                    (Some(old), Some(new)) => w.update_posting(
-                        &posting_row(old.id.clone(), &entry.id, new, LegStatus::Cleared),
-                        vis,
-                    )?,
-                    (None, Some(new)) => w.insert_posting(
-                        &posting_row(new_id(), &entry.id, new, LegStatus::Cleared),
-                        vis,
-                    )?,
-                    (Some(old), None) => w.update_posting(
-                        &PostingRow {
-                            deleted: true,
-                            ..posting_row(
-                                old.id.clone(),
-                                &entry.id,
-                                &old.posting,
-                                LegStatus::Cleared,
-                            )
-                        },
-                        vis,
-                    )?,
-                    (None, None) => {}
-                }
+                write_receivable_leg(w, &entry.id, receivable_leg.as_ref(), postings.get(2), vis)?;
                 replace_shares(w, &entry.id, &old_shares, &part, vis)?;
                 self.ensure_balances(true)
             })?;
@@ -1117,6 +1094,36 @@ fn same_legs(stored: &[StoredLeg], new: &[Posting]) -> bool {
 /// Replaces an entry's shares with the new split's: a share whose person and amount are
 /// unchanged keeps its row (and a friend's reimbursement link); the others are deleted or
 /// added (DEC-203 Q11 (2)).
+/// A shared expense's receivable leg after an edit: rewritten in place, added, or removed
+/// with the friends.
+fn write_receivable_leg(
+    w: &mrk_store::Write<'_>,
+    entry_id: &str,
+    old: Option<&StoredLeg>,
+    new: Option<&Posting>,
+    vis: Visibility,
+) -> Result<(), ApiError> {
+    match (old, new) {
+        (Some(old), Some(new)) => w.update_posting(
+            &posting_row(old.id.clone(), entry_id, new, LegStatus::Cleared),
+            vis,
+        )?,
+        (None, Some(new)) => w.insert_posting(
+            &posting_row(new_id(), entry_id, new, LegStatus::Cleared),
+            vis,
+        )?,
+        (Some(old), None) => w.update_posting(
+            &PostingRow {
+                deleted: true,
+                ..posting_row(old.id.clone(), entry_id, &old.posting, LegStatus::Cleared)
+            },
+            vis,
+        )?,
+        (None, None) => {}
+    }
+    Ok(())
+}
+
 fn replace_shares(
     w: &mrk_store::Write<'_>,
     entry_id: &str,
