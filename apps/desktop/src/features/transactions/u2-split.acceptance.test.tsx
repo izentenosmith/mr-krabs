@@ -1162,8 +1162,8 @@ describe("U2 remediation", () => {
     act(() => takesPart.focus());
     fireEvent.click(takesPart);
     await act(async () => answer.reject(partInvalid(1, "invalidAmount")));
-    expect(await within(await d.findByRole("alert")).findByText("Monto no válido")).toBeInTheDocument();
-    expect(person(d, "Pedro Prueba").queryByText("Monto no válido")).toBeNull();
+    expect(await within(await d.findByRole("alert")).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(d.queryByText("Monto no válido")).toBeNull();
     expect(takesPart).toHaveFocus();
   });
 
@@ -1181,7 +1181,7 @@ describe("U2 remediation", () => {
       ),
     );
     const alert = within(await d.findByRole("alert"));
-    expect(alert.getByText("Monto no válido")).toBeInTheDocument();
+    expect(alert.getByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(alert.getByText(zero)).toBeInTheDocument();
   });
 
@@ -1356,5 +1356,38 @@ describe("U2 remediation", () => {
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await d.findByText(zero);
     await expectNoAxeViolations(screen.getByRole("dialog"));
+  });
+
+  // ---------- post-cap findings V1, V2 (nexus: fix test-first, verdict waits for the owner) ----------
+
+  it("V1 with one member, a shared row has no payer mark: no dot, no initial, no Pagó", async () => {
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    api.tx.list.mockResolvedValue({
+      items: [row("s1", { description: "Cena Prueba", isShared: true, payerMemberId: "m-1", amount: money("−$30.000") })],
+      nextCursor: null,
+    });
+    renderPage();
+    const shared = await screen.findByRole("row", { name: /Cena Prueba/ });
+    expect(within(shared).getByText("Compartido")).toBeInTheDocument();
+    expect(shared.querySelector("span[aria-hidden].rounded-full")).toBeNull();
+    expect(within(shared).queryByText("A")).toBeNull();
+    expect(within(shared).queryByText("Pagó Ana Prueba")).toBeNull();
+  });
+
+  it.each([
+    ["required", "Este campo es obligatorio"],
+    ["unknown", "Revisa este campo"],
+  ])("V2 a part reason (%s) whose copy needs its field reads as the VALIDATION copy in the form alert", async (reason, fieldCopy) => {
+    const answer = deferred<TxDetailDto>();
+    api.tx.create.mockReturnValueOnce(answer.promise);
+    renderPage();
+    const d = await fixedWithFriend();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
+    await act(async () => answer.reject(partInvalid(2, reason)));
+    const alert = within(await d.findByRole("alert"));
+    expect(alert.getByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(alert.queryByText(fieldCopy)).toBeNull();
   });
 });
