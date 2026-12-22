@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, type MemberColor, type MemberDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { Field, controlClass } from "@/components/form/Field";
+import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
@@ -152,11 +152,7 @@ export function MemberDialog({
                 {t("members.colorTaken", { name: other.displayName })}
               </p>
             )}
-            {colorError && (
-              <p id={colorErrorId} className="text-destructive text-sm">
-                {colorError}
-              </p>
-            )}
+            {colorError && <FieldError id={colorErrorId}>{colorError}</FieldError>}
             {swapsWith && (
               <p className="text-muted-foreground text-xs">
                 {t("members.swapNote", { other: swapsWith.displayName, color: t(`members.colors.${otherColor(color)}`) })}

@@ -198,6 +198,10 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     const group = within(dialog).getByRole("radiogroup", { name: "Color" });
     await waitFor(() => expect(group).toHaveAccessibleDescription("Revisa este campo"));
+    // MASTER §7.1's field error line, as Field draws it: text-xs with the alert icon.
+    const line = within(dialog).getByText("Revisa este campo");
+    expect(line).toHaveClass("text-destructive", "text-xs");
+    expect(line.querySelector("svg")).not.toBeNull();
     expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus();
   });
 
