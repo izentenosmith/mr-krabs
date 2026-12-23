@@ -1,11 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -194,7 +194,7 @@ function AccountGroup({
 
 /**
  * One account row (MASTER §5.1). A name that does not fit truncates with "…" and shows in full
- * in a tooltip on row hover and on focus of the row's controls (DEC-247).
+ * in a tooltip on row hover and on focus of the row's controls (DEC-247, `CutText`).
  */
 function AccountRow({
   account,
@@ -208,55 +208,20 @@ function AccountRow({
   onEdit: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const nameRef = useRef<HTMLElement | null>(null);
-  const setName = (el: HTMLElement | null) => {
-    nameRef.current = el;
-  };
-  const [hint, setHint] = useState({ hover: false, focus: false, truncated: false });
-  // Measured when the row is entered or takes focus: a name only shows in full when it is cut.
-  const fits = () => {
-    const el = nameRef.current;
-    return !el || el.scrollWidth <= el.clientWidth;
-  };
-  const showFull = (hint.hover || hint.focus) && hint.truncated;
   return (
-    <li
-      className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2"
-      onMouseEnter={() => setHint((h) => ({ ...h, hover: true, truncated: !fits() }))}
-      onMouseLeave={() => setHint((h) => ({ ...h, hover: false }))}
-      onFocus={() => setHint((h) => ({ ...h, focus: true, truncated: !fits() }))}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false }));
-      }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false }));
-      }}
-    >
+    <li {...CUT_ROW} className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2">
       <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
-        {/* Driven by the row alone: Radix's own trigger closes (leaving the name for the balance)
-            would hide it while the row is still hovered. */}
-        <Tooltip open={showFull}>
-          <TooltipTrigger asChild>
-            {page ? (
-              <Link
-                ref={setName}
-                to="/cards/$accountId"
-                params={{ accountId: page }}
-                className="focus-visible:ring-ring/50 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
-              >
-                {account.name}
-              </Link>
-            ) : (
-              <span ref={setName} className="truncate">
-                {account.name}
-              </span>
-            )}
-          </TooltipTrigger>
-          {/* Above the name: to its right it would cover the row's balance (DEC-247). */}
-          <TooltipContent side="top" align="start">
-            {account.name}
-          </TooltipContent>
-        </Tooltip>
+        {page ? (
+          <Link
+            to="/cards/$accountId"
+            params={{ accountId: page }}
+            className="focus-visible:ring-ring/50 min-w-0 rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
+          >
+            <CutText className="block">{account.name}</CutText>
+          </Link>
+        ) : (
+          <CutText>{account.name}</CutText>
+        )}
         {account.scope === "personal" && account.ownerMemberId && (
           <OwnerMark owner={ownerOf(account.ownerMemberId)} />
         )}
