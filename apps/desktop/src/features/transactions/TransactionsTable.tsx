@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
@@ -97,10 +97,16 @@ function AmountCell({ row }: { row: TxRowDto }) {
     ? t("tx.fxAmounts", { out: row.fxAmounts.out.display, in: row.fxAmounts.in.display })
     : row.amount.display;
   const share = useContext(ShowMyShare) ? row.myShare : null;
-  if (!share) return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>;
+  // `data-amount-content`: the table sizes the amount column to the widest one (DEC-247).
+  if (!share)
+    return (
+      <span data-amount-content className={cn("inline-block tabular-nums", AMOUNT_TONE[row.kind])}>
+        {text}
+      </span>
+    );
   // Rust's share, never computed here; two tight lines fit the 36px row.
   return (
-    <span className="flex flex-col items-end leading-tight">
+    <span data-amount-content className="inline-flex flex-col items-end leading-tight">
       <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>
       <span className="text-muted-foreground text-xs tabular-nums">{t("tx.myShare", { amount: share.display })}</span>
     </span>
@@ -178,8 +184,12 @@ const columns = column.columns([
   }),
 ]);
 
-// Fixed column template so header and virtualized rows line up (rows are CSS grid rows).
-const GRID = "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_8rem]";
+// One column template so header and virtualized rows line up (rows are CSS grid rows). The
+// amount column is 8rem, or wider when an amount needs it: `--amount-col` (DEC-247).
+const GRID =
+  "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_max(8rem,var(--amount-col,0px))]";
+/** The amount cell's horizontal padding (`px-2`), in px. */
+const AMOUNT_CELL_PADDING = 16;
 
 /** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
 export function TransactionsTable({
@@ -216,6 +226,22 @@ export function TransactionsTable({
   });
   const items = virtualizer.getVirtualItems();
 
+  // An amount never truncates (DEC-247): the column grows to the widest amount content rendered
+  // so far, and never shrinks back while the table is shown, so it does not jump on scroll.
+  const [amountCol, setAmountCol] = useState(0);
+  useLayoutEffect(() => {
+    // Each `[data-amount-content]` is a box (inline-block / inline-flex) at its natural width,
+    // read unrounded and rounded up so a fractional width still fits.
+    const widths = [...(bodyRef.current?.querySelectorAll<HTMLElement>("[data-amount-content]") ?? [])].map(
+      (el) => Math.ceil(el.getBoundingClientRect().width) + AMOUNT_CELL_PADDING,
+    );
+    const base = 8 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    const widest = Math.max(0, ...widths);
+    if (widest > base && widest > amountCol) setAmountCol(widest);
+    // The rendered rows change with `items`, their amounts with `rows` (a refetch keeps the
+    // count), and a share line appears with `showMyShare`.
+  }, [items, rows, amountCol, showMyShare]);
+
   // ↑ / ↓ (MASTER §5): scroll the target row into the window, then focus it once rendered.
   const focusRow = (index: number) => {
     if (index < 0 || index >= modelRows.length) return;
@@ -240,7 +266,12 @@ export function TransactionsTable({
     <MembersContext.Provider value={members}>
     <ShowMyShare.Provider value={showMyShare}>
     <div className="bg-card rounded-lg border">
-      <table role="table" className="w-full text-[13px]" aria-rowcount={modelRows.length + 1}>
+      <table
+        role="table"
+        className="w-full text-[13px]"
+        aria-rowcount={modelRows.length + 1}
+        style={amountCol ? ({ "--amount-col": `${amountCol}px` } as CSSProperties) : undefined}
+      >
         <thead role="rowgroup" className="bg-card sticky top-0 z-10 block border-b">
           {table.getHeaderGroups().map((group) => (
             <tr key={group.id} role="row" className={cn(GRID, "h-9 items-center px-3")}>
@@ -301,7 +332,8 @@ export function TransactionsTable({
                   <td
                     key={cell.id}
                     role="cell"
-                    className={cn("truncate px-2", cell.column.id === "amount" && "text-right")}
+                    // A name truncates; an amount never does (DEC-247).
+                    className={cn("px-2", cell.column.id === "amount" ? "text-right whitespace-nowrap" : "truncate")}
                   >
                     <table.FlexRender cell={cell} />
                   </td>
