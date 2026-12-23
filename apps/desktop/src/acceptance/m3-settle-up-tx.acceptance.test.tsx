@@ -1,0 +1,264 @@
+// M3 U3 acceptance — Transacciones' settlement and reimbursement rows and `/transactions?entryId=`
+// (brief AC11/AC12; pages/transactions.md "Settlement or reimbursement", "Opening one entry by id";
+// N-202, DEC-242). Through the whole App against a mocked `api`. `reimbursedParticipantId` is
+// DEC-242's field, added by K2; it is mocked here until K2's bindings land. Synthetic data.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { ApiError, type TxDetailDto, type TxRowDto } from "@mr-krabs/api-client";
+
+import i18n from "@/i18n";
+
+import { account, renderApp, testQueryClient } from "./harness";
+import { deferred, twoMembers, txPage, txRow } from "./m3-fixtures";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  money: { parse: vi.fn() },
+  settings: { get: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn() },
+  category: { tree: vi.fn() },
+  participant: { list: vi.fn() },
+  tx: { create: vi.fn(), get: vi.fn(), list: vi.fn(), update: vi.fn(), delete: vi.fn(), restore: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
+}));
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api,
+  transport: "http",
+}));
+
+const money = (display: string) => ({ minor: "7", currency: "CLP", display });
+
+const accounts = [
+  account("a-me", "Corriente Persona", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" }),
+  account("a-pa", "Corriente Pareja", "checking", "$1", { scope: "personal", ownerMemberId: "m-2" }),
+  account("r-me", "Por cobrar", "other_asset", "$1", { scope: "personal", ownerMemberId: "m-1", systemRole: "receivable" }),
+];
+
+const settlementRow = txRow("st1", "Pago entre miembros", {
+  kind: "transfer",
+  accountId: "a-pa",
+  accountName: "Corriente Pareja",
+  counterAccountId: "a-me",
+  counterAccountName: "Corriente Persona",
+  categoryId: null,
+  categoryName: null,
+  amount: money("$15.000"),
+  isSettlement: true,
+});
+/** DEC-242: a reimbursement is `isSettlement: false` and carries `reimbursedParticipantId`. */
+const reimbursementRow = txRow("rb1", "Reembolso de Amiga Prueba", {
+  kind: "transfer",
+  accountId: "r-me",
+  accountName: "Por cobrar",
+  counterAccountId: "a-me",
+  counterAccountName: "Corriente Persona",
+  categoryId: null,
+  categoryName: null,
+  amount: money("$18.000"),
+  isSettlement: false,
+  reimbursedParticipantId: "p-1",
+} as Partial<TxRowDto>);
+const plainTransfer = txRow("tr1", "Traspaso Prueba", {
+  kind: "transfer",
+  accountId: "a-me",
+  accountName: "Corriente Persona",
+  counterAccountId: "a-pa",
+  counterAccountName: "Corriente Pareja",
+  categoryId: null,
+  categoryName: null,
+  amount: money("$1.000"),
+});
+const expenseRow = txRow("ex1", "Supermercado Prueba");
+
+const baseDetail = {
+  memo: "",
+  categoryId: null,
+  status: "cleared",
+  deleted: false,
+  recurringRuleId: null,
+  installment: null,
+  toAmount: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+} as const;
+const settlementDetail: TxDetailDto = {
+  ...baseDetail,
+  id: "st1",
+  kind: "transfer",
+  date: "2026-12-18",
+  description: "Pago entre miembros",
+  accountId: "a-pa",
+  toAccountId: "a-me",
+  amount: money("$15.000"),
+  isSettlement: true,
+};
+const reimbursementDetail = {
+  ...baseDetail,
+  id: "rb1",
+  kind: "transfer",
+  date: "2026-12-21",
+  description: "Reembolso de Amiga Prueba",
+  accountId: "r-me",
+  toAccountId: "a-me",
+  amount: money("$18.000"),
+  isSettlement: false,
+  reimbursedParticipantId: "p-1",
+} as TxDetailDto;
+const expenseDetail: TxDetailDto = {
+  ...baseDetail,
+  id: "ex1",
+  kind: "expense",
+  date: "2026-12-20",
+  description: "Supermercado Prueba",
+  accountId: "a-me",
+  categoryId: "c1",
+  toAccountId: null,
+  amount: money("$45.990"),
+  isSettlement: false,
+};
+const details: Record<string, TxDetailDto> = { st1: settlementDetail, rb1: reimbursementDetail, ex1: expenseDetail };
+
+const rowOf = (name: RegExp) => screen.findByRole("row", { name });
+const nuevo = () => screen.getByRole("button", { name: "Nuevo" });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 23, 12));
+  toast.dismiss();
+  localStorage.clear();
+  void i18n.changeLanguage("es-CL");
+  api.app.bootstrap.mockResolvedValue(twoMembers);
+  api.settings.get.mockResolvedValue({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" });
+  api.account.list.mockResolvedValue(accounts);
+  api.category.tree.mockResolvedValue([{ id: "c1", parentId: null, kind: "expense", name: "Supermercado", icon: null, isArchived: false, sortOrder: 0, children: [] }]);
+  api.participant.list.mockResolvedValue([{ id: "p-1", name: "Amiga Prueba", inUse: true }]);
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
+  api.tx.list.mockResolvedValue(txPage(settlementRow, reimbursementRow, plainTransfer, expenseRow));
+  api.tx.get.mockImplementation((id: string) => (details[id] ? Promise.resolve(details[id]) : Promise.reject(new ApiError("NOT_FOUND", "gone"))));
+  api.tx.delete.mockResolvedValue(null);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+describe("M3 U3 — Transacciones: settlements, reimbursements and ?entryId= (REQ-215)", () => {
+  it("AC11 a settlement row is a muted transfer with HandCoins (not ⇄), no sign, Rust's description; it opens the read-only summary (Eliminar + Cerrar)", async () => {
+    renderApp("/transactions");
+    const row = await rowOf(/Pago entre miembros/);
+    expect(row.querySelector("svg.lucide-hand-coins")).not.toBeNull();
+    expect(row).not.toHaveTextContent("⇄");
+    const amount = within(row).getByText("$15.000");
+    expect(amount).toHaveClass("text-muted-foreground");
+    expect(row).not.toHaveTextContent(/[+−-]\$15\.000/);
+    // Contrast: an ordinary transfer keeps ⇄ and no HandCoins.
+    const plain = await rowOf(/Traspaso Prueba/);
+    expect(plain.querySelector("svg.lucide-hand-coins")).toBeNull();
+
+    fireEvent.click(row);
+    const d = within(await screen.findByRole("dialog"));
+    expect(await d.findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.")).toBeInTheDocument();
+    expect(d.queryByRole("textbox")).toBeNull();
+    expect(d.queryByRole("button", { name: "Guardar" })).toBeNull();
+    expect(d.getByRole("button", { name: "Eliminar" })).toBeInTheDocument();
+    expect(d.getByRole("button", { name: "Cerrar" })).toBeInTheDocument();
+
+    // Contrast: an ordinary expense still opens the editable dialog.
+    fireEvent.click(d.getByRole("button", { name: "Cerrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(await rowOf(/Supermercado Prueba/));
+    expect(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Guardar" })).toBeInTheDocument();
+  });
+
+  it("AC11 a reimbursement row (reimbursedParticipantId, isSettlement false) reads 'Reembolso de {nombre}' with HandCoins and opens the read-only summary", async () => {
+    api.tx.list.mockResolvedValue(txPage({ ...reimbursementRow, description: "" } as TxRowDto, expenseRow));
+    renderApp("/transactions");
+    const row = await rowOf(/Reembolso de Amiga Prueba/);
+    expect(row.querySelector("svg.lucide-hand-coins")).not.toBeNull();
+    expect(within(row).getByText("$18.000")).toHaveClass("text-muted-foreground");
+    fireEvent.click(row);
+    const d = within(await screen.findByRole("dialog"));
+    expect(await d.findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.")).toBeInTheDocument();
+    expect(d.queryByRole("textbox")).toBeNull();
+    expect(d.getByRole("button", { name: "Eliminar" })).toBeInTheDocument();
+  });
+
+  it("AC12 ?entryId= opens that entry's dialog at once: title 'Movimiento' then the entry's own in the same node, body Cargando… aria-busy, focus on the title once", async () => {
+    const get = deferred<TxDetailDto>();
+    api.tx.get.mockImplementationOnce(() => get.promise);
+    renderApp("/transactions?entryId=st1");
+    const dialog = await screen.findByRole("dialog");
+    const heading = within(dialog).getByText("Movimiento");
+    expect(within(dialog).getByText("Cargando…")).toBeInTheDocument();
+    expect(dialog.querySelector('[aria-busy="true"]')).not.toBeNull();
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(heading).toHaveAttribute("tabindex", "-1");
+    await act(async () => get.resolve(settlementDetail));
+    await within(dialog).findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.");
+    expect(heading.isConnected).toBe(true); // never replaced
+    expect(heading).not.toHaveTextContent(/^Movimiento$/);
+    expect(heading).toHaveFocus(); // does not move when the body renders
+    expect(api.tx.get).toHaveBeenCalledWith("st1");
+  });
+
+  it("AC12 an editable entry by id opens its edit dialog with focus on its title", async () => {
+    renderApp("/transactions?entryId=ex1");
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("button", { name: "Guardar" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading")).toHaveFocus();
+  });
+
+  it("AC12 closing removes the param, replacing history (R12), and focuses Nuevo", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/settle-up", "/transactions?entryId=st1"], initialIndex: 1 });
+    renderApp("/transactions?entryId=st1", testQueryClient(), history);
+    const d = within(await screen.findByRole("dialog"));
+    fireEvent.click(await d.findByRole("button", { name: "Cerrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(history.location.search).not.toContain("entryId"));
+    expect(history.location.pathname).toBe("/transactions");
+    await waitFor(() => expect(nuevo()).toHaveFocus());
+    act(() => history.back());
+    await waitFor(() => expect(history.location.pathname).toBe("/settle-up")); // replaced, not pushed
+  });
+
+  it("AC12 an unknown id (NOT_FOUND) closes the dialog, removes the param, toast.error 'No se encontró el movimiento.', focuses Nuevo", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/transactions?entryId=zz"] });
+    const error = vi.spyOn(toast, "error");
+    renderApp("/transactions?entryId=zz", testQueryClient(), history);
+    await waitFor(() => expect(error).toHaveBeenCalledWith("No se encontró el movimiento."));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(history.location.search).not.toContain("entryId");
+    await waitFor(() => expect(nuevo()).toHaveFocus());
+  });
+
+  it("AC12 R9: a tx_get answer after the user opened another dialog is dropped", async () => {
+    const get = deferred<TxDetailDto>();
+    api.tx.get.mockImplementation((id: string) => (id === "st1" ? get.promise : Promise.resolve(details[id]!)));
+    renderApp("/transactions?entryId=st1");
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(await rowOf(/Supermercado Prueba/));
+    const d = within(await screen.findByRole("dialog"));
+    await d.findByRole("button", { name: "Guardar" });
+    await act(async () => get.resolve(settlementDetail));
+    expect(d.queryByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.")).toBeNull();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("AC12 R9: a tx_get answer after the user left the page is dropped (no dialog on the next page)", async () => {
+    const get = deferred<TxDetailDto>();
+    api.tx.get.mockImplementationOnce(() => get.promise);
+    const history = createMemoryHistory({ initialEntries: ["/transactions?entryId=st1"] });
+    renderApp("/transactions?entryId=st1", testQueryClient(), history);
+    await screen.findByRole("dialog");
+    act(() => history.push("/net-worth"));
+    await waitFor(() => expect(history.location.pathname).toBe("/net-worth"));
+    await act(async () => get.resolve(settlementDetail));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
