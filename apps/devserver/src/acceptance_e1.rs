@@ -949,19 +949,31 @@ async fn e1_c10_an_invalid_query_answers_tx_lists_error() {
     }
 }
 
+/// A directory that exists and refuses a new file even to root: `/proc` on Linux (Docker and
+/// CI run as root), the read-only `/dev` on macOS, where `/proc` does not exist (F9).
+fn refused_dir() -> &'static Path {
+    Path::new(if cfg!(target_os = "linux") {
+        "/proc"
+    } else {
+        "/dev"
+    })
+}
+
 /// C11: a write the OS refuses is `unwritable` and leaves nothing; a successful export
-/// replaces a file already at the path and leaves no temp file beside it. (Rust runs in
-/// Docker on Linux, as root: `/proc` is the directory that refuses a new file even then.)
+/// replaces a file already at the path and leaves no temp file beside it.
 #[tokio::test]
 async fn e1_c11_a_failed_write_is_unwritable_and_success_replaces() {
     let h = Household::new("c11").await;
     h.month().await;
-    let refused = Path::new("/proc/mrk-e1-export.csv");
-    let (status, body) = export(&h.app, json!({ "view": "combined" }), refused).await;
+    let refused = refused_dir().join("mrk-e1-export.csv");
+    let (status, body) = export(&h.app, json!({ "view": "combined" }), &refused).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "VALIDATION");
     assert_eq!(body["fields"]["path"], "unwritable", "{body}");
-    assert!(!str_of(&body, "message").contains("/proc"), "{body}");
+    assert!(
+        !str_of(&body, "message").contains(refused_dir().to_str().unwrap()),
+        "{body}"
+    );
 
     let folder = h.out("carpeta");
     std::fs::create_dir(&folder).unwrap();
@@ -1065,7 +1077,7 @@ async fn e1_c13_nothing_sensitive_is_logged() {
         let _ = export(
             &h.app,
             json!({ "view": "combined" }),
-            Path::new("/proc/e1.csv"),
+            &refused_dir().join("e1.csv"),
         )
         .await;
         let _ = export(&h.app, json!({ "view": "combined", "limit": 1 }), &path).await;
@@ -1083,10 +1095,11 @@ async fn e1_c13_nothing_sensitive_is_logged() {
         info.iter().any(|l| l.contains("rows=2")),
         "the info line has no row count (expense + opening balance):\n{text}"
     );
+    let refused = refused_dir().join("e1.csv");
     for secret in [
         path.to_str().unwrap(),
         "registro-secreto",
-        "/proc/e1.csv",
+        refused.to_str().unwrap(),
         "x.txt",
         "Descripción secreta E1",
         "45991",
