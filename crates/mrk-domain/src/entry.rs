@@ -61,6 +61,9 @@ pub struct JournalEntry {
 pub struct AccountInfo {
     pub currency: CurrencyCode,
     pub archived: bool,
+    /// Kept by the app ("Por cobrar"): only the app's own writes post to it, never an entry a
+    /// user enters (F2).
+    pub app_owned: bool,
 }
 
 /// The accounts an entry may post to, by id.
@@ -249,7 +252,8 @@ impl JournalEntry {
     }
 }
 
-/// Every account leg's account exists in `ctx`, is not archived and has the leg's currency.
+/// Every account leg's account exists in `ctx`, is neither archived nor app-owned, and has the
+/// leg's currency.
 pub(crate) fn check_account_legs(
     postings: &[Posting],
     ctx: &LedgerContext,
@@ -262,6 +266,9 @@ pub(crate) fn check_account_legs(
                 .ok_or_else(|| DomainError::UnknownAccount(id.clone()))?;
             if info.archived {
                 return Err(DomainError::ArchivedAccount(id.clone()));
+            }
+            if info.app_owned {
+                return Err(DomainError::AppOwnedAccount(id.clone()));
             }
             if info.currency != p.amount.currency {
                 return Err(DomainError::CurrencyMismatch {
@@ -338,6 +345,65 @@ pub fn roles(legs: &[StoredLeg]) -> Result<(&StoredLeg, &StoredLeg), DomainError
         (true, true) if b.posting.amount.minor < 0 && a.posting.amount.minor > 0 => Ok((b, a)),
         _ => Err(DomainError::UnsupportedEntryShape),
     }
+}
+
+/// The legs of an expense friends share (DEC-201 Q5): the category leg keeps the household's
+/// part and a receivable account leg takes the friends' `external` part, so only the
+/// household part is expense. Without an external part the entry is its two legs. A split
+/// that leaves the household no part is refused (`NonPositiveAmount`).
+pub fn with_receivable(
+    entry: &JournalEntry,
+    external: Money,
+    receivable: &str,
+) -> Result<Vec<Posting>, DomainError> {
+    if external.is_zero() {
+        return Ok(entry.postings().to_vec());
+    }
+    let household = positive(entry.counter_leg.amount.checked_sub(external)?)?;
+    Ok(vec![
+        entry.account_leg.clone(),
+        Posting {
+            amount: household,
+            ..entry.counter_leg.clone()
+        },
+        Posting::account(receivable, external),
+    ])
+}
+
+/// The inverse of [`with_receivable`] on stored legs: an expense's receivable leg (the one
+/// account leg `is_receivable` accepts, beside one other account leg and a category leg) is
+/// folded back into its category leg, so the entry reads and is edited as its two-leg form;
+/// the receivable leg comes back on its own. Any other shape is returned as it is.
+pub fn fold_receivable(
+    legs: &[StoredLeg],
+    is_receivable: impl Fn(&str) -> bool,
+) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), DomainError> {
+    let receivable = |l: &StoredLeg| matches!(&l.posting.leg, Leg::Account(a) if is_receivable(a));
+    let category = |l: &StoredLeg| matches!(l.posting.leg, Leg::Category(_));
+    let account = |l: &StoredLeg| matches!(l.posting.leg, Leg::Account(_)) && !receivable(l);
+    let count = |f: &dyn Fn(&StoredLeg) -> bool| legs.iter().filter(|l| f(l)).count();
+    if legs.len() != 3 || count(&receivable) != 1 || count(&category) != 1 || count(&account) != 1 {
+        return Ok((legs.to_vec(), None));
+    }
+    let r = legs.iter().find(|l| receivable(l)).cloned();
+    let external = r.as_ref().map(|l| l.posting.amount);
+    let folded = legs
+        .iter()
+        .filter(|l| !receivable(l))
+        .map(|l| {
+            Ok(match (category(l), external) {
+                (true, Some(e)) => StoredLeg {
+                    posting: Posting {
+                        amount: l.posting.amount.checked_add(e)?,
+                        ..l.posting.clone()
+                    },
+                    ..l.clone()
+                },
+                _ => l.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, DomainError>>()?;
+    Ok((folded, r))
 }
 
 fn rewrite(stored: &StoredLeg, posting: &Posting) -> LegUpdate {

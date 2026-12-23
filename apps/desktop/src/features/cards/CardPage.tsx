@@ -143,11 +143,16 @@ export function CardPage({ accountId }: { accountId: string }) {
     void refresh();
   };
 
-  const remove = (id: string) =>
-    txDelete.remove(id, () => {
-      focusAfter.arm(id, focusNew);
-      close();
-    });
+  // A shared purchase's delete waits for Rust and shows a refusal in the summary (transactions.md M3).
+  const remove = (detail: TxDetailDto) =>
+    txDelete.remove(
+      detail.id,
+      () => {
+        focusAfter.arm(detail.id, focusNew);
+        close();
+      },
+      !!detail.split,
+    );
 
   // By id from the whole tree, archived categories included, as Transacciones names them.
   const categoryName = (id: string) => nameIn(dialogData.trees.expense.data ?? [], id);
@@ -243,10 +248,11 @@ export function CardPage({ accountId }: { accountId: string }) {
           accounts={dialogData.accountOptions}
           categories={dialogData.categories}
           budgetMode={dialogData.budgetMode}
+          household={dialogData.household}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           onOpenChange={(isOpen) => !isOpen && close()}
           onSubmit={savePurchase}
-          onDelete={dialog.kind === "view" ? () => remove(dialog.detail.id) : undefined}
+          onDelete={dialog.kind === "view" ? () => remove(dialog.detail) : undefined}
           categoryName={categoryName}
         />
       )}

@@ -19,6 +19,7 @@ mod households;
 mod installments;
 mod recurring;
 mod reports;
+mod shares;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
@@ -28,6 +29,7 @@ pub use households::{HouseholdRow, MemberRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
+pub use shares::ParticipantRow;
 pub use write::Write;
 
 pub use categories::{
@@ -45,6 +47,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0003_device_key_nullable",
         include_str!("../migrations/0003_device_key_nullable.sql"),
+    ),
+    (
+        "0004_account_system_role",
+        include_str!("../migrations/0004_account_system_role.sql"),
     ),
 ];
 

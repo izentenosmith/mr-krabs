@@ -4,6 +4,7 @@ import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, MoreHo
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
+import { CUT_ROW, CutText } from "@/components/CutText";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -184,6 +185,7 @@ function Row({
   return (
     <tr
       role="row"
+      {...CUT_ROW}
       {...kb.rowProps(id)}
       // While a rename is open its input is the grid's one tab stop (ledger F18).
       tabIndex={editing ? -1 : kb.rowProps(id).tabIndex}
@@ -218,7 +220,7 @@ function Row({
           />
         ) : (
           <span className={cn("flex min-w-0 items-center gap-1.5", archived && "text-muted-foreground")}>
-            <span className="truncate">{name}</span>
+            <CutText>{name}</CutText>
             {archived && (
               <>
                 <ArchiveIcon aria-hidden className="size-3.5 shrink-0" />

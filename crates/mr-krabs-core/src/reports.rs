@@ -207,11 +207,17 @@ impl App {
 
     pub fn report_spending(&self, query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
         command("report_spending", || {
-            if query.member_id.is_some() {
-                return Err(ApiError::not_implemented("report_spending with memberId"));
+            if let Some(m) = &query.member_id {
+                self.check_member_filter(m)?;
             }
             let (from, to) = month_range(&query.from, &query.to)?;
-            let data = self.report_data(from, to, false)?;
+            let mut data = self.report_data(from, to, false)?;
+            // Spending by member (DEC-201 Q6): only the entries attributed to the member.
+            if let Some(m) = &query.member_id {
+                let ids: std::collections::BTreeSet<String> =
+                    self.store.entries_attributed_to(m)?.into_iter().collect();
+                data.postings.retain(|p| ids.contains(&p.entry_id));
+            }
             let base = data.base;
             let s = report::spending(
                 &data,
@@ -415,7 +421,7 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
     })
 }
 
-fn report_share(s: EntryShareRow) -> Result<ReportShare, ApiError> {
+pub(crate) fn report_share(s: EntryShareRow) -> Result<ReportShare, ApiError> {
     let holder = match (s.member_id, s.participant_id) {
         (Some(member), None) => ShareHolder::Member(member),
         (None, Some(participant)) => ShareHolder::Participant(participant),

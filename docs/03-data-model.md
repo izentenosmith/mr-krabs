@@ -58,7 +58,7 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 | Card interest | `card −3 500` · `cat:Intereses +3 500` | Expense. |
 | Shared rent paid by A from personal account, 50/50 | `A.checking −600 000` · `cat:Arriendo +600 000`; `payer=A`, shares: A 300 000, B 300 000 (an entry is shared when it has shares) | Settle-up: B owes A 300 000 (computed in Rust). |
 | B settles with A | `B.checking −300 000` · `A.checking +300 000`, `kind=settlement` | Clears the balance; not an expense. |
-| Subscription split 3-way with a friend outside the household | `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000` | Only the household's share is an expense. The friend's share goes to a system *receivable* account (`kind = other_asset`, "Cuentas por cobrar") and is linked through `entry_share.participant_id`; their reimbursement (`checking +5 000` · `Por cobrar −5 000`) sets `settled_entry_id`. |
+| Subscription split 3-way with a friend outside the household | `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000` | Only the household's share is an expense. The friend's share goes to a system *receivable* account (`kind = other_asset`, `account.system_role = 'receivable'`, named "Por cobrar"; one per owner and currency, owned by the payer and created on first use, DEC-201 Q5) and is linked through `entry_share.participant_id`; their reimbursement (`checking +5 000` · `Por cobrar −5 000`) sets `settled_entry_id`. |
 | USD purchase on card's international section | `card_usd −2 500` (USD minor = 25.00) · `cat:Software +2 500` (USD) | Reports convert to CLP with the rate of the date (Rust). |
 | Pay USD card section in CLP | `checking −23 750 (CLP)` · `fx:CLP +23 750` · `fx:USD −2 500` · `card_usd +2 500 (USD)` | `fx_exchange` entry balances per currency through an FX trading pair (`posting.leg = 'fx'`, no target row: the leg's currency is the target); both amounts are recorded, the rate is implied and auditable. FX legs are never income or expense, so this is a transfer. |
 
@@ -213,17 +213,23 @@ already holds these tables; M3 adds one column (`account.system_role`).
 - **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
   shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
   the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
-  reimbursement reopens its shares; an entry with a reimbursed share cannot be deleted
-  (`CONFLICT`). Partial reimbursement is not in M3.
+  reimbursement reopens its shares (clears their `settled_entry_id`: non-null means closed), and
+  a deleted reimbursement is recorded again, never restored (`CONFLICT`, DEC-244); an entry with
+  a reimbursed share cannot be deleted (`CONFLICT`). Neither a reimbursement nor a settlement is
+  edited: it is deleted and recorded again. A reimbursement on an archived "Por cobrar"
+  unarchives it in the same write, as a new split reusing it does. Partial reimbursement is not
+  in M3.
 - **Settle-up between members** is a **running net balance per currency**, never converted: for
   each currency, what each member is owed by the other on shared entries they paid, minus the
   settlements between them. No member share is ever marked settled. A settlement is a
   `settlement` entry from the debtor's personal account to the creditor's (two members, one
-  currency, amount > 0); paying more than is owed flips the balance. The page lists the entries
+  currency, amount > 0), with `journal_entry.payer_member_id` = the debtor, the from account's
+  owner; paying more than is owed flips the balance. The page lists the entries
   since the currency's balance last reached zero.
 - **Failure modes** (DEC-203 Q11): a fixed split that no longer sums after an edit, shares on a
   household account, on an income or a transfer → `VALIDATION`; scope or owner change of an
-  account with shared entries → `CONFLICT` (archiving allowed); a third member → `CONFLICT`; shares
+  account with shared entries or a live settlement leg → `CONFLICT` (renaming and archiving
+  allowed, DEC-243); a third member → `CONFLICT`; shares
   on an unknown member or an external participant at 0, a split with no second person, and a
   split whose category legs net 0 (every part a friend's) → `VALIDATION`; deleting an entry with
   a reimbursed share, or a `tx_update` that removes or changes one → `CONFLICT`. A `tx_update`
