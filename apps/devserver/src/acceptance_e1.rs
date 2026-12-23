@@ -78,12 +78,14 @@ const GOLDEN_PERSONAL: &str = concat!(
 /// The characters a spreadsheet reads as the start of a formula (DEC-912).
 const TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
-/// DEC-912 and DEC-919 as the test's oracle: a text field starting with a trigger gets a
-/// leading `'`, and so does every trigger that follows a comma.
+/// DEC-912, DEC-919 and DEC-921 as the test's oracle: a text field starting with a trigger
+/// gets a leading `'`, and so does every trigger that follows a comma or a line break.
 fn neutral(text: &str) -> String {
     let mut out = text.to_owned();
-    for t in TRIGGERS {
-        out = out.replace(&format!(",{t}"), &format!(",'{t}"));
+    for before in [',', '\n', '\r'] {
+        for t in TRIGGERS {
+            out = out.replace(&format!("{before}{t}"), &format!("{before}'{t}"));
+        }
     }
     if text.starts_with(TRIGGERS) {
         format!("'{out}")
@@ -92,9 +94,10 @@ fn neutral(text: &str) -> String {
     }
 }
 
-/// The cells a reader splitting on commas sees in `text` that begin right after a comma: it
-/// honours a `"` only at the start of a cell, and ends a record at a line break (F17).
-fn cells_after_a_comma(text: &str) -> Vec<String> {
+/// The cells a reader splitting on commas sees in `text`, but the file's own record starts: it
+/// honours a `"` only at the start of a cell and ends a record at a line break, so a cell
+/// starts after a comma or a line break inside a text field (F17, DEC-921).
+fn cells_a_comma_reader_sees(text: &str) -> Vec<String> {
     let mut cells = Vec::new();
     let (mut cell, mut quoted, mut at_start, mut after_comma) = (String::new(), false, true, false);
     let mut chars = text.chars().peekable();
@@ -120,7 +123,10 @@ fn cells_after_a_comma(text: &str) -> Vec<String> {
                 cells.push(std::mem::take(&mut cell));
             }
             cell.clear();
-            (at_start, after_comma) = (true, c == ',');
+            // A record of the file itself starts with its date; any other start is a cell
+            // the comma reader cut out of a field.
+            let next_is_date = c == '\n' && chars.clone().take(4).all(|d| d.is_ascii_digit());
+            (at_start, after_comma) = (true, !next_is_date);
             continue;
         }
         at_start = false;
@@ -947,6 +953,8 @@ async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
         "-guion",
         "@arroba",
         "Almuerzo,=1+1",
+        "nota\n=1+1",
+        "otra\r\n@x",
     ];
     for (n, d) in descriptions.iter().enumerate() {
         h.expense(
@@ -975,7 +983,7 @@ async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
     // DEC-918 quotes a text field with a comma; DEC-919 neutralises a trigger after the comma,
     // so a reader splitting on commas finds no cell that starts a formula (F17).
     assert!(raw.contains(";\"Almuerzo,'=1+1\";"), "{raw}");
-    for cell in cells_after_a_comma(&raw) {
+    for cell in cells_a_comma_reader_sees(&raw) {
         assert!(
             !cell.starts_with(TRIGGERS),
             "a comma reader gets the cell {cell:?}"

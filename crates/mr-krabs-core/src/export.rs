@@ -315,7 +315,8 @@ fn status_word(status: LegStatus) -> &'static str {
 }
 
 /// DEC-912: a text field a spreadsheet would read as a formula gets a leading `'`; DEC-917
-/// extends it to the member names, DEC-919 to a trigger right after a comma.
+/// extends it to the member names, DEC-919 and DEC-921 to a trigger right after a comma or a
+/// line break.
 fn neutral(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 1);
     if text.starts_with(TRIGGERS) {
@@ -324,8 +325,11 @@ fn neutral(text: &str) -> String {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         out.push(c);
-        // DEC-919: a reader splitting on commas starts a cell after each one (F17).
-        if c == ',' && chars.peek().is_some_and(|next| TRIGGERS.contains(next)) {
+        // A reader splitting on commas starts a cell after each comma (DEC-919, F17) and
+        // each line break (DEC-921), wherever the field's own quotes put them.
+        if [',', '\n', '\r'].contains(&c)
+            && chars.peek().is_some_and(|next| TRIGGERS.contains(next))
+        {
             out.push('\'');
         }
     }
@@ -470,8 +474,9 @@ mod tests {
         assert!(line.contains(";-12,50;USD;"), "{line}");
     }
 
-    /// DEC-919 (F17): every trigger right after a comma in a text field gets a `'`, so a
-    /// reader splitting on commas starts no cell with a formula; DEC-912's lead `'` stays.
+    /// DEC-919 (F17), DEC-921: every trigger right after a comma or a line break in a text
+    /// field gets a `'`, so a reader splitting on commas starts no cell with a formula;
+    /// DEC-912's lead `'` stays.
     #[test]
     fn a_trigger_after_a_comma_is_neutralised() {
         for (text, field) in [
@@ -480,13 +485,17 @@ mod tests {
             ("a,\tb", "\"a,'\tb\""),
             ("a,\rb", "\"a,'\rb\""),
             ("1,5 kilos, a $2.000", "\"1,5 kilos, a $2.000\""),
+            ("nota\n=1+1", "\"nota\n'=1+1\""),
+            ("nota\r\n@x", "\"nota\r\n'@x\""),
+            ("nota\r-x", "\"nota\r'-x\""),
+            ("línea 1\nlínea 2", "\"línea 1\nlínea 2\""),
         ] {
             let r = TxRowDto {
                 description: text.into(),
                 ..row()
             };
             let csv = to_csv(&[r], &CategoryTree::new(&[]), &BTreeMap::new()).unwrap();
-            let record = csv.split("\r\n").nth(1).unwrap();
+            let (_, record) = csv.split_once("\r\n").unwrap();
             assert!(
                 record.starts_with(&format!("2026-11-03;Gasto;{field};Cuenta;")),
                 "{text:?} → {record:?}"
