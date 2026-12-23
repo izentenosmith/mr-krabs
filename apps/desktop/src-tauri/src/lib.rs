@@ -403,7 +403,8 @@ fn reimbursement_create(
     with_core_mut(&core, |app| app.reimbursement_create(input))
 }
 
-#[tauri::command]
+/// Off the main thread: the file may go to a slow volume (M9 E1 F7).
+#[tauri::command(async)]
 fn tx_export_csv(
     core: State<'_, Core>,
     input: TxExportCsvInput,

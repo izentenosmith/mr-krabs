@@ -1544,10 +1544,17 @@ mod tests {
         assert_eq!(handlers, listed);
         for name in COMMANDS {
             assert!(
-                source.contains(&format!("#[tauri::command]\nfn {name}(")),
+                source.contains(&format!("#[tauri::command]\nfn {name}("))
+                    || source.contains(&format!("#[tauri::command(async)]\nfn {name}(")),
                 "{name} has no #[tauri::command]"
             );
         }
+        // The CSV export writes a file, maybe to a slow volume: it runs off the main thread,
+        // so the window stays responsive (M9 E1 F7).
+        assert!(
+            source.contains("#[tauri::command(async)]\nfn tx_export_csv("),
+            "tx_export_csv runs on the main thread"
+        );
         let calls = m1_stub_calls()
             .into_iter()
             .chain(m2_calls())
