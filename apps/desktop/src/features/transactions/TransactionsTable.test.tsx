@@ -179,17 +179,27 @@ describe("X-213: a cut name shows its full text in a tooltip (DEC-247, DEC-256)"
     await waitFor(() => expect(screen.getAllByRole("tooltip")).toHaveLength(1));
   });
 
-  it("focus on the row shows every cut name's tooltip, and Escape closes them (DEC-256)", async () => {
+  it("keyboard focus on the row shows one tooltip listing every cut name, labelled by column; Escape closes it (DEC-259)", async () => {
     cut.add(long.description).add(long.accountName);
     renderLong();
     const r = screen.getByRole("row", { name: /Feria Prueba de fin de mes/ });
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => r.focus());
-    expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
-    expect(screen.getByRole("tooltip", { name: long.accountName })).toBeInTheDocument();
-    expect(screen.queryByRole("tooltip", { name: long.categoryName! })).not.toBeInTheDocument();
+    const tip = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(tip).toHaveTextContent(`Descripción: ${long.description}`);
+    expect(tip).toHaveTextContent(`Cuenta: ${long.accountName}`);
+    expect(tip).not.toHaveTextContent(long.categoryName!);
     fireEvent.keyDown(r, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+  });
+
+  it("keyboard focus on a row with a single cut name shows that name alone (DEC-259)", async () => {
+    cut.add(long.accountName);
+    renderLong();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => screen.getByRole("row", { name: /Feria Prueba de fin de mes/ }).focus());
+    expect(await screen.findByRole("tooltip", { name: long.accountName })).toBeInTheDocument();
   });
 
   it("a transfer's cut counterpart truncates in a shrinkable box and shows its full text (P1)", async () => {
@@ -215,7 +225,7 @@ describe("X-213: a cut name shows its full text in a tooltip (DEC-247, DEC-256)"
     act(() => r.blur());
     fireEvent.keyDown(document.body, { key: "ArrowDown" });
     act(() => r.focus());
-    expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(`Descripción: ${long.description}`);
   });
 
   it("Escape closes a hovered tooltip, wherever focus is (P6)", async () => {

@@ -138,9 +138,13 @@ describe("SinceLastRunList", () => {
     expect(await tip(name)).toBeInTheDocument();
     expect(screen.getAllByRole("tooltip")).toHaveLength(1);
     expect(leafWith(sub)).not.toHaveAttribute("title");
+    // Keyboard focus: one tooltip lists both lines; this list has no column headers (DEC-259).
+    fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => (line.closest("li")?.querySelector("button") as HTMLElement).focus());
-    expect(await tip(sub)).toBeInTheDocument();
-    expect(screen.getByRole("tooltip", { name })).toBeInTheDocument();
+    const combined = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(combined).toHaveTextContent(name);
+    expect(combined).toHaveTextContent(sub);
   });
 });
 
@@ -172,7 +176,11 @@ describe("SuggestionsList", () => {
     expect(await tip(s.description)).toBeInTheDocument();
     expect(screen.getAllByRole("tooltip")).toHaveLength(1);
     expect(leafWith(accounts)).not.toHaveAttribute("title");
+    fireEvent.mouseLeave(leafWith(s.description).closest("li") as HTMLElement);
+    fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => (leafWith(s.description).closest("li")?.querySelector("button") as HTMLElement).focus());
-    expect(await tip(accounts)).toBeInTheDocument();
+    const combined = await screen.findByRole("tooltip", { name: new RegExp(accounts) });
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(combined).toHaveTextContent(s.description);
   });
 });

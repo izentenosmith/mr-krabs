@@ -53,11 +53,24 @@ function CategoryCell({ row }: { row: TxRowDto }) {
       <span className="text-muted-foreground flex min-w-0 items-center gap-1">
         <ArrowLeftRight aria-hidden className="size-3.5" />
         <span className="sr-only">{t("tx.transferTo")}</span>
-        <CutText>{row.counterAccountName ?? ""}</CutText>
+        <CutText label={t("tx.col.category")}>{row.counterAccountName ?? ""}</CutText>
       </span>
     );
   }
-  return <CutText className="block">{row.categoryName ?? ""}</CutText>;
+  return (
+    <CutText className="block" label={t("tx.col.category")}>
+      {row.categoryName ?? ""}
+    </CutText>
+  );
+}
+
+function AccountCell({ name }: { name: string }) {
+  const { t } = useTranslation();
+  return (
+    <CutText className="block" label={t("tx.col.account")}>
+      {name}
+    </CutText>
+  );
 }
 
 const STATUS_ICON: Record<LegStatus, typeof Clock> = {
@@ -131,7 +144,7 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (
     <span className="flex min-w-0 items-center">
-      <CutText>{row.description}</CutText>
+      <CutText label={t("tx.col.description")}>{row.description}</CutText>
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
@@ -174,7 +187,7 @@ const columns = column.columns([
   column.accessor("accountName", {
     id: "account",
     header: () => <Header k="account" />,
-    cell: ({ row }) => <CutText className="block">{row.original.accountName}</CutText>,
+    cell: ({ row }) => <AccountCell name={row.original.accountName} />,
   }),
   column.display({
     id: "status",
