@@ -2002,8 +2002,9 @@ fn f10_my_share_is_mine_when_the_partner_pays_unequally() {
     }
 }
 
-/// F11 (AC 9): split_preview answers each part's percent of the total: 30 000 split equally
-/// three ways is 10 000 each, 33,3 % (bp 3 333, each part rounded on its own).
+/// F11 (AC 9, DEC-234): split_preview answers each part's percent of the total, summing to
+/// exactly 100 %: 30 000 split equally three ways is 10 000 each, 33,3 % (bp 3 334, 3 333,
+/// 3 333 — the extra point to the first part, largest remainder).
 #[test]
 fn f11_split_preview_answers_each_parts_percent_of_the_total() {
     let mut env = Env::new("f11");
@@ -2017,7 +2018,8 @@ fn f11_split_preview_answers_each_parts_percent_of_the_total() {
         .iter()
         .map(|x| x["percent"]["bp"].as_i64().unwrap())
         .collect();
-    assert_eq!(bp, vec![3_333, 3_333, 3_333], "{p}");
+    assert_eq!(bp, vec![3_334, 3_333, 3_333], "{p}");
+    assert_eq!(bp.iter().sum::<i64>(), 10_000, "{p}");
     let shown = |x: &Value| {
         x["percent"]["display"]
             .as_str()

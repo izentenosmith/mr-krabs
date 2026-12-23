@@ -291,7 +291,10 @@ fn fixed_amounts(total: Money, parts: &[(Participant, Money)]) -> Result<Vec<Mon
 /// `total` in basis points (the dialog's live preview, DEC-203 Q10). Equal parts are the
 /// complete equal split; fixed parts are as typed; percent parts split `total` by their
 /// weights and the unassigned rest (largest remainder), or, over 100 %, are each truncated.
-/// Exact only when the split is complete — [`split`] is the rule; this is a hint.
+/// Exact only when the split is complete — [`split`] is the rule; this is a hint. When the
+/// parts add up to `total`, their shares add up to exactly 100 % (DEC-234): the typed
+/// percents, or the 10 000 bp allocated by the amounts (largest remainder); otherwise each
+/// share is its amount's, truncated.
 pub fn part_hints(
     total: Money,
     payer: &str,
@@ -330,13 +333,34 @@ pub fn part_hints(
             }
         }
     };
-    Ok(amounts
-        .into_iter()
-        .map(|a| {
-            let bp = i128::from(a.minor) * i128::from(FULL_BP) / i128::from(total.minor);
-            (a, i64::try_from(bp).unwrap_or(i64::MAX))
-        })
-        .collect())
+    let complete = amounts
+        .iter()
+        .try_fold(Money::zero(total.currency), |s, a| s.checked_add(*a))
+        .is_ok_and(|s| s == total)
+        && amounts.iter().all(|a| a.minor >= 0);
+    let bps: Vec<i64> = match input {
+        SplitInput::Percent(parts)
+            if parts.iter().map(|(_, bp)| i64::from(*bp)).sum::<i64>() == FULL_BP =>
+        {
+            parts.iter().map(|(_, bp)| i64::from(*bp)).collect()
+        }
+        _ if complete => {
+            let weights: Vec<u64> = amounts.iter().map(|a| a.minor.unsigned_abs()).collect();
+            Money::new(FULL_BP, total.currency)
+                .allocate(&weights)?
+                .into_iter()
+                .map(|m| m.minor)
+                .collect()
+        }
+        _ => amounts
+            .iter()
+            .map(|a| {
+                let bp = i128::from(a.minor) * i128::from(FULL_BP) / i128::from(total.minor);
+                i64::try_from(bp).unwrap_or(i64::MAX)
+            })
+            .collect(),
+    };
+    Ok(amounts.into_iter().zip(bps).collect())
 }
 
 /// What a partial split leaves unassigned.
