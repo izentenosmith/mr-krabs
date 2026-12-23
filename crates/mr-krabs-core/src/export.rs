@@ -112,6 +112,14 @@ fn checked_path(path: &str) -> Result<&Path, ApiError> {
 /// leaves `path` as it was and no partial file behind. Any IO failure is `unwritable`; the
 /// message carries the error kind only, never the path.
 fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    replace_with(path, |f| f.write_all(bytes))
+}
+
+/// `write_replacing` with the write step given, so a test can fail it midway (F3).
+fn replace_with(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), ApiError> {
     let unwritable = |e: std::io::Error| {
         ApiError::new(
             ErrorCode::Validation,
@@ -128,7 +136,7 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
         .create_new(true)
         .open(&temp)
         .and_then(|mut f| {
-            f.write_all(bytes)?;
+            write(&mut f)?;
             f.sync_all()
         })
         .and_then(|()| fs::rename(&temp, path));
@@ -378,6 +386,45 @@ mod tests {
         assert!(hostile.ends_with(";Sí;'=Ana;'@Beto;;"), "{hostile}");
         let plain = line(BTreeMap::from([("m1".to_owned(), "Ana".to_owned())]));
         assert!(plain.ends_with(";Sí;Ana;;;"), "{plain}");
+    }
+
+    /// A scratch folder holding `existente.csv` with the old bytes.
+    fn scratch_with_target() -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("mrk-e1-writer-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("existente.csv");
+        fs::write(&target, b"viejo").unwrap();
+        (dir, target)
+    }
+
+    /// C11 (F3): a write that fails once the new bytes have started going to disk leaves an
+    /// existing file at `path` with its old bytes, and no temp file beside it.
+    #[test]
+    fn a_write_failing_while_writing_keeps_the_old_file() {
+        let (dir, target) = scratch_with_target();
+        let err = replace_with(&target, |f| {
+            f.write_all(b"nu")?;
+            Err(std::io::Error::other("disco lleno"))
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.fields
+                .as_ref()
+                .and_then(|f| f.get("path"))
+                .map(String::as_str),
+            Some("unwritable")
+        );
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"viejo",
+            "the old file was changed"
+        );
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["existente.csv"], "a temp file was left beside it");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// C11, at the writer seam: a write that fails after the temp file is written (here the
