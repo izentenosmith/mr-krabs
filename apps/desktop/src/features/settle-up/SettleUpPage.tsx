@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -11,7 +11,7 @@ import {
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
-import { PageTitle, focusPageTitle } from "@/components/PageTitle";
+import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { accountsListQuery } from "@/features/accounts/queries";
 import { usePeople } from "@/features/shell/bootstrap";
@@ -19,34 +19,17 @@ import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
-import { focusKey, groupFocusOrder, groupKey, isEven, livePersonal } from "./model";
+import { focusKey, groupFocusOrder, groupKey, livePersonal } from "./model";
 import { PaymentDialog, type PaymentPrefill } from "./PaymentDialog";
 import { ReimbursementDialog } from "./ReimbursementDialog";
 import { BalancesList, EntriesByCurrency, OneMemberInvite, ReceivableGroups, SettleCard } from "./SettleUpCards";
+import { focusFirst, useSettleFocus, type Goal } from "./useSettleFocus";
 
 export const settleUpKey = ["settleUp"] as const;
 
 type DialogState =
   | { type: "payment"; opener: string; prefill?: PaymentPrefill; balance?: SettleBalanceDto }
   | { type: "reimburse"; opener: string; group: ReceivableDto };
-
-/**
- * Where focus goes once the refetch after a save lands (settle-up.md Focus, R6). `landed` is set
- * by that save's own refetch, so a later dialog's close can't act on an earlier save's data.
- */
-type Goal = { type: "payment"; currency: string | undefined } | { type: "reimburse"; order: string[] };
-type Target = Goal & { landed: boolean };
-
-const byKey = (key: string) => document.querySelector<HTMLElement>(`[data-settle-focus="${CSS.escape(key)}"]`);
-
-/** Focuses the first control found among `keys`, else the primary, else the title (R11 c–d). */
-function focusFirst(keys: readonly string[]) {
-  for (const key of [...keys, focusKey.primary]) {
-    const el = byKey(key);
-    if (el) return el.focus();
-  }
-  focusPageTitle();
-}
 
 /** pages/settle-up.md: Liquidar cuentas — who owes whom, what is pending, what friends owe. */
 export function SettleUpPage() {
@@ -64,81 +47,16 @@ export function SettleUpPage() {
   const failed = !ready && !notAvailable && (summary.isError || accountList.isError);
 
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [target, setTarget] = useState<Target | null>(null);
-  /** False from a dialog's opening until its close has rested focus (R6). */
-  const [focusReturned, setFocusReturned] = useState(true);
-  const resting = useRef<Element | null>(null);
-  const movedAway = useRef(false);
-  /** The page control focus was last on (its focus key), for a refetch that removes it (R11). */
-  const lastFocus = useRef<string | null>(null);
-  const shownGroups = useRef<ReceivableDto[]>([]);
-
+  const focus = useSettleFocus(data, dialog?.opener ?? null);
   const open = (next: DialogState) => {
-    setFocusReturned(false);
-    setTarget(null); // a new dialog supersedes an earlier save's focus target (R5, R10)
+    focus.opening();
     setDialog(next);
   };
-
-  /** Radix gives focus back on close; the page decides where (R6, R11 b). */
-  const closeFocus = (e: Event) => {
-    e.preventDefault();
-    const el = dialog ? byKey(dialog.opener) : null;
-    if (el) el.focus();
-    else focusFirst([]); // the opener is gone: the primary, else the title (R11 c–d)
-    const rest = document.activeElement;
-    resting.current = rest;
-    movedAway.current = false;
-    rest?.addEventListener("blur", () => queueMicrotask(() => (movedAway.current ||= rest.isConnected)), { once: true });
-    setFocusReturned(true);
-  };
-
-  const afterWrite = async (next: Goal) => {
-    const mine: Target = { ...next, landed: false };
+  const afterWrite = async (goal: Goal) => {
+    const landed = focus.saved(goal);
     setDialog(null);
-    setTarget(mine);
     await Promise.all([refreshAfterTxWrite(qc), qc.invalidateQueries({ queryKey: settleUpKey })]);
-    setTarget((t) => (t === mine ? { ...mine, landed: true } : t));
-  };
-
-  // Once the refetch shows the result, focus moves to the target — only if it still rests where
-  // the dialog put it, or that control was removed (focus fell to the body) (R10).
-  useEffect(() => {
-    if (!target?.landed || !focusReturned) return;
-    setTarget(null);
-    const active = document.activeElement;
-    const rests = active === resting.current || (active === document.body && !movedAway.current);
-    if (!rests) return;
-    if (target.type === "payment") {
-      const b = data?.balances.find((x) => x.currency === target.currency);
-      focusFirst(target.currency && !isEven(b) ? [focusKey.settle(target.currency)] : []);
-    } else focusFirst(target.order);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a save's refetch lands
-  }, [target, focusReturned]);
-
-  // A refetch the user did not cause (sync, another window) removes the focused control: R11
-  // with the page's targets (DEC-127 note). Only when focus was on that control.
-  useLayoutEffect(() => {
-    const before = shownGroups.current;
-    shownGroups.current = data?.receivables ?? [];
-    const key = lastFocus.current;
-    if (!key || dialog || target || document.activeElement !== document.body || byKey(key)) return;
-    const group = focusKey.groupOf(key);
-    focusFirst(group === undefined ? [] : groupFocusOrder(before, group).map(focusKey.reimburse));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a refetch changes the data
-  }, [data]);
-
-  const onFocus = (e: { target: EventTarget }) => {
-    lastFocus.current = (e.target as HTMLElement).closest?.("[data-settle-focus]")?.getAttribute("data-settle-focus") ?? null;
-  };
-  // Focus that leaves for nowhere (a click on blank page area) is no longer on a control, so a
-  // later refetch removing that control moves nothing (R10). A control removed while focused
-  // is disconnected by then, and its key is kept for the R11 fallback.
-  const onBlur = (e: { target: EventTarget; relatedTarget: EventTarget | null }) => {
-    const left = e.target as Element;
-    if (e.relatedTarget) return;
-    queueMicrotask(() => {
-      if (left.isConnected && document.activeElement === document.body) lastFocus.current = null;
-    });
+    landed();
   };
 
   // A retry unmounts Reintentar: focus never rests on the body (R11 d).
@@ -182,7 +100,7 @@ export function SettleUpPage() {
   const body = (content: () => ReactNode) => (notAvailable ? <NotAvailable /> : ready ? content() : loading);
 
   return (
-    <section className="flex flex-col gap-6" onFocus={onFocus} onBlur={onBlur}>
+    <section className="flex flex-col gap-6" {...focus.sectionProps}>
       <header className="flex h-11 items-center gap-3">
         <PageTitle takeLostFocus>{t("settleUp.title")}</PageTitle>
         {ready && two && (
@@ -236,7 +154,7 @@ export function SettleUpPage() {
           today={today()}
           onOpenChange={(o) => o || setDialog(null)}
           onSubmit={savePayment}
-          onCloseAutoFocus={closeFocus}
+          onCloseAutoFocus={focus.closeFocus}
         />
       )}
       {dialog?.type === "reimburse" && people && accounts && (
@@ -247,7 +165,7 @@ export function SettleUpPage() {
           today={today()}
           onOpenChange={(o) => o || setDialog(null)}
           onSubmit={saveReimbursement(dialog.group)}
-          onCloseAutoFocus={closeFocus}
+          onCloseAutoFocus={focus.closeFocus}
         />
       )}
     </section>
