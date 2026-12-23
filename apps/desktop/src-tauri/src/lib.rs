@@ -403,13 +403,14 @@ fn reimbursement_create(
     with_core_mut(&core, |app| app.reimbursement_create(input))
 }
 
-/// Off the main thread: the file may go to a slow volume (M9 E1 F7).
+/// Off the main thread, and the core lock is released before the file is written: the file
+/// may go to a slow volume (M9 E1 F7, F19).
 #[tauri::command(async)]
 fn tx_export_csv(
     core: State<'_, Core>,
     input: TxExportCsvInput,
 ) -> Result<TxExportCsvDto, ApiError> {
-    with_core(&core, |app| app.tx_export_csv(input))
+    App::tx_export_csv_shared(&core, input)
 }
 
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`

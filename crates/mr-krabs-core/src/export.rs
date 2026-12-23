@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use mrk_domain::CategoryTree;
 use mrk_money::{Currency, format_plain_es_cl};
@@ -49,29 +50,55 @@ const PATH_SEP: &str = " › ";
 impl App {
     pub fn tx_export_csv(&self, input: TxExportCsvInput) -> Result<TxExportCsvDto, ApiError> {
         command("tx_export_csv", || {
-            let TxExportCsvInput { query, path } = input;
-            if query.cursor.is_some() || query.limit.is_some() {
-                return Err(ApiError::new(
-                    ErrorCode::Validation,
-                    "the export takes the whole list: no cursor or limit",
-                )
-                .with_field("query", "invalid"));
-            }
-            let path = checked_path(&path)?;
-            let rows = self.all_rows(query)?;
-            let tree = category_tree_of(&self.store.category_rows()?)?;
-            let members: BTreeMap<String, String> = self
-                .store
-                .members()?
-                .into_iter()
-                .map(|m| (m.id, m.display_name))
-                .collect();
-            let csv = to_csv(&rows, &tree, &members)?;
-            write_replacing(path, csv.as_bytes())?;
-            let count = u32::try_from(rows.len()).map_err(ApiError::internal)?;
-            tracing::Span::current().record("rows", count);
-            Ok(TxExportCsvDto { rows: count })
+            self.export_file(input)?.write(write_replacing)
         })
+    }
+
+    /// `tx_export_csv` for a shell that shares the core behind a lock (the desktop app).
+    pub fn tx_export_csv_shared(
+        core: &Mutex<App>,
+        input: TxExportCsvInput,
+    ) -> Result<TxExportCsvDto, ApiError> {
+        Self::export_shared(core, input, write_replacing)
+    }
+
+    fn export_shared(
+        core: &Mutex<App>,
+        input: TxExportCsvInput,
+        write: impl FnOnce(&Path, &[u8]) -> Result<(), ApiError>,
+    ) -> Result<TxExportCsvDto, ApiError> {
+        command("tx_export_csv", || {
+            // The guard is a temporary of this statement: the lock is released before the write.
+            let file = core
+                .lock()
+                .map_err(|_| ApiError::internal("core lock poisoned"))?
+                .export_file(input)?;
+            file.write(write)
+        })
+    }
+
+    /// The file an export writes, read from the store and checked: everything but the write.
+    fn export_file(&self, input: TxExportCsvInput) -> Result<ExportFile, ApiError> {
+        let TxExportCsvInput { query, path } = input;
+        if query.cursor.is_some() || query.limit.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::Validation,
+                "the export takes the whole list: no cursor or limit",
+            )
+            .with_field("query", "invalid"));
+        }
+        let path = checked_path(&path)?.to_path_buf();
+        let rows = self.all_rows(query)?;
+        let tree = category_tree_of(&self.store.category_rows()?)?;
+        let members: BTreeMap<String, String> = self
+            .store
+            .members()?
+            .into_iter()
+            .map(|m| (m.id, m.display_name))
+            .collect();
+        let csv = to_csv(&rows, &tree, &members)?;
+        let rows = u32::try_from(rows.len()).map_err(ApiError::internal)?;
+        Ok(ExportFile { path, csv, rows })
     }
 
     /// Every page of `tx_list` for `query`, in its order.
@@ -162,6 +189,25 @@ fn kept(old: fs::Permissions) -> fs::Permissions {
 #[cfg(not(unix))]
 fn kept(old: fs::Permissions) -> fs::Permissions {
     old
+}
+
+/// An export ready to write: where, what, and how many rows.
+struct ExportFile {
+    path: PathBuf,
+    csv: String,
+    rows: u32,
+}
+
+impl ExportFile {
+    /// Writes the file and records the row count on the command's span (C13).
+    fn write(
+        self,
+        write: impl FnOnce(&Path, &[u8]) -> Result<(), ApiError>,
+    ) -> Result<TxExportCsvDto, ApiError> {
+        write(&self.path, self.csv.as_bytes())?;
+        tracing::Span::current().record("rows", self.rows);
+        Ok(TxExportCsvDto { rows: self.rows })
+    }
 }
 
 /// The whole file: a UTF-8 BOM, the header, one record per row, every record ended by CRLF.
@@ -325,6 +371,40 @@ fn overflow() -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F19: a shell sharing the core behind a lock writes the file after releasing it, so
+    /// another command does not wait on the write.
+    #[test]
+    fn the_shared_export_writes_with_the_core_unlocked() {
+        let core = Mutex::new(App::open_in_memory().unwrap());
+        {
+            let mut app = core.lock().unwrap();
+            crate::commands::dispatch(
+                &mut app,
+                "household_create",
+                serde_json::json!({ "input": { "name": "Casa", "myName": "Yo",
+                                               "baseCurrency": "CLP", "locale": "es-CL" } }),
+            )
+            .unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("mrk-e1-shared-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.csv");
+        let input = TxExportCsvInput {
+            query: serde_json::from_value(serde_json::json!({ "view": "combined" })).unwrap(),
+            path: path.to_str().unwrap().to_owned(),
+        };
+        let mut unlocked = false;
+        let out = App::export_shared(&core, input, |p, bytes| {
+            unlocked = core.try_lock().is_ok();
+            write_replacing(p, bytes)
+        })
+        .unwrap();
+        assert!(unlocked, "the core was locked while the file was written");
+        assert!(path.is_file());
+        assert_eq!(out.rows, 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A row of the transactions list, for the writer-seam tests.
     fn row() -> TxRowDto {
