@@ -1,7 +1,7 @@
 // M3 U3 acceptance — Transacciones' settlement and reimbursement rows and `/transactions?entryId=`
 // (brief AC11/AC12; pages/transactions.md "Settlement or reimbursement", "Opening one entry by id";
 // N-202, DEC-242). Through the whole App against a mocked `api`. `reimbursedParticipantId` is
-// DEC-242's field, added by K2; it is mocked here until K2's bindings land. Synthetic data.
+// DEC-242's field, in K2's bindings. Synthetic data.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";

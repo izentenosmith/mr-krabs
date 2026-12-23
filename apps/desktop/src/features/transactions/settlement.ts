@@ -1,13 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type TxDetailDto, type TxRowDto } from "@mr-krabs/api-client";
 
-/**
- * DEC-242: a friend's reimbursement carries `reimbursedParticipantId` (K2 adds it to
- * `TxRowDto` and `TxDetailDto`; read here until its bindings land), and stays
- * `isSettlement: false` (X-200 f).
- */
-export const reimbursedParticipantId = (entry: TxRowDto | TxDetailDto): string | null =>
-  (entry as { reimbursedParticipantId?: string | null }).reimbursedParticipantId ?? null;
+/** DEC-242: a friend's reimbursement carries `reimbursedParticipantId` and stays `isSettlement: false`. */
+export const reimbursedParticipantId = (entry: TxRowDto | TxDetailDto): string | null => entry.reimbursedParticipantId ?? null;
 
 /**
  * A settlement between members or a friend's reimbursement (pages/transactions.md): a transfer
