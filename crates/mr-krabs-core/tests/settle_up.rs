@@ -160,7 +160,9 @@ impl Env {
         .iter()
         .map(|s| s["account"].clone())
         .find(|a| {
-            a["systemRole"] == "receivable" && a["ownerMemberId"] == owner && a["currency"] == currency
+            a["systemRole"] == "receivable"
+                && a["ownerMemberId"] == owner
+                && a["currency"] == currency
         })
         .unwrap_or_else(|| panic!("no Por cobrar for {owner} in {currency}"))["id"]
             .as_str()
@@ -177,7 +179,10 @@ impl Env {
         self.ok("tx_get", json!({ "id": id }))
     }
     fn row(&mut self, id: &str) -> Value {
-        self.ok("tx_list", json!({ "query": { "view": "combined", "limit": 500 } }))["items"]
+        self.ok(
+            "tx_list",
+            json!({ "query": { "view": "combined", "limit": 500 } }),
+        )["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -196,7 +201,10 @@ impl Env {
         )
     }
     fn reimburse<S: AsRef<str>>(&mut self, participant: &str, shares: &[S], to: &str) -> Value {
-        self.ok("reimbursement_create", reimbursement(participant, shares, to))
+        self.ok(
+            "reimbursement_create",
+            reimbursement(participant, shares, to),
+        )
     }
     fn participant(&mut self, name: &str) -> String {
         self.ok("participant_list", json!({}))
@@ -381,7 +389,11 @@ fn group_shares(g: &Value) -> Vec<(String, String, i64)> {
 fn field(e: &ApiError, code: ErrorCode, name: &str, reason: Option<&str>) {
     assert_eq!(e.code, code, "{e} {:?}", e.fields);
     let got = e.fields.as_ref().and_then(|f| f.get(name));
-    assert!(got.is_some(), "expected a field error on {name}: {e} {:?}", e.fields);
+    assert!(
+        got.is_some(),
+        "expected a field error on {name}: {e} {:?}",
+        e.fields
+    );
     if let Some(r) = reason {
         assert_eq!(got.unwrap(), &format!("errors.field.{r}"), "{e}");
     }
@@ -429,7 +441,12 @@ fn ac01_a_shared_equal_expense_means_the_partner_owes_half() {
         acc_a,
         ..
     } = two("ac01");
-    let e = env.create(shared(&acc_a, clp("10.000"), "2026-11-21", equal(vec![m(&a), m(&b)])));
+    let e = env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b)]),
+    ));
     let s = env.summary();
     assert_eq!(balances(&s), vec![owes("CLP", &b, &a, 5_000)], "{s}");
     assert_eq!(entries(&s), vec![open(&e, "shared", &a, 5_000)], "{s}");
@@ -448,7 +465,12 @@ fn ac02_a_settlement_from_the_debtor_zeroes_the_balance() {
         acc_a,
         acc_b,
     } = two("ac02");
-    env.create(shared(&acc_a, clp("10.000"), "2026-11-21", equal(vec![m(&a), m(&b)])));
+    env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b)]),
+    ));
     let t = env.settle(&acc_b, &acc_a, clp("5.000"), "2026-11-22");
     let sid = id(&t);
     assert_eq!(t["kind"], "transfer", "{t}");
@@ -462,7 +484,9 @@ fn ac02_a_settlement_from_the_debtor_zeroes_the_balance() {
         sorted(vec![leg(&acc_b, -5_000), leg(&acc_a, 5_000)])
     );
     assert_eq!(
-        env.texts(&format!("SELECT kind FROM journal_entry WHERE id = '{sid}'")),
+        env.texts(&format!(
+            "SELECT kind FROM journal_entry WHERE id = '{sid}'"
+        )),
         vec!["settlement".to_owned()]
     );
     let s = env.summary();
@@ -481,13 +505,21 @@ fn ac03_partial_and_over_payment() {
         acc_a,
         acc_b,
     } = two("ac03");
-    let e = env.create(shared(&acc_a, clp("10.000"), "2026-11-21", equal(vec![m(&a), m(&b)])));
+    let e = env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b)]),
+    ));
     let s1 = id(&env.settle(&acc_b, &acc_a, clp("2.000"), "2026-11-22"));
     let s = env.summary();
     assert_eq!(balances(&s), vec![owes("CLP", &b, &a, 3_000)], "{s}");
     assert_eq!(
         entries(&s),
-        vec![open(&s1, "settlement", &b, 2_000), open(&e, "shared", &a, 5_000)]
+        vec![
+            open(&s1, "settlement", &b, 2_000),
+            open(&e, "shared", &a, 5_000)
+        ]
     );
     let s2 = id(&env.settle(&acc_b, &acc_a, clp("7.000"), "2026-11-23"));
     let s = env.summary();
@@ -514,8 +546,18 @@ fn ac04_balances_are_per_currency_and_never_converted() {
     } = two("ac04");
     let usd_a = env.personal("Dólares A", &a, "USD");
     let usd_b = env.personal("Dólares B", &b, "USD");
-    let clp_e = env.create(shared(&acc_a, clp("10.000"), "2026-11-20", equal(vec![m(&a), m(&b)])));
-    let usd_e = env.create(shared(&usd_b, usd("20,00"), "2026-11-21", equal(vec![m(&a), m(&b)])));
+    let clp_e = env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-20",
+        equal(vec![m(&a), m(&b)]),
+    ));
+    let usd_e = env.create(shared(
+        &usd_b,
+        usd("20,00"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b)]),
+    ));
     let s = env.summary();
     assert_eq!(
         balances(&s),
@@ -524,7 +566,10 @@ fn ac04_balances_are_per_currency_and_never_converted() {
     );
     assert_eq!(
         entries(&s),
-        vec![open(&usd_e, "shared", &b, 1_000), open(&clp_e, "shared", &a, 5_000)]
+        vec![
+            open(&usd_e, "shared", &b, 1_000),
+            open(&clp_e, "shared", &a, 5_000)
+        ]
     );
     env.settle(&usd_a, &usd_b, usd("10,00"), "2026-11-22");
     let s = env.summary();
@@ -562,7 +607,10 @@ fn ac05_percent_fixed_and_partner_paid_entries_net_out() {
     assert_eq!(balances(&s), vec![owes("CLP", &b, &a, 2_000)], "{s}");
     assert_eq!(
         entries(&s),
-        vec![open(&e2, "shared", &b, 1_000), open(&e1, "shared", &a, 3_000)]
+        vec![
+            open(&e2, "shared", &b, 1_000),
+            open(&e1, "shared", &a, 3_000)
+        ]
     );
 }
 
@@ -659,7 +707,10 @@ fn ac07_a_reimbursement_closes_the_shares_it_names() {
     assert_eq!(r["isSettlement"], false, "{r}");
     assert_eq!(r["kind"], "transfer");
     assert_eq!(minor(&r["amount"]), 8_000);
-    assert_eq!(env.legs(&rid), sorted(vec![leg(&acc_a, 8_000), leg(&pc, -8_000)]));
+    assert_eq!(
+        env.legs(&rid),
+        sorted(vec![leg(&acc_a, 8_000), leg(&pc, -8_000)])
+    );
     assert_eq!(env.settled(&e1, &ana), json!(rid));
     assert_eq!(env.settled(&e2, &ana), json!(rid));
     assert_eq!(env.balance(&pc), 0);
@@ -809,10 +860,12 @@ fn ac11_every_write_is_in_the_change_log() {
     let ana = env.participant("Ana");
     let s1 = env.share(&e1, &ana);
     let postings = |env: &Env, entry: &str| -> Vec<(String, String)> {
-        env.texts(&format!("SELECT id FROM posting WHERE entry_id = '{entry}'"))
-            .into_iter()
-            .map(|p| ("posting".to_owned(), p))
-            .collect()
+        env.texts(&format!(
+            "SELECT id FROM posting WHERE entry_id = '{entry}'"
+        ))
+        .into_iter()
+        .map(|p| ("posting".to_owned(), p))
+        .collect()
     };
 
     let n = env.log().len();
@@ -901,14 +954,46 @@ fn ac13_settlement_refusals() {
         assert!(got.fields.as_ref().is_some_and(|f| f.contains_key(path)));
     }
     let cases: Vec<(Value, &str, &str)> = vec![
-        (settlement(&acc_a, &acc_a2, clp("1.000")), "toAccountId", "sameMember"),
-        (settlement(&house, &acc_b, clp("1.000")), "fromAccountId", "notPersonal"),
-        (settlement(&acc_a, &house, clp("1.000")), "toAccountId", "notPersonal"),
-        (settlement(&acc_a, &usd_b, clp("1.000")), "toAccountId", "currencyMismatch"),
-        (settlement(&acc_a, &acc_b, usd("1,00")), "amount", "currencyMismatch"),
-        (settlement(&acc_a, &acc_b, clp("0")), "amount", "invalidAmount"),
-        (settlement(&acc_a, &acc_b, clp("-5")), "amount", "invalidAmount"),
-        (settlement(&acc_a, &acc_b, clp("abc")), "amount", "invalidAmount"),
+        (
+            settlement(&acc_a, &acc_a2, clp("1.000")),
+            "toAccountId",
+            "sameMember",
+        ),
+        (
+            settlement(&house, &acc_b, clp("1.000")),
+            "fromAccountId",
+            "notPersonal",
+        ),
+        (
+            settlement(&acc_a, &house, clp("1.000")),
+            "toAccountId",
+            "notPersonal",
+        ),
+        (
+            settlement(&acc_a, &usd_b, clp("1.000")),
+            "toAccountId",
+            "currencyMismatch",
+        ),
+        (
+            settlement(&acc_a, &acc_b, usd("1,00")),
+            "amount",
+            "currencyMismatch",
+        ),
+        (
+            settlement(&acc_a, &acc_b, clp("0")),
+            "amount",
+            "invalidAmount",
+        ),
+        (
+            settlement(&acc_a, &acc_b, clp("-5")),
+            "amount",
+            "invalidAmount",
+        ),
+        (
+            settlement(&acc_a, &acc_b, clp("abc")),
+            "amount",
+            "invalidAmount",
+        ),
     ];
     for (args, path, reason) in cases {
         let e = env.err("settlement_create", args);
@@ -916,10 +1001,20 @@ fn ac13_settlement_refusals() {
     }
     let mut bad_date = settlement(&acc_a, &acc_b, clp("1.000"));
     bad_date["input"]["date"] = json!("2026-02-30");
-    field(&env.err("settlement_create", bad_date), ErrorCode::Validation, "date", None);
+    field(
+        &env.err("settlement_create", bad_date),
+        ErrorCode::Validation,
+        "date",
+        None,
+    );
     let mut long = settlement(&acc_a, &acc_b, clp("1.000"));
     long["input"]["description"] = json!("x".repeat(501));
-    field(&env.err("settlement_create", long), ErrorCode::Validation, "description", None);
+    field(
+        &env.err("settlement_create", long),
+        ErrorCode::Validation,
+        "description",
+        None,
+    );
     assert_eq!(env.state(), before);
 }
 
@@ -946,17 +1041,42 @@ fn ac14_reimbursement_refusals() {
     let ana = env.participant("Ana");
     let s1 = env.share(&e1, &ana);
     let member_share = env.share(&e1, &a);
-    let eb = env.create(shared(&acc_b, clp("6.000"), "2026-11-21", equal(vec![m(&a), m(&b), p(&ana)])));
+    let eb = env.create(shared(
+        &acc_b,
+        clp("6.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b), p(&ana)]),
+    ));
     let s_b = env.share(&eb, &ana);
-    let eu = env.create(shared(&usd_a, usd("30,00"), "2026-11-21", equal(vec![m(&a), m(&b), p(&ana)])));
+    let eu = env.create(shared(
+        &usd_a,
+        usd("30,00"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b), p(&ana)]),
+    ));
     let s_usd = env.share(&eu, &ana);
-    let eg = env.create(shared(&acc_a, clp("12.000"), "2026-11-21", equal(vec![m(&a), m(&b), friend("Gabi")])));
+    let eg = env.create(shared(
+        &acc_a,
+        clp("12.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b), friend("Gabi")]),
+    ));
     let gabi = env.participant("Gabi");
     let s_g = env.share(&eg, &gabi);
-    let ed = env.create(shared(&acc_a, clp("6.000"), "2026-11-21", equal(vec![m(&a), m(&b), p(&ana)])));
+    let ed = env.create(shared(
+        &acc_a,
+        clp("6.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b), p(&ana)]),
+    ));
     let s_del = env.share(&ed, &ana);
     env.ok("tx_delete", json!({ "id": ed }));
-    let er = env.create(shared(&acc_a, clp("3.000"), "2026-11-21", equal(vec![m(&a), m(&b), p(&ana)])));
+    let er = env.create(shared(
+        &acc_a,
+        clp("3.000"),
+        "2026-11-21",
+        equal(vec![m(&a), m(&b), p(&ana)]),
+    ));
     let s_done = env.share(&er, &ana);
     env.reimburse(&ana, &[&s_done], &acc_a);
     let pc = env.receivable(&a, "CLP");
@@ -976,9 +1096,15 @@ fn ac14_reimbursement_refusals() {
         let e = env.err("reimbursement_create", reimbursement(&ana, &ids, &acc_a));
         field(&e, ErrorCode::Validation, "shareIds", Some(reason));
     }
-    let e = env.err("reimbursement_create", reimbursement(&ana, &[&s_done], &acc_a));
+    let e = env.err(
+        "reimbursement_create",
+        reimbursement(&ana, &[&s_done], &acc_a),
+    );
     assert_eq!(e.code, ErrorCode::Conflict, "{e}");
-    let e = env.err("reimbursement_create", reimbursement(unknown(), &[&s1], &acc_a));
+    let e = env.err(
+        "reimbursement_create",
+        reimbursement(unknown(), &[&s1], &acc_a),
+    );
     field(&e, ErrorCode::NotFound, "participantId", None);
     for to in [&acc_b, &house, &gone_a, &usd_a, &pc] {
         let e = env.err("reimbursement_create", reimbursement(&ana, &[&s1], to));
@@ -998,7 +1124,12 @@ fn ac15_no_friend_share_no_reimbursement_and_a_deleted_one_reads_back() {
         acc_a,
         ..
     } = two("ac15");
-    let plain = env.create(shared(&acc_a, clp("10.000"), "2026-11-19", equal(vec![m(&a), m(&b)])));
+    let plain = env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-19",
+        equal(vec![m(&a), m(&b)]),
+    ));
     let e1 = env.create(shared(
         &acc_a,
         clp("15.000"),
@@ -1008,7 +1139,10 @@ fn ac15_no_friend_share_no_reimbursement_and_a_deleted_one_reads_back() {
     let ana = env.participant("Ana");
     let (ma, mb) = (env.share(&plain, &a), env.share(&plain, &b));
     let before = env.state();
-    let e = env.err("reimbursement_create", reimbursement(&ana, &[&ma, &mb], &acc_a));
+    let e = env.err(
+        "reimbursement_create",
+        reimbursement(&ana, &[&ma, &mb], &acc_a),
+    );
     field(&e, ErrorCode::Validation, "shareIds", Some("invalid"));
     assert_eq!(env.state(), before);
 
@@ -1141,9 +1275,7 @@ fn ac18_an_account_with_a_settlement_keeps_scope_and_owner() {
 /// AC19: no M3 command answers NOT_IMPLEMENTED any more.
 #[test]
 fn ac19_no_m3_command_answers_not_implemented() {
-    let Two {
-        mut env, acc_a, ..
-    } = two("ac19");
+    let Two { mut env, acc_a, .. } = two("ac19");
     for (name, args) in [
         ("settle_up_summary", json!({})),
         (

@@ -665,7 +665,10 @@ mod tests {
                 let r = dispatch(&mut app, name, args).unwrap();
                 // Settle-up of a new household is empty (REQ-210).
                 if name == "settle_up_summary" {
-                    assert_eq!(r, json!({ "balances": [], "entries": [], "receivables": [] }));
+                    assert_eq!(
+                        r,
+                        json!({ "balances": [], "entries": [], "receivables": [] })
+                    );
                 } else {
                     assert_eq!(r, json!([]), "{name}");
                 }

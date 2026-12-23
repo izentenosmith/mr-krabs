@@ -19,11 +19,11 @@ use crate::api::{
 };
 use crate::household::NAME_MAX;
 use crate::shares::RECEIVABLE;
-use crate::transactions::SETTLEMENT;
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, from_wire, new_id,
     parse_amount, posting_row, sort_order, stored_leg, wire,
 };
+use crate::transactions::SETTLEMENT;
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 const INSTITUTION_MAX: usize = 100;

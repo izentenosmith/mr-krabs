@@ -991,10 +991,7 @@ impl App {
             return Ok(false);
         }
         let receivables = self.receivable_ids()?;
-        let accounts: Vec<&str> = legs
-            .iter()
-            .filter_map(|l| account_of(&l.posting))
-            .collect();
+        let accounts: Vec<&str> = legs.iter().filter_map(|l| account_of(&l.posting)).collect();
         Ok(accounts.len() == 2
             && accounts
                 .iter()

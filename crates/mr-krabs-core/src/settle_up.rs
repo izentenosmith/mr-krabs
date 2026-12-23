@@ -51,7 +51,12 @@ impl App {
                 .collect();
             let ids: Vec<String> = entries.keys().cloned().collect();
             let mut legs: Legs = BTreeMap::new();
-            for p in self.store.postings_of(&ids)?.into_iter().filter(|p| !p.deleted) {
+            for p in self
+                .store
+                .postings_of(&ids)?
+                .into_iter()
+                .filter(|p| !p.deleted)
+            {
                 legs.entry(p.entry_id.clone()).or_default().push(p);
             }
             let members = self.store.members()?;
@@ -145,11 +150,8 @@ impl App {
             if validate_civil_date(&input.date).is_err() {
                 f.add("date", "invalidDate");
             }
-            let description = f.optional(
-                "description",
-                input.description.as_deref(),
-                DESCRIPTION_MAX,
-            );
+            let description =
+                f.optional("description", input.description.as_deref(), DESCRIPTION_MAX);
             if input.share_ids.is_empty() {
                 f.add("shareIds", "required");
             }
@@ -253,7 +255,10 @@ impl App {
                 })?;
             let postings = vec![
                 Posting::account(&to.id, amount),
-                Posting::account(&receivable.id, amount.checked_neg().map_err(ApiError::internal)?),
+                Posting::account(
+                    &receivable.id,
+                    amount.checked_neg().map_err(ApiError::internal)?,
+                ),
             ];
             validate_balanced(&postings).map_err(ApiError::internal)?;
             let row = EntryRow {
@@ -464,8 +469,10 @@ fn receivables(
     accounts: &BTreeMap<String, AccountRow>,
     participants: &[ParticipantRow],
 ) -> Result<Vec<ReceivableDto>, ApiError> {
+    // (name key, owner, currency, friend id) → (friend name, its open shares).
     type Key = (String, String, String, String);
-    let mut groups: BTreeMap<Key, (String, Vec<(&EntryRow, &EntryShareRow)>)> = BTreeMap::new();
+    type Group<'r> = (String, Vec<(&'r EntryRow, &'r EntryShareRow)>);
+    let mut groups: BTreeMap<Key, Group<'_>> = BTreeMap::new();
     for (id, rows) in shares {
         for r in rows.iter().filter(|r| r.settled_entry_id.is_none()) {
             let Some(friend) = &r.participant_id else {
