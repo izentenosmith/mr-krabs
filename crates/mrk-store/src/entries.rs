@@ -219,14 +219,15 @@ impl Store {
     }
 }
 
-/// The page query. With an account, the candidates come from that account's live legs
-/// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6); with
-/// categories, from those categories' live legs (`ix_posting_category`), bound as `?11…`.
-/// `?9` is the attributed member; `?10` widens the scope to the entries that member holds a
-/// share of.
 /// Ids per `postings_of` statement, well under SQLite's 32 766 bound parameters.
 const POSTINGS_OF_CHUNK: usize = 500;
 
+/// The page query. With an account, the candidates come from that account's live legs
+/// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6); with
+/// categories, from those categories' live legs (`ix_posting_category`), bound as `?12…`.
+/// `?9` is the attributed member; `?10` widens the scope to the entries that member holds a
+/// share of; `?11` (`shared_any`) widens it to every entry with a live share (the Household
+/// view, DEC-207).
 fn page_sql(by_account: bool, categories: Option<usize>) -> String {
     let account = if by_account {
         "e.id IN (SELECT p.entry_id FROM posting p \
