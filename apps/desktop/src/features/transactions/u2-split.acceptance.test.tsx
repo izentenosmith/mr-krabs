@@ -1409,13 +1409,19 @@ describe("U2 remediation", () => {
     // jsdom measures no layout: the contract is that only the description gives way (DEC-247).
     const text = within(shared).getByText(long);
     expect(text).toHaveClass("truncate");
-    expect(text).toHaveAttribute("title", long);
+    // The full text is the DEC-247 tooltip, not a native title (X-213): shown when the text is cut.
+    expect(text).not.toHaveAttribute("title");
+    Object.defineProperty(text, "scrollWidth", { configurable: true, value: 400 });
+    Object.defineProperty(text, "clientWidth", { configurable: true, value: 80 });
+    fireEvent.mouseOver(text);
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
     const sharedMark = within(shared).getByText("Compartido");
     expect(sharedMark).toHaveClass("shrink-0");
     expect(sharedMark).not.toHaveClass("truncate");
     expect(within(sharedMark).getByText("P")).toBeInTheDocument();
     const attributed = screen.getByRole("row", { name: new RegExp(other) });
-    expect(within(attributed).getByText(other)).toHaveAttribute("title", other);
+    expect(within(attributed).getByText(other)).toHaveClass("truncate");
+    expect(within(attributed).getByText(other)).not.toHaveAttribute("title");
     const name = within(attributed).getByText("Pedro Prueba");
     expect(name).toHaveClass("shrink-0");
     expect(name.querySelector("span[aria-hidden].rounded-full")).toHaveClass("bg-member-b");

@@ -248,6 +248,14 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   the share line wraps under the amount. In the sidebar, the edit button takes no width until its
   row is hovered or holds focus (it stays in the tab order), so the name gets that space
   *(approved, DEC-250)*.
+- **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
+  tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
+  name in it, one per line, each labelled by its column ("Categoría: …") where the list has
+  column headers, above the first cut name; a row with a single cut name shows that name alone.
+  Escape closes it.
+- **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
+  category and account columns truncate first; the description column never goes below 9rem, so
+  a few letters and "…" stay visible beside its marks.
 
 #### Lens switcher (M3)
 
