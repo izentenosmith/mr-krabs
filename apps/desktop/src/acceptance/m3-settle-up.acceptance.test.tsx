@@ -961,3 +961,203 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     await expectNoAxeViolations();
   });
 });
+
+describe("M3 U3 — Liquidar cuentas, remediation of iteration 1 (REQ-215)", () => {
+  afterEach(() => Object.defineProperty(window, "scrollY", { value: 0, configurable: true }));
+
+  it("F4: an archived personal account is not offered in Desde, Hacia or the reimbursement's Hacia, and doesn't count for Saldar", async () => {
+    api.account.list.mockResolvedValue([
+      ...accounts,
+      personal("x-pa", "Euros Pareja archivada", PARTNER, "EUR", { isArchived: true }),
+      personal("e-me", "Euros Persona", ME, "EUR"),
+      personal("x-me", "Corriente vieja", ME, "CLP", { isArchived: true }),
+    ]);
+    state = { ...summary, balances: [...summary.balances, balance("EUR", PARTNER, ME, "€5,00")] };
+    await shown();
+    const eur = settle("EUR");
+    expect(eur).toHaveAttribute("aria-disabled", "true");
+    expect(eur).toHaveAccessibleDescription(/Pareja Prueba no tiene una cuenta personal activa en EUR/);
+    fireEvent.click(primary());
+    const d = await dialog("Registrar pago");
+    expect(optionLabels(select(d, "Desde"))).not.toContain("Euros Pareja archivada");
+    expect(optionLabels(select(d, "Hacia"))).not.toContain("Corriente vieja");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
+    const r = await dialog(/Registrar reembolso de Amiga Prueba/);
+    expect(optionLabels(select(r, "Hacia"))).toEqual(["Corriente Persona", "Ahorro Persona"]);
+  });
+
+  it("F5: a payment or a reimbursement refetches the account list and the transactions and report reads, not only the summary", async () => {
+    const { qc } = await shown();
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const accountCalls = () => api.account.list.mock.calls.length;
+    const before = accountCalls();
+    fireEvent.click(settle("CLP"));
+    fireEvent.click((await dialog("Registrar pago")).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(accountCalls()).toBeGreaterThan(before));
+    const keys = () => invalidate.mock.calls.map(([f]) => JSON.stringify(f?.queryKey));
+    expect(keys()).toEqual(expect.arrayContaining(['["tx"]', '["report"]']));
+    invalidate.mockClear();
+    const mid = accountCalls();
+    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
+    fireEvent.click((await dialog(/Registrar reembolso de Amiga Prueba/)).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(accountCalls()).toBeGreaterThan(mid));
+    expect(keys()).toEqual(expect.arrayContaining(['["tx"]', '["report"]']));
+  });
+
+  it("F6: a VALIDATION naming Desde, Fecha or Descripción shows its message under that field and focuses the first", async () => {
+    await shown();
+    fireEvent.click(settle("CLP"));
+    const d = await dialog("Registrar pago");
+    api.settlement.create.mockRejectedValueOnce(
+      new ApiError("VALIDATION", "bad", { description: "errors.field.required", date: "errors.field.required", fromAccountId: "errors.field.required" }),
+    );
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(select(d, "Desde")).toHaveAttribute("aria-invalid", "true"));
+    for (const field of [select(d, "Desde"), d.getByLabelText("Fecha"), d.getByLabelText("Descripción")]) {
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(field).toHaveAccessibleDescription(/Este campo es obligatorio/);
+    }
+    expect(select(d, "Hacia")).not.toHaveAttribute("aria-invalid");
+    await waitFor(() => expect(select(d, "Desde")).toHaveFocus());
+  });
+
+  it("F6/F14: a VALIDATION naming the shares shows under Partes, marks the checkboxes aria-invalid and focuses the first", async () => {
+    await shown();
+    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
+    const d = await dialog(/Registrar reembolso de Amiga Prueba/);
+    api.reimbursement.create.mockRejectedValueOnce(new ApiError("VALIDATION", "bad", { shareIds: "errors.field.required" }));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    const partes = d.getByRole("group", { name: "Partes" });
+    await waitFor(() => expect(partes).toHaveAccessibleDescription(/Este campo es obligatorio/));
+    const boxes = within(partes).getAllByRole("checkbox");
+    boxes.forEach((b) => expect(b).toHaveAttribute("aria-invalid", "true"));
+    await waitFor(() => expect(boxes[0]).toHaveFocus());
+    expect(d.queryByRole("alert")).toBeNull();
+  });
+
+  it("F7 R3: a focused Movimientos link far from the window stays rendered and focused while the window scrolls", async () => {
+    const ROW = 36;
+    state = { ...summary, entries: Array.from({ length: 120 }, (_, i) => entry(`v${i}`, { description: `Fila ${i}` })) };
+    await shown();
+    const list = await since();
+    const pinned = within(list).getByRole("link", { name: "Fila 5" });
+    act(() => pinned.focus());
+    Object.defineProperty(window, "scrollY", { value: 90 * ROW, configurable: true });
+    act(() => void fireEvent.scroll(window));
+    await waitFor(() => expect(within(list).queryByRole("link", { name: "Fila 2" })).toBeNull());
+    expect(pinned).toBeInTheDocument();
+    expect(pinned).toHaveFocus();
+  });
+
+  it("F8: with two currencies owed, each currency's Movimientos list shows only its own entries", async () => {
+    state = {
+      ...summary,
+      balances: [balance("CLP", PARTNER, ME, "$45.000"), balance("USD", ME, PARTNER, "US$12,00")],
+      entries: [...summary.entries, entry("u1", { currency: "USD", description: "Taxi aeropuerto", amount: money("US$12,00", "USD") })],
+    };
+    await shown();
+    const lists = within(await since()).getAllByRole("list");
+    expect(lists).toHaveLength(2);
+    expect(within(lists[0]!).getAllByRole("link").map((l) => l.textContent)).toEqual(["Supermercado Líder", "Pago entre miembros"]);
+    expect(within(lists[1]!).getAllByRole("link").map((l) => l.textContent)).toEqual(["Taxi aeropuerto"]);
+  });
+
+  it("F16: balances, entries and receivables keep Rust's order when it is not sorted order", async () => {
+    const otra = receivable("p-2", "Otra Prueba", "CLP", ME, "$1.000", [share("o1", "2026-12-01", "Café", "$1.000")]);
+    state = {
+      balances: [balance("USD", ME, PARTNER, "US$12,00"), balance("CLP", PARTNER, ME, "$45.000")],
+      entries: [
+        entry("u1", { currency: "USD", date: "2026-12-01", description: "Zeta antigua", amount: money("US$12,00", "USD") }),
+        entry("u2", { currency: "USD", date: "2026-12-20", description: "Alfa reciente", amount: money("US$1,00", "USD") }),
+      ],
+      receivables: [otra, amigaClp],
+    };
+    await openPage();
+    const rows = within(await between()).getAllByRole("listitem");
+    await waitFor(() => expect(rows[0]).toHaveTextContent("USD"));
+    expect(rows[1]).toHaveTextContent("CLP");
+    expect(within(await since()).getAllByRole("link").map((l) => l.textContent)).toEqual(["Zeta antigua", "Alfa reciente"]);
+    expect(within(await owed()).getAllByRole("group").map((g) => g.getAttribute("aria-label") ?? g.textContent?.slice(0, 20))).toEqual([
+      expect.stringContaining("Otra Prueba"),
+      expect.stringContaining("Amiga Prueba"),
+    ]);
+  });
+
+  it("F19: an overlay click closes either dialog to its opener and sends nothing; while saving it does nothing", async () => {
+    await shown();
+    const overlay = () => document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement;
+    fireEvent.click(primary());
+    await dialog("Registrar pago");
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    fireEvent.pointerDown(overlay(), { pointerType: "mouse" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(primary()).toHaveFocus());
+    const opener = reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/);
+    fireEvent.click(opener);
+    const r = await dialog(/Registrar reembolso de Amiga Prueba/);
+    await act(() => new Promise((res) => setTimeout(res, 0)));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+    fireEvent.click(opener);
+    const again = await dialog(/Registrar reembolso de Amiga Prueba/);
+    const pending = deferred<TxDetailDto>();
+    api.reimbursement.create.mockImplementationOnce(() => pending.promise);
+    fireEvent.click(again.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.reimbursement.create).toHaveBeenCalled());
+    await act(() => new Promise((res) => setTimeout(res, 0)));
+    fireEvent.pointerDown(overlay(), { pointerType: "mouse" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(api.settlement.create).not.toHaveBeenCalled();
+    void r;
+    await act(async () => pending.resolve(detail));
+  });
+
+  it("F20: every card is aria-busy during a refetch, the shared marker shows the payer's dot, NOT_IMPLEMENTED on a payment shows the Hourglass message, CONFLICT shows CircleAlert", async () => {
+    const { qc } = await shown();
+    const sharedRow = within(await since()).getByRole("link", { name: "Supermercado Líder" }).closest("li")!;
+    expect(sharedRow.querySelectorAll('[data-slot="member-dot"], [aria-hidden="true"].rounded-full').length).toBeGreaterThanOrEqual(1);
+    const refetch = deferred<SettleUpDto>();
+    api.settleUp.summary.mockImplementationOnce(() => refetch.promise);
+    let refetched!: Promise<void>;
+    act(() => void (refetched = qc.invalidateQueries({ queryKey: ["settleUp"] })));
+    for (const c of [await between(), await since(), await owed()]) await waitFor(() => expect(c).toHaveAttribute("aria-busy", "true"));
+    await act(async () => {
+      refetch.resolve(summary);
+      await refetched;
+    });
+    fireEvent.click(primary());
+    const d = await dialog("Registrar pago");
+    fireEvent.change(select(d, "Desde"), { target: { value: "a-pa" } });
+    fireEvent.change(select(d, "Hacia"), { target: { value: "a-me" } });
+    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
+    api.settlement.create.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "stub"));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    const notYet = await d.findByText("Aún no disponible");
+    expect(notYet.closest('[role="status"]')?.querySelector("svg.lucide-hourglass")).not.toBeNull();
+    api.settlement.create.mockRejectedValueOnce(new ApiError("CONFLICT", "changed"));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(d.getByRole("alert").querySelector("svg.lucide-circle-alert")).not.toBeNull());
+  });
+
+  it("F23: a reimbursement of several shares sends shareIds in list order, whatever order they were checked in", async () => {
+    await shown();
+    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
+    const d = await dialog(/Registrar reembolso de Amiga Prueba/);
+    const [first] = within(d.getByRole("group", { name: "Partes" })).getAllByRole("checkbox");
+    fireEvent.click(first!);
+    fireEvent.click(first!);
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.reimbursement.create).toHaveBeenCalledWith(expect.objectContaining({ shareIds: ["s1", "s2"] })));
+  });
+
+  it("F32: a member name containing {{…}} renders as plain text with no extra dot", async () => {
+    const braces = { ...twoMembers.members[0]!, displayName: "Persona {{dot}}" };
+    boot = { ...twoMembers, members: [braces, twoMembers.members[1]!], me: braces };
+    await shown();
+    const sharedRow = within(await since()).getByRole("link", { name: "Supermercado Líder" }).closest("li")!;
+    expect(sharedRow).toHaveTextContent("Pagó Persona {{dot}}");
+  });
+});

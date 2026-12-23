@@ -332,4 +332,16 @@ describe("M3 U3 — Transacciones: settlements, reimbursements and ?entryId= (RE
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(next).toHaveFocus();
   });
+
+  it("AC12 (F17, F18): the shell's title becomes the entry's own title, and a settlement's summary lists Desde, Hacia, Monto and Fecha", async () => {
+    renderApp("/transactions?entryId=st1");
+    const dialog = await screen.findByRole("dialog");
+    const d = within(dialog);
+    await d.findByRole("button", { name: "Cerrar" });
+    expect(d.getByRole("heading")).toHaveTextContent(/^Editar transacción$/);
+    const terms = d.getAllByRole("term").map((el) => el.textContent);
+    const defs = d.getAllByRole("definition").map((el) => el.textContent);
+    expect(terms.slice(0, 4)).toEqual(["Desde", "Hacia", "Monto", "Fecha"]);
+    expect(defs.slice(0, 3)).toEqual(["Corriente Pareja", "Corriente Persona", "$15.000"]);
+  });
 });

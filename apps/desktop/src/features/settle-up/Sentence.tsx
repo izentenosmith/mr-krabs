@@ -7,19 +7,21 @@ import { MemberDot } from "@/components/MemberDot";
 type SettleUpKey = "settleUp.owes" | "settleUp.sharedMarker" | "settleUp.settlementMarker";
 
 /**
- * A translated sentence with nodes (member dots) at its placeholders, in the language's own word
- * order: the copy is translated with each node's placeholder left in, then split on it.
+ * A translated sentence with nodes (member dots) and values at its placeholders, in the
+ * language's own word order: the copy is translated with every placeholder left in, split on
+ * them, and each filled in after the split, so a value's own text (a name with braces) is never
+ * read as a placeholder.
  */
 export function Sentence({ k, nodes, values = {} }: { k: SettleUpKey; nodes: Record<string, ReactNode>; values?: Record<string, string> }) {
   const { t } = useTranslation();
-  const markers = Object.fromEntries(Object.keys(nodes).map((n) => [n, `{{${n}}}`]));
+  const markers = Object.fromEntries([...Object.keys(nodes), ...Object.keys(values)].map((n) => [n, `{{${n}}}`]));
   // Loosely typed: the placeholders are this component's, not the copy's own options.
-  const text = (t as unknown as (key: string, options: Record<string, string>) => string)(k, { ...values, ...markers });
+  const text = (t as unknown as (key: string, options: Record<string, string>) => string)(k, markers);
   const parts = text.split(/\{\{(\w+)\}\}/);
   return (
     <>
       {parts.map((part, i) => (
-        <Fragment key={i}>{i % 2 === 1 ? (nodes[part] ?? part) : part}</Fragment>
+        <Fragment key={i}>{i % 2 === 1 ? (nodes[part] ?? values[part] ?? part) : part}</Fragment>
       ))}
     </>
   );

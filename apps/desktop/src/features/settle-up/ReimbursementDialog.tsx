@@ -105,7 +105,13 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
               {group.shares.map((s, i) => (
                 <li key={s.shareId}>
                   <label className="flex h-9 items-center gap-3 text-sm">
-                    <input id={`${partesId}-${i}`} type="checkbox" value={s.shareId} {...register("shareIds")} />
+                    <input
+                      id={`${partesId}-${i}`}
+                      type="checkbox"
+                      value={s.shareId}
+                      aria-invalid={partesError ? true : undefined}
+                      {...register("shareIds")}
+                    />
                     <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
                     <span className="flex-1 truncate">{s.description}</span>
                     <span className="tabular-nums">{s.amount.display}</span>
