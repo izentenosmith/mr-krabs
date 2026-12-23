@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ArrowLeftRight, Check, CircleCheck, Clock } from "lucide-react";
-import type { LegStatus, TxKind, TxRowDto } from "@mr-krabs/api-client";
+import { ArrowLeftRight, Check, CircleCheck, Clock, Users } from "lucide-react";
+import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
+import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
 
 export interface TransactionsTableProps {
@@ -13,9 +14,15 @@ export interface TransactionsTableProps {
   loadingMore: boolean;
   onLoadMore: () => void;
   onOpen: (row: TxRowDto) => void;
+  /** The household's members, to name a shared row's payer and an attributed row's member (M3). */
+  members?: MemberDto[];
   /** Mío: a shared row adds "mi parte {display}" under its full amount (DEC-207). */
   showMyShare?: boolean;
 }
+
+const NO_MEMBERS: MemberDto[] = [];
+/** The members, for the module-level cells (the columns are defined once). */
+const MembersContext = createContext<MemberDto[]>(NO_MEMBERS);
 
 const ShowMyShare = createContext(false);
 
@@ -90,26 +97,66 @@ function AmountCell({ row }: { row: TxRowDto }) {
     ? t("tx.fxAmounts", { out: row.fxAmounts.out.display, in: row.fxAmounts.in.display })
     : row.amount.display;
   const share = useContext(ShowMyShare) ? row.myShare : null;
-  if (!share) return <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>;
+  // `data-amount-content`: the table sizes the amount column to the widest one (DEC-247).
+  if (!share)
+    return (
+      <span data-amount-content className={cn("inline-block tabular-nums", AMOUNT_TONE[row.kind])}>
+        {text}
+      </span>
+    );
   // Rust's share, never computed here; two tight lines fit the 36px row.
   return (
-    <span className="flex flex-col items-end leading-tight">
+    <span data-amount-content className="inline-flex flex-col items-end leading-tight">
       <span className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>{text}</span>
       <span className="text-muted-foreground text-xs tabular-nums">{t("tx.myShare", { amount: share.display })}</span>
     </span>
   );
 }
 
-/** The description; an installment purchase adds its number of installments. */
+/**
+ * The description; an installment purchase adds its number of installments. M3 (transactions.md
+ * "List rows"): a shared row adds who paid (read as "Pagó {nombre}") and "Compartido"; an
+ * attributed row adds its member's name. Identity is always text, never colour alone (MASTER §2).
+ */
 function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
+  const members = useContext(MembersContext);
+  const memberOf = (id: string | null) => members.find((m) => m.id === id);
+  // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
+  const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
+  const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
+  // Only the description gives way: it truncates with its full text as a tooltip, and the marks
+  // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (
-    <>
-      {row.description}
+    <span className="flex min-w-0 items-center">
+      <span className="truncate" title={row.description}>
+        {row.description}
+      </span>
       {row.installments != null && (
-        <span className="text-muted-foreground ml-2 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
+        <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
-    </>
+      {row.isShared && (
+        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
+          {payer && (
+            <>
+              <MemberDot color={payer.color} />
+              <span aria-hidden className="font-medium">
+                {memberInitials(members).get(payer.id)}
+              </span>
+              <span className="sr-only">{t("tx.split.paidBy", { name: payer.displayName })}</span>
+            </>
+          )}
+          <Users aria-hidden className="size-3" />
+          {t("tx.split.shared")}
+        </span>
+      )}
+      {attributed && (
+        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
+          <MemberDot color={attributed.color} />
+          {attributed.displayName}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -137,8 +184,12 @@ const columns = column.columns([
   }),
 ]);
 
-// Fixed column template so header and virtualized rows line up (rows are CSS grid rows).
-const GRID = "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_8rem]";
+// One column template so header and virtualized rows line up (rows are CSS grid rows). The
+// amount column is 8rem, or wider when an amount needs it: `--amount-col` (DEC-247).
+const GRID =
+  "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_max(8rem,var(--amount-col,0px))]";
+/** The amount cell's horizontal padding (`px-2`), in px. */
+const AMOUNT_CELL_PADDING = 16;
 
 /** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
 export function TransactionsTable({
@@ -147,6 +198,7 @@ export function TransactionsTable({
   loadingMore,
   onLoadMore,
   onOpen,
+  members = NO_MEMBERS,
   showMyShare = false,
 }: TransactionsTableProps) {
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
@@ -174,6 +226,22 @@ export function TransactionsTable({
   });
   const items = virtualizer.getVirtualItems();
 
+  // An amount never truncates (DEC-247): the column grows to the widest amount content rendered
+  // so far, and never shrinks back while the table is shown, so it does not jump on scroll.
+  const [amountCol, setAmountCol] = useState(0);
+  useLayoutEffect(() => {
+    // Each `[data-amount-content]` is a box (inline-block / inline-flex) at its natural width,
+    // read unrounded and rounded up so a fractional width still fits.
+    const widths = [...(bodyRef.current?.querySelectorAll<HTMLElement>("[data-amount-content]") ?? [])].map(
+      (el) => Math.ceil(el.getBoundingClientRect().width) + AMOUNT_CELL_PADDING,
+    );
+    const base = 8 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    const widest = Math.max(0, ...widths);
+    if (widest > base && widest > amountCol) setAmountCol(widest);
+    // The rendered rows change with `items`, their amounts with `rows` (a refetch keeps the
+    // count), and a share line appears with `showMyShare`.
+  }, [items, rows, amountCol, showMyShare]);
+
   // ↑ / ↓ (MASTER §5): scroll the target row into the window, then focus it once rendered.
   const focusRow = (index: number) => {
     if (index < 0 || index >= modelRows.length) return;
@@ -195,9 +263,15 @@ export function TransactionsTable({
   }, [hasMore, loadingMore, lastIndex, modelRows.length, onLoadMore]);
 
   return (
+    <MembersContext.Provider value={members}>
     <ShowMyShare.Provider value={showMyShare}>
     <div className="bg-card rounded-lg border">
-      <table role="table" className="w-full text-[13px]" aria-rowcount={modelRows.length + 1}>
+      <table
+        role="table"
+        className="w-full text-[13px]"
+        aria-rowcount={modelRows.length + 1}
+        style={amountCol ? ({ "--amount-col": `${amountCol}px` } as CSSProperties) : undefined}
+      >
         <thead role="rowgroup" className="bg-card sticky top-0 z-10 block border-b">
           {table.getHeaderGroups().map((group) => (
             <tr key={group.id} role="row" className={cn(GRID, "h-9 items-center px-3")}>
@@ -258,7 +332,8 @@ export function TransactionsTable({
                   <td
                     key={cell.id}
                     role="cell"
-                    className={cn("truncate px-2", cell.column.id === "amount" && "text-right")}
+                    // A name truncates; an amount never does (DEC-247).
+                    className={cn("px-2", cell.column.id === "amount" ? "text-right whitespace-nowrap" : "truncate")}
                   >
                     <table.FlexRender cell={cell} />
                   </td>
@@ -270,5 +345,6 @@ export function TransactionsTable({
       </table>
     </div>
     </ShowMyShare.Provider>
+    </MembersContext.Provider>
   );
 }

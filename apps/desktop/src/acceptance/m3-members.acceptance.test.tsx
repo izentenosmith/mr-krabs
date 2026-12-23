@@ -221,7 +221,8 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     const line = within(dialog).getByText("Revisa este campo");
     expect(line).toHaveClass("text-destructive", "text-xs");
     expect(line.querySelector("svg")).not.toBeNull();
-    expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus();
+    // Focus moves once saving ends and the radios are enabled again: a render after the error.
+    await waitFor(() => expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus());
   });
 
   it("H1 (F6): adding, the colour me holds is aria-disabled with its reason; choosing it does nothing and no swap is promised", async () => {

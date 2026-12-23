@@ -252,6 +252,8 @@ const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
 
 beforeEach(() => {
   vi.resetAllMocks(); // also drops a once-value an aborted test left queued
+  // M3: the dialog reads the members from app_bootstrap; none here, so no Compartir (U2).
+  api.app.bootstrap.mockResolvedValue({ household: null, members: [], me: null, settings: null, schemaVersion: 3 });
   api.account.list.mockResolvedValue(accounts);
   api.settings.get.mockResolvedValue({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "per_installment" });
   api.installment.preview.mockResolvedValue(preview("$627.000"));

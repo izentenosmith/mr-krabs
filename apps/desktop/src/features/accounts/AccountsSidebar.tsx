@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -176,56 +177,119 @@ function AccountGroup({
         {t(`accounts.group.${id}`)}
       </p>
       <ul>
-        {accounts.map(({ account, balance }) => {
-          const page = pageOf(account.id);
-          return (
-          <li key={account.id} className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2">
-            <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
-              {page ? (
-                <Link
-                  to="/cards/$accountId"
-                  params={{ accountId: page }}
-                  className="focus-visible:ring-ring/50 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
-                >
-                  {account.name}
-                </Link>
-              ) : (
-                <span className="truncate">{account.name}</span>
-              )}
-              {account.scope === "personal" && account.ownerMemberId && (
-                <OwnerMark owner={ownerOf(account.ownerMemberId)} />
-              )}
-              {account.scope === "personal" && (
-                <span className="text-scope-personal shrink-0">
-                  <UserIcon className="size-3.5" aria-hidden />
-                  <span className="sr-only">{t("accounts.personal")}</span>
-                </span>
-              )}
-              {account.isArchived && (
-                <span className="shrink-0">
-                  <ArchiveIcon className="size-3.5" aria-hidden />
-                  <span className="sr-only">{t("accounts.archived")}</span>
-                </span>
-              )}
-            </span>
-            <span className="text-sm tabular-nums">{balance.display}</span>
-            {/* Core creates and names "Por cobrar": it is never edited by hand (DEC-201 Q5). */}
-            {account.systemRole !== "receivable" && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                aria-label={t("accounts.edit", { name: account.name })}
-                onClick={() => onEdit(account.id)}
-              >
-                <PencilIcon />
-              </Button>
-            )}
-          </li>
-          );
-        })}
+        {accounts.map(({ account, balance }) => (
+          <AccountRow
+            key={account.id}
+            account={account}
+            balance={balance}
+            page={pageOf(account.id)}
+            ownerOf={ownerOf}
+            onEdit={onEdit}
+          />
+        ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * One account row (MASTER §5.1). A name that does not fit truncates with "…" and shows in full
+ * in a tooltip on row hover and on focus of the row's controls (DEC-247).
+ */
+function AccountRow({
+  account,
+  balance,
+  page,
+  ownerOf,
+  onEdit,
+}: AccountSummaryDto & {
+  page: string | undefined;
+  ownerOf: (memberId: string) => Owner | undefined;
+  onEdit: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const nameRef = useRef<HTMLElement | null>(null);
+  const setName = (el: HTMLElement | null) => {
+    nameRef.current = el;
+  };
+  const [hint, setHint] = useState({ hover: false, focus: false, truncated: false });
+  // Measured when the row is entered or takes focus: a name only shows in full when it is cut.
+  const fits = () => {
+    const el = nameRef.current;
+    return !el || el.scrollWidth <= el.clientWidth;
+  };
+  const showFull = (hint.hover || hint.focus) && hint.truncated;
+  return (
+    <li
+      className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2"
+      onMouseEnter={() => setHint((h) => ({ ...h, hover: true, truncated: !fits() }))}
+      onMouseLeave={() => setHint((h) => ({ ...h, hover: false }))}
+      onFocus={() => setHint((h) => ({ ...h, focus: true, truncated: !fits() }))}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false }));
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false }));
+      }}
+    >
+      <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
+        {/* Driven by the row alone: Radix's own trigger closes (leaving the name for the balance)
+            would hide it while the row is still hovered. */}
+        <Tooltip open={showFull}>
+          <TooltipTrigger asChild>
+            {page ? (
+              <Link
+                ref={setName}
+                to="/cards/$accountId"
+                params={{ accountId: page }}
+                className="focus-visible:ring-ring/50 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
+              >
+                {account.name}
+              </Link>
+            ) : (
+              <span ref={setName} className="truncate">
+                {account.name}
+              </span>
+            )}
+          </TooltipTrigger>
+          {/* Above the name: to its right it would cover the row's balance (DEC-247). */}
+          <TooltipContent side="top" align="start">
+            {account.name}
+          </TooltipContent>
+        </Tooltip>
+        {account.scope === "personal" && account.ownerMemberId && (
+          <OwnerMark owner={ownerOf(account.ownerMemberId)} />
+        )}
+        {account.scope === "personal" && (
+          <span className="text-scope-personal shrink-0">
+            <UserIcon className="size-3.5" aria-hidden />
+            <span className="sr-only">{t("accounts.personal")}</span>
+          </span>
+        )}
+        {account.isArchived && (
+          <span className="shrink-0">
+            <ArchiveIcon className="size-3.5" aria-hidden />
+            <span className="sr-only">{t("accounts.archived")}</span>
+          </span>
+        )}
+      </span>
+      {/* An amount never truncates (DEC-247): the name gives way. */}
+      <span className="shrink-0 text-sm whitespace-nowrap tabular-nums">{balance.display}</span>
+      {/* Core creates and names "Por cobrar": it is never edited by hand (DEC-201 Q5). */}
+      {account.systemRole !== "receivable" && (
+        <Button
+          variant="ghost"
+          size="icon"
+          // No width until the row is hovered or holds focus, still a Tab stop (DEC-250):
+          // the name gets that space.
+          className="h-6 w-0 overflow-hidden opacity-0 group-focus-within:w-6 group-focus-within:opacity-100 group-hover:w-6 group-hover:opacity-100 focus-visible:opacity-100"
+          aria-label={t("accounts.edit", { name: account.name })}
+          onClick={() => onEdit(account.id)}
+        >
+          <PencilIcon />
+        </Button>
+      )}
+    </li>
   );
 }
 
