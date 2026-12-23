@@ -208,14 +208,8 @@ impl App {
             let postings = self.store.postings_of(&entry_ids)?;
             let mut held_in: Option<&AccountRow> = None;
             for s in &chosen {
-                let account = postings
-                    .iter()
-                    .filter(|p| !p.deleted && p.entry_id == s.entry_id)
-                    .filter_map(|p| p.account_id.as_ref())
-                    .find_map(|a| receivables.get(a))
-                    .ok_or_else(|| {
-                        ApiError::internal(format!("friend share {} has no receivable leg", s.id))
-                    })?;
+                let of_entry = postings.iter().filter(|p| p.entry_id == s.entry_id);
+                let account = receivable_of(of_entry, &receivables, &s.id)?;
                 if let Some(a) = held_in
                     && a.id != account.id
                 {
@@ -479,15 +473,11 @@ fn receivables(
                 continue;
             };
             let entry = entry_of(entries, id)?;
-            let owner = legs
-                .get(id)
-                .into_iter()
-                .flatten()
-                .filter_map(|p| p.account_id.as_ref().and_then(|a| accounts.get(a)))
-                .find(|a| a.system_role.as_deref() == Some(RECEIVABLE))
-                .and_then(|a| a.owner_member_id.clone())
+            let owner = receivable_of(legs.get(id).into_iter().flatten(), accounts, &r.id)?
+                .owner_member_id
+                .clone()
                 .ok_or_else(|| {
-                    ApiError::internal(format!("friend share {} has no receivable leg", r.id))
+                    ApiError::internal(format!("receivable of share {} has no owner", r.id))
                 })?;
             let name = participants
                 .iter()
@@ -538,6 +528,21 @@ fn receivables(
             },
         )
         .collect()
+}
+
+/// The "Por cobrar" a shared entry's friend shares sit in: the account of its live receivable
+/// leg, among `accounts`. Every friend share has one (K1); its absence is an internal error.
+fn receivable_of<'p, 'a>(
+    postings: impl IntoIterator<Item = &'p PostingRow>,
+    accounts: &'a BTreeMap<String, AccountRow>,
+    share_id: &str,
+) -> Result<&'a AccountRow, ApiError> {
+    postings
+        .into_iter()
+        .filter(|p| !p.deleted)
+        .filter_map(|p| p.account_id.as_ref().and_then(|a| accounts.get(a)))
+        .find(|a| a.system_role.as_deref() == Some(RECEIVABLE))
+        .ok_or_else(|| ApiError::internal(format!("friend share {share_id} has no receivable leg")))
 }
 
 fn entry_of<'e>(
