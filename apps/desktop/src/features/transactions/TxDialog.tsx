@@ -100,6 +100,12 @@ export interface TxDialogProps {
   onCloseAutoFocus?: (event: Event) => void;
   /** Names a category by id, archived ones included, for the read-only summary. */
   categoryName?: (id: string) => string | undefined;
+  /**
+   * Opened by id (`/transactions?entryId=`, M3 U3): the title takes focus on open, and while
+   * `initial` is not loaded yet (edit mode) the same shell reads "Movimiento" / "Cargando…"
+   * (pages/transactions.md "Opening one entry by id").
+   */
+  focusTitle?: boolean;
 }
 
 /** Options in order, consecutive ones of the same root inside one `<optgroup>`. */
@@ -147,6 +153,8 @@ export function TxDialog(props: TxDialogProps) {
   // The read-only summary opens on "Cerrar" (DEC-109). Through Radix's open autofocus, not an
   // effect in the body: a child's effect would run before Radix records the opener to return to.
   const closeButton = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const loading = !!props.focusTitle && mode === "edit" && !initial;
   return (
     <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent
@@ -157,15 +165,29 @@ export function TxDialog(props: TxDialogProps) {
         className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
         onCloseAutoFocus={props.onCloseAutoFocus}
         onOpenAutoFocus={(e) => {
+          if (props.focusTitle) {
+            e.preventDefault();
+            return titleRef.current?.focus();
+          }
           if (!readOnly) return;
           e.preventDefault();
           closeButton.current?.focus();
         }}
       >
         <DialogHeader>
-          <DialogTitle>{t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}</DialogTitle>
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={props.focusTitle ? -1 : undefined}
+            className={props.focusTitle ? "focus-visible:outline-hidden" : undefined}
+          >
+            {loading ? t("settleUp.entryTitle") : t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}
+          </DialogTitle>
         </DialogHeader>
-        {readOnly ? (
+        {loading ? (
+          <p aria-busy className="text-muted-foreground text-sm">
+            {t("shell.loading")}
+          </p>
+        ) : readOnly ? (
           <ReadOnlyBody {...props} detail={initial!} onBusy={setBusy} closeRef={closeButton} />
         ) : (
           <TxForm {...props} onBusy={setBusy} />

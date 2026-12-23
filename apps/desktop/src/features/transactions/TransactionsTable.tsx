@@ -2,10 +2,12 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ArrowLeftRight, Check, CircleCheck, Clock } from "lucide-react";
+import { ArrowLeftRight, Check, CircleCheck, Clock, HandCoins } from "lucide-react";
 import type { LegStatus, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
 import { cn } from "@/lib/utils";
+
+import { isSettleEntry, reimbursedParticipantId } from "./settlement";
 
 export interface TransactionsTableProps {
   rows: TxRowDto[];
@@ -15,9 +17,13 @@ export interface TransactionsTableProps {
   onOpen: (row: TxRowDto) => void;
   /** Mío: a shared row adds "mi parte {display}" under its full amount (DEC-207). */
   showMyShare?: boolean;
+  /** A friend's name by id, for a reimbursement row without a description (DEC-242). */
+  participantName?: (id: string) => string | undefined;
 }
 
 const ShowMyShare = createContext(false);
+/** Names a friend by id, for a reimbursement Rust sent without a description (DEC-242). */
+const ParticipantName = createContext<(id: string) => string | undefined>(() => undefined);
 
 const ROW_HEIGHT = 36; // MASTER §4: table rows 36px.
 
@@ -40,9 +46,11 @@ function CategoryCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
   if (row.kind === "opening_balance") return <>{t("tx.openingBalance")}</>;
   if (row.kind === "transfer") {
+    // A settlement or a friend's reimbursement: HandCoins instead of ⇄ (transactions.md, DEC-242).
+    const Icon = isSettleEntry(row) ? HandCoins : ArrowLeftRight;
     return (
       <span className="text-muted-foreground inline-flex items-center gap-1">
-        <ArrowLeftRight aria-hidden className="size-3.5" />
+        <Icon aria-hidden className="size-3.5" />
         <span className="sr-only">{t("tx.transferTo")}</span>
         {row.counterAccountName}
       </span>
@@ -103,9 +111,13 @@ function AmountCell({ row }: { row: TxRowDto }) {
 /** The description; an installment purchase adds its number of installments. */
 function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
+  // A reimbursement reads "Reembolso de {nombre}" when Rust sent no description (DEC-242).
+  const nameOf = useContext(ParticipantName);
+  const friend = reimbursedParticipantId(row);
+  const participant = row.description === "" && friend ? nameOf(friend) : undefined;
   return (
     <>
-      {row.description}
+      {row.description || (participant ? t("settleUp.reimbursementDefault", { participant }) : "")}
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
@@ -141,6 +153,8 @@ const columns = column.columns([
 const GRID = "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_8rem]";
 
 /** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
+const noName = () => undefined;
+
 export function TransactionsTable({
   rows,
   hasMore,
@@ -148,6 +162,7 @@ export function TransactionsTable({
   onLoadMore,
   onOpen,
   showMyShare = false,
+  participantName = noName,
 }: TransactionsTableProps) {
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
   const modelRows = table.getRowModel().rows;
@@ -196,6 +211,7 @@ export function TransactionsTable({
 
   return (
     <ShowMyShare.Provider value={showMyShare}>
+    <ParticipantName.Provider value={participantName}>
     <div className="bg-card rounded-lg border">
       <table role="table" className="w-full text-[13px]" aria-rowcount={modelRows.length + 1}>
         <thead role="rowgroup" className="bg-card sticky top-0 z-10 block border-b">
@@ -269,6 +285,7 @@ export function TransactionsTable({
         </tbody>
       </table>
     </div>
+    </ParticipantName.Provider>
     </ShowMyShare.Provider>
   );
 }

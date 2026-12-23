@@ -75,6 +75,8 @@ function TransactionsRoutePage() {
         void navigate({ search: (prev) => ({ ...prev, accountId: id }), replace: options?.replace })
       }
       onClearDrillDown={() => void navigate({ search: (prev) => ({ accountId: prev.accountId }), replace: true })}
+      entryId={search.entryId}
+      onEntryDone={() => void navigate({ search: (prev) => ({ ...prev, entryId: undefined }), replace: true })}
     />
   );
 }
