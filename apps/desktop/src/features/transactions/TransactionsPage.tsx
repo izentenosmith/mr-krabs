@@ -11,6 +11,7 @@ import {
   type TxRowDto,
 } from "@mr-krabs/api-client";
 
+import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
 import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
@@ -47,9 +48,12 @@ export interface DrillDown {
 
 export interface TransactionsPageProps {
   accountId?: string;
+  /** The member filter (`?memberId=`, DEC-201 Q6): entries attributed to that member. */
+  memberId?: string;
   filter?: TxFilter;
   drillDown?: DrillDown;
   onAccountIdChange: (accountId: string | undefined, options?: { replace?: boolean }) => void;
+  onMemberIdChange?: (memberId: string | undefined, options?: { replace?: boolean }) => void;
   /** Removes the drill-down from the URL, keeping the account filter (DEC-61). */
   onClearDrillDown?: () => void;
   /** `?entryId=`: open that entry's dialog over the list (the link from Liquidar cuentas, M3 U3). */
@@ -73,9 +77,11 @@ type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto; byI
 
 export function TransactionsPage({
   accountId,
+  memberId,
   filter = NO_FILTER,
   drillDown,
   onAccountIdChange,
+  onMemberIdChange,
   onClearDrillDown,
   entryId,
   onEntryDone,
@@ -95,8 +101,17 @@ export function TransactionsPage({
   useEffect(() => {
     lastOpen.current += 1;
   }, [view]);
-  const { accountOptions, budgetMode, categories, trees, treesSettled, support, supportFailure } =
+  const { accountOptions, budgetMode, categories, household, trees, treesSettled, support, supportFailure } =
     useTxDialogData(view);
+  const members = household.status === "ready" ? household.members : undefined;
+  // With one member there is no member filter (DEC-201 Q6): their id is dropped like an unknown one.
+  const member =
+    memberId === undefined || (members?.length ?? 0) < 2
+      ? undefined
+      : members?.find((m) => m.id === memberId)?.displayName;
+  const unknownMember = memberId !== undefined && members !== undefined && member === undefined;
+  // An unknown member id is never sent: the list asks for everyone while the URL drops it (below).
+  const listMemberId = unknownMember ? undefined : memberId;
   const filterAccounts = useQuery(accountsListQuery("combined"));
   const filterOptions = useMemo(() => filterAccounts.data?.map((a) => a.account) ?? [], [filterAccounts.data]);
   // A row the lens lists may sit partly on an account outside it (a transfer between my
@@ -110,9 +125,9 @@ export function TransactionsPage({
     return missing.length ? [...accountOptions, ...missing] : accountOptions;
   }, [edited, accountOptions, filterOptions]);
   const list = useInfiniteQuery({
-    queryKey: [...txListKey, { view, accountId, ...filter }],
+    queryKey: [...txListKey, { view, accountId, memberId: listMemberId, ...filter }],
     queryFn: ({ pageParam }) =>
-      api.tx.list({ view, accountId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
+      api.tx.list({ view, accountId, memberId: listMemberId, ...filter, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -145,7 +160,10 @@ export function TransactionsPage({
         : firstLoad(trees.expense) || firstLoad(trees.income)
           ? undefined
           : t("tx.someCategory");
-  const lineShown = !!onClearDrillDown && (categoryId !== undefined ? category !== undefined : period !== undefined);
+  const drillShown = categoryId !== undefined ? category !== undefined : period !== undefined;
+  // A category still being named hides the whole line, so the member alone never understates it.
+  const drillWaiting = categoryId !== undefined && category === undefined;
+  const lineShown = !!onClearDrillDown && !drillWaiting && (drillShown || member !== undefined);
   const clearDrillDown = () => {
     onClearDrillDown?.();
     title.current?.focus(); // the line goes away: focus isn't lost with it
@@ -163,6 +181,10 @@ export function TransactionsPage({
   useEffect(() => {
     if (unknownAccount) onAccountIdChange(undefined, { replace: true });
   }, [unknownAccount, onAccountIdChange]);
+  // The same for a member id the household doesn't have.
+  useEffect(() => {
+    if (unknownMember) onMemberIdChange?.(undefined, { replace: true });
+  }, [unknownMember, onMemberIdChange]);
 
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
   const txDelete = useTxDelete();
@@ -260,11 +282,15 @@ export function TransactionsPage({
     void refresh();
   };
 
-  const remove = (key: number, id: string) =>
-    txDelete.remove(id, () => {
-      focusAfter.arm(id, focusNuevo);
-      close(key, true);
-    });
+  const remove = (key: number, detail: TxDetailDto) =>
+    txDelete.remove(
+      detail.id,
+      () => {
+        focusAfter.arm(detail.id, focusNuevo);
+        close(key, true);
+      },
+      !!detail.split,
+    );
 
   return (
     <section ref={section} data-lens-region className="flex min-h-0 flex-1 flex-col gap-4">
@@ -284,12 +310,35 @@ export function TransactionsPage({
           <option value="">{t("tx.allAccounts")}</option>
           <AccountOptions accounts={filterOptions} />
         </select>
+        {members && members.length > 1 && onMemberIdChange && (
+          <>
+            <label htmlFor="tx-member" className="sr-only">
+              {t("tx.member.filter")}
+            </label>
+            <select
+              id="tx-member"
+              value={memberId ?? ""}
+              onChange={(e) => onMemberIdChange(e.target.value || undefined)}
+              className="border-input focus-visible:ring-ring/50 h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+            >
+              <option value="">{t("tx.member.all")}</option>
+              <MemberOptions members={members} />
+            </select>
+          </>
+        )}
         <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}
         </Button>
       </header>
-      {lineShown && <DrillDownLine category={category} period={period} onClear={clearDrillDown} />}
+      {lineShown && (
+        <DrillDownLine
+          category={drillShown ? category : undefined}
+          period={drillShown ? period : undefined}
+          member={member}
+          onClear={clearDrillDown}
+        />
+      )}
       {supportFailure && !notAvailable && (
         // One alert for every failed load; its retry retries them all (F43).
         <LoadError
@@ -310,6 +359,12 @@ export function TransactionsPage({
         supportFailure ? null : (
           <LoadError error={list.error} onRetry={() => void list.refetch()} />
         )
+      ) : rows.length === 0 && member !== undefined ? (
+        <StateBlock icon={Inbox} title={t("tx.member.noRows")}>
+          <Button variant="ghost" size="sm" onClick={clearDrillDown}>
+            {t("tx.clearFilter")}
+          </Button>
+        </StateBlock>
       ) : rows.length === 0 ? (
         <StateBlock icon={Inbox} title={t("tx.emptyTitle")} body={t("tx.emptyBody")} />
       ) : (
@@ -319,6 +374,7 @@ export function TransactionsPage({
           loadingMore={list.isFetchingNextPage}
           onLoadMore={() => void loadMore()}
           onOpen={(row) => void open(row)}
+          members={members}
           showMyShare={view === "personal"}
           participantName={participantName}
         />
@@ -334,10 +390,11 @@ export function TransactionsPage({
           accounts={dialogAccounts}
           categories={categories}
           budgetMode={budgetMode}
+          household={household}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
-          onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!.id) : undefined}
+          onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
         />
       )}
     </section>

@@ -622,14 +622,7 @@ mod tests {
             .collect()
     }
 
-    /// The M3 commands K2 builds (settle-up); K1's are implemented (REQ-205–209).
-    const K2_COMMANDS: [&str; 3] = [
-        "settle_up_summary",
-        "settlement_create",
-        "reimbursement_create",
-    ];
-
-    /// REQ-200 tracer: an M3 command is catalogued; K1's answer, K2's are still stubs.
+    /// REQ-200 tracer: an M3 command is catalogued and answers.
     #[test]
     fn participant_list_is_catalogued_and_implemented() {
         assert!(COMMANDS.contains(&"participant_list"));
@@ -637,27 +630,23 @@ mod tests {
         assert_eq!(list, json!([]));
     }
 
-    /// REQ-200: K2's commands, given valid documented arguments (unknown ids included),
-    /// answer NOT_IMPLEMENTED before any lookup — never NOT_FOUND — and write nothing, before
-    /// onboarding and after; K1's never answer NOT_IMPLEMENTED (REQ-205–209).
+    /// REQ-200, REQ-205–210: no M3 command answers NOT_IMPLEMENTED; K2's writes, given
+    /// unknown ids, are refused and write nothing, before onboarding and after.
     #[test]
-    fn k2_commands_answer_not_implemented_and_write_nothing() {
+    fn m3_commands_are_implemented_and_unknown_ids_write_nothing() {
         assert_eq!(m3_calls().len(), 8);
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
             for (name, args) in m3_calls() {
                 let at = m3_row_counts(&app);
                 let r = dispatch(&mut app, name, args);
-                if K2_COMMANDS.contains(&name) {
-                    let e = r.unwrap_err();
-                    assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
-                    // A stub writes nothing, before onboarding and after (F31).
+                assert!(
+                    !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
+                    "{name}: {r:?}"
+                );
+                if matches!(name, "settlement_create" | "reimbursement_create") {
+                    assert!(r.is_err(), "{name}: {r:?}");
                     assert_eq!(m3_row_counts(&app), at, "{name} wrote");
-                } else {
-                    assert!(
-                        !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
-                        "{name}: {r:?}"
-                    );
                 }
             }
             if before[1] == 0 {
@@ -673,13 +662,15 @@ mod tests {
         let mut app = household_app();
         for name in M3_NO_ARGS {
             for args in [json!({}), json!({ "anything": 1 })] {
-                let r = dispatch(&mut app, name, args);
-                // K1's answers; K2's settle-up is still a stub (F32).
-                if K2_COMMANDS.contains(&name) {
-                    let e = r.unwrap_err();
-                    assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                let r = dispatch(&mut app, name, args).unwrap();
+                // Settle-up of a new household is empty (REQ-210).
+                if name == "settle_up_summary" {
+                    assert_eq!(
+                        r,
+                        json!({ "balances": [], "entries": [], "receivables": [] })
+                    );
                 } else {
-                    assert_eq!(r.unwrap(), json!([]), "{name}");
+                    assert_eq!(r, json!([]), "{name}");
                 }
             }
         }

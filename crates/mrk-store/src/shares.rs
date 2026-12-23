@@ -2,6 +2,7 @@
 //! carry some of them (DEC-200 Q3, DEC-201 Q5). Rows only; the split rules live in
 //! `mrk-domain::share` and every write is logged (ADR-0010).
 
+use crate::reports::{SHARE_COLS, share_row};
 use crate::{EntryShareRow, Result, Store, Visibility, Write};
 
 /// A friend outside the household (`external_participant`).
@@ -47,6 +48,19 @@ impl Store {
         Ok(rows)
     }
 
+    /// The live shares a reimbursement closed: those whose `settled_entry_id` is one of
+    /// `entry_ids` (DEC-201 Q5), by settling entry and share id. Chunked like `postings_of`.
+    pub fn shares_settled_by(&self, entry_ids: &[String]) -> Result<Vec<EntryShareRow>> {
+        self.rows_by_ids(
+            &format!(
+                "SELECT {SHARE_COLS} FROM entry_share s WHERE s.settled_entry_id IN ({{ids}}) \
+                 AND s.deleted = 0 ORDER BY s.settled_entry_id, s.id"
+            ),
+            entry_ids,
+            share_row,
+        )
+    }
+
     /// Live participants, by id.
     pub fn participants(&self) -> Result<Vec<ParticipantRow>> {
         let mut stmt = self
@@ -85,6 +99,23 @@ impl Write<'_> {
     /// Soft-deletes a share (an edit replaces the split, DEC-203 Q11 (2)).
     pub fn delete_share(&self, id: &str, visibility: Visibility) -> Result<()> {
         self.update("entry_share", id, visibility, &[("deleted", &true)])
+    }
+
+    /// Closes a friend's share with the reimbursement `settled_by`, or reopens it with `None`
+    /// (DEC-201 Q5, DEC-244); logged as a change of that field.
+    pub fn set_share_settled(
+        &self,
+        id: &str,
+        settled_by: Option<&str>,
+        visibility: Visibility,
+    ) -> Result<()> {
+        let settled: Option<String> = settled_by.map(str::to_owned);
+        self.update(
+            "entry_share",
+            id,
+            visibility,
+            &[("settled_entry_id", &settled)],
+        )
     }
 
     pub fn insert_participant(&self, p: &ParticipantRow) -> Result<()> {

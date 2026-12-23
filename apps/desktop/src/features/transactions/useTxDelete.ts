@@ -31,11 +31,16 @@ export function useTxDelete() {
     void refresh();
   };
 
-  /** Deletes `id`; on success `onDeleted` runs (arm focus, close the dialog) before the refresh. */
-  const remove = async (id: string, onDeleted: () => void) => {
+  /**
+   * Deletes `id`; on success `onDeleted` runs (arm focus, close the dialog) before the refresh.
+   * `inDialog`: a refusal is thrown back for the dialog to show (an entry with shares,
+   * transactions.md "Reimbursed external share") instead of a toast.
+   */
+  const remove = async (id: string, onDeleted: () => void, inDialog = false) => {
     try {
       await api.tx.delete(id);
     } catch (raw) {
+      if (inDialog) throw raw;
       toastError(raw); // the dialog stays open, nothing changed
       return;
     }

@@ -30,7 +30,9 @@ use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 pub(crate) const DESCRIPTION_MAX: usize = 500;
 pub(crate) const MEMO_MAX: usize = 2_000;
-const REGULAR: &str = "regular";
+pub(crate) const REGULAR: &str = "regular";
+/// `journal_entry.kind` of a settlement between members (DEC-201 Q4): a transfer.
+pub(crate) const SETTLEMENT: &str = "settlement";
 /// `journal_entry.kind` of an FX exchange (DEC-104 Q10): four legs, read-only once saved.
 const FX_EXCHANGE: &str = "fx_exchange";
 const LIMIT_DEFAULT: u32 = 100;
@@ -44,9 +46,9 @@ const MINUS: char = '\u{2212}';
 pub(crate) struct Checked {
     tx: NewTx,
     pub(crate) entry: JournalEntry,
-    date: String,
-    description: String,
-    memo: String,
+    pub(crate) date: String,
+    pub(crate) description: String,
+    pub(crate) memo: String,
 }
 
 impl App {
@@ -180,6 +182,11 @@ impl App {
             if entry.kind == FX_EXCHANGE || matches!(input, NewTxInput::FxExchange(_)) {
                 return Err(not_editable());
             }
+            // A settlement or a reimbursement is deleted and recorded again, never edited
+            // (pages/transactions.md, K2).
+            if entry.kind == SETTLEMENT || self.is_reimbursement(&entry, &stored)? {
+                return Err(recorded_again());
+            }
             // The header is checked even when the legs don't change (X-6 F15).
             let c = check_input(&input)?;
             let ctx = self.ledger_context(&c.entry.postings())?;
@@ -297,7 +304,9 @@ impl App {
             {
                 return Err(reimbursed());
             }
-            self.set_deleted(&entry, &legs, true)
+            // Deleting a reimbursement reopens the shares it closed (DEC-203 Q11 (3), DEC-244).
+            let reopened = self.store.shares_settled_by(std::slice::from_ref(&id))?;
+            self.set_deleted(&entry, &legs, true, &reopened)
         })
     }
 
@@ -308,6 +317,13 @@ impl App {
                 return Ok(());
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
+            // Its shares were reopened when it was deleted: it is recorded again (DEC-244).
+            if self.is_reimbursement(&entry, &legs)? {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "a deleted reimbursement is recorded again, not restored",
+                ));
+            }
             if entry.kind == INSTALLMENT_PURCHASE {
                 self.check_installment_restorable(&entry.id)?;
                 // A shared installment purchase is a shared expense like any other: its card
@@ -319,14 +335,14 @@ impl App {
                 {
                     self.ensure_payer_still_owns(&entry, card)?;
                 }
-                return self.set_deleted(&entry, &legs, false);
+                return self.set_deleted(&entry, &legs, false, &[]);
             }
             if entry.kind == FX_EXCHANGE {
                 let x = FxExchange::of_legs(&legs).map_err(internal)?;
                 let postings = x.postings().map_err(internal)?;
                 x.validate(&self.ledger_context(&postings)?)
                     .map_err(|e| fx_error(None, e))?;
-                return self.set_deleted(&entry, &legs, false);
+                return self.set_deleted(&entry, &legs, false, &[]);
             }
             // The accounts and category may have changed since: the entry must still be one
             // that could be written today.
@@ -347,7 +363,10 @@ impl App {
                 .map_err(|e| tx_error(None, e))?;
             self.check_category(&journal, true)?;
             self.ensure_payer_still_owns(&entry, &account.posting.leg)?;
-            self.set_deleted(&entry, &legs, false)
+            if entry.kind == SETTLEMENT {
+                self.check_settlement_restorable(&entry, &folded)?;
+            }
+            self.set_deleted(&entry, &legs, false, &[])
         })
     }
 
@@ -452,12 +471,15 @@ impl App {
         Ok((entry, legs))
     }
 
-    /// Soft-deletes or restores the entry and its postings in one transaction (FR-TX-08).
+    /// Soft-deletes or restores the entry and its postings in one transaction (FR-TX-08);
+    /// `reopened` are the friend shares a deleted reimbursement closed, reopened in the same
+    /// write (DEC-244).
     fn set_deleted(
         &self,
         entry: &EntryRow,
         legs: &[StoredLeg],
         deleted: bool,
+        reopened: &[EntryShareRow],
     ) -> Result<(), ApiError> {
         let postings: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
         let vis = self.visibility(&postings)?;
@@ -469,6 +491,10 @@ impl App {
             .filter(|p| legs.iter().any(|l| l.id == p.id))
             .collect();
         let receivables = self.receivable_ids()?;
+        let mut share_vis = Vec::with_capacity(reopened.len());
+        for s in reopened {
+            share_vis.push((s.id.as_str(), self.entry_visibility(&s.entry_id)?));
+        }
         let mut archived_receivables = Vec::new();
         for p in &rows {
             if let Some(a) = p.account_id.as_ref().filter(|a| receivables.contains(a))
@@ -496,6 +522,9 @@ impl App {
             }
             if entry.kind == INSTALLMENT_PURCHASE {
                 self.set_plan_deleted(w, &entry.id, deleted, vis)?;
+            }
+            for (share, v) in &share_vis {
+                w.set_share_settled(share, None, *v)?;
             }
             // A restored friend split brings its "Por cobrar" back, as a new split does: no
             // live leg stays on an archived account (F13).
@@ -616,6 +645,12 @@ impl App {
         for s in self.store.entry_shares_of(entry_ids)? {
             shares.entry(s.entry_id.clone()).or_default().push(s);
         }
+        let mut reimbursed = BTreeMap::new();
+        for s in self.store.shares_settled_by(entry_ids)? {
+            if let (Some(by), Some(friend)) = (s.settled_entry_id, s.participant_id) {
+                reimbursed.entry(by).or_insert(friend);
+            }
+        }
         Ok(Names {
             accounts: self
                 .store
@@ -632,6 +667,7 @@ impl App {
             receivables: self.receivable_ids()?.into_iter().collect(),
             shares,
             me: self.store.local_member_id()?,
+            reimbursed,
         })
     }
 
@@ -719,7 +755,7 @@ impl App {
 
     /// Run inside a write, after it: every balance must still be representable, or the write
     /// rolls back (F1). The reads see the transaction's own rows (one connection).
-    fn ensure_balances(&self, has_input: bool) -> Result<(), ApiError> {
+    pub(crate) fn ensure_balances(&self, has_input: bool) -> Result<(), ApiError> {
         match self.balances() {
             Ok(_) => Ok(()),
             Err(e) if has_input && e.code == ErrorCode::Validation => {
@@ -843,6 +879,14 @@ impl App {
                 .as_ref()
                 .is_some_and(|a| receivables.contains(a))
         };
+        // A reimbursement (X-210, K1 F43): one receivable leg and one other account leg, no
+        // category leg. It is never edited, so its deleted legs are exactly its legs.
+        if !rows.iter().any(|p| p.leg == "category")
+            && rows.iter().filter(|p| is_receivable(p)).count() == 1
+            && rows.iter().filter(|p| !is_receivable(p)).count() == 1
+        {
+            return Ok(rows);
+        }
         let (receivable, mut legs): (Vec<&PostingRow>, Vec<&PostingRow>) =
             rows.into_iter().partition(|p| is_receivable(p));
         let shares = self.store.shares_of_entry(id)?;
@@ -879,6 +923,7 @@ impl App {
                 attributed_member_id: None,
                 split: None,
                 is_settlement: false,
+                reimbursed_participant_id: None,
             });
         }
         let legs = self.folded(&legs)?;
@@ -895,6 +940,7 @@ impl App {
         } else {
             abs(account.posting.amount)?
         };
+        let reimbursed_participant_id = self.reimbursed_participant(&entry.id)?;
         Ok(TxDetailDto {
             id: entry.id,
             kind,
@@ -919,8 +965,51 @@ impl App {
             payer_member_id: entry.payer_member_id.clone(),
             attributed_member_id: entry.attributed_member_id.clone(),
             split,
-            is_settlement: false,
+            is_settlement: entry.kind == SETTLEMENT,
+            reimbursed_participant_id,
         })
+    }
+
+    /// The friend whose shares the entry closed, when it is a live reimbursement (DEC-242).
+    fn reimbursed_participant(&self, entry_id: &str) -> Result<Option<String>, ApiError> {
+        Ok(self
+            .store
+            .shares_settled_by(&[entry_id.to_owned()])?
+            .into_iter()
+            .find_map(|s| s.participant_id))
+    }
+
+    /// A friend's reimbursement (DEC-201 Q5): a regular entry of two account legs, one of them
+    /// on a "Por cobrar" account, and no category leg. Users cannot post to a "Por cobrar"
+    /// (F2), so nothing else has that shape.
+    pub(crate) fn is_reimbursement(
+        &self,
+        entry: &EntryRow,
+        legs: &[StoredLeg],
+    ) -> Result<bool, ApiError> {
+        if entry.kind != REGULAR || legs.len() != 2 {
+            return Ok(false);
+        }
+        let receivables = self.receivable_ids()?;
+        let accounts: Vec<&str> = legs.iter().filter_map(|l| account_of(&l.posting)).collect();
+        Ok(accounts.len() == 2
+            && accounts
+                .iter()
+                .filter(|a| receivables.iter().any(|r| r == *a))
+                .count()
+                == 1)
+    }
+
+    /// The change-log visibility of an entry's live rows (its shares follow it, K1).
+    pub(crate) fn entry_visibility(&self, entry_id: &str) -> Result<Visibility, ApiError> {
+        let postings = self
+            .store
+            .entry_postings(entry_id)?
+            .iter()
+            .filter(|p| !p.deleted)
+            .map(|p| Ok(stored_leg(p)?.posting))
+            .collect::<Result<Vec<Posting>, ApiError>>()?;
+        self.visibility(&postings)
     }
 }
 
@@ -934,6 +1023,8 @@ pub(crate) struct Names {
     pub(crate) shares: BTreeMap<String, Vec<EntryShareRow>>,
     /// This device's member, whose share a row shows (DEC-207).
     pub(crate) me: Option<String>,
+    /// The friend each shown reimbursement paid back, by its entry id (DEC-242).
+    pub(crate) reimbursed: BTreeMap<String, String>,
 }
 
 impl Names {
@@ -1039,8 +1130,9 @@ pub(crate) fn tx_row(
         payer_member_id: entry.payer_member_id.clone(),
         attributed_member_id: entry.attributed_member_id.clone(),
         is_shared: names.is_shared(&entry.id),
-        is_settlement: false,
+        is_settlement: entry.kind == SETTLEMENT,
         my_share: names.my_share(&entry.id)?,
+        reimbursed_participant_id: names.reimbursed.get(&entry.id).cloned(),
     })
 }
 
@@ -1099,6 +1191,7 @@ fn installment_row(
         is_shared: names.is_shared(&entry.id),
         is_settlement: false,
         my_share: names.my_share(&entry.id)?,
+        reimbursed_participant_id: None,
     })
 }
 
@@ -1171,6 +1264,14 @@ fn account_of(p: &Posting) -> Option<&str> {
         Leg::Account(a) => Some(a.as_str()),
         _ => None,
     }
+}
+
+/// A settlement or reimbursement is changed by deleting and recording it again (K2).
+fn recorded_again() -> ApiError {
+    ApiError::new(
+        ErrorCode::Validation,
+        "a settlement or reimbursement cannot be edited: delete it and record it again",
+    )
 }
 
 fn reimbursed() -> ApiError {

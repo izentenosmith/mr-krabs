@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import type { BreakdownDto } from "@mr-krabs/api-client";
+import type { BreakdownDto, MemberDto } from "@mr-krabs/api-client";
 
 import { DrillDownLink } from "@/components/report/DrillDownLink";
 import { ReportAmount, isNegative } from "@/components/report/ReportAmount";
@@ -11,13 +11,26 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
  * largest first. A table whose every value is labelled, so no legend or tooltip (MASTER §8).
  * The bar's length is `share.bp` handed to CSS: TS does no arithmetic.
  */
-export function SpendingByGroup({ spending, month }: { spending: BreakdownDto; month: string }) {
+export function SpendingByGroup({
+  spending,
+  month,
+  member,
+}: {
+  spending: BreakdownDto;
+  month: string;
+  /** The member the card is filtered by (dashboard.md "Member filter"); none for everyone. */
+  member?: MemberDto;
+}) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const groups = spending.rows.filter((r) => r.category.depth === 0);
   return (
     <table className="w-full text-sm">
-      <caption className="sr-only">{t("dashboard.spendingCaption", { month: names.inText(month) })}</caption>
+      <caption className="sr-only">
+        {member
+          ? t("dashboard.spendingCaptionBy", { member: member.displayName, month: names.inText(month) })
+          : t("dashboard.spendingCaption", { month: names.inText(month) })}
+      </caption>
       <thead className="sr-only">
         <tr>
           <th scope="col">{t("dashboard.group")}</th>
@@ -32,7 +45,7 @@ export function SpendingByGroup({ spending, month }: { spending: BreakdownDto; m
             <tr key={category.id} className="h-9">
               <th scope="row" className="w-[180px] max-w-[180px] truncate pr-3 text-left font-normal" title={category.name}>
                 <DrillDownLink
-                  search={{ categoryId: category.id, month }}
+                  search={{ categoryId: category.id, month, ...(member ? { memberId: member.id } : {}) }}
                   label={t("dashboard.groupLink", { group: category.name, month: names.inText(month) })}
                   focusable
                 >
