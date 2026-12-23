@@ -75,14 +75,61 @@ const GOLDEN_PERSONAL: &str = concat!(
     "2026-11-10;Gasto;Café;Cuenta personal;Comida › Supermercado;;-7000;CLP;;Liquidado;;;;;;\r\n",
 );
 
-/// DEC-912 as the test's oracle: a text field starting with `=`, `+`, `-`, `@`, TAB or CR
-/// gets a leading `'`.
+/// The characters a spreadsheet reads as the start of a formula (DEC-912).
+const TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+
+/// DEC-912 and DEC-919 as the test's oracle: a text field starting with a trigger gets a
+/// leading `'`, and so does every trigger that follows a comma.
 fn neutral(text: &str) -> String {
-    if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{text}")
-    } else {
-        text.to_owned()
+    let mut out = text.to_owned();
+    for t in TRIGGERS {
+        out = out.replace(&format!(",{t}"), &format!(",'{t}"));
     }
+    if text.starts_with(TRIGGERS) {
+        format!("'{out}")
+    } else {
+        out
+    }
+}
+
+/// The cells a reader splitting on commas sees in `text` that begin right after a comma: it
+/// honours a `"` only at the start of a cell, and ends a record at a line break (F17).
+fn cells_after_a_comma(text: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let (mut cell, mut quoted, mut at_start, mut after_comma) = (String::new(), false, true, false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            if c == '"' && chars.peek() == Some(&'"') {
+                chars.next();
+                cell.push('"');
+            } else if c == '"' {
+                quoted = false;
+            } else {
+                cell.push(c);
+            }
+            continue;
+        }
+        if at_start && c == '"' {
+            quoted = true;
+            at_start = false;
+            continue;
+        }
+        if c == ',' || c == '\n' {
+            if after_comma {
+                cells.push(std::mem::take(&mut cell));
+            }
+            cell.clear();
+            (at_start, after_comma) = (true, c == ',');
+            continue;
+        }
+        at_start = false;
+        cell.push(c);
+    }
+    if after_comma {
+        cells.push(cell);
+    }
+    cells
 }
 
 /// The file compared byte for byte with a golden constant (shown as text when they differ).
@@ -925,11 +972,15 @@ async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
     assert!(raw.contains(";plano e1;"), "a plain field is quoted");
     assert!(raw.contains(";\"pan; leche\";"));
     assert!(raw.contains(";\"dijo \"\"hola\"\"\";"));
-    // DEC-918: a comma-separator reader keeps a text field with a comma in one cell.
-    assert!(
-        raw.contains(";\"Almuerzo,=1+1\";"),
-        "a text field with a comma is bare"
-    );
+    // DEC-918 quotes a text field with a comma; DEC-919 neutralises a trigger after the comma,
+    // so a reader splitting on commas finds no cell that starts a formula (F17).
+    assert!(raw.contains(";\"Almuerzo,'=1+1\";"), "{raw}");
+    for cell in cells_after_a_comma(&raw) {
+        assert!(
+            !cell.starts_with(TRIGGERS),
+            "a comma reader gets the cell {cell:?}"
+        );
+    }
     for d in ["'=1+1", "'+56 9 1234", "'-guion", "'@arroba"] {
         assert!(raw.contains(&format!(";{d};")), "{d:?} not neutralised");
     }

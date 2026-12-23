@@ -315,14 +315,25 @@ fn status_word(status: LegStatus) -> &'static str {
 }
 
 /// DEC-912: a text field a spreadsheet would read as a formula gets a leading `'`; DEC-917
-/// extends it to the member names.
+/// extends it to the member names, DEC-919 to a trigger right after a comma.
 fn neutral(text: &str) -> String {
-    if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{text}")
-    } else {
-        text.to_owned()
+    let mut out = String::with_capacity(text.len() + 1);
+    if text.starts_with(TRIGGERS) {
+        out.push('\'');
     }
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        // DEC-919: a reader splitting on commas starts a cell after each one (F17).
+        if c == ',' && chars.peek().is_some_and(|next| TRIGGERS.contains(next)) {
+            out.push('\'');
+        }
+    }
+    out
 }
+
+/// The characters a spreadsheet reads as the start of a formula (DEC-912).
+const TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
 /// RFC 4180: a field holding `;`, `"`, CR or LF is quoted, its quotes doubled; so is a text
 /// field holding `,` (DEC-918), which a reader splitting on commas would otherwise cut into
@@ -453,10 +464,34 @@ mod tests {
         let csv = to_csv(&[r], &CategoryTree::new(&[]), &BTreeMap::new()).unwrap();
         let line = csv.lines().nth(1).unwrap();
         assert!(
-            line.contains(";\"Almuerzo,=1+1\";\"Caja, chica\";"),
+            line.contains(";\"Almuerzo,'=1+1\";\"Caja, chica\";"),
             "{line}"
         );
         assert!(line.contains(";-12,50;USD;"), "{line}");
+    }
+
+    /// DEC-919 (F17): every trigger right after a comma in a text field gets a `'`, so a
+    /// reader splitting on commas starts no cell with a formula; DEC-912's lead `'` stays.
+    #[test]
+    fn a_trigger_after_a_comma_is_neutralised() {
+        for (text, field) in [
+            ("Almuerzo,=1+1", "\"Almuerzo,'=1+1\""),
+            ("=a,+b,-c,@d", "\"'=a,'+b,'-c,'@d\""),
+            ("a,\tb", "\"a,'\tb\""),
+            ("a,\rb", "\"a,'\rb\""),
+            ("1,5 kilos, a $2.000", "\"1,5 kilos, a $2.000\""),
+        ] {
+            let r = TxRowDto {
+                description: text.into(),
+                ..row()
+            };
+            let csv = to_csv(&[r], &CategoryTree::new(&[]), &BTreeMap::new()).unwrap();
+            let record = csv.split("\r\n").nth(1).unwrap();
+            assert!(
+                record.starts_with(&format!("2026-11-03;Gasto;{field};Cuenta;")),
+                "{text:?} → {record:?}"
+            );
+        }
     }
 
     /// DEC-912 (F11): a text field starting with TAB or CR also reads with a leading `'`.
