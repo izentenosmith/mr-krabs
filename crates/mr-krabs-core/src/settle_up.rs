@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
-    Leg, LegStatus, Net, Participant, Posting, Settlement, Share, ShareError, SharedEntry,
+    Leg, LegStatus, Net, Participant, Posting, Scope, Settlement, Share, ShareError, SharedEntry,
     StoredLeg, settle_up, validate_balanced, validate_civil_date, validate_settlement,
 };
 use mrk_money::Money;
@@ -568,7 +568,7 @@ fn as_validation(mut e: ApiError) -> ApiError {
 
 /// A settlement rule's refusal on the field it concerns (settle-up.md, Registrar pago).
 fn settlement_error(e: ShareError, from: &AccountRow) -> ApiError {
-    let from_personal = from.scope == "personal" && from.owner_member_id.is_some();
+    let from_personal = matches!(paying_scope(from), Scope::Personal { .. });
     let target = match &e {
         ShareError::SettlementNotPersonal if !from_personal => {
             Some(("fromAccountId", "notPersonal"))
