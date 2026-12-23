@@ -275,15 +275,12 @@ fn push_record(out: &mut String, fields: impl IntoIterator<Item = Field>) {
         }
         let (f, quote) = match field {
             Field::Text(t) => {
-                let q = t.contains([';', '"', '\r', '\n', ',']);
+                let q = t.contains(',');
                 (t, q)
             }
-            Field::Value(v) => {
-                let q = v.contains([';', '"', '\r', '\n']);
-                (v, q)
-            }
+            Field::Value(v) => (v, false),
         };
-        if quote {
+        if quote || f.contains([';', '"', '\r', '\n']) {
             out.push('"');
             out.push_str(&f.replace('"', "\"\""));
             out.push('"');
