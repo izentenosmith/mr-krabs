@@ -12,6 +12,7 @@ fake_gh() {
   cat >"$T/bin/gh" <<EOF
 #!/bin/bash
 { for a in "\$@"; do printf '%s\n' "\$a"; done; echo --; } >>"$T/gh.log"
+if [ "\$1 \$2" = "release view" ]; then exit "\${FAKE_RELEASE_EXISTS:-1}"; fi
 if [ "\$1" = api ]; then
   case "\$2" in repos/*/commits/*) echo "\$FAKE_TAG_SHA"; exit 0 ;; esac
   exit 1
@@ -22,8 +23,8 @@ EOF
   : >"$T/gh.log"
 }
 
-draft() { # <tag> <dist> [tag sha]
-  FAKE_TAG_SHA="${3:-$BUILT}" GH_REPO=owner/repo PATH="$T/bin:$PATH" run "$DRAFT" "$1" 1.2.3 "$BUILT" "$2"
+draft() { # <tag> <dist> [tag sha] [signing mode]
+  FAKE_TAG_SHA="${3:-$BUILT}" GH_REPO=owner/repo PATH="$T/bin:$PATH" run "$DRAFT" "$1" 1.2.3 "$BUILT" "$2" "${4:-adhoc}"
 }
 
 # The arguments of the `release create` call, one per line ("" if there was none).
@@ -85,5 +86,41 @@ test_refuses_when_the_tag_moved() {
   assert_nonzero "tag moved"
   assert_out_has "2222222"
   assert_out_has "1111111"
+  assert_eq "$(create_args)" "" "no release created"
+}
+
+# Edge case (F30): a release (draft or published) already exists for the tag → refused
+# before anything is created.
+test_refuses_when_a_release_exists() {
+  mktmp
+  fake_gh
+  mkdir "$T/dist"
+  : >"$T/dist/x.dmg"
+  draft v1.2.3 "$T/dist"
+  assert_code 0 "contrast: no release yet"
+  fake_gh
+  FAKE_RELEASE_EXISTS=0 draft v1.2.3 "$T/dist"
+  assert_nonzero "a release exists"
+  assert_out_has "already exists"
+  assert_eq "$(create_args)" "" "no release created"
+}
+
+# Criterion (F35): the draft's notes state the signing mode it was built with; an unknown
+# mode is refused.
+test_notes_state_the_signing_mode() {
+  mktmp
+  mkdir "$T/dist"
+  : >"$T/dist/x.dmg"
+  fake_gh
+  draft v1.2.3 "$T/dist" "$BUILT" adhoc
+  assert_code 0
+  create_args | grep -q "Signing: ad-hoc" || fail "adhoc notes lack the mode"
+  fake_gh
+  draft v1.2.3 "$T/dist" "$BUILT" developer-id
+  assert_code 0
+  create_args | grep -q "Signing: Developer ID" || fail "developer-id notes lack the mode"
+  fake_gh
+  draft v1.2.3 "$T/dist" "$BUILT" sorta
+  assert_nonzero "unknown mode"
   assert_eq "$(create_args)" "" "no release created"
 }

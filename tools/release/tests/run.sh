@@ -9,6 +9,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 passed=0 failed=0
 failures=""
 for file in "$@"; do
+  # A file that does not parse would only define the functions before the error.
+  if ! bash -n "$file" 2>/dev/null; then
+    failed=$((failed + 1))
+    failures="$failures $(basename "$file")"
+    echo "FAIL $(basename "$file"): does not parse"
+    bash -n "$file" 2>&1 | sed 's/^/    /'
+    continue
+  fi
   # The file's test functions, however declared: source it (with lib.sh) in a subshell and
   # list the test_* functions it defines that lib.sh does not.
   tests="$(

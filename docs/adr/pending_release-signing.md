@@ -23,13 +23,20 @@ calls and a feed. Nothing here has proved that a built bundle launches and creat
   secrets. For a pushed `v*` tag only, a separate `sign` job in release.yml runs in the protected
   GitHub environment **`release`**. That environment holds the six secrets: `APPLE_CERTIFICATE`,
   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` and
-  `APPLE_API_KEY_P8`. The owner restricts it to `v*` tags and makes themself its required reviewer.
+  `APPLE_API_KEY_P8`. The owner restricts it to `v*` tags, makes themself its required reviewer
+  with administrator bypass turned off, and creates the App Store Connect key with the Developer
+  role only.
   A tag ruleset limits who may create `v*` tags. The job uses only SHA-pinned `actions/*` and
-  Apple's tools, never pnpm, cargo or Tauri:
+  Apple's tools, never pnpm, cargo or Tauri, and it never executes the built app:
   1. Import the certificate into a temporary keychain.
   2. Sign the built app with the hardened runtime, then notarize and staple it.
   3. Rebuild the `.dmg` around it (`make-dmg.sh`), then sign, notarize and staple the `.dmg`.
-  4. Inspect the result and launch-check it.
+  4. Upload the signed `.dmg`.
+
+  A separate `verify` job, with no environment and no secrets, downloads the `.dmg` that will
+  ship, inspects it in the signing mode used, and launch-checks it as its last step. Only after
+  that does `draft-release` attach that same artifact. Launching the app next to the keychain or
+  the notarization key would let compromised build code use them (ledger F32).
 
   With none of the secrets in the environment, the job passes the ad-hoc `.dmg` through. With some
   set and others missing, it fails and names the missing ones (`signing-mode.sh`), so a release

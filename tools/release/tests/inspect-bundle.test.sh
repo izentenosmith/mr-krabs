@@ -89,3 +89,49 @@ test_developer_id_line_does_not_print_the_authority() {
   case "$line" in *'$authority'* | *'${authority'*) fail "the pass line prints the Authority: $line" ;; esac
   grep -q 'pass signature "developer-id (notarized, stapled)"' "$INSPECT" || fail "developer-id pass line"
 }
+
+# fake_signing_tools: codesign and xcrun wrappers on $T/bin that make an ad-hoc app look
+# Developer ID signed and stapled (a synthetic Authority line), and answer the .dmg's own
+# signature and ticket checks from $FAKE_DMG_SIG and $FAKE_DMG_TICKET (0 = valid).
+fake_signing_tools() {
+  mkdir -p "$T/bin"
+  cat >"$T/bin/codesign" <<'F'
+#!/bin/bash
+last="${*: -1}"
+case " $* " in
+  *" -dv "*) /usr/bin/codesign "$@" 2>&1 | sed 's/^Signature=adhoc$/Signature size=9000/' >&2
+    echo "Authority=Developer ID Application: Synthetic Tester (TEAM000000)" >&2; exit 0 ;;
+esac
+case "$last" in *.dmg) exit "${FAKE_DMG_SIG:-0}" ;; esac
+exec /usr/bin/codesign "$@"
+F
+  cat >"$T/bin/xcrun" <<'F'
+#!/bin/bash
+[ "$1 $2" = "stapler validate" ] || exit 64
+case "$3" in *.dmg) exit "${FAKE_DMG_TICKET:-0}" ;; esac
+exit 0
+F
+  chmod +x "$T/bin/codesign" "$T/bin/xcrun"
+}
+
+# Criterion (F10, F25, F18): in developer-id mode a .dmg passes only when its own signature
+# and stapled ticket are valid, each failure is named, and the pass line never prints the
+# Authority.
+test_developer_id_dmg_needs_its_own_signature_and_ticket() {
+  mktmp
+  mkdir "$T/src"
+  make_app "$T/src" "arm64 x86_64" 0.1.0 cl.mrkrabs.app adhoc
+  make_dmg "$T/src" "$T/x.dmg"
+  fake_signing_tools
+  PATH="$T/bin:$PATH" run "$INSPECT" "$T/x.dmg" 0.1.0 developer-id
+  assert_code 0 "contrast: a signed, stapled dmg passes"
+  assert_out_has "signature: developer-id (notarized, stapled)"
+  assert_out_lacks "Synthetic Tester"
+  assert_out_lacks "TEAM000000"
+  FAKE_DMG_SIG=1 PATH="$T/bin:$PATH" run "$INSPECT" "$T/x.dmg" 0.1.0 developer-id
+  assert_nonzero "dmg signature invalid"
+  assert_out_has "the .dmg itself is not validly signed"
+  FAKE_DMG_TICKET=1 PATH="$T/bin:$PATH" run "$INSPECT" "$T/x.dmg" 0.1.0 developer-id
+  assert_nonzero "dmg not stapled"
+  assert_out_has "the .dmg has no stapled notarization ticket"
+}

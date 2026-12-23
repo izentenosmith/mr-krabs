@@ -32,3 +32,16 @@ test_runner_fails_a_file_without_tests() {
   assert_nonzero "a file without tests"
   assert_out_has "empty.test.sh: no test_* functions"
 }
+
+# Edge case (F28): a test file that does not parse fails as a file, instead of silently
+# running only the functions defined before the error.
+test_runner_fails_a_file_that_does_not_parse() {
+  mktmp
+  printf '%s\n' 'test_a() { :; }' 'case x in' 'test_b() { false; }' >"$T/broken.test.sh"
+  printf 'test_ok() { :; }\n' >"$T/ok.test.sh"
+  run "$RUNNER" "$T/ok.test.sh" "$T/broken.test.sh"
+  assert_nonzero "a file with a syntax error"
+  assert_out_has "FAIL broken.test.sh: does not parse"
+  assert_out_has "1 passed / 1 failed / 0 skipped"
+  assert_out_lacks "broken.test.sh::test_a"
+}

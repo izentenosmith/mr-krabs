@@ -74,7 +74,11 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
-          [ -n "$VERSION" ] || VERSION="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          if [ -z "$VERSION" ]; then
+            # Only a PR build checks against its own tree; a release passes the tag's version.
+            [ "$GITHUB_EVENT_NAME" = pull_request ] || { echo "::error::no expected version"; exit 1; }
+            VERSION="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          fi
           mkdir -p "$RUNNER_TEMP/launch"
           INSPECT_COPY_TO="$RUNNER_TEMP/launch" tools/release/inspect-bundle.sh "$DMG" "$VERSION" adhoc |
             tee "$RUNNER_TEMP/inspect.txt"
