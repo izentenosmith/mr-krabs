@@ -8,7 +8,7 @@ import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-clien
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
 
-import { isSettleEntry, reimbursedParticipantId } from "./settlement";
+import { isSettleEntry, reimbursedParticipantId, settleDescription } from "./settlement";
 
 export interface TransactionsTableProps {
   rows: TxRowDto[];
@@ -133,11 +133,11 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
   const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
   const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
-  // A reimbursement reads "Reembolso de {nombre}" when Rust sent no description (DEC-242).
+  // A settlement or reimbursement Rust sent without a description reads its UI default (DEC-242, Q-4).
   const nameOf = useContext(ParticipantName);
   const friend = reimbursedParticipantId(row);
   const participant = row.description === "" && friend ? nameOf(friend) : undefined;
-  const description = row.description || (participant ? t("settleUp.reimbursementDefault", { participant }) : "");
+  const description = settleDescription(t, row.description, { settlement: row.isSettlement, participant });
   // Only the description gives way: it truncates with its full text as a tooltip, and the marks
   // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (

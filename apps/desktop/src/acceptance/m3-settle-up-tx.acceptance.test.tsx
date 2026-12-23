@@ -345,3 +345,21 @@ describe("M3 U3 — Transacciones: settlements, reimbursements and ?entryId= (RE
     expect(defs.slice(0, 3)).toEqual(["Corriente Pareja", "Corriente Persona", "$15.000"]);
   });
 });
+
+describe("M3 U3 — Transacciones: a settlement without a description (Q-4, K2 A-1)", () => {
+  it("AC11 a settlement Rust sent with no description reads 'Pago entre miembros' (en 'Payment between members'); an ordinary transfer without one stays blank", async () => {
+    const blankTransfer = { ...plainTransfer, id: "tr2", description: "" } as TxRowDto;
+    api.tx.list.mockResolvedValue(txPage({ ...settlementRow, description: "" } as TxRowDto, blankTransfer, expenseRow));
+    renderApp("/transactions");
+    const row = await rowOf(/Pago entre miembros/);
+    expect(row.querySelector("svg.lucide-hand-coins")).not.toBeNull();
+    // Contrast: the fallback is a settlement's alone; a blank transfer gets no copy.
+    const rows = screen.getAllByRole("row");
+    const transfer = rows.find((r) => r.textContent?.includes("Corriente Persona") && !r.querySelector("svg.lucide-hand-coins") && r !== row);
+    expect(transfer).toBeDefined();
+    expect(transfer).not.toHaveTextContent("Pago entre miembros");
+
+    await act(async () => i18n.changeLanguage("en"));
+    expect(await rowOf(/Payment between members/)).toBeInTheDocument();
+  });
+});

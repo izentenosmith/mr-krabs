@@ -1161,3 +1161,22 @@ describe("M3 U3 — Liquidar cuentas, remediation of iteration 1 (REQ-215)", () 
     expect(sharedRow).toHaveTextContent("Pagó Persona {{dot}}");
   });
 });
+
+describe("M3 U3 — Liquidar cuentas: a settlement without a description (Q-4, K2 A-1)", () => {
+  it("AC2 a settlement entry Rust sent with no description links as 'Pago entre miembros' (en 'Payment between members'); a shared entry without one stays blank", async () => {
+    state = {
+      ...summary,
+      entries: [
+        entry("e1", { date: "2026-12-20", description: "", kind: "shared", payerMemberId: ME, amount: money("$30.000") }),
+        entry("e2", { date: "2026-12-18", description: "", kind: "settlement", payerMemberId: PARTNER, amount: money("$15.000") }),
+      ],
+    };
+    await shown();
+    const links = within(await since()).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["", "Pago entre miembros"]);
+    expect(links[1]).toHaveAttribute("href", expect.stringContaining("/transactions?entryId=e2"));
+
+    await act(async () => i18n.changeLanguage("en"));
+    await waitFor(() => expect(within(links[1]!).getByText("Payment between members")).toBeInTheDocument());
+  });
+});

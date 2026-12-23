@@ -7,6 +7,7 @@ import { MemberDot } from "@/components/MemberDot";
 import { Button } from "@/components/ui/button";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { settleDescription } from "@/features/transactions/settlement";
 import { useWindowRows } from "@/lib/windowRows";
 
 import { focusKey, isEven, livePersonal, memberById } from "./model";
@@ -116,6 +117,7 @@ const ENTRY_ROW_HEIGHT = 36;
 
 /** One currency's entries since its balance was last zero, newest first (Rust's order). */
 function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: People }) {
+  const { t } = useTranslation();
   const names = usePeriodNames();
   const rows = useWindowRows<HTMLUListElement>(entries.length, ENTRY_ROW_HEIGHT);
   return (
@@ -139,7 +141,7 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
               data-settle-focus={focusKey.entry(e.entryId)}
               className="truncate underline-offset-4 hover:underline"
             >
-              {e.description}
+              {settleDescription(t, e.description, { settlement: e.kind === "settlement" })}
             </Link>
             <span className="text-muted-foreground flex-1 truncate text-xs">
               {e.kind === "shared" ? (
