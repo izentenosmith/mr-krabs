@@ -570,11 +570,89 @@ async fn e1_c03_each_filter_gives_the_rows_tx_list_gives() {
     assert_golden(&path, GOLDEN_SAVINGS);
 }
 
+/// C04 (F18, F22): member names reach the file neutralised (DEC-917), and an export with a
+/// `memberId` holds exactly the rows `tx_list` gives for it.
+#[tokio::test]
+async fn e1_c04_member_names_are_neutralised_and_the_member_filter_follows_the_list() {
+    let h = Household::new("c04m").await;
+    let bootstrap = post(&h.app, "app_bootstrap", json!({})).await;
+    let me = str_of(&bootstrap["me"], "id").to_owned();
+    post(
+        &h.app,
+        "member_update",
+        json!({ "input": { "id": me, "displayName": "@Yo" } }),
+    )
+    .await;
+    let ana = post(
+        &h.app,
+        "member_add",
+        json!({ "input": { "displayName": "=Ana", "color": "member_b" } }),
+    )
+    .await;
+    let ana = str_of(&ana, "id").to_owned();
+    // A shared expense is paid from a personal account; its payer is that account's owner.
+    let mine = account(
+        &h.app,
+        json!({ "name": "Cuenta personal", "kind": "checking", "currency": "CLP",
+                "scope": "personal" }),
+    )
+    .await;
+    let expense = |date: &str, d: &str, extra: (&str, Value)| {
+        let account = if extra.0 == "split" {
+            &mine
+        } else {
+            &h.checking
+        };
+        let mut input = json!({ "type": "expense", "accountId": account,
+                                "categoryId": h.food, "amount": clp("10.000"),
+                                "date": date, "description": d });
+        input[extra.0] = extra.1;
+        input
+    };
+    for input in [
+        expense("2026-11-01", "de Ana", ("attributedMemberId", json!(ana))),
+        expense("2026-11-02", "mío", ("attributedMemberId", json!(me))),
+        expense(
+            "2026-11-03",
+            "a medias",
+            (
+                "split",
+                json!({ "mode": "equal", "parts": [{ "memberId": me }, { "memberId": ana }] }),
+            ),
+        ),
+    ] {
+        post(&h.app, "tx_create", json!({ "input": input })).await;
+    }
+
+    let path = h.out("miembros.csv");
+    export_ok(&h.app, json!({ "view": "combined" }), &path).await;
+    let csv = read(&path);
+    let row = |d: &str| {
+        (0..csv.rows.len())
+            .find(|&i| csv.get(i, "Descripción") == d)
+            .unwrap_or_else(|| panic!("no row {d}"))
+    };
+    assert_eq!(csv.get(row("de Ana"), "Atribuido a"), "'=Ana");
+    assert_eq!(csv.get(row("mío"), "Atribuido a"), "'@Yo");
+    assert_eq!(csv.get(row("a medias"), "Pagó"), "'@Yo");
+    assert_eq!(csv.get(row("a medias"), "Compartido"), "Sí");
+
+    let q = json!({ "view": "combined", "memberId": ana });
+    let path = h.out("solo-ana.csv");
+    let rows = export_ok(&h.app, q.clone(), &path).await;
+    let listed = list_all(&h.app, &q).await;
+    assert_eq!(rows, listed.len() as u64);
+    assert!(
+        rows < csv.rows.len() as u64,
+        "the member filter was not applied"
+    );
+    assert_same_rows(&read(&path), &listed);
+}
+
 /// C04: each lens gives `tx_list`'s rows for that view; the M3 columns (DEC-911) carry the
-/// row's own fields (`myShare`, `isShared`, the payer's and attributed member's names, neutralised as DEC-912 per DEC-917),
-/// empty where the row has none. (On dev `tx_list` sends those as null/false until M3's
-/// member slices fill them; the export reads them from `tx_list`, so it follows.) The
-/// personal export's bytes are `GOLDEN_PERSONAL`.
+/// row's own fields (`myShare`, `isShared`, the payer's and attributed member's names,
+/// neutralised as DEC-912 per DEC-917), empty where the row has none. The personal export's
+/// bytes are `GOLDEN_PERSONAL`.
 #[tokio::test]
 async fn e1_c04_the_lens_gives_the_rows_tx_list_gives() {
     let h = Household::new("c04").await;
