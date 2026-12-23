@@ -397,7 +397,7 @@ mod tests {
             ..row()
         };
         let line = |members: BTreeMap<String, String>| {
-            let csv = to_csv(&[r.clone()], &CategoryTree::new(&[]), &members).unwrap();
+            let csv = to_csv(std::slice::from_ref(&r), &CategoryTree::new(&[]), &members).unwrap();
             csv.lines().nth(1).unwrap().to_owned()
         };
         let hostile = line(BTreeMap::from([
