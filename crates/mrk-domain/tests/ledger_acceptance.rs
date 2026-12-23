@@ -28,6 +28,7 @@ fn ctx() -> LedgerContext {
     let open = |currency| AccountInfo {
         currency,
         archived: false,
+        app_owned: false,
     };
     accounts.insert("checking".to_owned(), open(CLP));
     accounts.insert("savings".to_owned(), open(CLP));
@@ -37,6 +38,15 @@ fn ctx() -> LedgerContext {
         AccountInfo {
             currency: CLP,
             archived: true,
+            app_owned: false,
+        },
+    );
+    accounts.insert(
+        "receivable".to_owned(),
+        AccountInfo {
+            currency: CLP,
+            archived: false,
+            app_owned: true,
         },
     );
     LedgerContext { accounts }
@@ -373,6 +383,30 @@ proptest! {
 }
 
 // ---- Edge cases ---------------------------------------------------------------------------
+
+/// F2: an app-owned account ("Por cobrar") takes no leg of an entry a user enters, on either
+/// side of a transfer; an ordinary account still does.
+#[test]
+fn edge_posting_to_app_owned_account_is_rejected() {
+    let ok = expense("checking", "supermercado", clp(1_000))
+        .expand()
+        .unwrap();
+    assert_eq!(ok.validate(&ctx()), Ok(()));
+    let entry = expense("receivable", "supermercado", clp(1_000))
+        .expand()
+        .unwrap();
+    assert_eq!(
+        entry.validate(&ctx()),
+        Err(DomainError::AppOwnedAccount("receivable".into()))
+    );
+    for (from, to) in [("checking", "receivable"), ("receivable", "checking")] {
+        let t = transfer(from, to, clp(1_000)).expand().unwrap();
+        assert_eq!(
+            t.validate(&ctx()),
+            Err(DomainError::AppOwnedAccount("receivable".into()))
+        );
+    }
+}
 
 #[test]
 fn edge_posting_to_archived_account_is_rejected() {

@@ -175,8 +175,8 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching
   Recurrentes' overdue rule); name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
   `RefreshCw`, Ingreso `HandCoins`, Transferencia `ArrowLeftRight` (DEC-108), Tarjeta
-  `CreditCard` for a card's next due date with its billed amount, Cuota `CalendarClock` for an
-  installment due — named "{compra} {k} de {n}"),
+  `CreditCard` for a card's next due date with what is left to pay, older unpaid debt included
+  (M4/DEC-133), Cuota `CalendarClock` for an installment due — named "{compra} {k} de {n}"),
   amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
   Recurrentes.
 - **A card installment is part of that card's payment** (the billed amount includes the

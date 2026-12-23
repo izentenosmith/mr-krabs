@@ -91,8 +91,8 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 | Cupo disponible | available = limit − used | "de {cupo}" |
 
   Dates and percentages are Rust's `display`/i18n names (`usePeriodNames`), never formatted in TS.
-  Which payments reduce which cycle (a closed cycle's bill paid during the open one) is K1's rule,
-  open with the M4 nexus; the tiles show whatever `card_summary` answers and do no arithmetic.
+  A payment pays the oldest unpaid statement first; only the excess lowers the next cycle
+  (M4/DEC-132). The tiles show whatever `card_summary` answers and do no arithmetic.
 - **Meter:** as Resumen's "Gastos por grupo" bar (CSS width from the `bp` of Rust's used share,
   capped at 100 %, no TS arithmetic), 8px tall, track `bg-muted`, fill `primary`. Near or over
   the limit (Rust's state on the DTO, C0): **near** — fill and text `warning`, `TriangleAlert`
