@@ -216,12 +216,15 @@ already holds these tables; M3 adds one column (`account.system_role`).
   reimbursement reopens its shares (clears their `settled_entry_id`: non-null means closed), and
   a deleted reimbursement is recorded again, never restored (`CONFLICT`, DEC-244); an entry with
   a reimbursed share cannot be deleted (`CONFLICT`). Neither a reimbursement nor a settlement is
-  edited: it is deleted and recorded again. Partial reimbursement is not in M3.
+  edited: it is deleted and recorded again. A reimbursement on an archived "Por cobrar"
+  unarchives it in the same write, as a new split reusing it does. Partial reimbursement is not
+  in M3.
 - **Settle-up between members** is a **running net balance per currency**, never converted: for
   each currency, what each member is owed by the other on shared entries they paid, minus the
   settlements between them. No member share is ever marked settled. A settlement is a
   `settlement` entry from the debtor's personal account to the creditor's (two members, one
-  currency, amount > 0); paying more than is owed flips the balance. The page lists the entries
+  currency, amount > 0), with `journal_entry.payer_member_id` = the debtor, the from account's
+  owner; paying more than is owed flips the balance. The page lists the entries
   since the currency's balance last reached zero.
 - **Failure modes** (DEC-203 Q11): a fixed split that no longer sums after an edit, shares on a
   household account, on an income or a transfer → `VALIDATION`; scope or owner change of an
