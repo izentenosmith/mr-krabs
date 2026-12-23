@@ -119,14 +119,18 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
   const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
   const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
+  // Only the description gives way: it truncates with its full text as a tooltip, and the marks
+  // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (
-    <>
-      {row.description}
+    <span className="flex min-w-0 items-center">
+      <span className="truncate" title={row.description}>
+        {row.description}
+      </span>
       {row.installments != null && (
-        <span className="text-muted-foreground ml-2 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
+        <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
       {row.isShared && (
-        <span className="text-muted-foreground ml-2 inline-flex items-center gap-1 text-xs">
+        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
           {payer && (
             <>
               <MemberDot color={payer.color} />
@@ -141,12 +145,12 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
         </span>
       )}
       {attributed && (
-        <span className="text-muted-foreground ml-2 inline-flex items-center gap-1 text-xs">
+        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
           <MemberDot color={attributed.color} />
           {attributed.displayName}
         </span>
       )}
-    </>
+    </span>
   );
 }
 

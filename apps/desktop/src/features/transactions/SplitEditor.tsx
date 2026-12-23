@@ -5,6 +5,7 @@ import type { MemberDto, ParticipantDto, ShareMode, SplitPreviewDto } from "@mr-
 
 import { controlClass } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { MemberDot } from "@/components/MemberDot";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
@@ -165,6 +166,7 @@ export function SplitEditor(props: SplitEditorProps) {
                     className="size-4"
                   />
                 )}
+                <MemberDot color={members.find((m) => m.id === r.memberId)?.color ?? null} />
                 <span className="min-w-0 flex-1 truncate">
                   {memberName(r.memberId)}
                   {!noPreview && r.memberId === payerId && (

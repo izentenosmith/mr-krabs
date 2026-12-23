@@ -19,6 +19,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { MemberDot } from "@/components/MemberDot";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -614,7 +615,10 @@ function TxForm({
   const paymentNotes = (
     <>
       {twoMembers && shareable && payer && (
-        <p className="-mt-2 text-xs">{t("tx.split.paidBy", { name: payer.displayName })}</p>
+        <p className="-mt-2 flex items-center gap-1 text-xs">
+          <MemberDot color={payer.color} />
+          {t("tx.split.paidBy", { name: payer.displayName })}
+        </p>
       )}
       {partsShown && householdSource && (
         <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>

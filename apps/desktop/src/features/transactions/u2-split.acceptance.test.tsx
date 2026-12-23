@@ -1391,4 +1391,47 @@ describe("U2 remediation", () => {
     expect(alert.getByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(alert.queryByText(fieldCopy)).toBeNull();
   });
+
+  // ---------- AC21 real-browser findings (DEC-248: fix test-first in the DEC-230 pass) ----------
+
+  it("AC21-1 a long description truncates with its full text as a tooltip; the shared and attributed marks never truncate", async () => {
+    const long = "Cena de cumpleaños Prueba con un nombre largo que no cabe en la columna";
+    const other = "Farmacia Prueba con otro nombre largo que tampoco cabe en la columna";
+    api.tx.list.mockResolvedValue({
+      items: [
+        row("s1", { description: long, isShared: true, payerMemberId: "m-2", amount: money("−$30.000") }),
+        row("t1", { description: other, attributedMemberId: "m-2" }),
+      ],
+      nextCursor: null,
+    });
+    renderPage();
+    const shared = await screen.findByRole("row", { name: new RegExp(long) });
+    // jsdom measures no layout: the contract is that only the description gives way (DEC-247).
+    const text = within(shared).getByText(long);
+    expect(text).toHaveClass("truncate");
+    expect(text).toHaveAttribute("title", long);
+    const sharedMark = within(shared).getByText("Compartido");
+    expect(sharedMark).toHaveClass("shrink-0");
+    expect(sharedMark).not.toHaveClass("truncate");
+    expect(within(sharedMark).getByText("P")).toBeInTheDocument();
+    const attributed = screen.getByRole("row", { name: new RegExp(other) });
+    expect(within(attributed).getByText(other)).toHaveAttribute("title", other);
+    const name = within(attributed).getByText("Pedro Prueba");
+    expect(name).toHaveClass("shrink-0");
+    expect(name.querySelector("span[aria-hidden].rounded-full")).toHaveClass("bg-member-b");
+  });
+
+  it("AC21-2 Pagó and each member's split row show the member's dot; a friend's row has none", async () => {
+    renderPage();
+    const d = await sharedExpense();
+    const dotOf = (el: HTMLElement | null) => el?.querySelector("span[aria-hidden].rounded-full") ?? null;
+    expect(dotOf(d.getByText("Pagó Ana Prueba"))).toHaveClass("bg-member-a");
+    expect(dotOf(parts(d).getByRole("group", { name: /Ana Prueba/ }))).toHaveClass("bg-member-a");
+    expect(dotOf(parts(d).getByRole("group", { name: /Pedro Prueba/ }))).toHaveClass("bg-member-b");
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    const name = parts(d).getByRole("combobox", { name: "Nombre" });
+    fireEvent.change(name, { target: { value: "Tomás Prueba" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    expect(dotOf(await parts(d).findByRole("group", { name: /Tomás Prueba/ }))).toBeNull();
+  });
 });
