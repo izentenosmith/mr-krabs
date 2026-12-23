@@ -190,11 +190,11 @@ export function TransactionsPage({
   };
 
   // `?entryId=`: the dialog opens at once and its detail fills it (transactions.md "Opening one
-  // entry by id"). An answer after another dialog opened, or after the page left, is dropped (R9).
-  const mounted = useRef(true);
-  useEffect(() => () => void (mounted.current = false), []);
+  // entry by id"). An answer is dropped (R9) once this link is over: the dialog closed (which
+  // removes the param), another dialog opened, or the page left.
   useEffect(() => {
     if (!entryId) return;
+    let live = true;
     focusAfter.opened();
     const key = ++lastOpen.current;
     setDialog({ mode: "edit", byId: true, key });
@@ -205,9 +205,9 @@ export function TransactionsPage({
           queryClient.ensureQueryData(treeQuery("expense")).catch(() => undefined),
           queryClient.ensureQueryData(treeQuery("income")).catch(() => undefined),
         ]);
-        if (mounted.current && key === lastOpen.current) setDialog({ mode: "edit", byId: true, detail, key });
+        if (live && key === lastOpen.current) setDialog({ mode: "edit", byId: true, detail, key });
       } catch (raw) {
-        if (!mounted.current || key !== lastOpen.current) return;
+        if (!live || key !== lastOpen.current) return;
         setDialog((d) => (d?.key === key ? null : d));
         onEntryDone?.();
         if (ApiError.from(raw).code === "NOT_FOUND") toast.error(t("settleUp.entryNotFound"));
@@ -215,6 +215,7 @@ export function TransactionsPage({
         setTimeout(() => focusNuevo(), 0);
       }
     })();
+    return () => void (live = false);
     // Once per link: the param is removed when this dialog closes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId]);

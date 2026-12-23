@@ -2,11 +2,14 @@
 // (brief AC11/AC12; pages/transactions.md "Settlement or reimbursement", "Opening one entry by id";
 // N-202, DEC-242). Through the whole App against a mocked `api`. `reimbursedParticipantId` is
 // DEC-242's field, added by K2; it is mocked here until K2's bindings land. Synthetic data.
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ApiError, type TxDetailDto, type TxRowDto } from "@mr-krabs/api-client";
 
+import App from "@/App";
 import i18n from "@/i18n";
 
 import { account, renderApp, testQueryClient } from "./harness";
@@ -260,5 +263,42 @@ describe("M3 U3 — Transacciones: settlements, reimbursements and ?entryId= (RE
     await waitFor(() => expect(history.location.pathname).toBe("/net-worth"));
     await act(async () => get.resolve(settlementDetail));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("AC12 R9 (F1, F27): a tx_get answer after the user closed the loading dialog is dropped: nothing reopens", async () => {
+    const get = deferred<TxDetailDto>();
+    api.tx.get.mockImplementation((id: string) => (id === "st1" ? get.promise : Promise.resolve(details[id]!)));
+    renderApp("/transactions?entryId=st1");
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => get.resolve(settlementDetail));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("AC12 R9 (F1): a NOT_FOUND after the user closed the loading dialog shows no toast", async () => {
+    const get = deferred<TxDetailDto>();
+    api.tx.get.mockImplementation(() => get.promise);
+    const error = vi.spyOn(toast, "error");
+    renderApp("/transactions?entryId=gone");
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => get.reject(new ApiError("NOT_FOUND", "not found")));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("AC12 (F2): under React StrictMode the entry opened by id shows once tx_get answers", async () => {
+    render(
+      <StrictMode>
+        <QueryClientProvider client={testQueryClient()}>
+          <App history={createMemoryHistory({ initialEntries: ["/transactions?entryId=st1"] })} />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    const d = within(await screen.findByRole("dialog"));
+    expect(await d.findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.")).toBeInTheDocument();
   });
 });
