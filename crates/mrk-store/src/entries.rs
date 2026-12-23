@@ -129,6 +129,31 @@ impl Store {
             .optional()?)
     }
 
+    /// The given entries (live or deleted), by id. The ids go in sorted chunks under SQLite's
+    /// bound-parameter limit, like `postings_of`.
+    pub fn entries_of(&self, entry_ids: &[String]) -> Result<Vec<EntryRow>> {
+        self.rows_by_ids(
+            &format!(
+                "SELECT {ENTRY_COLS} FROM journal_entry e WHERE e.id IN ({{ids}}) ORDER BY e.id"
+            ),
+            entry_ids,
+            entry_row,
+        )
+    }
+
+    /// Every live entry of one `entry_kind` (e.g. the `settlement`s settle-up reads), by date
+    /// and id.
+    pub fn live_entries_of_kind(&self, kind: &str) -> Result<Vec<EntryRow>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM journal_entry e WHERE e.kind = ?1 AND e.deleted = 0 \
+             ORDER BY e.entry_date, e.id"
+        ))?;
+        let rows = stmt
+            .query_map([kind], entry_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// One page of live entries under `f`, at most `f.limit` rows.
     pub fn entry_page(&self, f: &EntryFilter) -> Result<Vec<EntryRow>> {
         let (after_date, after_id) = f.after.clone().unzip();
@@ -169,21 +194,37 @@ impl Store {
 
     /// Every posting (live or deleted) of the given entries, by entry then id.
     pub fn postings_of(&self, entry_ids: &[String]) -> Result<Vec<PostingRow>> {
-        // SQLite binds at most 32 766 parameters a statement: the ids go in sorted chunks, so
-        // the rows still come in `(entry_id, id)` order however many there are (F24).
-        let mut ids: Vec<&String> = entry_ids.iter().collect();
+        self.rows_by_ids(
+            &format!(
+                "SELECT {POSTING_COLS} FROM posting WHERE entry_id IN ({{ids}}) \
+                 ORDER BY entry_id, id"
+            ),
+            entry_ids,
+            posting_row,
+        )
+    }
+
+    /// The rows `sql` reads for every id in `ids`, `sql` holding one `{ids}` where the bound
+    /// list goes. SQLite binds at most 32 766 parameters a statement: the ids go deduplicated
+    /// in sorted chunks, so when `sql` orders by the id it filters on, the rows still come in
+    /// that order however many there are (F24).
+    pub(crate) fn rows_by_ids<T>(
+        &self,
+        sql: &str,
+        ids: &[String],
+        row: impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut ids: Vec<&String> = ids.iter().collect();
         ids.sort();
         ids.dedup();
         let mut rows = Vec::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT {POSTING_COLS} FROM posting WHERE entry_id IN ({}) \
-                 ORDER BY entry_id, id",
-                marks.join(", ")
-            ))?;
-            for row in stmt.query_map(rusqlite::params_from_iter(chunk), posting_row)? {
-                rows.push(row?);
+            let mut stmt = self
+                .conn
+                .prepare(&sql.replace("{ids}", &marks.join(", ")))?;
+            for r in stmt.query_map(rusqlite::params_from_iter(chunk), &row)? {
+                rows.push(r?);
             }
         }
         Ok(rows)
@@ -219,8 +260,8 @@ impl Store {
     }
 }
 
-/// Ids per statement in the readers that take a list of entry ids (`postings_of`,
-/// `entry_shares_of`), well under SQLite's 32 766 bound parameters.
+/// Ids per statement in the readers that take a list of ids (`Store::rows_by_ids`), well under
+/// SQLite's 32 766 bound parameters.
 pub(crate) const IDS_PER_STATEMENT: usize = 500;
 
 /// The page query. With an account, the candidates come from that account's live legs

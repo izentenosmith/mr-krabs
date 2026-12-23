@@ -1466,6 +1466,12 @@ export type TxDetailDto = {
 	 *  reimbursement is `false` (X-200 f).
 	 */
 	isSettlement: boolean,
+	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**
@@ -1543,6 +1549,12 @@ export type TxRowDto = {
 	 *  `amount` stays the entry's full amount.
 	 */
 	myShare: MoneyDto | null,
+	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**  A card's next due date, what it bills and what is left to pay of it. */
