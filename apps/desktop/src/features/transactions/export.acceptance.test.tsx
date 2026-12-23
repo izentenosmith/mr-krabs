@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   household: { create: vi.fn() },
   dialog: { openFile: vi.fn(), saveFile: vi.fn() },
+  participant: { list: vi.fn() },
   account: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn() },
   tx: {
     create: vi.fn(),
@@ -115,11 +116,17 @@ function deferred<T>() {
 
 // ---------- harness ----------
 
-function renderPage(props: { accountId?: string; filter?: TxFilter } = {}) {
+function renderPage(props: { accountId?: string; filter?: TxFilter; memberId?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <TransactionsPage accountId={props.accountId} filter={props.filter} onAccountIdChange={vi.fn()} />
+      <TransactionsPage
+        accountId={props.accountId}
+        filter={props.filter}
+        memberId={props.memberId}
+        onAccountIdChange={vi.fn()}
+        onMemberIdChange={vi.fn()}
+      />
       <Toaster />
     </QueryClientProvider>,
   );
@@ -179,6 +186,30 @@ describe("E1 UI — Exportar CSV… (M9/DEC-913)", () => {
     expect(api.tx.exportCsv).toHaveBeenCalledWith({ query: { view: "combined" }, path: PATH });
     expect(screen.queryByText(/\/Users\/prueba/)).toBeNull();
     expect(button).toHaveFocus();
+  });
+
+  it("U2b with a member filter the export sends the memberId the list sends, and an unknown one neither (F18)", async () => {
+    const members = [
+      { id: "m-1", displayName: "Ana Prueba", color: "member_a" as const },
+      { id: "m-2", displayName: "Pedro Prueba", color: "member_b" as const },
+    ];
+    api.app.bootstrap.mockResolvedValue({ members, me: members[0] });
+    api.participant.list.mockResolvedValue([]);
+    for (const [memberId, sent] of [
+      ["m-2", "m-2"],
+      ["m-9", undefined],
+    ] as const) {
+      const { unmount } = renderPage({ memberId });
+      await screen.findByRole("combobox", { name: "Miembro" });
+      fireEvent.click(await exportButton());
+      await waitFor(() => expect(api.tx.exportCsv).toHaveBeenCalledTimes(1));
+      const exported = api.tx.exportCsv.mock.calls[0]![0].query;
+      expect(exported.memberId).toBe(sent);
+      const listed = api.tx.list.mock.calls.at(-1)![0];
+      expect(listed.memberId).toBe(sent);
+      unmount();
+      api.tx.exportCsv.mockClear();
+    }
   });
 
   it("U3 a cancelled save dialog sends nothing, toasts nothing and keeps focus", async () => {
