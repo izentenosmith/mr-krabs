@@ -136,6 +136,10 @@ fn replace_with(
         .create_new(true)
         .open(&temp)
         .and_then(|mut f| {
+            // A file being replaced keeps its permission bits (F5); a new one gets the umask's.
+            if let Ok(old) = fs::metadata(path) {
+                f.set_permissions(old.permissions())?;
+            }
             write(&mut f)?;
             f.sync_all()
         })
@@ -424,6 +428,20 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["existente.csv"], "a temp file was left beside it");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// F5: exporting over an existing file keeps its permission bits.
+    #[cfg(unix)]
+    #[test]
+    fn re_exporting_keeps_the_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, target) = scratch_with_target();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        write_replacing(&target, b"nuevo").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"nuevo");
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "mode {mode:o}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
