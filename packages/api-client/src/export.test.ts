@@ -1,7 +1,5 @@
 // M9 E1 acceptance (REQ-906, DEC-902 Q5), brief criterion C14: the save dialog the shell
-// offers and the `tx_export_csv` call. `createApi`'s picker parameter is wired after B1
-// merges (nexus 2026-12-22: B1's `openFolder` shape first, `saveFile` beside it), so these
-// tests drive the transport's pickers directly.
+// offers, how `createApi` hands it out, and the `tx_export_csv` call.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "./index";
 
@@ -49,5 +47,26 @@ describe("E1 C14: dialog_save_file and tx.exportCsv", () => {
     const { noSaveFile } = await import("./transport");
     await expect(noSaveFile()).resolves.toBeNull();
     expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("e1_c14 createApi hands out the save dialog it is given, and null without one (F2)", async () => {
+    const saveFile = vi.fn().mockResolvedValue("/Users/x/t.csv");
+    const openFile = vi.fn();
+    const invoke = vi.fn();
+    const options = { defaultPath: "t.csv" };
+    await expect(createApi(invoke, openFile, saveFile).dialog.saveFile(options)).resolves.toBe("/Users/x/t.csv");
+    expect(saveFile).toHaveBeenCalledWith(options);
+    expect(openFile).not.toHaveBeenCalled();
+    await expect(createApi(invoke).dialog.saveFile(options)).resolves.toBeNull();
+  });
+
+  it("e1_c14 inside the Tauri app the default api saves through the plugin's dialog (F2)", async () => {
+    const save = vi.fn().mockResolvedValue("/Users/x/transacciones.csv");
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({ save }));
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const { api, transport } = await import("./index");
+    expect(transport).toBe("tauri");
+    await expect(api.dialog.saveFile({ defaultPath: "transacciones.csv" })).resolves.toBe("/Users/x/transacciones.csv");
+    expect(save).toHaveBeenCalledWith({ defaultPath: "transacciones.csv" });
   });
 });
