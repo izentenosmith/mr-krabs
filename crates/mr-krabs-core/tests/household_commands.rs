@@ -2330,3 +2330,58 @@ fn f42_an_edit_adding_friend_debt_unarchives_por_cobrar() {
         "Por cobrar holding new friend debt stayed archived"
     );
 }
+/// F39 (F20): participant_rename matches names by the same key a typed friend resolves by:
+/// a name differing from another friend's only by invisible characters is CONFLICT, and a
+/// name with nothing visible is VALIDATION; neither writes.
+#[test]
+fn f39_participant_rename_refuses_invisible_look_alikes_and_invisible_names() {
+    let mut env = Env::new("f39");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Bea")])));
+    let bea = env.texts("SELECT id FROM external_participant WHERE name = 'Bea'")[0].clone();
+    let before = env.state();
+    let e = env.err(
+        "participant_rename",
+        json!({ "input": { "id": bea, "name": "An\u{200B}a" } }),
+    );
+    field(&e, ErrorCode::Conflict, "name");
+    let e = env.err(
+        "participant_rename",
+        json!({ "input": { "id": bea, "name": "\u{200B}" } }),
+    );
+    field(&e, ErrorCode::Validation, "name");
+    assert_eq!(env.state(), before, "a refused rename writes nothing");
+    let ok = env.ok(
+        "participant_rename",
+        json!({ "input": { "id": bea, "name": "Beatriz" } }),
+    );
+    assert_eq!(ok["name"], json!("Beatriz"));
+}
+/// F40 (F20): a typed friend name made only of bidi isolates or Hangul fillers is VALIDATION
+/// on its part, and one differing from a friend only by them is that friend.
+#[test]
+fn f40_bidi_controls_and_fillers_are_invisible_in_friend_names() {
+    let mut env = Env::new("f40");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    for blank in ["\u{2066}", "\u{202E}\u{3164}", "\u{FFA0}\u{180E}\u{61C}"] {
+        let before = env.state();
+        let e = env.err(
+            "tx_create",
+            json!({ "input": shared(&card, "10.000",
+            equal(vec![m(&me), friend(blank)])) }),
+        );
+        field(&e, ErrorCode::Validation, "split.parts.1");
+        assert_eq!(env.state(), before, "{blank:?}");
+    }
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
+    env.create(shared(
+        &card,
+        "10.000",
+        equal(vec![m(&me), friend("Ana\u{2068}")]),
+    ));
+    let friends = env.texts("SELECT name FROM external_participant");
+    assert_eq!(friends, vec!["Ana"], "one friend");
+}

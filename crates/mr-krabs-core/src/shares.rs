@@ -622,12 +622,31 @@ pub(crate) fn share_error(e: ShareError) -> ApiError {
 }
 
 /// The key a friend's name is matched by: the category-name key (case, accents, spaces)
-/// with invisible characters left out, so a name differing only by a zero-width or combining
-/// character is the same friend, and one with no visible character is empty (F20).
-fn participant_key(name: &str) -> String {
-    let visible: String = name
-        .chars()
-        .filter(|c| !matches!(c, '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{AD}'))
-        .collect();
+/// with invisible characters left out, so a name differing only by a zero-width, bidi
+/// control, filler or combining character is the same friend, and one with no visible
+/// character is empty (F20, F40). Typed names (`resolve`) and renames use the same key.
+pub(crate) fn participant_key(name: &str) -> String {
+    let visible: String = name.chars().filter(|c| !is_invisible(*c)).collect();
     normalize_name(&visible)
+}
+
+/// Format and filler characters that draw nothing: zero-width spaces and joiners, bidi
+/// marks, embeddings and isolates, word joiners, the BOM, soft hyphen, the Mongolian vowel
+/// separator and the Hangul fillers.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{61C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+    )
 }

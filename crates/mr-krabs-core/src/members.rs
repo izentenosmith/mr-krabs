@@ -1,6 +1,5 @@
 //! M3 members, friends and split preview (DEC-200 Q1/Q3, DEC-201 Q5).
 
-use mrk_domain::normalize_name;
 use mrk_store::{MemberRow, ParticipantRow};
 
 use crate::api::{
@@ -8,6 +7,7 @@ use crate::api::{
     SplitPreviewDto, SplitPreviewInput,
 };
 use crate::household::NAME_MAX;
+use crate::shares::participant_key;
 use crate::support::{Fields, check_id, command, field_error, wire};
 use crate::{ApiError, App, ErrorCode};
 
@@ -150,10 +150,20 @@ impl App {
                 .iter()
                 .find(|p| p.id == input.id)
                 .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no such participant"))?;
-            let key = normalize_name(&name);
+            // The same key a typed friend name resolves by, so a rename can neither clash
+            // with another friend nor leave a name with nothing visible (F39).
+            let key = participant_key(&name);
+            if key.is_empty() {
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    "name",
+                    "required",
+                    "a participant name is required",
+                ));
+            }
             if all
                 .iter()
-                .any(|p| p.id != input.id && normalize_name(&p.name) == key)
+                .any(|p| p.id != input.id && participant_key(&p.name) == key)
             {
                 return Err(field_error(
                     ErrorCode::Conflict,
