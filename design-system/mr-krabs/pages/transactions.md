@@ -477,6 +477,9 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     (cross-slice X-200).
   - **Attributed** (`attributedMemberId`): the member dot + `text-xs text-muted-foreground`
     "{nombre}" after the description.
+  - **Narrow rows:** only the description gives way: it truncates with "…" and its full text as
+    a tooltip (DEC-247); the shared and attributed marks after it never truncate, so a payer is
+    never told by colour alone *(approved, DEC-248)*.
   - **Settlement or reimbursement** (`isSettlement`): rendered as a transfer between own
     accounts (MASTER §2: `muted-foreground`, no sign) with Lucide `HandCoins` instead of `⇄` and
     the description defaulting to "Pago entre miembros" or "Reembolso de {nombre}" (Rust's

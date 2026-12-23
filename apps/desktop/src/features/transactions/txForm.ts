@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AccountDto, BudgetMode, NewTxInput, TxDetailDto } from "@mr-krabs/api-client";
+import type { AccountDto, BudgetMode, NewTxInput, SplitInput, TxDetailDto } from "@mr-krabs/api-client";
 
 
 import { today } from "@/lib/period";
@@ -39,7 +39,8 @@ export type TxField =
   | "interestCategoryId"
   | "budgetMode"
   | "outAmount"
-  | "inAmount";
+  | "inAmount"
+  | "attributedMemberId";
 
 export const REQUIRED = "errors.field.required";
 const INVALID = "errors.field.invalid";
@@ -73,6 +74,8 @@ export const schema = z
     budgetMode: z.string(),
     outAmount: z.string(),
     inAmount: z.string(),
+    /** Atribuir a (DEC-201 Q6): `""` = Nadie. */
+    attributedMemberId: z.string(),
   })
   .superRefine((v, ctx) => {
     for (const field of REQUIRED_BY_TYPE[v.type]) {
@@ -111,6 +114,7 @@ const EMPTY: Omit<TxFormValues, "type" | "date"> = {
   budgetMode: "",
   outAmount: "",
   inAmount: "",
+  attributedMemberId: "",
 };
 
 export function createDefaults(preset: TxPreset | undefined, budgetMode: BudgetMode | undefined, categoryOffered: boolean): TxFormValues {
@@ -143,6 +147,7 @@ export function editDefaults(initial: TxDetailDto, keepCategory: boolean): TxFor
     date: initial.date,
     description: initial.description,
     memo: initial.memo,
+    attributedMemberId: initial.attributedMemberId ?? "",
   };
 }
 
@@ -152,7 +157,15 @@ const optional = (s: string) => (present(s) ? s : null);
  * Builds `NewTxInput` from the fields the type shows. Amounts stay text, in the currency of
  * the account they are typed for. Rust parses and validates everything (design Q1, rule 5).
  */
-export function toInput(v: TxFormValues, accounts: AccountDto[]): NewTxInput {
+/**
+ * The household fields of an expense (pages/transactions.md "M3"): the split while Compartir is
+ * on, else Atribuir a. An edit always resends both (`tx_update` replaces them, DEC-203 Q11).
+ */
+export interface HouseholdFields {
+  split?: SplitInput;
+}
+
+export function toInput(v: TxFormValues, accounts: AccountDto[], household: HouseholdFields = {}): NewTxInput {
   const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? "";
   const text = { date: v.date, description: optional(v.description), memo: optional(v.memo) };
   switch (v.type) {
@@ -178,6 +191,7 @@ export function toInput(v: TxFormValues, accounts: AccountDto[]): NewTxInput {
         ...(v.budgetMode ? { budgetMode: v.budgetMode as BudgetMode } : {}),
         // `firstDueMonth` is omitted: Rust derives it from the card's cycle (K1 Q-1 A).
         ...text,
+        ...(household.split ? { split: household.split } : {}),
       };
     }
     case "fx_exchange":
@@ -196,6 +210,11 @@ export function toInput(v: TxFormValues, accounts: AccountDto[]): NewTxInput {
         categoryId: v.categoryId,
         amount: { amount: v.amount, currency: currencyOf(v.accountId) },
         ...text,
+        ...(household.split
+          ? { split: household.split }
+          : v.type === "expense" && present(v.attributedMemberId)
+            ? { attributedMemberId: v.attributedMemberId }
+            : {}),
       };
   }
 }
@@ -232,6 +251,12 @@ export function fieldMapFor(type: TxType): Partial<Record<string, TxField>> {
         toAmount: "inAmount",
       };
     default:
-      return { ...text, amount: "amount", accountId: "accountId", categoryId: "categoryId" };
+      return {
+        ...text,
+        amount: "amount",
+        accountId: "accountId",
+        categoryId: "categoryId",
+        attributedMemberId: "attributedMemberId",
+      };
   }
 }
