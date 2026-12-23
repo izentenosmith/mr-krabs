@@ -2,9 +2,10 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ArrowLeftRight, Check, CircleCheck, Clock } from "lucide-react";
-import type { LegStatus, TxKind, TxRowDto } from "@mr-krabs/api-client";
+import { ArrowLeftRight, Check, CircleCheck, Clock, Users } from "lucide-react";
+import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
+import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
 
 export interface TransactionsTableProps {
@@ -13,9 +14,15 @@ export interface TransactionsTableProps {
   loadingMore: boolean;
   onLoadMore: () => void;
   onOpen: (row: TxRowDto) => void;
+  /** The household's members, to name a shared row's payer and an attributed row's member (M3). */
+  members?: MemberDto[];
   /** Mío: a shared row adds "mi parte {display}" under its full amount (DEC-207). */
   showMyShare?: boolean;
 }
+
+const NO_MEMBERS: MemberDto[] = [];
+/** The members, for the module-level cells (the columns are defined once). */
+const MembersContext = createContext<MemberDto[]>(NO_MEMBERS);
 
 const ShowMyShare = createContext(false);
 
@@ -100,16 +107,50 @@ function AmountCell({ row }: { row: TxRowDto }) {
   );
 }
 
-/** The description; an installment purchase adds its number of installments. */
+/**
+ * The description; an installment purchase adds its number of installments. M3 (transactions.md
+ * "List rows"): a shared row adds who paid (read as "Pagó {nombre}") and "Compartido"; an
+ * attributed row adds its member's name. Identity is always text, never colour alone (MASTER §2).
+ */
 function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
+  const members = useContext(MembersContext);
+  const memberOf = (id: string | null) => members.find((m) => m.id === id);
+  // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
+  const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
+  const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
+  // Only the description gives way: it truncates with its full text as a tooltip, and the marks
+  // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (
-    <>
-      {row.description}
+    <span className="flex min-w-0 items-center">
+      <span className="truncate" title={row.description}>
+        {row.description}
+      </span>
       {row.installments != null && (
-        <span className="text-muted-foreground ml-2 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
+        <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
-    </>
+      {row.isShared && (
+        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
+          {payer && (
+            <>
+              <MemberDot color={payer.color} />
+              <span aria-hidden className="font-medium">
+                {memberInitials(members).get(payer.id)}
+              </span>
+              <span className="sr-only">{t("tx.split.paidBy", { name: payer.displayName })}</span>
+            </>
+          )}
+          <Users aria-hidden className="size-3" />
+          {t("tx.split.shared")}
+        </span>
+      )}
+      {attributed && (
+        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
+          <MemberDot color={attributed.color} />
+          {attributed.displayName}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -147,6 +188,7 @@ export function TransactionsTable({
   loadingMore,
   onLoadMore,
   onOpen,
+  members = NO_MEMBERS,
   showMyShare = false,
 }: TransactionsTableProps) {
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
@@ -195,6 +237,7 @@ export function TransactionsTable({
   }, [hasMore, loadingMore, lastIndex, modelRows.length, onLoadMore]);
 
   return (
+    <MembersContext.Provider value={members}>
     <ShowMyShare.Provider value={showMyShare}>
     <div className="bg-card rounded-lg border">
       <table role="table" className="w-full text-[13px]" aria-rowcount={modelRows.length + 1}>
@@ -270,5 +313,6 @@ export function TransactionsTable({
       </table>
     </div>
     </ShowMyShare.Provider>
+    </MembersContext.Provider>
   );
 }

@@ -1,61 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlertIcon, HourglassIcon } from "lucide-react";
-import { api, ApiError, type InstallmentDto, type InstallmentPreviewDto, type InstallmentPreviewInput, type MoneyDto } from "@mr-krabs/api-client";
+import { api, type InstallmentDto, type InstallmentPreviewDto, type InstallmentPreviewInput, type MoneyDto } from "@mr-krabs/api-client";
 
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
-/** pages/transactions.md "Preview": asked 300 ms after the last change, never per keystroke. */
-export const PREVIEW_DEBOUNCE_MS = 300;
+import { type LivePreview, useLivePreview } from "./useLivePreview";
+
+export { PREVIEW_DEBOUNCE_MS } from "./useLivePreview";
 
 /** `installment_plan_preview`; one module-level function, so the debounce sees one identity. */
 export const askPreview = (input: InstallmentPreviewInput) => api.installment.preview(input);
 
-export type PreviewState =
-  | { status: "empty" }
-  | { status: "ready"; data: InstallmentPreviewDto; busy: boolean }
-  | { status: "invalid" | "notAvailable" | "error"; busy: boolean };
+export type PreviewState = LivePreview<InstallmentPreviewDto>;
 
-/**
- * `installment_plan_preview` for the purchase being typed. `input` is `null` while one of the
- * five inputs is empty: the region goes back to "Completa…" at once. Only the answer for the
- * current input is shown; the previous one stays with `busy` until it arrives (#32, DEC-115).
- */
+/** `installment_plan_preview` for the purchase being typed; `null` while one of its five inputs is empty. */
 export function useInstallmentPreview(
   input: InstallmentPreviewInput | null,
   preview: ((input: InstallmentPreviewInput) => Promise<InstallmentPreviewDto>) | undefined,
 ): PreviewState {
-  const [state, setState] = useState<PreviewState>({ status: "empty" });
-  const key = input && preview ? JSON.stringify(input) : null;
-  const asked = useRef<string | null>(null);
-
-  useEffect(() => {
-    asked.current = key;
-    if (key === null || !preview) {
-      setState({ status: "empty" });
-      return;
-    }
-    setState((s) => (s.status === "empty" ? s : { ...s, busy: true }));
-    const timer = setTimeout(() => {
-      preview(JSON.parse(key) as InstallmentPreviewInput).then(
-        (data) => {
-          if (asked.current === key) setState({ status: "ready", data, busy: false });
-        },
-        (raw: unknown) => {
-          if (asked.current !== key) return;
-          const code = ApiError.from(raw).code;
-          setState({
-            status: code === "VALIDATION" ? "invalid" : code === "NOT_IMPLEMENTED" ? "notAvailable" : "error",
-            busy: false,
-          });
-        },
-      );
-    }, PREVIEW_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [key, preview]);
-
-  return state;
+  return useLivePreview(input, preview);
 }
 
 /** The schedule's rows and the total line, all from Rust's `display` strings. */

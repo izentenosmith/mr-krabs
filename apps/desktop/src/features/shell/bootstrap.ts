@@ -5,9 +5,13 @@ import { applyHouseholdLanguage } from "@/i18n/language";
 
 export const bootstrapKey = ["app", "bootstrap"] as const;
 
-/** What the app needs at start; `household` is null until onboarding (BootstrapDto). */
-export function useBootstrap() {
+/**
+ * What the app needs at start; `household` is null until onboarding (BootstrapDto). A page
+ * reading the shell's answer passes `{ refetchOnMount: false }`: the shell already asked.
+ */
+export function useBootstrap(options: { refetchOnMount?: boolean } = {}) {
   return useQuery({
+    ...options,
     queryKey: bootstrapKey,
     queryFn: async () => {
       const boot = await api.app.bootstrap();
