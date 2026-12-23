@@ -164,7 +164,7 @@ M1/DEC-6 from C0's brief.)*
 | | `sync_now` / `sync_unpair` | `{ peer_id }` | `()` |
 | | `sync_conflicts` / `sync_conflict_resolve` | … | … |
 | **Data** | `backup_create` | `{ input: { folder, passphrase } }` (folder from `dialog_open_folder`) | `BackupDto { fileName, schemaVersion, appVersion }` — `VALIDATION` (passphrase < 8 chars, DEC-907; no folder) |
-| | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR "backup file format v1") |
+| | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
 | | `export_csv` | `{ path, query }` | `()` |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
 

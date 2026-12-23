@@ -1,7 +1,6 @@
-# ADR-pending · Backup file format v1: an age/scrypt passphrase stream behind a versioned header, read forever
+# ADR-0017 · Backup file format v1: an age/scrypt passphrase stream behind a versioned header, read forever
 
-**Status:** Proposed (M9 B1; DEC-901 Q1, DEC-902 Q4, DEC-903 Q7, DEC-907). The number is
-assigned by the M9 nexus at merge (0015 and 0016 are taken by M3).
+**Status:** Proposed (M9 B1; DEC-901 Q1, DEC-902 Q4, DEC-903 Q7, DEC-907).
 
 ## Context
 The household's ledger is one SQLite file. M9 needs a backup the owner can keep in a folder of

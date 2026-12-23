@@ -3,7 +3,7 @@
 | Term | Español | Meaning in Mr Krabs |
 |---|---|---|
 | Account | Cuenta | Asset or liability holding money (checking, card, loan…). |
-| Backup | Respaldo | An encrypted copy of all the household's data in one file (`.mrkbackup`), written to a folder the user picks; opened only with its passphrase (ADR "backup file format v1"). |
+| Backup | Respaldo | An encrypted copy of all the household's data in one file (`.mrkbackup`), written to a folder the user picks; opened only with its passphrase (ADR-0017 "backup file format v1"). |
 | Bank statement | Cartola / Estado de cuenta | Periodic document from the bank; *estado de cuenta* usually refers to credit cards. |
 | Billing date | Fecha de facturación | Card statement cut-off day. |
 | Due date | Fecha de pago / vencimiento | Day the card bill must be paid. |

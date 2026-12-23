@@ -1,5 +1,5 @@
 //! Encrypted whole-file backup and restore (M9 B1; DEC-901 Q1, DEC-902 Q4, DEC-903 Q7,
-//! ADR "backup file format v1").
+//! ADR-0017 "backup file format v1").
 //!
 //! **Format v1** (read forever): the magic line `mrkrabs-backup\n`, one JSON header line
 //! `{"format":1,"schemaVersion":N,"appVersion":"x.y.z"}\n`, then an `age` stream (scrypt
