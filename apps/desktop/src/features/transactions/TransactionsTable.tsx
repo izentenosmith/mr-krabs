@@ -5,6 +5,7 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeftRight, Check, CircleCheck, Clock, Users } from "lucide-react";
 import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
 
@@ -51,11 +52,11 @@ function CategoryCell({ row }: { row: TxRowDto }) {
       <span className="text-muted-foreground inline-flex items-center gap-1">
         <ArrowLeftRight aria-hidden className="size-3.5" />
         <span className="sr-only">{t("tx.transferTo")}</span>
-        {row.counterAccountName}
+        <CutText>{row.counterAccountName ?? ""}</CutText>
       </span>
     );
   }
-  return <>{row.categoryName}</>;
+  return <CutText className="block">{row.categoryName ?? ""}</CutText>;
 }
 
 const STATUS_ICON: Record<LegStatus, typeof Clock> = {
@@ -129,9 +130,7 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (
     <span className="flex min-w-0 items-center">
-      <span className="truncate" title={row.description}>
-        {row.description}
-      </span>
+      <CutText>{row.description}</CutText>
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
@@ -171,7 +170,11 @@ const columns = column.columns([
     header: () => <Header k="category" />,
     cell: ({ row }) => <CategoryCell row={row.original} />,
   }),
-  column.accessor("accountName", { id: "account", header: () => <Header k="account" /> }),
+  column.accessor("accountName", {
+    id: "account",
+    header: () => <Header k="account" />,
+    cell: ({ row }) => <CutText className="block">{row.original.accountName}</CutText>,
+  }),
   column.display({
     id: "status",
     header: () => <Header k="status" />,
@@ -185,9 +188,10 @@ const columns = column.columns([
 ]);
 
 // One column template so header and virtualized rows line up (rows are CSS grid rows). The
-// amount column is 8rem, or wider when an amount needs it: `--amount-col` (DEC-247).
+// amount column is 8rem, or wider when an amount needs it: `--amount-col` (DEC-247). Category and
+// account give way first; the description never goes below 9rem (DEC-253, DEC-257).
 const GRID =
-  "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_max(8rem,var(--amount-col,0px))]";
+  "grid grid-cols-[7rem_minmax(9rem,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_max(8rem,var(--amount-col,0px))]";
 /** The amount cell's horizontal padding (`px-2`), in px. */
 const AMOUNT_CELL_PADDING = 16;
 
@@ -302,6 +306,7 @@ export function TransactionsTable({
             const editable = isEditable(row.original);
             return (
               <tr
+                {...CUT_ROW}
                 key={row.id}
                 role="row"
                 aria-rowindex={item.index + 2}

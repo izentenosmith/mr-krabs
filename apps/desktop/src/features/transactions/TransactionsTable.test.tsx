@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TxRowDto } from "@mr-krabs/api-client";
 
 import { TransactionsTable } from "./TransactionsTable";
@@ -130,4 +130,80 @@ describe("DEC-247: an amount never truncates", () => {
     await waitFor(() => expect(screen.getByRole("row", { name: /Feria Prueba/ })).toBeInTheDocument());
     expect(amountCol()).toBe("");
   });
+});
+
+describe("X-213: a cut name shows its full text in a tooltip (DEC-247, DEC-256)", () => {
+  // jsdom has no layout: the texts in `cut` report a natural width wider than their box.
+  const cut = new Set<string>();
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.children.length === 0 && cut.has(this.textContent ?? "") ? 200 : 40;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 40 });
+  });
+  afterEach(() => {
+    // jsdom defines both on Element: dropping the HTMLElement stubs restores them.
+    delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    cut.clear();
+  });
+  const long: TxRowDto = {
+    ...row,
+    description: "Feria Prueba de fin de mes",
+    categoryName: "Supermercado y despensa",
+    accountName: "Corriente Prueba Principal",
+  };
+  const renderLong = () =>
+    render(<TransactionsTable rows={[long]} hasMore={false} loadingMore={false} onLoadMore={() => {}} onOpen={() => {}} />);
+  const textOf = (text: string) =>
+    screen.getAllByText(text).find((el) => el.children.length === 0 && !el.closest("[role=tooltip]")) as HTMLElement;
+
+  it("tracer: the pointer over a cut description shows its full text in a tooltip", async () => {
+    cut.add(long.description);
+    renderLong();
+    fireEvent.mouseOver(textOf(long.description));
+    expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
+  });
+
+  it("the pointer shows only the tooltip of the cut name under it, one at a time (DEC-256)", async () => {
+    cut.add(long.description).add(long.categoryName!).add(long.accountName);
+    renderLong();
+    fireEvent.mouseOver(textOf(long.categoryName!));
+    expect(await screen.findByRole("tooltip", { name: long.categoryName! })).toBeInTheDocument();
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    fireEvent.mouseOver(textOf(long.accountName));
+    expect(await screen.findByRole("tooltip", { name: long.accountName })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("tooltip")).toHaveLength(1));
+  });
+
+  it("focus on the row shows every cut name's tooltip, and Escape closes them (DEC-256)", async () => {
+    cut.add(long.description).add(long.accountName);
+    renderLong();
+    const r = screen.getByRole("row", { name: /Feria Prueba de fin de mes/ });
+    act(() => r.focus());
+    expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
+    expect(screen.getByRole("tooltip", { name: long.accountName })).toBeInTheDocument();
+    expect(screen.queryByRole("tooltip", { name: long.categoryName! })).not.toBeInTheDocument();
+    fireEvent.keyDown(r, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+  });
+
+  it("edge: a name that fits shows no tooltip, and no name carries a native title", async () => {
+    renderLong();
+    fireEvent.mouseOver(textOf(long.description));
+    act(() => screen.getByRole("row", { name: /Feria Prueba de fin de mes/ }).focus());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByRole("table").querySelector("tbody [title]")).toBeNull();
+  });
+});
+
+it("DEC-253/DEC-257: the description column never goes below 9rem; category and account give way first", () => {
+  render(<TransactionsTable rows={[row]} hasMore={false} loadingMore={false} onLoadMore={() => {}} onOpen={() => {}} />);
+  for (const r of screen.getAllByRole("row")) {
+    expect(r.className).toContain("_minmax(9rem,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_");
+  }
 });
