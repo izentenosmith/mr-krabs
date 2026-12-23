@@ -136,9 +136,10 @@ fn replace_with(
         .create_new(true)
         .open(&temp)
         .and_then(|mut f| {
-            // A file being replaced keeps its permission bits (F5); a new one gets the umask's.
+            // A file being replaced keeps its permission bits (F5), best effort: a volume that
+            // refuses chmod still gets the file (F21). A new one gets the umask's.
             if let Ok(old) = fs::metadata(path) {
-                f.set_permissions(old.permissions())?;
+                let _ = f.set_permissions(kept(old.permissions()));
             }
             write(&mut f)?;
             f.sync_all()
@@ -149,6 +150,18 @@ fn replace_with(
         let _ = fs::remove_file(&temp);
         unwritable(e)
     })
+}
+
+/// The read and write bits of a file being replaced; never its setuid, setgid or sticky bit.
+#[cfg(unix)]
+fn kept(old: fs::Permissions) -> fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    fs::Permissions::from_mode(old.mode() & 0o777)
+}
+
+#[cfg(not(unix))]
+fn kept(old: fs::Permissions) -> fs::Permissions {
+    old
 }
 
 /// The whole file: a UTF-8 BOM, the header, one record per row, every record ended by CRLF.
@@ -442,6 +455,36 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["existente.csv"], "a temp file was left beside it");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// F20: the file is replaced by rename, never rewritten in place: a hard link to the old
+    /// file keeps the old bytes.
+    #[test]
+    fn re_exporting_replaces_the_file_instead_of_rewriting_it() {
+        let (dir, target) = scratch_with_target();
+        let link = dir.join("enlace.csv");
+        fs::hard_link(&target, &link).unwrap();
+        write_replacing(&target, b"nuevo").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"nuevo");
+        assert_eq!(
+            fs::read(&link).unwrap(),
+            b"viejo",
+            "the old file was rewritten in place"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// F21: the old mode is kept without its setuid, setgid and sticky bits.
+    #[cfg(unix)]
+    #[test]
+    fn re_exporting_drops_special_permission_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, target) = scratch_with_target();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o4640)).unwrap();
+        write_replacing(&target, b"nuevo").unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o640, "mode {mode:o}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
