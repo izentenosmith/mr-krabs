@@ -301,4 +301,35 @@ describe("M3 U3 — Transacciones: settlements, reimbursements and ?entryId= (RE
     const d = within(await screen.findByRole("dialog"));
     expect(await d.findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.")).toBeInTheDocument();
   });
+
+  it("AC12 (F13): saving an entry opened by id focuses its row once the list refetches, not Nuevo", async () => {
+    api.tx.update.mockImplementation((id: string) => Promise.resolve({ id }));
+    renderApp("/transactions?entryId=ex1");
+    const d = within(await screen.findByRole("dialog"));
+    const save = await d.findByRole("button", { name: "Guardar" });
+    vi.setSystemTime(Date.now() + 1000); // the refetch lands later than the first load
+    fireEvent.click(save);
+    await waitFor(() => expect(api.tx.update).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const row = await rowOf(/Supermercado Prueba/);
+    await waitFor(() => expect(row).toHaveFocus());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(row).toHaveFocus();
+  });
+
+  it("AC12 (F13): deleting an entry opened by id focuses the next row, not Nuevo", async () => {
+    renderApp("/transactions?entryId=st1");
+    const d = within(await screen.findByRole("dialog"));
+    api.tx.list.mockResolvedValue(txPage(reimbursementRow, plainTransfer, expenseRow));
+    const del = await d.findByRole("button", { name: "Eliminar" });
+    vi.setSystemTime(Date.now() + 1000); // the refetch lands later than the first load
+    fireEvent.click(del);
+    const confirm = await screen.findByRole("alertdialog").catch(() => null);
+    if (confirm) fireEvent.click(within(confirm).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.tx.delete).toHaveBeenCalled());
+    const next = await rowOf(/Reembolso de Amiga Prueba|Amiga/);
+    await waitFor(() => expect(next).toHaveFocus());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(next).toHaveFocus();
+  });
 });

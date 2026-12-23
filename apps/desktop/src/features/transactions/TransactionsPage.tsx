@@ -179,12 +179,13 @@ export function TransactionsPage({
     return !!el;
   });
   const focusNuevo = () => (nuevo.current?.disabled ? title.current : nuevo.current)?.focus();
-  const close = (key: number) => {
+  /** `wrote`: a save or delete armed `focusAfter`, which moves focus once the list refetches (R6). */
+  const close = (key: number, wrote = false) => {
     if (dialog?.key === key && dialog.mode === "edit" && dialog.byId) {
-      // Opened by a link on another page: that opener is gone, so focus goes to Nuevo (R11 c),
+      // Opened by a link on another page: that opener is gone, so a cancel goes to Nuevo (R11 c),
       // and the param goes, replacing history (R12).
       onEntryDone?.();
-      setTimeout(() => focusNuevo(), 0);
+      if (!wrote) setTimeout(() => focusNuevo(), 0);
     } else if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
     setDialog((d) => (d?.key === key ? null : d));
   };
@@ -255,14 +256,14 @@ export function TransactionsPage({
     const saved =
       target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input) : await api.tx.create(input);
     focusAfter.arm(saved.id, focusNuevo);
-    close(target.key);
+    close(target.key, true);
     void refresh();
   };
 
   const remove = (key: number, id: string) =>
     txDelete.remove(id, () => {
       focusAfter.arm(id, focusNuevo);
-      close(key);
+      close(key, true);
     });
 
   return (
