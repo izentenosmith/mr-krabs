@@ -48,10 +48,9 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0003_device_key_nullable",
         include_str!("../migrations/0003_device_key_nullable.sql"),
     ),
-    // Numbered by the nexus at the gate (M3 K1, DEC-201 Q5).
     (
-        "pending_household-commands__account_system_role",
-        include_str!("../migrations/pending_household-commands__account_system_role.sql"),
+        "0004_account_system_role",
+        include_str!("../migrations/0004_account_system_role.sql"),
     ),
 ];
 
