@@ -146,11 +146,25 @@ fn to_csv(
     members: &BTreeMap<String, String>,
 ) -> Result<String, ApiError> {
     let mut out = String::from("\u{FEFF}");
-    push_record(&mut out, HEADER.iter().map(|h| (*h).to_owned()));
+    push_record(&mut out, HEADER.map(|h| Field::Value(h.to_owned())));
     for r in rows {
         push_record(&mut out, record(r, tree, members)?);
     }
     Ok(out)
+}
+
+/// A field of the file: text a person wrote (a description or a name), neutralised against
+/// formula injection (DEC-912, DEC-917) and quoted when it holds a comma (DEC-918); or a value
+/// the app writes (a date, an amount, a code, a fixed word), written as it is.
+enum Field {
+    Text(String),
+    Value(String),
+}
+
+impl Field {
+    fn text(text: &str) -> Self {
+        Self::Text(neutral(text))
+    }
 }
 
 /// One row's sixteen fields, in `HEADER` order.
@@ -158,7 +172,7 @@ fn record(
     r: &TxRowDto,
     tree: &CategoryTree,
     members: &BTreeMap<String, String>,
-) -> Result<[String; 16], ApiError> {
+) -> Result<[Field; 16], ApiError> {
     let category = match &r.category_id {
         Some(id) => tree
             .path(id)
@@ -170,7 +184,8 @@ fn record(
     let member = |id: &Option<String>| {
         id.as_ref()
             .and_then(|id| members.get(id))
-            .map_or_else(String::new, |name| neutral(name))
+            .cloned()
+            .unwrap_or_default()
     };
     let (other_amount, other_currency) = match &r.fx_amounts {
         // Seen from the source (money out), the other side is what came in; seen from the
@@ -186,26 +201,28 @@ fn record(
         None => (String::new(), String::new()),
     };
     Ok([
-        r.date.clone(),
-        kind_word(r.kind).to_owned(),
-        neutral(&r.description),
-        neutral(&r.account_name),
-        neutral(&category),
-        neutral(r.counter_account_name.as_deref().unwrap_or("")),
-        plain(&r.amount)?,
-        r.amount.currency.clone(),
-        r.my_share
-            .as_ref()
-            .map(plain)
-            .transpose()?
-            .unwrap_or_default(),
-        status_word(r.status).to_owned(),
-        r.installments.map(|n| n.to_string()).unwrap_or_default(),
-        if r.is_shared { "Sí" } else { "" }.to_owned(),
-        member(&r.payer_member_id),
-        member(&r.attributed_member_id),
-        other_amount,
-        other_currency,
+        Field::Value(r.date.clone()),
+        Field::Value(kind_word(r.kind).to_owned()),
+        Field::text(&r.description),
+        Field::text(&r.account_name),
+        Field::text(&category),
+        Field::text(r.counter_account_name.as_deref().unwrap_or("")),
+        Field::Value(plain(&r.amount)?),
+        Field::Value(r.amount.currency.clone()),
+        Field::Value(
+            r.my_share
+                .as_ref()
+                .map(plain)
+                .transpose()?
+                .unwrap_or_default(),
+        ),
+        Field::Value(status_word(r.status).to_owned()),
+        Field::Value(r.installments.map(|n| n.to_string()).unwrap_or_default()),
+        Field::Value(if r.is_shared { "Sí" } else { "" }.to_owned()),
+        Field::text(&member(&r.payer_member_id)),
+        Field::text(&member(&r.attributed_member_id)),
+        Field::Value(other_amount),
+        Field::Value(other_currency),
     ])
 }
 
@@ -236,13 +253,25 @@ fn neutral(text: &str) -> String {
     }
 }
 
-/// RFC 4180: a field holding `;`, `"`, CR or LF is quoted, its quotes doubled.
-fn push_record(out: &mut String, fields: impl IntoIterator<Item = String>) {
-    for (i, f) in fields.into_iter().enumerate() {
+/// RFC 4180: a field holding `;`, `"`, CR or LF is quoted, its quotes doubled; so is a text
+/// field holding `,` (DEC-918), which a reader splitting on commas would otherwise cut into
+/// cells nothing neutralised. An amount's decimal comma stays bare.
+fn push_record(out: &mut String, fields: impl IntoIterator<Item = Field>) {
+    for (i, field) in fields.into_iter().enumerate() {
         if i > 0 {
             out.push(';');
         }
-        if f.contains([';', '"', '\r', '\n']) {
+        let (f, quote) = match field {
+            Field::Text(t) => {
+                let q = t.contains([';', '"', '\r', '\n', ',']);
+                (t, q)
+            }
+            Field::Value(v) => {
+                let q = v.contains([';', '"', '\r', '\n']);
+                (v, q)
+            }
+        };
+        if quote {
             out.push('"');
             out.push_str(&f.replace('"', "\"\""));
             out.push('"');
@@ -275,11 +304,9 @@ fn overflow() -> ApiError {
 mod tests {
     use super::*;
 
-    /// DEC-917: `Pagó` and `Atribuido a` are neutralised as DEC-912's text columns. (On dev
-    /// `tx_list` sends both ids as null, so this is the seam that can show it.)
-    #[test]
-    fn member_names_are_neutralised() {
-        let row = TxRowDto {
+    /// A row of the transactions list, for the writer-seam tests.
+    fn row() -> TxRowDto {
+        TxRowDto {
             id: "t".into(),
             date: "2026-11-03".into(),
             kind: TxKind::Expense,
@@ -298,23 +325,59 @@ mod tests {
             status: LegStatus::Cleared,
             installments: None,
             fx_amounts: None,
-            payer_member_id: Some("m1".into()),
-            attributed_member_id: Some("m2".into()),
-            is_shared: true,
+            payer_member_id: None,
+            attributed_member_id: None,
+            is_shared: false,
             is_settlement: false,
             my_share: None,
             reimbursed_participant_id: None,
+        }
+    }
+
+    /// DEC-918 (F1): a text field holding a comma is quoted, so a reader splitting on commas
+    /// keeps it in one cell; an amount's decimal comma stays bare.
+    #[test]
+    fn a_text_field_with_a_comma_is_quoted_and_amounts_stay_bare() {
+        let r = TxRowDto {
+            description: "Almuerzo,=1+1".into(),
+            account_name: "Caja, chica".into(),
+            amount: MoneyDto {
+                minor: "-1250".into(),
+                currency: "USD".into(),
+                display: "−US$12,50".into(),
+            },
+            ..row()
         };
-        let members = BTreeMap::from([
+        let csv = to_csv(&[r], &CategoryTree::new(&[]), &BTreeMap::new()).unwrap();
+        let line = csv.lines().nth(1).unwrap();
+        assert!(
+            line.contains(";\"Almuerzo,=1+1\";\"Caja, chica\";"),
+            "{line}"
+        );
+        assert!(line.contains(";-12,50;USD;"), "{line}");
+    }
+
+    /// DEC-917: `Pagó` and `Atribuido a` are neutralised as DEC-912's text columns. (On dev
+    /// before M3 `tx_list` sent both ids as null, so this seam showed it first.)
+    #[test]
+    fn member_names_are_neutralised() {
+        let r = TxRowDto {
+            payer_member_id: Some("m1".into()),
+            attributed_member_id: Some("m2".into()),
+            is_shared: true,
+            ..row()
+        };
+        let line = |members: BTreeMap<String, String>| {
+            let csv = to_csv(&[r.clone()], &CategoryTree::new(&[]), &members).unwrap();
+            csv.lines().nth(1).unwrap().to_owned()
+        };
+        let hostile = line(BTreeMap::from([
             ("m1".to_owned(), "=Ana".to_owned()),
             ("m2".to_owned(), "@Beto".to_owned()),
-        ]);
-        let fields = record(&row, &CategoryTree::new(&[]), &members).unwrap();
-        assert_eq!(fields[12], "'=Ana");
-        assert_eq!(fields[13], "'@Beto");
-        let members = BTreeMap::from([("m1".to_owned(), "Ana".to_owned())]);
-        let fields = record(&row, &CategoryTree::new(&[]), &members).unwrap();
-        assert_eq!((fields[12].as_str(), fields[13].as_str()), ("Ana", ""));
+        ]));
+        assert!(hostile.ends_with(";Sí;'=Ana;'@Beto;;"), "{hostile}");
+        let plain = line(BTreeMap::from([("m1".to_owned(), "Ana".to_owned())]));
+        assert!(plain.ends_with(";Sí;Ana;;;"), "{plain}");
     }
 
     /// C11, at the writer seam: a write that fails after the temp file is written (here the

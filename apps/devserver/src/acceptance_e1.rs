@@ -821,6 +821,7 @@ async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
         "+56 9 1234",
         "-guion",
         "@arroba",
+        "Almuerzo,=1+1",
     ];
     for (n, d) in descriptions.iter().enumerate() {
         h.expense(
@@ -846,6 +847,11 @@ async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
     assert!(raw.contains(";plano e1;"), "a plain field is quoted");
     assert!(raw.contains(";\"pan; leche\";"));
     assert!(raw.contains(";\"dijo \"\"hola\"\"\";"));
+    // DEC-918: a comma-separator reader keeps a text field with a comma in one cell.
+    assert!(
+        raw.contains(";\"Almuerzo,=1+1\";"),
+        "a text field with a comma is bare"
+    );
     for d in ["'=1+1", "'+56 9 1234", "'-guion", "'@arroba"] {
         assert!(raw.contains(&format!(";{d};")), "{d:?} not neutralised");
     }
