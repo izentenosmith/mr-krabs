@@ -149,6 +149,8 @@ mod tests {
                     kind: "regular".into(),
                     description: String::new(),
                     memo: String::new(),
+                    payer_member_id: None,
+                    attributed_member_id: None,
                     deleted: false,
                     recurring_rule_id: None,
                 },

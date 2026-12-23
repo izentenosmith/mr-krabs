@@ -473,6 +473,14 @@ proptest! {
                 SplitInput::Fixed(people.iter().cloned().zip(parts).collect())
             }
         };
+        // One person alone is not a split (D0 Q-10, F181): refused, never shared.
+        if people.len() < 2 {
+            prop_assert_eq!(
+                split(clp(total), "a", &members(), &input).unwrap_err(),
+                ShareError::NoSecondPerson
+            );
+            return Ok(());
+        }
         let s = split(clp(total), "a", &members(), &input).unwrap();
         prop_assert_eq!(s.shares.len(), people.len());
         prop_assert_eq!(s.shares.iter().map(|x| x.amount.minor).sum::<i64>(), total);

@@ -17,6 +17,7 @@ mod recurring;
 mod reports;
 pub mod seed;
 mod settle_up;
+mod shares;
 mod support;
 mod transactions;
 mod upcoming;

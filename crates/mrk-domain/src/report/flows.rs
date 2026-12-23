@@ -285,7 +285,7 @@ pub(crate) fn flows<'a>(
 }
 
 /// An entry's account legs on known accounts, in posting order.
-fn account_legs<'a>(
+pub(crate) fn account_legs<'a>(
     legs: &[&ReportPosting],
     accounts: &BTreeMap<&str, &'a ReportAccount>,
 ) -> Vec<AccountLeg<'a>> {

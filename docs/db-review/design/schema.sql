@@ -114,6 +114,8 @@ CREATE TABLE account (
     is_archived      INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0,1)),
     sort_order       INTEGER NOT NULL DEFAULT 0,
     hlc INTEGER NOT NULL, hlc_device TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1)),
+    -- M3 K1 (DEC-201 Q5): the auto "Por cobrar" account a friend's share is owed into.
+    system_role TEXT CHECK (system_role IS NULL OR system_role = 'receivable'),
     UNIQUE (id, currency_code),                                                -- [D-04] target of composite FKs
     CHECK ((scope = 'personal' AND owner_member_id IS NOT NULL) OR (scope = 'household' AND owner_member_id IS NULL)),
     CHECK (visibility = 'shared_full' OR scope = 'personal'),
