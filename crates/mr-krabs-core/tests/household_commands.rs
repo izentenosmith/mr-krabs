@@ -2307,3 +2307,26 @@ fn f37_a_shared_installment_purchase_is_not_restored_after_its_card_left_its_pay
     assert_eq!(e.code, ErrorCode::Conflict, "{e}");
     assert_eq!(env.state(), before, "a refused restore writes nothing");
 }
+/// F42 (F13/F14): an edit that changes what friends owe on an archived "Por cobrar" unarchives
+/// it, as tx_create would; no live leg that changed sits on an archived account.
+#[test]
+fn f42_an_edit_adding_friend_debt_unarchives_por_cobrar() {
+    let mut env = Env::new("f42");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
+    let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    env.ok("account_archive", json!({ "id": rid }));
+    env.update(
+        &id,
+        shared(
+            &card,
+            "15.000",
+            equal(vec![m(&me), friend("Ana"), friend("Bea")]),
+        ),
+    );
+    assert!(
+        !archived(&env, &rid),
+        "Por cobrar holding new friend debt stayed archived"
+    );
+}

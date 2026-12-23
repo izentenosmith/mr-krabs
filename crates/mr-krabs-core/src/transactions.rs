@@ -211,11 +211,14 @@ impl App {
             let old_shares = self.shares_of(&id)?;
             let mut part =
                 self.household_part(category_input(&input), &plan.entry, classify(&new_postings))?;
-            // The "Por cobrar" the entry already uses stays as it is, archived or not: only a
-            // newly needed one is created or unarchived (F14).
-            if let Some(r) = part.split.as_mut().and_then(|s| s.receivable.as_mut())
-                && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
-                    == Some(r.account.id.as_str())
+            // The "Por cobrar" the entry already uses stays as it is, archived or not, while
+            // the friends' part on it is unchanged (F14); an edit that changes what friends owe
+            // there unarchives it like a new need (F42).
+            if let Some(s) = part.split.as_mut()
+                && let Some(r) = s.receivable.as_mut()
+                && let Some(old) = receivable_leg.as_ref().map(|l| &l.posting)
+                && account_of(old) == Some(r.account.id.as_str())
+                && old.amount.minor.unsigned_abs() == s.external_total.minor.unsigned_abs()
             {
                 r.write = false;
             }
