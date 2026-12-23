@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { RecurringSuggestionDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
+import { CUT_ROW, CutText } from "@/components/CutText";
 
 import { useRecurringText } from "./text";
 
@@ -26,11 +27,13 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
             : t("recurring.accountCategory", { account: s.accountName, category: s.categoryName ?? "" });
         const freq = text.frequency(s.recurrence, s.startDate);
         return (
-          <li key={s.key} data-suggestion={s.key} className="flex min-h-14 items-center gap-3 border-b py-1.5 last:border-b-0">
+          <li key={s.key} {...CUT_ROW} data-suggestion={s.key} className="flex min-h-14 items-center gap-3 border-b py-1.5 last:border-b-0">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{s.description}</p>
-              <p className="text-muted-foreground truncate text-xs" title={accounts}>
-                {accounts}
+              <p className="text-sm font-medium">
+                <CutText className="block">{s.description}</CutText>
+              </p>
+              <p className="text-muted-foreground text-xs">
+                <CutText className="block">{accounts}</CutText>
               </p>
             </div>
             <div className="text-[13px] whitespace-nowrap">

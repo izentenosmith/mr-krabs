@@ -19,35 +19,59 @@ pub struct DatedPosting {
 /// `participant_id` is set (schema CHECK).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryShareRow {
+    pub id: String,
     pub entry_id: String,
     pub member_id: Option<String>,
     pub participant_id: Option<String>,
     pub amount_minor: i64,
     pub currency_code: String,
+    /// The reimbursement that closed a friend's share (DEC-201 Q5).
+    pub settled_entry_id: Option<String>,
+}
+
+pub(crate) const SHARE_COLS: &str = "s.id, s.entry_id, s.member_id, s.participant_id, s.amount_minor, \
+     s.currency_code, s.settled_entry_id";
+
+pub(crate) fn share_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryShareRow> {
+    Ok(EntryShareRow {
+        id: r.get(0)?,
+        entry_id: r.get(1)?,
+        member_id: r.get(2)?,
+        participant_id: r.get(3)?,
+        amount_minor: r.get(4)?,
+        currency_code: r.get(5)?,
+        settled_entry_id: r.get(6)?,
+    })
 }
 
 impl Store {
     /// Every live share of every live entry, by entry and share id. Reports keep the ones of
     /// the entries they read (~5 000 entries a year: a full read is cheap).
     pub fn entry_shares(&self) -> Result<Vec<EntryShareRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT s.entry_id, s.member_id, s.participant_id, s.amount_minor, s.currency_code \
-             FROM entry_share s JOIN journal_entry e ON e.id = s.entry_id \
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SHARE_COLS} FROM entry_share s JOIN journal_entry e ON e.id = s.entry_id \
              WHERE s.deleted = 0 AND e.deleted = 0 \
-             ORDER BY s.entry_id, s.id",
-        )?;
+             ORDER BY s.entry_id, s.id"
+        ))?;
         let rows = stmt
-            .query_map([], |r| {
-                Ok(EntryShareRow {
-                    entry_id: r.get(0)?,
-                    member_id: r.get(1)?,
-                    participant_id: r.get(2)?,
-                    amount_minor: r.get(3)?,
-                    currency_code: r.get(4)?,
-                })
-            })?
+            .query_map([], share_row)?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
+    }
+
+    /// The live shares of the given live entries, by entry and share id (`ix_entry_share_entry`):
+    /// what a page of rows or one entry's detail reads, instead of every share (F25, DEC-236).
+    /// The ids go in sorted chunks under SQLite's bound-parameter limit, like `postings_of`.
+    pub fn entry_shares_of(&self, entry_ids: &[String]) -> Result<Vec<EntryShareRow>> {
+        self.rows_by_ids(
+            &format!(
+                "SELECT {SHARE_COLS} FROM entry_share s JOIN journal_entry e ON e.id = s.entry_id \
+                 WHERE s.entry_id IN ({{ids}}) AND s.deleted = 0 AND e.deleted = 0 \
+                 ORDER BY s.entry_id, s.id"
+            ),
+            entry_ids,
+            share_row,
+        )
     }
 
     /// Every live posting of every live entry dated `from..=to` (civil dates), by date, entry

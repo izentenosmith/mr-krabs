@@ -34,7 +34,7 @@ pub use category::{
 pub use date::validate_civil_date;
 pub use entry::{
     AccountInfo, JournalEntry, LedgerContext, LegField, LegStatus, LegUpdate, NewTx, StoredLeg,
-    TxType, UpdatePlan, ensure_unlocked, plan_update, roles,
+    TxType, UpdatePlan, ensure_unlocked, fold_receivable, plan_update, roles, with_receivable,
 };
 pub use fx_exchange::{FxExchange, fx_exchange_legs};
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
@@ -48,6 +48,6 @@ pub use report::{
 };
 pub use share::{
     CurrencyBalance, Net, Participant, Remaining, Settlement, Share, ShareError, SharedEntry,
-    ShownMode, Split, SplitInput, payer_of, remaining, settle_up, shown_mode, split,
+    ShownMode, Split, SplitInput, part_hints, payer_of, remaining, settle_up, shown_mode, split,
     validate_settlement,
 };

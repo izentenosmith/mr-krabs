@@ -10,11 +10,11 @@ const shortcutLens = (key: string) => (/^[1-9]$/.test(key) ? LENSES[Number(key) 
 
 /**
  * Focus sits in content a lens switch replaces: a lens page below its header row. Header
- * controls, content every lens shares (`data-lens-steady`, e.g. Próximos) and the sidebar stay.
+ * controls and the sidebar stay.
  */
 function inSwappedRegion(el: Element | null): boolean {
   return (
-    !!el?.closest("[data-lens-region]") && !el.closest("[data-lens-region] header, [data-lens-steady]")
+    !!el?.closest("[data-lens-region]") && !el.closest("[data-lens-region] header")
   );
 }
 

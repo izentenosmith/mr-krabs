@@ -112,6 +112,16 @@ impl Write<'_> {
         )
     }
 
+    /// Writes a member's name and colour; only changed fields are logged.
+    pub fn update_member(&self, m: &MemberRow) -> Result<()> {
+        self.update(
+            "member",
+            &m.id,
+            Visibility::Household,
+            &[("display_name", &m.display_name), ("color", &m.color)],
+        )
+    }
+
     /// Links the local device to its member. `device` is a local-only trust store, so this
     /// write is not logged (ADR-0010).
     pub fn link_local_device(&self, member_id: &str) -> Result<()> {

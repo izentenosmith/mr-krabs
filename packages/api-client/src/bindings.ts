@@ -313,7 +313,9 @@ export type CalendarRowDto = {
 
 /**
  *  One statement cycle: `from`..=`to` (the statement date), due on `dueDate`. `billed` = the
- *  cycle's non-installment card postings + installments due in `dueDate`'s month − payments.
+ *  cycle's non-installment charges + installments due in `dueDate`'s month − what the payments
+ *  up to `to` leave for it once every older statement is paid (DEC-132). Never below 0 once
+ *  closed; negative while open when the card holds a credit.
  */
 export type CardCycleDto = {
 	from: string,
@@ -1464,6 +1466,12 @@ export type TxDetailDto = {
 	 *  reimbursement is `false` (X-200 f).
 	 */
 	isSettlement: boolean,
+	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**  What `tx_export_csv` wrote: the number of data lines (rows), header excluded. */
@@ -1556,6 +1564,12 @@ export type TxRowDto = {
 	 *  `amount` stays the entry's full amount.
 	 */
 	myShare: MoneyDto | null,
+	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**  A card's next due date, what it bills and what is left to pay of it. */
@@ -1565,11 +1579,12 @@ export type UpcomingCardDueDto = {
 	accountName: string,
 	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
 	cardId: string,
-	/**  The cycle's billed amount (DEC-116). */
+	/**  The cycle's billed amount, as in `CardCycleDto`. */
 	billed: MoneyDto,
 	/**
-	 *  The item's amount: billed less the payments dated after the statement date up to
-	 *  today, floored at 0 (DEC-126 item 1). The item is listed only while it is above 0.
+	 *  The item's amount: everything unpaid on the card's statements up to and including this
+	 *  one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
+	 *  unpaid. Listed only while it is above 0.
 	 */
 	leftToPay: MoneyDto,
 };

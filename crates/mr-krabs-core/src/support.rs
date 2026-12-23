@@ -108,11 +108,18 @@ impl Fields {
 }
 
 /// Parses user-typed money in `currency`; any failure (text, decimals, overflow) is
-/// `errors.field.invalidAmount` on `field`.
+/// `errors.field.invalidAmount` on `field`. The message never echoes the typed text: it may
+/// be an amount (DEC-202 Q9, F18).
 pub(crate) fn parse_amount(field: &str, text: &str, currency: Currency) -> Result<Money, ApiError> {
     parse_es_cl(text, currency)
         .map(|minor| Money::new(minor, currency.code))
-        .map_err(|e| field_error(ErrorCode::Validation, field, "invalidAmount", e))
+        .map_err(|e| {
+            let message = match e {
+                MoneyError::InvalidAmount(_) => "invalid amount".to_owned(),
+                other => other.to_string(),
+            };
+            field_error(ErrorCode::Validation, field, "invalidAmount", message)
+        })
 }
 
 pub(crate) fn field_error(

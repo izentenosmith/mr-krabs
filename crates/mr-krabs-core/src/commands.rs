@@ -636,27 +636,37 @@ mod tests {
             .collect()
     }
 
-    /// REQ-200 tracer: an M3 command is catalogued and answers NOT_IMPLEMENTED.
+    /// REQ-200 tracer: an M3 command is catalogued and answers.
     #[test]
-    fn participant_list_is_catalogued_and_not_implemented() {
+    fn participant_list_is_catalogued_and_implemented() {
         assert!(COMMANDS.contains(&"participant_list"));
-        let e = dispatch(&mut app(), "participant_list", json!({})).unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented, "{e}");
+        let list = dispatch(&mut household_app(), "participant_list", json!({})).unwrap();
+        assert_eq!(list, json!([]));
     }
 
-    /// REQ-200: every M3 command, given valid documented arguments (unknown ids included),
-    /// answers NOT_IMPLEMENTED before any lookup — never NOT_FOUND — and writes nothing,
-    /// before onboarding and after.
+    /// REQ-200, REQ-205–210: no M3 command answers NOT_IMPLEMENTED; K2's writes, given
+    /// unknown ids, are refused and write nothing, before onboarding and after.
     #[test]
-    fn m3_commands_answer_not_implemented_and_write_nothing() {
+    fn m3_commands_are_implemented_and_unknown_ids_write_nothing() {
         assert_eq!(m3_calls().len(), 8);
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
             for (name, args) in m3_calls() {
-                let e = dispatch(&mut app, name, args).unwrap_err();
-                assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                let at = m3_row_counts(&app);
+                let r = dispatch(&mut app, name, args);
+                assert!(
+                    !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
+                    "{name}: {r:?}"
+                );
+                if matches!(name, "settlement_create" | "reimbursement_create") {
+                    assert!(r.is_err(), "{name}: {r:?}");
+                    assert_eq!(m3_row_counts(&app), at, "{name} wrote");
+                }
             }
-            assert_eq!(m3_row_counts(&app), before);
+            if before[1] == 0 {
+                // Before onboarding nothing can be written.
+                assert_eq!(m3_row_counts(&app), before);
+            }
         }
     }
 
@@ -666,8 +676,16 @@ mod tests {
         let mut app = household_app();
         for name in M3_NO_ARGS {
             for args in [json!({}), json!({ "anything": 1 })] {
-                let e = dispatch(&mut app, name, args).unwrap_err();
-                assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                let r = dispatch(&mut app, name, args).unwrap();
+                // Settle-up of a new household is empty (REQ-210).
+                if name == "settle_up_summary" {
+                    assert_eq!(
+                        r,
+                        json!({ "balances": [], "entries": [], "receivables": [] })
+                    );
+                } else {
+                    assert_eq!(r, json!([]), "{name}");
+                }
             }
         }
     }
@@ -716,9 +734,10 @@ mod tests {
         }
     }
 
-    /// REQ-200: the M3 fields on existing commands answer NOT_IMPLEMENTED and write nothing
-    /// until their slice lands; without them M1/M2/M4 behaviour is unchanged, and the new
-    /// output fields read as empty.
+    /// REQ-200: the M3 fields still stubbed (R1's recurring split, V1's Próximos lenses)
+    /// answer NOT_IMPLEMENTED and write nothing; K1's (REQ-205–209) never do, and refuse
+    /// unknown members without writing; without them M1/M2/M4 behaviour is unchanged, and the
+    /// new output fields read as empty.
     #[test]
     fn m3_fields_on_existing_commands_answer_not_implemented() {
         let mut app = household_app();
@@ -777,7 +796,14 @@ mod tests {
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
+            // R1's recurring split is still a stub; K1's refuse the unknown, non-UUID ids
+            // (`m1`, `nope`) as VALIDATION before any lookup (F32).
+            let want = if name == "recurring_upsert" {
+                ErrorCode::NotImplemented
+            } else {
+                ErrorCode::Validation
+            };
+            assert_eq!(e.code, want, "{name} {args}: {e}");
         }
         assert_eq!(m3_row_counts(&app), before);
 
@@ -904,16 +930,18 @@ mod tests {
                 if input["type"] == "transfer" {
                     calls.push(("tx_update", json!({ "id": id, "input": input })));
                 }
-                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, so its
-                // `split` waits for K1; everything else here is VALIDATION.
-                let expected = if input["type"] == "installment_purchase" && *key == "split" {
-                    ErrorCode::NotImplemented
-                } else {
-                    ErrorCode::Validation
-                };
+                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, and K1 built
+                // it: this one is paid from a household card, so its `split` is VALIDATION on
+                // `split`, as every other extra here is VALIDATION.
                 for (name, args) in calls {
                     let e = dispatch(&mut app, name, args).unwrap_err();
-                    assert_eq!(e.code, expected, "{name} {input}: {e}");
+                    assert_eq!(e.code, ErrorCode::Validation, "{name} {input}: {e}");
+                    if input["type"] == "installment_purchase" && *key == "split" {
+                        assert!(
+                            e.fields.as_ref().is_some_and(|f| f.contains_key("split")),
+                            "{e:?}"
+                        );
+                    }
                 }
             }
         }
@@ -1039,41 +1067,14 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// REQ-200 (F2): every M3 guard on an existing command runs before any lookup or check:
+    /// REQ-200 (F2): every M3 guard still on an existing command (R1's and the budget lens)
+    /// runs before any lookup or check:
     /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
     /// out-of-range horizon, an empty name), before onboarding and after.
     #[test]
     fn m3_guards_on_existing_commands_run_before_any_lookup() {
-        let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
         let split = json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] });
         let calls = [
-            (
-                "tx_create",
-                json!({ "input": { "type": "expense", "accountId": "nope", "categoryId": "nope",
-                                   "amount": clp("1.000"), "date": "2026-12-01",
-                                   "split": split } }),
-            ),
-            (
-                "tx_create",
-                json!({ "input": { "type": "income", "accountId": "nope", "categoryId": "nope",
-                                   "amount": clp("1.000"), "date": "2026-12-01",
-                                   "attributedMemberId": "m1" } }),
-            ),
-            (
-                "account_create",
-                json!({ "input": { "name": "", "kind": "checking", "currency": "XXX",
-                                   "scope": "personal", "ownerMemberId": "nope" } }),
-            ),
-            (
-                "tx_list",
-                json!({ "query": { "view": "combined", "from": "2026-13-45",
-                                   "accountId": "nope", "memberId": "m1" } }),
-            ),
-            (
-                "report_spending",
-                json!({ "query": { "from": "2026-13", "to": "bad", "view": "combined",
-                                   "memberId": "m1" } }),
-            ),
             (
                 "recurring_upsert",
                 json!({ "input": {
@@ -1082,13 +1083,6 @@ mod tests {
                     "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
                     "startDate": "bad", "split": split
                 } }),
-            ),
-            (
-                "tx_create",
-                json!({ "input": { "type": "installment_purchase", "accountId": "nope",
-                                   "categoryId": "nope", "price": clp("1.000"),
-                                   "installments": 0, "installmentAmount": clp("0"),
-                                   "date": "bad", "split": split } }),
             ),
             (
                 "budget_copy_month",

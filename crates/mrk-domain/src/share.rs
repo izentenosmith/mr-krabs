@@ -105,6 +105,10 @@ pub enum ShareError {
     NotPositive,
     #[error("a split needs at least one participant")]
     EmptySplit,
+    #[error("a split needs a second person")]
+    NoSecondPerson,
+    #[error("a split needs a household member")]
+    NoMember,
     #[error("participant {0:?} appears twice")]
     DuplicateParticipant(Participant),
     #[error("unknown member {0}")]
@@ -199,7 +203,8 @@ pub fn split(
 const FULL_BP: i64 = 10_000;
 
 impl SplitInput {
-    fn participants(&self) -> Vec<&Participant> {
+    /// The people of the split, in the order they were given.
+    pub fn participants(&self) -> Vec<&Participant> {
         match self {
             SplitInput::Equal(people) => people.iter().collect(),
             SplitInput::Percent(parts) => parts.iter().map(|(p, _)| p).collect(),
@@ -220,6 +225,14 @@ fn check_participants(
     }
     if people.is_empty() {
         return Err(ShareError::EmptySplit);
+    }
+    // A share kept by the payer alone, or an expense the household keeps none of, is not a
+    // split (D0 Q-10, F181).
+    if !people.iter().any(|p| matches!(p, Participant::Member(_))) {
+        return Err(ShareError::NoMember);
+    }
+    if people.len() < 2 {
+        return Err(ShareError::NoSecondPerson);
     }
     for (i, person) in people.iter().enumerate() {
         if people[..i].contains(person) {
@@ -272,6 +285,87 @@ fn fixed_amounts(total: Money, parts: &[(Participant, Money)]) -> Result<Vec<Mon
         });
     }
     Ok(parts.iter().map(|(_, amount)| *amount).collect())
+}
+
+/// What each part of a split stands for, while it is typed: the amount and its share of
+/// `total` in basis points (the dialog's live preview, DEC-203 Q10). Equal parts are the
+/// complete equal split; fixed parts are as typed; percent parts split `total` by their
+/// weights and the unassigned rest (largest remainder), or, over 100 %, are each truncated.
+/// Exact only when the split is complete — [`split`] is the rule; this is a hint. A percent
+/// part's share is the percent typed. Complete equal and fixed parts' shares add up to exactly
+/// 100 % (DEC-234): 10 000 bp allocated by their amounts, the payer first as the amounts are;
+/// incomplete fixed parts' shares are their amounts', truncated.
+pub fn part_hints(
+    total: Money,
+    payer: &str,
+    input: &SplitInput,
+) -> Result<Vec<(Money, i64)>, ShareError> {
+    if total.minor <= 0 {
+        return Err(ShareError::NotPositive);
+    }
+    let people = input.participants();
+    let amounts = match input {
+        SplitInput::Equal(_) => {
+            if people.is_empty() {
+                return Err(ShareError::EmptySplit);
+            }
+            allocate_payer_first(total, payer, &people, &vec![1; people.len()])?
+        }
+        SplitInput::Fixed(parts) => {
+            if parts.iter().any(|(_, a)| a.currency != total.currency) {
+                return Err(ShareError::CurrencyMismatch);
+            }
+            parts.iter().map(|(_, a)| *a).collect()
+        }
+        SplitInput::Percent(parts) => {
+            let sum: i64 = parts.iter().map(|(_, bp)| i64::from(*bp)).sum();
+            if sum <= FULL_BP {
+                let mut weights: Vec<u64> = parts.iter().map(|(_, bp)| u64::from(*bp)).collect();
+                weights.push((FULL_BP - sum).unsigned_abs());
+                let mut all = total.allocate(&weights)?;
+                all.pop();
+                all
+            } else {
+                parts
+                    .iter()
+                    .map(|(_, bp)| unassigned_amount(total, i64::from(*bp)))
+                    .collect()
+            }
+        }
+    };
+    let complete = amounts
+        .iter()
+        .try_fold(Money::zero(total.currency), |s, a| s.checked_add(*a))
+        .is_ok_and(|s| s == total)
+        && amounts.iter().all(|a| a.minor >= 0);
+    let bps: Vec<i64> = match input {
+        // A percent part shows what was typed, whatever the parts add up to: re-deriving it
+        // from rounded amounts could show 100 % for a split typed at 99,99 % (F50).
+        SplitInput::Percent(parts) => parts.iter().map(|(_, bp)| i64::from(*bp)).collect(),
+        // Complete equal or fixed parts: 10 000 bp allocated by the amounts, the payer first,
+        // as the amounts themselves are, so a part's percent and its amount agree on who
+        // carries the rounding (DEC-234, F51).
+        _ if complete => {
+            let weights: Vec<u64> = amounts.iter().map(|a| a.minor.unsigned_abs()).collect();
+            allocate_payer_first(
+                Money::new(FULL_BP, total.currency),
+                payer,
+                &people,
+                &weights,
+            )?
+            .into_iter()
+            .map(|m| m.minor)
+            .collect()
+        }
+        _ => amounts
+            .iter()
+            .map(|a| {
+                let bp = i128::from(a.minor) * i128::from(FULL_BP) / i128::from(total.minor);
+                i64::try_from(bp).unwrap_or(i64::MAX)
+            })
+            .collect(),
+    };
+    Ok(amounts.into_iter().zip(bps).collect())
 }
 
 /// What a partial split leaves unassigned.
@@ -539,6 +633,62 @@ mod tests {
                 amount: clp(minor),
             })
             .collect()
+    }
+
+    fn bp_hints(total: i64, payer: &str, input: &SplitInput) -> Vec<i64> {
+        part_hints(clp(total), payer, input)
+            .unwrap()
+            .into_iter()
+            .map(|(_, bp)| bp)
+            .collect()
+    }
+
+    /// F51 (DEC-234): an equal split's extra basis point goes where its extra peso goes, to
+    /// the payer, wherever the payer is listed.
+    #[test]
+    fn part_hints_give_the_extra_point_to_the_payer_like_the_amounts() {
+        let people = || SplitInput::Equal(vec![member("ana"), member("b"), member("me")]);
+        let hints = part_hints(clp(10_001), "me", &people()).unwrap();
+        let amounts: Vec<i64> = hints.iter().map(|(a, _)| a.minor).collect();
+        assert_eq!(amounts, vec![3_334, 3_333, 3_334]);
+        assert_eq!(bp_hints(10_001, "me", &people()), vec![3_333, 3_333, 3_334]);
+        assert_eq!(bp_hints(30_000, "me", &people()), vec![3_333, 3_333, 3_334]);
+    }
+
+    /// F49 (DEC-234): a percent split typed to 100 % shows its typed percents.
+    #[test]
+    fn part_hints_show_typed_percents_that_make_100() {
+        let input = SplitInput::Percent(vec![
+            (member("a"), 3_333),
+            (member("b"), 3_333),
+            (member("c"), 3_334),
+        ]);
+        assert_eq!(bp_hints(100, "a", &input), vec![3_333, 3_333, 3_334]);
+    }
+
+    /// F49 (DEC-234): complete fixed parts show 10 000 bp allocated by their amounts.
+    #[test]
+    fn part_hints_allocate_100_percent_over_complete_fixed_parts() {
+        let input = SplitInput::Fixed(vec![
+            (member("a"), clp(1)),
+            (member("b"), clp(1)),
+            (member("c"), clp(1)),
+        ]);
+        assert_eq!(bp_hints(3, "a", &input), vec![3_334, 3_333, 3_333]);
+    }
+
+    /// F50/F49: a partial percent split shows the percents typed, though its amounts round up
+    /// to the total; partial fixed parts show their amounts' shares, truncated.
+    #[test]
+    fn part_hints_show_a_partial_split_as_typed() {
+        let input = SplitInput::Percent(vec![
+            (member("a"), 3_333),
+            (member("b"), 3_333),
+            (member("c"), 3_333),
+        ]);
+        assert_eq!(bp_hints(100, "a", &input), vec![3_333, 3_333, 3_333]);
+        let fixed = SplitInput::Fixed(vec![(member("a"), clp(30)), (member("b"), clp(30))]);
+        assert_eq!(bp_hints(100, "a", &fixed), vec![3_000, 3_000]);
     }
 
     /// F1: the payer's extra unit is recognised wherever the payer sits in the shares.

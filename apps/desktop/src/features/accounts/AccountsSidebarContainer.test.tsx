@@ -1,5 +1,5 @@
 // Regression tests from tyr-verdict iteration 1 (.workflow/ledger.md), through the App.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { AccountSummaryDto } from "@mr-krabs/api-client";
 
 import { account, detail, renderApp, withHousehold } from "@/acceptance/harness";
@@ -77,5 +77,82 @@ describe("accounts sidebar", () => {
         }),
       ),
     );
+  });
+
+  describe("DEC-247/DEC-250: a name truncates with a tooltip, the edit button gives way", () => {
+    // jsdom has no layout: "Mi cuenta USD" reports the overflow a browser measured (8 of 96px).
+    const long = (el: HTMLElement) => el.textContent === "Mi cuenta USD" && el.children.length === 0;
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return long(this) ? 96 : 0;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return long(this) ? 8 : 0;
+        },
+      });
+      api.account.list.mockResolvedValue([
+        account("a-1", "Mi cuenta USD", "checking", "US$530.864,22", { currency: "USD" }),
+        account("a-2", "Corta", "checking", "$0"),
+      ]);
+    });
+    afterEach(() => {
+      // jsdom defines both on Element: dropping the HTMLElement stubs restores them.
+      delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    });
+
+    it("a truncated name shows its full text on row hover", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      fireEvent.mouseEnter((await s.findByText("Mi cuenta USD")).closest("li")!);
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
+    it("a truncated name shows its full text when its row's edit button takes focus", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const edit = await s.findByRole("button", { name: "Editar Mi cuenta USD" });
+      act(() => edit.focus());
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
+    it("X-213: a card's cut name, a link to its page, shows its full text on row hover and link focus", async () => {
+      api.account.list.mockResolvedValue([account("c-1", "Mi cuenta USD", "credit_card", "−$1")]);
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const link = await s.findByRole("link", { name: "Mi cuenta USD" });
+      fireEvent.mouseOver(link);
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+      fireEvent.mouseLeave(link.closest("li")!);
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => link.focus());
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
+    it("edge: a name that fits shows no tooltip", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      fireEvent.mouseEnter((await s.findByText("Corta")).closest("li")!);
+      const edit = await s.findByRole("button", { name: "Editar Corta" });
+      act(() => edit.focus());
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+
+    it("the edit button takes no width until its row is hovered or holds focus, and stays a Tab stop", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const edit = await s.findByRole("button", { name: "Editar Mi cuenta USD" });
+      expect(edit.className).toMatch(/(^|\s)w-0(\s|$)/);
+      expect(edit.className).toContain("group-hover:w-6");
+      expect(edit.className).toContain("group-focus-within:w-6");
+      expect(edit).not.toHaveAttribute("tabindex", "-1");
+    });
   });
 });

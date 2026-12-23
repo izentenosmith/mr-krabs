@@ -303,6 +303,7 @@ mod tests {
             is_shared: true,
             is_settlement: false,
             my_share: None,
+            reimbursed_participant_id: None,
         };
         let members = BTreeMap::from([
             ("m1".to_owned(), "=Ana".to_owned()),
