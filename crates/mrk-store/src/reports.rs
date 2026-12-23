@@ -29,10 +29,10 @@ pub struct EntryShareRow {
     pub settled_entry_id: Option<String>,
 }
 
-const SHARE_COLS: &str = "s.id, s.entry_id, s.member_id, s.participant_id, s.amount_minor, \
+pub(crate) const SHARE_COLS: &str = "s.id, s.entry_id, s.member_id, s.participant_id, s.amount_minor, \
      s.currency_code, s.settled_entry_id";
 
-fn share_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryShareRow> {
+pub(crate) fn share_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryShareRow> {
     Ok(EntryShareRow {
         id: r.get(0)?,
         entry_id: r.get(1)?,
@@ -63,23 +63,15 @@ impl Store {
     /// what a page of rows or one entry's detail reads, instead of every share (F25, DEC-236).
     /// The ids go in sorted chunks under SQLite's bound-parameter limit, like `postings_of`.
     pub fn entry_shares_of(&self, entry_ids: &[String]) -> Result<Vec<EntryShareRow>> {
-        let mut ids: Vec<&String> = entry_ids.iter().collect();
-        ids.sort();
-        ids.dedup();
-        let mut rows = Vec::new();
-        for chunk in ids.chunks(crate::entries::IDS_PER_STATEMENT) {
-            let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
-            let mut stmt = self.conn.prepare(&format!(
+        self.rows_by_ids(
+            &format!(
                 "SELECT {SHARE_COLS} FROM entry_share s JOIN journal_entry e ON e.id = s.entry_id \
-                 WHERE s.entry_id IN ({}) AND s.deleted = 0 AND e.deleted = 0 \
-                 ORDER BY s.entry_id, s.id",
-                marks.join(", ")
-            ))?;
-            for row in stmt.query_map(rusqlite::params_from_iter(chunk), share_row)? {
-                rows.push(row?);
-            }
-        }
-        Ok(rows)
+                 WHERE s.entry_id IN ({{ids}}) AND s.deleted = 0 AND e.deleted = 0 \
+                 ORDER BY s.entry_id, s.id"
+            ),
+            entry_ids,
+            share_row,
+        )
     }
 
     /// Every live posting of every live entry dated `from..=to` (civil dates), by date, entry

@@ -2,6 +2,7 @@
 //! carry some of them (DEC-200 Q3, DEC-201 Q5). Rows only; the split rules live in
 //! `mrk-domain::share` and every write is logged (ADR-0010).
 
+use crate::reports::{SHARE_COLS, share_row};
 use crate::{EntryShareRow, Result, Store, Visibility, Write};
 
 /// A friend outside the household (`external_participant`).
@@ -50,35 +51,14 @@ impl Store {
     /// The live shares a reimbursement closed: those whose `settled_entry_id` is one of
     /// `entry_ids` (DEC-201 Q5), by settling entry and share id. Chunked like `postings_of`.
     pub fn shares_settled_by(&self, entry_ids: &[String]) -> Result<Vec<EntryShareRow>> {
-        let mut ids: Vec<&String> = entry_ids.iter().collect();
-        ids.sort();
-        ids.dedup();
-        let mut rows = Vec::new();
-        for chunk in ids.chunks(crate::entries::IDS_PER_STATEMENT) {
-            let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT id, entry_id, member_id, participant_id, amount_minor, currency_code, \
-                        settled_entry_id \
-                 FROM entry_share WHERE settled_entry_id IN ({}) AND deleted = 0 \
-                 ORDER BY settled_entry_id, id",
-                marks.join(", ")
-            ))?;
-            let found = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
-                Ok(EntryShareRow {
-                    id: r.get(0)?,
-                    entry_id: r.get(1)?,
-                    member_id: r.get(2)?,
-                    participant_id: r.get(3)?,
-                    amount_minor: r.get(4)?,
-                    currency_code: r.get(5)?,
-                    settled_entry_id: r.get(6)?,
-                })
-            })?;
-            for row in found {
-                rows.push(row?);
-            }
-        }
-        Ok(rows)
+        self.rows_by_ids(
+            &format!(
+                "SELECT {SHARE_COLS} FROM entry_share s WHERE s.settled_entry_id IN ({{ids}}) \
+                 AND s.deleted = 0 ORDER BY s.settled_entry_id, s.id"
+            ),
+            entry_ids,
+            share_row,
+        )
     }
 
     /// Live participants, by id.
