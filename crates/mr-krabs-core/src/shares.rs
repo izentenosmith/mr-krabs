@@ -498,7 +498,7 @@ pub(crate) fn insert_shares(
 }
 
 /// The scope of the account an expense is paid from, as the share rules read it.
-fn paying_scope(account: &AccountRow) -> Scope {
+pub(crate) fn paying_scope(account: &AccountRow) -> Scope {
     match account.owner_member_id.clone() {
         Some(owner) if account.scope == "personal" => Scope::Personal { owner },
         _ => Scope::Household,

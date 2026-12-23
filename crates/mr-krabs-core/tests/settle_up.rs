@@ -785,8 +785,9 @@ fn ac10_rows_mark_settlements_and_reimbursements_and_reports_ignore_them() {
         assert_eq!(r["isSettlement"], settlement, "{r}");
         assert_eq!(r["reimbursedParticipantId"], participant, "{r}");
     }
+    // Deleting it reopens its shares, so it names no friend any more (DEC-244).
     env.ok("tx_delete", json!({ "id": rid }));
-    assert_eq!(env.get(&rid)["reimbursedParticipantId"], json!(ana));
+    assert_eq!(env.get(&rid)["reimbursedParticipantId"], Value::Null);
 }
 
 /// AC11: every row the three writes touch is in the change log, and nothing else.

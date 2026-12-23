@@ -213,8 +213,10 @@ already holds these tables; M3 adds one column (`account.system_role`).
 - **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
   shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
   the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
-  reimbursement reopens its shares; an entry with a reimbursed share cannot be deleted
-  (`CONFLICT`). Partial reimbursement is not in M3.
+  reimbursement reopens its shares (clears their `settled_entry_id`: non-null means closed), and
+  a deleted reimbursement is recorded again, never restored (`CONFLICT`, DEC-244); an entry with
+  a reimbursed share cannot be deleted (`CONFLICT`). Neither a reimbursement nor a settlement is
+  edited: it is deleted and recorded again. Partial reimbursement is not in M3.
 - **Settle-up between members** is a **running net balance per currency**, never converted: for
   each currency, what each member is owed by the other on shared entries they paid, minus the
   settlements between them. No member share is ever marked settled. A settlement is a
@@ -223,7 +225,8 @@ already holds these tables; M3 adds one column (`account.system_role`).
   since the currency's balance last reached zero.
 - **Failure modes** (DEC-203 Q11): a fixed split that no longer sums after an edit, shares on a
   household account, on an income or a transfer → `VALIDATION`; scope or owner change of an
-  account with shared entries → `CONFLICT` (archiving allowed); a third member → `CONFLICT`; shares
+  account with shared entries or a live settlement leg → `CONFLICT` (renaming and archiving
+  allowed, DEC-243); a third member → `CONFLICT`; shares
   on an unknown member or an external participant at 0, a split with no second person, and a
   split whose category legs net 0 (every part a friend's) → `VALIDATION`; deleting an entry with
   a reimbursed share, or a `tx_update` that removes or changes one → `CONFLICT`. A `tx_update`

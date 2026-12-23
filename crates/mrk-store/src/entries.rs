@@ -129,6 +129,39 @@ impl Store {
             .optional()?)
     }
 
+    /// The given entries (live or deleted), by id. The ids go in sorted chunks under SQLite's
+    /// bound-parameter limit, like `postings_of`.
+    pub fn entries_of(&self, entry_ids: &[String]) -> Result<Vec<EntryRow>> {
+        let mut ids: Vec<&String> = entry_ids.iter().collect();
+        ids.sort();
+        ids.dedup();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {ENTRY_COLS} FROM journal_entry e WHERE e.id IN ({}) ORDER BY e.id",
+                marks.join(", ")
+            ))?;
+            for row in stmt.query_map(rusqlite::params_from_iter(chunk), entry_row)? {
+                rows.push(row?);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Every live entry of one `entry_kind` (e.g. the `settlement`s settle-up reads), by date
+    /// and id.
+    pub fn live_entries_of_kind(&self, kind: &str) -> Result<Vec<EntryRow>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM journal_entry e WHERE e.kind = ?1 AND e.deleted = 0 \
+             ORDER BY e.entry_date, e.id"
+        ))?;
+        let rows = stmt
+            .query_map([kind], entry_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// One page of live entries under `f`, at most `f.limit` rows.
     pub fn entry_page(&self, f: &EntryFilter) -> Result<Vec<EntryRow>> {
         let (after_date, after_id) = f.after.clone().unzip();

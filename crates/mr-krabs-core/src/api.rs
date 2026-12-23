@@ -988,6 +988,11 @@ pub struct TxRowDto {
     /// My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
     /// `amount` stays the entry's full amount.
     pub my_share: Option<MoneyDto>,
+    /// The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+    /// entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+    /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub reimbursed_participant_id: Option<String>,
 }
 
 /// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
@@ -1032,6 +1037,11 @@ pub struct TxDetailDto {
     /// A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
     /// reimbursement is `false` (X-200 f).
     pub is_settlement: bool,
+    /// The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+    /// entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+    /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub reimbursed_participant_id: Option<String>,
 }
 
 /// `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -2129,6 +2139,7 @@ mod tests {
                 is_shared: false,
                 is_settlement: false,
                 my_share: None,
+                reimbursed_participant_id: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -2158,7 +2169,8 @@ mod tests {
               "attributedMemberId": null,
               "isShared": false,
               "isSettlement": false,
-              "myShare": null
+              "myShare": null,
+              "reimbursedParticipantId": null
             }
           ],
           "nextCursor": "opaque"
@@ -2260,6 +2272,7 @@ mod tests {
             attributed_member_id: None,
             split: None,
             is_settlement: false,
+            reimbursed_participant_id: None,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2284,7 +2297,8 @@ mod tests {
           "payerMemberId": null,
           "attributedMemberId": null,
           "split": null,
-          "isSettlement": false
+          "isSettlement": false,
+          "reimbursedParticipantId": null
         }
         "#);
     }
@@ -3297,6 +3311,7 @@ mod tests {
             attributed_member_id: None,
             split: None,
             is_settlement: false,
+            reimbursed_participant_id: None,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],

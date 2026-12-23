@@ -1465,7 +1465,12 @@ export type TxDetailDto = {
 	 *  A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
 	 *  reimbursement is `false` (X-200 f).
 	 */
-	isSettlement: boolean,
+	isSettlement: boolean,	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**
@@ -1542,7 +1547,12 @@ export type TxRowDto = {
 	 *  My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
 	 *  `amount` stays the entry's full amount.
 	 */
-	myShare: MoneyDto | null,
+	myShare: MoneyDto | null,	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**  A card's next due date, what it bills and what is left to pay of it. */

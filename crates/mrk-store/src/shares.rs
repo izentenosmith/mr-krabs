@@ -47,6 +47,40 @@ impl Store {
         Ok(rows)
     }
 
+    /// The live shares a reimbursement closed: those whose `settled_entry_id` is one of
+    /// `entry_ids` (DEC-201 Q5), by settling entry and share id. Chunked like `postings_of`.
+    pub fn shares_settled_by(&self, entry_ids: &[String]) -> Result<Vec<EntryShareRow>> {
+        let mut ids: Vec<&String> = entry_ids.iter().collect();
+        ids.sort();
+        ids.dedup();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(crate::entries::IDS_PER_STATEMENT) {
+            let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT id, entry_id, member_id, participant_id, amount_minor, currency_code, \
+                        settled_entry_id \
+                 FROM entry_share WHERE settled_entry_id IN ({}) AND deleted = 0 \
+                 ORDER BY settled_entry_id, id",
+                marks.join(", ")
+            ))?;
+            let found = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok(EntryShareRow {
+                    id: r.get(0)?,
+                    entry_id: r.get(1)?,
+                    member_id: r.get(2)?,
+                    participant_id: r.get(3)?,
+                    amount_minor: r.get(4)?,
+                    currency_code: r.get(5)?,
+                    settled_entry_id: r.get(6)?,
+                })
+            })?;
+            for row in found {
+                rows.push(row?);
+            }
+        }
+        Ok(rows)
+    }
+
     /// Live participants, by id.
     pub fn participants(&self) -> Result<Vec<ParticipantRow>> {
         let mut stmt = self
@@ -85,6 +119,23 @@ impl Write<'_> {
     /// Soft-deletes a share (an edit replaces the split, DEC-203 Q11 (2)).
     pub fn delete_share(&self, id: &str, visibility: Visibility) -> Result<()> {
         self.update("entry_share", id, visibility, &[("deleted", &true)])
+    }
+
+    /// Closes a friend's share with the reimbursement `settled_by`, or reopens it with `None`
+    /// (DEC-201 Q5, DEC-244); logged as a change of that field.
+    pub fn set_share_settled(
+        &self,
+        id: &str,
+        settled_by: Option<&str>,
+        visibility: Visibility,
+    ) -> Result<()> {
+        let settled: Option<String> = settled_by.map(str::to_owned);
+        self.update(
+            "entry_share",
+            id,
+            visibility,
+            &[("settled_entry_id", &settled)],
+        )
     }
 
     pub fn insert_participant(&self, p: &ParticipantRow) -> Result<()> {
