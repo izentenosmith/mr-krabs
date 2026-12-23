@@ -156,97 +156,15 @@ impl App {
                 f.add("shareIds", "required");
             }
             f.finish()?;
-            let mut seen = BTreeSet::new();
-            if !input.share_ids.iter().all(|s| seen.insert(s.as_str())) {
-                return Err(shares_error("duplicate", "a share is listed twice"));
-            }
-            if !self
-                .store
-                .participants()?
-                .iter()
-                .any(|p| p.id == input.participant_id)
-            {
-                return Err(field_error(
-                    ErrorCode::NotFound,
-                    "participantId",
-                    "notFound",
-                    "no such participant",
-                ));
-            }
-            // Whole open shares of this friend, of live entries (DEC-201 Q5).
-            let live: BTreeMap<String, EntryShareRow> = self
-                .store
-                .entry_shares()?
-                .into_iter()
-                .map(|s| (s.id.clone(), s))
-                .collect();
-            let friend = Some(input.participant_id.as_str());
-            let mut chosen = Vec::with_capacity(input.share_ids.len());
-            for id in &input.share_ids {
-                match live.get(id) {
-                    Some(s) if s.participant_id.as_deref() == friend => {
-                        if s.settled_entry_id.is_some() {
-                            return Err(ApiError::new(
-                                ErrorCode::Conflict,
-                                "a share has already been reimbursed",
-                            ));
-                        }
-                        chosen.push(s);
-                    }
-                    _ => return Err(shares_error("invalid", "not a share of this participant")),
-                }
-            }
-            // One "Por cobrar" account: one owner, one currency (X-200 e).
-            let receivables: BTreeMap<String, AccountRow> = self
-                .store
-                .accounts()?
-                .into_iter()
-                .filter(|a| a.system_role.as_deref() == Some(RECEIVABLE))
-                .map(|a| (a.id.clone(), a))
-                .collect();
-            let entry_ids: Vec<String> = chosen.iter().map(|s| s.entry_id.clone()).collect();
-            let postings = self.store.postings_of(&entry_ids)?;
-            let mut held_in: Option<&AccountRow> = None;
-            for s in &chosen {
-                let of_entry = postings.iter().filter(|p| p.entry_id == s.entry_id);
-                let account = receivable_of(of_entry, &receivables, &s.id)?;
-                if let Some(a) = held_in
-                    && a.id != account.id
-                {
-                    return Err(shares_error(
-                        "mixed",
-                        "the shares sit in two receivable accounts",
-                    ));
-                }
-                held_in = Some(account);
-            }
-            let receivable = held_in.ok_or_else(|| ApiError::internal("shares checked"))?;
+            let chosen = self.open_shares(&input.participant_id, &input.share_ids)?;
+            let receivable = self.receivable_holding(&chosen)?;
             let mut amount = Money::zero(currency_code(&receivable.currency_code)?);
             for s in &chosen {
                 amount = amount
                     .checked_add(share_money(s)?)
                     .map_err(ApiError::internal)?;
             }
-            // Into one of the receivable owner's own live accounts in its currency.
-            let to = self
-                .store
-                .account(&input.to_account_id)?
-                .filter(|t| {
-                    !t.is_archived
-                        && t.system_role.is_none()
-                        && t.scope == "personal"
-                        && t.owner_member_id == receivable.owner_member_id
-                        && t.currency_code == receivable.currency_code
-                })
-                .ok_or_else(|| {
-                    field_error(
-                        ErrorCode::Validation,
-                        "toAccountId",
-                        "notAllowed",
-                        "a reimbursement goes to a live personal account of the receivable's \
-                         owner in its currency",
-                    )
-                })?;
+            let to = self.reimbursement_target(&input.to_account_id, &receivable)?;
             let postings = vec![
                 Posting::account(&to.id, amount),
                 Posting::account(
@@ -285,6 +203,111 @@ impl App {
             tracing::debug!(entry = %row.id, shares = closed.len(), "reimbursement created");
             self.detail(&row.id)
         })
+    }
+
+    /// The shares a reimbursement closes: each listed once, of a known participant, an open
+    /// share of that friend on a live entry (DEC-201 Q5), in the order given.
+    fn open_shares(
+        &self,
+        participant_id: &str,
+        share_ids: &[String],
+    ) -> Result<Vec<EntryShareRow>, ApiError> {
+        let mut seen = BTreeSet::new();
+        if !share_ids.iter().all(|s| seen.insert(s.as_str())) {
+            return Err(shares_error("duplicate", "a share is listed twice"));
+        }
+        if !self
+            .store
+            .participants()?
+            .iter()
+            .any(|p| p.id == participant_id)
+        {
+            return Err(field_error(
+                ErrorCode::NotFound,
+                "participantId",
+                "notFound",
+                "no such participant",
+            ));
+        }
+        let mut live: BTreeMap<String, EntryShareRow> = self
+            .store
+            .entry_shares()?
+            .into_iter()
+            .map(|s| (s.id.clone(), s))
+            .collect();
+        let mut chosen = Vec::with_capacity(share_ids.len());
+        for id in share_ids {
+            match live.remove(id) {
+                Some(s) if s.participant_id.as_deref() == Some(participant_id) => {
+                    if s.settled_entry_id.is_some() {
+                        return Err(ApiError::new(
+                            ErrorCode::Conflict,
+                            "a share has already been reimbursed",
+                        ));
+                    }
+                    chosen.push(s);
+                }
+                _ => return Err(shares_error("invalid", "not a share of this participant")),
+            }
+        }
+        Ok(chosen)
+    }
+
+    /// The one "Por cobrar" account the shares sit in: one owner, one currency (X-200 e).
+    fn receivable_holding(&self, chosen: &[EntryShareRow]) -> Result<AccountRow, ApiError> {
+        let receivables: BTreeMap<String, AccountRow> = self
+            .store
+            .accounts()?
+            .into_iter()
+            .filter(|a| a.system_role.as_deref() == Some(RECEIVABLE))
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        let entry_ids: Vec<String> = chosen.iter().map(|s| s.entry_id.clone()).collect();
+        let postings = self.store.postings_of(&entry_ids)?;
+        let mut held_in: Option<&AccountRow> = None;
+        for s in chosen {
+            let of_entry = postings.iter().filter(|p| p.entry_id == s.entry_id);
+            let account = receivable_of(of_entry, &receivables, &s.id)?;
+            if let Some(a) = held_in
+                && a.id != account.id
+            {
+                return Err(shares_error(
+                    "mixed",
+                    "the shares sit in two receivable accounts",
+                ));
+            }
+            held_in = Some(account);
+        }
+        held_in
+            .cloned()
+            .ok_or_else(|| ApiError::internal("shares checked"))
+    }
+
+    /// Where a reimbursement goes: one of the receivable owner's own live personal accounts in
+    /// its currency, never a system account.
+    fn reimbursement_target(
+        &self,
+        to_account_id: &str,
+        receivable: &AccountRow,
+    ) -> Result<AccountRow, ApiError> {
+        self.store
+            .account(to_account_id)?
+            .filter(|t| {
+                !t.is_archived
+                    && t.system_role.is_none()
+                    && t.scope == "personal"
+                    && t.owner_member_id == receivable.owner_member_id
+                    && t.currency_code == receivable.currency_code
+            })
+            .ok_or_else(|| {
+                field_error(
+                    ErrorCode::Validation,
+                    "toAccountId",
+                    "notAllowed",
+                    "a reimbursement goes to a live personal account of the receivable's owner \
+                     in its currency",
+                )
+            })
     }
 
     /// A deleted settlement comes back only while its accounts still make one
