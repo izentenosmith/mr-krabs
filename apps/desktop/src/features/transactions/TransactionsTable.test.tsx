@@ -60,3 +60,44 @@ it("a focused opening-balance row shows the focus ring and the header is a block
   expect(header?.className).toContain("block");
   expect(header?.className).toContain("sticky");
 });
+
+describe("DEC-247: an amount never truncates", () => {
+  // jsdom has no layout: the amount content reports the width a browser measured (F21: 152.7px).
+  const scrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return /mi parte US\$1\.234\.567,89/.test(this.textContent ?? "") && this.tagName === "SPAN" ? 153 : 0;
+      },
+    });
+  });
+  afterEach(() => {
+    if (scrollWidth) Object.defineProperty(HTMLElement.prototype, "scrollWidth", scrollWidth);
+  });
+
+  it("the amount column grows to its widest amount or share line, and the cell never truncates (F21)", async () => {
+    const usd: TxRowDto = {
+      ...row,
+      id: "t9",
+      isShared: true,
+      amount: { minor: "-246913578", currency: "USD", display: "−US$2.469.135,78" },
+      myShare: { minor: "123456789", currency: "USD", display: "US$1.234.567,89" },
+    };
+    render(
+      <TransactionsTable rows={[row, usd]} hasMore={false} loadingMore={false} onLoadMore={() => {}} onOpen={() => {}} showMyShare />,
+    );
+    // 153px of content plus the cell's 2 × 0.5rem padding.
+    await waitFor(() => expect(screen.getByRole("table").style.getPropertyValue("--amount-col")).toBe("169px"));
+    const cells = screen.getAllByRole("cell").filter((c) => /−US\$2\.469\.135,78/.test(c.textContent ?? ""));
+    expect(cells).toHaveLength(1);
+    expect(cells[0]?.className).not.toContain("truncate");
+    expect(cells[0]?.className).toContain("whitespace-nowrap");
+  });
+
+  it("a column whose amounts fit keeps its base width", async () => {
+    render(<TransactionsTable rows={[row]} hasMore={false} loadingMore={false} onLoadMore={() => {}} onOpen={() => {}} />);
+    await waitFor(() => expect(screen.getByRole("row", { name: /Feria Prueba/ })).toBeInTheDocument());
+    expect(screen.getByRole("table").style.getPropertyValue("--amount-col")).toBe("");
+  });
+});
