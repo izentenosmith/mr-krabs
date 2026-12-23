@@ -310,21 +310,25 @@ mod tests {
                 "settlement_create",
                 serde_json::json!({ "input": { "fromAccountId": "a", "toAccountId": "b",
                     "amount": clp("7.500"), "date": "2026-12-21" } }),
+                ErrorCode::Validation,
+                "VALIDATION",
             ),
             (
                 "reimbursement_create",
                 serde_json::json!({ "input": { "participantId": "p", "shareIds": ["s"],
                     "toAccountId": "a", "date": "2026-12-21" } }),
+                ErrorCode::NotFound,
+                "NOT_FOUND",
             ),
         ];
-        for (name, args) in writes {
+        for (name, args, code, wire) in writes {
             let resp = router
                 .clone()
                 .oneshot(post(name, args.to_string()))
                 .await
                 .unwrap();
-            assert!(resp.status().is_client_error(), "{name}: {}", resp.status());
-            assert_ne!(body_json(resp).await["code"], "NOT_IMPLEMENTED", "{name}");
+            assert_eq!(resp.status(), status_for(code), "{name}");
+            assert_eq!(body_json(resp).await["code"], wire, "{name}");
         }
         assert_eq!(
             status_for(ErrorCode::NotImplemented),

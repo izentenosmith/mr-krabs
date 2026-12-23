@@ -1296,3 +1296,210 @@ fn ac19_no_m3_command_answers_not_implemented() {
         );
     }
 }
+
+// ─────────────────── remediation (tyr-verdict iteration 1) ───────────────────
+
+/// F2: a reimbursement on an archived "Por cobrar" unarchives it in the same write, as K1 does
+/// when a new split reuses it, so no live leg sits on an archived account.
+#[test]
+fn f2_a_reimbursement_unarchives_its_por_cobrar() {
+    let Two {
+        mut env,
+        a,
+        b,
+        acc_a,
+        ..
+    } = two("f2");
+    let e1 = env.create(shared(
+        &acc_a,
+        clp("15.000"),
+        "2026-11-20",
+        equal(vec![m(&a), m(&b), friend("Ana")]),
+    ));
+    let ana = env.participant("Ana");
+    let s1 = env.share(&e1, &ana);
+    let pc = env.receivable(&a, "CLP");
+    env.ok("account_archive", json!({ "id": pc }));
+    let archived =
+        |env: &mut Env| env.ok("account_get", json!({ "id": pc }))["account"]["isArchived"].clone();
+    assert_eq!(archived(&mut env), json!(true));
+    let before = env.log().len();
+    let rid = id(&env.reimburse(&ana, &[&s1], &acc_a));
+    assert_eq!(archived(&mut env), json!(false));
+    let written = log_set(&env.log()[before..]);
+    assert!(
+        written.contains(&("account".to_owned(), pc.clone())),
+        "{written:?}"
+    );
+    assert!(
+        written.contains(&("journal_entry".to_owned(), rid)),
+        "{written:?}"
+    );
+}
+
+/// F1 + F9: restoring a deleted settlement re-checks its accounts as `settlement_create`
+/// does, with the same field and reason, and writes nothing when they no longer qualify.
+#[test]
+fn f1_f9_a_settlement_restore_re_checks_its_accounts_with_fields() {
+    let Two {
+        mut env,
+        a,
+        b,
+        acc_a,
+        acc_b,
+    } = two("f1");
+    let account = |name: &str, scope: &str, owner: Option<&str>| {
+        let mut i = json!({ "name": name, "kind": "checking", "currency": "CLP", "scope": scope });
+        if let Some(o) = owner {
+            i["ownerMemberId"] = json!(o);
+        }
+        i
+    };
+    // From account turned household while the settlement was deleted.
+    let s1 = id(&env.settle(&acc_b, &acc_a, clp("2.000"), "2026-11-22"));
+    env.ok("tx_delete", json!({ "id": s1 }));
+    env.ok("tx_restore", json!({ "id": s1 }));
+    env.ok("tx_delete", json!({ "id": s1 }));
+    env.ok(
+        "account_update",
+        json!({ "id": acc_b, "input": account("Cuenta B", "household", None) }),
+    );
+    let want = env.err(
+        "settlement_create",
+        settlement(&acc_b, &acc_a, clp("2.000")),
+    );
+    field(
+        &want,
+        ErrorCode::Validation,
+        "fromAccountId",
+        Some("notPersonal"),
+    );
+    let before = env.state();
+    let e = env.err("tx_restore", json!({ "id": s1 }));
+    field(
+        &e,
+        ErrorCode::Validation,
+        "fromAccountId",
+        Some("notPersonal"),
+    );
+    assert_eq!(env.state(), before);
+    assert_eq!(env.get(&s1)["deleted"], true);
+
+    // From account now owned by the to account's member.
+    let acc_c = env.personal("Cuenta C", &a, "CLP");
+    let b2 = env.personal("Cuenta B2", &b, "CLP");
+    let s2 = id(&env.settle(&b2, &acc_c, clp("1.000"), "2026-11-23"));
+    env.ok("tx_delete", json!({ "id": s2 }));
+    env.ok(
+        "account_update",
+        json!({ "id": b2, "input": account("Cuenta B2", "personal", Some(a.as_str())) }),
+    );
+    let want = env.err("settlement_create", settlement(&b2, &acc_c, clp("1.000")));
+    let before = env.state();
+    let e = env.err("tx_restore", json!({ "id": s2 }));
+    assert_eq!(e.code, want.code, "{e}");
+    assert_eq!(e.fields, want.fields, "{e:?} vs {want:?}");
+    assert_eq!(env.state(), before);
+}
+
+/// F14 (DEC-243): only a live settlement leg fixes an account's scope and owner; once the
+/// settlement is deleted, both its accounts may change again.
+#[test]
+fn f14_a_deleted_settlement_frees_its_accounts() {
+    let Two {
+        mut env,
+        a,
+        b,
+        acc_a,
+        acc_b,
+    } = two("f14");
+    let account = |name: &str, owner: &str| {
+        json!({ "name": name, "kind": "checking", "currency": "CLP", "scope": "personal",
+                "ownerMemberId": owner })
+    };
+    let sid = id(&env.settle(&acc_b, &acc_a, clp("2.000"), "2026-11-22"));
+    // Contrast: while it is live, neither side may change owner.
+    for (acc, name, owner) in [(&acc_a, "Cuenta A", &b), (&acc_b, "Cuenta B", &a)] {
+        let e = env.err(
+            "account_update",
+            json!({ "id": acc, "input": account(name, owner) }),
+        );
+        assert_eq!(e.code, ErrorCode::Conflict, "{e}");
+    }
+    env.ok("tx_delete", json!({ "id": sid }));
+    env.ok(
+        "account_update",
+        json!({ "id": acc_a, "input": account("Cuenta A", &b) }),
+    );
+    env.ok(
+        "account_update",
+        json!({ "id": acc_b, "input": account("Cuenta B", &a) }),
+    );
+}
+
+/// F15: the summary and settlement clauses of the contract no other test pins.
+#[test]
+fn f15_order_description_cleared_legs_and_before_onboarding() {
+    // Before household_create: the household-read error.
+    let dir = std::env::temp_dir().join(format!("mrk-k2-f15-fresh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut fresh = App::open(&dir.join("mrkrabs.sqlite")).unwrap();
+    let e = dispatch(&mut fresh, "settle_up_summary", json!({})).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound, "{e}");
+    assert_eq!(e.message, "create the household first");
+    drop(fresh);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let Two {
+        mut env,
+        a,
+        b,
+        acc_a,
+        acc_b,
+    } = two("f15");
+    // Description as typed, empty when omitted; legs cleared.
+    let typed = env.ok(
+        "settlement_create",
+        json!({ "input": { "fromAccountId": acc_b, "toAccountId": acc_a, "amount": clp("100"),
+                "date": "2026-11-22", "description": "Pago de noviembre" } }),
+    );
+    assert_eq!(typed["description"], "Pago de noviembre");
+    assert_eq!(typed["status"], "cleared");
+    let bare = env.settle(&acc_b, &acc_a, clp("100"), "2026-11-22");
+    assert_eq!(bare["description"], "");
+    assert_eq!(env.get(&id(&bare))["status"], "cleared");
+
+    // Groups: by participant name, then owner, then currency.
+    let usd_a = env.personal("Dólares A", &a, "USD");
+    for (acc, amount, who) in [
+        (acc_a.as_str(), clp("3.000"), "Beto"),
+        (usd_a.as_str(), usd("3,00"), "Ana"),
+        (acc_b.as_str(), clp("3.000"), "Ana"),
+        (acc_a.as_str(), clp("3.000"), "Ana"),
+    ] {
+        let payer = if acc == acc_b { &b } else { &a };
+        env.create(shared(
+            acc,
+            amount,
+            "2026-11-20",
+            equal(vec![m(payer), friend(who)]),
+        ));
+    }
+    let groups: Vec<(String, String, String)> = env.summary()["receivables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            let s = |k: &str| g[k].as_str().unwrap().to_owned();
+            (s("participantName"), s("ownerMemberId"), s("currency"))
+        })
+        .collect();
+    let mut want = vec![
+        ("Ana".to_owned(), a.clone(), "CLP".to_owned()),
+        ("Ana".to_owned(), a.clone(), "USD".to_owned()),
+        ("Ana".to_owned(), b.clone(), "CLP".to_owned()),
+        ("Beto".to_owned(), a.clone(), "CLP".to_owned()),
+    ];
+    want.sort();
+    assert_eq!(groups, want);
+}

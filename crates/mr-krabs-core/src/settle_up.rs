@@ -194,6 +194,14 @@ impl App {
                 closed.push((s.id.as_str(), self.entry_visibility(&s.entry_id)?));
             }
             self.store.write(|w| {
+                // No live leg on an archived account: a reimbursement reuses its "Por cobrar"
+                // as a new split does, unarchiving it (K1).
+                if receivable.is_archived {
+                    w.update_account(&AccountRow {
+                        is_archived: false,
+                        ..receivable.clone()
+                    })?;
+                }
                 w.insert_entry(&row, &rows, vis)?;
                 for (share, v) in &closed {
                     w.set_share_settled(share, Some(row.id.as_str()), *v)?;
@@ -336,7 +344,7 @@ impl App {
             currency_code(&to.currency_code)?,
             positive_leg(&postings)?,
         )
-        .map_err(|e| ApiError::new(ErrorCode::Validation, e.to_string()))?;
+        .map_err(|e| settlement_error(e, &from))?;
         if from.owner_member_id != entry.payer_member_id {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
