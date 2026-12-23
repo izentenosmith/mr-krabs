@@ -79,7 +79,7 @@ describe("accounts sidebar", () => {
     );
   });
 
-  describe("DEC-247: a name truncates with a tooltip, the edit button gives way", () => {
+  describe("DEC-247: a name that does not fit truncates and shows in a tooltip", () => {
     // jsdom has no layout: "Mi cuenta USD" reports the overflow a browser measured (8 of 96px).
     const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
     const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
@@ -130,16 +130,6 @@ describe("accounts sidebar", () => {
       act(() => edit.focus());
       await new Promise((r) => setTimeout(r, 50));
       expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
-    });
-
-    it("the edit button takes no width until its row is hovered or holds focus, and stays a Tab stop", async () => {
-      renderApp();
-      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
-      const edit = await s.findByRole("button", { name: "Editar Mi cuenta USD" });
-      expect(edit.className).toMatch(/(^|\s)w-0(\s|$)/);
-      expect(edit.className).toContain("group-hover:w-6");
-      expect(edit.className).toContain("group-focus-within:w-6");
-      expect(edit).not.toHaveAttribute("tabindex", "-1");
     });
   });
 });
