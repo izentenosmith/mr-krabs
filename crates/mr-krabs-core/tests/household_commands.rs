@@ -2259,20 +2259,18 @@ fn f20_invisible_characters_do_not_make_a_new_friend() {
     assert_eq!(env.state(), before);
 }
 
-/// F23: split_preview of 10 000 named friends answers within one second.
+/// F23: split_preview of 10 000 named friends answers, with every part. Its one-second bound is
+/// a performance budget, judged in a release build (DEC-236, N-203), not timed in this suite.
 #[test]
-fn f23_a_ten_thousand_part_preview_answers_within_a_second() {
+fn f23_a_ten_thousand_part_preview_answers() {
     let mut env = Env::new("f23");
     let me = env.me();
     let card = env.personal("Mi tarjeta", None, "CLP");
     let mut parts = vec![m(&me)];
     parts.extend((0..10_000).map(|i| friend(&format!("Amigo {i}"))));
     let args = preview(&card, "100.010.000", equal(parts));
-    let started = std::time::Instant::now();
     let p = env.ok("split_preview", args);
-    let took = started.elapsed();
     assert_eq!(p["parts"].as_array().unwrap().len(), 10_001);
-    assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
 }
 
 /// F37 (AC 15, F3): a shared installment purchase whose card moved to household scope while
