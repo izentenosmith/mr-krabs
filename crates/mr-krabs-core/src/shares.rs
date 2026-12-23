@@ -438,14 +438,10 @@ impl App {
             .collect())
     }
 
-    /// The shares of one live entry.
+    /// The shares of one live entry (none when the entry is deleted), read by its id: a detail
+    /// or an edit reads one entry's shares, not every share (F25, DEC-236).
     pub(crate) fn shares_of(&self, entry_id: &str) -> Result<Vec<EntryShareRow>, ApiError> {
-        Ok(self
-            .store
-            .entry_shares()?
-            .into_iter()
-            .filter(|s| s.entry_id == entry_id)
-            .collect())
+        Ok(self.store.entry_shares_of(&[entry_id.to_owned()])?)
     }
 
     /// A shared expense's split as read back (`equal` when equal parts reproduce it,
@@ -630,23 +626,30 @@ pub(crate) fn participant_key(name: &str) -> String {
     normalize_name(&visible)
 }
 
-/// Format and filler characters that draw nothing: zero-width spaces and joiners, bidi
-/// marks, embeddings and isolates, word joiners, the BOM, soft hyphen, the Mongolian vowel
-/// separator and the Hangul fillers.
+/// Characters that draw nothing: Unicode's default-ignorable code points (zero-width spaces
+/// and joiners, bidi marks, embeddings and isolates, word joiners and deprecated format
+/// characters, the BOM, soft hyphen, combining grapheme joiner, variation selectors, Hangul
+/// and Khmer fillers, Mongolian selectors, musical format characters, tags) and the
+/// interlinear annotation marks (F40, F48).
 fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{AD}'
+            | '\u{34F}'
             | '\u{61C}'
-            | '\u{115F}'
-            | '\u{1160}'
-            | '\u{180E}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2060}'..='\u{206F}'
             | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
     )
 }

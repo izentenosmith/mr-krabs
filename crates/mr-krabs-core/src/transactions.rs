@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
     AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
-    LegStatus, NewTx, Posting, StoredLeg, TxType, classify, ensure_unlocked, fold_receivable,
+    LegStatus, NewTx, Participant, Posting, StoredLeg, TxType, classify, ensure_unlocked, fold_receivable,
     fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
@@ -139,7 +139,7 @@ impl App {
                         .push(stored_leg(&p)?);
                 }
             }
-            let names = self.names()?;
+            let names = self.names_for(&ids)?;
             let items = entries
                 .iter()
                 .map(|e| {
@@ -212,13 +212,17 @@ impl App {
             let mut part =
                 self.household_part(category_input(&input), &plan.entry, classify(&new_postings))?;
             // The "Por cobrar" the entry already uses stays as it is, archived or not, while
-            // the friends' part on it is unchanged (F14); an edit that changes what friends owe
-            // there unarchives it like a new need (F42).
+            // each friend owes there what they owed (F14); an edit that changes who owes or how
+            // much unarchives it like a new need (F42, F46).
             if let Some(s) = part.split.as_mut()
                 && let Some(r) = s.receivable.as_mut()
-                && let Some(old) = receivable_leg.as_ref().map(|l| &l.posting)
-                && account_of(old) == Some(r.account.id.as_str())
-                && old.amount.minor.unsigned_abs() == s.external_total.minor.unsigned_abs()
+                && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
+                    == Some(r.account.id.as_str())
+                && friend_debts(old_shares.iter().map(|o| (o.participant_id.as_deref(), o.amount_minor)))
+                    == friend_debts(s.shares.iter().map(|n| match &n.participant {
+                        Participant::External(id) => (Some(id.as_str()), n.amount.minor),
+                        Participant::Member(_) => (None, n.amount.minor),
+                    }))
             {
                 r.write = false;
             }
@@ -597,7 +601,18 @@ impl App {
     }
 
     /// Display names of every account and category, for rows.
+    /// Display names and the receivable accounts, without shares: for what shows no entry row.
     pub(crate) fn names(&self) -> Result<Names, ApiError> {
+        self.names_for(&[])
+    }
+
+    /// [`App::names`] with the live shares of the entries about to be shown, read by entry id
+    /// rather than every share (F25, DEC-236).
+    pub(crate) fn names_for(&self, entry_ids: &[String]) -> Result<Names, ApiError> {
+        let mut shares: BTreeMap<String, Vec<EntryShareRow>> = BTreeMap::new();
+        for s in self.store.entry_shares_of(entry_ids)? {
+            shares.entry(s.entry_id.clone()).or_default().push(s);
+        }
         Ok(Names {
             accounts: self
                 .store
@@ -612,7 +627,7 @@ impl App {
                 .map(|c| (c.id, c.name))
                 .collect(),
             receivables: self.receivable_ids()?.into_iter().collect(),
-            shares: self.store.entry_shares()?,
+            shares,
             me: self.store.local_member_id()?,
         })
     }
@@ -912,7 +927,8 @@ pub(crate) struct Names {
     pub(crate) accounts: BTreeMap<String, String>,
     pub(crate) categories: BTreeMap<String, String>,
     pub(crate) receivables: BTreeSet<String>,
-    pub(crate) shares: Vec<EntryShareRow>,
+    /// The live shares of the entries being shown, by entry id.
+    pub(crate) shares: BTreeMap<String, Vec<EntryShareRow>>,
     /// This device's member, whose share a row shows (DEC-207).
     pub(crate) me: Option<String>,
 }
@@ -923,17 +939,13 @@ impl Names {
     }
 
     fn is_shared(&self, entry_id: &str) -> bool {
-        self.shares.iter().any(|s| s.entry_id == entry_id)
+        self.shares.contains_key(entry_id)
     }
 
     /// My share of a shared entry, the sum of my member shares (DEC-207: the row keeps the
     /// full amount); `None` when the entry is not shared.
     fn my_share(&self, entry_id: &str) -> Result<Option<MoneyDto>, ApiError> {
-        let shares: Vec<&EntryShareRow> = self
-            .shares
-            .iter()
-            .filter(|s| s.entry_id == entry_id)
-            .collect();
+        let shares = self.shares.get(entry_id).map(Vec::as_slice).unwrap_or_default();
         let Some(first) = shares.first() else {
             return Ok(None);
         };
@@ -1159,6 +1171,13 @@ fn reimbursed() -> ApiError {
         ErrorCode::Conflict,
         "a friend's share of this entry has been reimbursed",
     )
+}
+
+/// What each friend owes on an entry, by friend: the member shares left out.
+fn friend_debts<'a>(shares: impl Iterator<Item = (Option<&'a str>, i64)>) -> Vec<(&'a str, i64)> {
+    let mut debts: Vec<(&str, i64)> = shares.filter_map(|(who, minor)| Some((who?, minor))).collect();
+    debts.sort_unstable();
+    debts
 }
 
 /// An edit keeps every reimbursed friend's share as it is: same friend, same amount

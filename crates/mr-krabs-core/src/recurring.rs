@@ -567,9 +567,11 @@ impl App {
                 category_ids: rule.category_id().map(|c| vec![c.to_owned()]),
                 ..EntryFilter::default()
             };
-            let names = self.names()?;
+            let entries = self.entries_in(filter)?;
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let names = self.names_for(&ids)?;
             let mut rows = Vec::new();
-            for entry in self.entries_in(filter)?.into_iter().rev() {
+            for entry in entries.into_iter().rev() {
                 let (entry, legs) = self.stored_entry(&entry.id)?;
                 if self.live_link(&entry)?.is_none()
                     && self.is_candidate(&rule, occurrence, &entry, &legs)?

@@ -175,7 +175,7 @@ impl Store {
         ids.sort();
         ids.dedup();
         let mut rows = Vec::new();
-        for chunk in ids.chunks(POSTINGS_OF_CHUNK) {
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let marks: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
             let mut stmt = self.conn.prepare(&format!(
                 "SELECT {POSTING_COLS} FROM posting WHERE entry_id IN ({}) \
@@ -219,15 +219,18 @@ impl Store {
     }
 }
 
-/// Ids per `postings_of` statement, well under SQLite's 32 766 bound parameters.
-const POSTINGS_OF_CHUNK: usize = 500;
+/// Ids per statement in the readers that take a list of entry ids (`postings_of`,
+/// `entry_shares_of`), well under SQLite's 32 766 bound parameters.
+pub(crate) const IDS_PER_STATEMENT: usize = 500;
 
 /// The page query. With an account, the candidates come from that account's live legs
 /// (`ix_posting_account`), so a rarely used account doesn't scan every entry (F6); with
 /// categories, from those categories' live legs (`ix_posting_category`), bound as `?12…`.
 /// `?9` is the attributed member; `?10` widens the scope to the entries that member holds a
 /// share of; `?11` (`shared_any`) widens it to every entry with a live share (the Household
-/// view, DEC-207).
+/// view, DEC-207). Both share clauses are one uncorrelated `IN` list, read once a page: a
+/// correlated `EXISTS` was answered through `ix_entry_share_member`, scanning every share of
+/// the member for each candidate entry (F25, DEC-236).
 fn page_sql(by_account: bool, categories: Option<usize>) -> String {
     let account = if by_account {
         "e.id IN (SELECT p.entry_id FROM posting p \
@@ -256,10 +259,10 @@ fn page_sql(by_account: bool, categories: Option<usize>) -> String {
                  JOIN account a ON a.id = p.account_id \
                  WHERE p.entry_id = e.id AND p.deleted = 0 AND p.leg = 'account' \
                    AND a.scope = ?6 AND a.owner_member_id IS ?7) \
-                 OR (?10 IS NOT NULL AND EXISTS (SELECT 1 FROM entry_share s \
-                     WHERE s.entry_id = e.id AND s.deleted = 0 AND s.member_id = ?10)) \
-                 OR (?11 AND EXISTS (SELECT 1 FROM entry_share s \
-                     WHERE s.entry_id = e.id AND s.deleted = 0))) \
+                 OR (?10 IS NOT NULL AND e.id IN (SELECT s.entry_id FROM entry_share s \
+                     WHERE s.member_id = ?10 AND s.deleted = 0)) \
+                 OR (?11 AND e.id IN (SELECT s.entry_id FROM entry_share s \
+                     WHERE s.deleted = 0))) \
          ORDER BY e.entry_date DESC, e.id DESC LIMIT ?8"
     )
 }

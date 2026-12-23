@@ -157,7 +157,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "name",
-                    "required",
+                    "invalidName",
                     "a participant name is required",
                 ));
             }

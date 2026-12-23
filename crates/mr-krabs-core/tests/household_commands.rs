@@ -2331,6 +2331,12 @@ fn f39_participant_rename_refuses_invisible_look_alikes_and_invisible_names() {
         json!({ "input": { "id": bea, "name": "\u{200B}" } }),
     );
     field(&e, ErrorCode::Validation, "name");
+    // The same key a typed name with nothing visible answers (F53).
+    assert_eq!(
+        e.fields.clone().unwrap_or_default().get("name"),
+        Some(&"errors.field.invalidName".to_owned()),
+        "{e:?}"
+    );
     assert_eq!(env.state(), before, "a refused rename writes nothing");
     let ok = env.ok(
         "participant_rename",
@@ -2388,4 +2394,51 @@ fn f42_an_edit_adding_friend_debt_unarchives_por_cobrar() {
         !archived(&env, &rid),
         "Por cobrar holding new friend debt stayed archived"
     );
+}
+
+/// F46 (F42): an edit that moves a friend's debt to another friend at the same total unarchives
+/// the archived "Por cobrar", as tx_create would.
+#[test]
+fn f46_moving_a_debt_to_another_friend_unarchives_por_cobrar() {
+    let mut env = Env::new("f46");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    let id = env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
+    let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
+    env.ok("account_archive", json!({ "id": rid }));
+    env.update(&id, shared(&card, "10.000", equal(vec![m(&me), friend("Bea")])));
+    assert!(!archived(&env, &rid), "Bea's new debt sits on an archived Por cobrar");
+}
+
+/// F48 (F40): every default-ignorable character is invisible in a friend's name.
+#[test]
+fn f48_default_ignorable_characters_are_invisible_in_friend_names() {
+    let mut env = Env::new("f48");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    for blank in ["\u{FE0F}", "\u{206A}", "\u{E0020}", "\u{180B}", "\u{FFF9}", "\u{34F}"] {
+        let before = env.state();
+        let e = env.err(
+            "tx_create",
+            json!({ "input": shared(&card, "10.000", equal(vec![m(&me), friend(blank)])) }),
+        );
+        field(&e, ErrorCode::Validation, "split.parts.1");
+        assert_eq!(env.state(), before, "{blank:?}");
+    }
+}
+
+/// F52 (F39/F40): a friend stored with invisible characters in its name is matched by its
+/// visible name, both by a rename and by a typed name.
+#[test]
+fn f52_a_stored_look_alike_is_matched_by_its_visible_name() {
+    let mut env = Env::new("f52");
+    let me = env.me();
+    let card = env.personal("Mi tarjeta", None, "CLP");
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana\u{2068}")])));
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Bea")])));
+    let bea = env.texts("SELECT id FROM external_participant WHERE name = 'Bea'")[0].clone();
+    let e = env.err("participant_rename", json!({ "input": { "id": bea, "name": "Ana" } }));
+    field(&e, ErrorCode::Conflict, "name");
+    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("ana")])));
+    assert_eq!(env.int("SELECT COUNT(*) FROM external_participant"), 2, "no third friend");
 }
