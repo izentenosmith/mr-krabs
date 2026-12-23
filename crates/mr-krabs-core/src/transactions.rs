@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
     AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
-    LegStatus, NewTx, Participant, Posting, StoredLeg, TxType, classify, ensure_unlocked, fold_receivable,
-    fx_exchange_legs, plan_update, roles, validate_civil_date,
+    LegStatus, NewTx, Participant, Posting, StoredLeg, TxType, classify, ensure_unlocked,
+    fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility};
@@ -218,11 +218,14 @@ impl App {
                 && let Some(r) = s.receivable.as_mut()
                 && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
                     == Some(r.account.id.as_str())
-                && friend_debts(old_shares.iter().map(|o| (o.participant_id.as_deref(), o.amount_minor)))
-                    == friend_debts(s.shares.iter().map(|n| match &n.participant {
-                        Participant::External(id) => (Some(id.as_str()), n.amount.minor),
-                        Participant::Member(_) => (None, n.amount.minor),
-                    }))
+                && friend_debts(
+                    old_shares
+                        .iter()
+                        .map(|o| (o.participant_id.as_deref(), o.amount_minor)),
+                ) == friend_debts(s.shares.iter().map(|n| match &n.participant {
+                    Participant::External(id) => (Some(id.as_str()), n.amount.minor),
+                    Participant::Member(_) => (None, n.amount.minor),
+                }))
             {
                 r.write = false;
             }
@@ -945,7 +948,11 @@ impl Names {
     /// My share of a shared entry, the sum of my member shares (DEC-207: the row keeps the
     /// full amount); `None` when the entry is not shared.
     fn my_share(&self, entry_id: &str) -> Result<Option<MoneyDto>, ApiError> {
-        let shares = self.shares.get(entry_id).map(Vec::as_slice).unwrap_or_default();
+        let shares = self
+            .shares
+            .get(entry_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let Some(first) = shares.first() else {
             return Ok(None);
         };
@@ -1175,7 +1182,9 @@ fn reimbursed() -> ApiError {
 
 /// What each friend owes on an entry, by friend: the member shares left out.
 fn friend_debts<'a>(shares: impl Iterator<Item = (Option<&'a str>, i64)>) -> Vec<(&'a str, i64)> {
-    let mut debts: Vec<(&str, i64)> = shares.filter_map(|(who, minor)| Some((who?, minor))).collect();
+    let mut debts: Vec<(&str, i64)> = shares
+        .filter_map(|(who, minor)| Some((who?, minor)))
+        .collect();
     debts.sort_unstable();
     debts
 }

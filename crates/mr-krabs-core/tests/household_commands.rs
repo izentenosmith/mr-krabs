@@ -2406,8 +2406,14 @@ fn f46_moving_a_debt_to_another_friend_unarchives_por_cobrar() {
     let id = env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana")])));
     let rid = env.receivables()[0]["id"].as_str().unwrap().to_owned();
     env.ok("account_archive", json!({ "id": rid }));
-    env.update(&id, shared(&card, "10.000", equal(vec![m(&me), friend("Bea")])));
-    assert!(!archived(&env, &rid), "Bea's new debt sits on an archived Por cobrar");
+    env.update(
+        &id,
+        shared(&card, "10.000", equal(vec![m(&me), friend("Bea")])),
+    );
+    assert!(
+        !archived(&env, &rid),
+        "Bea's new debt sits on an archived Por cobrar"
+    );
 }
 
 /// F48 (F40): every default-ignorable character is invisible in a friend's name.
@@ -2416,7 +2422,14 @@ fn f48_default_ignorable_characters_are_invisible_in_friend_names() {
     let mut env = Env::new("f48");
     let me = env.me();
     let card = env.personal("Mi tarjeta", None, "CLP");
-    for blank in ["\u{FE0F}", "\u{206A}", "\u{E0020}", "\u{180B}", "\u{FFF9}", "\u{34F}"] {
+    for blank in [
+        "\u{FE0F}",
+        "\u{206A}",
+        "\u{E0020}",
+        "\u{180B}",
+        "\u{FFF9}",
+        "\u{34F}",
+    ] {
         let before = env.state();
         let e = env.err(
             "tx_create",
@@ -2434,11 +2447,22 @@ fn f52_a_stored_look_alike_is_matched_by_its_visible_name() {
     let mut env = Env::new("f52");
     let me = env.me();
     let card = env.personal("Mi tarjeta", None, "CLP");
-    env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Ana\u{2068}")])));
+    env.create(shared(
+        &card,
+        "10.000",
+        equal(vec![m(&me), friend("Ana\u{2068}")]),
+    ));
     env.create(shared(&card, "10.000", equal(vec![m(&me), friend("Bea")])));
     let bea = env.texts("SELECT id FROM external_participant WHERE name = 'Bea'")[0].clone();
-    let e = env.err("participant_rename", json!({ "input": { "id": bea, "name": "Ana" } }));
+    let e = env.err(
+        "participant_rename",
+        json!({ "input": { "id": bea, "name": "Ana" } }),
+    );
     field(&e, ErrorCode::Conflict, "name");
     env.create(shared(&card, "10.000", equal(vec![m(&me), friend("ana")])));
-    assert_eq!(env.int("SELECT COUNT(*) FROM external_participant"), 2, "no third friend");
+    assert_eq!(
+        env.int("SELECT COUNT(*) FROM external_participant"),
+        2,
+        "no third friend"
+    );
 }

@@ -347,10 +347,15 @@ pub fn part_hints(
         // carries the rounding (DEC-234, F51).
         _ if complete => {
             let weights: Vec<u64> = amounts.iter().map(|a| a.minor.unsigned_abs()).collect();
-            allocate_payer_first(Money::new(FULL_BP, total.currency), payer, &people, &weights)?
-                .into_iter()
-                .map(|m| m.minor)
-                .collect()
+            allocate_payer_first(
+                Money::new(FULL_BP, total.currency),
+                payer,
+                &people,
+                &weights,
+            )?
+            .into_iter()
+            .map(|m| m.minor)
+            .collect()
         }
         _ => amounts
             .iter()
@@ -653,14 +658,22 @@ mod tests {
     /// F49 (DEC-234): a percent split typed to 100 % shows its typed percents.
     #[test]
     fn part_hints_show_typed_percents_that_make_100() {
-        let input = SplitInput::Percent(vec![(member("a"), 3_333), (member("b"), 3_333), (member("c"), 3_334)]);
+        let input = SplitInput::Percent(vec![
+            (member("a"), 3_333),
+            (member("b"), 3_333),
+            (member("c"), 3_334),
+        ]);
         assert_eq!(bp_hints(100, "a", &input), vec![3_333, 3_333, 3_334]);
     }
 
     /// F49 (DEC-234): complete fixed parts show 10 000 bp allocated by their amounts.
     #[test]
     fn part_hints_allocate_100_percent_over_complete_fixed_parts() {
-        let input = SplitInput::Fixed(vec![(member("a"), clp(1)), (member("b"), clp(1)), (member("c"), clp(1))]);
+        let input = SplitInput::Fixed(vec![
+            (member("a"), clp(1)),
+            (member("b"), clp(1)),
+            (member("c"), clp(1)),
+        ]);
         assert_eq!(bp_hints(3, "a", &input), vec![3_334, 3_333, 3_333]);
     }
 
@@ -668,7 +681,11 @@ mod tests {
     /// to the total; partial fixed parts show their amounts' shares, truncated.
     #[test]
     fn part_hints_show_a_partial_split_as_typed() {
-        let input = SplitInput::Percent(vec![(member("a"), 3_333), (member("b"), 3_333), (member("c"), 3_333)]);
+        let input = SplitInput::Percent(vec![
+            (member("a"), 3_333),
+            (member("b"), 3_333),
+            (member("c"), 3_333),
+        ]);
         assert_eq!(bp_hints(100, "a", &input), vec![3_333, 3_333, 3_333]);
         let fixed = SplitInput::Fixed(vec![(member("a"), clp(30)), (member("b"), clp(30))]);
         assert_eq!(bp_hints(100, "a", &fixed), vec![3_000, 3_000]);
