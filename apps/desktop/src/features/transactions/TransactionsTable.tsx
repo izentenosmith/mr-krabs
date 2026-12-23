@@ -152,9 +152,9 @@ const columns = column.columns([
 // Fixed column template so header and virtualized rows line up (rows are CSS grid rows).
 const GRID = "grid grid-cols-[7rem_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_7rem_8rem]";
 
-/** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
 const noName = () => undefined;
 
+/** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
 export function TransactionsTable({
   rows,
   hasMore,
