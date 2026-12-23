@@ -369,6 +369,23 @@ mod tests {
         assert!(line.contains(";-12,50;USD;"), "{line}");
     }
 
+    /// DEC-912 (F11): a text field starting with TAB or CR also reads with a leading `'`.
+    #[test]
+    fn a_text_field_starting_with_tab_or_cr_is_neutralised() {
+        for (description, field) in [("\tTab", "'\tTab"), ("\rCR", "\"'\rCR\"")] {
+            let r = TxRowDto {
+                description: description.into(),
+                ..row()
+            };
+            let csv = to_csv(&[r], &CategoryTree::new(&[]), &BTreeMap::new()).unwrap();
+            let record = csv.split("\r\n").nth(1).unwrap();
+            assert!(
+                record.starts_with(&format!("2026-11-03;Gasto;{field};Cuenta;")),
+                "{record:?}"
+            );
+        }
+    }
+
     /// DEC-917: `Pagó` and `Atribuido a` are neutralised as DEC-912's text columns. (On dev
     /// before M3 `tx_list` sent both ids as null, so this seam showed it first.)
     #[test]
