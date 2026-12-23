@@ -24,10 +24,15 @@ export const groupKey = (r: Pick<ReceivableDto, "participantId" | "ownerMemberId
   `${r.participantId}|${r.ownerMemberId}|${r.currency}`;
 
 /** The focus keys of the page's controls (`data-settle-focus`), found again after a refetch. */
+const REIMBURSE = "reimburse:";
 export const focusKey = {
   primary: "primary",
   settle: (currency: string) => `settle:${currency}`,
-  reimburse: (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency">) => `reimburse:${groupKey(r)}`,
+  /** A group's "Registrar reembolso", by the group or its `groupKey`. */
+  reimburse: (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency"> | string) =>
+    REIMBURSE + (typeof r === "string" ? r : groupKey(r)),
+  /** The `groupKey` a reimburse focus key names, else `undefined`. */
+  groupOf: (key: string) => (key.startsWith(REIMBURSE) ? key.slice(REIMBURSE.length) : undefined),
 };
 
 /**

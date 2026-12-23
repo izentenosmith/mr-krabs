@@ -118,10 +118,8 @@ export function SettleUpPage() {
     shownGroups.current = data?.receivables ?? [];
     const key = lastFocus.current;
     if (!key || dialog || target || document.activeElement !== document.body || byKey(key)) return;
-    if (key.startsWith("reimburse:")) {
-      const order = groupFocusOrder(before, key.slice("reimburse:".length));
-      focusFirst(order.map((k) => `reimburse:${k}`));
-    } else focusFirst([]);
+    const group = focusKey.groupOf(key);
+    focusFirst(group === undefined ? [] : groupFocusOrder(before, group).map(focusKey.reimburse));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a refetch changes the data
   }, [data]);
 
@@ -158,7 +156,7 @@ export function SettleUpPage() {
   };
   const saveReimbursement = (group: ReceivableDto) => async (input: ReimbursementInput) => {
     await api.reimbursement.create(input);
-    await afterWrite({ type: "reimburse", order: groupFocusOrder(data?.receivables ?? [], groupKey(group)).map((k) => `reimburse:${k}`) });
+    await afterWrite({ type: "reimburse", order: groupFocusOrder(data?.receivables ?? [], groupKey(group)).map(focusKey.reimburse) });
   };
 
   const busy = summary.isFetching && !!data;
