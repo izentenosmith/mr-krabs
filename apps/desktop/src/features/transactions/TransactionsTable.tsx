@@ -93,7 +93,7 @@ function AmountCell({ row }: { row: TxRowDto }) {
   // `data-amount-content`: the table sizes the amount column to the widest one (DEC-247).
   if (!share)
     return (
-      <span data-amount-content className={cn("tabular-nums", AMOUNT_TONE[row.kind])}>
+      <span data-amount-content className={cn("inline-block tabular-nums", AMOUNT_TONE[row.kind])}>
         {text}
       </span>
     );
@@ -188,14 +188,17 @@ export function TransactionsTable({
   // so far, and never shrinks back while the table is shown, so it does not jump on scroll.
   const [amountCol, setAmountCol] = useState(0);
   useLayoutEffect(() => {
+    // Each `[data-amount-content]` is a box (inline-block / inline-flex) at its natural width,
+    // read unrounded and rounded up so a fractional width still fits.
     const widths = [...(bodyRef.current?.querySelectorAll<HTMLElement>("[data-amount-content]") ?? [])].map(
-      (el) => el.scrollWidth + AMOUNT_CELL_PADDING,
+      (el) => Math.ceil(el.getBoundingClientRect().width) + AMOUNT_CELL_PADDING,
     );
     const base = 8 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
     const widest = Math.max(0, ...widths);
     if (widest > base && widest > amountCol) setAmountCol(widest);
-    // The rendered rows change with `items`; a share line appears with `showMyShare`.
-  }, [items, amountCol, showMyShare]);
+    // The rendered rows change with `items`, their amounts with `rows` (a refetch keeps the
+    // count), and a share line appears with `showMyShare`.
+  }, [items, rows, amountCol, showMyShare]);
 
   // ↑ / ↓ (MASTER §5): scroll the target row into the window, then focus it once rendered.
   const focusRow = (index: number) => {

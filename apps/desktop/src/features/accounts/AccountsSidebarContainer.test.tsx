@@ -81,8 +81,6 @@ describe("accounts sidebar", () => {
 
   describe("DEC-247: a name that does not fit truncates and shows in a tooltip", () => {
     // jsdom has no layout: "Mi cuenta USD" reports the overflow a browser measured (8 of 96px).
-    const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
-    const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
     const long = (el: HTMLElement) => el.textContent === "Mi cuenta USD" && el.children.length === 0;
     beforeEach(() => {
       Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
@@ -103,8 +101,9 @@ describe("accounts sidebar", () => {
       ]);
     });
     afterEach(() => {
-      if (sw) Object.defineProperty(HTMLElement.prototype, "scrollWidth", sw);
-      if (cw) Object.defineProperty(HTMLElement.prototype, "clientWidth", cw);
+      // jsdom defines both on Element: dropping the HTMLElement stubs restores them.
+      delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     });
 
     it("a truncated name shows its full text on row hover", async () => {

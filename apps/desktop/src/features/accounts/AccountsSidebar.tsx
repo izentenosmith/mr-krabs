@@ -225,12 +225,17 @@ function AccountRow({
       onMouseEnter={() => setHint((h) => ({ ...h, hover: true, truncated: !fits() }))}
       onMouseLeave={() => setHint((h) => ({ ...h, hover: false }))}
       onFocus={() => setHint((h) => ({ ...h, focus: true, truncated: !fits() }))}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false }));
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false }));
       }}
     >
       <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
-        <Tooltip open={showFull} onOpenChange={(open) => !open && setHint((h) => ({ ...h, hover: false, focus: false }))}>
+        {/* Driven by the row alone: Radix's own trigger closes (leaving the name for the balance)
+            would hide it while the row is still hovered. */}
+        <Tooltip open={showFull}>
           <TooltipTrigger asChild>
             {page ? (
               <Link
@@ -247,7 +252,10 @@ function AccountRow({
               </span>
             )}
           </TooltipTrigger>
-          <TooltipContent side="right">{account.name}</TooltipContent>
+          {/* Above the name: to its right it would cover the row's balance (DEC-247). */}
+          <TooltipContent side="top" align="start">
+            {account.name}
+          </TooltipContent>
         </Tooltip>
         {account.scope === "personal" && account.ownerMemberId && (
           <OwnerMark owner={ownerOf(account.ownerMemberId)} />
