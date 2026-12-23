@@ -23,6 +23,7 @@ use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, from_wire, new_id,
     parse_amount, posting_row, sort_order, stored_leg, wire,
 };
+use crate::transactions::SETTLEMENT;
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 const INSTITUTION_MAX: usize = 100;
@@ -101,13 +102,15 @@ impl App {
                 ));
             }
             let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
-            // Who paid a shared expense is its account's owner (DEC-203 Q11 (4)).
+            // Who paid a shared expense or a settlement is its account's owner
+            // (DEC-203 Q11 (4), DEC-243).
             if (row.scope != existing.scope || row.owner_member_id != existing.owner_member_id)
-                && self.pays_shared_entries(&id)?
+                && self.has_member_bound_legs(&id)?
             {
                 return Err(ApiError::new(
                     ErrorCode::Conflict,
-                    "the account paid shared expenses: its scope and owner are fixed",
+                    "the account paid shared expenses or settlements: its scope and owner are \
+                     fixed",
                 ));
             }
             self.set_card_fields(&mut row, &input)?;
@@ -582,14 +585,22 @@ impl App {
         }
     }
 
-    /// Whether a live shared expense was paid from the account.
-    fn pays_shared_entries(&self, id: &str) -> Result<bool, ApiError> {
+    /// Whether a live shared expense or settlement has a leg on the account: either one's
+    /// payer is the account's owner.
+    fn has_member_bound_legs(&self, id: &str) -> Result<bool, ApiError> {
         let mut shared: Vec<String> = self
             .store
             .entry_shares()?
             .into_iter()
             .map(|s| s.entry_id)
+            .chain(
+                self.store
+                    .live_entries_of_kind(SETTLEMENT)?
+                    .into_iter()
+                    .map(|e| e.id),
+            )
             .collect();
+        shared.sort();
         shared.dedup();
         Ok(self
             .store

@@ -1319,9 +1319,9 @@ fn ac24_names_and_amounts_are_never_logged_at_info_or_in_errors() {
     assert!(!errors.is_empty());
 }
 
-/// AC 25: K1's commands and fields are implemented; K2's three still answer NOT_IMPLEMENTED.
+/// AC 25: K1's commands and fields are implemented, and so are K2's three (REQ-210).
 #[test]
-fn ac25_k1_is_implemented_and_k2_stays_stubbed() {
+fn ac25_k1_and_k2_are_implemented() {
     let mut env = Env::new("ac25");
     let me = env.me();
     let partner = env.add_partner();
@@ -1360,8 +1360,11 @@ fn ac25_k1_is_implemented_and_k2_stays_stubbed() {
                     "toAccountId": unknown(), "date": "2026-11-21" } }),
         ),
     ] {
-        let e = env.err(name, args.clone());
-        assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
+        let r = env.call(name, args.clone());
+        assert!(
+            !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
+            "{name} {args}: {r:?}"
+        );
     }
 }
 
