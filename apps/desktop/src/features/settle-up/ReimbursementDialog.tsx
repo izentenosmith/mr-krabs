@@ -142,7 +142,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
               {...register("description")}
             />
           </Field>
-          {noneChosen && (
+          {noneChosen && checked.length === 0 && (
             <ErrorAlert>
               <p>{t("settleUp.noneChosen")}</p>
             </ErrorAlert>

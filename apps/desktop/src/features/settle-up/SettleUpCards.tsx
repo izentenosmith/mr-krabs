@@ -133,7 +133,12 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
             className="flex h-9 items-center gap-3 text-sm"
           >
             <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(e.date)}</span>
-            <Link to="/transactions" search={{ entryId: e.entryId }} className="truncate underline-offset-4 hover:underline">
+            <Link
+              to="/transactions"
+              search={{ entryId: e.entryId }}
+              data-settle-focus={focusKey.entry(e.entryId)}
+              className="truncate underline-offset-4 hover:underline"
+            >
               {e.description}
             </Link>
             <span className="text-muted-foreground flex-1 truncate text-xs">

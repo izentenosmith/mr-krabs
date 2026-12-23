@@ -28,6 +28,8 @@ const REIMBURSE = "reimburse:";
 export const focusKey = {
   primary: "primary",
   settle: (currency: string) => `settle:${currency}`,
+  /** A Movimientos description link, so a refetch that removes it follows R11. */
+  entry: (entryId: string) => `entry:${entryId}`,
   /** A group's "Registrar reembolso", by the group or its `groupKey`. */
   reimburse: (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency"> | string) =>
     REIMBURSE + (typeof r === "string" ? r : groupKey(r)),

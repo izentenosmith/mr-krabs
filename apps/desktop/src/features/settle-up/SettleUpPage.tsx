@@ -30,8 +30,12 @@ type DialogState =
   | { type: "payment"; opener: string; prefill?: PaymentPrefill; balance?: SettleBalanceDto }
   | { type: "reimburse"; opener: string; group: ReceivableDto };
 
-/** Where focus goes once the refetch after a save lands (settle-up.md Focus, R6). */
-type Target = { type: "payment"; currency: string | undefined } | { type: "reimburse"; order: string[] };
+/**
+ * Where focus goes once the refetch after a save lands (settle-up.md Focus, R6). `landed` is set
+ * by that save's own refetch, so a later dialog's close can't act on an earlier save's data.
+ */
+type Goal = { type: "payment"; currency: string | undefined } | { type: "reimburse"; order: string[] };
+type Target = Goal & { landed: boolean };
 
 const byKey = (key: string) => document.querySelector<HTMLElement>(`[data-settle-focus="${CSS.escape(key)}"]`);
 
@@ -61,8 +65,6 @@ export function SettleUpPage() {
 
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
-  /** Bumped when the refetch after a save has landed. */
-  const [landed, setLanded] = useState(0);
   /** False from a dialog's opening until its close has rested focus (R6). */
   const [focusReturned, setFocusReturned] = useState(true);
   const resting = useRef<Element | null>(null);
@@ -73,6 +75,7 @@ export function SettleUpPage() {
 
   const open = (next: DialogState) => {
     setFocusReturned(false);
+    setTarget(null); // a new dialog supersedes an earlier save's focus target (R5, R10)
     setDialog(next);
   };
 
@@ -81,7 +84,7 @@ export function SettleUpPage() {
     e.preventDefault();
     const el = dialog ? byKey(dialog.opener) : null;
     if (el) el.focus();
-    else focusPageTitle();
+    else focusFirst([]); // the opener is gone: the primary, else the title (R11 c–d)
     const rest = document.activeElement;
     resting.current = rest;
     movedAway.current = false;
@@ -89,17 +92,18 @@ export function SettleUpPage() {
     setFocusReturned(true);
   };
 
-  const afterWrite = async (next: Target) => {
+  const afterWrite = async (next: Goal) => {
+    const mine: Target = { ...next, landed: false };
     setDialog(null);
-    setTarget(next);
+    setTarget(mine);
     await Promise.all([refreshAfterTxWrite(qc), qc.invalidateQueries({ queryKey: settleUpKey })]);
-    setLanded((n) => n + 1);
+    setTarget((t) => (t === mine ? { ...mine, landed: true } : t));
   };
 
   // Once the refetch shows the result, focus moves to the target — only if it still rests where
   // the dialog put it, or that control was removed (focus fell to the body) (R10).
   useEffect(() => {
-    if (!target || !focusReturned || landed === 0) return;
+    if (!target?.landed || !focusReturned) return;
     setTarget(null);
     const active = document.activeElement;
     const rests = active === resting.current || (active === document.body && !movedAway.current);
@@ -109,7 +113,7 @@ export function SettleUpPage() {
       focusFirst(target.currency && !isEven(b) ? [focusKey.settle(target.currency)] : []);
     } else focusFirst(target.order);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a save's refetch lands
-  }, [landed, focusReturned]);
+  }, [target, focusReturned]);
 
   // A refetch the user did not cause (sync, another window) removes the focused control: R11
   // with the page's targets (DEC-127 note). Only when focus was on that control.
@@ -125,6 +129,16 @@ export function SettleUpPage() {
 
   const onFocus = (e: { target: EventTarget }) => {
     lastFocus.current = (e.target as HTMLElement).closest?.("[data-settle-focus]")?.getAttribute("data-settle-focus") ?? null;
+  };
+  // Focus that leaves for nowhere (a click on blank page area) is no longer on a control, so a
+  // later refetch removing that control moves nothing (R10). A control removed while focused
+  // is disconnected by then, and its key is kept for the R11 fallback.
+  const onBlur = (e: { target: EventTarget; relatedTarget: EventTarget | null }) => {
+    const left = e.target as Element;
+    if (e.relatedTarget) return;
+    queueMicrotask(() => {
+      if (left.isConnected && document.activeElement === document.body) lastFocus.current = null;
+    });
   };
 
   // A retry unmounts Reintentar: focus never rests on the body (R11 d).
@@ -168,7 +182,7 @@ export function SettleUpPage() {
   const body = (content: () => ReactNode) => (notAvailable ? <NotAvailable /> : ready ? content() : loading);
 
   return (
-    <section className="flex flex-col gap-6" onFocus={onFocus}>
+    <section className="flex flex-col gap-6" onFocus={onFocus} onBlur={onBlur}>
       <header className="flex h-11 items-center gap-3">
         <PageTitle takeLostFocus>{t("settleUp.title")}</PageTitle>
         {ready && two && (

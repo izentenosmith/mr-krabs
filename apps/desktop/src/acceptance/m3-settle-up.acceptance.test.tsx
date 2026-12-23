@@ -378,6 +378,103 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     expect(await between()).not.toHaveAttribute("aria-busy", "true");
   });
 
+  it("AC6 R6 (F3): a second save in one mount keeps focus on its opener until its own refetch lands", async () => {
+    await shown();
+    fireEvent.click(settle("CLP"));
+    let d = await dialog("Registrar pago");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(settle("CLP")).toHaveFocus());
+    fireEvent.click(primary());
+    d = await dialog("Registrar pago");
+    const refetch = deferred<SettleUpDto>();
+    api.settleUp.summary.mockImplementationOnce(() => refetch.promise);
+    fireEvent.change(select(d, "Desde"), { target: { value: "a-pa" } });
+    fireEvent.change(select(d, "Hacia"), { target: { value: "a-me" } });
+    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1000" } });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(primary()).toHaveFocus();
+    await act(async () => refetch.resolve(summary));
+  });
+
+  it("AC9 (F9): a cancel after an earlier save's refetch landed returns focus to the cancelled dialog's opener", async () => {
+    await shown();
+    fireEvent.click(settle("CLP"));
+    let d = await dialog("Registrar pago");
+    const refetch = deferred<SettleUpDto>();
+    api.settleUp.summary.mockImplementationOnce(() => refetch.promise);
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(primary());
+    d = await dialog("Registrar pago");
+    await act(async () => refetch.resolve(summary));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(primary()).toHaveFocus();
+  });
+
+  it("Edge R10 (F10): focus that had left Saldar for the body is not moved when an uncaused refetch removes it", async () => {
+    const { qc } = await shown();
+    act(() => settle("CLP").focus());
+    act(() => (document.activeElement as HTMLElement).blur());
+    state = settled;
+    await act(() => qc.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Saldar CLP" })).toBeNull());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.body).toHaveFocus();
+  });
+
+  it("AC9 R11 (F11): Cancel after a refetch removed the opener focuses Registrar pago", async () => {
+    const { qc } = await shown();
+    fireEvent.click(settle("CLP"));
+    await dialog("Registrar pago");
+    state = { ...summary, balances: [even("CLP"), even("USD")] };
+    await act(() => qc.invalidateQueries({ queryKey: ["settleUp"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Saldar CLP" })).toBeNull());
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(primary()).toHaveFocus();
+  });
+
+  it("Edge R11 (F12): an uncaused refetch that removes a focused Movimientos link moves focus by the page's order", async () => {
+    const { qc } = await shown();
+    const link = within(await since()).getAllByRole("link")[0]!;
+    act(() => link.focus());
+    state = settled;
+    await act(() => qc.invalidateQueries());
+    await waitFor(() => expect(link).not.toBeInTheDocument());
+    await waitFor(() => expect(primary()).toHaveFocus());
+  });
+
+  it("Edge (F15): checking a share after Elige al menos una parte removes the message", async () => {
+    await shown();
+    fireEvent.click(reimburseButton("Registrar reembolso de Amiga Prueba en CLP para Persona Prueba"));
+    const d = await dialog("Registrar reembolso de Amiga Prueba para Persona Prueba");
+    const boxes = within(d.getByRole("group", { name: "Partes" })).getAllByRole("checkbox");
+    boxes.forEach((b) => fireEvent.click(b));
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await d.findByText("Elige al menos una parte.");
+    fireEvent.click(boxes[0]!);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(d.queryByText("Elige al menos una parte.")).toBeNull();
+  });
+
+  it("Edge (F31): when Desde's account leaves the list under an open dialog, Guardar sends nothing for it", async () => {
+    const { qc } = await shown();
+    fireEvent.click(settle("CLP"));
+    const d = await dialog("Registrar pago");
+    api.account.list.mockResolvedValue(accounts.filter((a) => a.account.id !== "a-pa"));
+    await act(() => qc.invalidateQueries({ queryKey: ["accounts"] }));
+    await waitFor(() => expect(within(select(d, "Desde")).queryByRole("option", { name: "Corriente Pareja" })).toBeNull());
+    expect(select(d, "Desde")).toHaveValue("");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await d.findByRole("combobox", { name: "Desde" })).toHaveAttribute("aria-invalid", "true");
+    expect(api.settlement.create).not.toHaveBeenCalled();
+  });
+
   it("AC6: when the currency is now even, focus moves to Registrar pago", async () => {
     await shown();
     fireEvent.click(settle("CLP"));

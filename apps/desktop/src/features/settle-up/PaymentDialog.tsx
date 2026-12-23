@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import { useEffect, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -56,7 +56,7 @@ const sameBalance = (a: SettleBalanceDto, b: SettleBalanceDto | undefined) =>
 /** "Registrar pago" (settle-up.md): a settlement between two members' personal accounts. */
 export function PaymentDialog({ people, accounts, prefill, watched, today, onOpenChange, onSubmit, onCloseAutoFocus }: PaymentDialogProps) {
   const { t } = useTranslation();
-  const { register, handleSubmit, setError, setFocus, watch, formState } = useForm<FormValues>({
+  const { register, handleSubmit, setError, setFocus, setValue, getValues, watch, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
       from: prefill?.fromAccountId ?? "",
@@ -68,6 +68,17 @@ export function PaymentDialog({ people, accounts, prefill, watched, today, onOpe
   });
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const busy = formState.isSubmitting;
+  // A refetch can drop the chosen account (archived elsewhere): the field then shows empty, so
+  // it holds empty too and Guardar sends nothing it doesn't show (settle-up.md Late results).
+  const offered = people.members.flatMap((m) => livePersonal(accounts, m.id).map((a) => a.id));
+  const offeredKey = offered.join(",");
+  useEffect(() => {
+    for (const f of ["from", "to"] as const) {
+      const v = getValues(f);
+      if (v && !offered.includes(v)) setValue(f, "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the offered accounts change
+  }, [offeredKey]);
   const currency = accounts.find((a) => a.id === watch("from"))?.currency ?? "";
   const send = handleSubmit(async (v) => {
     try {
