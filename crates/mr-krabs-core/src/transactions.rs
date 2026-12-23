@@ -300,6 +300,15 @@ impl App {
             ensure_unlocked(&legs).map_err(domain_error)?;
             if entry.kind == INSTALLMENT_PURCHASE {
                 self.check_installment_restorable(&entry.id)?;
+                // A shared installment purchase is a shared expense like any other: its card
+                // must still be its payer's (F37).
+                if let Some(card) = legs
+                    .iter()
+                    .map(|l| &l.posting.leg)
+                    .find(|l| matches!(l, Leg::Account(_)))
+                {
+                    self.ensure_payer_still_owns(&entry, card)?;
+                }
                 return self.set_deleted(&entry, &legs, false);
             }
             if entry.kind == FX_EXCHANGE {

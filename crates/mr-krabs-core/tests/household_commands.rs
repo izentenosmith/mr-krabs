@@ -2274,3 +2274,36 @@ fn f23_a_ten_thousand_part_preview_answers_within_a_second() {
     assert_eq!(p["parts"].as_array().unwrap().len(), 10_001);
     assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
 }
+/// F37 (AC 15, F3): a shared installment purchase whose card moved to household scope while
+/// deleted is not restored: CONFLICT, and it stays deleted.
+#[test]
+fn f37_a_shared_installment_purchase_is_not_restored_after_its_card_left_its_payer() {
+    let mut env = Env::new("f37");
+    let me = env.me();
+    let partner = env.add_partner();
+    let card = env.account_with(json!({
+        "name": "Visa", "kind": "credit_card", "currency": "CLP", "scope": "personal",
+        "statementDay": 25, "dueDay": 5
+    }));
+    let created = env.ok(
+        "tx_create",
+        json!({ "input": {
+        "type": "installment_purchase", "accountId": card, "categoryId": food(),
+        "price": clp("600.000"), "installments": 6, "installmentAmount": clp("100.000"),
+        "date": "2026-11-21", "description": "Refrigerador",
+        "split": equal(vec![m(&me), m(&partner)])
+    } }),
+    );
+    let id = created["id"].as_str().unwrap().to_owned();
+    env.ok("tx_delete", json!({ "id": id }));
+    env.ok(
+        "account_update",
+        json!({ "id": card, "input": {
+        "name": "Visa", "kind": "credit_card", "currency": "CLP", "scope": "household",
+        "statementDay": 25, "dueDay": 5 } }),
+    );
+    let before = env.state();
+    let e = env.err("tx_restore", json!({ "id": id }));
+    assert_eq!(e.code, ErrorCode::Conflict, "{e}");
+    assert_eq!(env.state(), before, "a refused restore writes nothing");
+}
