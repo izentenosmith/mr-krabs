@@ -245,7 +245,9 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. An amount
   (`MoneyDto.display`, "mi parte {monto}") never truncates: the amount column of a list grows to
   its widest rendered amount (never below its base width), taking space from the name columns, or
-  the share line wraps under the amount.
+  the share line wraps under the amount. In the sidebar, the edit button takes no width until its
+  row is hovered or holds focus (it stays in the tab order), so the name gets that space
+  *(approved, DEC-250)*.
 
 #### Lens switcher (M3)
 

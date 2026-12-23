@@ -280,7 +280,9 @@ function AccountRow({
         <Button
           variant="ghost"
           size="icon"
-          className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          // No width until the row is hovered or holds focus, still a Tab stop (DEC-250):
+          // the name gets that space.
+          className="h-6 w-0 overflow-hidden opacity-0 group-focus-within:w-6 group-focus-within:opacity-100 group-hover:w-6 group-hover:opacity-100 focus-visible:opacity-100"
           aria-label={t("accounts.edit", { name: account.name })}
           onClick={() => onEdit(account.id)}
         >
