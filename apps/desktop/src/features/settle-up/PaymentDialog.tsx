@@ -12,9 +12,8 @@ import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/features/recurring/LockedButton";
-import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { applyServerErrors, fieldMessage, firstServerField } from "@/lib/api-errors";
 
-import { firstNamedField } from "./formFocus";
 import { isEven, livePersonal, memberById } from "./model";
 import type { People } from "./SettleUpCards";
 
@@ -81,7 +80,7 @@ export function PaymentDialog({ people, accounts, prefill, watched, today, onOpe
       });
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
-      const first = firstNamedField(raw, FIELD_MAP, ORDER);
+      const first = firstServerField(raw, FIELD_MAP, ORDER);
       if (first) setFocus(first);
     }
   });

@@ -13,9 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { applyServerErrors, fieldMessage, firstServerField } from "@/lib/api-errors";
 
-import { firstNamedField } from "./formFocus";
 import { livePersonal, memberById } from "./model";
 import type { People } from "./SettleUpCards";
 
@@ -76,7 +75,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
       });
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
-      const first = firstNamedField(raw, FIELD_MAP, ORDER);
+      const first = firstServerField(raw, FIELD_MAP, ORDER);
       if (first === "shareIds") document.getElementById(`${partesId}-0`)?.focus();
       else if (first) setFocus(first);
     }
