@@ -49,7 +49,8 @@ function CategoryCell({ row }: { row: TxRowDto }) {
   if (row.kind === "opening_balance") return <>{t("tx.openingBalance")}</>;
   if (row.kind === "transfer") {
     return (
-      <span className="text-muted-foreground inline-flex items-center gap-1">
+      // A flex box that can shrink below its content, so a long counterpart ends in "…" (X-213).
+      <span className="text-muted-foreground flex min-w-0 items-center gap-1">
         <ArrowLeftRight aria-hidden className="size-3.5" />
         <span className="sr-only">{t("tx.transferTo")}</span>
         <CutText>{row.counterAccountName ?? ""}</CutText>

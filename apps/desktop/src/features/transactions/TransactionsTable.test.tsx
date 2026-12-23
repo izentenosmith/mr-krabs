@@ -183,11 +183,47 @@ describe("X-213: a cut name shows its full text in a tooltip (DEC-247, DEC-256)"
     cut.add(long.description).add(long.accountName);
     renderLong();
     const r = screen.getByRole("row", { name: /Feria Prueba de fin de mes/ });
+    fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => r.focus());
     expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
     expect(screen.getByRole("tooltip", { name: long.accountName })).toBeInTheDocument();
     expect(screen.queryByRole("tooltip", { name: long.categoryName! })).not.toBeInTheDocument();
     fireEvent.keyDown(r, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+  });
+
+  it("a transfer's cut counterpart truncates in a shrinkable box and shows its full text (P1)", async () => {
+    const transfer: TxRowDto = { ...long, kind: "transfer", categoryName: null, counterAccountName: "Cuenta de ahorro para la vivienda" };
+    cut.add(transfer.counterAccountName!);
+    render(<TransactionsTable rows={[transfer]} hasMore={false} loadingMore={false} onLoadMore={() => {}} onOpen={() => {}} />);
+    const text = textOf(transfer.counterAccountName!);
+    // A flex box with min-w-0 lets the name shrink below its width and draw "…" (not inline-flex).
+    expect(text.parentElement?.className).toMatch(/(^|\s)flex(\s|$)/);
+    expect(text.parentElement?.className).toContain("min-w-0");
+    fireEvent.mouseOver(text);
+    expect(await screen.findByRole("tooltip", { name: transfer.counterAccountName! })).toBeInTheDocument();
+  });
+
+  it("focus that follows a pointer press (a click, a dialog closed by a click) opens no tooltips (DEC-256: keyboard focus)", async () => {
+    cut.add(long.description).add(long.accountName);
+    renderLong();
+    const r = screen.getByRole("row", { name: /Feria Prueba de fin de mes/ });
+    fireEvent.pointerDown(document.body);
+    act(() => r.focus());
+    await new Promise((res) => setTimeout(res, 20));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => r.blur());
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    act(() => r.focus());
+    expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
+  });
+
+  it("Escape closes a hovered tooltip, wherever focus is (P6)", async () => {
+    cut.add(long.description);
+    renderLong();
+    fireEvent.mouseOver(textOf(long.description));
+    expect(await screen.findByRole("tooltip", { name: long.description })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
   });
 

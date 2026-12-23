@@ -121,6 +121,20 @@ describe("accounts sidebar", () => {
       expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
     });
 
+    it("X-213: a card's cut name, a link to its page, shows its full text on row hover and link focus", async () => {
+      api.account.list.mockResolvedValue([account("c-1", "Mi cuenta USD", "credit_card", "−$1")]);
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const link = await s.findByRole("link", { name: "Mi cuenta USD" });
+      fireEvent.mouseOver(link);
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+      fireEvent.mouseLeave(link.closest("li")!);
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => link.focus());
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
     it("edge: a name that fits shows no tooltip", async () => {
       renderApp();
       const s = within(await screen.findByRole("region", { name: "Cuentas" }));
