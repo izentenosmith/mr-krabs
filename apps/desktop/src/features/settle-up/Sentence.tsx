@@ -1,0 +1,36 @@
+import { Fragment, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import type { MemberDto } from "@mr-krabs/api-client";
+
+import { MemberDot } from "@/components/MemberDot";
+
+type SettleUpKey = "settleUp.owes" | "settleUp.sharedMarker" | "settleUp.settlementMarker";
+
+/**
+ * A translated sentence with nodes (member dots) at its placeholders, in the language's own word
+ * order: the copy is translated with each node's placeholder left in, then split on it.
+ */
+export function Sentence({ k, nodes, values = {} }: { k: SettleUpKey; nodes: Record<string, ReactNode>; values?: Record<string, string> }) {
+  const { t } = useTranslation();
+  const markers = Object.fromEntries(Object.keys(nodes).map((n) => [n, `{{${n}}}`]));
+  // Loosely typed: the placeholders are this component's, not the copy's own options.
+  const text = (t as unknown as (key: string, options: Record<string, string>) => string)(k, { ...values, ...markers });
+  const parts = text.split(/\{\{(\w+)\}\}/);
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>{i % 2 === 1 ? (nodes[part] ?? part) : part}</Fragment>
+      ))}
+    </>
+  );
+}
+
+/** A member's dot and name (MASTER §2: the colour is a mark next to the name, never alone). */
+export function Member({ member }: { member: MemberDto | undefined }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <MemberDot color={member?.color ?? null} />
+      {member?.displayName}
+    </span>
+  );
+}

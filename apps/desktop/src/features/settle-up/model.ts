@@ -1,0 +1,51 @@
+import type { AccountDto, MemberDto, ReceivableDto, SettleBalanceDto } from "@mr-krabs/api-client";
+
+/**
+ * A member's live personal accounts (pages/settle-up.md): personal scope, owned by `memberId`,
+ * not archived and not a "Por cobrar" account; in `currency` when given. Rust's order. Ids and
+ * codes only: no money is read.
+ */
+export function livePersonal(accounts: readonly AccountDto[], memberId: string, currency?: string): AccountDto[] {
+  return accounts.filter(
+    (a) =>
+      a.scope === "personal" &&
+      a.ownerMemberId === memberId &&
+      !a.isArchived &&
+      a.systemRole !== "receivable" &&
+      (currency === undefined || a.currency === currency),
+  );
+}
+
+/** A currency's balance is even when Rust names no debtor (both ids are `null` at 0). */
+export const isEven = (b: SettleBalanceDto | undefined) => !b || b.debtorMemberId === null || b.creditorMemberId === null;
+
+/** One "Lo que te deben" group: one Por cobrar account (participant, owner, currency). */
+export const groupKey = (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency">) =>
+  `${r.participantId}|${r.ownerMemberId}|${r.currency}`;
+
+/** The focus keys of the page's controls (`data-settle-focus`), found again after a refetch. */
+export const focusKey = {
+  primary: "primary",
+  settle: (currency: string) => `settle:${currency}`,
+  reimburse: (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency">) => `reimburse:${groupKey(r)}`,
+};
+
+/**
+ * Where focus goes after a group is reimbursed or removed (settle-up.md Focus), as group keys in
+ * order of preference: the group itself, the same participant's later groups, the next groups,
+ * then the previous ones (nearest first). The caller falls back to the primary, then the title.
+ */
+export function groupFocusOrder(before: readonly ReceivableDto[], key: string): string[] {
+  const keys = before.map(groupKey);
+  const at = keys.indexOf(key);
+  if (at < 0) return [key];
+  const participant = before[at]!.participantId;
+  const after = before.slice(at + 1);
+  const same = after.filter((r) => r.participantId === participant).map(groupKey);
+  const next = after.filter((r) => r.participantId !== participant).map(groupKey);
+  const previous = before.slice(0, at).reverse().map(groupKey);
+  return [key, ...same, ...next, ...previous];
+}
+
+export const memberById = (members: readonly MemberDto[], id: string | null | undefined) =>
+  members.find((m) => m.id === id);

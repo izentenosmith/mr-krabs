@@ -226,11 +226,13 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
   });
 
   it("AC1 en: the page reads in English", async () => {
-    void i18n.changeLanguage("en");
+    // The UI language follows the household's locale unless this device chose one (DEC-16).
+    boot = { ...twoMembers, household: { ...twoMembers.household!, locale: "en" }, settings: { ...twoMembers.settings!, locale: "en" } };
     renderApp("/settle-up");
     await screen.findByRole("heading", { level: 2, name: "Settle up" });
     const b = within(await card("Between you"));
-    expect(await b.findByText(/Pareja Prueba owes Persona Prueba/)).toBeInTheDocument();
+    await b.findByText("$45.000");
+    expect(b.getAllByRole("listitem")[0]).toHaveTextContent("Pareja Prueba owes Persona Prueba");
     expect(b.getByText("You're even")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settle CLP" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Record payment" })).toBeInTheDocument();
@@ -524,10 +526,12 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     expect(within(group).getByRole("button", { name: "Registrar reembolso de Otra Prueba en CLP" })).toBeInTheDocument();
 
     const go = b.getByRole("link", { name: "Ir a Ajustes" });
+    // Ajustes drops `section` once it has scrolled to Hogar (settings.md, R12), so the target is
+    // read from the link itself.
+    expect(go).toHaveAttribute("href", "/settings?section=hogar");
     act(() => go.focus());
     fireEvent.click(go);
     await waitFor(() => expect(history.location.pathname).toBe("/settings"));
-    expect(history.location.search).toContain("section=hogar");
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
   });
 
