@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use mrk_domain::CategoryKind;
+use mrk_domain::card::CardDays;
 use mrk_domain::import_match::{
     AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchInput, MatchTarget, Pending,
-    Proposal, RecordedCategory, RecordedEntry, RecordedSide, Seen, TakenBy, line_identities,
-    match_lines, seen_before,
+    Proposal, RecordedCategory, RecordedCuota, RecordedEntry, RecordedSide, Seen, TakenBy,
+    UnpaidItem, line_identities, match_lines, seen_before,
 };
-use mrk_domain::recurring::Date;
+use mrk_domain::recurring::{Date, Expectation};
 use mrk_money::{Currency, Money};
 use proptest::prelude::*;
 
@@ -29,8 +30,9 @@ fn clp(minor: i64) -> Money {
 }
 
 fn accounts() -> BTreeMap<String, AccountFacts> {
-    let facts = |is_card, is_app_owned| AccountFacts {
+    let facts = |is_card: bool, is_app_owned| AccountFacts {
         is_card,
+        card_days: is_card.then(|| CardDays::new(10, 25).unwrap()),
         is_app_owned,
     };
     BTreeMap::from([
@@ -98,9 +100,20 @@ fn transfer(id: &str, from: &str, to: &str, date: u32, text: &str, amount: i64) 
 }
 
 fn run(lines: Vec<Line>, entries: Vec<RecordedEntry>) -> BTreeMap<String, LineMatch> {
+    run_with(lines, entries, vec![], vec![])
+}
+
+fn run_with(
+    lines: Vec<Line>,
+    entries: Vec<RecordedEntry>,
+    cuotas: Vec<RecordedCuota>,
+    items: Vec<UnpaidItem>,
+) -> BTreeMap<String, LineMatch> {
     match_lines(&MatchInput {
         lines,
         entries,
+        cuotas,
+        items,
         accounts: accounts(),
     })
     .into_iter()
@@ -120,6 +133,60 @@ fn merge(id: &str) -> Option<Proposal> {
 
 fn choose() -> Option<Proposal> {
     Some(Proposal::Pending(Pending::ChooseMatch))
+}
+
+fn create() -> Option<Proposal> {
+    Some(Proposal::Create {
+        recurring_rule_id: None,
+    })
+}
+
+fn pays(rule: &str) -> Option<Proposal> {
+    Some(Proposal::Create {
+        recurring_rule_id: Some(rule.into()),
+    })
+}
+
+fn known(id: &str) -> Option<Proposal> {
+    Some(Proposal::InstallmentKnown {
+        installment_id: id.into(),
+    })
+}
+
+/// A cuota of 5.000 due in November; its id is `{purchase} {number}/{total}`.
+fn cuota(purchase: &str, number: u8, total: u8, text: &str) -> RecordedCuota {
+    RecordedCuota {
+        installment_id: format!("{purchase} {number}/{total}"),
+        account_id: CARD.into(),
+        amount: clp(5_000),
+        number,
+        total,
+        due_month: "2026-11".into(),
+        text: text.into(),
+        is_used: false,
+    }
+}
+
+/// A line of the card's file with a cuota of 5.000, on a date due in November.
+fn cuota_line(row: i64, number: u8, total: u8, text: &str) -> Line {
+    Line {
+        installment: Some((number, total)),
+        ..line(CARD, row, 5, text, -5_000)
+    }
+}
+
+/// An expense of the checking account due on November 10, with no window.
+fn item(id: &str, name: &str, expected: Option<Expectation>) -> UnpaidItem {
+    UnpaidItem {
+        rule_id: id.into(),
+        account_id: CHECKING.into(),
+        is_income: false,
+        currency: Currency::CLP.code,
+        due: day(10),
+        window_days: 0,
+        expected,
+        text: name.into(),
+    }
 }
 
 fn targets(m: &LineMatch) -> Vec<MatchTarget> {
@@ -181,7 +248,7 @@ fn ac02_the_score_is_fifty_plus_days_plus_shared_words_and_the_rest_is_no_candid
     ] {
         let m = only(line(CHECKING, 1, 10, "Almacén", -5_000), vec![other]);
         assert_eq!(targets(&m), []);
-        assert_eq!(m.proposal, Some(Proposal::Create));
+        assert_eq!(m.proposal, create());
     }
 }
 
@@ -433,10 +500,7 @@ fn ac12_two_currencies_two_days_one_account_or_an_app_account_are_never_paired()
         line(SAVINGS, 1, 12, "TRASPASO", -7_000),
     ] {
         for m in run(vec![out(), other], vec![]).values() {
-            assert_eq!(
-                (targets(m), m.proposal.clone()),
-                (vec![], Some(Proposal::Create))
-            );
+            assert_eq!((targets(m), m.proposal.clone()), (vec![], create()));
         }
     }
     let far = entry("e", SAVINGS, 14, "Traspaso", 7_000);
@@ -458,6 +522,99 @@ fn ac13_omitting_one_side_leaves_the_other_to_the_user() {
 }
 
 #[test]
+fn ac14_a_cuota_is_recognised_by_its_numbers_and_words_only_decide_between_several() {
+    let sofa = || cuota("sofa", 2, 6, "Sofá mueblería inventada");
+    let twin = || cuota("twin", 2, 6, "Lámpara imaginaria");
+    let run = |lines, cuotas| run_with(lines, vec![], cuotas, vec![]);
+    let only = |l, cuotas| run(vec![l], cuotas).into_values().next().unwrap();
+    // No word in common.
+    let m = only(cuota_line(1, 2, 6, "COMERCIO 123"), vec![sofa()]);
+    assert_eq!(m.proposal, known("sofa 2/6"));
+    let target = MatchTarget::Installment {
+        installment_id: "sofa 2/6".into(),
+    };
+    assert_eq!(targets(&m), [target]);
+    // Another amount, number, total or card is another purchase.
+    let asks = Some(Proposal::Pending(Pending::ChooseInstallment));
+    let mut dearer = cuota_line(1, 2, 6, "SOFÁ MUEBLERÍA");
+    dearer.amount = clp(-5_001);
+    for l in [
+        dearer,
+        cuota_line(1, 3, 6, "SOFÁ MUEBLERÍA"),
+        cuota_line(1, 2, 7, "SOFÁ MUEBLERÍA"),
+    ] {
+        assert_eq!(only(l, vec![sofa()]).proposal, asks);
+    }
+    let mut elsewhere = sofa();
+    elsewhere.account_id = "other card".into();
+    let m = only(cuota_line(1, 2, 6, "SOFÁ MUEBLERÍA"), vec![elsewhere]);
+    assert_eq!(m.proposal, asks);
+    // Two purchases with the same numbers: the words decide, or the user does.
+    let m = only(cuota_line(1, 2, 6, "SOFÁ"), vec![twin(), sofa()]);
+    assert_eq!(m.proposal, known("sofa 2/6"));
+    assert_eq!(m.candidates.len(), 2);
+    let m = only(cuota_line(1, 2, 6, "COMERCIO"), vec![twin(), sofa()]);
+    assert_eq!(m.proposal, choose());
+    // One cuota is one line: two that want it, one the user gave away, or one already used.
+    let shop = |row| cuota_line(row, 2, 6, "SOFÁ");
+    let m = run(vec![shop(1), shop(2)], vec![sofa()]);
+    assert_eq!(m["card-1"].proposal, choose());
+    assert_eq!(m["card-2"].proposal, choose());
+    let mut chosen = shop(1);
+    chosen.held = Some(Held::Installment("sofa 2/6".into()));
+    let m = run(vec![chosen, shop(2)], vec![sofa()]);
+    assert_eq!(m["card-2"].proposal, choose());
+    let taken = Some(TakenBy::Row("card-1".into()));
+    assert_eq!(m["card-2"].candidates[0].taken, taken);
+    let mut used = sofa();
+    used.is_used = true;
+    let m = only(shop(1), vec![used]);
+    assert_eq!(m.proposal, choose());
+    assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
+}
+
+#[test]
+fn ac16_a_purchase_picked_up_midway_is_recognised_by_the_cuotas_left() {
+    // Bought in 12, recorded from the fourth on as 9: the bank's 5/12 is its second.
+    let fridge = |due: &str| RecordedCuota {
+        due_month: due.into(),
+        ..cuota("fridge", 2, 9, "Refrigerador inventado")
+    };
+    let proposal = |l, c| {
+        let m = run_with(vec![l], vec![], vec![c], vec![]);
+        m["card-1"].proposal.clone()
+    };
+    let asks = Some(Proposal::Pending(Pending::ChooseInstallment));
+    // A shared word or the same due month, not neither.
+    let same_word = cuota_line(1, 5, 12, "REFRIGERADOR 123");
+    let other_word = cuota_line(1, 5, 12, "COMERCIO 123");
+    assert_eq!(
+        proposal(same_word.clone(), fridge("2026-12")),
+        known("fridge 2/9")
+    );
+    assert_eq!(
+        proposal(other_word.clone(), fridge("2026-11")),
+        known("fridge 2/9")
+    );
+    assert_eq!(proposal(other_word.clone(), fridge("2026-12")), asks);
+    // After the card closes, the line is due in December.
+    let late = Line {
+        date: day(11),
+        ..other_word
+    };
+    assert_eq!(proposal(late.clone(), fridge("2026-11")), asks);
+    assert_eq!(proposal(late, fridge("2026-12")), known("fridge 2/9"));
+    // Another number of cuotas left, or a purchase recorded with more than the bank says.
+    let l = cuota_line(1, 6, 12, "REFRIGERADOR");
+    assert_eq!(proposal(l, fridge("2026-11")), asks);
+    let l = cuota_line(1, 1, 8, "REFRIGERADOR");
+    assert_eq!(
+        proposal(l, fridge("2026-11")),
+        Some(Proposal::InstallmentPurchase)
+    );
+}
+
+#[test]
 fn ac15_a_cuota_of_an_unknown_purchase_proposes_it_or_asks() {
     let cuota = |account, number, of, amount| Line {
         installment: Some((number, of)),
@@ -472,10 +629,7 @@ fn ac15_a_cuota_of_an_unknown_purchase_proposes_it_or_asks() {
     assert_eq!(proposal(cuota(CARD, 2, 3, -3_000)), asks);
     assert_eq!(proposal(cuota(CARD, 4, 12, -3_000)), asks);
     // Not on a card: the line is like any other.
-    assert_eq!(
-        proposal(cuota(CHECKING, 4, 12, -3_000)),
-        Some(Proposal::Create)
-    );
+    assert_eq!(proposal(cuota(CHECKING, 4, 12, -3_000)), create());
     // Already recorded as a plain expense: that comes first (N-523).
     let m = only(
         cuota(CARD, 1, 3, -3_000),
@@ -497,8 +651,122 @@ fn ac17_a_card_credit_with_no_match_asks_who_paid_unless_it_has_a_category() {
         credit(CHECKING, false),
         line(CARD, 1, 25, "COMPRA", -9_000),
     ] {
-        assert_eq!(only(l, vec![]).proposal, Some(Proposal::Create));
+        assert_eq!(only(l, vec![]).proposal, create());
     }
+}
+
+#[test]
+fn ac18_a_line_that_fits_an_unpaid_item_is_new_and_pays_it() {
+    let rent = |e| item("rent", "Arriendo inventado", e);
+    let of = |text, amount| line(CHECKING, 1, 10, text, amount);
+    let run = |l, entries, items| {
+        let m = run_with(vec![l], entries, vec![], items);
+        m["checking-1"].clone()
+    };
+    // The exact amount needs no word in common.
+    let exact = Some(Expectation::Exact(400_000));
+    let m = run(of("TRANSFERENCIA", -400_000), vec![], vec![rent(exact)]);
+    assert_eq!(m.proposal, pays("rent"));
+    let target = MatchTarget::Recurring {
+        rule_id: "rent".into(),
+        occurrence_date: day(10),
+    };
+    assert_eq!(targets(&m), [target]);
+    // An accepted amount does.
+    let range = Expectation::Range {
+        min: 300_000,
+        max: 500_000,
+    };
+    let about = Expectation::Approximate {
+        amount: 400_000,
+        tolerance_pct: 10,
+    };
+    for e in [Some(range), Some(about), None] {
+        let m = run(of("PAGO ARRIENDO", -390_000), vec![], vec![rent(e)]);
+        assert_eq!(m.proposal, pays("rent"));
+        let m = run(of("PAGO", -390_000), vec![], vec![rent(e)]);
+        assert_eq!(m.proposal, create());
+    }
+    // An income pays an income.
+    let salary = UnpaidItem {
+        is_income: true,
+        ..item("salary", "Sueldo", Some(Expectation::Exact(900_000)))
+    };
+    let m = run(of("ABONO", 900_000), vec![], vec![salary]);
+    assert_eq!(m.proposal, pays("salary"));
+    // A line that is already recorded never pays (N-508).
+    let recorded = entry("e", CHECKING, 10, "Transferencia", -400_000);
+    let m = run(
+        of("TRANSFERENCIA", -400_000),
+        vec![recorded],
+        vec![rent(exact)],
+    );
+    assert_eq!(m.proposal, merge("e"));
+    assert_eq!(targets(&m), [duplicate("e")]);
+}
+
+#[test]
+fn ac19_an_item_is_paid_only_near_its_date_by_one_line_and_only_if_it_is_the_only_one() {
+    let exact = Some(Expectation::Exact(400_000));
+    let rent = || UnpaidItem {
+        window_days: 3,
+        ..item("rent", "Arriendo inventado", exact)
+    };
+    let on = |row, date| line(CHECKING, row, date, "ARRIENDO", -400_000);
+    let run = |lines, items| run_with(lines, vec![], vec![], items);
+    let proposal = |l: Line, i| run(vec![l], vec![i]).into_values().next().unwrap().proposal;
+    // Due on the 10th, with 3 days to pay: from the 8th to the 15th.
+    for (date, expected) in [
+        (7, create()),
+        (8, pays("rent")),
+        (15, pays("rent")),
+        (16, create()),
+    ] {
+        assert_eq!(proposal(on(1, date), rent()), expected, "day {date}");
+    }
+    let mut dollars = rent();
+    dollars.currency = Currency::USD.code;
+    assert_eq!(proposal(on(1, 10), dollars), create());
+    let income = UnpaidItem {
+        is_income: true,
+        ..rent()
+    };
+    assert_eq!(proposal(on(1, 10), income), create());
+    let l = line(CHECKING, 1, 10, "ARRIENDO", -400_001);
+    assert_eq!(proposal(l, rent()), create());
+    let l = line(SAVINGS, 1, 10, "ARRIENDO", -400_000);
+    assert_eq!(proposal(l, rent()), create());
+    // Out of the accepted amounts, also with the word.
+    let about = UnpaidItem {
+        expected: Some(Expectation::Approximate {
+            amount: 300_000,
+            tolerance_pct: 10,
+        }),
+        ..rent()
+    };
+    assert_eq!(proposal(on(1, 10), about), create());
+    // The closest line takes it, on either side; a tie pays nothing.
+    let m = run(vec![on(1, 13), on(2, 11)], vec![rent()]);
+    assert_eq!(m["checking-1"].proposal, create());
+    assert_eq!(m["checking-2"].proposal, pays("rent"));
+    let taken = Some(TakenBy::Row("checking-2".into()));
+    assert_eq!(m["checking-1"].candidates[0].taken, taken);
+    let m = run(vec![on(1, 9), on(2, 11)], vec![rent()]);
+    assert_eq!(m["checking-1"].proposal, create());
+    assert_eq!(m["checking-2"].proposal, create());
+    // The user's choice counts, however far.
+    let mut chosen = on(1, 13);
+    chosen.held = Some(Held::Recurring("rent".into()));
+    let m = run(vec![chosen, on(2, 10)], vec![rent()]);
+    assert_eq!(m["checking-2"].proposal, create());
+    // Two items fit: the user chooses.
+    let garage = UnpaidItem {
+        rule_id: "garage".into(),
+        ..rent()
+    };
+    let m = run(vec![on(1, 10)], vec![rent(), garage]);
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert_eq!(m["checking-1"].candidates.len(), 2);
 }
 
 #[test]
@@ -545,7 +813,7 @@ fn any_seeds(size: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Seed>> {
     let account = prop::sample::select(vec![CHECKING, SAVINGS, CARD]);
     let amount = prop::sample::select(vec![-100i64, 100, -200, 200]);
     let text = prop::sample::select(vec!["Almacén", "Almacén norte", "Pago", ""]);
-    prop::collection::vec((account, 8u32..14, text, amount, 0u8..8), size)
+    prop::collection::vec((account, 8u32..14, text, amount, 0u8..10), size)
 }
 
 fn lines_of(seeds: &[Seed]) -> Vec<Line> {
@@ -555,7 +823,9 @@ fn lines_of(seeds: &[Seed]) -> Vec<Line> {
             0 => l.held = Some(Held::Nothing),
             1 => l.held = Some(Held::Entry("e1".into())),
             2 => l.seen = Some(Seen::Imported),
-            3 => l.installment = Some((2, 3)),
+            3 | 4 => l.installment = Some((2, 3)),
+            5 => l.held = Some(Held::Installment("p0 2/3".into())),
+            6 => l.held = Some(Held::Recurring("r0".into())),
             _ => {}
         }
         l
@@ -575,15 +845,44 @@ fn entries_of(seeds: &[Seed]) -> Vec<RecordedEntry> {
     (0..).zip(seeds).map(build).collect()
 }
 
+/// Purchases in 3 cuotas, or with the last 2 of them.
+fn cuotas_of(seeds: &[Seed]) -> Vec<RecordedCuota> {
+    let build = |(i, &(_, _, text, amount, extra)): (i32, &Seed)| {
+        let (number, total) = if extra < 7 { (2, 3) } else { (1, 2) };
+        RecordedCuota {
+            amount: clp(amount.abs()),
+            ..cuota(&format!("p{i}"), number, total, text)
+        }
+    };
+    (0..).zip(seeds).map(build).collect()
+}
+
+fn items_of(seeds: &[Seed]) -> Vec<UnpaidItem> {
+    let build = |(i, &(account, date, text, amount, extra)): (i32, &Seed)| UnpaidItem {
+        account_id: account.into(),
+        is_income: amount > 0,
+        due: day(date),
+        ..item(
+            &format!("r{i}"),
+            text,
+            (extra < 7).then_some(Expectation::Exact(amount.abs())),
+        )
+    };
+    (0..).zip(seeds).map(build).collect()
+}
+
 proptest! {
     #[test]
     fn ac20_the_order_of_rows_and_entries_changes_nothing(
         lines in any_seeds(1..14),
         entries in any_seeds(0..10),
+        cuotas in any_seeds(0..4),
+        items in any_seeds(0..4),
         seed in any::<u64>(),
     ) {
         let (mut lines, mut entries) = (lines_of(&lines), entries_of(&entries));
-        let expected = run(lines.clone(), entries.clone());
+        let (mut cuotas, mut items) = (cuotas_of(&cuotas), items_of(&items));
+        let expected = run_with(lines.clone(), entries.clone(), cuotas.clone(), items.clone());
         prop_assert_eq!(expected.len(), lines.len());
         // A repeatable shuffle.
         let key = |s: &str| s.bytes().fold(seed, |h, b| {
@@ -591,9 +890,11 @@ proptest! {
         });
         lines.sort_by_key(|l| key(&l.row_id));
         entries.sort_by_key(|e| key(&e.id));
-        prop_assert_eq!(&run(lines.clone(), entries.clone()), &expected);
+        cuotas.sort_by_key(|c| key(&c.installment_id));
+        items.sort_by_key(|r| key(&r.rule_id));
+        prop_assert_eq!(&run_with(lines.clone(), entries, cuotas, items), &expected);
 
-        // One row per transaction side, and both sides of a transfer agree.
+        // One row per transaction side, cuota and item, and both sides of a transfer agree.
         let by_id: BTreeMap<_, _> = lines.iter().map(|l| (l.row_id.clone(), l)).collect();
         let mut merged = std::collections::BTreeSet::new();
         for m in expected.values() {
@@ -610,6 +911,14 @@ proptest! {
                         row_id: m.row_id.clone(),
                     };
                     prop_assert_eq!(expected[row_id].proposal.clone(), Some(back));
+                }
+                Some(
+                    Proposal::InstallmentKnown { installment_id: id }
+                    | Proposal::Create { recurring_rule_id: Some(id) },
+                ) => {
+                    prop_assert!(merged.insert((id.clone(), String::new())));
+                    let taken = m.candidates.iter().any(|c| c.taken.is_some());
+                    prop_assert!(!taken || m.candidates.len() > 1);
                 }
                 _ => {}
             }
@@ -635,6 +944,8 @@ fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
         MatchInput {
             lines: lines.collect(),
             entries: entries.collect(),
+            cuotas: vec![],
+            items: vec![],
             accounts: accounts(),
         }
     };
