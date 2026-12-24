@@ -1051,12 +1051,40 @@ fn a_row_that_cannot_be_read_or_has_no_live_account_is_left_out_alone() {
 
 /// DEC-505: the whole preparation has 10 s for 20,000 rows and 1 s for 500, with 20,000
 /// transactions recorded. Run with `--release`; it prints this part's time and checks no limit.
+/// There are also 2,000 purchases in 6 cuotas, 50 recurring items and 20,000 lines of earlier
+/// imports. One line in ten is a cuota, and one in five was already imported. The second time,
+/// every purchase has the same cuota and no line is one of them: the dearest case.
 #[test]
 #[ignore = "a measurement: run with --release -- --ignored --nocapture"]
 fn time_of_matching_against_20_000_transactions() {
-    for rows in [500, 20_000] {
-        let env = Env::new(&format!("time-{rows}"));
-        let checking = &env.accounts["checking"];
+    for (rows, is_dearest) in [(500, false), (20_000, false), (500, true), (20_000, true)] {
+        let mut env = Env::new(&format!("time-{rows}-{is_dearest}"));
+        let (checking, card) = (
+            env.accounts["checking"].clone(),
+            env.accounts["card"].clone(),
+        );
+        let food = seed_id("expense.food");
+        for i in 1..=50 {
+            env.ok(
+                "recurring_upsert",
+                json!({ "name": format!("Cuenta {i}"), "kind": "bill",
+                    "template": { "type": "expense", "accountId": checking, "categoryId": food },
+                    "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 1 + i % 28 },
+                    "startDate": "2026-11-01" }),
+            );
+        }
+        // The cuota of purchase n.i, and what a line says of its own.
+        let (cuota, year, line_cuota, number, total) = if is_dearest {
+            ("3000", "2020", "3000", 4, 8)
+        } else {
+            (
+                "(3000 + n.i * 13)",
+                "2026",
+                "(3000 + (row_no / 10 % 2000) * 13)",
+                2,
+                6,
+            )
+        };
         // A year of 20,000 transactions with about 1,000 different amounts.
         env.sql(&format!(
             "BEGIN; \
@@ -1069,20 +1097,51 @@ fn time_of_matching_against_20_000_transactions() {
                  hlc,hlc_device) SELECT 'a' || i, 'e' || i, 'account', '{checking}', \
                  -1000 - (i * 7919) % 1000, 'CLP', 'cleared', 1, 'a' FROM n; \
              INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,\
-                 hlc_device) SELECT 'c' || i, 'e' || i, 'category', '{}', \
+                 hlc_device) SELECT 'c' || i, 'e' || i, 'category', '{food}', \
                  1000 + (i * 7919) % 1000, 'CLP', 1, 'a' FROM n; \
+             INSERT INTO installment_plan (id,account_id,purchase_date,total_minor,currency_code,\
+                 installments,first_due_month,hlc,hlc_device) SELECT 'p' || i, '{card}', \
+                 '2026-01-01', 6 * {cuota}, 'CLP', 6, '{year}-01', 1, 'a' FROM n WHERE i < 2000; \
+             INSERT INTO installment (id,plan_id,number,due_month,amount_minor,hlc,hlc_device) \
+                 SELECT 'q' || n.i || '-' || k.i, 'p' || n.i, k.i, '{year}-0' || k.i, {cuota}, \
+                 1, 'a' FROM n JOIN n k ON k.i BETWEEN 1 AND 6 WHERE n.i < 2000; \
+             INSERT INTO journal_entry (id,entry_date,kind,description,installment_plan_id,hlc,\
+                 hlc_device) SELECT 'pe' || i, '2026-01-01', 'installment_purchase', \
+                 'TIENDA INVENTADA ' || i, 'p' || i, 1, 'a' FROM n WHERE i < 2000; \
              INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,\
                  created_at,hlc,hlc_device) VALUES ('b','{checking}','x','x','mapping','staged',\
+                 '2026-12-01',0,''), ('old','{checking}','y','y','mapping','committed',\
                  '2026-12-01',0,''); \
-             INSERT INTO import_batch_local (batch_id) VALUES ('b'); \
+             INSERT INTO import_batch_local (batch_id) VALUES ('b'), ('old'); \
              INSERT INTO import_row (id,batch_id,row_no,txn_date,description,amount_minor,\
                  currency_code) SELECT 'r' || i, 'b', i, \
                  date('2026-01-01', '+' || ((i + 1) % 365) || ' days'), \
                  'COMPRA COMERCIO FICTICIO ' || (i % 300), -1000 - (i * 7919) % 1000, 'CLP' \
                  FROM n WHERE i < {rows}; \
-             COMMIT;",
-            seed_id("expense.food"),
+             UPDATE import_row SET account_id = '{card}', description = 'COMPRA EN CUOTAS', \
+                 amount_minor = -{line_cuota}, installment_no = {number}, \
+                 installment_total = {total} WHERE batch_id = 'b' AND row_no % 10 = 0; \
+             INSERT INTO import_row (id,batch_id,row_no,line_key,decision,decided_by,\
+                 matched_entry_id) SELECT 'o' || i, 'old', i, 'key ' || i, 'create', 'user', \
+                 'e' || i FROM n; \
+             COMMIT;"
         ));
+        // Half of the ledger came from earlier imports, one line in five of them in this file.
+        env.sql(
+            "UPDATE import_row SET matched_entry_id = NULL, decision = 'skip' \
+                 WHERE batch_id = 'old' AND row_no % 2 = 0; BEGIN",
+        );
+        for m in env.matches().values() {
+            let no: usize = m.row_id[1..].parse().unwrap();
+            if no % 5 == 1 {
+                let key = &m.line_key;
+                env.sql(&format!(
+                    "UPDATE import_row SET line_key = '{key}', decision = 'create', \
+                     matched_entry_id = 'e{no}' WHERE id = 'o{no}'"
+                ));
+            }
+        }
+        env.sql("COMMIT");
         let mut times: Vec<_> = (0..5)
             .map(|_| {
                 let started = Instant::now();
@@ -1091,6 +1150,19 @@ fn time_of_matching_against_20_000_transactions() {
             })
             .collect();
         times.sort();
-        println!("{rows} rows: median {:?}, worst {:?}", times[2], times[4]);
+        let matches = env.matches();
+        let count = |wanted: fn(&Proposal) -> bool| {
+            let all = matches.values().filter_map(|m| m.proposal.as_ref());
+            all.filter(|p| wanted(p)).count()
+        };
+        println!(
+            "{rows} rows, dearest {is_dearest}: median {:?}, worst {:?}; {} skipped, {} cuotas, \
+             {} merged",
+            times[2],
+            times[4],
+            count(|p| *p == Proposal::Skip),
+            count(|p| matches!(p, Proposal::InstallmentKnown { .. })),
+            count(|p| matches!(p, Proposal::Merge { .. })),
+        );
     }
 }
