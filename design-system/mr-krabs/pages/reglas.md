@@ -1,7 +1,7 @@
 # Page: Reglas (rules, remembered categories, ignored suggestions)
 
-> **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is ruled by
-> DEC-503 Q9, DEC-504 Q11 and DEC-505 Q15; what no ruling settles is marked *(proposed)* with a short name. Builder: U3,
+> **Status:** approved by the owner (DEC-513). The behaviour is ruled by
+> DEC-503 Q9, DEC-504 Q11 and DEC-505 Q15; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U3,
 > which also owns the rule dialog other screens open and lands before U2 (N-503).
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,
@@ -33,8 +33,8 @@ Reglas de movimientos
   no sidebar item is active while it shows.
 - **Not Recurrentes' rules.** `recurring.md` has its own "Reglas", "Nueva regla" and "Crear regla" for payments that repeat; they
   open that page's editor and nothing here changes them. So the two are not confused, this page's title is "Reglas de
-  movimientos" *(proposed: title Reglas de movimientos)*; the buttons that lead here still say "Reglas" (DEC-505).
-- **Header row:** the title, a `ToggleGroup` with the three sections *(proposed: sections as tabs)*, kept in the URL
+  movimientos" *(DEC-513)*; the buttons that lead here still say "Reglas" (DEC-505).
+- **Header row:** the title, a `ToggleGroup` with the three sections *(DEC-513)*, kept in the URL
   (`?section=mappings`, `?section=ignored`), and the primary "Nueva regla", shown on the first section only.
 - `/rules?rule={id}` (the review's "Regla" link) opens the page with that rule's dialog over it.
 
@@ -83,7 +83,7 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 - **Entonces** — at least one of Categoría, Nota and Estado (DEC-503: no payees or tags). Estado: "No cambiar", "Liquidado",
   "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos". An expense category also fits money coming in,
   which becomes a refund; a rule with an income category does not match money going out.
-- **Nombre** — optional; empty, Rust names it from its first condition *(proposed: automatic rule name)*.
+- **Nombre** — optional; empty, Rust names it from its first condition *(DEC-513)*.
 - **Place** — for a new rule, the dialog's footer says on its left, always in view, "Quedará primera en la lista: se usa antes que las demás."
   (`text-xs text-muted-foreground`); "Editar…" has no such line.
 - **Alcance** — "Hogar" syncs, "Solo en este Mac" does not. Preset to "Solo en este Mac" when the rule comes from a row or a
@@ -104,10 +104,10 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 - **In the review:** the row menu's "Crear regla…" (importar.md). Once saved, the rule is used at once on that review's rows,
   separately for category, note and status (DEC-508): the category on rows that have none or only a suggested one, the note and the
   status where no rule and no user set one. A toast says "Regla creada. Se usó en {n} filas de esta revisión.", or only "Regla creada." when it was used on none
-  *(proposed: a new rule acts on the open review)*. What came from the file, another rule or the user does not
+  *(DEC-513)*. What came from the file, another rule or the user does not
   change, and a row counts once.
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
-  {categoría}" with "Crear regla" *(proposed: offer a rule after a category change)*. It is not an undo toast, so ⌘Z ignores it.
+  {categoría}" with "Crear regla" *(DEC-513)*. It is not an undo toast, so ⌘Z ignores it.
   It shows only when no rule already gives that category for that text.
 - {texto} is `rule_propose`'s: the description without its numbers and dates.
 

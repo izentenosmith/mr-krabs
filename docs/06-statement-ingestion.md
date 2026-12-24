@@ -56,12 +56,12 @@ Imported files are untrusted input.
 
 | Situation | Preselected |
 |---|---|
-| The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists or whose import was undone, goes through matching as the first time *(proposed: recover an omitted line)* |
+| The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists or whose import was undone, goes through matching as the first time *(DEC-513)* |
 | One candidate at 80 or more | Merge |
 | Below 80, or several candidates | Nothing: the user chooses before Commit |
 | No candidate | New |
 
-A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512).
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512). When the total of the cuotas changes, the user is asked to check a cash price they had typed (DEC-513).
 
 **Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
 
@@ -77,7 +77,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 
 ## Owner, sharing and what syncs
 
-- The owner comes from the account. Rows start unshared; selected ones can be shared during the review (DEC-502).
+- The owner comes from the account. Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513). Selected ones can be shared during the review (DEC-502).
 - Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". One made from a personal account, or that names a private one, starts as "Solo en este Mac", and choosing "Hogar" warns; for a format, whenever it remembers any name (DEC-509). A "Hogar" profile does not remember the names of an import whose account is not fully shared: they serve that import only. Names are remembered at Commit, by the account the import has then. The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
 ## The household workbook (DEC-503)

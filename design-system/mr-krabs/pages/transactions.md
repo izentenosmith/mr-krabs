@@ -649,8 +649,8 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 
 DEC-501 Q1, closing M2/X-30. Money that comes back on an expense category is a refund. It is worked out from the entry, not
 stored, and every report already nets it. Data (C0's names): `tx_create` / `tx_update` with the `refund` type (`RefundInput`
-{account, category, amount, date, description, memo}); `TxKind` gains `refund` in `tx_list` and `tx_get`. Builder: F1. What no
-ruling settles is marked *(proposed)* with a short name.
+{account, category, amount, date, description, memo}); `TxKind` gains `refund` in `tx_list` and `tx_get`. Builder: F1. Approved by the owner; a detail no
+earlier ruling settled is marked *(DEC-513)*.
 
 ## Layout: the dialog
 
@@ -663,8 +663,7 @@ Monto         [     12.000] CLP
     Te devolvieron dinero de un gasto: baja lo gastado en esa categoría.
 ```
 
-- **"Es una devolución"** is a `Switch` under Monto, on **Gasto** only, off by default *(proposed: refund as a switch in
-  Gasto)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
+- **"Es una devolución"** is a `Switch` under Monto, on **Gasto** only, off by default *(DEC-513)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
   The line under it (`text-xs text-muted-foreground`, its `aria-describedby`) shows while it is on.
 - With it on, the title reads "Nueva devolución", or "Editar devolución", and Guardar sends the `refund` type.
 - **It cannot be shared or attributed** (DEC-501; DEC-201 Q6). Turning it on hides "Atribuir a" and clears it, with "Al
@@ -676,7 +675,7 @@ Monto         [     12.000] CLP
   attributed are exclusive" above); it comes back when the refund switch goes off.
 - **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
 - **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
-  vuelve a quedar pendiente." shows under the switch before Guardar *(proposed: a refund frees its recurring item)*.
+  vuelve a quedar pendiente." shows under the switch before Guardar *(DEC-513)*.
 - **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
   form, as every hidden field (M4 above).
 - **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared

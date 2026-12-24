@@ -479,7 +479,7 @@ and Dueño shown (M9/DEC-903 Q8).
   Reportes joins when its milestone lands. Items use §5's active style.
   *(The three M4 items and the Ajustes button: approved, M4/DEC-115.)*
 - **M5 nav item:** Importar (`FileInput`, `pages/importar.md`) joins the sidebar order after Categorías and
-  before Recurrentes, as §5's sketch has it *(proposed: Importar's icon)*. Reglas (`pages/reglas.md`) has no
+  before Recurrentes, as §5's sketch has it *(DEC-513)*. Reglas (`pages/reglas.md`) has no
   item: it opens from Importar and Categorías (DEC-505 Q15).
 - **M3 nav item:** Liquidar cuentas (`HandCoins`, `pages/settle-up.md`) joins the sidebar order
   after Patrimonio and before Tasas de cambio *(proposed, DEC-203)*.

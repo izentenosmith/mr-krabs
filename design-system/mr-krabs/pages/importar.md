@@ -1,7 +1,7 @@
 # Page: Importar (history, column matching, review, undo)
 
-> **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is
-> ruled by DEC-501 to DEC-505 and DEC-508; what no ruling settles is marked *(proposed)* with a short name. Builders: U1
+> **Status:** approved by the owner (DEC-513). The behaviour is
+> ruled by DEC-501 to DEC-505 and DEC-508 to DEC-513; a detail no earlier ruling settled is marked *(DEC-513)*. Builders: U1
 > (Importar, column matching, undo) and U2 (the review). The workbook's own screen is
 > [importar-planilla.md](importar-planilla.md); rules are [reglas.md](reglas.md).
 
@@ -14,7 +14,7 @@ Data (C0's names): `import_detect`, `import_preview`, `import_profile_list`, `im
 match comes from Rust; the page computes, parses and compares nothing (CLAUDE.md rule 5).
 
 **Lens (M3):** lens-independent. A lens switch changes nothing on these screens
-*(proposed: import ignores the lens)*.
+*(DEC-513)*.
 
 | Screen | Route | Scrolls |
 |---|---|---|
@@ -61,7 +61,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 - **Deshacer…** (outline, small) opens the undo preview (below). An import made on another Mac has it
   `aria-disabled`, described by the visible line "Se hizo en otro Mac; se deshace allí." (DEC-504 Q11,
   MASTER "Disabled with a reason").
-- **Formatos guardados** (`Card`; not rendered when empty) *(proposed: saved formats list)*: each saved
+- **Formatos guardados** (`Card`; not rendered when empty) *(DEC-513)*: each saved
   profile with its scope, "Hogar" (`House`) or "Solo en este Mac" (`Laptop`, `muted-foreground`). The
   row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block, "Guardar" and "Cancelar"; when a "Solo en este Mac" format is changed to
   "Hogar", a warning shows under Alcance whenever it remembers any name (`import_mapping_list`), whatever account it came from: "Este
@@ -84,19 +84,19 @@ Importar                                              [Reglas]  [Elegir archivo]
 | Several match | Asociar columnas, with "Formato" listing them and the most recently used one chosen |
 | None matches | Asociar columnas with Rust's suggestions |
 | The household workbook | `importar-planilla.md` |
-| The same file is already under review | That review opens, with a notice above the others: "Ya tenías este archivo en revisión." (`Info`, `muted-foreground`, `role="status"`; gone when the user leaves). A file with several sheets adds "Para leer otra hoja, termina o descarta esta revisión." *(proposed: same file reopens its review)* |
+| The same file is already under review | That review opens, with a notice above the others: "Ya tenías este archivo en revisión." (`Info`, `muted-foreground`, `role="status"`; gone when the user leaves). A file with several sheets adds "Para leer otra hoja, termina o descarta esta revisión." *(DEC-513)* |
 | The file is refused | Importar stays, with the refusal (below) |
 
 - A file imported before is not refused: its rows arrive as already imported and set to "Omitir"
   (DEC-501 Q3), and after an undo it imports again (DEC-502 Q4). "Ya importada" is only for a line that was
   recorded, merged or recognised, and only while its transaction exists and its import was not undone; otherwise it arrives
   as the first time. A line the user omitted that time arrives as the first time, with "Omitida antes"
-  on its second line *(proposed: recover an omitted line)*.
+  on its second line *(DEC-513)*.
 
 ## Reading an open review again
 
 "Usar otras columnas…" (the review's actions menu) and the workbook's year need the file again, because no copy
-of it or its path is kept (DEC-504 Q12) *(proposed: read the file again)*.
+of it or its path is kept (DEC-504 Q12) *(DEC-513)*.
 
 - A `Dialog` (`sm:max-w-md`) "Volver a leer el archivo" says "Elige el archivo de nuevo. La revisión se prepara otra vez y se pierde lo que elegiste." with "Cancelar"
   and the primary "Elegir archivo". For a year it also has "Año" with the present one; empty, "Escribe un año." A different file is
@@ -126,7 +126,7 @@ The text says what is wrong and what to do; it never quotes the file (DEC-504 Q1
 
 ## Progress and cancelling
 
-*(proposed: progress block)* One `Card` that takes the place of the region that is waiting: Importar's
+*(DEC-513)* One `Card` that takes the place of the region that is waiting: Importar's
 cards while a file is read or an import is undone; Asociar columnas' two columns while the review is prepared; the
 review's table while it is prepared again or saved.
 
@@ -203,13 +203,13 @@ cartola-dic.csv
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-*(proposed: column matching layout)* Two columns from 1024px: fields 260px, the rest preview. The fields
+*(DEC-513)* Two columns from 1024px: fields 260px, the rest preview. The fields
 come first in reading and tab order.
 
 - **Formato** — only when several saved formats match, or when the user came from "Usar otras columnas…":
   native `<select>` of the formats and "Uno nuevo". Choosing one fills every field.
 - **Hoja** — XLSX with more than one sheet: native `<select>`, preset to the first sheet where Rust finds a
-  table *(proposed: choose one sheet)*. One import reads one sheet.
+  table *(DEC-513)*. One import reads one sheet.
 - **Fila de títulos** — number as text; what is above it is ignored. "0" means the file has no titles, and
   the columns are named "Columna A", "Columna B"….
 - **Separador** (Coma, Punto y coma, Tabulación, Barra vertical) and **Texto** (UTF-8, Windows-1252) — CSV
@@ -218,8 +218,7 @@ come first in reading and tab order.
 - **Montos** — radio group: "Cargo y abono" with a column for each, or "Una columna" with its column and
   "Los cargos vienen" (con signo − / sin signo). Card statements usually list purchases without a sign.
 - **Decimales** — "Coma" or "Punto", preset by Rust.
-- **Categoría**, **Cuota**, **Saldo** — optional, first option "No viene" *(proposed: optional cuota and
-  balance columns)*. Cuota reads "3/12"; Saldo is what the closing balance is compared with.
+- **Categoría**, **Cuota**, **Saldo** — optional, first option "No viene" *(DEC-513)*. Cuota reads "3/12"; Saldo is what the closing balance is compared with.
 - **Cuenta** — native `<select>` of live accounts, grouped as the sidebar (§5.1), "Por cobrar" excluded;
   empty the first time. A card's USD section is its own account and takes its own file.
 - **Guardar este formato** — **Nombre**, required, and **Alcance**: "Hogar" (syncs) or "Solo en este Mac",
@@ -278,7 +277,7 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
   unresolved row (under "Todas" if the filter hides it). When only an archived account stops it, the press focuses that notice's
   way out: "Cambiar", or "Ver planilla" in a workbook's review, and "Por resolver" reads "Todo resuelto." alone. With nothing unresolved
   and nothing to write (every row omitted or already recorded) it reads "Terminar sin movimientos"
-  *(proposed: finish with nothing to write)*; the toast is then "Importación terminada sin movimientos." and its undo preview
+  *(DEC-513)*; the toast is then "Importación terminada sin movimientos." and its undo preview
   says "No creó ni cambió movimientos."
 - **Summary line** (`text-sm text-muted-foreground`): file name · account · period. The account line's
   "Cambiar" (ghost, small) opens a dialog with "Cuenta" and the warning "La revisión se prepara de nuevo y se
@@ -320,11 +319,10 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 - The rows that take a choice show "Archivo" as their source.
 - A name used by rows of both signs says so ("14 cargos y 2 abonos"). An expense category fits all of them: the credits become
   refunds. An income category is set on the credits only; the name stays in the panel with the charges that are left
-  *(proposed: income category on credits only)*. The format remembers one
+  *(DEC-513)*. The format remembers one
   category per side, so the next file asks only about a side it has not seen.
 - "Crear categoría…" opens Categorías' "Nueva categoría" dialog with Nombre filled in and "Tipo" as a choice
-  (Gasto | Ingreso), preset by Rust from the sign most of its rows have *(proposed: create an unknown category
-  from the review)*.
+  (Gasto | Ingreso), preset by Rust from the sign most of its rows have *(DEC-513)*.
 - When the last one is resolved the panel goes and "Todas las categorías están asociadas." is announced.
 
 ## Filters and selection
@@ -336,19 +334,18 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 - **Order:** the file's own order.
 - **Selecting:** the first column's checkboxes; the header's selects every row of the filter, also those not
   loaded. With any selected, this bar takes the filters' place on the same line:
-  "{n} seleccionadas  [Poner categoría…] [Compartir…] [Omitir]  [Quitar selección]" *(proposed: selection
-  bar)*. "Poner categoría…" is how a file with no categories is resolved quickly.
+  "{n} seleccionadas  [Poner categoría…] [Compartir…] [Omitir]  [Quitar selección]" *(DEC-513)*. "Poner categoría…" is how a file with no categories is resolved quickly.
 - **Poner categoría…** opens a `Dialog` (`sm:max-w-md`) "Poner categoría a {n} filas" with one searchable `Select`, both kinds
   under "Gastos" and "Ingresos", and "Guardar" / "Cancelar". An expense category makes money coming in a refund. Rows that
   can't take the category (an income one on money going out, transfers, merged, omitted) are left as they were, and the toast
   counts them: "Categoría puesta en {n} filas. {m} quedaron igual." None changed: "Ninguna fila puede llevar esa categoría."
-  *(proposed: category for several rows)*
+  *(DEC-513)*
 - After any bar action, and with "Quitar selección", the selection clears and the filters come back. A selection is always
   within one filter, because the filters are not there while it lasts.
 
 ## Rows
 
-*(proposed: two-line rows)* Rows are 52px with two lines, an override of MASTER §4's 36px: the second line
+*(DEC-513)* Rows are 52px with two lines, an override of MASTER §4's 36px: the second line
 (`text-xs text-muted-foreground`) carries what the first cannot say without color alone. Widths at 1024×700
 (736px of content): checkbox 32 · Fecha 64 · Descripción the rest, never under 9rem · Categoría 152 ·
 Qué se hará 176 · Monto grows to its widest (min 104) · menu 36. When the amount grows, Qué se hará and then
@@ -386,7 +383,7 @@ happen" without relying on color.
 
 ## Reviewing one row
 
-*(proposed: row dialog)* Enter or a click on a row opens a `Dialog` (`sm:max-w-xl`) titled with the row's
+*(DEC-513)* Enter or a click on a row opens a `Dialog` (`sm:max-w-xl`) titled with the row's
 description: the one place where everything about a row is decided.
 
 ```
@@ -411,11 +408,11 @@ movimiento nuevo"; they are drawn here to place them.
 - **Qué hacer** is a radio group; Rust says which options the row has and which one is chosen. Nothing here
   writes to the ledger: that is Commit's job (DEC-501 Q3).
 - **Descripción, Categoría, Nota, Estado** show for a new transaction. Estado is "Liquidado", as every
-  new transaction today *(proposed: new rows as Liquidado)*, unless a rule set "Pendiente" (DEC-503 Q9). For money coming in, the picker lists income categories and then expense ones under
+  new transaction today *(DEC-513)*, unless a rule set "Pendiente" (DEC-503 Q9). For money coming in, the picker lists income categories and then expense ones under
   "Devolución de un gasto"; choosing one of those makes the row a refund and says so under the field: "Se
   registra como devolución." (DEC-501 Q1). Money going out lists expense categories only.
 - **Fecha, Monto and Descripción** are the file's. Descripción can be edited in its field, and the title keeps the file's; Fecha, Monto and Cuota only when that
-  cell failed *(proposed: file values stay read-only)*.
+  cell failed *(DEC-513)*.
 - "Guardar y ver la siguiente" (outline) opens the next unresolved row after this one, going back to the start at the end;
   it is not shown when no other row is unresolved. "Guardar" is the dialog's primary.
 - **Guardar with something missing** sends nothing, shows the text under the control and focuses it: no option, "Elige qué
@@ -432,7 +429,7 @@ movimiento nuevo"; they are drawn here to place them.
   split stay, so those fields do not show.
 - Two rows can match one recorded transaction. When only one of them scores best, it takes it; when they tie, neither
   is chosen on arrival and both are unresolved. A row whose only candidate was taken is unresolved too, never "Nuevo" on its
-  own: it may be a second purchase *(proposed: two rows for one transaction)*.
+  own: it may be a second purchase *(DEC-513)*.
 - A merge never marks a recurring item as paid (DEC-501 Q3: it only marks the transaction "Liquidado"); that is done from
   Recurrentes.
 - A recorded transaction taken by another row is listed `aria-disabled` with "Ya lo usa la fila del {fecha}."
@@ -446,7 +443,7 @@ movimiento nuevo"; they are drawn here to place them.
 - **The other row is usually in another review,** one per file. Its second line then adds the file: "{cuenta} · {archivo}".
   When one side is committed, the transfer is recorded once and the other row becomes "Unir" with it. When one side's review is
   discarded or its row is omitted, the other row goes back to "Por resolver". Both reviews' counts follow
-  *(proposed: a transfer across two reviews)*.
+  *(DEC-513)*.
 - The other side is already a recorded transfer: that is a duplicate, "Unir".
 - The other side was saved as an expense or income: "Convertir en transferencia", never chosen on arrival, with
   "«{descripción}» del {fecha} deja de ser un {gasto|ingreso}. Si deshaces la importación, vuelve a como estaba."
@@ -472,10 +469,16 @@ movimiento nuevo"; they are drawn here to place them.
 
 ## Sharing (DEC-502 Q5)
 
-- Rows start unshared. "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
+- Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513).
+  - The row takes it when "Registrar y marcar como pagado" becomes its choice, on arrival included, if it is an expense from a personal
+    account; the item's weights apply to the row's amount. Its second line says "Compartido", like any shared row.
+  - "Compartir…" and "Dejar de compartir" change it, and what the user sets stays while that is the choice. With another choice, a split
+    equal to the item's goes; one the user set follows the rules below.
+  - After a correction the item's split is taken again. It counts as lost only when the user had set another or had stopped sharing.
+- "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
   (`pages/transactions.md`) and "Guardar" / "Cancelar"; a shared row adds "Dejar de compartir".
 - **One row** (also a selection of one), titled "Compartir fila": the editor as specified there, with the row's account and amount.
-- **Several rows** *(proposed: sharing several rows)*: "Partes iguales" and "Porcentaje" only; "Montos fijos" is
+- **Several rows** *(DEC-513)*: "Partes iguales" and "Porcentaje" only; "Montos fijos" is
   `aria-disabled`, described by "Para varias filas usa partes iguales o porcentaje." The amount column
   shows "—" and the total line reads "Cada movimiento se reparte por separado." `split_preview` is not asked.
 - Only new expenses paid from a personal account can be shared, purchases in cuotas ("Crear la compra", "Crear las cuotas que faltan")
@@ -499,7 +502,7 @@ movimiento nuevo"; they are drawn here to place them.
 - **Monto** takes the amount without a sign ("Escribe el monto sin signo." when it has one; the page sends a Cargo with the minus sign
   Rust expects), and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
   the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
-  *(proposed: direction of a corrected amount)*.
+  *(DEC-513)*.
 - **After a correction:** When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512).
   - The first value saved for a cell that failed is always a change, an empty Cuota included. A save that leaves the three as they were
     is not a correction: the user's choice stands, "Crear un movimiento nuevo" included.
@@ -516,9 +519,14 @@ movimiento nuevo"; they are drawn here to place them.
       order and without `choice`, which the first text covers, joined by commas and a last "y": "cómo se compartía", "la categoría", "el precio al contado", "la categoría de intereses",
       "la primera cuota", "la cuenta".
 
-    Focus goes to the option chosen, else the first. "Cancelar" then leaves the row as the dialog shows it, because the correction is
-    already saved. So "Crear un movimiento nuevo" on a row that is simply new, with nothing lost, just closes
-    *(proposed: look again after a correction)*.
+    - **Check the cash price:** When the total of the cuotas changes, the user is asked to check a cash price they had typed (DEC-513). It stays if it still fits, `checkCashPrice` is true
+      and the dialog stays open even with nothing lost. A price typed in that same save is not asked about. The text "Cambió el total de
+      las cuotas. Revisa el precio al contado." goes under "Precio al contado" (`text-sm`, `role="status"`, its `aria-describedby`), while
+      an option with that field is chosen. The next save, with the price changed or not, closes as usual.
+
+    Focus goes to "Precio al contado" when that is all there is to check; otherwise to the option chosen, else the first. "Cancelar" then leaves the row as the dialog shows it, because the correction is
+    already saved. So "Crear un movimiento nuevo" on a row that is simply new, with nothing lost or to check, just closes
+    *(DEC-513)*.
 - **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
 
 | Reason | es-CL | en |
@@ -694,6 +702,7 @@ Strings already given in both languages above are not repeated.
 | no date | Escribe una fecha. | Enter a date. |
 | no amount | Escribe un monto. | Enter an amount. |
 | asked again after a correction | Con este cambio hay que decidir de nuevo. Revisa qué hacer. | With this change you need to decide again. Check what to do. |
+| check cash price | Cambió el total de las cuotas. Revisa el precio al contado. | The installments total changed. Check the cash price. |
 | lost in a correction | Con este cambio se perdió: {lista}. | With this change you lost: {list}. |
 | what was lost | cómo se compartía / la categoría / el precio al contado / la categoría de intereses / la primera cuota / la cuenta | how it was shared / the category / the cash price / the interest category / the first installment / the account |
 | signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |

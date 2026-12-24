@@ -1,7 +1,7 @@
 # Page: Importar planilla (the household workbook)
 
-> **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is
-> ruled by DEC-503 Q8 and FR-IM-06; what no ruling settles is marked *(proposed)* with a short name. Builder: U4.
+> **Status:** approved by the owner (DEC-513). The behaviour is
+> ruled by DEC-503 Q8 and FR-IM-06; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U4.
 
 Overrides and extends [MASTER.md](../MASTER.md) and [importar.md](importar.md): choosing the file, refusals,
 progress, cancelling, the review, Commit, discard and undo are specified there and only the differences are
@@ -77,7 +77,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - **Header row:** title "Planilla {año}", the actions menu (those two and "Descartar…"), and the primary
   "Revisar movimientos", `aria-disabled` while a row has no target and either has movements in a ticked month or, unless its
   Tipo is Ahorro, has planned amounts, described by the visible line "Falta {n} fila por asociar.".
-- Five cards *(proposed: workbook page layout)* in that order. Every change is saved at once with
+- Five cards *(DEC-513)* in that order. Every change is saved at once with
   `import_workbook_update`; there is no save button. The page opens again as it was left, with a Tipo whose Va a is not chosen yet included. The page can be left and is in "Sin terminar", where
   "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed (saved with `import_workbook_update`).
 - **A row without a target closes the review again.** When a change here leaves one that blocks, or its category or account is
@@ -95,13 +95,13 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   Ahorro) is preset by Rust and can be changed (FR-IM-06). **Va a** is a category of that kind (DEC-55 groups, with
   "Crear categoría…" as the list's last option, opening importar.md's dialog with "Tipo" fixed to the row's; created, it is chosen) or, for Ahorro, a savings or investment account: those rows become
   transfers from the row's account and never expenses. What Va a says is remembered at Commit for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
-  format named "Planilla del hogar" that Importar lists with the others *(proposed: the workbook is a saved format)*. It starts as "Hogar", or as "Solo en este Mac" when
+  format named "Planilla del hogar" that Importar lists with the others *(DEC-513)*. It starts as "Hogar", or as "Solo en este Mac" when
   Cuenta por defecto is personal (DEC-504 Q11), and its scope is changed there.
   While it is "Hogar", a label is not remembered when its Cuenta, or the account in its Va a, is not fully shared (`shared_full`): the
   choice serves this import only (DEC-509), and "Solo en esta importación" shows under Va a (`text-xs text-muted-foreground`).
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
-- A fourth Tipo, "No importar", leaves the label out, planned amounts included *(proposed: leave a workbook row out)*.
+- A fourth Tipo, "No importar", leaves the label out, planned amounts included *(DEC-513)*.
 - Changing Tipo empties Va a when its choice no longer fits.
 - Because every label is matched here, the review's unknown-categories panel does not show for a workbook.
 
@@ -134,7 +134,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   beside Mr Krabs' own (DEC-509). Each such category has a line after the "llenan meses vacíos" one and before the conflicts, with Rust's total: "{categoría}: se suman
   {filas} ({total} en {n} meses)."
 - With more than one conflict, "Usar en todos:" with "Mr Krabs" and "Planilla" above the table sets every row
-  *(proposed: choose one side for all)*.
+  *(DEC-513)*.
 - With none: "Ningún presupuesto se repite." With no planned amounts in the file the card is not rendered.
 
 ### Ahorro planificado
@@ -150,7 +150,7 @@ importar.md's, with these differences:
   "No importar", they leave the review. With another Tipo, another Cuenta or another savings account they are prepared again as if they
   had just been read, and nothing chosen for them in the review stays: a label changed to Ahorro leaves no expense behind. With another
   category in Va a, they take it unless the user chose theirs ("Elegida por ti").
-- **Asked first** *(proposed: ask before redoing reviewed rows)*: while the review has choices (`hasChoices`), a change that prepares rows
+- **Asked first** *(DEC-513)*: while the review has choices (`hasChoices`), a change that prepares rows
   again or takes them out opens an `AlertDialog`: "¿Cambiar «{nombre}»?" / "Se pierde lo que elegiste en sus filas en la revisión.", with
   "Cancelar" and "Cambiar". {nombre} is the label or the month. Until "Cambiar", nothing is sent and the control keeps its value. A Tipo
   already confirmed does not ask again when its empty Va a is chosen.
@@ -311,7 +311,7 @@ before Commit (DEC-503).
 ## Late results
 
 - **Two quick changes to different rows:** one `import_workbook_update` at a time (R5); the second select is `aria-busy`
-  and sent when the first ends, so nothing the user chose is lost *(proposed: queue quick workbook changes)*. This is
+  and sent when the first ends, so nothing the user chose is lost *(DEC-513)*. This is
   an override of R5, which would ignore the second.
 - **Balances and counts** always belong to the latest answer; an older one is dropped (R9).
 - **Budgets or transactions changed elsewhere meanwhile:** a refetch updates "Ya tienes…" and the conflicts; a choice
