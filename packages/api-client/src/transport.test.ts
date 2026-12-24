@@ -161,6 +161,65 @@ describe("import.onProgress (M5, N-502)", () => {
     vi.useRealTimers();
   });
 
+  it("over HTTP the null at the end is told, and stopping inside the callback asks nothing more", async () => {
+    vi.useFakeTimers();
+    const invoke = vi.fn().mockResolvedValueOnce(progress).mockResolvedValue(null);
+    const seen: unknown[] = [];
+    const stop = createApi(invoke).import.onProgress((p) => {
+      seen.push(p);
+      if (p === null) stop();
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(seen).toEqual([progress, null]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it("over HTTP it goes on after the callback throws", async () => {
+    vi.useFakeTimers();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const invoke = vi.fn().mockResolvedValue(progress);
+    const stop = createApi(invoke).import.onProgress(() => {
+      throw new Error("x");
+    });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(invoke).toHaveBeenCalledTimes(3);
+    stop();
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve));
+    process.off("unhandledRejection", unhandled);
+  });
+
+  it("in the desktop app the default client says at once where the import is, then listens", async () => {
+    let push: (e: { payload: unknown }) => void = () => {};
+    vi.doMock("@tauri-apps/api/event", () => ({
+      listen: vi.fn(async (_: string, handler: typeof push) => ((push = handler), () => {})),
+    }));
+    const invoke = vi.fn(async () => progress as unknown);
+    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.resetModules();
+    const { api } = await import("./index");
+    const seen: unknown[] = [];
+    const stop = api.import.onProgress((p) => seen.push(p));
+    await vi.waitFor(() => expect(seen).toEqual([progress]));
+    expect(invoke.mock.calls).toEqual([["import_progress", undefined]]);
+    push({ payload: null });
+    stop();
+    push({ payload: progress });
+    expect(seen).toEqual([progress, null]);
+
+    // What Tauri says of arguments it refuses quotes them: it goes no further.
+    invoke.mockRejectedValueOnce('invalid args `input` for command `import_detect`: invalid type: string "/x/SECRETO.csv"');
+    const refused = await api.import.detect({ path: "/x" }).catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: "VALIDATION", message: "invalid arguments" });
+    vi.unstubAllGlobals();
+    vi.doUnmock("@tauri-apps/api/event");
+    vi.doUnmock("@tauri-apps/api/core");
+    vi.resetModules();
+  });
+
   it("in the desktop app, stopping before the listener is ready still removes it", async () => {
     const unlisten = vi.fn();
     let ready: (stop: () => void) => void = () => {};

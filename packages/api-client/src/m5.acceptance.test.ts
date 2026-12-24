@@ -109,7 +109,7 @@ describe("M5 commands (C0, REQ-500)", () => {
     expect(invoke.mock.calls.length).toBe(asked);
     vi.useRealTimers();
 
-    // Desktop: the event, and no asking.
+    // Desktop: the event.
     const desktop = (client as unknown as { tauriOnImportProgress?: OnProgress }).tauriOnImportProgress;
     expect(desktop).toBeTypeOf("function");
     const pushed: (Progress | null)[] = [];

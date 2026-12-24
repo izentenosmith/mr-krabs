@@ -45,29 +45,38 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
   try {
     return await invoke<T>(command, args);
   } catch (e) {
+    // Tauri quotes the value it refused, which may be a path or a bank's text (DEC-504).
+    if (typeof e === "string" && e.startsWith("invalid args")) {
+      throw new ApiError("VALIDATION", "invalid arguments");
+    }
     throw ApiError.from(e);
   }
 };
 
 /**
- * Follows the running import: calls back with its progress, and with `null` when it is not
- * running (over HTTP also before it starts). Returns the function that stops following.
+ * Follows the running import: calls back at once with where it is, then as it moves, and with
+ * `null` while nothing is running (before it starts too). Returns the function that stops
+ * following.
  */
 export type OnImportProgress = (callback: (progress: ImportProgressDto | null) => void) => () => void;
 
-/** Inside the Tauri app: the shell's `import:progress` event. */
+/** Inside the Tauri app: the shell's `import:progress` event, after asking once where it is. */
 export const tauriOnImportProgress: OnImportProgress = (callback) => {
   let stopped = false;
+  let heard = false;
   let unlisten: (() => void) | undefined;
   void import("@tauri-apps/api/event")
     .then(({ listen }) =>
       listen<ImportProgressDto | null>("import:progress", (event) => {
+        heard = true;
         if (!stopped) callback(event.payload);
       }),
     )
-    .then((stop) => {
-      if (stopped) stop();
-      else unlisten = stop;
+    .then(async (stop) => {
+      if (stopped) return stop();
+      unlisten = stop;
+      const now = await tauriInvoke<ImportProgressDto | null>("import_progress");
+      if (!stopped && !heard) callback(now); // an event heard meanwhile is newer
     })
     // Without the event the import still runs and answers; only its progress is not shown.
     .catch(() => {});
@@ -89,8 +98,9 @@ export function createPollImportProgress(invoke: Invoke): OnImportProgress {
       // A question that fails is asked again: the import's own call reports real failures.
       const progress = await invoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
       if (stopped) return;
-      if (progress !== undefined) callback(progress);
+      // Before the callback: it may stop this, or throw.
       timer = setTimeout(() => void ask(), PROGRESS_POLL_MS);
+      if (progress !== undefined) callback(progress);
     };
     void ask();
     return () => {
