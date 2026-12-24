@@ -1,8 +1,7 @@
-# ADR-00NN · Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater
+# ADR-0018 · Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater
 
 **Status:** Proposed (2026-12-22, owner decisions DEC-901 Q2, DEC-902 Q6, DEC-904 Q10 and DEC-916
 during M9).
-The number is assigned when this is merged.
 
 ## Context
 Until M9 the app had never been bundled: CI only ran `cargo check` on the Tauri shell. The owner

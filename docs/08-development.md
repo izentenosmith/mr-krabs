@@ -74,7 +74,7 @@ The Tauri shell writes a daily-rotated `mrkrabs.*.log` (14 files kept) to the ap
 
 ## Cutting a release (macOS)
 
-Releases are universal `.dmg` files in a **draft** GitHub Release, built by `.github/workflows/release.yml` from a version tag (ADR "pending_release-signing", DEC-902 Q6). Nothing is published until the owner publishes the draft. There is no updater.
+Releases are universal `.dmg` files in a **draft** GitHub Release, built by `.github/workflows/release.yml` from a version tag ([ADR-0018](adr/0018-release-signing.md), DEC-902 Q6). Nothing is published until the owner publishes the draft. There is no updater.
 
 1. Bump the version to `X.Y.Z` in all three places: `[workspace.package]` in `Cargo.toml`, `apps/desktop/package.json` and `apps/desktop/src-tauri/tauri.conf.json`. Then open a PR into `dev`. It runs `package.yml`, which builds, inspects and launch-checks an ad-hoc `.dmg` and uploads it as an artifact.
 2. Merge `dev` into `main` (owner approval). For an owner check before that, tag a pre-release on `dev` instead: `vX.Y.Z-rc.N`.
