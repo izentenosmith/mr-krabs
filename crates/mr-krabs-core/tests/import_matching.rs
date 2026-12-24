@@ -1112,6 +1112,11 @@ fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
     // A day later it is another movement.
     env.set(&last, "txn_date = '2026-11-11'");
     assert_eq!(env.matches()[&last].candidates, []);
+    // Recorded around the lines as well: it is one candidate.
+    env.set(&last, "txn_date = '2026-11-05'");
+    env.set(&other, "txn_date = '2026-11-05'");
+    assert_eq!(env.matches()[&last].candidates.len(), 1);
+    env.set(&other, "txn_date = '2026-11-10'");
     // Without the item, the transaction is like any other.
     env.set(&last, "txn_date = '2026-11-10'");
     env.sql(&format!(
