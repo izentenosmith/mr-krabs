@@ -344,7 +344,7 @@ fn read_workbook(layout: &WorkbookLayout, bytes: &[u8]) -> WorkbookContent {
             each(part.part, None, &row[1..]);
         }
     };
-    let get = |cells: &[Cell], index: usize| cells.get(index).and_then(&amount);
+    let get = |cells: &[Cell], index: usize| cells.get(index).and_then(amount);
     match layout.months {
         Months::SheetEach { sheets, summary } => {
             for (month, sheet) in (1i8..).zip(sheets) {
