@@ -96,9 +96,10 @@ impl ImportRun {
         self.update(|p| p.done = done)
     }
 
-    /// The last check of an import that saves nothing through `Saving`: fails with
-    /// `IMPORT_CANCELLED`, or a cancel is refused from here on.
-    pub fn finish(self) -> Result<(), ApiError> {
+    /// The last check of an import that never reaches `Saving`, right before it commits: fails
+    /// with `IMPORT_CANCELLED`, or a cancel is refused from here on. The import still shows as
+    /// running until this is dropped, after the commit.
+    pub fn finish(&self) -> Result<(), ApiError> {
         self.update(|p| p.cancellable = false)
     }
 
@@ -107,14 +108,11 @@ impl ImportRun {
             let mut guard = lock(&self.control.0.running);
             let running = guard
                 .as_mut()
-                .filter(|r| r.id == self.id)
-                .ok_or_else(|| ApiError::internal("no import is running"))?;
-            if running.cancelled {
-                return Err(ApiError::new(
-                    ErrorCode::ImportCancelled,
-                    "the import was cancelled",
-                ));
-            }
+                // One that was replaced must stop as well.
+                .filter(|r| r.id == self.id && !r.cancelled)
+                .ok_or_else(|| {
+                    ApiError::new(ErrorCode::ImportCancelled, "the import was cancelled")
+                })?;
             let before = running.progress;
             change(&mut running.progress);
             // What began to be saved can't be cancelled at a later step.
@@ -227,7 +225,13 @@ mod tests {
         assert!(control.cancel());
         assert_eq!(run.finish().unwrap_err().code, ErrorCode::ImportCancelled);
 
-        control.begin(ImportStep::Reading, None).finish().unwrap();
+        drop(run);
+
+        let run = control.begin(ImportStep::Reading, None);
+        run.finish().unwrap();
+        assert!(!control.cancel());
+        assert!(control.progress().is_some());
+        drop(run);
         assert_eq!(control.progress(), None);
     }
 
@@ -248,6 +252,47 @@ mod tests {
         run = control.begin(ImportStep::Matching, None);
         run.advance(1).unwrap();
         assert_eq!(control.progress().unwrap().step, ImportStep::Matching);
+    }
+
+    #[test]
+    fn a_replaced_run_ends_cancelled_and_changes_nothing() {
+        let control = ImportControl::default();
+        let old = control.begin(ImportStep::Reading, Some(2));
+        assert!(control.cancel());
+        let _new = control.begin(ImportStep::Matching, Some(9));
+        let before = control.progress();
+        for r in [
+            old.advance(1),
+            old.step(ImportStep::Saving, None),
+            old.finish(),
+        ] {
+            assert_eq!(r.unwrap_err().code, ErrorCode::ImportCancelled);
+        }
+        assert_eq!(control.progress(), before);
+        assert!(control.cancel());
+    }
+
+    #[test]
+    fn a_listener_can_ask_and_hears_at_most_a_hundred_advances() {
+        let control = ImportControl::default();
+        let (handle, heard) = (control.clone(), Arc::new(Mutex::new(Vec::new())));
+        let sink = heard.clone();
+        control.on_progress(move |p| {
+            assert_eq!(handle.progress(), p);
+            sink.lock().unwrap().push(p.map(|p| p.done));
+        });
+        let run = control.begin(ImportStep::Reading, Some(250));
+        for row in 1..=250 {
+            run.advance(row).unwrap();
+        }
+        let advances = heard.lock().unwrap().len() - 1;
+        assert!((80..=100).contains(&advances), "{advances}");
+        run.step(ImportStep::Reading, None).unwrap();
+        let before = heard.lock().unwrap().len();
+        for row in 1..=250 {
+            run.advance(row).unwrap();
+        }
+        assert_eq!(heard.lock().unwrap().len() - before, 2);
     }
 
     #[test]
