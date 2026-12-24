@@ -154,10 +154,11 @@ importar.md's, with these differences:
   without the part that is zero. The toast does the same: "Se
   importaron {n} movimientos y {m} presupuestos" or "Se importaron {m} presupuestos".
 - In Importar's history the counts add "{n} presupuestos"; the period is the year.
-- **Undo** (importar.md's preview) adds the lines "A {n} saldos iniciales se les devuelve lo que movió esta importación."
-  (the amount goes back whatever changed since, in any order of undoing; the date only if nothing changed it since, DEC-509)
-  and "{n} presupuestos
-  vuelven a como estaban, salvo los que cambiaste después."
+- **Undo** (importar.md's preview) adds the lines "A {n} saldos iniciales se les devuelve lo que movió esta importación." and
+  "{n} presupuestos vuelven a como estaban, salvo los que cambiaste después."
+- **Opening balances on undo:** the amount goes back whatever changed since, in any order of undoing (DEC-509). The date moves back toward
+  the original one, but never past the first movement of a workbook import that stays; with none left, it is the original date (DEC-510).
+  The preview only counts them.
 
 **Later statements:** importing a bank statement for a month that came from here shows importar.md's workbook warning
 before Commit (DEC-503).

@@ -61,7 +61,7 @@ Imported files are untrusted input.
 | Below 80, or several candidates | Nothing: the user chooses before Commit |
 | No candidate | New |
 
-A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. A row whose date, amount or cuota the user corrects is matched again when it is saved.
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. A row whose date, amount or cuota the user corrects is prepared again when the saved value changes; the choice sent with it stands only if the row would be new, and otherwise the user decides again.
 
 **Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
 
@@ -95,7 +95,7 @@ All or nothing, after a preview, on the Mac that made the import:
 | Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since |
 | Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
-| Opening balances | The amount this import moved is given back, whatever changed since, so today's balance stays right in any order of undoing. The date goes back only if nothing changed it since; one the import created is removed if nothing changed it since (DEC-509) |
+| Opening balances | The amount this import moved is given back, whatever changed since, so today's balance stays right in any order of undoing. A result of zero removes it (DEC-509). The date moves back toward the original one, but never past the first movement of a workbook import that stays; with none left, it is the original date (DEC-510). It only knows the workbook imports made on this Mac |
 | Budgets | Go back, unless they changed since |
 | A recurring item it marked paid | Unpaid again, unless it was paid or skipped later |
 | Categories, profiles and rules made along the way | Stay |

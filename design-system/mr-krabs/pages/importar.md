@@ -500,11 +500,13 @@ movimiento nuevo"; they are drawn here to place them.
   Rust expects), and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
   the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
   *(proposed: direction of a corrected amount)*.
-- **After a correction** of Fecha, Monto or Cuota is saved, Rust looks for duplicates, transfers and cuotas for that row as when the
-  review was prepared. With none, what the user chose in the same save stands. With any, that choice is not taken: the row gets what
-  Rust would have proposed, and the dialog stays open, also after "Guardar y ver la siguiente", with the line "Con este cambio, la fila
-  se parece a algo que ya existe. Revisa qué hacer." (`role="status"`) above Qué hacer and focus on its chosen option, else the first.
-  The next save is final *(proposed: look again after a correction)*.
+- **After a correction** is saved whose Fecha, Monto or Cuota differs from the last saved value, Rust prepares the row again, as when the
+  file was read (duplicates, transfers, cuotas and recurring items). If it proposes "Nuevo", the choice sent in the same save stands.
+  If not, that choice is not taken and the row gets Rust's proposal, or none when the user has to choose; everything else in the save is kept.
+  The answer names the row in `askedAgainRowIds`: the dialog stays open, also after "Guardar y ver la siguiente", with "Con este cambio
+  hay que decidir de nuevo. Revisa qué hacer." (`role="status"`) above Qué hacer, and focus on the option chosen, else the first.
+  A save that leaves those three as they were saved does not look again, so the user's choice stands, "Crear un movimiento nuevo"
+  included *(proposed: look again after a correction)*.
 - **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
 
 | Reason | es-CL | en |
@@ -679,7 +681,7 @@ Strings already given in both languages above are not repeated.
 | cuota field | Cuota | Installment |
 | no date | Escribe una fecha. | Enter a date. |
 | no amount | Escribe un monto. | Enter an amount. |
-| match after a correction | Con este cambio, la fila se parece a algo que ya existe. Revisa qué hacer. | With this change, the row looks like something that already exists. Check what to do. |
+| asked again after a correction | Con este cambio hay que decidir de nuevo. Revisa qué hacer. | With this change you need to decide again. Check what to do. |
 | signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |
 | private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name and columns. |
 | format remembers names | Este formato recuerda {n} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas. | This format remembers {n} names from your files. With “Household”, your partner will be able to see them, along with its name and columns. |
