@@ -83,7 +83,7 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 - **Entonces** — at least one of Categoría, Nota and Estado (DEC-503: no payees or tags). Estado: "No cambiar", "Liquidado",
   "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos". An expense category also fits money coming in,
   which becomes a refund; a rule with an income category does not match money going out.
-- **Nombre** — optional; empty, Rust names it from its first condition *(DEC-513)*.
+- **Nombre** — optional; empty, Rust names it from its first condition *(DEC-513)*, with the copy table's "default name" texts, cut at 80 characters with "…" (DEC-528).
 - **Place** — for a new rule, the dialog's footer says on its left, always in view, "Quedará primera en la lista: se usa antes que las demás."
   (`text-xs text-muted-foreground`); "Editar…" has no such line.
 - **Alcance** — "Hogar" syncs, "Solo en este Mac" does not. Preset to "Solo en este Mac" when the rule comes from a row or a
@@ -204,6 +204,10 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | no condition | Agrega al menos una condición. | Add at least one condition. |
 | no result | Elige al menos una cosa que cambiar. | Choose at least one thing to change. |
 | default name | Contiene «{texto}» | Contains “{text}” |
+| default name, other text conditions (DEC-528) | Empieza con «{texto}» / Es «{texto}» / Coincide con «{texto}» / Es una de «{texto}», «{texto2}» | Starts with “{text}” / Is “{text}” / Matches “{text}” / Is one of “{text}”, “{text2}” |
+| default name, amount (DEC-528) | Monto {monto} / Monto de {a} a {b} | Amount {amount} / Amount from {a} to {b} |
+| default name, account (DEC-528) | Cuenta {cuenta} / Cuenta es una de {cuenta}, {cuenta2} | Account {account} / Account is one of {account}, {account2} |
+| default name, date (DEC-528) | Fecha {fecha} / Fecha del {a} al {b} | Date {date} / Date from {a} to {b} |
 | created in review | Regla creada. Se usó en {n} filas de esta revisión. | Rule created. Used on {n} rows of this review. |
 | created | Regla creada. | Rule created. |
 | category changed | Categoría cambiada a {categoría} | Category changed to {category} |

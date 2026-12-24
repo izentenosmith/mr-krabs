@@ -207,9 +207,12 @@ Built by L1, except the learned suggestions themselves (FR-TX-12).
 - **`import_mapping_update`** takes an expense category for a statement's name, or either kind when its side is `credits`.
   A workbook's name keeps the kind it has: income, expense, or a savings or investment account, which must be `shared_full`
   in a "Hogar" format. Archived targets are refused. Forgetting a name changes no transaction and no row under review.
-- **Not decided yet**, so what the code does today is provisional: the name of a rule saved without one, and
-  `rule_apply` on shared transactions, on those that pay a recurring item, and where the category would turn an income
-  into a refund or the other way round.
+- **A rule saved without a name** is named from its first condition, with the texts of `reglas.md` in the household's language, cut at 80 characters
+  (DEC-528). It is written once: the name does not follow a later change of language or of the account's name.
+- **What a rule's category leaves alone** when applied to saved transactions (DEC-528): income never becomes a refund, nor a
+  refund income, and a transaction that pays a recurring item keeps the item's category. A shared one does change category, and
+  its split stays. The note and the status still apply to all of them. The preview does not say which categories it left out.
+  A payment whose item was deleted after the preview is skipped.
 
 ### Events (Rust → React)
 

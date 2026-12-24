@@ -86,7 +86,7 @@ impl ImportEnricher {
                 source: CategorySource::File,
                 rule_id: None,
             }),
-            // Criterion 8 (Q-m5-rules-6): it waits for the user until it is ruled.
+            // It waits for the user to match the name (DEC-528).
             FileCategory::Unknown => None,
             FileCategory::Absent => decision.category.map(|c| EnrichedCategory {
                 category_id: c.value.to_owned(),

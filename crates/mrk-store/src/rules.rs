@@ -245,7 +245,8 @@ impl Store {
         )?)
     }
 
-    /// The stamps of the given entries and of their postings and shares, deleted ones included.
+    /// The stamps of the given entries and of their postings and shares, deleted ones included,
+    /// and of the deletion of the recurring item they paid, which frees their category.
     pub fn entry_stamps(&self, entry_ids: &[String]) -> Result<Vec<(String, i64)>> {
         let mut stamps = Vec::new();
         for (table, column) in [
@@ -259,6 +260,13 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?);
         }
+        stamps.extend(self.rows_by_ids(
+            "SELECT e.id, r.hlc FROM journal_entry e \
+             JOIN recurring_rule r ON r.id = e.recurring_rule_id \
+             WHERE r.deleted = 1 AND e.id IN ({ids})",
+            entry_ids,
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?);
         Ok(stamps)
     }
 

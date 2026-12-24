@@ -254,12 +254,8 @@ impl App {
                 legs.entry(p.entry_id.clone()).or_default().push(p);
             }
         }
-        let shared: BTreeSet<String> = self
-            .store
-            .entry_shares_of(&ids)?
-            .into_iter()
-            .map(|s| s.entry_id)
-            .collect();
+        let items = self.store.recurring_rules()?;
+        let items: BTreeSet<&str> = items.iter().map(|r| r.id.as_str()).collect();
 
         let mut changes = Changes::default();
         for entry in entries {
@@ -276,12 +272,23 @@ impl App {
             };
             let decision = set.decide(&entry_movement(&entry, account_leg)?);
             let status = account_leg.status.as_deref().unwrap_or_default();
+            let pays_item = entry
+                .recurring_rule_id
+                .as_deref()
+                .is_some_and(|id| items.contains(id));
+            let is_income = category_leg
+                .category_id
+                .as_deref()
+                .and_then(|id| book.categories().is_income(id));
             let change = Change {
                 category_id: decision
                     .category
                     .filter(|d| d.rule_id == rule_id)
                     .map(|d| d.value.to_owned())
-                    .filter(|id| Some(id) != category_leg.category_id.as_ref()),
+                    .filter(|id| Some(id) != category_leg.category_id.as_ref())
+                    // A payment keeps its item's category, and income never becomes a refund nor
+                    // a refund income (DEC-528).
+                    .filter(|id| !pays_item && book.categories().is_income(id) == is_income),
                 memo: decision
                     .memo
                     .filter(|d| d.rule_id == rule_id)
@@ -307,8 +314,6 @@ impl App {
             }
             if is_installment {
                 changes.installments += 1;
-            } else if awaits_ruling(book, &change, &shared) {
-                continue;
             } else if status == RECONCILED {
                 changes.reconciled += 1;
             } else {
@@ -317,20 +322,6 @@ impl App {
         }
         Ok(changes)
     }
-}
-
-/// Criterion 25 (Q-m5-rules-3, -4 and -5): shared transactions, those that pay a recurring item
-/// and those the category would turn between income and refund. Left alone until it is ruled.
-fn awaits_ruling(book: &RuleBook, change: &Change, shared: &BTreeSet<String>) -> bool {
-    let is_income = |id: &Option<String>| {
-        id.as_deref()
-            .and_then(|id| book.categories().is_income(id))
-            .unwrap_or_default()
-    };
-    shared.contains(&change.entry.id)
-        || change.entry.recurring_rule_id.is_some()
-        || (change.category_id.is_some()
-            && is_income(&change.category_id) != is_income(&change.category_leg.category_id))
 }
 
 /// The account legs but a shared expense's "Por cobrar", with their accounts: one, or the two of

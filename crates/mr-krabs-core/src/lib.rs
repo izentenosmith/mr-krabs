@@ -21,6 +21,7 @@ mod imports;
 mod members;
 mod recurring;
 mod reports;
+mod rule_name;
 mod rules;
 mod rules_apply;
 pub mod seed;

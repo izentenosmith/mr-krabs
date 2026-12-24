@@ -301,6 +301,36 @@ fn c07_a_rule_that_is_off_or_names_something_archived_is_passed_over() {
     assert_eq!(id_of(&env.list()[3]), last);
 }
 
+/// The user matches the name (DEC-528): nothing guesses past it, and the rest still applies.
+#[test]
+fn c08_a_category_name_nobody_matched_yet_waits_for_the_user() {
+    let mut env = Env::new("c08");
+    env.review(&env.joint.clone());
+    env.row(1, "FARMACIA 1", ", source_category = 'Varios'");
+    env.row(2, "FARMACIA 2", "");
+    let mut actions = to(&food());
+    actions
+        .as_array_mut()
+        .unwrap()
+        .push(note("receta")[0].clone());
+    let input = with(rule("farmacia", actions), "reviewId", json!(REVIEW));
+    let saved = env.ok("rule_save", json!({ "input": input }));
+    let (id, food) = (id_of(&saved["rule"]), food());
+    assert_eq!(saved["reviewRowsChanged"], 2);
+    assert_eq!(
+        env.rows(),
+        [
+            "-|-|-|receta|-".to_owned(),
+            format!("{food}|rule|{id}|receta|-")
+        ]
+    );
+    let unknown = env.enrich("FARMACIA", -5_000, FileCategory::Unknown);
+    assert!(unknown.category.is_none());
+    assert!(unknown.memo.is_some_and(|m| m.value == "receta"));
+    let absent = env.enrich("FARMACIA", -5_000, FileCategory::Absent);
+    assert!(absent.category.is_some());
+}
+
 // ───────────────────────────── the list ─────────────────────────────
 
 #[test]
@@ -434,6 +464,81 @@ fn c11_turning_a_rule_on_or_off_works_when_suspended_and_keeps_the_old_payee() {
     let kept = env.list().into_iter().find(|r| r["id"] == NOBODY).unwrap();
     assert_eq!(kept["payeeName"], "Doña Rosa");
     assert_eq!(kept["actions"], to(&food()));
+}
+
+/// The texts of DEC-528, in the household's language.
+#[test]
+fn c12_a_rule_with_no_name_is_named_after_its_first_condition() {
+    let mut env = Env::new("c12");
+    let visa = env.account("Visa", "household", "shared_full");
+    let joint = env.joint.clone();
+    let said = |op: &str| json!({ "type": "description", "op": op, "text": " Súper " });
+    let amount = |a: &str, b: &str| json!({ "type": "amount", "from": clp(a), "to": clp(b) });
+    let date = |a: &str, b: &str| json!({ "type": "date", "from": a, "to": b });
+    let cases = [
+        (said("contains"), "Contiene «Súper»", "Contains “Súper”"),
+        (
+            said("starts_with"),
+            "Empieza con «Súper»",
+            "Starts with “Súper”",
+        ),
+        (said("is"), "Es «Súper»", "Is “Súper”"),
+        (said("matches"), "Coincide con «Súper»", "Matches “Súper”"),
+        (
+            json!({ "type": "description_one_of", "texts": ["a", "b"] }),
+            "Es una de «a», «b»",
+            "Is one of “a”, “b”",
+        ),
+        (amount("5.000", "5.000"), "Monto $5.000", "Amount $5.000"),
+        (
+            amount("5.000", "20.000"),
+            "Monto de $5.000 a $20.000",
+            "Amount from $5.000 to $20.000",
+        ),
+        (
+            json!({ "type": "account", "accountId": visa }),
+            "Cuenta Visa",
+            "Account Visa",
+        ),
+        (
+            json!({ "type": "account_one_of", "accountIds": [visa, joint] }),
+            "Cuenta es una de Visa, Conjunta",
+            "Account is one of Visa, Conjunta",
+        ),
+        (
+            date("2026-09-01", "2026-09-01"),
+            "Fecha 1 sept 2026",
+            "Date Sep 1, 2026",
+        ),
+        (
+            date("2026-12-01", "2026-12-31"),
+            "Fecha del 1 dic 2026 al 31 dic 2026",
+            "Date from Dec 1, 2026 to Dec 31, 2026",
+        ),
+    ];
+    let unnamed = |first: &Value| {
+        let last = json!({ "type": "description", "op": "contains", "text": "otra" });
+        let input = with(rule("x", to(&food())), "conditions", json!([first, last]));
+        with(input, "name", json!("  "))
+    };
+    for (first, es, _) in &cases {
+        let saved = env.ok("rule_save", json!({ "input": unnamed(first) }));
+        assert_eq!(saved["rule"]["name"], *es);
+    }
+    env.sql("UPDATE household SET locale = 'en'");
+    for (first, _, en) in &cases {
+        let saved = env.ok("rule_save", json!({ "input": unnamed(first) }));
+        assert_eq!(saved["rule"]["name"], *en);
+    }
+    // Left out is the same as blank, and a long one is cut to what a name can be.
+    let mut long = rule(&"ñ".repeat(200), to(&food()));
+    long.as_object_mut().unwrap().remove("name");
+    let name = text(&env.ok("rule_save", json!({ "input": long }))["rule"]["name"]);
+    assert_eq!(name.chars().count(), 80);
+    assert!(name.starts_with("Contains “ñ") && name.ends_with("ñ…"));
+    // One it was given stays.
+    env.rule("mía", to(&food()));
+    assert_eq!(env.names()[0], "mía");
 }
 
 #[test]
@@ -746,6 +851,106 @@ fn c24_transfers_reconciled_and_cuotas_are_left_out() {
         (&p["reconciledCount"], &p["installmentCount"]),
         (&json!(1), &json!(1))
     );
+}
+
+/// DEC-528: what the category leaves alone; the note and the status reach all of them.
+#[test]
+fn c25_income_recurring_and_shared_transactions_keep_what_they_mean() {
+    let mut env = Env::new("c25");
+    env.app.set_today(Some("2026-12-11")).unwrap();
+    let joint = env.joint.clone();
+    let mine = env.account("Mía", "personal", "shared_full");
+    let salary = seed_id("income.salary");
+    let income = env.tx("income", &joint, &salary, "FARMACIA", "9.000");
+    let refund = env.tx("refund", &joint, &food(), "FARMACIA", "3.000");
+    let plain = env.spend(&food(), "FARMACIA");
+    let shared = id_of(&env.ok(
+        "tx_create",
+        json!({ "input": {
+            "type": "expense", "accountId": mine, "categoryId": food(), "amount": clp("8.000"),
+            "date": "2026-12-10", "description": "FARMACIA",
+            "split": { "mode": "equal", "parts": [
+                { "memberId": env.lines("SELECT id FROM member")[0] },
+                { "newParticipantName": "Ana" }
+            ] }
+        } }),
+    ));
+    let bill = |name: &str| {
+        json!({
+            "name": name, "kind": "bill", "startDate": "2026-12-05", "amount": null,
+            "template": { "type": "expense", "accountId": joint, "categoryId": food() },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 }
+        })
+    };
+    let mut pay = |name: &str| {
+        let item = id_of(&env.ok("recurring_upsert", json!({ "input": bill(name) })));
+        let paid = env.ok(
+            "recurring_post",
+            json!({ "input": { "ruleId": item, "occurrenceDate": "2026-12-05",
+                               "amount": clp("7.000"), "date": "2026-12-05" } }),
+        );
+        (item, id_of(&paid))
+    };
+    let (_, paid) = pay("FARMACIA mes");
+    let (stopped, paid_before) = pay("FARMACIA vieja");
+    env.ok("recurring_delete", json!({ "id": stopped }));
+
+    let set = |category: &str| json!([{ "type": "category", "categoryId": category }, { "type": "memo", "text": "receta" }]);
+    let id = env.rule("farmacia", set(&delivery()));
+    let p = env.preview(&id);
+    let all = [&income, &refund, &plain, &shared, &paid, &paid_before].map(String::as_str);
+    assert_eq!(listed(&p), sorted(&all));
+    for row in p["rows"].as_array().unwrap() {
+        let keeps = [&income, &paid].contains(&&text(&row["entryId"]));
+        assert_eq!(row["category"].is_null(), keeps, "{row}");
+        assert_eq!(row["memo"]["after"], "receta");
+    }
+    let split = |env: &mut Env| env.ok("tx_get", json!({ "id": shared }))["split"].clone();
+    let before = split(&mut env);
+    assert_eq!(env.apply(&id, &all, &p["token"])["changed"], 6);
+    assert_eq!(env.category_of(&income), salary);
+    assert_eq!(env.category_of(&paid), food());
+    for changed in [&refund, &plain, &shared, &paid_before] {
+        assert_eq!(env.category_of(changed), delivery());
+    }
+    assert_eq!(split(&mut env), before);
+    assert_eq!(env.ok("tx_get", json!({ "id": income }))["kind"], "income");
+
+    // An income category doesn't make a refund an income either.
+    let other = seed_id("income.other");
+    let to_income = env.rule("farmacia", to(&other));
+    assert_eq!(listed(&env.preview(&to_income)), [income]);
+}
+
+/// Deleting the item frees its payments' category, which the preview never showed.
+#[test]
+fn c25_a_payment_whose_item_is_deleted_after_the_preview_is_skipped() {
+    let mut env = Env::new("c25b");
+    env.app.set_today(Some("2026-12-11")).unwrap();
+    let item = id_of(&env.ok(
+        "recurring_upsert",
+        json!({ "input": {
+            "name": "FARMACIA mes", "kind": "bill", "startDate": "2026-12-05", "amount": null,
+            "template": { "type": "expense", "accountId": env.joint, "categoryId": food() },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 }
+        } }),
+    ));
+    let paid = id_of(&env.ok(
+        "recurring_post",
+        json!({ "input": { "ruleId": item, "occurrenceDate": "2026-12-05",
+                           "amount": clp("7.000"), "date": "2026-12-05" } }),
+    ));
+    let mut actions = to(&delivery());
+    actions
+        .as_array_mut()
+        .unwrap()
+        .push(note("receta")[0].clone());
+    let id = env.rule("farmacia", actions);
+    let token = env.preview(&id)["token"].clone();
+    env.ok("recurring_delete", json!({ "id": item }));
+    let out = env.apply(&id, &[&paid], &token);
+    assert_eq!((&out["changed"], &out["skipped"]), (&json!(0), &json!(1)));
+    assert_eq!(env.category_of(&paid), food());
 }
 
 #[test]
