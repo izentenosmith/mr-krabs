@@ -160,7 +160,7 @@ fn replace_with(
             // A file being replaced keeps its permission bits (F5), best effort: a volume that
             // refuses chmod still gets the file (F21). A new one gets the umask's.
             if let Ok(old) = fs::metadata(path) {
-                let _ = f.set_permissions(kept(old.permissions()));
+                let _ = keep_mode(&f, old.permissions());
             }
             write(&mut f)?;
             f.sync_all()
@@ -171,6 +171,15 @@ fn replace_with(
         let _ = fs::remove_file(&temp);
         unwritable(e)
     })
+}
+
+/// Gives the new file the old one's mode bits; it fails where the volume refuses chmod.
+fn keep_mode(f: &fs::File, old: fs::Permissions) -> std::io::Result<()> {
+    #[cfg(test)]
+    if tests::REFUSE_CHMOD.get() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    f.set_permissions(kept(old))
 }
 
 /// The read and write bits of a file being replaced; never its setuid, setgid or sticky bit.
@@ -387,6 +396,20 @@ mod tests {
         /// What a test does while `write_replacing` writes, on the exporting thread (F25).
         pub(super) static WHILE_WRITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
             const { std::cell::RefCell::new(None) };
+        /// A volume that refuses chmod, for the exporting thread (F26).
+        pub(super) static REFUSE_CHMOD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// F21, F26: a re-export onto a volume that refuses chmod still writes the file.
+    #[test]
+    fn re_exporting_where_chmod_is_refused_still_writes_the_file() {
+        let (dir, target) = scratch_with_target();
+        REFUSE_CHMOD.set(true);
+        let written = write_replacing(&target, b"nuevo");
+        REFUSE_CHMOD.set(false);
+        assert!(written.is_ok(), "{written:?}");
+        assert_eq!(fs::read(&target).unwrap(), b"nuevo");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// F19, F25: the desktop shell's export writes the file after releasing the core's lock,
