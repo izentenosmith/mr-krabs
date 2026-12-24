@@ -175,10 +175,15 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching
   Recurrentes' overdue rule); name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
   `RefreshCw`, Ingreso `HandCoins`, Transferencia `ArrowLeftRight` (DEC-108), Tarjeta
-  `CreditCard` for a card's next due date with what is left to pay, older unpaid debt included
-  (M4/DEC-133), Cuota `CalendarClock` for an installment due — named "{compra} {k} de {n}"),
-  amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
+  `CreditCard` for a card's next due date with what is left to pay of that statement,
+  Cuota `CalendarClock` for an installment due — named "{compra} {k} de {n}"), amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
   Recurrentes.
+- **A card's overdue debt is one row of its own** (X-116, owner ruling 2026-12-23; replaces
+  M4/DEC-133's amount): "Atrasado", dated on the due date of the oldest statement still unpaid,
+  with everything unpaid on the statements past their due date. It has the same name and kind as
+  the next payment, which shows only its own part, so no debt is listed twice. A card and its
+  linked USD section each have their own row, in their own currency. An archived card has none
+  (M4/DEC-135).
 - **A card installment is part of that card's payment** (the billed amount includes the
   installments due that month, DEC-102 Q4), so a Cuota row whose card's payment is also listed
   shows, under its name, `text-xs text-muted-foreground` "Incluida en el pago de {tarjeta}." and

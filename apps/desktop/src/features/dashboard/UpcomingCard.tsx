@@ -118,7 +118,7 @@ export function UpcomingCard() {
                     : t("upcoming.installment", { purchase: item.description, k: item.number, n: item.installments });
               const amount =
                 item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
-              const overdue = item.type === "occurrence" && item.overdue;
+              const overdue = item.type !== "installment" && item.overdue;
               return (
                 <li key={key} {...CUT_ROW} className="flex h-9 items-center gap-3">
                   <span className="text-warning inline-flex w-20 shrink-0 items-center gap-1">
