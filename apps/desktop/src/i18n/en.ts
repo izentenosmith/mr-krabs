@@ -304,6 +304,7 @@ export const en: Messages<typeof esCL> = {
     save: "Save",
     cancel: "Cancel",
     archive: "Archive",
+    unarchive: "Unarchive",
     card: {
       section: "Credit card",
       limit: "Credit limit",

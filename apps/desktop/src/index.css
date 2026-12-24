@@ -4,91 +4,95 @@
  * Mr Krabs design tokens — see design-system/mr-krabs/MASTER.md.
  * Light/dark follow the macOS appearance (prefers-color-scheme), which is also
  * Tailwind v4's default `dark:` variant.
+ *
+ * Palette: aqua #addfe1, celadon #ace1af, rose #e1afad, orchid #e1addf on a white base.
+ * Aqua is the light `accent` fill; dark uses all four as they are. Text and marks on white
+ * use deeper shades of the same hues (the pastels are about 1.5:1 to 1.9:1 there).
  */
 :root {
   color-scheme: light dark;
   --radius: 0.5rem;
 
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #ffffff;
+  --foreground: #142326;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #142326;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #1e40af;
+  --popover-foreground: #142326;
+  --primary: #045b5f;
   --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
-  --accent: #f1f5f9;
-  --accent-foreground: #0f172a;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #1e40af;
+  --secondary: #f0f8f8;
+  --secondary-foreground: #142326;
+  --muted: #f0f8f8;
+  --muted-foreground: #475a5d;
+  --accent: #addfe1;
+  --accent-foreground: #142326;
+  --border: #d3e4e5;
+  --input: #d3e4e5;
+  --ring: #045b5f;
 
-  /* Brand mark only (logo, active-nav marker). Never text: 3.7:1 on white. */
-  --brand: #e5533d;
+  /* Brand mark only (logo, active-nav marker). Never text. */
+  --brand: #c55054;
 
   /* Money semantics — always paired with a sign, icon or label. */
-  --success: #047857;
+  --success: #1b6628;
   --success-foreground: #ffffff;
-  --destructive: #b91c1c;
+  --destructive: #a50d1c;
   --destructive-foreground: #ffffff;
-  --warning: #b45309;
+  --warning: #7d4a09;
   --warning-foreground: #ffffff;
 
   /* Scope badges (FR-HH-02). */
-  --scope-personal: #6d28d9;
-  --scope-household: #0f766e;
+  --scope-personal: #822782;
+  --scope-household: #036958;
 
   /* Categorical chart series (MASTER §8): marks only, never text; fixed order. */
-  --chart-1: #2a92bb;
-  --chart-2: #5c48a2;
-  --chart-3: #b54696;
+  --chart-1: #178a98;
+  --chart-2: #5a3fa0;
+  --chart-3: #cf6dcd;
   /* Member colours (M3, MASTER §2 "Member colours"): marks only, never text. */
-  --member-a: #881d83;
-  --member-b: #646ea0;
+  --member-a: #ac40ab;
+  --member-b: #3a4278;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0f172a;
-    --foreground: #f1f5f9;
-    --card: #192134;
-    --card-foreground: #f1f5f9;
-    --popover: #192134;
-    --popover-foreground: #f1f5f9;
-    --primary: #60a5fa;
-    --primary-foreground: #0f172a;
-    --secondary: #1e293b;
-    --secondary-foreground: #f1f5f9;
-    --muted: #1e293b;
-    --muted-foreground: #94a3b8;
-    --accent: #1e293b;
-    --accent-foreground: #f1f5f9;
+    --background: #0f1a1c;
+    --foreground: #eef6f6;
+    --card: #172528;
+    --card-foreground: #eef6f6;
+    --popover: #172528;
+    --popover-foreground: #eef6f6;
+    --primary: #addfe1;
+    --primary-foreground: #0f1a1c;
+    --secondary: #1d2f32;
+    --secondary-foreground: #eef6f6;
+    --muted: #1d2f32;
+    --muted-foreground: #9db3b5;
+    --accent: #25464a;
+    --accent-foreground: #eef6f6;
     --border: rgb(255 255 255 / 10%);
     --input: rgb(255 255 255 / 15%);
-    --ring: #60a5fa;
+    --ring: #addfe1;
 
-    --brand: #fb7b6b;
+    --brand: #e1afad;
 
-    --success: #34d399;
-    --success-foreground: #0f172a;
-    --destructive: #f87171;
-    --destructive-foreground: #0f172a;
-    --warning: #fbbf24;
-    --warning-foreground: #0f172a;
+    --success: #ace1af;
+    --success-foreground: #0f1a1c;
+    --destructive: #fc9490;
+    --destructive-foreground: #0f1a1c;
+    --warning: #f3bd5c;
+    --warning-foreground: #0f1a1c;
 
-    --scope-personal: #a78bfa;
-    --scope-household: #2dd4bf;
+    --scope-personal: #e1addf;
+    --scope-household: #79d1be;
 
-    --chart-1: #2a92bb;
-    --chart-2: #876fe4;
-    --chart-3: #b54696;
+    --chart-1: #1bb3ba;
+    --chart-2: #745fda;
+    --chart-3: #eb88f4;
     /* Member colours (M3, MASTER §2 "Member colours"): marks only, never text. */
-    --member-a: #e175d9;
-    --member-b: #a8b4eb;
+    --member-a: #b94db8;
+    --member-b: #8f9eef;
   }
 }
 

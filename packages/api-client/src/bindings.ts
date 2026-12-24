@@ -2521,7 +2521,10 @@ export type UpcomingCardDueDto = {
 	date: string,
 	accountId: string,
 	accountName: string,
-	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
+	/**
+	 *  The card page it opens: the CLP card for a linked USD section (X-102), or the section
+	 *  itself while that card is archived (X-119).
+	 */
 	cardId: string,
 	/**  The cycle's billed amount, as in `CardCycleDto`. */
 	billed: MoneyDto,
@@ -2552,7 +2555,10 @@ export type UpcomingInstallmentDto = {
 	description: string,
 	accountId: string,
 	accountName: string,
-	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
+	/**
+	 *  The card page it opens: the CLP card for a linked USD section (X-102), or the section
+	 *  itself while that card is archived (X-119).
+	 */
 	cardId: string,
 	number: number,
 	installments: number,

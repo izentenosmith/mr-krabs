@@ -1,7 +1,7 @@
 # ADR-0015 · One `household_create` per household; later devices join and link to an existing member
 
-**Status:** Proposed (2026-12-21, owner decision DEC-200 Q1 during M3; written by the M3 docs
-slice D0, *(proposed, DEC-203)* until the owner approves the docs PR).
+**Status:** Accepted (2026-12-21, owner decision DEC-200 Q1 during M3; approved with
+PR #79, DEC-219).
 
 ## Context
 M3 adds the second member of a household (FR-HH-01, FR-HH-02) before devices can pair (M7 sync,

@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 **Mr Krabs** — local-first personal & household finance desktop app for macOS. Tauri v2 shell, Rust core, SQLite storage, React + shadcn/ui frontend, P2P LAN sync between two devices. $0 infrastructure, no servers. Default currency **CLP** (configurable; USD, EUR, UF/CLF built in). UI language es-CL first.
 
-**Status:** M0 (foundation) and M1 (vertical slice: household onboarding, accounts with balances, expense/income/transfer transactions, change log from the first write, ES/EN UI) are done; the M1 journey is proved end to end through the devserver (`apps/devserver/src/journey.rs`). M2 (categories, budgets, plan-vs-real) is done: every M2 command and page (budget, calendar, dashboard, categories) is merged, and a month is proved end to end through the devserver (`apps/devserver/src/journey_m2.rs`); its open follow-ups are listed in `docs/07-roadmap.md`. M4 (credit cards and cuotas, recurring, FX) is done: every M4 command and page (cards, recurring, rates, net worth, settings) is merged, and a month is proved end to end through the devserver (`apps/devserver/src/journey_m4.rs`); its open follow-ups are listed in `docs/07-roadmap.md`. Follow `docs/07-roadmap.md` in order; do not start a new milestone unless asked.
+**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; most M5 commands are still `NOT_IMPLEMENTED` stubs. M6–M8 are not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
 
 ## Non-negotiable architecture rules
 
@@ -31,7 +31,7 @@ crates/
   mrk-store/       rusqlite Store + embedded migrations
   mrk-import/      Statement import helpers, rate CSV (`fecha;valor`) parser
   mrk-ai/          Optional AI provider types (off by default)
-  mrk-sync/        HLC (change log/protocol later)
+  mrk-sync/        HLC (protocol and transport in M7/M8; the change log is written by mrk-store)
   mr-krabs-core/   App facade, DTOs (api.rs), command catalogue (commands.rs)
 apps/
   devserver/       Dev-only axum HTTP shell (docker `back`)
@@ -40,7 +40,8 @@ packages/
   api-client/      Typed client: Tauri IPC or HTTP transport
 design-system/
   mr-krabs/        UI design system: MASTER.md + pages/<page>.md overrides
-docs/              Design docs 00–08, ADRs, glossary
+docs/              Design docs 00–09, ADRs, glossary
+tools/             SQL-logic guardrail, fixtures/ (mrk-fixtures: synthetic import files)
 compose.yaml       back + front + db (+ test profile)
 ```
 
@@ -70,7 +71,7 @@ Run fmt, clippy and the tests for anything you touch before committing.
 2. Method on `mr_krabs_core::App`, plus DTOs in `api.rs` (`#[serde(rename_all = "camelCase")]`).
 3. Register it in `commands.rs` (`dispatch` and `COMMANDS`); the catalogue test checks every listed command dispatches.
 4. Add a `#[tauri::command]` in `apps/desktop/src-tauri/src/lib.rs` and list it in `generate_handler!`.
-5. Add types and a method to `packages/api-client` (`types.ts`, `createApi`); types are hand-written until the specta bindings land in M1 (`feat/api-contract`).
+5. Regenerate `packages/api-client/src/bindings.ts` (`MRK_UPDATE_BINDINGS=1 cargo test -p mr-krabs-core bindings_are_fresh`; never edit it by hand) and add a method to `createApi` in `index.ts`.
 6. UI: presentational component taking DTOs/callbacks, plus a container using TanStack Query. Strings go in both `src/i18n/es-CL.ts` and `en.ts`. Add Vitest + Testing Library tests.
 
 ## Conventions
