@@ -72,7 +72,7 @@ first; each pending row past its window shows its own "Atrasado".)
   today (DEC-103 Q7), oldest first. Two-line row (52px): line 1 — the overdue badge if any, the
   occurrence date (`usePeriodNames`), "{nombre} · {tipo}", the expected amount right-aligned, then
   the actions; line 2 — `text-xs text-muted-foreground` "{cuenta} · {categoría}" (truncate with
-  `title`). This fits the ~720px content column at 1024×700.
+  DEC-247's tooltip). This fits the ~720px content column at 1024×700.
 - **Overdue** (Rust's state per occurrence: past the window's last day), on each such row: before
   the date, `Clock` (14px) + visible "Atrasado" in `warning` (MASTER §2 uses `warning` for a bill outside expectations; it
   is never `destructive`: nothing failed).
@@ -161,7 +161,7 @@ form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 - Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-[13px]`,
   two-line rows (52px), amounts right-aligned `tabular-nums`. Columns: **Nombre** (line 1: a
   button "Editar {nombre}" whose text is the name, opening the editor; line 2: `text-xs
-  text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with `title`, the kind's
+  text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with DEC-247's tooltip, the kind's
   icon before it), **Frecuencia**, **Próxima** (next date), **Monto esperado**, **Último** (the last
   paid occurrence's amount `display`, or "—"; the flag text on line 2), and the menu cell. At
   1024×700 this fits the content column; if a long amount text still overflows, the table scrolls
