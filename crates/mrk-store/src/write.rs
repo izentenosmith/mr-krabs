@@ -153,6 +153,7 @@ mod tests {
                     attributed_member_id: None,
                     deleted: false,
                     recurring_rule_id: None,
+                    recurring_date: None,
                 },
                 crate::Visibility::Household,
             )

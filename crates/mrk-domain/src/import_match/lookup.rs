@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use mrk_money::{CurrencyCode, Money};
 
 use super::{
-    AccountFacts, DUPLICATE_DAYS, Held, Line, MAX_CANDIDATES, RecordedCuota, RecordedEntry,
-    TRANSFER_DAYS, UnpaidItem,
+    AccountFacts, DUPLICATE_DAYS, FileKind, Held, Line, MAX_CANDIDATES, RecordedCuota,
+    RecordedEntry, TRANSFER_DAYS, UnpaidItem,
 };
 use crate::category::normalize_name;
 use crate::recurring::Date;
@@ -236,8 +236,8 @@ pub(super) fn shared(a: &[String], b: &[String]) -> usize {
 /// What the user's choices hold, in every open review. Two holders are enough to name one that is
 /// not the asking row.
 pub(super) struct Choices<'a> {
-    /// By entry and account.
-    sides: HashMap<(usize, &'a str), Vec<&'a str>>,
+    /// By entry, account and kind of file.
+    sides: HashMap<(usize, &'a str, FileKind), Vec<&'a str>>,
     conversions: HashMap<usize, Vec<&'a str>>,
     rows: HashMap<&'a str, Vec<&'a str>>,
     installments: HashMap<&'a str, Vec<&'a str>>,
@@ -264,7 +264,10 @@ impl<'a> Choices<'a> {
                         .iter()
                         .any(|s| s.account_id == l.account_id);
                     if joins {
-                        choices.sides.entry((e, &l.account_id)).or_default()
+                        choices
+                            .sides
+                            .entry((e, &l.account_id, l.file_kind()))
+                            .or_default()
                     } else {
                         choices.conversions.entry(e).or_default()
                     }
@@ -282,7 +285,10 @@ impl<'a> Choices<'a> {
     }
 
     pub(super) fn side(&self, e: usize, l: &Line) -> Option<String> {
-        another(self.sides.get(&(e, l.account_id.as_str())), l)
+        another(
+            self.sides.get(&(e, l.account_id.as_str(), l.file_kind())),
+            l,
+        )
     }
 
     pub(super) fn conversion(&self, e: usize, l: &Line) -> Option<String> {

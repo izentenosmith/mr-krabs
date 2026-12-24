@@ -11,14 +11,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_domain::import_match::{
-    AccountFacts, EarlierLine, EntryType, Held, Line, MatchInput, PaidItem, RecordedCategory,
-    RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel, line_identities, match_lines,
-    seen_before,
+    AccountFacts, EarlierLine, EntryType, FileKind, Held, Line, MatchInput, PaidItem,
+    RecordedCategory, RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel,
+    line_identities, match_lines, seen_before,
 };
 use mrk_domain::normalize_name;
 use mrk_domain::recurring::{Date, window_end};
 use mrk_money::Money;
-use mrk_store::{DatedPosting, EarlierLineRow, LabelRow, StagedLineRow};
+use mrk_store::{DatedPosting, EarlierLineRow, LabelRow, StagedLineRow, UsedSideRow};
 use uuid::Uuid;
 
 use crate::api::ImportSeenBefore;
@@ -64,30 +64,14 @@ impl App {
             .map(|identity| Uuid::new_v5(&LINE_NAMESPACE, identity.as_bytes()).to_string())
             .collect();
         let earlier = self.earlier_results(&keys)?;
-        // The transactions that lines already imported stand for, a workbook's included: they are
-        // not free for the next identical line of the same review.
-        let mut accounted: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
         for (line, key) in lines.iter_mut().zip(&keys) {
-            let Some(all) = earlier.get(key) else {
-                continue;
-            };
-            let results: Vec<EarlierLine> = all.iter().map(earlier_result).collect();
+            let results: Vec<EarlierLine> = earlier
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(earlier_result)
+                .collect();
             line.seen = seen_before(&results);
-            // The user brought it back: it doesn't stand for that transaction any more.
-            if line.held.is_some() {
-                continue;
-            }
-            let kept = all
-                .iter()
-                .filter(|row| earlier_result(row) == EarlierLine::Kept);
-            let entries = kept.filter_map(|row| row.live_entry_id.clone());
-            for entry in entries {
-                let side = (entry, line.account_id.clone());
-                accounted
-                    .entry(side)
-                    .or_default()
-                    .insert(line.batch_id.clone());
-            }
         }
         let of_row: HashMap<String, (String, Option<Seen>)> = lines
             .iter()
@@ -95,7 +79,7 @@ impl App {
             .map(|(l, key)| (l.row_id.clone(), (key, l.seen)))
             .collect();
         let input = MatchInput {
-            entries: self.entries_around(&lines, &accounts, accounted)?,
+            entries: self.entries_around(&lines, &accounts)?,
             cuotas: self.cuotas_on_cards_of(&lines)?,
             items: self.unpaid_items()?,
             accounts,
@@ -243,13 +227,11 @@ impl App {
     }
 
     /// The live entries dated around the lines, and the earlier ones that paid a recurring item
-    /// whose window was still open around them (DEC-525). `used_in` are the reviews whose lines
-    /// already account for a side, by entry and account.
+    /// whose window was still open around them (DEC-525).
     fn entries_around(
         &self,
         lines: &[Line],
         accounts: &BTreeMap<String, AccountFacts>,
-        mut used_in: HashMap<(String, String), BTreeSet<String>>,
     ) -> Result<Vec<RecordedEntry>, ApiError> {
         let dates = lines.iter().map(|l| l.date);
         let (Some(first), Some(last)) = (dates.clone().min(), dates.max()) else {
@@ -281,12 +263,10 @@ impl App {
             .into_iter()
             .map(|s| s.entry_id)
             .collect();
-        let used: HashSet<(String, String)> = self
-            .store
-            .used_sides(&ids)?
-            .into_iter()
-            .map(|u| (u.entry_id, u.account_id))
-            .collect();
+        let mut used: HashMap<String, Vec<UsedSideRow>> = HashMap::new();
+        for side in self.store.used_sides(&ids)? {
+            used.entry(side.entry_id.clone()).or_default().push(side);
+        }
         let kinds: HashMap<String, mrk_domain::CategoryKind> = self
             .store
             .category_rows()?
@@ -313,10 +293,20 @@ impl App {
                 let amount = Money::new(p.amount_minor, currency_code(&p.currency_code)?);
                 entry.is_reconciled |= p.status.as_deref() == Some("reconciled");
                 if let Some(account_id) = p.account_id.filter(|a| !is_app_owned(a)) {
-                    let side = (entry.id.clone(), account_id.clone());
+                    // A row that doesn't say its account may stand for any side.
+                    let uses = used.get(&entry.id).into_iter().flatten();
+                    let uses =
+                        uses.filter(|u| u.account_id.as_ref().is_none_or(|a| *a == account_id));
                     entry.sides.push(RecordedSide {
-                        is_used: used.contains(&side),
-                        used_in: used_in.remove(&side).unwrap_or_default(),
+                        used_by: uses
+                            .map(|u| {
+                                if u.is_workbook {
+                                    FileKind::Workbook
+                                } else {
+                                    FileKind::Statement
+                                }
+                            })
+                            .collect(),
                         account_id,
                         amount,
                     });
@@ -362,10 +352,10 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
         row_no: row.row_no,
         account_id,
         text: row.description,
-        label: row
-            .sheet_part
-            .zip(row.source_category)
-            .map(|(part, name)| SheetLabel { part, name }),
+        label: row.sheet_part.map(|part| SheetLabel {
+            part,
+            name: row.source_category.unwrap_or_default(),
+        }),
         is_savings: false,
         seen: None,
         held,

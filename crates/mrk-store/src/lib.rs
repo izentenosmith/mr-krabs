@@ -55,6 +55,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0004_account_system_role.sql"),
     ),
     ("0005_import", include_str!("../migrations/0005_import.sql")),
+    (
+        "0006_entry_recurring_date",
+        include_str!("../migrations/0006_entry_recurring_date.sql"),
+    ),
 ];
 
 #[derive(Debug)]

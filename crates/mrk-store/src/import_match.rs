@@ -55,11 +55,13 @@ pub struct EarlierLineRow {
     pub has_live_installment: bool,
 }
 
-/// A transaction that a line of a committed statement wrote or joined, on that line's account.
+/// A transaction that a line of a committed import wrote or joined, on that line's account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsedSideRow {
     pub entry_id: String,
-    pub account_id: String,
+    pub is_workbook: bool,
+    /// `None` when the row doesn't say.
+    pub account_id: Option<String>,
 }
 
 impl Store {
@@ -184,22 +186,25 @@ impl Store {
         )
     }
 
-    /// Which of these entries a committed statement already wrote or joined
-    /// (`ix_import_row_matched`). A workbook's rows are not a bank's lines, so they don't count.
+    /// Which of these entries a committed import already wrote or joined
+    /// (`ix_import_row_matched`). A workbook row's account may be its label's, which Commit
+    /// deletes, so the batch's doesn't stand in for it.
     pub fn used_sides(&self, entry_ids: &[String]) -> Result<Vec<UsedSideRow>> {
         self.rows_by_ids(
-            "SELECT DISTINCT r.matched_entry_id, ifnull(r.account_id, b.account_id) \
+            "SELECT DISTINCT r.matched_entry_id, l.workbook_year IS NOT NULL, \
+                    CASE WHEN l.workbook_year IS NULL THEN ifnull(r.account_id, b.account_id) \
+                         ELSE r.account_id END \
              FROM import_row r JOIN import_batch b ON b.id = r.batch_id \
              LEFT JOIN import_batch_local l ON l.batch_id = b.id \
              WHERE r.matched_entry_id IN ({ids}) AND b.status = 'committed' AND b.deleted = 0 \
-               AND l.workbook_year IS NULL AND r.decision NOT IN ('pending', 'skip') \
-               AND ifnull(r.account_id, b.account_id) IS NOT NULL \
+               AND r.decision NOT IN ('pending', 'skip') \
              ORDER BY r.matched_entry_id",
             entry_ids,
             |r| {
                 Ok(UsedSideRow {
                     entry_id: r.get(0)?,
-                    account_id: r.get(1)?,
+                    is_workbook: r.get(1)?,
+                    account_id: r.get(2)?,
                 })
             },
         )

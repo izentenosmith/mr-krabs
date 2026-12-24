@@ -231,6 +231,11 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
+- **Focus after the account dialog** *(proposed, X-109)*: a cancel returns to the button that
+  opened it (§7.3 R11 b). After a save, once the list shows the result, focus goes to that
+  account's edit button (R6); after an archive that hides the row, to the next row's, else the
+  previous row's, else the header's "Nueva cuenta" (R11 a). While a save or an archive is in
+  flight, all the dialog's buttons are locked and it cannot close (R4).
 - **Accounts follow the lens** *(proposed, DEC-203)*: the list asks `account_list` for the
   active lens's `view` (Mío: my personal accounts and my "Por cobrar"; Hogar: household accounts;
   Todo: every account on this Mac). With two members, a personal row shows the owner's mark

@@ -80,7 +80,7 @@ Every local mutation, **in the same SQLite transaction**, appends one row per en
   "visibility": "household" }
 ```
 
-and updates `field_clock(entity, entity_id, field) = (hlc, device)` for each changed field. Deletes are `op = "delete"` and set the tombstone `deleted = 1` (rows are never hard-deleted while any peer may still need them; compaction after all paired peers acknowledge).
+and updates `field_clock(entity, entity_id, field) = (hlc, device)` for each changed field. `journal_entry.recurring_date` (DEC-525) is logged like any other field, in the same change as the link when the two change together, with the entry's visibility; it says nothing without `recurring_rule_id`, so M7 sends or withholds both together (ADR-0016). Deletes are `op = "delete"` and set the tombstone `deleted = 1` (rows are never hard-deleted while any peer may still need them; compaction after all paired peers acknowledge).
 
 ### Visibility filtering
 `visibility = "private"` is assigned by core for: entities of accounts with `visibility = private` (their entries, postings, reconciliations, import batches) and local-only tables. For `shared_summary` accounts, core emits **balance snapshots** (`account_balance_snapshot` change type) instead of the underlying postings. Private changes are **never sent**.

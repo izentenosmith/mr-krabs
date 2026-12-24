@@ -796,12 +796,42 @@ fn a_line_repeated_after_a_workbook_is_not_merged_into_the_first_one() {
     assert_eq!(matches[&second].proposal, CHOOSE);
     let taken = Some(TakenBy::EarlierImport);
     assert_eq!(matches[&second].candidates[0].taken, taken);
-    // Another review isn't concerned: a workbook's transaction is free for a bank's line.
+    // Another kind of file isn't concerned: it is free for a bank's line (DEC-526).
     let bank = env.put("bank", "checking", "2026-11-10", "BUS", -5_000);
     assert_eq!(env.matches()[&bank].proposal, merge("e"));
-    // Brought back, the first one doesn't stand for the transaction any more.
-    env.set(&first, "decision = 'create', decided_by = 'user'");
-    assert_eq!(env.matches()[&second].proposal, merge("e"));
+}
+
+/// DEC-526: the other way round, on the account the workbook's row says, or on any if it doesn't.
+#[test]
+fn f35_a_workbook_row_joins_what_a_statement_wrote_once() {
+    let env = Env::new("both-kinds");
+    env.record("e", "checking", "2026-11-10", "Bus", -5_000);
+    let bank = env.put("bank", "checking", "2026-11-10", "BUS", -5_000);
+    let used = "decision = 'merge', decided_by = 'auto', matched_entry_id = 'e'";
+    env.set(&bank, used);
+    env.set_status("bank", "committed");
+    let in_book = |batch: &str, label: &str| {
+        let row = env.put(batch, "savings", "2026-11-10", label, -5_000);
+        let account = &env.accounts["checking"];
+        env.sql(&format!(
+            "UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1 \
+                 WHERE batch_id = '{batch}'; \
+             UPDATE import_row SET sheet_part = 'expense', source_category = '{label}', \
+                 account_id = '{account}' WHERE id = '{row}';"
+        ));
+        row
+    };
+    let first = in_book("book", "Bus");
+    assert_eq!(env.matches()[&first].proposal, merge("e"));
+    env.set(&first, used);
+    env.set_status("book", "committed");
+    let next = in_book("again", "Metro");
+    for account in [format!("'{}'", env.accounts["checking"]), "NULL".into()] {
+        env.set(&first, &format!("account_id = {account}"));
+        let m = &env.matches()[&next];
+        assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
+        assert_eq!(m.proposal, CHOOSE);
+    }
 }
 
 /// The review stores what this proposed; asking again must not take it for the user's choice.

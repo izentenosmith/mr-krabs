@@ -7,10 +7,10 @@ use std::time::Instant;
 use mrk_domain::CategoryKind;
 use mrk_domain::card::CardDays;
 use mrk_domain::import_match::{
-    AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchCandidate, MatchInput,
-    MatchTarget, NotConvertible, PaidItem, Pending, Proposal, RecordedCategory, RecordedCuota,
-    RecordedEntry, RecordedSide, Seen, SheetLabel, TakenBy, UnpaidItem, line_identities,
-    match_lines, seen_before,
+    AccountFacts, EarlierLine, EntryType, FileKind, Held, Line, LineMatch, MatchCandidate,
+    MatchInput, MatchTarget, NotConvertible, PaidItem, Pending, Proposal, RecordedCategory,
+    RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel, TakenBy, UnpaidItem,
+    line_identities, match_lines, seen_before,
 };
 use mrk_domain::recurring::{Date, Expectation};
 use mrk_money::{Currency, Money};
@@ -64,6 +64,21 @@ fn line(account: &str, row: i64, date: u32, text: &str, amount: i64) -> Line {
     }
 }
 
+fn in_workbook(l: Line) -> Line {
+    Line {
+        batch_id: "book".into(),
+        label: Some(SheetLabel {
+            part: "expense".into(),
+            name: "Luz".into(),
+        }),
+        ..l
+    }
+}
+
+fn by(kind: FileKind) -> BTreeSet<FileKind> {
+    BTreeSet::from([kind])
+}
+
 fn entry(id: &str, account: &str, date: u32, text: &str, amount: i64) -> RecordedEntry {
     let kind = if amount < 0 {
         CategoryKind::Expense
@@ -98,8 +113,7 @@ fn side(account: &str, amount: i64) -> RecordedSide {
     RecordedSide {
         account_id: account.into(),
         amount: clp(amount),
-        is_used: false,
-        used_in: BTreeSet::new(),
+        used_by: BTreeSet::new(),
     }
 }
 
@@ -392,7 +406,7 @@ fn ac07_the_only_best_row_takes_the_transaction_and_a_tie_gives_it_to_neither() 
     }
     // An earlier statement already used it: listed, but not free.
     let mut used = recorded();
-    used[0].sides[0].is_used = true;
+    used[0].sides[0].used_by = by(FileKind::Statement);
     let m = only(shop(1, 10), used);
     assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
     assert_eq!(m.proposal, choose());
@@ -417,7 +431,7 @@ fn ac08_a_recorded_transfer_matches_one_line_per_account_side() {
     assert_eq!(m["card-1"].proposal, merge("t"));
     // Its account side came from an earlier statement: the card's is still free.
     let mut half = paid();
-    half.sides[0].is_used = true;
+    half.sides[0].used_by = by(FileKind::Statement);
     assert_eq!(only(to, vec![half]).proposal, merge("t"));
 }
 
@@ -928,7 +942,8 @@ fn lines_of(seeds: &[Seed]) -> Vec<Line> {
             5 => l.held = Some(Held::Installment("p0 2/3".into())),
             6 => l.held = Some(Held::Recurring("r0".into())),
             // Another review of the same account.
-            8..=10 => l.batch_id += " again",
+            8 | 9 => l.batch_id += " again",
+            10 => l = in_workbook(l),
             11 => l.is_savings = true,
             _ => {}
         }
@@ -959,7 +974,11 @@ fn entries_of(seeds: &[Seed]) -> Vec<RecordedEntry> {
             paid: (extra % 2 == 0).then(|| paid(date, 4)),
             ..e
         };
-        e.sides[0].is_used = extra == 9;
+        e.sides[0].used_by = match extra {
+            8 => by(FileKind::Workbook),
+            9 => by(FileKind::Statement),
+            _ => BTreeSet::new(),
+        };
         e
     };
     (0..).zip(seeds).map(build).collect()
@@ -1012,7 +1031,7 @@ proptest! {
         entries.sort_by_key(|e| key(&e.id));
         cuotas.sort_by_key(|c| key(&c.installment_id));
         items.sort_by_key(|r| key(&r.rule_id));
-        prop_assert_eq!(&run_with(lines.clone(), entries, cuotas, items), &expected);
+        prop_assert_eq!(&run_with(lines.clone(), entries.clone(), cuotas, items), &expected);
 
         // One row per transaction side, cuota and item, and both sides of a transfer agree.
         let by_id: BTreeMap<_, _> = lines.iter().map(|l| (l.row_id.clone(), l)).collect();
@@ -1024,7 +1043,9 @@ proptest! {
             for held in lines.iter().filter_map(|o| Some((o, o.held.as_ref()?))) {
                 let is_again = match (held.1, &m.proposal) {
                     (Held::Entry(id), Some(Proposal::Merge { entry_id })) => {
-                        id == entry_id && held.0.account_id == l.account_id
+                        id == entry_id
+                            && held.0.account_id == l.account_id
+                            && held.0.label.is_some() == l.label.is_some()
                     }
                     (Held::Row(id), Some(Proposal::Transfer { row_id, .. })) => id == row_id,
                     (Held::Installment(id), Some(Proposal::InstallmentKnown { installment_id })) => {
@@ -1058,6 +1079,10 @@ prop_assert_eq!(&m.proposal, &transfer_with(&o.account_id, &o.row_id));
                 Some(Proposal::Merge { entry_id }) => {
                     let place = (entry_id.clone(), l.account_id.clone(), l.batch_id.clone());
                     prop_assert!(merged.insert(place));
+                    let kind = [FileKind::Statement, FileKind::Workbook][usize::from(l.label.is_some())];
+                    let e = entries.iter().find(|e| e.id == *entry_id).unwrap();
+                    let mut sides = e.sides.iter().filter(|s| s.account_id == l.account_id);
+                    prop_assert!(sides.all(|s| !s.used_by.contains(&kind)));
                     // The first one, and by more than any other (DEC-524).
                     let first = &m.candidates[0];
                     let is_it = match &first.target {
@@ -1183,7 +1208,7 @@ fn f5_a_recorded_transfer_explains_a_staged_row_only_if_that_row_can_join_it() {
     let into = || traspaso(SAVINGS, 1, 13, 7_000);
     // An earlier statement has its other side, so the new row may be a second transfer.
     let mut half = recorded();
-    half.sides[0].is_used = true;
+    half.sides[0].used_by = by(FileKind::Statement);
     let m = run(vec![traspaso(CHECKING, 1, 13, -7_000), into()], vec![half]);
     assert_eq!(m["savings-1"].proposal, choose());
     assert!(targets(&m["savings-1"]).contains(&staged("checking-1")));
@@ -1391,7 +1416,7 @@ fn ac25_equal_purchases_on_consecutive_days_each_take_their_own() {
     assert_eq!(m.proposal, choose());
     // The best one is an earlier statement's: the next one is not clearly it.
     let mut used = recorded();
-    used[1].sides[0].is_used = true;
+    used[1].sides[0].used_by = by(FileKind::Statement);
     assert_eq!(only(bus(1, 10), used).proposal, choose());
     // A staged row or a conversion has no score to be better than.
     let mut lines = vec![traspaso(CHECKING, 1, 12, -7_000)];
@@ -1587,10 +1612,10 @@ fn f30_a_payment_an_earlier_statement_used_is_not_a_late_match() {
         window_days: 5,
         ..item("gym", "Gimnasio", Some(Expectation::Exact(9_000)))
     };
-    let last_week = |is_used| {
+    let last_week = |is_used: bool| {
         let mut e = entry("e", CHECKING, 3, "Gimnasio", -9_000);
         e.paid = Some(paid(3, 5));
-        e.sides[0].is_used = is_used;
+        e.sides[0].used_by = is_used.then_some(FileKind::Statement).into_iter().collect();
         e
     };
     let run = |date, e| {
@@ -1604,22 +1629,44 @@ fn f30_a_payment_an_earlier_statement_used_is_not_a_late_match() {
     assert_eq!(run(5, last_week(true)).proposal, choose());
 }
 
+/// Q-13 (DEC-526): a bank's line and a workbook's row are two records of one movement.
 #[test]
-fn f32_a_transaction_used_in_a_review_is_free_in_the_others() {
-    let mut e = entry("e", CHECKING, 10, "Bus", -800);
-    e.sides[0].used_in = BTreeSet::from(["checking-file".into()]);
-    let here = line(CHECKING, 1, 10, "BUS", -800);
-    let there = Line {
-        batch_id: "other".into(),
-        ..line(CHECKING, 2, 10, "BUS", -800)
+fn f35_a_transaction_matches_one_line_of_each_kind_of_file() {
+    let bus = |row| line(CHECKING, row, 10, "BUS", -800);
+    let used = |kinds: &[FileKind]| {
+        let mut e = entry("e", CHECKING, 10, "Bus", -800);
+        e.sides[0].used_by = kinds.iter().copied().collect();
+        vec![e]
     };
-    let m = run(vec![here, there], vec![e]);
-    assert_eq!(
-        m["checking-1"].candidates[0].taken,
-        Some(TakenBy::EarlierImport)
-    );
-    assert_eq!(m["checking-1"].proposal, choose());
-    assert_eq!(m["checking-2"].proposal, merge("e"));
+    let (bank, book) = (FileKind::Statement, FileKind::Workbook);
+    // Whichever was imported first.
+    for (l, own, other) in [(bus(1), bank, book), (in_workbook(bus(1)), book, bank)] {
+        assert_eq!(only(l.clone(), used(&[other])).proposal, merge("e"));
+        for kinds in [vec![own], vec![own, other]] {
+            let m = only(l.clone(), used(&kinds));
+            assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
+            assert_eq!(m.proposal, choose());
+        }
+    }
+    // Both under review: what the user chose for one leaves it to the other kind only.
+    let held = Line {
+        held: Some(Held::Entry("e".into())),
+        ..bus(1)
+    };
+    let lines = vec![held, bus(2), in_workbook(bus(3))];
+    let m = run(lines, used(&[]));
+    let holder = Some(TakenBy::Row("checking-1".into()));
+    assert_eq!(m["checking-2"].candidates[0].taken, holder);
+    assert_eq!(m["checking-3"].proposal, merge("e"));
+    // A transfer, on each account side.
+    let mut t = transfer("t", CHECKING, SAVINGS, 10, "Traspaso", 7_000);
+    t.sides[0].used_by = by(book);
+    let from = |row| traspaso(CHECKING, row, 10, -7_000);
+    let to = traspaso(SAVINGS, 1, 10, 7_000);
+    let side = |l| only(l, vec![t.clone()]).proposal;
+    assert_eq!(side(from(1)), merge("t"));
+    assert_eq!(side(in_workbook(to)), merge("t"));
+    assert_eq!(side(in_workbook(from(1))), choose());
 }
 
 /// F41: rules that no test missed when they were taken out.

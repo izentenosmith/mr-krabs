@@ -62,6 +62,14 @@ pub struct SheetLabel {
     pub name: String,
 }
 
+/// Two records of the same movements: a recorded transaction can match one line of each
+/// (DEC-526).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileKind {
+    Statement,
+    Workbook,
+}
+
 /// What an earlier import did with this same line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
@@ -71,6 +79,14 @@ pub enum Seen {
 }
 
 impl Line {
+    fn file_kind(&self) -> FileKind {
+        if self.label.is_some() {
+            FileKind::Workbook
+        } else {
+            FileKind::Statement
+        }
+    }
+
     /// Already imported, and the user didn't bring it back.
     fn is_skipped(&self) -> bool {
         self.seen == Some(Seen::Imported) && self.held.is_none()
@@ -126,11 +142,8 @@ pub enum EntryType {
 pub struct RecordedSide {
     pub account_id: String,
     pub amount: Money,
-    /// A line of an earlier statement already accounts for it.
-    pub is_used: bool,
-    /// The reviews with a line that was already imported and stands for it: for their other lines
-    /// it is used too.
-    pub used_in: BTreeSet<String>,
+    /// The kinds of file of which an earlier import already accounts for it.
+    pub used_by: BTreeSet<FileKind>,
 }
 
 /// A category leg.
@@ -588,9 +601,8 @@ impl Review<'_> {
     }
 
     fn recorded_taken(&self, l: &Line, e: usize) -> Option<TakenBy> {
-        let used = |s: &RecordedSide| {
-            s.account_id == l.account_id && (s.is_used || s.used_in.contains(&l.batch_id))
-        };
+        let used =
+            |s: &RecordedSide| s.account_id == l.account_id && s.used_by.contains(&l.file_kind());
         if self.entries[e].sides.iter().any(used) {
             return Some(TakenBy::EarlierImport);
         }

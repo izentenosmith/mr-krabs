@@ -501,6 +501,7 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         attributed_member_id: None,
         deleted: false,
         recurring_rule_id: None,
+        recurring_date: None,
     };
     let postings: Vec<PostingRow> = entry
         .postings()

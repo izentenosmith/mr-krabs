@@ -29,7 +29,7 @@ use crate::api::{
     RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
     RecurringTemplateDto, RecurringTemplateInput, RuleSharePartDto, RuleSplitDto, ShareMode,
     SplitInput, TemplateCategoryDto, TemplateCategoryInput, TemplateTransferDto,
-    TemplateTransferInput, TransferInput, TxDetailDto, TxRowDto,
+    TemplateTransferInput, TransferInput, TxDetailDto, TxKind, TxRowDto,
 };
 use crate::shares::{RuleWeights, posting_split, split_error};
 use crate::support::{
@@ -49,10 +49,12 @@ const REGULAR: &str = "regular";
 const PAGE: u32 = 500;
 
 /// A rule row to write with an entry: the rule with its next date moved past the occurrence
-/// the entry pays.
+/// the entry pays, or back to the one a refund stops paying.
 pub(crate) struct RuleWrite {
     pub(crate) rule: RecurringRuleRow,
     pub(crate) vis: Visibility,
+    /// The occurrence the entry pays; `None` when the date moved back.
+    pub(crate) pays: Option<Date>,
 }
 
 /// A stored rule, read back and checked.
@@ -77,10 +79,21 @@ impl Rule {
         u32::try_from(self.row.window_days).unwrap_or(0)
     }
 
-    /// The occurrence that an entry of this date paid, as far as the dates tell.
-    fn occurrence_paid_on(&self, date: Date) -> Date {
-        let occurrence = self.rec.occurrence_of(self.next, self.window(), date);
-        occurrence.unwrap_or(date)
+    /// The date `entry`, linked to this rule, paid: the stored one (DEC-525), else the
+    /// occurrence nearest to its own date, but never one still pending: a later entry paid late.
+    fn paid_date(&self, entry: &EntryRow) -> Result<Date, ApiError> {
+        if let Some(stored) = &entry.recurring_date {
+            return stored.parse().map_err(ApiError::internal);
+        }
+        let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
+        let nearest = self
+            .rec
+            .occurrence_of(self.next, self.window(), date)
+            .unwrap_or(date);
+        Ok(self
+            .rec
+            .step(self.next, -1)
+            .map_or(nearest, |previous| nearest.min(previous)))
     }
 
     /// The account the rule posts from or to and is seen from: an expense's or a transfer's
@@ -613,6 +626,7 @@ impl App {
                 w.update_entry(
                     &EntryRow {
                         recurring_rule_id: Some(rule.row.id.clone()),
+                        recurring_date: Some(occurrence.to_string()),
                         ..entry.clone()
                     },
                     vis,
@@ -827,6 +841,48 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an expense that becomes a refund writes to the rule it paid: its next date moved
+    /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
+    /// Nothing either while another live entry is known to have paid that date. Among entries with
+    /// no stored date (DEC-525) only the newest counts.
+    pub(crate) fn reopen_write(
+        &self,
+        entry: &EntryRow,
+        kind: TxKind,
+    ) -> Result<Option<RuleWrite>, ApiError> {
+        if kind != TxKind::Expense || entry.deleted {
+            return Ok(None);
+        }
+        let Some(rule_id) = self.live_link(entry)? else {
+            return Ok(None);
+        };
+        let rule = self.live_rule(&rule_id, "recurringLink")?;
+        let Some(previous) = rule.rec.step(rule.next, -1) else {
+            return Ok(None);
+        };
+        if rule.paid_date(entry)? != previous {
+            return Ok(None);
+        }
+        let mut others = self.store.entries_paying(&rule_id)?;
+        others.retain(|e| e.id != entry.id);
+        let known = Some(previous.to_string());
+        let newer = |e: &EntryRow| (&e.entry_date, &e.id) > (&entry.entry_date, &entry.id);
+        if others.iter().any(|e| match &e.recurring_date {
+            Some(_) => e.recurring_date == known,
+            None => entry.recurring_date.is_none() && newer(e),
+        }) {
+            return Ok(None);
+        }
+        Ok(Some(RuleWrite {
+            pays: None,
+            vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            rule: RecurringRuleRow {
+                next_date: previous.to_string(),
+                ..rule.row
+            },
+        }))
+    }
+
     /// An entry keeping its link to `rule_id` may change legs only onto the rule's template;
     /// unchanged legs stay linked even after the rule's template was edited.
     pub(crate) fn keep_link(
@@ -875,7 +931,7 @@ impl App {
                     continue;
                 };
                 let item = PaidItem {
-                    occurrence_date: rule.occurrence_paid_on(date),
+                    occurrence_date: rule.paid_date(&entry).unwrap_or(date),
                     window_days: rule.window(),
                 };
                 paid.insert(entry.id, (date, item));
@@ -953,6 +1009,7 @@ impl App {
                 ..rule.row.clone()
             },
             vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            pays: Some(rule.next),
         })
     }
 
@@ -1041,7 +1098,8 @@ impl App {
             && signature_of(&postings) == rule.signature())
     }
 
-    /// A live, unlinked, regular two-leg expense or income, as detection reads it.
+    /// A live, unlinked, regular two-leg expense or income, as detection reads it. A refund is
+    /// neither: money back every month is not a bill (N-522).
     fn detectable(
         &self,
         entry: &EntryRow,
@@ -1056,6 +1114,9 @@ impl App {
             (Leg::Category(cat), Leg::Account(acc)) => (acc, (cat, &a.posting.amount)),
             _ => return Ok(None),
         };
+        if self.kind_of(entry, legs)? == TxKind::Refund {
+            return Ok(None);
+        }
         let Some(amount) = category.1.minor.checked_abs() else {
             return Ok(None);
         };
@@ -1180,10 +1241,24 @@ impl App {
         self.rule_weights(&account, split)
     }
 
-    /// The latest live entry paying the rule, its amount on the rule's account and the
-    /// FR-BU-06 flag (REQ-42).
+    /// The live entry that paid the rule's latest date, and that date. On a tie the newest entry,
+    /// unless only an older one has its date stored.
+    fn latest_payment(&self, rule: &Rule) -> Result<Option<(Date, EntryRow)>, ApiError> {
+        let mut latest: Option<(Date, EntryRow)> = None;
+        for entry in self.store.entries_paying(&rule.row.id)? {
+            let date = rule.paid_date(&entry)?;
+            if latest.as_ref().is_none_or(|(d, e)| {
+                (date, entry.recurring_date.is_some()) > (*d, e.recurring_date.is_some())
+            }) {
+                latest = Some((date, entry));
+            }
+        }
+        Ok(latest)
+    }
+
+    /// The rule's latest payment, its amount on the rule's account and the FR-BU-06 flag (REQ-42).
     fn last_paid(&self, rule: &Rule) -> Result<Option<PaidOccurrenceDto>, ApiError> {
-        let Some(entry) = self.store.entries_paying(&rule.row.id)?.into_iter().next() else {
+        let Some((occurrence, entry)) = self.latest_payment(rule)? else {
             return Ok(None);
         };
         let legs: Vec<StoredLeg> = self
@@ -1206,8 +1281,6 @@ impl App {
                 .ok_or_else(|| ApiError::internal("amount out of range"))?,
             paid.currency,
         );
-        let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
-        let occurrence = rule.occurrence_paid_on(date);
         let flag = rule.expectation.map(|e| {
             if paid.currency.to_string() == rule.currency() && e.flag(paid.minor) == Flag::InRange {
                 OccurrenceFlag::InRange
