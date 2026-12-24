@@ -29,31 +29,53 @@ no decorative motion.
 All components use **semantic tokens** (`bg-primary`, `text-success`, …). Never put raw hex
 in a component. Light and dark follow the macOS appearance (`prefers-color-scheme`).
 
+### Palette
+
+Four hues of one tetradic harmony ([source](https://coolors.co/ace1af/harmonies)) on a **white
+base**. Each hue has a job, so the palette never decorates:
+
+| Anchor | Hue | Job | Used as is |
+|---|---|---|---|
+| `#ADDFE1` | aqua | Interaction: main action, focus, selection, hover; tints the neutrals | light `accent`; dark `primary`, `ring` |
+| `#ACE1AF` | celadon | Positive | dark `success` |
+| `#E1AFAD` | rose | Brand; its stronger red is the negative | dark `brand` |
+| `#E1ADDF` | orchid | Personal scope, first member, third chart series | dark `scope-personal` |
+
+On white the anchors reach only 1.5:1 to 1.9:1, so in light mode they are **fills behind dark
+text, never text, icons or marks**; those take the deeper shade of the same hue below.
+`warning` (amber), `chart-2` (violet) and `member-b` (slate blue) sit outside the four hues on
+purpose: a warning must not read as good or bad, and series and members must stay tellable apart.
+
+### Tokens
+
 | Token | Light | Dark | Meaning |
 |---|---|---|---|
-| `background` | `#F8FAFC` | `#0F172A` | App surface (never pure white) |
-| `card` / `popover` | `#FFFFFF` | `#192134` | Tables, panels, menus |
-| `foreground` | `#0F172A` | `#F1F5F9` | Body text **and ordinary amounts** |
-| `muted` / `secondary` / `accent` | `#F1F5F9` | `#1E293B` | Sidebar, hover, subtle fills |
-| `muted-foreground` | `#475569` | `#94A3B8` | Labels, currency codes, metadata |
-| `border` / `input` | `#E2E8F0` | `white / 10–15%` | Hairlines |
-| `primary` | `#1E40AF` | `#60A5FA` | The single main action, focus ring, links, selection |
-| `brand` (Krab coral) | `#E5533D` | `#FB7B6B` | Logo, active-nav marker, onboarding art. **Never text, never amounts** (3.7:1 — non-text only) |
-| `success` (positive) | `#047857` | `#34D399` | Income, under budget, reconciled, synced |
-| `destructive` (negative) | `#B91C1C` | `#F87171` | Over budget, errors, destructive actions |
-| `warning` | `#B45309` | `#FBBF24` | Bill outside expected range, card near limit, sync conflict |
-| `scope-personal` | `#6D28D9` | `#A78BFA` | Personal scope badge |
-| `scope-household` | `#0F766E` | `#2DD4BF` | Household scope badge |
-| `member-a` | `#881D83` | `#E175D9` | First member's mark (dot, bar). **Marks only, never text** — see Member colours *(proposed, DEC-203)* |
-| `member-b` | `#646EA0` | `#A8B4EB` | Second member's mark. **Marks only, never text** *(proposed, DEC-203)* |
+| `background` | `#FFFFFF` | `#0F1A1C` | App surface: pure white in light |
+| `card` / `popover` | `#FFFFFF` | `#172528` | Tables, panels, menus. In light the same white as the surface: the `border` separates them, not a fill |
+| `foreground` | `#142326` | `#EEF6F6` | Body text **and ordinary amounts** |
+| `muted` / `secondary` | `#F0F8F8` | `#1D2F32` | Sidebar, group rows, tracks, subtle fills |
+| `accent` | `#ADDFE1` | `#25464A` | Hover, active nav item, selected item, current period |
+| `muted-foreground` | `#475A5D` | `#9DB3B5` | Labels, currency codes, metadata |
+| `border` / `input` | `#D3E4E5` | `white / 10–15%` | Hairlines |
+| `primary` | `#045B5F` | `#ADDFE1` | The single main action, focus ring, links, selection |
+| `brand` (Krab rose) | `#C55054` | `#E1AFAD` | Active-nav marker, onboarding art. **Never text, never amounts** |
+| `success` (positive) | `#1B6628` | `#ACE1AF` | Income, under budget, reconciled, synced |
+| `destructive` (negative) | `#A50D1C` | `#FC9490` | Over budget, errors, destructive actions |
+| `warning` | `#7D4A09` | `#F3BD5C` | Bill outside expected range, card near limit, sync conflict |
+| `scope-personal` | `#822782` | `#E1ADDF` | Personal scope badge |
+| `scope-household` | `#036958` | `#79D1BE` | Household scope badge |
+| `member-a` | `#AC40AB` | `#B94DB8` | First member's mark (dot, bar). **Marks only, never text** — see Member colours *(proposed, DEC-203)* |
+| `member-b` | `#3A4278` | `#8F9EEF` | Second member's mark. **Marks only, never text** *(proposed, DEC-203)* |
 
 Each fill token has a `-foreground` pair for text placed on it (white in light,
-`#0F172A` in dark).
+`#0F1A1C` in dark).
 Mark-only tokens (the member colours) have no `-foreground` pair: no text is ever placed on them
 *(proposed, DEC-203)*.
 
-**Contrast (WCAG):** every text pair above is ≥ 4.5:1 on `background` and `card` in its
-mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
+**Contrast (WCAG):** every text color above is ≥ 4.5:1 on `background`, `card`, `popover`,
+`muted` and `accent` in its mode (lowest: `scope-household` on `accent` in light, 4.56:1), and so is text on each fill. `brand` is
+≥ 3:1 on all of them (non-text). `apps/desktop/src/chart-palette.test.ts` ("text contrast")
+enforces it.
 
 ### Money semantics
 
@@ -92,18 +114,19 @@ identity is never colour alone**: the dot always sits next to the member's name,
 is no room for the name, its initial plus a visually hidden full name. Choosing the colours is in
 Ajustes → Hogar (`pages/settings.md`).
 
-Measured 2026-12-21 (WCAG 2.x contrast; OKLab ΔE ×100, as §8.1):
+Measured 2026-12-24 (WCAG 2.x contrast; OKLab ΔE ×100, as §8.1):
 
 | Check | Light (`card` / `background`) | Dark (`card` / `background`) |
 |---|---|---|
-| `member-a` contrast | 8.23 / 7.87 | 5.92 / 6.59 |
-| `member-b` contrast | 4.91 / 4.69 | 7.94 / 8.84 |
-| ΔE `member-a` ↔ `member-b` | 18.0 | 16.2 |
-| ΔE to nearest status or brand colour | 15.7 (`member-b`↔`success`) | 15.3 (`member-a`↔`destructive`) |
-| ΔE to nearest scope, primary or chart colour | 10.5 (`member-b`↔`chart-1`, `chart-2`) | 9.9 (`member-b`↔`primary`) |
+| `member-a` contrast | 5.15 / 5.15 | 3.62 / 4.07 |
+| `member-b` contrast | 9.42 / 9.42 | 6.24 / 7.01 |
+| ΔE `member-a` ↔ `member-b` | 22.2 | 19.3 |
+| ΔE to nearest status or brand colour | 15.7 (`member-a`↔`brand`) | 16.7 (`member-b`↔`brand`) |
+| ΔE to nearest scope, primary or chart colour | 8.5 (`member-b`↔`chart-2`) | 13.2 (`member-b`↔`scope-personal`) |
 
 Every mark is ≥ 3:1 on `card`, `background` and `popover` (WCAG 1.4.11), also on `muted`
-(lowest 4.48:1). Two-member colours are hard to keep clear of the twelve colours already taken;
+(lowest 3.20:1). On a hovered row (`accent`) dark `member-a` drops to 2.35:1; the name beside it
+carries the identity. Two-member colours are hard to keep clear of the twelve colours already taken;
 the closeness to `chart-1`/`chart-2`, the scope colours and `primary` — kept at ΔE ≥ 8, a floor
 the test enforces *(proposed, DEC-203)* — is accepted because a
 member dot always carries the name, a scope badge always carries its icon and label (§2), and no
@@ -733,31 +756,31 @@ example `chart-2` for spending).
 
 | Token | Light | Dark | Hue |
 |---|---|---|---|
-| `chart-1` | `#2A92BB` | `#2A92BB` | sky blue |
-| `chart-2` | `#5C48A2` | `#876FE4` | violet |
-| `chart-3` | `#B54696` | `#B54696` | magenta |
+| `chart-1` | `#178A98` | `#1BB3BA` | aqua |
+| `chart-2` | `#5A3FA0` | `#745FDA` | violet |
+| `chart-3` | `#CF6DCD` | `#EB88F4` | orchid |
 
 Chosen to stay clear of the reserved colors: no green (`success`), red (`destructive`),
-amber (`warning`) or coral (`brand`). Measured 2026-11-23 (WCAG 2.x contrast; OKLab ΔE ×100,
+amber (`warning`) or rose (`brand`). Measured 2026-12-24 (WCAG 2.x contrast; OKLab ΔE ×100,
 CVD simulated with Machado 2009):
 
 | Check | Light (`card` / `background`) | Dark (`card` / `background`) |
 |---|---|---|
-| `chart-1` contrast | 3.54 / 3.39 | 4.53 / 5.04 |
-| `chart-2` contrast | 7.23 / 6.91 | 4.15 / 4.61 |
-| `chart-3` contrast | 4.91 / 4.69 | 3.27 / 3.64 |
-| Flujo libre line (`foreground`) | 17.85 / 17.06 | 14.65 / 16.30 |
-| Normal-vision ΔE, worst pair (all pairs) | 16.7 (2↔3) | 15.1 (1↔2) |
-| Protan/deutan ΔE, worst pair (all pairs) | 6.0 (1↔3) | 6.0 (1↔3) |
-| ΔE to nearest reserved color | 16.0 (`chart-1`↔`success`, `chart-3`↔`destructive`) | 18.6 (`chart-3`↔`destructive`) |
+| `chart-1` contrast | 4.10 / 4.10 | 6.16 / 6.92 |
+| `chart-2` contrast | 7.91 / 7.91 | 3.30 / 3.71 |
+| `chart-3` contrast | 3.12 / 3.12 | 7.03 / 7.90 |
+| Flujo libre line (`foreground`) | 16.18 / 16.18 | 14.38 / 16.16 |
+| Normal-vision ΔE, worst pair (all pairs) | 21.4 (1↔2) | 23.1 (2↔3) |
+| Protan/deutan ΔE, worst pair (all pairs) | 8.4 (1↔3) | 8.7 (1↔3) |
+| ΔE to nearest reserved color | 17.3 (`chart-1`↔`success`, `chart-3`↔`brand`) | 15.7 (`chart-3`↔`destructive`) |
 
 Every mark is ≥ 3:1 against `card`, `background` and `popover` (WCAG 1.4.11). Marks are never
-drawn on a `muted` fill (dark `chart-3` on `muted` is 2.98:1). The 1↔3 pair sits in the
-colorblind floor band (6–8), so **identity is never color alone**: a visible legend on
+drawn on a `muted` fill (light `chart-3` on `muted` is 2.90:1, dark `chart-2` 2.92:1). The 1↔3 pair is just
+above the colorblind floor band (6–8), so **identity is never color alone**: a visible legend on
 every multi-series chart, position (in the cash-flow chart income is above zero and saving
 below), the table view, and tooltips.
 
-`chart-2` is near `scope-personal` in hue (ΔE 10.4 light / 9.0 dark); that is accepted
+`scope-personal` is near `chart-2` in light (ΔE 9.8) and `chart-3` in dark (ΔE 10.0); that is accepted
 because scope colors appear only in badges with an icon and a label, and a chart series never
 carries scope meaning.
 
@@ -778,7 +801,7 @@ top-level light `:root`, one unconditional `@media (prefers-color-scheme: dark)`
 token; an escaped custom-property name. It guards the tokens, not which utility a component
 paints with: that `body` and `Card` use `bg-background` and `bg-card` is the component's job
 (§7). The colorblind (protan/deutan) figures above
-were measured once with the dataviz palette validator; re-measure and update this table when a
+were measured once with a script (Machado 2009 matrices, severity 1); re-measure and update this table when a
 value changes.
 
 ---
@@ -793,10 +816,10 @@ value changes.
 
 ## 10. Anti-patterns
 
-- Red for ordinary expenses; coral for anything that isn't the brand mark.
+- Red for ordinary expenses; rose for anything that isn't the brand mark.
 - Color-only status; emoji as icons; icon-only buttons without `aria-label`.
 - Remote fonts/CDNs; raw hex in components; money math in React.
-- Pure white app background; gradients; decorative shadows on in-flow cards.
+- Pastel anchors as text, icons or marks on white; gradients; decorative shadows on in-flow cards.
 - More than one primary button per view.
 
 ## Pre-delivery checklist

@@ -147,7 +147,7 @@ fn occurrences(list: &Value) -> Vec<(String, String, bool, bool)> {
 
 /// `report_upcoming`'s items as `(type, date, name, amount minor or null, flag)`: the amount is
 /// a card payment's left to pay and an installment's amount; the flag is `overdue` for an
-/// occurrence and `paymentListed` for an installment.
+/// occurrence and a card payment, and `paymentListed` for an installment.
 fn upcoming(dto: &Value) -> Vec<(String, String, String, Option<i64>, bool)> {
     dto["items"]
         .as_array()
@@ -169,7 +169,7 @@ fn upcoming(dto: &Value) -> Vec<(String, String, String, Option<i64>, bool)> {
                     date,
                     str_of(i, "accountName").to_owned(),
                     Some(minor(&i["leftToPay"])),
-                    false,
+                    i["overdue"].as_bool().unwrap(),
                 ),
                 _ => (
                     kind,
@@ -734,14 +734,15 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     // in its window. Then by date; on one date a card's payment comes before the
     // cuotas it includes. Visa's next due is 12-05 for the cycle 10-26..11-25: Supermercado
     // 80.000 + cuotas due in December (Pasajes 2/3 100.000, Refrigerador 1/6 105.000) =
-    // 285.000. Left to pay adds the older debt (DEC-133): Pasajes 1/3, due 11-05 and never
-    // paid, 100.000 → 385.000. The USD section bills nothing in that cycle, but its 20,00 of
-    // 09-15 was never paid either, so it is listed with 20,00 to pay, in USD: 1 excluded.
+    // 285.000. Older debt is overdue, on its own due date (X-116): Pasajes 1/3, due 11-05 and
+    // never paid, 100.000. The USD section bills nothing in that cycle, but its 20,00 of 09-15,
+    // due 10-05, was never paid either: overdue, in USD: 1 excluded.
     let expected_upcoming = vec![
+        item("card_due", "2026-10-05", "Visa USD", Some(2_000), true),
+        item("card_due", "2026-11-05", "Visa", Some(100_000), true),
         item("occurrence", "2026-12-01", "Arriendo", None, true),
         item("occurrence", "2026-11-30", "Gastos comunes", None, false),
-        item("card_due", "2026-12-05", "Visa", Some(385_000), false),
-        item("card_due", "2026-12-05", "Visa USD", Some(2_000), false),
+        item("card_due", "2026-12-05", "Visa", Some(285_000), false),
         item(
             "installment",
             "2026-12-05",
@@ -766,14 +767,14 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     assert_eq!(upcoming(&coming), expected_upcoming);
     assert_eq!(counts(&coming["excluded"]), usd(1));
     assert_eq!(counts(&coming["converted"]), vec![]);
-    let card_item = &coming["items"][2];
+    let card_item = &coming["items"][4];
     assert_eq!(card_item["cardId"], visa);
     assert_eq!(minor(&card_item["billed"]), 285_000);
-    assert_eq!(coming["items"][3]["cardId"], visa);
-    assert_eq!(minor(&coming["items"][3]["billed"]), 0);
+    assert_eq!(coming["items"][0]["cardId"], visa);
+    assert_eq!(minor(&coming["items"][0]["billed"]), 2_000);
 
     // A payment pays the oldest statement first (DEC-132). 200.000 on 12-02 pays November's
-    // 100.000 and 100.000 of the 285.000: 385.000 − 200.000 = 185.000 left. A further 85.000 on
+    // overdue 100.000 and 100.000 of the 285.000: 185.000 left. A further 85.000 on
     // 12-03 leaves 100.000: still listed, and so is the payment its cuotas are part of. The
     // statement keeps billing 285.000, and pesos never pay the USD section.
     let pay = |amount: &str, date: &str| {
@@ -785,15 +786,17 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     create(&app, pay("200.000", "2026-12-02")).await;
     let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
     let mut partly_paid = expected_upcoming.clone();
-    partly_paid[2] = item("card_due", "2026-12-05", "Visa", Some(185_000), false);
+    partly_paid.remove(1);
+    partly_paid[3] = item("card_due", "2026-12-05", "Visa", Some(185_000), false);
     assert_eq!(upcoming(&coming), partly_paid);
-    assert_eq!(minor(&coming["items"][2]["billed"]), 285_000);
+    assert_eq!(minor(&coming["items"][3]["billed"]), 285_000);
     create(&app, pay("85.000", "2026-12-03")).await;
     let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
     let mut paid_again = expected_upcoming.clone();
-    paid_again[2] = item("card_due", "2026-12-05", "Visa", Some(100_000), false);
+    paid_again.remove(1);
+    paid_again[3] = item("card_due", "2026-12-05", "Visa", Some(100_000), false);
     assert_eq!(upcoming(&coming), paid_again);
-    assert_eq!(minor(&coming["items"][2]["billed"]), 285_000);
+    assert_eq!(minor(&coming["items"][3]["billed"]), 285_000);
 
     // ── 7. Matrix and calendar in both budget modes ──
     // A plan for the household line in December, to show plan vs real.
@@ -1075,9 +1078,9 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
         ]
     );
     // On 12-06 the 12-05 due date has passed: the next card payments are due 2027-01-05, 30 days
-    // ahead, and carry what is still owed (DEC-133). Visa bills 205.000 and has 100.000 of the
-    // last statement left: 305.000. Its USD section bills the 33,33 of 12-02 and has the 20,00
-    // of 09-15 left: 53,33.
+    // ahead, and what is still owed is overdue in its own row (X-116). Visa bills 205.000 and has
+    // 100.000 of the last statement left. Its USD section bills the 33,33 of 12-02 and has the
+    // 20,00 of 09-15 left.
     drop(app);
     let app = serve_on(&db, "2026-12-06");
     let coming = post(&app, "report_upcoming", json!({ "query": { "days": 30 } })).await;
@@ -1098,8 +1101,10 @@ async fn jrn3_m4_month_over_http_on_a_file_db() {
     assert_eq!(
         payments,
         vec![
-            ("2027-01-05", "Visa", 205_000, 305_000),
-            ("2027-01-05", "Visa USD", 3_333, 5_333),
+            ("2026-10-05", "Visa USD", 2_000, 2_000),
+            ("2026-12-05", "Visa", 285_000, 100_000),
+            ("2027-01-05", "Visa", 205_000, 205_000),
+            ("2027-01-05", "Visa USD", 3_333, 3_333),
         ]
     );
     drop(app);
