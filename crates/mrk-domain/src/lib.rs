@@ -15,6 +15,7 @@ mod fx_exchange;
 pub mod ledger;
 pub mod recurring;
 pub mod report;
+pub mod rules;
 pub mod share;
 pub mod upcoming;
 
