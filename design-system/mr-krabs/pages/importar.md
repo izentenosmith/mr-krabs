@@ -63,7 +63,10 @@ Importar                                              [Reglas]  [Elegir archivo]
   MASTER "Disabled with a reason").
 - **Formatos guardados** (`Card`; not rendered when empty) *(proposed: saved formats list)*: each saved
   profile with its scope, "Hogar" (`House`) or "Solo en este Mac" (`Laptop`, `muted-foreground`). The
-  row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block and the same warning, about the last account used with it, "Guardar" and "Cancelar")
+  row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block, "Guardar" and "Cancelar"; when a "Solo en este Mac" format is changed to
+  "Hogar", a warning shows under Alcance whenever it remembers any name (`import_mapping_list`), whatever account it came from: "Este
+  formato recuerda {n} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas."; with none,
+  Asociar columnas' warning if the last account used with it is `private`. Neither blocks, DEC-509)
   and "Eliminar…".
   Deleting asks for confirmation: "Se olvidan sus columnas y sus categorías recordadas. Tus movimientos
   no cambian."
@@ -86,7 +89,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 
 - A file imported before is not refused: its rows arrive as already imported and set to "Omitir"
   (DEC-501 Q3), and after an undo it imports again (DEC-502 Q4). "Ya importada" is only for a line that was
-  recorded, merged or recognised, and only while its transaction exists: one deleted since, by hand or by undoing another import, arrives
+  recorded, merged or recognised, and only while its transaction exists and its import was not undone; otherwise it arrives
   as the first time. A line the user omitted that time arrives as the first time, with "Omitida antes"
   on its second line *(proposed: recover an omitted line)*.
 
@@ -222,13 +225,15 @@ come first in reading and tab order.
 - **Guardar este formato** — **Nombre**, required, and **Alcance**: "Hogar" (syncs) or "Solo en este Mac",
   preset to "Solo en este Mac" when Cuenta is personal, else "Hogar" (DEC-504 Q11). The preset follows
   Cuenta until the user touches it. While "Hogar" is chosen and Cuenta is `private`, a line under it warns: "Este formato se usa con
-  una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre, sus columnas y las categorías que recuerda." (`TriangleAlert`, `warning`,
-  `role="status"`). It does not block (owner, 2026-12-24). For a saved format whose fields were changed, two radios: "Actualizar
+  una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas." (`TriangleAlert`, `warning`,
+  `role="status"`). It does not block (DEC-509). For a saved format whose fields were changed, two radios: "Actualizar
   «{nombre}»" (preset) or "Guardar como otro".
 - **Vista previa**: "Archivo" shows the first 20 lines as they come, in `font-mono`, with their line numbers;
   the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
   "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
-  category; a line that fails shows its reason (as Bad rows, below). Cells never wrap; the region scrolls on
+  category; a line that fails shows its reason (as Bad rows, below). While Fecha, Descripción or Montos has no column, "Archivo" still
+  follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
+  descripción y monto."; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
   both axes.
 - **Preparar revisión** (primary) calls `import_stage`; the format is saved only once the review is ready, so a cancelled
   or refused reading leaves no format behind. "Actualizar «{nombre}»" sends the saved format's id with the changed columns, and a refused
@@ -305,10 +310,12 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
   first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
   (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…".
-- Choosing one calls `import_category_resolve`: every row with that name takes it and the format remembers it, for the
-  sides (charges, credits or both) the name still has in the panel.
+- Choosing one calls `import_category_resolve`: every row with that name takes it, for the
+  sides (charges, credits or both) the name still has in the panel, except those whose category the user chose ("Elegida por ti").
+- **The format remembers the names at Commit**, not before, judged by the account the import has then. A review that is discarded, or
+  prepared again with another account, leaves none.
 - **Not remembered** when the format is "Hogar" and the account is not fully shared (`shared_full`): the names serve this import only,
-  because a "Hogar" format takes its names to the other Mac (owner, 2026-12-24). The panel then says, under its heading, "Sirven solo para
+  because a "Hogar" format takes its names to the other Mac (DEC-509). The panel then says, under its heading, "Sirven solo para
   esta importación: el formato es del hogar y la cuenta no se comparte completa."
 - The rows that take a choice show "Archivo" as their source.
 - A name used by rows of both signs says so ("14 cargos y 2 abonos"). An expense category fits all of them: the credits become
@@ -493,6 +500,11 @@ movimiento nuevo"; they are drawn here to place them.
   Rust expects), and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
   the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
   *(proposed: direction of a corrected amount)*.
+- **After a correction** of Fecha, Monto or Cuota is saved, Rust looks for duplicates, transfers and cuotas for that row as when the
+  review was prepared. With none, what the user chose in the same save stands. With any, that choice is not taken: the row gets what
+  Rust would have proposed, and the dialog stays open, also after "Guardar y ver la siguiente", with the line "Con este cambio, la fila
+  se parece a algo que ya existe. Revisa qué hacer." (`role="status"`) above Qué hacer and focus on its chosen option, else the first.
+  The next save is final *(proposed: look again after a correction)*.
 - **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
 
 | Reason | es-CL | en |
@@ -520,12 +532,13 @@ category, the source line reads "Elegida por ti" and "Crear regla…" is the way
 - **`committed`:** the app goes to Importar, the new row's "Deshacer…" has focus and a toast says "Se importaron {n}
   movimientos" with "Deshacer", which opens the undo preview (MASTER §7.2).
 - **`needs_review`** (recorded data changed since the review was prepared: a candidate edited or deleted, a transaction recorded
-  since that matches a row about to be created, by hand or by another import, a
+  since that matches a row about to be created, by hand or by another import, unless the user was already shown that match for that row, a
   category or account archived, a cuota or recurring item already paid): nothing was written. The table comes
   back on "Por resolver" with a form-level alert: "Tus datos cambiaron mientras revisabas. {n} filas necesitan
   que elijas de nuevo; no se importó nada."
 - **What changed was a budget** (workbook): the alert reads "Cambiaron presupuestos mientras revisabas; no se importó nada." with
-  "Ver planilla", and no row count when no row went back; the filter stays as it was. When rows went back too, both texts show, the
+  "Ver planilla", and no row count when no row went back; a workbook label whose category or savings account was archived counts as
+  this, and the workbook page shows which one; the filter stays as it was. When rows went back too, both texts show, the
   rows' first.
 - **What changed was only the account, archived:** the alert reads "No se importó nada.", the archived-account notice shows with it
   and no row count, and the filter stays as it was.
@@ -651,6 +664,7 @@ Strings already given in both languages above are not repeated.
 | not in file | No viene | Not in the file |
 | account | Cuenta | Account |
 | preview | Vista previa: Archivo / Resultado | Preview: File / Result |
+| no result yet | Elige las columnas de fecha, descripción y monto. | Choose the date, description and amount columns. |
 | save format | Guardar este formato | Save this format |
 | name / scope | Nombre / Alcance | Name / Scope |
 | update format | Actualizar «{nombre}» | Update “{name}” |
@@ -665,8 +679,10 @@ Strings already given in both languages above are not repeated.
 | cuota field | Cuota | Installment |
 | no date | Escribe una fecha. | Enter a date. |
 | no amount | Escribe un monto. | Enter an amount. |
+| match after a correction | Con este cambio, la fila se parece a algo que ya existe. Revisa qué hacer. | With this change, the row looks like something that already exists. Check what to do. |
 | signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |
-| private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre, sus columnas y las categorías que recuerda. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name, its columns and the categories it remembers. |
+| private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name and columns. |
+| format remembers names | Este formato recuerda {n} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas. | This format remembers {n} names from your files. With “Household”, your partner will be able to see them, along with its name and columns. |
 | names not remembered | Sirven solo para esta importación: el formato es del hogar y la cuenta no se comparte completa. | They are used for this import only: the format is the household's and the account isn't fully shared. |
 | no direction | Elige si es cargo o abono. | Choose whether it is a charge or a credit. |
 | account placeholder | Elige… | Choose… |
@@ -840,6 +856,7 @@ Strings already given in both languages above are not repeated.
 | category set | Categoría puesta en {n} fila. | Category set on {n} row. |
 | undo created | Se elimina {n} movimiento creado por la importación. | {n} transaction created by the import is deleted. |
 | undo edited | {n} de ellos lo editaste después; también se elimina. | You edited {n} of them later; it is deleted too. |
+| format remembers names | Este formato recuerda {n} nombre de tus archivos. Con «Hogar», tu pareja podrá verlo, junto con su nombre y sus columnas. | This format remembers {n} name from your files. With “Household”, your partner will be able to see it, along with its name and columns. |
 | undo merged | {n} movimiento que ya tenías se queda y vuelve a como estaba, salvo lo que cambiaste después. | {n} transaction you already had stays and goes back to how it was, except what you changed later. |
 | undo recurring | {n} recurrente vuelve a quedar pendiente: {nombres}. | {n} recurring item goes back to unpaid: {names}. |
 | undo other import | {n} movimiento también está unido a otra importación ({archivo}); se elimina igual. | {n} transaction is also merged into another import ({file}); it is deleted anyway. |
@@ -926,7 +943,7 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
 ## Late results
 
 - **File chosen, user left:** the answer never navigates; the toast's "Abrir" does (above). R7.
-- **Column fields changed quickly:** `import_preview` is asked 300 ms after the last change; only the answer for the
+- **Column fields changed quickly:** `import_preview` is asked 300 ms after the last change, with what is chosen so far; only the answer for the
   current fields shows (R9). The previous preview stays, `aria-busy`, until then, as the installment preview does (override of R9, for the same reason).
 - **Filter changed twice:** only the last filter's rows show (R9); the table swaps to "Cargando…" (R9).
 - **A page of rows still loading while scrolling:** the rows not yet there keep their height with "Cargando…" in

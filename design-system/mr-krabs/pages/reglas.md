@@ -46,7 +46,7 @@ Reglas de movimientos
   de $5.000 a $20.000 → Hogar, nota «Y», estado Pendiente".
 - **Order** (DEC-508): the user orders one list; for each of category, note and status the first
   rule that matches and sets it wins. Stages are stored but not shown. A hint above the list says "La primera regla que calza gana."
-  A new rule goes first (owner, 2026-12-24); one that is edited keeps its place. The row menu has
+  A new rule goes first (DEC-509); one that is edited keeps its place. The row menu has
   "Subir" and "Bajar", also ⌥↑ and ⌥↓ (as Categorías).
 - **Row menu:** "Editar…", "Subir", "Bajar", "Activar" or "Desactivar", "Aplicar a movimientos…", "Eliminar…".
 - A rule kept from an older version that sets a payee shows "Beneficiario: {nombre} (no se usa)" and keeps it when
@@ -91,7 +91,7 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
   preset follows the conditions until the user touches it. The line under it: "Hogar: tu
   pareja también la usa y ve su texto." While "Hogar" is chosen and a condition names a `private` account, this warning takes that line's
   place, also when editing: "Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla."
-  (`TriangleAlert`, `warning`, `role="status"`; several accounts are joined by commas). It does not block (owner, 2026-12-24).
+  (`TriangleAlert`, `warning`, `role="status"`; several accounts are joined by commas). It does not block (DEC-509).
 - `VALIDATION` shows under the condition or field Rust names: "Escribe un texto.", "La expresión no es válida.", "El
   primer monto debe ser menor.", "Está archivada; elige otra opción". No condition: "Agrega al menos una condición."; nothing
   to set: "Elige al menos una cosa que cambiar."
@@ -136,7 +136,8 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 
 - Grouped by saved format (`text-xs font-medium text-muted-foreground` caption with its scope): "«{nombre en el archivo}» →
   {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; it lists expense categories only unless the
-  side is "abonos", which takes both kinds) and "Olvidar"
+  side is "abonos", which takes both kinds; for a savings name, savings and investment accounts, and in a "Hogar" format only fully shared
+  ones, DEC-509) and "Olvidar"
   (row menu, no confirmation: next time the name is asked again). Deleting affects future imports only (DEC-505).
 
 ### Sugerencias ignoradas

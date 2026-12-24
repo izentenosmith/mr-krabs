@@ -68,7 +68,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   importar.md's "Crea una cuenta para importar.". The account and the budgets' scope can be changed later from the page's
   "Más acciones" → "Cambiar cuenta o ámbito…", this same dialog without Año, titled "Cuenta y ámbito", with "Guardar". It sends what
   changed in one `import_workbook_update`; a failure shows in the dialog, which stays open. A changed account prepares the rows again: the choices on this page stay, those made in the
-  review are lost, and once the review has been opened the dialog says "La revisión se prepara de nuevo y se pierde lo que elegiste."
+  review are lost, and when there are any (`hasChoices`) the dialog says "La revisión se prepara de nuevo y se pierde lo que elegiste."
   under Cuenta. "Cambiar año…" asks for the
   year and the file (importar.md, "Reading an open review again").
 - **Header row:** title "Planilla {año}", the actions menu (those two and "Descartar…"), and the primary
@@ -77,7 +77,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - Five cards *(proposed: workbook page layout)* in that order. Every change is saved at once with
   `import_workbook_update`; there is no save button. The page opens again as it was left, with a Tipo whose Va a is not chosen yet included. The page can be left and is in "Sin terminar", where
   "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed (saved with `import_workbook_update`).
-- **A row without a target closes the review again.** When a change here leaves one that blocks, Rust takes that mark back:
+- **A row without a target closes the review again.** When a change here leaves one that blocks, or its category or account is
+  archived elsewhere (States), Rust takes that mark back:
   "Continuar" and the review's address lead to this page until every row is matched and "Revisar movimientos" is pressed, and
   `import_commit` is refused meanwhile. The choices made in the review stay.
 
@@ -86,11 +87,11 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - One row per label of the workbook, unmatched ones first, then the file's order. **Tipo** (Gasto, Ingreso,
   Ahorro) is preset by Rust and can be changed (FR-IM-06). **Va a** is a category of that kind (DEC-55 groups, with
   "Crear categoría…" as the list's last option, opening importar.md's dialog with "Tipo" fixed to the row's; created, it is chosen) or, for Ahorro, a savings or investment account: those rows become
-  transfers from the row's account and never expenses. What Va a says is remembered for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
+  transfers from the row's account and never expenses. What Va a says is remembered at Commit for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
   format named "Planilla del hogar" that Importar lists with the others *(proposed: the workbook is a saved format)*. It starts as "Hogar", or as "Solo en este Mac" when
   Cuenta por defecto is personal (DEC-504 Q11), and its scope is changed there.
   While it is "Hogar", a label is not remembered when its Cuenta, or the account in its Va a, is not fully shared (`shared_full`): the
-  choice serves this import only (owner, 2026-12-24), and "Solo en esta importación" shows under Va a (`text-xs text-muted-foreground`).
+  choice serves this import only (DEC-509), and "Solo en esta importación" shows under Va a (`text-xs text-muted-foreground`).
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
 - A fourth Tipo, "No importar", leaves the label out, planned amounts included *(proposed: leave a workbook row out)*.
@@ -113,7 +114,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   (`text-xs text-muted-foreground`) because it moves to before the first movement, and today's balance, the same before and
   after (DEC-503 Q8, X-503). An account without an opening balance shows "Sin saldo inicial" before. The amounts are
   asked again after each change to Filas or Meses, keeping the old ones `aria-busy` (R9 a).
-- They count every row of the ticked months. Rows omitted or merged in the review change them, so the review of a
+- They count the rows Commit would create: those of the ticked months, without the ones omitted or merged in the review. The card
+  shows that each time it is read, and the review of a
   workbook shows "Saldo inicial de {cuenta}: {antes} → {después}" as one of its notices, or "Cambian {n} saldos
   iniciales" with the link "Ver planilla" when there are several.
 
@@ -122,7 +124,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - "{n} montos llenan meses vacíos.", not shown at zero. Then only the conflicts, both amounts side by side; Mr Krabs' own is chosen until
   the user changes it (DEC-503). Equal amounts are not a conflict.
 - **Labels with the same Va a are added up**, month by month: the sum is the one planned amount of that category, both to fill a month and
-  beside Mr Krabs' own (owner, 2026-12-24). Each such category has a line after the "llenan meses vacíos" one and before the conflicts, with Rust's total: "{categoría}: se suman
+  beside Mr Krabs' own (DEC-509). Each such category has a line after the "llenan meses vacíos" one and before the conflicts, with Rust's total: "{categoría}: se suman
   {filas} ({total} en {n} meses)."
 - With more than one conflict, "Usar en todos:" with "Mr Krabs" and "Planilla" above the table sets every row
   *(proposed: choose one side for all)*.
@@ -137,9 +139,14 @@ Listed as not imported, with the months it covers and its total from Rust (DEC-5
 importar.md's, with these differences:
 
 - The summary line names the year instead of the period: "Planilla 2026"; its "Cambiar" is "Ver planilla", a link back
-  to this page. Going back loses nothing by itself. A change here affects only the rows of that label or month: unticked, they leave the
-  review; with another Cuenta, their duplicates and transfers are looked for again and those choices are asked again; with another Va a,
-  they take the new category unless the user chose theirs ("Elegida por ti").
+  to this page. Going back loses nothing by itself. A change here affects only the rows of that label or month: unticked, or with
+  "No importar", they leave the review. With another Tipo, another Cuenta or another savings account they are prepared again as if they
+  had just been read, and nothing chosen for them in the review stays: a label changed to Ahorro leaves no expense behind. With another
+  category in Va a, they take it unless the user chose theirs ("Elegida por ti").
+- **Asked first** *(proposed: ask before redoing reviewed rows)*: while the review has choices (`hasChoices`), a change that prepares rows
+  again or takes them out opens an `AlertDialog`: "¿Cambiar «{nombre}»?" / "Se pierde lo que elegiste en sus filas en la revisión.", with
+  "Cancelar" and "Cambiar". {nombre} is the label or the month. Until "Cambiar", nothing is sent and the control keeps its value. A Tipo
+  already confirmed does not ask again when its empty Va a is chosen.
 - The table adds the account to Descripción's second line when it is not the default one, and the row dialog has "Cuenta" for a
   new transaction, so one movement can go to another account than its label's (DEC-503). Its duplicates are looked for again.
 - There is no closing balance to compare, and no notice about rows before the opening balance; the opening-balance notice takes its place.
@@ -147,7 +154,8 @@ importar.md's, with these differences:
   without the part that is zero. The toast does the same: "Se
   importaron {n} movimientos y {m} presupuestos" or "Se importaron {m} presupuestos".
 - In Importar's history the counts add "{n} presupuestos"; the period is the year.
-- **Undo** (importar.md's preview) adds the lines "{n} saldos iniciales vuelven a como estaban, salvo los que cambiaste después."
+- **Undo** (importar.md's preview) adds the lines "A {n} saldos iniciales se les devuelve lo que movió esta importación."
+  (the amount goes back whatever changed since, in any order of undoing; the date only if nothing changed it since, DEC-509)
   and "{n} presupuestos
   vuelven a como estaban, salvo los que cambiaste después."
 
@@ -163,6 +171,10 @@ before Commit (DEC-503).
   encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar." Nothing is kept.
 - **Not yet available:** the Hourglass block replaces the cards; the primary is disabled.
 - **Load error:** `ErrorAlert` with an outline "Reintentar", one for the page (one read feeds the five cards).
+- **Archived elsewhere after it was chosen:** a label whose category or savings account is archived counts as a row without a target
+  (it blocks, and is listed with the unmatched ones), still names it and says "Está archivada; elige otra opción." under Va a. An archived
+  Cuenta says the same under Cuenta. An archived default account shows above the cards "La cuenta {cuenta} está archivada. Reactívala o
+  elige otra en «Cambiar cuenta o ámbito…»." (`role="alert"`). Choosing another, or reactivating it, clears the text.
 - **A change refused** (a category archived meanwhile): the select goes back to its last saved value and its message
   shows under it (MASTER §7.1).
 
@@ -224,7 +236,12 @@ before Commit (DEC-503).
 | imported budgets only | Se importaron {m} presupuestos | {m} budgets imported |
 | setup title | Cuenta y ámbito | Account and scope |
 | history budgets | {n} presupuestos | {n} budgets |
-| undo balances | {n} saldos iniciales vuelven a como estaban, salvo los que cambiaste después. | {n} opening balances go back to how they were, except those you changed later. |
+| undo balances | A {n} saldos iniciales se les devuelve lo que movió esta importación. | {n} opening balances get back what this import moved. |
+| redo title | ¿Cambiar «{nombre}»? | Change “{name}”? |
+| redo body | Se pierde lo que elegiste en sus filas en la revisión. | What you chose for its rows in the review is lost. |
+| redo confirm | Cambiar | Change |
+| archived target | Está archivada; elige otra opción. | It is archived; choose another option. |
+| archived default account | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Cambiar cuenta o ámbito…». | The account {account} is archived. Reactivate it or choose another in “Change account or scope…”. |
 | undo budgets | {n} presupuestos vuelven a como estaban, salvo los que cambiaste después. | {n} budgets go back to how they were, except those you changed later. |
 | year empty | La planilla no tiene datos para {año}. | The workbook has no data for {year}. |
 | sheets missing | No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar. | We couldn't find the twelve monthly sheets. Check that it is the household workbook. |
@@ -242,7 +259,7 @@ before Commit (DEC-503).
 | commit and imported, each part | {n} movimiento / {m} presupuesto | {n} transaction / {m} budget |
 | imported budgets only | Se importó {m} presupuesto | {m} budget imported |
 | history budgets | {n} presupuesto | {n} budget |
-| undo balances | {n} saldo inicial vuelve a como estaba, salvo que lo cambiaras después. | {n} opening balance goes back to how it was, unless you changed it later. |
+| undo balances | A {n} saldo inicial se le devuelve lo que movió esta importación. | {n} opening balance gets back what this import moved. |
 | undo budgets | {n} presupuesto vuelve a como estaba, salvo que lo cambiaras después. | {n} budget goes back to how it was, unless you changed it later. |
 
 ## Keyboard
@@ -259,7 +276,8 @@ before Commit (DEC-503).
   and nothing is kept.
 - The dialog back after a refusal: Año when the message is under it, else "Continuar". While the block shows and when cancelled:
   importar.md's rules.
-- "Crear categoría…" cancelled or created: that row's Va a.
+- "Crear categoría…" cancelled or created: that row's Va a. "¿Cambiar «{nombre}»?" cancelled or confirmed: the control that opened it.
+- Arriving from "Ver planilla" with a target archived: the first control that says so.
 - Arriving at the page: its title (R13). Arriving at the review from it: the review's title (R13); "Ver planilla" back
   to this page's title (R13).
 - Choosing Tipo, Va a or Cuenta keeps focus on that select. A row that is no longer unmatched keeps its place until

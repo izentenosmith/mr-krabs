@@ -56,12 +56,12 @@ Imported files are untrusted input.
 
 | Situation | Preselected |
 |---|---|
-| The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists, goes through matching as the first time *(proposed: recover an omitted line)* |
+| The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists or whose import was undone, goes through matching as the first time *(proposed: recover an omitted line)* |
 | One candidate at 80 or more | Merge |
 | Below 80, or several candidates | Nothing: the user chooses before Commit |
 | No candidate | New |
 
-A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one goes back to the user and nothing is written.
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. A row whose date, amount or cuota the user corrects is matched again when it is saved.
 
 **Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
 
@@ -78,7 +78,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 ## Owner, sharing and what syncs
 
 - The owner comes from the account. Rows start unshared; selected ones can be shared during the review (DEC-502).
-- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". One that names a private account starts as "Solo en este Mac", and choosing "Hogar" warns. A "Hogar" profile does not remember the names of an import whose account is not fully shared: they serve that import only. The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
+- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". One made from a personal account, or that names a private one, starts as "Solo en este Mac", and choosing "Hogar" warns; for a format, whenever it remembers any name (DEC-509). A "Hogar" profile does not remember the names of an import whose account is not fully shared: they serve that import only. Names are remembered at Commit, by the account the import has then. The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
 ## The household workbook (DEC-503)
 
@@ -95,7 +95,8 @@ All or nothing, after a preview, on the Mac that made the import:
 | Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since |
 | Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
-| Opening balances and budgets | Go back, unless they changed since |
+| Opening balances | The amount this import moved is given back, whatever changed since, so today's balance stays right in any order of undoing. The date goes back only if nothing changed it since; one the import created is removed if nothing changed it since (DEC-509) |
+| Budgets | Go back, unless they changed since |
 | A recurring item it marked paid | Unpaid again, unless it was paid or skipped later |
 | Categories, profiles and rules made along the way | Stay |
 
