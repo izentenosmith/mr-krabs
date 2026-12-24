@@ -1052,3 +1052,18 @@ async fn b2_abuse_a_schema_refusal_names_nothing_from_the_file() {
         assert!(!text.contains(leaked), "{leaked:?} in the refusal: {text}");
     }
 }
+
+/// N-904: planner statistics (`sqlite_stat1`) in a backup are a table the app never writes:
+/// it never runs ANALYZE → BACKUP_INVALID, live untouched.
+#[tokio::test]
+async fn b2_restore_refuses_planner_statistics() {
+    let (f, folder, header, src) = genuine_copy("b2-stat").await;
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[("stat.mrkbackup", "ANALYZE;")],
+    )
+    .await;
+}

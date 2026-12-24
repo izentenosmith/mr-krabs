@@ -266,7 +266,7 @@ impl Store {
     /// Whether this database's tables and indexes are exactly what the first N migrations
     /// build on an empty database, N being its own `user_version` (DEC-925). Compared by type,
     /// name, table and normalized definition, so columns, types, defaults and every constraint
-    /// count. SQLite's own `sqlite_*` objects are not the app's and are left out.
+    /// count, and so do SQLite's own tables (N-904).
     pub fn schema_matches_migrations(&self) -> Result<bool> {
         let version = self.schema_version()?;
         if version > Self::latest_version() {
@@ -324,12 +324,12 @@ impl Store {
     }
 }
 
-/// Every schema object with a definition, minus SQLite's own, as (type, name, table,
-/// normalized definition), sorted.
+/// Every schema object with a definition, as (type, name, table, normalized definition),
+/// sorted. SQLite's own tables count too: `sqlite_sequence` comes with the migrations'
+/// AUTOINCREMENT tables, and `sqlite_stat*` never comes from the app (N-904: no ANALYZE).
 fn schema_objects(conn: &Connection) -> Result<Vec<[String; 4]>> {
     let mut stmt = conn.prepare(
-        "SELECT type, name, tbl_name, sql FROM sqlite_master \
-         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL \
          ORDER BY type, name",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -443,10 +443,10 @@ mod tests {
             s.connection().execute_batch(edit).unwrap();
             assert!(!s.schema_matches_migrations().unwrap(), "{edit}");
         }
-        // SQLite's own bookkeeping tables are not the app's schema.
+        // N-904: the app never runs ANALYZE, so planner statistics are an extra table too.
         let s = migrated();
         s.connection().execute_batch("ANALYZE;").unwrap();
-        assert!(s.schema_matches_migrations().unwrap());
+        assert!(!s.schema_matches_migrations().unwrap(), "ANALYZE");
     }
 
     /// A store at an older schema version, built with the same runner as `migrate()`.

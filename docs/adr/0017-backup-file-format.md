@@ -31,9 +31,10 @@ read, so it has to be useless without a secret the owner holds.
   3. check, in order: SQLite magic, `user_version` ≤ the latest, header agreement,
      `integrity_check`, `foreign_key_check`, no triggers or views, and (DEC-925, M9 B2) a
      schema that is exactly what the first `user_version` migrations build: the same tables and
-     indexes with the same normalized definitions, so the same columns, types and constraints
-     (SQLite's own `sqlite_*` objects aside). `integrity_check` validates rows only against the
-     copy's own constraints, so this is what makes them the app's;
+     indexes with the same normalized definitions, so the same columns, types and constraints.
+     SQLite's own tables count too: the app never runs ANALYZE, so `sqlite_stat*` is refused
+     (N-904). `integrity_check` validates rows only against the copy's own constraints, so this
+     is what makes them the app's;
   4. migrate the copy forward;
   5. then copy the live database to `mrkrabs.pre-restore-<UTC timestamp with ms>Z.sqlite`
      (newest 3 kept), close it, remove its `-wal`/`-shm`, rename the copy over it atomically,
