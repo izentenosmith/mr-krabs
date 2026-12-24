@@ -464,7 +464,7 @@ impl App {
                 .as_ref()
                 .map(|r| r.shares.as_slice())
                 .unwrap_or_default();
-            let (kept, added) = share_writes(&id, &currency, old, weights);
+            let (updated, added) = share_writes(&id, &currency, old, weights);
             let vis = self.legs_visibility(&legs)?;
             self.store.write(|w| {
                 if existing.is_some() {
@@ -478,12 +478,7 @@ impl App {
                 for p in &new_participants {
                     w.insert_participant(p)?;
                 }
-                // Removed people go first, so the live-row unique index never sees two.
-                for s in kept
-                    .iter()
-                    .filter(|s| s.deleted)
-                    .chain(kept.iter().filter(|s| !s.deleted))
-                {
+                for s in &updated {
                     w.update_rule_share(s, vis)?;
                 }
                 for s in &added {
@@ -1359,7 +1354,8 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
 /// How a rule's stored weights become `weights` (an edit replaces the split, DEC-203 Q11 (2)):
 /// a person already there keeps their row, rewritten in place with the new weight and the
 /// rule's currency; a person no longer there is soft-deleted; a new one gets a new row.
-/// Answers the rows to update (deleted ones included) and the rows to insert.
+/// Answers the rows to update, the removed ones first so the live-row unique index never sees
+/// two rows for a person, and the rows to insert.
 fn share_writes(
     rule_id: &str,
     currency: &str,
@@ -1389,11 +1385,15 @@ fn share_writes(
             None => added.push(row(new_id())),
         }
     }
-    kept.extend(by_person.into_values().map(|s| RuleShareRow {
-        deleted: true,
-        ..s.clone()
-    }));
-    (kept, added)
+    let mut updated: Vec<RuleShareRow> = by_person
+        .into_values()
+        .map(|s| RuleShareRow {
+            deleted: true,
+            ..s.clone()
+        })
+        .collect();
+    updated.extend(kept);
+    (updated, added)
 }
 
 /// The row a rule is stored as (`auto_post` stays 0, DEC-100).
