@@ -4,7 +4,7 @@
 //!
 //! Types that hold a file's text or an amount have no `Debug`: neither may reach a log (DEC-504).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use mrk_money::{CurrencyCode, Money};
 
@@ -58,6 +58,13 @@ pub enum Seen {
     Skipped,
 }
 
+impl Line {
+    /// Already imported, and the user didn't bring it back.
+    fn is_skipped(&self) -> bool {
+        self.seen == Some(Seen::Imported) && self.held.is_none()
+    }
+}
+
 /// What the user's choice for a row points to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Held {
@@ -99,7 +106,8 @@ pub enum EntryType {
 pub struct RecordedSide {
     pub account_id: String,
     pub amount: Money,
-    /// A line of an earlier statement already wrote or joined it.
+    /// Another line already accounts for it: one of an earlier statement, or one under review
+    /// that was already imported.
     pub is_used: bool,
 }
 
@@ -133,7 +141,7 @@ pub struct RecordedCuota {
     pub due_month: String,
     /// The purchase's text.
     pub text: String,
-    /// A line of an earlier statement was already recognised as it.
+    /// A line of an earlier statement was already recognised as it, or created its purchase.
     pub is_used: bool,
 }
 
@@ -348,7 +356,8 @@ impl Review<'_> {
             self.drop_explained_sides(i, all, &winners);
             all.truncate(MAX_CANDIDATES);
             // Only a line that is nothing else can pay an item (N-508).
-            if all.is_empty() && self.propose_unmatched(self.lines[i]) == NEW {
+            let l = self.lines[i];
+            if all.is_empty() && !l.is_skipped() && self.propose_unmatched(l) == NEW {
                 *all = self.find_items(i);
             }
         }
@@ -377,8 +386,7 @@ impl Review<'_> {
     fn find(&self, i: usize) -> Vec<Found> {
         let l = self.lines[i];
         let has_file = |a: &AccountFacts| !a.is_app_owned;
-        if l.seen == Some(Seen::Imported) || !self.accounts.get(&l.account_id).is_some_and(has_file)
-        {
+        if l.is_skipped() || !self.accounts.get(&l.account_id).is_some_and(has_file) {
             return Vec::new();
         }
         let cuotas = self.find_cuotas(i);
@@ -442,9 +450,9 @@ impl Review<'_> {
                 let is_partial = cuota.total < total && (has_word || is_due_with(cuota));
                 (cuota.total == total || is_partial).then_some((!has_word, c))
             })
-            .take(MAX_CANDIDATES)
             .collect();
         found.sort_unstable();
+        found.truncate(MAX_CANDIDATES);
         let taken = |c: usize| {
             if self.cuotas[c].is_used {
                 return Some(TakenBy::EarlierImport);
@@ -568,15 +576,16 @@ impl Review<'_> {
     }
 
     /// What row `i` asks for, ranked against the other rows: a recorded transaction by score, an
-    /// item by how close its date is, and the one cuota it is recognised as.
+    /// item by how close its date is, and the one cuota it is recognised as. A row that fits
+    /// several items is the user's to decide and takes none.
     fn wanted(&self, i: usize, found: &[Found]) -> Vec<(What, i64)> {
         let free = found.iter().filter(|f| f.taken.is_none());
         free.filter_map(|f| {
             let rank = match f.what {
                 What::Recorded(_) => i64::from(f.score?),
-                What::Item(r) => -self.item_days(r, self.lines[i]),
+                What::Item(r) if found.len() == 1 => -self.item_days(r, self.lines[i]),
                 What::Cuota(_) if self.recognised(i, found) == Some(f) => 0,
-                What::Cuota(_) | What::Convertible(_) | What::Staged(_) => return None,
+                _ => return None,
             };
             Some((f.what, rank))
         })
@@ -587,28 +596,34 @@ impl Review<'_> {
         winners.get(&slot(what, self.lines[i])) == Some(&Some(i))
     }
 
-    /// A recorded transfer this line joins already says what its other side is, so the staged row
-    /// of that account is not one more match.
+    /// A recorded transfer this line joins already says what its other side is, so a staged row
+    /// that can join it there is not one more match. One the user paired with this line stays.
     fn drop_explained_sides(&self, i: usize, all: &mut Vec<Found>, winners: &Winners<'_>) {
-        let explained: BTreeSet<&str> = all
+        let joined: Vec<usize> = all
             .iter()
             .filter_map(|f| match f.what {
                 What::Recorded(e) if self.takes(i, f.what, winners) => Some(e),
                 _ => None,
             })
             .filter(|e| self.entries[*e].is_transfer())
-            .flat_map(|e| &self.entries[e].sides)
-            .map(|s| s.account_id.as_str())
             .collect();
+        let is_explained = |s: usize| {
+            let other = self.lines[s];
+            joined.iter().any(|e| {
+                let mut sides = self.entries[*e].sides.iter();
+                sides.any(|side| side.account_id == other.account_id)
+                    && self.recorded_taken(other, *e).is_none()
+            })
+        };
         all.retain(|f| match f.what {
-            What::Staged(s) => !explained.contains(self.lines[s].account_id.as_str()),
+            What::Staged(s) => self.holds(s, self.lines[i]) || !is_explained(s),
             _ => true,
         });
     }
 
     fn propose(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
         let l = self.lines[i];
-        if l.seen == Some(Seen::Imported) {
+        if l.is_skipped() {
             return Proposal::Skip;
         }
         // The user already said on the other side that the two are one transfer.

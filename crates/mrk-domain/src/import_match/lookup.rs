@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use mrk_money::{CurrencyCode, Money};
 
 use super::{
-    AccountFacts, DUPLICATE_DAYS, Held, Line, MAX_CANDIDATES, RecordedCuota, RecordedEntry, Seen,
-    Slot, TRANSFER_DAYS, UnpaidItem, What, slot,
+    AccountFacts, DUPLICATE_DAYS, Held, Line, MAX_CANDIDATES, RecordedCuota, RecordedEntry,
+    TRANSFER_DAYS, UnpaidItem,
 };
 use crate::category::normalize_name;
 use crate::recurring::Date;
@@ -55,7 +55,7 @@ impl<'a> Index<'a> {
             }
         }
         for (i, l) in lines.iter().enumerate() {
-            if l.seen != Some(Seen::Imported) {
+            if !l.is_skipped() {
                 add(&mut staged, &l.account_id, l.amount, l.date, i);
             }
         }
@@ -201,14 +201,14 @@ pub(super) fn shared(a: &[String], b: &[String]) -> usize {
     a.iter().filter(|w| b.binary_search(w).is_ok()).count()
 }
 
-/// What the user's choices hold. Two holders are enough to name one that is not the asking row.
+/// What the user's choices hold, in every open review. Two holders are enough to name one that is not the asking row.
 pub(super) struct Choices<'a> {
-    sides: HashMap<Slot<'a>, Vec<&'a str>>,
+    /// By entry and account.
+    sides: HashMap<(usize, &'a str), Vec<&'a str>>,
     conversions: HashMap<usize, Vec<&'a str>>,
     rows: HashMap<&'a str, Vec<&'a str>>,
-    /// By cuota or rule, and review.
-    installments: HashMap<(&'a str, &'a str), Vec<&'a str>>,
-    rules: HashMap<(&'a str, &'a str), Vec<&'a str>>,
+    installments: HashMap<&'a str, Vec<&'a str>>,
+    rules: HashMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Choices<'a> {
@@ -231,16 +231,14 @@ impl<'a> Choices<'a> {
                         .iter()
                         .any(|s| s.account_id == l.account_id);
                     if joins {
-                        choices.sides.entry(slot(What::Recorded(e), l)).or_default()
+                        choices.sides.entry((e, &l.account_id)).or_default()
                     } else {
                         choices.conversions.entry(e).or_default()
                     }
                 }
                 Some(Held::Row(row)) => choices.rows.entry(row).or_default(),
-                Some(Held::Installment(id)) => {
-                    choices.installments.entry((id, &l.batch_id)).or_default()
-                }
-                Some(Held::Recurring(id)) => choices.rules.entry((id, &l.batch_id)).or_default(),
+                Some(Held::Installment(id)) => choices.installments.entry(id).or_default(),
+                Some(Held::Recurring(id)) => choices.rules.entry(id).or_default(),
                 Some(Held::Nothing) | None => continue,
             };
             if holders.len() < 2 {
@@ -251,7 +249,7 @@ impl<'a> Choices<'a> {
     }
 
     pub(super) fn side(&self, e: usize, l: &Line) -> Option<String> {
-        another(self.sides.get(&slot(What::Recorded(e), l)), l)
+        another(self.sides.get(&(e, l.account_id.as_str())), l)
     }
 
     pub(super) fn conversion(&self, e: usize, l: &Line) -> Option<String> {
@@ -263,11 +261,11 @@ impl<'a> Choices<'a> {
     }
 
     pub(super) fn installment(&self, id: &str, l: &Line) -> Option<String> {
-        another(self.installments.get(&(id, l.batch_id.as_str())), l)
+        another(self.installments.get(id), l)
     }
 
     pub(super) fn rule(&self, id: &str, l: &Line) -> Option<String> {
-        another(self.rules.get(&(id, l.batch_id.as_str())), l)
+        another(self.rules.get(id), l)
     }
 }
 
