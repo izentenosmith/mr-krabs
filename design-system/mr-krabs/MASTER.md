@@ -147,7 +147,8 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
   popover/menu `shadow-md`, dialog/sheet `shadow-lg`. Max two floating layers at once.
-- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · toast 100.
+- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · tooltip 60 ·
+  toast 100. A tooltip shows above the dialog it sits in *(approved, DEC-274)*.
 
 ---
 
@@ -253,7 +254,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
   column headers, above the first cut name; a row with a single cut name shows that name alone.
-  Escape closes it.
+  Escape closes it. Keyboard focus in a form field of the row (input, select) opens no tooltip,
+  so typing is never covered; the names show on hover *(approved, DEC-275)*.
 - **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
   category and account columns truncate first; the description column never goes below 9rem, so
   a few letters and "…" stay visible beside its marks.

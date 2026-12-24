@@ -31,7 +31,8 @@ describe("CutText", () => {
     cut.add(name).add(sub);
     render(<Row />);
     fireEvent.mouseOver(leafWith(name));
-    fireEvent.mouseEnter(screen.getByTestId("row"));
+    // A browser sends the row only mouseenter here; fireEvent.mouseEnter would add a mouseover on the row.
+    act(() => void screen.getByTestId("row").dispatchEvent(new MouseEvent("mouseenter")));
     expect(await screen.findByRole("tooltip", { name })).toBeInTheDocument();
     expect(screen.getAllByRole("tooltip")).toHaveLength(1);
   });
@@ -68,8 +69,8 @@ describe("CutText", () => {
     cut.add(name);
     render(<Row />);
     fireEvent.mouseOver(leafWith(name));
-    const tip = await screen.findByRole("tooltip", { name });
-    const box = tip.parentElement as HTMLElement;
+    await screen.findByRole("tooltip", { name });
+    const box = document.querySelector<HTMLElement>("[data-slot=tooltip-content], .bg-popover")!;
     expect(box.className).toMatch(/\bz-60\b/);
     expect(box.className).not.toMatch(/\bz-40\b/);
   });
