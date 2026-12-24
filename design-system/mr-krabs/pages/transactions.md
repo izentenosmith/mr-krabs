@@ -687,7 +687,7 @@ Monto         [     12.000] CLP
 
 ## List rows
 
-- As an expense row, on every list built on `TxRowDto` (Transacciones, card pages): the category, then after the description
+- As an expense row, on every list built on `TxRowDto` (today only Transacciones): the category, then after the description
   a `text-xs text-muted-foreground` "Devolución", which never truncates (as DEC-248's marks). The amount is `+` in
   `foreground` (MASTER §2), never `success`.
 - Reports do not change: a refund still lowers its category, and one larger than the spending still reads "crédito".
