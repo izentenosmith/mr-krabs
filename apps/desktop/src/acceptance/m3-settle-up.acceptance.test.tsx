@@ -1216,6 +1216,7 @@ describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in
   };
   /** Focus as the keyboard gives it: a key press first, so CutText reads it as keyboard focus (DEC-256). */
   const keyboardFocus = (el: HTMLElement) => {
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => el.focus());
   };
@@ -1261,7 +1262,10 @@ describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in
   it("AC6 Registrar reembolso: a cut share description shows its tooltip on hover and on keyboard focus of its checkbox", async () => {
     cut.add(long);
     await shown();
-    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
+    // Opened with the pointer: focus the dialog puts on its first checkbox is then not keyboard focus (DEC-256).
+    const open = reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/);
+    fireEvent.pointerDown(open);
+    fireEvent.click(open);
     const d = await dialog(/Registrar reembolso de Amiga Prueba/);
     const box = d.getByRole("checkbox", { name: new RegExp(long) });
     fireEvent.mouseOver(leafWith(long, box.closest("label")!));

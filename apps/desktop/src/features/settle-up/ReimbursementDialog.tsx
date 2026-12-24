@@ -5,6 +5,7 @@ import { z } from "zod";
 import { useTranslation } from "react-i18next";
 import type { AccountDto, ReceivableDto, ReimbursementInput } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { shareDescription } from "@/features/transactions/settlement";
 import { applyServerErrors, fieldMessage, firstServerField } from "@/lib/api-errors";
 
 import { livePersonal, memberById } from "./model";
@@ -104,7 +106,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
             <ul className="flex max-h-72 flex-col overflow-y-auto">
               {group.shares.map((s, i) => (
                 <li key={s.shareId}>
-                  <label className="flex h-9 items-center gap-3 text-sm">
+                  <label {...CUT_ROW} className="flex h-9 items-center gap-3 text-sm">
                     <input
                       id={`${partesId}-${i}`}
                       type="checkbox"
@@ -113,7 +115,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
                       {...register("shareIds")}
                     />
                     <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
-                    <span className="flex-1 truncate">{s.description}</span>
+                    <CutText className="flex-1">{shareDescription(t, s.description)}</CutText>
                     <span className="tabular-nums">{s.amount.display}</span>
                   </label>
                 </li>

@@ -27,6 +27,9 @@ export function settleDescription(
   return entry.participant ? t("settleUp.reimbursementDefault", { participant: entry.participant }) : "";
 }
 
+/** A friend's open share always belongs to a shared expense: a blank one reads "Gasto compartido" (DEC-273). */
+export const shareDescription = (t: TFunction, description: string) => settleDescription(t, description, { settlement: false, shared: true });
+
 export const participantsKey = ["participant", "list"] as const;
 
 /**
