@@ -547,6 +547,20 @@ export const esCL = {
       nobodyOption: "Nadie",
       shared: "Compartido",
     },
+    // pages/transactions.md "M5: refunds" (DEC-501, DEC-513)
+    refund: {
+      switch: "Es una devolución",
+      hint: "Te devolvieron dinero de un gasto: baja lo gastado en esa categoría.",
+      newTitle: "Nueva devolución",
+      editTitle: "Editar devolución",
+      mark: "Devolución",
+      clearsAttribution: "Al marcarla como devolución, se quita la atribución.",
+      reopensRecurring: "Al marcarla como devolución, {{name}} vuelve a quedar pendiente.",
+      stopsPaying: "Al marcarla como devolución, deja de pagar {{name}}.",
+      someRecurring: "un pago recurrente",
+      cannotShare: "Una devolución no se comparte; apaga Compartir para guardar.",
+      wrongCategory: "Elige una categoría de gasto.",
+    },
     member: {
       filter: "Miembro",
       all: "Todos",

@@ -76,6 +76,8 @@ export const schema = z
     inAmount: z.string(),
     /** Atribuir a (DEC-201 Q6): `""` = Nadie. */
     attributedMemberId: z.string(),
+    /** "Es una devolución" (DEC-501): a Gasto saved as a refund. Other types hide it and keep it. */
+    refund: z.boolean(),
   })
   .superRefine((v, ctx) => {
     for (const field of REQUIRED_BY_TYPE[v.type]) {
@@ -115,7 +117,11 @@ const EMPTY: Omit<TxFormValues, "type" | "date"> = {
   outAmount: "",
   inAmount: "",
   attributedMemberId: "",
+  refund: false,
 };
+
+/** Whether the form saves a refund: the switch counts on Gasto only. */
+export const isRefund = (v: Pick<TxFormValues, "type" | "refund">) => v.type === "expense" && v.refund;
 
 export function createDefaults(preset: TxPreset | undefined, budgetMode: BudgetMode | undefined, categoryOffered: boolean): TxFormValues {
   const type = preset?.type ?? preset?.kind ?? "expense";
@@ -131,11 +137,11 @@ export function createDefaults(preset: TxPreset | undefined, budgetMode: BudgetM
   };
 }
 
-/** An expense, income or transfer opened for editing (M1). */
+/** An expense, income, transfer or refund opened for editing (M1, M5). */
 export function editDefaults(initial: TxDetailDto, keepCategory: boolean): TxFormValues {
   return {
     ...EMPTY,
-    // A refund has no form until F1 (REQ-503); the core records none before it.
+    // A refund is a Gasto with its switch on (pages/transactions.md "M5: refunds").
     type: initial.kind === "opening_balance" || initial.kind === "refund" ? "expense" : initial.kind,
     accountId: initial.accountId,
     // Only a category the picker can show (an archived or missing one would be re-sent
@@ -149,6 +155,7 @@ export function editDefaults(initial: TxDetailDto, keepCategory: boolean): TxFor
     description: initial.description,
     memo: initial.memo,
     attributedMemberId: initial.attributedMemberId ?? "",
+    refund: initial.kind === "refund",
   };
 }
 
@@ -169,6 +176,16 @@ export interface HouseholdFields {
 export function toInput(v: TxFormValues, accounts: AccountDto[], household: HouseholdFields = {}): NewTxInput {
   const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? "";
   const text = { date: v.date, description: optional(v.description), memo: optional(v.memo) };
+  if (isRefund(v)) {
+    // Never shared or attributed (DEC-501).
+    return {
+      type: "refund",
+      accountId: v.accountId,
+      categoryId: v.categoryId,
+      amount: { amount: v.amount, currency: currencyOf(v.accountId) },
+      ...text,
+    };
+  }
   switch (v.type) {
     case "transfer":
       return {
