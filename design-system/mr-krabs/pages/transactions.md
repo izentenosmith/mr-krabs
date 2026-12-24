@@ -663,7 +663,7 @@ Monto         [     12.000] CLP
     Te devolvieron dinero de un gasto: baja lo gastado en esa categoría.
 ```
 
-- **"Es una devolución"** is a `Switch` under Monto, on **Gasto** only, off by default *(DEC-513)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
+- **"Es una devolución"** is a `Switch` under Monto, in Monto's column beside Fecha (N-522), on **Gasto** only, off by default *(DEC-513)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
   The line under it (`text-xs text-muted-foreground`, its `aria-describedby`) shows while it is on.
 - With it on, the title reads "Nueva devolución", or "Editar devolución", and Guardar sends the `refund` type.
 - **It cannot be shared or attributed** (DEC-501; DEC-201 Q6). Turning it on hides "Atribuir a" and clears it, with "Al
@@ -693,7 +693,6 @@ Monto         [     12.000] CLP
 
 ## States (MASTER §7.2)
 
-- `NOT_IMPLEMENTED` until F1 lands: the dialog's form-level message, its values kept.
 - `VALIDATION` under the field Rust names; an income category sent by an old form reads "Elige una categoría de gasto."
 - Loading, load error and empty are the dialog's and the list's own.
 
