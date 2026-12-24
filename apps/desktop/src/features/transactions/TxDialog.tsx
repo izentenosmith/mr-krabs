@@ -32,7 +32,8 @@ import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { alertMessage, initialSplit, partErrors, splitText, toSplitInput, wholeSplitMessage, type SplitState } from "./splitForm";
+import { initialSplit, splitText, toSplitInput } from "./splitForm";
+import { useSplitField } from "./useSplitField";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
 import {
@@ -139,8 +140,6 @@ export type HouseholdState =
 /** `split_preview`; one module-level function, so the debounce sees one identity. */
 export const askSplitPreview = (input: SplitPreviewInput) => api.split.preview(input);
 
-/** A split refusal's reason (`errors.field.<reason>` on `split`, K1). */
-const splitReason = (e: ApiError) => e.fields?.split?.replace(/^errors\.field\./, "");
 
 /** Options in order, consecutive ones of the same root inside one `<optgroup>`. */
 function CategoryOptionList({ options }: { options: CategoryOption[] }) {
@@ -452,27 +451,12 @@ function TxForm({
   );
   const participants = household?.status === "ready" ? household.participants : [];
   const membersWaiting = household?.status === "pending" || household?.status === "error";
-  const [split, setSplit] = useState<SplitState>(() => initialSplit(members, initial));
-  // The split the dialog opened with: its values come back when its mode is chosen again.
-  const [storedSplit] = useState(() => (initial?.split ? initialSplit(members, initial) : undefined));
-  // Members that answer after the dialog opened (app_bootstrap was pending) get their rows.
-  useEffect(() => {
-    setSplit((s) => {
-      const missing = members.filter((m) => !s.rows.some((r) => r.memberId === m.id));
-      if (missing.length === 0) return s;
-      const seeded = initialSplit(missing, initial).rows.filter((r) => r.memberId);
-      return { ...s, rows: [...s.rows, ...seeded] };
-    });
-  }, [members, initial]);
+  const splitField = useSplitField(members, (ms) => initialSplit(ms, initial));
+  const { split } = splitField;
   // Once Compartir was on, the switch stays on a type or account that can't share, until the
   // type or account changes again, so turning it off never removes the focused control.
   const [shareKept, setShareKept] = useState(false);
   const [typeError, setTypeError] = useState<string | null>(null);
-  // Form-level split messages (i18n keys): a whole-split refusal, or parts no longer on screen.
-  const [splitMessages, setSplitMessages] = useState<string[]>([]);
-  // A refused save's per-part errors (X-206), until the split changes; the bump moves focus.
-  const [savePartErrors, setSavePartErrors] = useState<Record<string, string>>({});
-  const [focusSplitError, setFocusSplitError] = useState(0);
   const [attributionCleared, setAttributionCleared] = useState(false);
   const typeGroup = useRef<HTMLFieldSetElement>(null);
   const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
@@ -501,27 +485,18 @@ function TxForm({
   }, [partsShown, shareable, personal, splitAmount, sourceId, source, split, payerId]);
   const splitPreview = useLivePreview(splitInput, previewSplit);
   // The preview's per-part refusal shows while it answers the split on screen.
-  const rowErrors = {
-    ...(splitPreview.status === "invalid" && !splitPreview.busy ? partErrors(splitPreview.fields, split, payerId) : {}),
-    ...savePartErrors,
-  };
-  // The split on screen now: a refusal answers the split that was sent, which may have changed.
-  const latestSplit = useRef(split);
-  latestSplit.current = split;
-  const changeSplit = (next: SplitState) => {
-    setSavePartErrors({});
-    setSplit(next);
-  };
+  const rowErrors = splitField.rowErrors(
+    payerId,
+    splitPreview.status === "invalid" && !splitPreview.busy ? splitPreview.fields : undefined,
+  );
 
   const toggleShare = (on: boolean) => {
     setShareKept(on || shareKept);
-    setSplitMessages([]);
-    setSavePartErrors({});
     if (on) {
       setAttributionCleared(getValues("attributedMemberId") !== "");
       setValue("attributedMemberId", "");
     } else setAttributionCleared(false);
-    setSplit((s) => ({ ...s, on }));
+    splitField.setOn(on);
   };
 
   const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete);
@@ -543,8 +518,7 @@ function TxForm({
     !(household?.status === "error" && mode === "create" && type === "expense" && householdSource);
 
   const validated = handleSubmit(async (v) => {
-    setSplitMessages([]);
-    setSavePartErrors({});
+    splitField.clearRefusal();
     if (membersBlockSave) return;
     // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
     const sourceField = sourceAccount(v);
@@ -556,33 +530,18 @@ function TxForm({
       await onSubmit(toInput(v, accounts, split.on ? { split: toSplitInput(split, payerId) } : {}));
     } catch (raw) {
       const error = ApiError.from(raw);
-      const reason = error.code === "VALIDATION" ? splitReason(error) : undefined;
-      const named = error.code === "VALIDATION" && split.on ? partErrors(error.fields, split, payerId) : {};
-      // Rust's indexes name the split that was sent: they map to rows only while it is on screen.
-      const latest = latestSplit.current;
-      // Same rows (a row removed and added again has a new key) and the same input.
-      const sentShown =
-        latest.on &&
-        Object.keys(named).every((key) => latest.rows.some((r) => r.key === key)) &&
-        JSON.stringify(toSplitInput(latest, payerId)) === JSON.stringify(toSplitInput(split, payerId));
-      const partKeys = [...new Set(Object.values(named).map(alertMessage))];
-      if (partKeys.length > 0 && sentShown) {
-        // A part Rust names: its message under its row, focus on its input (transactions.md Focus).
-        setSavePartErrors(named);
-        setFocusSplitError((n) => n + 1);
-      } else if (reason === "householdAccount") {
-        setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
-        setFocus(sourceField);
-      } else if (reason === "notAnExpense") {
-        setTypeError("errors.field.notAnExpense");
-        focusType();
-      } else if (partKeys.length > 0) {
-        // The split changed while saving: each part's message in the form, no focus move.
-        setSplitMessages(partKeys);
-      } else if (reason) {
-        // Whole-split refusals: the message in the form, focus stays on Guardar (transactions.md Focus).
-        setSplitMessages([wholeSplitMessage(reason)]);
-      } else if (
+      const onReason = (reason: string) => {
+        if (reason === "householdAccount") {
+          setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
+          setFocus(sourceField);
+        } else if (reason === "notAnExpense") {
+          setTypeError("errors.field.notAnExpense");
+          focusType();
+        } else return false;
+        return true;
+      };
+      if (splitField.refused(raw, split, payerId, { onReason })) return;
+      if (
         error.code === "CONFLICT" &&
         initial?.split &&
         // A reconciled entry's CONFLICT is its lock, not a reimbursed share (X-6 F1).
@@ -590,7 +549,7 @@ function TxForm({
         accounts.find((a) => a.id === initial.accountId)?.ownerMemberId !== source?.ownerMemberId
       ) {
         // DEC-210: moving to the other member's account is refused only for a reimbursed share.
-        setSplitMessages(["tx.split.ownerChangeRefused"]);
+        splitField.setMessages(["tx.split.ownerChangeRefused"]);
         setFocus("accountId");
       } else applyServerErrors(raw, setError, fieldMapFor(v.type));
     }
@@ -603,8 +562,7 @@ function TxForm({
     if (split.on && (type === "transfer" || type === "fx_exchange")) {
       e.preventDefault();
       // A new save: the previous save's split messages no longer answer anything.
-      setSplitMessages([]);
-      setSavePartErrors({});
+      splitField.clearRefusal();
       setTypeError("tx.split.typeCannotShare");
       focusType();
       return;
@@ -661,7 +619,7 @@ function TxForm({
       {partsShown && (
         <SplitEditor
           state={split}
-          onChange={changeSplit}
+          onChange={splitField.change}
           members={members}
           participants={participants}
           payerId={payerId}
@@ -671,9 +629,9 @@ function TxForm({
           waitingInstallments={waitingInstallments}
           waitingTotal={type === "installment_purchase" && preview.status === "ready" && preview.busy}
           preview={splitPreview}
-          stored={storedSplit}
+          stored={splitField.stored}
           rowErrors={rowErrors}
-          focusError={focusSplitError}
+          focusError={splitField.focusError}
         />
       )}
     </>
@@ -830,9 +788,9 @@ function TxForm({
         code={formState.errors.root?.server?.type as string | undefined}
         messageKey={formState.errors.root?.server?.message}
       />
-      {splitMessages.length > 0 && (
+      {splitField.messages.length > 0 && (
         <ErrorAlert>
-          {splitMessages.map((key) => (
+          {splitField.messages.map((key) => (
             <p key={key}>{splitText(t, key)}</p>
           ))}
         </ErrorAlert>

@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, type OccurrenceDto, type TxRowDto } from "@mr-krabs/api-client";
+import { ApiError, type MemberDto, type OccurrenceDto, type RuleSplitDto, type TxRowDto } from "@mr-krabs/api-client";
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { MemberDot } from "@/components/MemberDot";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
@@ -24,6 +26,9 @@ export interface PostDialogProps {
   /** "{cuenta} · {categoría}" or "{desde} → {hacia}" of the rule, when the page has it. */
   accountsText?: string;
   candidates: CandidatesState;
+  /** The rule's weights when it is shared (DEC-263), with the members that name them. */
+  split?: RuleSplitDto | null;
+  members?: MemberDto[];
   onCancel: () => void;
   /** Each rejects with the core's error when the dialog stays open; the caller closes it. */
   onPost: (amount: string, date: string) => Promise<void>;
@@ -47,6 +52,8 @@ export function PostDialog({
   occurrence,
   accountsText,
   candidates,
+  split,
+  members = [],
   onCancel,
   onPost,
   onLink,
@@ -167,6 +174,7 @@ export function PostDialog({
                   {accountsText} {t("recurring.postDialog.fromRule")}
                 </p>
               )}
+              {split && namesEveryone(split, members) && <WeightsLine split={split} members={members} />}
             </>
           )}
 
@@ -190,5 +198,34 @@ export function PostDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Whether every part of `split` has a name to show: a member the household lists, or a friend's. */
+const namesEveryone = (split: RuleSplitDto, members: MemberDto[]) =>
+  split.parts.every((p) => (p.memberId ? members.some((m) => m.id === p.memberId) : !!p.participantName));
+
+/**
+ * pages/recurring.md "Registrar a shared rule" (DEC-263): the rule's weights as Rust formats
+ * them, one part per person in `split.parts` order; weights only, never amounts. Plain text.
+ */
+function WeightsLine({ split, members }: { split: RuleSplitDto; members: MemberDto[] }) {
+  const { t } = useTranslation();
+  return (
+    <p {...CUT_ROW} className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 text-sm">
+      <span>{t("recurring.postDialog.weightsLabel")}</span>
+      {split.parts.map((p, i) => {
+        const member = p.memberId ? members.find((m) => m.id === p.memberId) : undefined;
+        const name = member?.displayName ?? p.participantName ?? "";
+        return (
+          <span key={p.memberId ?? p.participantId ?? i} className="inline-flex min-w-0 items-center gap-1">
+            {i > 0 && <span aria-hidden>{t("recurring.postDialog.weightsSeparator").trim()} </span>}
+            {member && <MemberDot color={member.color} />}
+            <CutText className="max-w-40">{name}</CutText>{" "}
+            <span className="whitespace-nowrap tabular-nums">{p.weight.display}</span>
+          </span>
+        );
+      })}
+    </p>
   );
 }

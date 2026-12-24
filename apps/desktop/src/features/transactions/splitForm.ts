@@ -1,5 +1,13 @@
 import type { TFunction } from "i18next";
-import type { FieldErrors, MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
+import type {
+  FieldErrors,
+  MemberDto,
+  RuleSplitDto,
+  ShareMode,
+  SplitInput,
+  SplitPreviewPartDto,
+  TxDetailDto,
+} from "@mr-krabs/api-client";
 
 import { fieldMessage, isStandalone } from "@/lib/api-errors";
 
@@ -41,26 +49,49 @@ const memberRow = (m: MemberDto, extra: Partial<SplitRow> = {}): SplitRow => ({
   ...extra,
 });
 
+/** No split yet: off, every member checked. */
+const offSplit = (members: MemberDto[]): SplitState => ({
+  on: false,
+  mode: "equal",
+  rows: members.map((m) => memberRow(m)),
+});
+
+/** One stored part as the editor seeds it: who, and the text its value field starts with. */
+interface StoredPart {
+  memberId?: string | null;
+  participantId?: string | null;
+  participantName?: string | null;
+  value: string;
+}
+
+/**
+ * A stored split, on: members checked when they hold a part, then each friend's row. A member
+ * holding no part starts with `absent` as their value.
+ */
+function storedSplit(members: MemberDto[], mode: ShareMode, parts: StoredPart[], absent = ""): SplitState {
+  const rows = members.map((m) => {
+    const part = parts.find((p) => p.memberId === m.id);
+    return memberRow(m, { included: !!part, value: part?.value ?? absent });
+  });
+  for (const p of parts) {
+    if (!p.participantId) continue;
+    rows.push({
+      key: `friend-${p.participantId}`,
+      participantId: p.participantId,
+      name: p.participantName ?? "",
+      included: true,
+      value: p.value,
+    });
+  }
+  return { on: true, mode, rows };
+}
+
 /** A new entry's split (off), or an edited entry's stored one (DEC-200 Q3: `equal` or `fixed`). */
 export function initialSplit(members: MemberDto[], detail?: TxDetailDto): SplitState {
   const split = detail?.split;
-  if (!split) return { on: false, mode: "equal", rows: members.map((m) => memberRow(m)) };
-  const valueOf = (amount: { display: string }) => (split.mode === "equal" ? "" : amount.display);
-  const rows = members.map((m) => {
-    const share = split.shares.find((s) => s.memberId === m.id);
-    return memberRow(m, { included: !!share, value: share ? valueOf(share.amount) : "" });
-  });
-  for (const s of split.shares) {
-    if (!s.participantId) continue;
-    rows.push({
-      key: `friend-${s.participantId}`,
-      participantId: s.participantId,
-      name: s.participantName ?? "",
-      included: true,
-      value: valueOf(s.amount),
-    });
-  }
-  return { on: true, mode: split.mode, rows };
+  if (!split) return offSplit(members);
+  const parts = split.shares.map((s) => ({ ...s, value: split.mode === "equal" ? "" : s.amount.display }));
+  return storedSplit(members, split.mode, parts);
 }
 
 /** Members first, the payer (the paying account's owner) before the other; then friends. */
@@ -164,4 +195,18 @@ export function wholeSplitMessage(reason: string) {
     default:
       return "errors.code.VALIDATION";
   }
+}
+
+/**
+ * A rule's split (pages/recurring.md "Split rules", DEC-202 Q8): off when the rule has none;
+ * else on, in the mode Rust derived from the weights, Porcentaje seeded with each weight's exact
+ * es-CL text (`weightText`, sent back as typed). Partes iguales checks the stored members.
+ */
+export function ruleSplitState(members: MemberDto[], split: RuleSplitDto | null | undefined): SplitState {
+  if (!split) return offSplit(members);
+  const percent = split.mode === "percent";
+  const parts = split.parts.map((p) => ({ ...p, value: percent ? p.weightText : "" }));
+  // A member the weights leave out (one who joined later) holds 0 %: an unchanged save resends
+  // the same weights rather than a part with no value (R1 F16).
+  return storedSplit(members, split.mode, parts, percent ? "0" : "");
 }

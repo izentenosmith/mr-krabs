@@ -197,7 +197,10 @@ already holds these tables; M3 adds one column (`account.system_role`).
   since a weight has no currency of its own. A shared rule has exactly one `account` template leg
   (a Gasto rule; a transfer or FX rule cannot be shared, `VALIDATION`), and when that leg's
   account changes, the shares' `currency_code` is rewritten with it
-  *(proposed, DEC-203)*.
+  *(proposed, DEC-203)*. A person's row is kept across edits and rewritten in place; a removed
+  person's row is soft-deleted, and deleting the rule soft-deletes its rows. Rows read back in the
+  order they were added (UUIDv7 ids). A rule whose weights are an equal split posts as Partes
+  iguales (REQ-216, DEC-264).
 - **Receivable accounts** (`account.system_role = 'receivable'`, migration `NNNN` — the number is
   assigned by the nexus at K1's gate). Core creates one "Por cobrar" `other_asset` account on first
   need **per owner + currency**, with the paying account's scope and owner, and is always
