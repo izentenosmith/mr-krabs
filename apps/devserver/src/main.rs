@@ -7,30 +7,76 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mr_krabs_core::{ApiError, App, ErrorCode, commands};
+use mr_krabs_core::{ApiError, App, ErrorCode, ImportControl, commands};
 use serde_json::Value;
 use tower_http::trace::TraceLayer;
 
 type Shared = Arc<Mutex<App>>;
 
+/// The app, and its imports' progress and cancel, which answer without waiting for it.
+#[derive(Clone)]
+struct Shell {
+    app: Shared,
+    imports: ImportControl,
+}
+
 pub fn router(app: Shared) -> Router {
+    let imports = app
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .import_control();
     Router::new()
         .route("/api/health", get(health))
         .route("/api/commands", get(list_commands))
         .route("/api/invoke/{command}", post(invoke))
+        .layer(middleware::from_fn(local_host_only))
         .layer(TraceLayer::new_for_http())
-        .with_state(app)
+        .with_state(Shell { app, imports })
 }
 
-async fn health(State(app): State<Shared>) -> Response {
-    run(&app, "app_health", Value::Object(Default::default()))
+/// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
+/// target): a page from another name that re-resolves to 127.0.0.1 (DNS rebinding) gets 403
+/// and runs nothing (Q-fx-rates-exchange-3). Browsers always send Host; a request without
+/// one is not a browser's and passes.
+async fn local_host_only(req: Request, next: Next) -> Response {
+    match req.headers().get(header::HOST).map(|h| h.to_str()) {
+        None => next.run(req).await,
+        Some(Ok(host)) if is_local_host(host) => next.run(req).await,
+        Some(_) => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+/// `name` or `name:port`, the name one of this machine's or `back`, any case.
+fn is_local_host(host: &str) -> bool {
+    let (name, rest) = match host.find(']') {
+        Some(end) if host.starts_with('[') => host.split_at(end + 1),
+        _ => host.split_at(host.find(':').unwrap_or(host.len())),
+    };
+    let port_ok = rest.is_empty()
+        || rest
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok
+        && ["localhost", "127.0.0.1", "[::1]", "back"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+async fn health(State(shell): State<Shell>) -> Response {
+    run(
+        shell,
+        "app_health".into(),
+        Value::Object(Default::default()),
+    )
+    .await
 }
 
 async fn list_commands() -> Json<&'static [&'static str]> {
@@ -38,20 +84,26 @@ async fn list_commands() -> Json<&'static [&'static str]> {
 }
 
 async fn invoke(
-    State(app): State<Shared>,
+    State(shell): State<Shell>,
     Path(command): Path<String>,
     body: Option<Json<Value>>,
 ) -> Response {
     let args = body
         .map(|Json(v)| v)
         .unwrap_or_else(|| Value::Object(Default::default()));
-    run(&app, &command, args)
+    run(shell, command, args).await
 }
 
-fn run(app: &Shared, command: &str, args: Value) -> Response {
-    let result = match app.lock() {
-        Ok(mut guard) => commands::dispatch(&mut guard, command, args),
-        Err(_) => Err(ApiError::internal("core lock poisoned")),
+async fn run(shell: Shell, command: String, args: Value) -> Response {
+    let result = match commands::while_running(&shell.imports, &command) {
+        Some(result) => result,
+        // Waiting for the app must not hold a worker: progress and cancel need one.
+        None => tokio::task::spawn_blocking(move || match shell.app.lock() {
+            Ok(mut guard) => commands::dispatch(&mut guard, &command, args),
+            Err(_) => Err(ApiError::internal("core lock poisoned")),
+        })
+        .await
+        .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
     };
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
@@ -61,11 +113,15 @@ fn run(app: &Shared, command: &str, args: Value) -> Response {
 
 fn status_for(code: ErrorCode) -> StatusCode {
     match code {
-        ErrorCode::Validation | ErrorCode::CurrencyMismatch | ErrorCode::UnbalancedEntry => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        ErrorCode::Validation
+        | ErrorCode::CurrencyMismatch
+        | ErrorCode::UnbalancedEntry
+        | ErrorCode::BackupPassphrase
+        | ErrorCode::BackupTooNew
+        | ErrorCode::BackupInvalid
+        | ErrorCode::ImportParse => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCode::NotFound | ErrorCode::UnknownCommand => StatusCode::NOT_FOUND,
-        ErrorCode::Conflict => StatusCode::CONFLICT,
+        ErrorCode::Conflict | ErrorCode::ImportCancelled => StatusCode::CONFLICT,
         ErrorCode::NotImplemented => StatusCode::NOT_IMPLEMENTED,
         ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -121,7 +177,19 @@ async fn shutdown_signal() {
 }
 
 #[cfg(test)]
+mod backup_acceptance;
+#[cfg(test)]
 mod journey;
+#[cfg(test)]
+mod journey_m2;
+#[cfg(test)]
+mod journey_m3;
+#[cfg(test)]
+mod journey_m4;
+#[cfg(test)]
+mod journey_support;
+#[cfg(test)]
+mod m5_contract_acceptance;
 
 #[cfg(test)]
 mod tests {
@@ -201,6 +269,118 @@ mod tests {
         assert_eq!(page["nextCursor"], Value::Null);
     }
 
+    /// F2 replaced the last M4 stub: `report_net_worth` is served over HTTP (REQ-49), and
+    /// NOT_IMPLEMENTED → 501 stays in `status_for`.
+    #[tokio::test]
+    async fn report_net_worth_is_served_over_http() {
+        let router = test_router();
+        let post = |name: &str, body: &str| {
+            Request::post(format!("/api/invoke/{name}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let created = router
+            .clone()
+            .oneshot(post(
+                "household_create",
+                r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let resp = router
+            .oneshot(post(
+                "report_net_worth",
+                r#"{"query":{"from":"2026-01","to":"2026-12","view":"combined"}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let nw = body_json(resp).await;
+        assert_eq!(nw["points"].as_array().unwrap().len(), 12);
+        assert_eq!(nw["isEmpty"], true);
+        assert_eq!(
+            status_for(ErrorCode::NotImplemented),
+            StatusCode::NOT_IMPLEMENTED
+        );
+    }
+
+    /// K2 replaced the last M3 stub: settle-up is served over HTTP (REQ-210), its writes refuse
+    /// unknown ids as client errors, and NOT_IMPLEMENTED → 501 stays in `status_for`.
+    #[tokio::test]
+    async fn settle_up_is_served_over_http() {
+        let clp = |amount: &str| serde_json::json!({ "amount": amount, "currency": "CLP" });
+        let post = |name: &str, body: String| {
+            Request::post(format!("/api/invoke/{name}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let router = test_router();
+        let created = router
+            .clone()
+            .oneshot(post(
+                "household_create",
+                r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#.to_owned(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let resp = router
+            .clone()
+            .oneshot(post("settle_up_summary", "{}".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(resp).await,
+            serde_json::json!({ "balances": [], "entries": [], "receivables": [] })
+        );
+        let writes = [
+            (
+                "settlement_create",
+                serde_json::json!({ "input": { "fromAccountId": "a", "toAccountId": "b",
+                    "amount": clp("7.500"), "date": "2026-12-21" } }),
+                ErrorCode::Validation,
+                "VALIDATION",
+            ),
+            (
+                "reimbursement_create",
+                serde_json::json!({ "input": { "participantId": "p", "shareIds": ["s"],
+                    "toAccountId": "a", "date": "2026-12-21" } }),
+                ErrorCode::NotFound,
+                "NOT_FOUND",
+            ),
+        ];
+        for (name, args, code, wire) in writes {
+            let resp = router
+                .clone()
+                .oneshot(post(name, args.to_string()))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), status_for(code), "{name}");
+            assert_eq!(body_json(resp).await["code"], wire, "{name}");
+        }
+        assert_eq!(
+            status_for(ErrorCode::NotImplemented),
+            StatusCode::NOT_IMPLEMENTED
+        );
+        let listed = body_json(
+            router
+                .oneshot(Request::get("/api/commands").body(Body::empty()).unwrap())
+                .await
+                .unwrap(),
+        )
+        .await;
+        for name in ["member_add", "settle_up_summary", "reimbursement_create"] {
+            assert!(
+                listed.as_array().unwrap().contains(&Value::from(name)),
+                "{name}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn lists_every_command() {
         let resp = test_router()
@@ -211,10 +391,21 @@ mod tests {
         let listed = body_json(resp).await;
         assert_eq!(listed.as_array().unwrap().len(), commands::COMMANDS.len());
         assert!(listed.as_array().unwrap().contains(&Value::from("tx_list")));
+        assert!(
+            listed
+                .as_array()
+                .unwrap()
+                .contains(&Value::from("report_net_worth"))
+        );
     }
 
     #[test]
     fn new_error_codes_map_to_http_statuses() {
+        assert_eq!(
+            status_for(ErrorCode::ImportParse),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(status_for(ErrorCode::ImportCancelled), StatusCode::CONFLICT);
         assert_eq!(status_for(ErrorCode::Conflict), StatusCode::CONFLICT);
         assert_eq!(
             status_for(ErrorCode::NotImplemented),
@@ -228,5 +419,63 @@ mod tests {
             status_for(ErrorCode::UnbalancedEntry),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+    }
+
+    fn household_create(host: Option<&str>) -> Request<Body> {
+        let mut req = Request::post("/api/invoke/household_create")
+            .header("content-type", "application/json");
+        if let Some(host) = host {
+            req = req.header("host", host);
+        }
+        req.body(Body::from(
+            r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
+        ))
+        .unwrap()
+    }
+
+    /// Q-fx-rates-exchange-3 (F2): a request naming another host (a DNS-rebinding page) is
+    /// refused with 403 and runs nothing; this machine's names and compose's `back` are served.
+    #[tokio::test]
+    async fn a_foreign_host_is_refused_and_runs_nothing() {
+        let app = test_router();
+        for host in [
+            "evil.example",
+            "evil.example:7878",
+            "localhost.evil.example",
+            "back.evil",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(household_create(Some(host)))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{host}");
+        }
+        // Nothing ran: the household is still to be created.
+        let resp = app
+            .clone()
+            .oneshot(household_create(Some("localhost:7878")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        for host in [
+            "localhost",
+            "127.0.0.1:7878",
+            "[::1]:7878",
+            "back:7878",
+            "LOCALHOST:5173",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::get("/api/health")
+                        .header("host", host)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{host}");
+        }
     }
 }

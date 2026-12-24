@@ -1,12 +1,16 @@
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AccountSummaryDto } from "@mr-krabs/api-client";
+import { Link } from "@tanstack/react-router";
+import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { errorCopyKey } from "@/lib/api-errors";
+import { focusPageTitle } from "@/lib/page-focus";
 import { cn } from "@/lib/utils";
 
 import { groupAccounts, type AccountGroupId } from "./groups";
@@ -21,9 +25,18 @@ export interface AccountsSidebarProps {
   state: SidebarState;
   showArchived: boolean;
   onToggleArchived: () => void;
-  onCreate: () => void;
+  /** With the button pressed: the page returns focus to it. */
+  onCreate: (opener: HTMLElement) => void;
   onEdit: (id: string) => void;
   onRetry: () => void;
+  /** The household's members: with two, a personal row shows its owner's mark (MASTER §5.1). */
+  members?: MemberDto[];
+  /**
+   * The lens the shown rows belong to. The list keeps its rows through a lens switch until the
+   * new lens answers (MASTER §5.1, an R9 exception); when that answer removes the row holding
+   * focus, focus moves to the page title.
+   */
+  shownView?: View;
 }
 
 /** Accounts section of the sidebar (MASTER §5.1). Shows `balance.display` as received. */
@@ -34,17 +47,54 @@ export function AccountsSidebar({
   onCreate,
   onEdit,
   onRetry,
+  members = [],
+  shownView,
 }: AccountsSidebarProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const section = useRef<HTMLElement>(null);
+  // Whether focus is in the list; a removed element moves focus to the body without a target.
+  const focusInside = useRef(false);
+  const lastView = useRef(shownView);
+  useLayoutEffect(() => {
+    if (lastView.current === shownView) return;
+    lastView.current = shownView;
+    if (focusInside.current && !section.current?.contains(document.activeElement)) {
+      focusInside.current = false;
+      focusPageTitle({ preventScroll: true });
+    }
+  }, [shownView]);
+  const initials = members.length === 2 ? memberInitials(members) : undefined;
+  const ownerOf = (id: string): Owner | undefined => {
+    const member = members.find((m) => m.id === id);
+    return member && initials ? { member, initial: initials.get(id)! } : undefined;
+  };
 
   return (
-    <section aria-labelledby={titleId} aria-busy={state.status === "loading" || undefined} className="flex flex-col gap-2">
+    <section
+      ref={section}
+      aria-labelledby={titleId}
+      aria-busy={state.status === "loading" || undefined}
+      className="flex flex-col gap-2"
+      onFocus={() => (focusInside.current = true)}
+      onBlur={(e) => {
+        if (e.relatedTarget) {
+          if (!section.current?.contains(e.relatedTarget)) focusInside.current = false;
+          return;
+        }
+        // To no element: a click on the page's background leaves the row in place (focus left the
+        // sidebar); a row the new lens removed is gone by then (focus is still the sidebar's).
+        const left = e.target;
+        queueMicrotask(() => {
+          if (left.isConnected) focusInside.current = false;
+        });
+      }}
+    >
       <div className="flex items-center justify-between px-2">
         <h2 id={titleId} className="text-muted-foreground text-xs font-medium">
           {t("accounts.title")}
         </h2>
-        <Button variant="ghost" size="icon" className="size-7" aria-label={t("accounts.new")} onClick={onCreate}>
+        <Button variant="ghost" size="icon" className="size-7" aria-label={t("accounts.new")} data-account-new onClick={(e) => onCreate(e.currentTarget)}>
           <PlusIcon />
         </Button>
       </div>
@@ -67,14 +117,21 @@ export function AccountsSidebar({
             <InboxIcon className="size-4" aria-hidden />
             {t("accounts.empty")}
           </p>
-          <Button variant="outline" size="sm" onClick={onCreate}>
+          <Button variant="outline" size="sm" onClick={(e) => onCreate(e.currentTarget)}>
             {t("accounts.new")}
           </Button>
         </div>
       )}
       {state.status === "ready" &&
         groupAccounts(state.accounts).map((group) => (
-          <AccountGroup key={group.id} id={group.id} accounts={group.accounts} onEdit={onEdit} />
+          <AccountGroup
+            key={group.id}
+            id={group.id}
+            accounts={group.accounts}
+            pageOf={(id) => cardPageOf(id, state.accounts)}
+            ownerOf={ownerOf}
+            onEdit={onEdit}
+          />
         ))}
 
       <Button
@@ -90,13 +147,27 @@ export function AccountsSidebar({
   );
 }
 
+/**
+ * The card page a credit card's row opens (cards.md Layout): its own, or for a linked USD
+ * section its CLP card's. `undefined` for an account that is not a card.
+ */
+function cardPageOf(id: string, accounts: AccountSummaryDto[]) {
+  const account = accounts.find((s) => s.account.id === id)?.account;
+  if (account?.kind !== "credit_card") return undefined;
+  return accounts.find((s) => s.account.linkedAccountId === id)?.account.id ?? id;
+}
+
 function AccountGroup({
   id,
   accounts,
+  pageOf,
+  ownerOf,
   onEdit,
 }: {
   id: AccountGroupId;
   accounts: AccountSummaryDto[];
+  pageOf: (id: string) => string | undefined;
+  ownerOf: (memberId: string) => Owner | undefined;
   onEdit: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -108,35 +179,106 @@ function AccountGroup({
       </p>
       <ul>
         {accounts.map(({ account, balance }) => (
-          <li key={account.id} className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2">
-            <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
-              <span className="truncate">{account.name}</span>
-              {account.scope === "personal" && (
-                <span className="text-scope-personal shrink-0">
-                  <UserIcon className="size-3.5" aria-hidden />
-                  <span className="sr-only">{t("accounts.personal")}</span>
-                </span>
-              )}
-              {account.isArchived && (
-                <span className="shrink-0">
-                  <ArchiveIcon className="size-3.5" aria-hidden />
-                  <span className="sr-only">{t("accounts.archived")}</span>
-                </span>
-              )}
-            </span>
-            <span className="text-sm tabular-nums">{balance.display}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={t("accounts.edit", { name: account.name })}
-              onClick={() => onEdit(account.id)}
-            >
-              <PencilIcon />
-            </Button>
-          </li>
+          <AccountRow
+            key={account.id}
+            account={account}
+            balance={balance}
+            page={pageOf(account.id)}
+            ownerOf={ownerOf}
+            onEdit={onEdit}
+          />
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * One account row (MASTER §5.1). A name that does not fit truncates with "…" and shows in full
+ * in a tooltip on row hover and on focus of the row's controls (DEC-247, `CutText`).
+ */
+function AccountRow({
+  account,
+  balance,
+  page,
+  ownerOf,
+  onEdit,
+}: AccountSummaryDto & {
+  page: string | undefined;
+  ownerOf: (memberId: string) => Owner | undefined;
+  onEdit: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <li {...CUT_ROW} className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2">
+      <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
+        {page ? (
+          <Link
+            to="/cards/$accountId"
+            params={{ accountId: page }}
+            className="focus-visible:ring-ring/50 min-w-0 rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
+          >
+            <CutText className="block">{account.name}</CutText>
+          </Link>
+        ) : (
+          <CutText>{account.name}</CutText>
+        )}
+        {account.scope === "personal" && account.ownerMemberId && (
+          <OwnerMark owner={ownerOf(account.ownerMemberId)} />
+        )}
+        {account.scope === "personal" && (
+          <span className="text-scope-personal shrink-0">
+            <UserIcon className="size-3.5" aria-hidden />
+            <span className="sr-only">{t("accounts.personal")}</span>
+          </span>
+        )}
+        {account.isArchived && (
+          <span className="shrink-0">
+            <ArchiveIcon className="size-3.5" aria-hidden />
+            <span className="sr-only">{t("accounts.archived")}</span>
+          </span>
+        )}
+      </span>
+      {/* An amount never truncates (DEC-247): the name gives way. */}
+      <span className="shrink-0 text-sm whitespace-nowrap tabular-nums">{balance.display}</span>
+      {/* Core creates and names "Por cobrar": it is never edited by hand (DEC-201 Q5). */}
+      {account.systemRole !== "receivable" && (
+        <Button
+          variant="ghost"
+          size="icon"
+          // No width until the row is hovered or holds focus, still a Tab stop (DEC-250):
+          // the name gets that space.
+          className="h-6 w-0 overflow-hidden opacity-0 group-focus-within:w-6 group-focus-within:opacity-100 group-hover:w-6 group-hover:opacity-100 focus-visible:opacity-100"
+          aria-label={t("accounts.edit", { name: account.name })}
+          data-account-edit={account.id}
+          onClick={() => onEdit(account.id)}
+        >
+          <PencilIcon />
+        </Button>
+      )}
+    </li>
+  );
+}
+
+interface Owner {
+  member: MemberDto;
+  initial: string;
+}
+
+/**
+ * A personal row's owner (MASTER §5.1): the dot, the initial as text, and "de {nombre}" for
+ * assistive tech, so identity is never colour alone (§2). Only with two members.
+ */
+function OwnerMark({ owner }: { owner: Owner | undefined }) {
+  const { t } = useTranslation();
+  if (!owner) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <MemberDot color={owner.member.color} />
+      <span aria-hidden className="text-muted-foreground text-xs font-medium">
+        {owner.initial}
+      </span>
+      <span className="sr-only">{t("accounts.ownedBy", { name: owner.member.displayName })}</span>
+    </span>
   );
 }

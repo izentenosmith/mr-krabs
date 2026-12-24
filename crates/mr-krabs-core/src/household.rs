@@ -1,10 +1,11 @@
 //! Onboarding and the app's start-up state (REQ-1): `household_create`, `app_bootstrap`,
-//! `settings_get`.
+//! `settings_get`, `settings_update`.
 
 use mrk_store::{HouseholdRow, MemberRow};
 
 use crate::api::{
-    BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberDto, SettingsDto,
+    BootstrapDto, BudgetMode, HouseholdDto, HouseholdInput, Locale, MemberColor, MemberDto,
+    SettingsDto, SettingsUpdateInput,
 };
 use crate::support::{Fields, command, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode, seed_catalogue};
@@ -60,7 +61,9 @@ impl App {
             let me = MemberRow {
                 id: new_id(),
                 display_name: my_name,
-                color: None,
+                // The creator holds `member_a`; `member_add` gives the partner `member_b`
+                // (X-200 b). Households created earlier keep a null colour until K1 writes it.
+                color: Some(wire(MemberColor::MemberA)),
             };
             let (categories, accounts) = seed_catalogue(&household)?;
             self.store.write(|w| {
@@ -77,6 +80,28 @@ impl App {
 
     pub fn settings_get(&self) -> Result<SettingsDto, ApiError> {
         command("settings_get", || settings_dto(&self.household_row()?))
+    }
+
+    /// Changes the household settings a patch names (an omitted field stays as it is) and
+    /// returns them. `budgetMode` is the default for new installment plans only: existing
+    /// plans keep their own (DEC-100 Q2). `NOT_FOUND` before onboarding.
+    pub fn settings_update(&mut self, input: SettingsUpdateInput) -> Result<SettingsDto, ApiError> {
+        command("settings_update", || {
+            let mut h = self.household_row()?;
+            let unchanged = h.budget_mode.clone();
+            if let Some(mode) = input.budget_mode {
+                h.budget_mode = wire(mode);
+            }
+            // The reply is built before the write, so a refusal writes nothing (F4).
+            let dto = settings_dto(&h)?;
+            if h.budget_mode != unchanged {
+                self.store.write(|w| {
+                    w.update_household_budget_mode(&h)?;
+                    Ok::<_, ApiError>(())
+                })?;
+            }
+            Ok(dto)
+        })
     }
 
     /// The household, or `NOT_FOUND` before onboarding.
@@ -115,6 +140,6 @@ fn member_dto(m: MemberRow) -> MemberDto {
     MemberDto {
         id: m.id,
         display_name: m.display_name,
-        color: m.color,
+        color: m.color.as_deref().and_then(MemberColor::from_stored),
     }
 }

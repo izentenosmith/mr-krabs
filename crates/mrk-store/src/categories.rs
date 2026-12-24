@@ -63,6 +63,8 @@ pub struct CategoryRow {
     pub parent_id: Option<String>,
     pub kind: String,
     pub name: String,
+    /// `mrk_domain::normalize_name(name)`; live siblings' keys are unique.
+    pub name_key: String,
     pub icon: Option<String>,
     pub is_archived: bool,
     pub sort_order: i64,
@@ -86,12 +88,16 @@ pub struct CategoryMergeWrite {
     pub from: String,
     pub into: String,
     pub reparent: Vec<String>,
+    /// Re-parented children whose own archived flag gets set: they were archived in effect
+    /// before the merge (DEC-63).
+    pub archive: Vec<String>,
     pub move_budget_lines: Vec<String>,
     /// `(target line id, new amount in minor units, absorbed line id)`.
     pub sum_budget_lines: Vec<(String, i64, String)>,
 }
 
-const CATEGORY_COLS: &str = "id, parent_id, kind, name, icon, is_archived, sort_order, deleted";
+const CATEGORY_COLS: &str =
+    "id, parent_id, kind, name, name_key, icon, is_archived, sort_order, deleted";
 
 fn category_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CategoryRow> {
     Ok(CategoryRow {
@@ -99,10 +105,11 @@ fn category_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CategoryRow> {
         parent_id: r.get(1)?,
         kind: r.get(2)?,
         name: r.get(3)?,
-        icon: r.get(4)?,
-        is_archived: r.get(5)?,
-        sort_order: r.get(6)?,
-        deleted: r.get(7)?,
+        name_key: r.get(4)?,
+        icon: r.get(5)?,
+        is_archived: r.get(6)?,
+        sort_order: r.get(7)?,
+        deleted: r.get(8)?,
     })
 }
 
@@ -166,10 +173,20 @@ impl Store {
         Ok(out)
     }
 
-    /// How many live postings, budget lines and child categories reference a category.
+    /// How many rows a merge would re-point (`apply_category_merge`): postings and recurring
+    /// postings (soft-deleted ones too, so a deleted transaction stays restorable), payee
+    /// defaults and rows of any import, plus live rule actions, remembered import
+    /// categories, budget lines and children. Ignored suggestions and the rest of a workbook
+    /// under review follow a merge but never ask for one (`delete_category` resets them).
+    /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT count(*) FROM posting     WHERE deleted = 0 AND category_id = ?1)
+            "SELECT (SELECT count(*) FROM posting                WHERE category_id = ?1)
+                  + (SELECT count(*) FROM recurring_rule_posting WHERE category_id = ?1)
+                  + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
+                  + (SELECT count(*) FROM rule_action             WHERE deleted = 0 AND category_id = ?1)
+                  + (SELECT count(*) FROM import_category_mapping WHERE deleted = 0 AND category_id = ?1)
+                  + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id))
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
             [id],
@@ -184,6 +201,25 @@ impl Store {
             tx.execute("UPDATE category SET deleted = 1 WHERE id = ?1", [id])?;
             Ok(())
         })?;
+        // An open workbook that named it goes back to "not chosen yet". Local-only: not logged.
+        const OPEN: &str = "category_id = ?1
+             AND batch_id IN (SELECT id FROM import_batch WHERE status = 'staged')";
+        tx.execute(
+            &format!("UPDATE import_label SET category_id = NULL WHERE {OPEN}"),
+            [id],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE import_budget_row SET category_id = NULL,
+                     decision = CASE decision WHEN 'accept' THEN 'pending' ELSE decision END
+                 WHERE {OPEN}"
+            ),
+            [id],
+        )?;
+        tx.execute(
+            "DELETE FROM ignored_suggestion WHERE category_id = ?1",
+            [id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -213,6 +249,9 @@ impl Store {
         for child in &m.reparent {
             set(&tx, "category", "parent_id", child, &m.into)?;
         }
+        for child in &m.archive {
+            set(&tx, "category", "is_archived", child, &true)?;
+        }
         for line in &m.move_budget_lines {
             set(&tx, "budget_line", "category_id", line, &m.into)?;
         }
@@ -227,32 +266,55 @@ impl Store {
             ("recurring_rule_posting", "rule_id"),
         ] {
             for (id, private) in rows_referencing(&tx, table, parent, &m.from)? {
-                let visibility = if private {
-                    Visibility::Private
-                } else {
-                    Visibility::Household
-                };
-                set_as(visibility, &tx, table, "category_id", &id, &m.into)?;
+                set_as(
+                    visibility_of(private),
+                    &tx,
+                    table,
+                    "category_id",
+                    &id,
+                    &m.into,
+                )?;
             }
         }
-        for (table, column) in [
-            ("payee", "default_category_id"),
-            ("payee_rule", "set_category_id"),
+        // A rule or a file profile kept to this Mac makes its rows private (DEC-504 Q11).
+        for (table, column, only_here) in [
+            ("payee", "default_category_id", "0"),
+            (
+                "rule_action",
+                "category_id",
+                "(SELECT scope = 'device' FROM rule WHERE id = t.rule_id)",
+            ),
+            (
+                "import_category_mapping",
+                "category_id",
+                "(SELECT scope = 'device' FROM import_profile WHERE id = t.profile_id)",
+            ),
         ] {
-            let ids: Vec<String> = {
-                let mut stmt = tx.prepare(&format!(
-                    "SELECT id FROM {table} WHERE {column} = ?1 ORDER BY id"
-                ))?;
-                stmt.query_map([&m.from], |r| r.get(0))?
-                    .collect::<std::result::Result<_, _>>()?
-            };
-            for id in ids {
-                set(&tx, table, column, &id, &m.into)?;
+            for (id, private) in ids_where(&tx, table, column, only_here, &m.from)? {
+                set_as(visibility_of(private), &tx, table, column, &id, &m.into)?;
             }
         }
-        // Staged import rows are local-only and carry no sync columns: not logged.
+        // The tables of an import under review and the ignored suggestions are local-only and
+        // carry no sync columns: not logged.
+        for (table, column) in [
+            ("import_row", "category_id"),
+            ("import_row", "interest_category_id"),
+            ("import_label", "category_id"),
+            ("import_budget_row", "category_id"),
+        ] {
+            tx.execute(
+                &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
+                params![m.from, m.into],
+            )?;
+        }
+        // A text ignored for both categories stays ignored once.
         tx.execute(
-            "UPDATE import_row SET suggested_category_id = ?2 WHERE suggested_category_id = ?1",
+            "DELETE FROM ignored_suggestion WHERE category_id = ?1 AND text_key IN
+                 (SELECT text_key FROM ignored_suggestion WHERE category_id = ?2)",
+            params![m.from, m.into],
+        )?;
+        tx.execute(
+            "UPDATE ignored_suggestion SET category_id = ?2 WHERE category_id = ?1",
             params![m.from, m.into],
         )?;
         self.track(&tx, "category", &m.from, Visibility::Household, |tx| {
@@ -268,6 +330,22 @@ impl Store {
 }
 
 impl Write<'_> {
+    /// Inserts a user category and logs it (ADR-0010).
+    pub fn insert_category(&self, c: &CategoryRow) -> Result<()> {
+        self.insert("category", &c.id, Visibility::Household, &category_cols(c))
+    }
+
+    /// Writes a category's editable fields (parent, name, icon, archive flag, position) and
+    /// logs the ones that changed; kind and deletion are never changed here.
+    pub fn update_category(&self, c: &CategoryRow) -> Result<()> {
+        self.update(
+            "category",
+            &c.id,
+            Visibility::Household,
+            &category_cols(c)[2..],
+        )
+    }
+
     /// Inserts the default categories and accounts. Idempotent: a row whose id exists, live
     /// or deleted, is left alone, so deleted seed rows are never resurrected (ADR-0008). Seeds are never logged.
     pub fn seed_defaults(
@@ -319,6 +397,46 @@ impl Write<'_> {
         }
         Ok(report)
     }
+}
+
+/// `id`, `kind`, then the editable columns.
+fn category_cols(c: &CategoryRow) -> [crate::write::Col<'_>; 8] {
+    [
+        ("id", &c.id),
+        ("kind", &c.kind),
+        ("parent_id", &c.parent_id),
+        ("name", &c.name),
+        ("name_key", &c.name_key),
+        ("icon", &c.icon),
+        ("is_archived", &c.is_archived),
+        ("sort_order", &c.sort_order),
+    ]
+}
+
+fn visibility_of(private: bool) -> Visibility {
+    if private {
+        Visibility::Private
+    } else {
+        Visibility::Household
+    }
+}
+
+/// Ids of the rows of `table` (as `t`) whose `column` is `category`, each with `private`, an SQL
+/// condition on that row.
+fn ids_where(
+    tx: &Transaction<'_>,
+    table: &str,
+    column: &str,
+    private: &str,
+    category: &str,
+) -> Result<Vec<(String, bool)>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT t.id, {private} FROM {table} t WHERE t.{column} = ?1 ORDER BY t.id"
+    ))?;
+    let rows = stmt
+        .query_map([category], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
 }
 
 /// Rows of `table` whose `category_id` is `category`, each with whether a sibling row (same

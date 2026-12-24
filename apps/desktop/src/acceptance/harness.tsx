@@ -2,7 +2,7 @@
 // `api`. Tests act only through what a user sees (labels, roles, text).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type {
   AccountDetailDto,
   AccountDto,
@@ -57,6 +57,11 @@ export function account(
       numberMask: null,
       isArchived: false,
       sortOrder: 0,
+      creditLimit: null,
+      statementDay: null,
+      dueDay: null,
+      linkedAccountId: null,
+      systemRole: null,
       ...extra,
     },
     // `minor` deliberately disagrees with `display`: the UI must show `display` verbatim.
@@ -68,13 +73,34 @@ export function detail(summary: AccountSummaryDto, opening: AccountDetailDto["op
   return { account: summary.account, balance: summary.balance, openingBalance: opening };
 }
 
-export function renderApp(path = "/") {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+export const testQueryClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+/** Renders the whole app at `path`; pass `qc` to inspect or seed the query cache. */
+export function renderApp(
+  path = "/",
+  qc: QueryClient = testQueryClient(),
+  history = createMemoryHistory({ initialEntries: [path] }),
+) {
   return render(
     <QueryClientProvider client={qc}>
-      <App history={createMemoryHistory({ initialEntries: [path] })} />
+      <App history={history} />
     </QueryClientProvider>,
   );
+}
+
+/**
+ * Waits for `query` to stop throwing, counting the app's event-loop turns instead of
+ * milliseconds. `findBy*` and `waitFor` race the app against a 1 s wall clock, which a stalled
+ * test worker loses although the app is right (X-117); a stalled worker takes no turns.
+ */
+export async function afterTurns<T>(query: () => T, turns = 50): Promise<T> {
+  for (let turn = 0; ; turn++) {
+    try {
+      return query();
+    } catch (error) {
+      if (turn === turns) throw error;
+    }
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  }
 }

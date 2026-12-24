@@ -19,3 +19,16 @@ window.matchMedia ??= (query: string) =>
     dispatchEvent: () => false,
   }) as MediaQueryList;
 window.scrollTo = () => {};
+
+// jsdom gaps used by Radix popovers/menus (element size) and cmdk (keeps the active option in view).
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.releasePointerCapture ??= () => {};
+
+// jsdom starts from an empty document; mirror index.html's <title> so axe's document-title holds.
+document.title = "Mr Krabs";

@@ -2,26 +2,41 @@
 //! the ledger rules in `mrk-domain` and the store's one entry path (design Q1, Q6, Q8).
 //! Opening-balance entries are listed and read here but belong to their account (S4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::{
-    AccountInfo, DomainError, EntryKind, JournalEntry, LedgerContext, Leg, LegStatus, NewTx,
-    Posting, StoredLeg, TxType, classify, ensure_unlocked, plan_update, roles, validate_civil_date,
+    AccountInfo, DomainError, EntryKind, FxExchange, JournalEntry, LedgerContext, Leg, LegField,
+    LegStatus, NewTx, Participant, Posting, StoredLeg, TxType, classify, ensure_unlocked,
+    fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
-use mrk_money::Money;
-use mrk_store::{EntryFilter, EntryRow, PostingRow, ScopeFilter, Visibility};
+use mrk_money::{Currency, Money};
+use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility};
 
 use crate::accounts::OPENING_BALANCE;
-use crate::api::{self, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View};
+use crate::api::{
+    self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View,
+};
+use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
+use crate::categories::category_tree_of;
+use crate::recurring::RuleWrite;
+use crate::shares::{
+    HouseholdPart, RECEIVABLE, insert_shares, participant_of, share_money, share_row,
+};
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
     posting_row, stored_leg,
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-const DESCRIPTION_MAX: usize = 500;
-const MEMO_MAX: usize = 2_000;
-const REGULAR: &str = "regular";
+pub(crate) const DESCRIPTION_MAX: usize = 500;
+pub(crate) const MEMO_MAX: usize = 2_000;
+pub(crate) const REGULAR: &str = "regular";
+/// `journal_entry.kind` of a settlement between members (DEC-201 Q4): a transfer.
+pub(crate) const SETTLEMENT: &str = "settlement";
+/// `journal_entry.kind` of an FX exchange (DEC-104 Q10): four legs, read-only once saved.
+const FX_EXCHANGE: &str = "fx_exchange";
+/// `category.kind` of an expense category.
+const EXPENSE: &str = "expense";
 const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
 /// Separates the date and the id in a page cursor.
@@ -30,30 +45,90 @@ const CURSOR_SEP: char = '~';
 const MINUS: char = '\u{2212}';
 
 /// A checked `NewTxInput`: the transaction, its legs and its header.
-struct Checked {
+pub(crate) struct Checked {
     tx: NewTx,
-    entry: JournalEntry,
-    date: String,
-    description: String,
-    memo: String,
+    pub(crate) entry: JournalEntry,
+    pub(crate) date: String,
+    pub(crate) description: String,
+    pub(crate) memo: String,
+}
+
+/// A new entry ready to write: only [`App::prepare_entry`] makes one, so it has passed every
+/// check.
+pub(crate) struct PreparedTx {
+    row: EntryRow,
+    legs: Vec<PostingRow>,
+    vis: Visibility,
+    link: Option<RuleWrite>,
+    part: HouseholdPart,
 }
 
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
+            if let NewTxInput::InstallmentPurchase(i) = &input {
+                return self.installment_create(i);
+            }
+            if let NewTxInput::FxExchange(x) = &input {
+                return self.create_fx_exchange(x);
+            }
             let c = check_input(&input)?;
-            let row = EntryRow {
-                id: new_id(),
-                entry_date: c.date,
-                kind: REGULAR.into(),
-                description: c.description,
-                memo: c.memo,
-                deleted: false,
+            // `{ruleId}` pays that rule's next occurrence; `{ruleId: null}` on a new entry
+            // links nothing (DEC-103 Q7).
+            let link = match recurring_link(&input).and_then(|l| l.rule_id.as_deref()) {
+                Some(rule) => Some(self.link_write(rule, &c.entry.postings())?),
+                None => None,
             };
-            self.insert_tx(Some(&input), &row, &c.entry)?;
-            tracing::debug!(entry = %row.id, "transaction created");
-            self.detail(&row.id)
+            let id = self.create_entry(&input, c, link)?;
+            self.detail(&id)
         })
+    }
+
+    /// Writes a checked new entry, linked to the rule `link` moves (if any), in one SQL
+    /// transaction; answers its id.
+    pub(crate) fn create_entry(
+        &self,
+        input: &NewTxInput,
+        c: Checked,
+        link: Option<RuleWrite>,
+    ) -> Result<String, ApiError> {
+        let tx = self.prepare_entry(input, c, link)?;
+        self.store.write(|w| {
+            self.write_tx(w, &tx)?;
+            self.ensure_balances(true)
+        })?;
+        tracing::debug!(entry = %tx.row.id, "transaction created");
+        Ok(tx.row.id)
+    }
+
+    /// A checked new entry, resolved against the live accounts and categories: every refusal
+    /// but a balance out of range comes from here, before anything is written. It reads the
+    /// rule's next date and the owner's "Por cobrar" as they are now, so entries that pay the
+    /// same rule or need the same new "Por cobrar" can't be prepared together: each needs the
+    /// one before it written.
+    pub(crate) fn prepare_entry(
+        &self,
+        input: &NewTxInput,
+        c: Checked,
+        link: Option<RuleWrite>,
+    ) -> Result<PreparedTx, ApiError> {
+        let part = self.checked_part(input, &c.entry)?;
+        let row = EntryRow {
+            id: new_id(),
+            entry_date: c.date,
+            kind: REGULAR.into(),
+            description: c.description,
+            memo: c.memo,
+            recurring_rule_id: link.as_ref().map(|l| l.rule.id.clone()),
+            recurring_date: link
+                .as_ref()
+                .and_then(|l| l.pays)
+                .map(|date| date.to_string()),
+            payer_member_id: part.payer.clone(),
+            attributed_member_id: part.attributed.clone(),
+            deleted: false,
+        };
+        self.prepare_tx(Some(input), row, &c.entry, link, part)
     }
 
     pub fn tx_get(&self, id: String) -> Result<TxDetailDto, ApiError> {
@@ -78,29 +153,37 @@ impl App {
                     .unwrap_or_default()
             });
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let installment: BTreeSet<&str> = entries
+                .iter()
+                .filter(|e| e.kind == INSTALLMENT_PURCHASE)
+                .map(|e| e.id.as_str())
+                .collect();
             let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
-            for p in self.store.postings_of(&ids)?.iter().filter(|p| !p.deleted) {
-                legs.entry(p.entry_id.clone())
-                    .or_default()
-                    .push(stored_leg(p)?);
+            // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
+            let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
+            for p in self
+                .store
+                .postings_of(&ids)?
+                .into_iter()
+                .filter(|p| !p.deleted)
+            {
+                if installment.contains(p.entry_id.as_str()) {
+                    rows.entry(p.entry_id.clone()).or_default().push(p);
+                } else {
+                    legs.entry(p.entry_id.clone())
+                        .or_default()
+                        .push(stored_leg(&p)?);
+                }
             }
-            let names = Names {
-                accounts: self
-                    .store
-                    .accounts()?
-                    .into_iter()
-                    .map(|a| (a.id, a.name))
-                    .collect(),
-                categories: self
-                    .store
-                    .category_rows()?
-                    .into_iter()
-                    .map(|c| (c.id, c.name))
-                    .collect(),
-            };
+            let names = self.names_for(&ids)?;
             let items = entries
                 .iter()
                 .map(|e| {
+                    if e.kind == INSTALLMENT_PURCHASE {
+                        let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+                        let n = self.installment_count(&e.id)?;
+                        return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
+                    }
                     let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
                     tx_row(e, legs, query.account_id.as_deref(), &names)
                 })
@@ -111,44 +194,141 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
-            let (entry, legs) = self.editable(&id)?;
+            // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
+            if matches!(input, NewTxInput::InstallmentPurchase(_)) {
+                return Err(installment_not_editable());
+            }
+            let (entry, stored) = self.editable(&id)?;
+            // A shared expense's receivable leg folds back into its category leg: the entry
+            // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
+            let (legs, receivable_leg) = self.fold(&stored)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
+            if entry.kind == INSTALLMENT_PURCHASE {
+                return Err(installment_not_editable());
+            }
             // Locked before anything else: a reconciled entry answers CONFLICT whatever the
-            // edit, header-only included (X-6 F1).
-            ensure_unlocked(&legs).map_err(domain_error)?;
+            // edit, header-only included (X-6 F1), its receivable leg too (F17).
+            ensure_unlocked(&stored).map_err(domain_error)?;
+            // DEC-109: an FX exchange is deleted and re-entered, never edited, and no entry
+            // becomes one by an edit.
+            if entry.kind == FX_EXCHANGE || matches!(input, NewTxInput::FxExchange(_)) {
+                return Err(not_editable());
+            }
+            // A settlement or a reimbursement is deleted and recorded again, never edited
+            // (pages/transactions.md, K2).
+            if entry.kind == SETTLEMENT || self.is_reimbursement(&entry, &stored)? {
+                return Err(recorded_again());
+            }
             // The header is checked even when the legs don't change (X-6 F15).
             let c = check_input(&input)?;
             let ctx = self.ledger_context(&c.entry.postings())?;
             let plan = plan_update(&legs, &c.tx, &ctx).map_err(|e| tx_error(Some(&input), e))?;
-            if !plan.counter_leg.changes.is_empty() {
-                self.check_category(&plan.entry)?;
+            // An income and a refund have the same legs: only the category's kind tells them
+            // apart, so it is checked again when the edit turns one into the other.
+            let kind = self.kind_of(&entry, &legs)?;
+            let to_refund = matches!(input, NewTxInput::Refund(_));
+            if !plan.counter_leg.changes.is_empty() || (kind == TxKind::Refund) != to_refund {
+                // An entry already in a category archived since keeps it (REQ-18): only a
+                // new target must be unarchived.
+                let retargeted = plan.counter_leg.changes.contains(&LegField::Target);
+                self.check_category(&plan.entry, retargeted)?;
             }
-            let vis = self.visibility(&plan.entry.postings())?;
+            // Omitted or the same rule: the link stays, and changed legs must stay on its
+            // template (ledger F4, F9); `{ruleId: null}` clears it (nothing else moves,
+            // DEC-118); another `{ruleId}` pays that rule's next occurrence.
+            let current = entry.recurring_rule_id.clone();
+            let new_postings = plan.entry.postings();
+            let (rule_id, link) = match recurring_link(&input).map(|l| l.rule_id.clone()) {
+                // A refund pays nothing; the date an expense paid may come back (DEC-523).
+                None if to_refund => (None, self.reopen_write(&entry, kind)?),
+                None => (current, None),
+                Some(None) => (None, None),
+                Some(Some(rule)) if current.as_deref() == Some(&rule) => (current, None),
+                Some(Some(rule)) => {
+                    let write = self.link_write(&rule, &new_postings)?;
+                    (Some(rule), Some(write))
+                }
+            };
+            // The date it paid stays with an unchanged link. A link made here records none
+            // (DEC-525).
+            let recurring_date = entry
+                .recurring_date
+                .clone()
+                .filter(|_| rule_id == entry.recurring_rule_id);
+            if let (Some(rule), None) = (&rule_id, &link) {
+                let old: Vec<_> = legs.iter().map(|l| l.posting.clone()).collect();
+                self.keep_link(rule, &old, &new_postings)?;
+            }
+            let old_shares = self.shares_of(&id)?;
+            let mut part =
+                self.household_part(category_input(&input), &plan.entry, classify(&new_postings))?;
+            // The "Por cobrar" the entry already uses stays as it is, archived or not, while
+            // each friend owes there what they owed (F14); an edit that changes who owes or how
+            // much unarchives it like a new need (F42, F46).
+            if let Some(s) = part.split.as_mut()
+                && let Some(r) = s.receivable.as_mut()
+                && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
+                    == Some(r.account.id.as_str())
+                && friend_debts(
+                    old_shares
+                        .iter()
+                        .map(|o| (o.participant_id.as_deref(), o.amount_minor)),
+                ) == friend_debts(s.shares.iter().map(|n| match &n.participant {
+                    Participant::External(id) => (Some(id.as_str()), n.amount.minor),
+                    Participant::Member(_) => (None, n.amount.minor),
+                }))
+            {
+                r.write = false;
+            }
+            ensure_reimbursed_kept(&old_shares, &part)?;
+            let postings = part.postings(&plan.entry)?;
+            // A reimbursement was paid into the old "Por cobrar": its friend's share cannot
+            // move to another one (DEC-210).
+            if old_shares.iter().any(|s| s.settled_entry_id.is_some())
+                && receivable_leg.as_ref().and_then(|l| account_of(&l.posting))
+                    != postings.get(2).and_then(account_of)
+            {
+                return Err(reimbursed());
+            }
+            let vis = self.visibility(&postings)?;
             self.store.write(|w| {
+                self.write_part(w, &part)?;
                 w.update_entry(
                     &EntryRow {
                         entry_date: c.date,
                         description: c.description,
                         memo: c.memo,
+                        recurring_rule_id: rule_id,
+                        recurring_date,
+                        payer_member_id: part.payer.clone(),
+                        attributed_member_id: part.attributed.clone(),
                         ..entry.clone()
                     },
                     vis,
                 )?;
+                if let Some(l) = &link {
+                    w.update_recurring_rule(&l.rule, l.vis)?;
+                }
                 // In place, ids kept (Q6). A leg that becomes an account leg is cleared; one
                 // that stops being one loses its status (X-6 F4, `posting_row`).
-                for leg in [&plan.account_leg, &plan.counter_leg] {
+                for (leg, posting) in [&plan.account_leg, &plan.counter_leg]
+                    .into_iter()
+                    .zip(&postings)
+                {
                     let status = legs
                         .iter()
                         .find(|l| l.id == leg.id)
                         .and_then(|l| l.status)
                         .unwrap_or(LegStatus::Cleared);
                     w.update_posting(
-                        &posting_row(leg.id.clone(), &entry.id, &leg.posting, status),
+                        &posting_row(leg.id.clone(), &entry.id, posting, status),
                         vis,
                     )?;
                 }
+                write_receivable_leg(w, &entry.id, receivable_leg.as_ref(), postings.get(2), vis)?;
+                replace_shares(w, &entry.id, &old_shares, &part, vis)?;
                 self.ensure_balances(true)
             })?;
             tracing::debug!(entry = %id, "transaction updated");
@@ -163,7 +343,17 @@ impl App {
                 return Ok(());
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
-            self.set_deleted(&entry, &legs, true)
+            // A friend's reimbursed share stays on its entry (DEC-203 Q11 (3)).
+            if self
+                .shares_of(&id)?
+                .iter()
+                .any(|s| s.settled_entry_id.is_some())
+            {
+                return Err(reimbursed());
+            }
+            // Deleting a reimbursement reopens the shares it closed (DEC-203 Q11 (3), DEC-244).
+            let reopened = self.store.shares_settled_by(std::slice::from_ref(&id))?;
+            self.set_deleted(&entry, &legs, true, &reopened)
         })
     }
 
@@ -174,15 +364,44 @@ impl App {
                 return Ok(());
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
+            // Its shares were reopened when it was deleted: it is recorded again (DEC-244).
+            if self.is_reimbursement(&entry, &legs)? {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "a deleted reimbursement is recorded again, not restored",
+                ));
+            }
+            if entry.kind == INSTALLMENT_PURCHASE {
+                self.check_installment_restorable(&entry.id)?;
+                // A shared installment purchase is a shared expense like any other: its card
+                // must still be its payer's (F37).
+                if let Some(card) = legs
+                    .iter()
+                    .map(|l| &l.posting.leg)
+                    .find(|l| matches!(l, Leg::Account(_)))
+                {
+                    self.ensure_payer_still_owns(&entry, card)?;
+                }
+                return self.set_deleted(&entry, &legs, false, &[]);
+            }
+            if entry.kind == FX_EXCHANGE {
+                let x = FxExchange::of_legs(&legs).map_err(internal)?;
+                let postings = x.postings().map_err(internal)?;
+                x.validate(&self.ledger_context(&postings)?)
+                    .map_err(|e| fx_error(None, e))?;
+                return self.set_deleted(&entry, &legs, false, &[]);
+            }
             // The accounts and category may have changed since: the entry must still be one
             // that could be written today.
-            let (account, counter) = roles(&legs).map_err(internal)?;
+            let folded = self.folded(&legs)?;
+            let (account, counter) = roles(&folded).map_err(internal)?;
             let journal = JournalEntry {
-                tx_type: match tx_kind(&entry, &legs)? {
+                tx_type: match self.kind_of(&entry, &legs)? {
                     TxKind::Expense => TxType::Expense,
                     TxKind::Income => TxType::Income,
                     TxKind::Transfer => TxType::Transfer,
                     TxKind::OpeningBalance => TxType::OpeningBalance,
+                    TxKind::Refund => TxType::Refund,
                 },
                 account_leg: account.posting.clone(),
                 counter_leg: counter.posting.clone(),
@@ -190,9 +409,102 @@ impl App {
             journal
                 .validate(&self.ledger_context(&journal.postings())?)
                 .map_err(|e| tx_error(None, e))?;
-            self.check_category(&journal)?;
-            self.set_deleted(&entry, &legs, false)
+            self.check_category(&journal, true)?;
+            self.ensure_payer_still_owns(&entry, &account.posting.leg)?;
+            if entry.kind == SETTLEMENT {
+                self.check_settlement_restorable(&entry, &folded)?;
+            }
+            self.set_deleted(&entry, &legs, false, &[])
         })
+    }
+
+    /// A shared expense comes back only on a personal account its payer still owns: the AC 17
+    /// lock does not see a deleted entry, so its account may have moved meanwhile (F3,
+    /// DEC-203 Q11 (4)).
+    fn ensure_payer_still_owns(&self, entry: &EntryRow, paid_from: &Leg) -> Result<(), ApiError> {
+        if self.store.shares_of_entry(&entry.id)?.is_empty() {
+            return Ok(());
+        }
+        let account = match paid_from {
+            Leg::Account(id) => self.store.account(id)?,
+            _ => None,
+        };
+        let owned = account
+            .is_some_and(|a| a.scope == "personal" && a.owner_member_id == entry.payer_member_id);
+        if owned {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the shared expense's account changed scope or owner since it was deleted",
+            ))
+        }
+    }
+
+    /// Writes an FX exchange: one `fx_exchange` entry of four legs (DEC-104 Q10).
+    fn create_fx_exchange(&self, x: &FxExchangeInput) -> Result<TxDetailDto, ApiError> {
+        let mut f = Fields::default();
+        if validate_civil_date(&x.date).is_err() {
+            f.add("date", "invalidDate");
+        }
+        let description = f.optional("description", x.description.as_deref(), DESCRIPTION_MAX);
+        let memo = f.optional("memo", x.memo.as_deref(), MEMO_MAX);
+        let from_currency = f.currency("fromAmount", &x.from_amount.currency);
+        let to_currency = f.currency("toAmount", &x.to_amount.currency);
+        f.finish()?;
+        let (from_currency, to_currency) = from_currency
+            .zip(to_currency)
+            .ok_or_else(|| ApiError::internal("currencies checked"))?;
+        let from_amount = positive_amount("fromAmount", &x.from_amount.amount, from_currency)?;
+        let to_amount = positive_amount("toAmount", &x.to_amount.amount, to_currency)?;
+        if from_amount.currency == to_amount.currency {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "toAmount",
+                "sameCurrency",
+                DomainError::SameCurrencyExchange,
+            ));
+        }
+        let exchange = FxExchange {
+            from: checked_id(&x.from_account_id)?,
+            from_amount,
+            to: checked_id(&x.to_account_id)?,
+            to_amount,
+        };
+        let postings = exchange.postings().map_err(|e| fx_error(Some(x), e))?;
+        exchange
+            .validate(&self.ledger_context(&postings)?)
+            .map_err(|e| fx_error(Some(x), e))?;
+        let row = EntryRow {
+            id: new_id(),
+            entry_date: x.date.clone(),
+            kind: FX_EXCHANGE.into(),
+            description: description.unwrap_or_default(),
+            memo: memo.unwrap_or_default(),
+            payer_member_id: None,
+            attributed_member_id: None,
+            deleted: false,
+            // An FX exchange pays no recurring rule (R1: no link on its input).
+            recurring_rule_id: None,
+            recurring_date: None,
+        };
+        let rows: Vec<PostingRow> = postings
+            .iter()
+            .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
+            .collect();
+        let vis = self.visibility(&postings)?;
+        self.store.write(|w| {
+            w.insert_entry(&row, &rows, vis)?;
+            // A balance pushed out of range names the exchange's own amount fields (F28).
+            self.ensure_balances(false).map_err(|e| match e.code {
+                ErrorCode::Validation => e
+                    .with_field("fromAmount", "errors.field.outOfRange")
+                    .with_field("toAmount", "errors.field.outOfRange"),
+                _ => e,
+            })
+        })?;
+        tracing::debug!(entry = %row.id, "fx exchange created");
+        self.detail(&row.id)
     }
 
     /// A regular entry the `tx_*` commands may change: opening balances belong to their
@@ -208,16 +520,38 @@ impl App {
         Ok((entry, legs))
     }
 
-    /// Soft-deletes or restores the entry and its postings in one transaction (FR-TX-08).
+    /// Soft-deletes or restores the entry and its postings in one transaction (FR-TX-08);
+    /// `reopened` are the friend shares a deleted reimbursement closed, reopened in the same
+    /// write (DEC-244).
     fn set_deleted(
         &self,
         entry: &EntryRow,
         legs: &[StoredLeg],
         deleted: bool,
+        reopened: &[EntryShareRow],
     ) -> Result<(), ApiError> {
         let postings: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
         let vis = self.visibility(&postings)?;
-        let rows = self.store.entry_postings(&entry.id)?;
+        // Only the legs given: a restore must not bring back a leg an edit removed (F1).
+        let rows: Vec<PostingRow> = self
+            .store
+            .entry_postings(&entry.id)?
+            .into_iter()
+            .filter(|p| legs.iter().any(|l| l.id == p.id))
+            .collect();
+        let receivables = self.receivable_ids()?;
+        let mut share_vis = Vec::with_capacity(reopened.len());
+        for s in reopened {
+            share_vis.push((s.id.as_str(), self.entry_visibility(&s.entry_id)?));
+        }
+        let mut archived_receivables = Vec::new();
+        for p in &rows {
+            if let Some(a) = p.account_id.as_ref().filter(|a| receivables.contains(a))
+                && let Some(row) = self.store.account(a)?.filter(|r| r.is_archived)
+            {
+                archived_receivables.push(row);
+            }
+        }
         self.store.write(|w| {
             w.update_entry(
                 &EntryRow {
@@ -234,6 +568,20 @@ impl App {
                     },
                     vis,
                 )?;
+            }
+            if entry.kind == INSTALLMENT_PURCHASE {
+                self.set_plan_deleted(w, &entry.id, deleted, vis)?;
+            }
+            for (share, v) in &share_vis {
+                w.set_share_settled(share, None, *v)?;
+            }
+            // A restored friend split brings its "Por cobrar" back, as a new split does: no
+            // live leg stays on an archived account (F13).
+            if !deleted {
+                for mut a in archived_receivables {
+                    a.is_archived = false;
+                    w.update_account(&a)?;
+                }
             }
             self.ensure_balances(false)
         })?;
@@ -270,17 +618,33 @@ impl App {
                 ));
             }
         }
+        let category_ids = match &query.category_id {
+            Some(id) => Some(self.category_subtree(id)?),
+            None => None,
+        };
+        if let Some(m) = &query.member_id {
+            self.check_member_filter(m)?;
+        }
+        // Each view lists its own accounts' entries plus the shared entries it counts: all of
+        // them in Household (DEC-207, F7), the ones I hold a share of in Mío (DEC-233, F6).
+        let (mut share_member_id, mut shared_any) = (None, false);
         let scope = match query.view {
             View::Combined => None,
-            View::Household => Some(ScopeFilter {
-                scope: "household".into(),
-                owner_member_id: None,
-            }),
+            View::Household => {
+                shared_any = true;
+                Some(ScopeFilter {
+                    scope: "household".into(),
+                    owner_member_id: None,
+                })
+            }
             View::Personal => match self.store.local_member_id()? {
-                Some(me) => Some(ScopeFilter {
-                    scope: "personal".into(),
-                    owner_member_id: Some(me),
-                }),
+                Some(me) => {
+                    share_member_id = Some(me.clone());
+                    Some(ScopeFilter {
+                        scope: "personal".into(),
+                        owner_member_id: Some(me),
+                    })
+                }
                 None => return Ok(None),
             },
         };
@@ -289,39 +653,170 @@ impl App {
             from: query.from.clone(),
             to: query.to.clone(),
             scope,
+            category_ids,
+            attributed_member_id: query.member_id.clone(),
+            share_member_id,
+            shared_any,
             after: after.flatten(),
             // One more than the page: its presence says there is a next page.
             limit: limit + 1,
         }))
     }
 
-    /// Validates `entry` against the live accounts and categories it posts to and writes it,
-    /// with both postings, in one transaction. A refused entry writes nothing.
-    fn insert_tx(
+    /// A category and every live category placed under it in the report tree (X-16): the
+    /// drill-down set of a report cell (REQ-26). `VALIDATION` on a malformed id, `NOT_FOUND`
+    /// when no live category has it.
+    fn category_subtree(&self, id: &str) -> Result<Vec<String>, ApiError> {
+        if check_id(id).is_err() {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "categoryId",
+                "invalid",
+                "categoryId is not a UUID",
+            ));
+        }
+        category_tree_of(&self.store.category_rows()?)?
+            .subtree(id)
+            .map(|ids| ids.into_iter().map(str::to_owned).collect())
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no category {id}")))
+    }
+
+    /// Display names of every account and category, for rows.
+    /// Display names and the receivable accounts, without shares: for what shows no entry row.
+    pub(crate) fn names(&self) -> Result<Names, ApiError> {
+        self.names_for(&[])
+    }
+
+    /// [`App::names`] with the live shares of the entries about to be shown, read by entry id
+    /// rather than every share (F25, DEC-236).
+    pub(crate) fn names_for(&self, entry_ids: &[String]) -> Result<Names, ApiError> {
+        let mut shares: BTreeMap<String, Vec<EntryShareRow>> = BTreeMap::new();
+        for s in self.store.entry_shares_of(entry_ids)? {
+            shares.entry(s.entry_id.clone()).or_default().push(s);
+        }
+        let categories = self.store.category_rows()?;
+        let mut reimbursed = BTreeMap::new();
+        for s in self.store.shares_settled_by(entry_ids)? {
+            if let (Some(by), Some(friend)) = (s.settled_entry_id, s.participant_id) {
+                reimbursed.entry(by).or_insert(friend);
+            }
+        }
+        Ok(Names {
+            accounts: self
+                .store
+                .accounts()?
+                .into_iter()
+                .map(|a| (a.id, a.name))
+                .collect(),
+            expense_categories: categories
+                .iter()
+                .filter(|c| c.kind == EXPENSE)
+                .map(|c| c.id.clone())
+                .collect(),
+            categories: categories.into_iter().map(|c| (c.id, c.name)).collect(),
+            receivables: self.receivable_ids()?.into_iter().collect(),
+            shares,
+            me: self.store.local_member_id()?,
+            reimbursed,
+        })
+    }
+
+    /// Validates `entry` against the live accounts and categories it posts to.
+    fn prepare_tx(
         &self,
         input: Option<&NewTxInput>,
-        row: &EntryRow,
+        row: EntryRow,
         entry: &JournalEntry,
-    ) -> Result<(), ApiError> {
-        let postings = entry.postings();
+        link: Option<RuleWrite>,
+        part: HouseholdPart,
+    ) -> Result<PreparedTx, ApiError> {
         entry
-            .validate(&self.ledger_context(&postings)?)
+            .validate(&self.ledger_context(&entry.postings())?)
             .map_err(|e| tx_error(input, e))?;
-        self.check_category(entry)?;
-        let rows: Vec<PostingRow> = postings
-            .iter()
-            .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
-            .collect();
-        let vis = self.visibility(&postings)?;
-        self.store.write(|w| {
-            w.insert_entry(row, &rows, vis)?;
-            self.ensure_balances(input.is_some())
+        self.check_category(entry, true)?;
+        let postings = part.postings(entry)?;
+        Ok(PreparedTx {
+            legs: postings
+                .iter()
+                .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
+                .collect(),
+            vis: self.visibility(&postings)?,
+            row,
+            link,
+            part,
         })
+    }
+
+    /// Writes a prepared entry inside a write already open, so several commit or roll back
+    /// together. The caller ends its write with [`App::ensure_balances`], once for all of them.
+    pub(crate) fn write_tx(
+        &self,
+        w: &mrk_store::Write<'_>,
+        tx: &PreparedTx,
+    ) -> Result<(), ApiError> {
+        self.write_part(w, &tx.part)?;
+        w.insert_entry(&tx.row, &tx.legs, tx.vis)?;
+        if let Some(s) = &tx.part.split {
+            insert_shares(w, &tx.row.id, &s.shares, tx.vis)?;
+        }
+        if let Some(l) = &tx.link {
+            w.update_recurring_rule(&l.rule, l.vis)?;
+        }
+        Ok(())
+    }
+
+    /// Validates a new entry and resolves its household part (split, attribution).
+    fn checked_part(
+        &self,
+        input: &NewTxInput,
+        entry: &JournalEntry,
+    ) -> Result<HouseholdPart, ApiError> {
+        let Some(c) = category_input(input) else {
+            return Ok(HouseholdPart::default());
+        };
+        if c.split.is_none() && c.attributed_member_id.is_none() {
+            return Ok(HouseholdPart::default());
+        }
+        entry
+            .validate(&self.ledger_context(&entry.postings())?)
+            .map_err(|e| tx_error(Some(input), e))?;
+        self.check_category(entry, true)?;
+        self.household_part(Some(c), entry, classify(&entry.postings()))
+    }
+
+    /// Stores what a split creates before its entry: new friends and the receivable.
+    fn write_part(&self, w: &mrk_store::Write<'_>, part: &HouseholdPart) -> Result<(), ApiError> {
+        let Some(s) = &part.split else {
+            return Ok(());
+        };
+        for p in &s.new_participants {
+            w.insert_participant(p)?;
+        }
+        if let Some(r) = s.receivable.as_ref().filter(|r| r.write) {
+            if self.store.account(&r.account.id)?.is_some() {
+                w.update_account(&r.account)?;
+            } else {
+                w.insert_account(&r.account)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The legs as edited and read: a shared expense's receivable leg folded back into its
+    /// category leg (`fold_receivable`), and that receivable leg.
+    fn fold(&self, legs: &[StoredLeg]) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), ApiError> {
+        let receivables = self.receivable_ids()?;
+        fold_receivable(legs, |a| receivables.iter().any(|r| r == a)).map_err(internal)
+    }
+
+    /// The legs as edited and read, without the receivable leg (see [`App::fold`]).
+    pub(crate) fn folded(&self, legs: &[StoredLeg]) -> Result<Vec<StoredLeg>, ApiError> {
+        Ok(self.fold(legs)?.0)
     }
 
     /// Run inside a write, after it: every balance must still be representable, or the write
     /// rolls back (F1). The reads see the transaction's own rows (one connection).
-    fn ensure_balances(&self, has_input: bool) -> Result<(), ApiError> {
+    pub(crate) fn ensure_balances(&self, has_input: bool) -> Result<(), ApiError> {
         match self.balances() {
             Ok(_) => Ok(()),
             Err(e) if has_input && e.code == ErrorCode::Validation => {
@@ -332,8 +827,9 @@ impl App {
     }
 
     /// The accounts the postings touch, live ones only (X-6): an unknown id stays out, so
-    /// validation answers `UnknownAccount`.
-    fn ledger_context(&self, postings: &[Posting]) -> Result<LedgerContext, ApiError> {
+    /// validation answers `UnknownAccount`. A "Por cobrar" is app-owned, so validation refuses
+    /// it (F2): only a split's receivable leg posts to it, written after this check.
+    pub(crate) fn ledger_context(&self, postings: &[Posting]) -> Result<LedgerContext, ApiError> {
         let mut ctx = LedgerContext::default();
         for p in postings {
             if let Leg::Account(id) = &p.leg {
@@ -344,6 +840,7 @@ impl App {
                         AccountInfo {
                             currency: currency_code(&a.currency_code)?,
                             archived: a.is_archived,
+                            app_owned: a.system_role.as_deref() == Some(RECEIVABLE),
                         },
                     );
                 }
@@ -352,15 +849,20 @@ impl App {
         Ok(ctx)
     }
 
-    /// An expense or income posts to a live, unarchived category of its own kind.
-    fn check_category(&self, entry: &JournalEntry) -> Result<(), ApiError> {
+    /// An expense or income posts to a live category of its own kind; with `refuse_archived`,
+    /// one not archived itself or through an ancestor (REQ-18).
+    pub(crate) fn check_category(
+        &self,
+        entry: &JournalEntry,
+        refuse_archived: bool,
+    ) -> Result<(), ApiError> {
         let Leg::Category(id) = &entry.counter_leg.leg else {
             return Ok(());
         };
         check_id(id)?;
         let expected = match entry.tx_type {
             TxType::Income => "income",
-            _ => "expense",
+            _ => EXPENSE,
         };
         match self.store.category(id)? {
             Some(c) if !c.deleted => {
@@ -371,7 +873,7 @@ impl App {
                         "wrongKind",
                         format!("the category is not an {expected} category"),
                     ))
-                } else if c.is_archived {
+                } else if refuse_archived && self.category_archived_in_effect(id)? {
                     Err(field_error(
                         ErrorCode::Validation,
                         "categoryId",
@@ -393,7 +895,7 @@ impl App {
 
     /// Change-log visibility of an entry's rows (DEC-9): private when it touches a private
     /// account, otherwise household.
-    fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
+    pub(crate) fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
         for p in postings {
             if let Leg::Account(id) = &p.leg {
                 if let Some(a) = self.store.account(id)? {
@@ -407,28 +909,114 @@ impl App {
     }
 
     /// An entry by id with the postings that share its liveness.
-    fn stored_entry(&self, id: &str) -> Result<(EntryRow, Vec<StoredLeg>), ApiError> {
+    pub(crate) fn stored_entry(&self, id: &str) -> Result<(EntryRow, Vec<StoredLeg>), ApiError> {
         check_id(id)?;
         let entry = self.store.entry(id)?.ok_or_else(|| not_found(id))?;
-        let legs = self
-            .store
-            .entry_postings(id)?
-            .iter()
-            .filter(|p| p.deleted == entry.deleted)
+        let rows = self.store.entry_postings(id)?;
+        let mut rows: Vec<&PostingRow> =
+            rows.iter().filter(|p| p.deleted == entry.deleted).collect();
+        if entry.deleted {
+            rows = self.legs_when_deleted(id, rows)?;
+        }
+        let legs = rows
+            .into_iter()
             .map(stored_leg)
             .collect::<Result<Vec<_>, _>>()?;
         Ok((entry, legs))
     }
 
-    fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
+    /// A deleted entry's legs as they stood when it was deleted. Its deleted postings also hold
+    /// receivable legs an earlier edit removed (an unshare), while an edit keeps every other
+    /// leg's id; its shares are untouched by the delete. So the newest receivable leg belongs
+    /// to it while a friend still holds a share, and none does otherwise (F1).
+    fn legs_when_deleted<'a>(
+        &self,
+        id: &str,
+        rows: Vec<&'a PostingRow>,
+    ) -> Result<Vec<&'a PostingRow>, ApiError> {
+        let receivables = self.receivable_ids()?;
+        let is_receivable = |p: &PostingRow| {
+            p.account_id
+                .as_ref()
+                .is_some_and(|a| receivables.contains(a))
+        };
+        // A reimbursement (X-210, K1 F43): one receivable leg and one other account leg, no
+        // category leg. It is never edited, so its deleted legs are exactly its legs.
+        if !rows.iter().any(|p| p.leg == "category")
+            && rows.iter().filter(|p| is_receivable(p)).count() == 1
+            && rows.iter().filter(|p| !is_receivable(p)).count() == 1
+        {
+            return Ok(rows);
+        }
+        let (receivable, mut legs): (Vec<&PostingRow>, Vec<&PostingRow>) =
+            rows.into_iter().partition(|p| is_receivable(p));
+        let shares = self.store.shares_of_entry(id)?;
+        if shares.iter().any(|s| s.participant_id.is_some()) {
+            // Ids are UUIDv7, so the greatest is the newest.
+            legs.extend(receivable.into_iter().max_by(|a, b| a.id.cmp(&b.id)));
+        }
+        Ok(legs)
+    }
+
+    /// [`tx_kind`] of one entry, reading its category.
+    pub(crate) fn kind_of(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<TxKind, ApiError> {
+        let mut expense_categories = BTreeSet::new();
+        for l in legs {
+            if let Leg::Category(id) = &l.posting.leg
+                && self.store.category(id)?.is_some_and(|c| c.kind == EXPENSE)
+            {
+                expense_categories.insert(id.as_str());
+            }
+        }
+        tx_kind(entry, legs, |c| expense_categories.contains(c))
+    }
+
+    pub(crate) fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
         let (entry, legs) = self.stored_entry(id)?;
+        if entry.kind == INSTALLMENT_PURCHASE {
+            return self.installment_detail(id);
+        }
+        if entry.kind == FX_EXCHANGE {
+            let x = FxExchange::of_legs(&legs).map_err(internal)?;
+            return Ok(TxDetailDto {
+                id: entry.id,
+                kind: TxKind::Transfer,
+                date: entry.entry_date,
+                description: entry.description,
+                memo: entry.memo,
+                account_id: x.from,
+                category_id: None,
+                to_account_id: Some(x.to),
+                amount: MoneyDto::from_money(x.from_amount),
+                status: entry_status(&legs),
+                recurring_rule_id: None,
+                installment: None,
+                to_amount: Some(MoneyDto::from_money(x.to_amount)),
+                deleted: entry.deleted,
+                payer_member_id: None,
+                attributed_member_id: None,
+                split: None,
+                is_settlement: false,
+                reimbursed_participant_id: None,
+                refund_reopens_date: false,
+            });
+        }
+        let legs = self.folded(&legs)?;
         let (account, counter) = roles(&legs).map_err(internal)?;
-        let kind = tx_kind(&entry, &legs)?;
+        let kind = self.kind_of(&entry, &legs)?;
+        let recurring_rule_id = self.live_link(&entry)?;
+        let split = self.split_dto(
+            &self.shares_of(&entry.id)?,
+            abs(account.posting.amount)?,
+            entry.payer_member_id.as_deref(),
+        )?;
         let amount = if kind == TxKind::OpeningBalance {
             account.posting.amount
         } else {
             abs(account.posting.amount)?
         };
+        let reimbursed_participant_id = self.reimbursed_participant(&entry.id)?;
+        let refund_reopens_date = self.reopen_write(&entry, kind)?.is_some();
         Ok(TxDetailDto {
             id: entry.id,
             kind,
@@ -446,20 +1034,108 @@ impl App {
             },
             amount: MoneyDto::from_money(amount),
             status: entry_status(&legs),
+            recurring_rule_id,
+            installment: None,
+            to_amount: None,
             deleted: entry.deleted,
+            payer_member_id: entry.payer_member_id.clone(),
+            attributed_member_id: entry.attributed_member_id.clone(),
+            split,
+            is_settlement: entry.kind == SETTLEMENT,
+            reimbursed_participant_id,
+            refund_reopens_date,
         })
+    }
+
+    /// The friend whose shares the entry closed, when it is a live reimbursement (DEC-242).
+    fn reimbursed_participant(&self, entry_id: &str) -> Result<Option<String>, ApiError> {
+        Ok(self
+            .store
+            .shares_settled_by(&[entry_id.to_owned()])?
+            .into_iter()
+            .find_map(|s| s.participant_id))
+    }
+
+    /// A friend's reimbursement (DEC-201 Q5): a regular entry of two account legs, one of them
+    /// on a "Por cobrar" account, and no category leg. Users cannot post to a "Por cobrar"
+    /// (F2), so nothing else has that shape.
+    pub(crate) fn is_reimbursement(
+        &self,
+        entry: &EntryRow,
+        legs: &[StoredLeg],
+    ) -> Result<bool, ApiError> {
+        if entry.kind != REGULAR || legs.len() != 2 {
+            return Ok(false);
+        }
+        let receivables = self.receivable_ids()?;
+        let accounts: Vec<&str> = legs.iter().filter_map(|l| account_of(&l.posting)).collect();
+        Ok(accounts.len() == 2
+            && accounts
+                .iter()
+                .filter(|a| receivables.iter().any(|r| r == *a))
+                .count()
+                == 1)
+    }
+
+    /// The change-log visibility of an entry's live rows (its shares follow it, K1).
+    pub(crate) fn entry_visibility(&self, entry_id: &str) -> Result<Visibility, ApiError> {
+        let postings = self
+            .store
+            .entry_postings(entry_id)?
+            .iter()
+            .filter(|p| !p.deleted)
+            .map(|p| Ok(stored_leg(p)?.posting))
+            .collect::<Result<Vec<Posting>, ApiError>>()?;
+        self.visibility(&postings)
     }
 }
 
-/// Display names for the rows of a page.
-struct Names {
-    accounts: BTreeMap<String, String>,
-    categories: BTreeMap<String, String>,
+/// What rows need beside their entries: display names, the receivable accounts (to fold a
+/// shared expense's third leg) and the live shares.
+pub(crate) struct Names {
+    pub(crate) accounts: BTreeMap<String, String>,
+    pub(crate) categories: BTreeMap<String, String>,
+    /// The expense categories, which tell a refund from an income.
+    expense_categories: BTreeSet<String>,
+    pub(crate) receivables: BTreeSet<String>,
+    /// The live shares of the entries being shown, by entry id.
+    pub(crate) shares: BTreeMap<String, Vec<EntryShareRow>>,
+    /// This device's member, whose share a row shows (DEC-207).
+    pub(crate) me: Option<String>,
+    /// The friend each shown reimbursement paid back, by its entry id (DEC-242).
+    pub(crate) reimbursed: BTreeMap<String, String>,
 }
 
 impl Names {
     fn of(map: &BTreeMap<String, String>, id: &str) -> String {
         map.get(id).cloned().unwrap_or_default()
+    }
+
+    fn is_shared(&self, entry_id: &str) -> bool {
+        self.shares.contains_key(entry_id)
+    }
+
+    /// My share of a shared entry, the sum of my member shares (DEC-207: the row keeps the
+    /// full amount); `None` when the entry is not shared.
+    fn my_share(&self, entry_id: &str) -> Result<Option<MoneyDto>, ApiError> {
+        let shares = self
+            .shares
+            .get(entry_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let Some(first) = shares.first() else {
+            return Ok(None);
+        };
+        let mut mine = Money::zero(share_money(first)?.currency);
+        for s in shares
+            .iter()
+            .filter(|s| s.member_id.is_some() && s.member_id == self.me)
+        {
+            mine = mine
+                .checked_add(share_money(s)?)
+                .map_err(ApiError::internal)?;
+        }
+        Ok(Some(MoneyDto::from_money(mine)))
     }
 }
 
@@ -472,13 +1148,21 @@ fn decode_cursor(cursor: &str) -> Option<(String, String)> {
 }
 
 /// One row, seen from `account` when the entry has a leg on it, else from its account leg.
-fn tx_row(
+pub(crate) fn tx_row(
     entry: &EntryRow,
     legs: &[StoredLeg],
     account: Option<&str>,
     names: &Names,
 ) -> Result<TxRowDto, ApiError> {
-    let (account_leg, counter) = roles(legs).map_err(internal)?;
+    let (legs, _) = fold_receivable(legs, |a| names.receivables.contains(a)).map_err(internal)?;
+    let legs = legs.as_slice();
+    // An FX exchange's account legs play the roles of a transfer's (from, to).
+    let (account_leg, counter) = if entry.kind == FX_EXCHANGE {
+        fx_exchange_legs(legs)
+    } else {
+        roles(legs)
+    }
+    .map_err(internal)?;
     let seen_from_counter = account.is_some()
         && matches!(&counter.posting.leg, Leg::Account(a) if Some(a.as_str()) == account);
     let (seen, other) = if seen_from_counter {
@@ -486,7 +1170,7 @@ fn tx_row(
     } else {
         (account_leg, counter)
     };
-    let kind = tx_kind(entry, legs)?;
+    let kind = tx_kind(entry, legs, |c| names.expense_categories.contains(c))?;
     let account_id = target(&seen.posting.leg).unwrap_or_default();
     let (category_id, counter_account_id) = match &other.posting.leg {
         Leg::Category(c) => (Some(c.clone()), None),
@@ -513,7 +1197,89 @@ fn tx_row(
         counter_account_id,
         amount: row_amount(kind, seen.posting.amount)?,
         status: api_status(status),
+        installments: None,
+        fx_amounts: if entry.kind == FX_EXCHANGE {
+            Some(api::FxAmountsDto {
+                out: MoneyDto::from_money(abs(account_leg.posting.amount)?),
+                in_: MoneyDto::from_money(abs(counter.posting.amount)?),
+            })
+        } else {
+            None
+        },
+        payer_member_id: entry.payer_member_id.clone(),
+        attributed_member_id: entry.attributed_member_id.clone(),
+        is_shared: names.is_shared(&entry.id),
+        is_settlement: entry.kind == SETTLEMENT,
+        my_share: names.my_share(&entry.id)?,
+        reimbursed_participant_id: names.reimbursed.get(&entry.id).cloned(),
     })
+}
+
+/// An installment purchase's row (pages/transactions.md): on its card, with the card leg
+/// (what the card owes for it, price + interest) and the purchase category; filtered by
+/// categories, the legs that matched, signed as an expense, under the first one's category
+/// (F1, F10).
+fn installment_row(
+    entry: &EntryRow,
+    legs: &[PostingRow],
+    categories: Option<&[String]>,
+    installments: u8,
+    names: &Names,
+) -> Result<TxRowDto, ApiError> {
+    let parts = InstallmentLegs::of(legs)?;
+    let account_id = parts.account.account_id.clone().unwrap_or_default();
+    // The legs the filter matched; when it matches both (a group holding both categories)
+    // the row is their sum, so drill-down rows add up to the report (F10).
+    let matched: Vec<&PostingRow> = match categories {
+        Some(ids) => std::iter::once(parts.price)
+            .chain(parts.interest)
+            .filter(|l| l.category_id.as_ref().is_some_and(|c| ids.contains(c)))
+            .collect(),
+        None => Vec::new(),
+    };
+    let (category_id, minor) = match matched.first() {
+        Some(first) => (
+            first.category_id.clone(),
+            matched
+                .iter()
+                .try_fold(0i64, |sum, l| sum.checked_sub(l.amount_minor))
+                .ok_or_else(|| ApiError::internal("amount out of range"))?,
+        ),
+        None => (parts.price.category_id.clone(), parts.account.amount_minor),
+    };
+    let amount = Money::new(minor, currency_code(&parts.account.currency_code)?);
+    Ok(TxRowDto {
+        id: entry.id.clone(),
+        date: entry.entry_date.clone(),
+        kind: TxKind::Expense,
+        description: entry.description.clone(),
+        account_name: Names::of(&names.accounts, &account_id),
+        account_id,
+        category_name: category_id
+            .as_deref()
+            .map(|c| Names::of(&names.categories, c)),
+        category_id,
+        counter_account_id: None,
+        counter_account_name: None,
+        amount: row_amount(TxKind::Expense, amount)?,
+        status: status_of(parts.account)?,
+        installments: Some(installments),
+        fx_amounts: None,
+        payer_member_id: entry.payer_member_id.clone(),
+        attributed_member_id: None,
+        is_shared: names.is_shared(&entry.id),
+        is_settlement: false,
+        my_share: names.my_share(&entry.id)?,
+        reimbursed_participant_id: None,
+    })
+}
+
+/// The status of a stored account leg.
+pub(crate) fn status_of(p: &PostingRow) -> Result<api::LegStatus, ApiError> {
+    stored_leg(p)?
+        .status
+        .map(api_status)
+        .ok_or_else(|| ApiError::internal(format!("account leg {} has no status", p.id)))
 }
 
 /// The row's money: `minor` signed as seen from its account; `display` per MASTER §2 (X-7):
@@ -522,7 +1288,7 @@ fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiError> {
     let unsigned = abs(amount)?.display_es_cl();
     let sign = match kind {
         TxKind::Expense => Some(MINUS),
-        TxKind::Income => Some('+'),
+        TxKind::Income | TxKind::Refund => Some('+'),
         TxKind::Transfer => None,
         TxKind::OpeningBalance if amount.minor < 0 => Some(MINUS),
         TxKind::OpeningBalance => Some('+'),
@@ -541,13 +1307,167 @@ fn api_status(s: LegStatus) -> api::LegStatus {
     }
 }
 
+/// DEC-109: an installment purchase is never edited, as an entry or as an edit's input.
+fn installment_not_editable() -> ApiError {
+    field_error(
+        ErrorCode::Validation,
+        "type",
+        "notEditable",
+        "an installment purchase cannot be edited",
+    )
+}
+
+/// The M4 parts of a transaction input whose slices have not landed (installment purchase:
+/// K1, FX exchange: F1, recurring link: R1) answer `NOT_IMPLEMENTED` before anything is read
+/// or written, rather than being ignored.
+/// The recurring link a new or edited entry carries, if any (`recurringLink`).
+fn recurring_link(input: &NewTxInput) -> Option<&api::RecurringLinkPatch> {
+    match input {
+        NewTxInput::Expense(c) | NewTxInput::Income(c) => c.recurring_link.as_ref(),
+        NewTxInput::Transfer(t) => t.recurring_link.as_ref(),
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
+            None
+        }
+    }
+}
+
+/// The input of an expense or income, the only types that carry a split or attribution.
+fn category_input(input: &NewTxInput) -> Option<&api::CategoryTxInput> {
+    match input {
+        NewTxInput::Expense(c) | NewTxInput::Income(c) => Some(c),
+        _ => None,
+    }
+}
+
+/// The account an account leg posts to.
+fn account_of(p: &Posting) -> Option<&str> {
+    match &p.leg {
+        Leg::Account(a) => Some(a.as_str()),
+        _ => None,
+    }
+}
+
+/// A settlement or reimbursement is changed by deleting and recording it again (K2).
+fn recorded_again() -> ApiError {
+    ApiError::new(
+        ErrorCode::Validation,
+        "a settlement or reimbursement cannot be edited: delete it and record it again",
+    )
+}
+
+fn reimbursed() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "a friend's share of this entry has been reimbursed",
+    )
+}
+
+/// What each friend owes on an entry, by friend: the member shares left out.
+fn friend_debts<'a>(shares: impl Iterator<Item = (Option<&'a str>, i64)>) -> Vec<(&'a str, i64)> {
+    let mut debts: Vec<(&str, i64)> = shares
+        .filter_map(|(who, minor)| Some((who?, minor)))
+        .collect();
+    debts.sort_unstable();
+    debts
+}
+
+/// An edit keeps every reimbursed friend's share as it is: same friend, same amount
+/// (DEC-203 Q11 (3), X-200 g).
+fn ensure_reimbursed_kept(old: &[EntryShareRow], part: &HouseholdPart) -> Result<(), ApiError> {
+    let new = part
+        .split
+        .as_ref()
+        .map(|s| s.shares.as_slice())
+        .unwrap_or_default();
+    for o in old.iter().filter(|o| o.settled_entry_id.is_some()) {
+        let (who, amount) = (participant_of(o)?, share_money(o)?);
+        if !new
+            .iter()
+            .any(|n| n.participant == who && n.amount == amount)
+        {
+            return Err(reimbursed());
+        }
+    }
+    Ok(())
+}
+
+/// Replaces an entry's shares with the new split's: a share whose person and amount are
+/// unchanged keeps its row (and a friend's reimbursement link); the others are deleted or
+/// added (DEC-203 Q11 (2)).
+/// A shared expense's receivable leg after an edit: rewritten in place, added, or removed
+/// with the friends.
+fn write_receivable_leg(
+    w: &mrk_store::Write<'_>,
+    entry_id: &str,
+    old: Option<&StoredLeg>,
+    new: Option<&Posting>,
+    vis: Visibility,
+) -> Result<(), ApiError> {
+    match (old, new) {
+        (Some(old), Some(new)) => w.update_posting(
+            &posting_row(old.id.clone(), entry_id, new, LegStatus::Cleared),
+            vis,
+        )?,
+        (None, Some(new)) => w.insert_posting(
+            &posting_row(new_id(), entry_id, new, LegStatus::Cleared),
+            vis,
+        )?,
+        (Some(old), None) => w.update_posting(
+            &PostingRow {
+                deleted: true,
+                ..posting_row(old.id.clone(), entry_id, &old.posting, LegStatus::Cleared)
+            },
+            vis,
+        )?,
+        (None, None) => {}
+    }
+    Ok(())
+}
+
+fn replace_shares(
+    w: &mrk_store::Write<'_>,
+    entry_id: &str,
+    old: &[EntryShareRow],
+    part: &HouseholdPart,
+    vis: Visibility,
+) -> Result<(), ApiError> {
+    let new = part
+        .split
+        .as_ref()
+        .map(|s| s.shares.as_slice())
+        .unwrap_or_default();
+    let mut kept = vec![false; new.len()];
+    for o in old {
+        let (who, amount) = (participant_of(o)?, share_money(o)?);
+        match new
+            .iter()
+            .enumerate()
+            .find(|(i, n)| !kept[*i] && n.participant == who && n.amount == amount)
+        {
+            Some((i, _)) => kept[i] = true,
+            None => w.delete_share(&o.id, vis)?,
+        }
+    }
+    for (share, _) in new.iter().zip(&kept).filter(|(_, k)| !**k) {
+        w.insert_share(&share_row(entry_id, share), vis)?;
+    }
+    Ok(())
+}
+
+/// `tx_create` and `tx_update` route these types to their own paths before checking.
+const OWN_PATH: &str = "a transaction type with its own path reached check_input";
+
 /// Checks the header and amount, then expands the input into its legs.
-fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
+pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     let (amount, date, description, memo) = match input {
         NewTxInput::Expense(c) | NewTxInput::Income(c) => {
             (&c.amount, &c.date, &c.description, &c.memo)
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
+        NewTxInput::Refund(r) => (&r.amount, &r.date, &r.description, &r.memo),
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
+            return Err(ApiError::internal(OWN_PATH));
+        }
     };
     let mut f = Fields::default();
     // The ledger's one date rule for every entry_date written (X-6 F19).
@@ -576,6 +1496,14 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             to: checked_id(&t.to_account_id)?,
             amount,
         },
+        NewTxInput::Refund(r) => NewTx::Refund {
+            account: checked_id(&r.account_id)?,
+            category: checked_id(&r.category_id)?,
+            amount,
+        },
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
+            return Err(ApiError::internal(OWN_PATH));
+        }
     };
     Ok(Checked {
         entry: tx.expand().map_err(|e| tx_error(Some(input), e))?,
@@ -586,13 +1514,27 @@ fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     })
 }
 
+/// User-typed money in `currency` that must be greater than zero; `invalidAmount` on `field`.
+fn positive_amount(field: &str, text: &str, currency: Currency) -> Result<Money, ApiError> {
+    let m = parse_amount(field, text, currency)?;
+    if m.minor <= 0 {
+        return Err(field_error(
+            ErrorCode::Validation,
+            field,
+            "invalidAmount",
+            DomainError::NonPositiveAmount,
+        ));
+    }
+    Ok(m)
+}
+
 fn checked_id(id: &str) -> Result<String, ApiError> {
     check_id(id)?;
     Ok(id.to_owned())
 }
 
 /// A ledger refusal as its wire code (design Q6), with the input field it concerns.
-fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
+pub(crate) fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
     let field = |reason: &str, account: &str| {
         let path = match input {
             Some(NewTxInput::Transfer(t)) if t.from_account_id == account => "fromAccountId",
@@ -617,6 +1559,7 @@ fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
             _ => Some(("amount", "currencyMismatch".to_owned())),
         },
         DomainError::ArchivedAccount(a) => Some(field("archived", a)),
+        DomainError::AppOwnedAccount(a) => Some(field("notAllowed", a)),
         DomainError::UnknownAccount(a) => Some(field("notFound", a)),
         _ => None,
     };
@@ -625,6 +1568,44 @@ fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
         (Some(_), Some((path, reason))) => api.with_field(path, format!("errors.field.{reason}")),
         _ => api,
     }
+}
+
+/// An FX exchange refused by the ledger, on the input field it concerns.
+fn fx_error(input: Option<&FxExchangeInput>, e: DomainError) -> ApiError {
+    let side = |account: &str, from: &'static str, to: &'static str| match input {
+        Some(x) if x.from_account_id == account => Some(from),
+        Some(_) => Some(to),
+        None => None,
+    };
+    let target = match &e {
+        DomainError::CurrencyMismatch { account, .. } => {
+            side(account, "fromAmount", "toAmount").map(|f| (f, "currencyMismatch"))
+        }
+        DomainError::ArchivedAccount(a) => {
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, "archived"))
+        }
+        DomainError::AppOwnedAccount(a) => {
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, "notAllowed"))
+        }
+        DomainError::UnknownAccount(a) => {
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, "notFound"))
+        }
+        DomainError::SameAccountTransfer => Some(("toAccountId", "sameAccount")),
+        _ => None,
+    };
+    let api = domain_error(e);
+    match target {
+        Some((path, reason)) => api.with_field(path, format!("errors.field.{reason}")),
+        None => api,
+    }
+}
+
+/// DEC-109: installment purchases and FX exchanges are read-only once saved.
+fn not_editable() -> ApiError {
+    ApiError::new(
+        ErrorCode::Validation,
+        "an FX exchange cannot be edited: delete it and enter it again",
+    )
 }
 
 fn not_found(id: &str) -> ApiError {
@@ -650,15 +1631,29 @@ fn abs(m: Money) -> Result<Money, ApiError> {
 }
 
 /// What an entry is: an opening balance by its kind, otherwise derived from its legs
-/// (ADR-0009: `journal_entry.kind` records intent only).
-fn tx_kind(entry: &EntryRow, legs: &[StoredLeg]) -> Result<TxKind, ApiError> {
+/// (ADR-0009: `journal_entry.kind` records intent only). Money in against an expense category
+/// is a refund (DEC-501).
+fn tx_kind(
+    entry: &EntryRow,
+    legs: &[StoredLeg],
+    is_expense_category: impl Fn(&str) -> bool,
+) -> Result<TxKind, ApiError> {
     if entry.kind == OPENING_BALANCE {
         return Ok(TxKind::OpeningBalance);
     }
     let postings: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
     match classify(&postings) {
         EntryKind::Expense => Ok(TxKind::Expense),
-        EntryKind::Income => Ok(TxKind::Income),
+        EntryKind::Income => {
+            let refund = postings
+                .iter()
+                .any(|p| matches!(&p.leg, Leg::Category(c) if is_expense_category(c)));
+            Ok(if refund {
+                TxKind::Refund
+            } else {
+                TxKind::Income
+            })
+        }
         EntryKind::Transfer => Ok(TxKind::Transfer),
         EntryKind::Mixed => Err(ApiError::internal(format!(
             "entry {} mixes income and expense",
@@ -694,11 +1689,8 @@ mod tests {
             .unwrap()
     }
 
-    /// UNBALANCED_ENTRY can't be reached through `dispatch` (a two-leg input expands
-    /// balanced), so it is proven here, at the write path every transaction goes through
-    /// (Q-transactions-3).
-    #[test]
-    fn an_unbalanced_entry_is_refused_at_the_write_path_and_writes_nothing() {
+    /// An onboarded app and its one checking account.
+    fn with_account() -> (App, String) {
         let mut app = App::open_in_memory().unwrap();
         app.household_create(HouseholdInput {
             name: "Casa".into(),
@@ -717,9 +1709,23 @@ mod tests {
                 institution: None,
                 number_mask: None,
                 opening_balance: None,
+                credit_limit: None,
+                statement_day: None,
+                due_day: None,
+                linked_account_id: None,
+                owner_member_id: None,
             })
             .unwrap()
             .id;
+        (app, account)
+    }
+
+    /// UNBALANCED_ENTRY can't be reached through `dispatch` (a two-leg input expands
+    /// balanced), so it is proven here, at the write path every transaction goes through
+    /// (Q-transactions-3).
+    #[test]
+    fn an_unbalanced_entry_is_refused_at_the_write_path_and_writes_nothing() {
+        let (app, account) = with_account();
         let clp = |minor| Money::new(minor, Currency::CLP.code);
         let unbalanced = JournalEntry {
             tx_type: TxType::Expense,
@@ -732,14 +1738,21 @@ mod tests {
             kind: REGULAR.into(),
             description: String::new(),
             memo: String::new(),
+            payer_member_id: None,
+            attributed_member_id: None,
             deleted: false,
+            recurring_rule_id: None,
+            recurring_date: None,
         };
         let before = (
             count(&app, "journal_entry"),
             count(&app, "posting"),
             count(&app, "change_log"),
         );
-        let e = app.insert_tx(None, &row, &unbalanced).unwrap_err();
+        let e = app
+            .prepare_tx(None, row, &unbalanced, None, HouseholdPart::default())
+            .err()
+            .unwrap();
         assert_eq!(e.code, ErrorCode::UnbalancedEntry, "{e}");
         assert_eq!(
             (
@@ -749,5 +1762,49 @@ mod tests {
             ),
             before
         );
+    }
+
+    /// AC13: import commits a refund with the other rows of its statement or not at all.
+    #[test]
+    fn a_refund_and_an_expense_commit_or_roll_back_in_one_write() {
+        let (app, account) = with_account();
+        let prepared = |kind: &str, amount: &str| {
+            let input: NewTxInput = serde_json::from_value(serde_json::json!({
+                "type": kind, "accountId": account,
+                "categoryId": crate::seed::seed_id("expense.food"),
+                "amount": { "amount": amount, "currency": "CLP" }, "date": "2026-12-20"
+            }))
+            .unwrap();
+            app.prepare_entry(&input, check_input(&input).unwrap(), None)
+                .unwrap()
+        };
+        let txs = [prepared("refund", "4.000"), prepared("expense", "10.000")];
+        let write_both = |then: Result<(), ApiError>| {
+            app.store.write(|w| {
+                for tx in &txs {
+                    app.write_tx(w, tx)?;
+                }
+                app.ensure_balances(true)?;
+                then
+            })
+        };
+        let before = count(&app, "change_log");
+
+        write_both(Err(ApiError::internal("a later row failed"))).unwrap_err();
+        assert_eq!(
+            [
+                count(&app, "journal_entry"),
+                count(&app, "posting"),
+                count(&app, "change_log")
+            ],
+            [0, 0, before]
+        );
+
+        write_both(Ok(())).unwrap();
+        let kinds = txs
+            .each_ref()
+            .map(|tx| app.detail(&tx.row.id).unwrap().kind);
+        assert_eq!(kinds, [TxKind::Refund, TxKind::Expense]);
+        assert_eq!(count(&app, "posting"), 4);
     }
 }

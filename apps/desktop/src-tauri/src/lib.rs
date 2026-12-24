@@ -5,11 +5,37 @@ use std::sync::Mutex;
 
 use mr_krabs_core::api::{
     AccountDetailDto, AccountDto, AccountInput, AccountListQuery, AccountSummaryDto, BootstrapDto,
-    CategoryNodeDto, CategoryTreeQuery, HouseholdDto, HouseholdInput, NewTxInput, Page,
-    SettingsDto, TxDetailDto, TxQuery, TxRowDto,
+    BreakdownDto, BudgetCellDto, BudgetCopyInput, BudgetMatrixDto, BudgetMatrixQuery,
+    BudgetSetInput, CalendarDto, CashFlowDto, CashFlowQuery, CategoryArchiveInput,
+    CategoryDeleteInput, CategoryDto, CategoryInput, CategoryMoveInput, CategoryNodeDto,
+    CategoryTreeQuery, CategoryUpdateInput, HouseholdDto, HouseholdInput, MonthCalendarQuery,
+    NewTxInput, Page, SettingsDto, SpendingQuery, TxDetailDto, TxQuery, TxRowDto,
 };
-use mr_krabs_core::{ApiError, App, HealthDto, MoneyDto, MoneyInput};
-use tauri::{Manager, State};
+use mr_krabs_core::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use mr_krabs_core::api::{
+    CardSummaryDto, CardSummaryQuery, FxImportInput, FxImportResultDto, FxRateDto, FxRateInput,
+    FxRateQuery, InstallmentPreviewDto, InstallmentPreviewInput, NetWorthDto, NetWorthQuery,
+    OccurrenceDto, OccurrenceRef, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
+    RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
+    SettingsUpdateInput, UpcomingDto, UpcomingQuery,
+};
+use mr_krabs_core::api::{
+    IgnoredSuggestionDto, ImportAccountSetInput, ImportBatchDto, ImportCategoryResolveInput,
+    ImportCommitDto, ImportDetectDto, ImportDetectInput, ImportMappingDto,
+    ImportMappingUpdateInput, ImportPreviewDto, ImportPreviewInput, ImportProfileDto,
+    ImportProfileSaveInput, ImportProgressDto, ImportRowDto, ImportRowsChangeDto, ImportRowsQuery,
+    ImportRowsShareInput, ImportRowsUpdateInput, ImportStageInput, ImportUndoDto, ImportUndoInput,
+    ImportUndoPreviewDto, ImportWorkbookDto, ImportWorkbookStageInput, ImportWorkbookUpdateInput,
+    RuleApplyDto, RuleApplyInput, RuleApplyPreviewDto, RuleApplyPreviewInput, RuleDto, RuleInput,
+    RuleMoveInput, RuleProposalDto, RuleProposeInput, RuleSaveDto, SuggestionIgnoreInput,
+    UnknownCategoryDto,
+};
+use mr_krabs_core::api::{
+    MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
+    ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
+};
+use mr_krabs_core::{ApiError, App, HealthDto, ImportControl, MoneyDto, MoneyInput};
+use tauri::{Emitter, Manager, State};
 
 type Core = Mutex<App>;
 
@@ -135,6 +161,506 @@ fn tx_restore(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
     with_core_mut(&core, |app| app.tx_restore(id))
 }
 
+#[tauri::command]
+fn category_create(core: State<'_, Core>, input: CategoryInput) -> Result<CategoryDto, ApiError> {
+    with_core_mut(&core, |app| app.category_create(input))
+}
+
+#[tauri::command]
+fn category_update(
+    core: State<'_, Core>,
+    input: CategoryUpdateInput,
+) -> Result<CategoryDto, ApiError> {
+    with_core_mut(&core, |app| app.category_update(input))
+}
+
+#[tauri::command]
+fn category_move(core: State<'_, Core>, input: CategoryMoveInput) -> Result<CategoryDto, ApiError> {
+    with_core_mut(&core, |app| app.category_move(input))
+}
+
+#[tauri::command]
+fn category_archive(
+    core: State<'_, Core>,
+    input: CategoryArchiveInput,
+) -> Result<CategoryDto, ApiError> {
+    with_core_mut(&core, |app| app.category_archive(input))
+}
+
+#[tauri::command]
+fn category_delete(core: State<'_, Core>, input: CategoryDeleteInput) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| {
+        app.category_delete(&input.id, input.merge_into_id.as_deref())
+    })
+}
+
+#[tauri::command]
+fn budget_set(
+    core: State<'_, Core>,
+    input: BudgetSetInput,
+) -> Result<Option<BudgetCellDto>, ApiError> {
+    with_core_mut(&core, |app| app.budget_set(input))
+}
+
+#[tauri::command]
+fn budget_copy_month(core: State<'_, Core>, input: BudgetCopyInput) -> Result<u32, ApiError> {
+    with_core_mut(&core, |app| app.budget_copy_month(input))
+}
+
+#[tauri::command]
+fn budget_matrix(
+    core: State<'_, Core>,
+    query: BudgetMatrixQuery,
+) -> Result<BudgetMatrixDto, ApiError> {
+    with_core(&core, |app| app.budget_matrix(query))
+}
+
+#[tauri::command]
+fn report_month_calendar(
+    core: State<'_, Core>,
+    query: MonthCalendarQuery,
+) -> Result<CalendarDto, ApiError> {
+    with_core(&core, |app| app.report_month_calendar(query))
+}
+
+#[tauri::command]
+fn report_cash_flow(core: State<'_, Core>, query: CashFlowQuery) -> Result<CashFlowDto, ApiError> {
+    with_core(&core, |app| app.report_cash_flow(query))
+}
+
+#[tauri::command]
+fn report_spending(core: State<'_, Core>, query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
+    with_core(&core, |app| app.report_spending(query))
+}
+
+// ───── M4 (REQ-35): NOT_IMPLEMENTED in core until each slice lands ─────
+
+#[tauri::command]
+fn settings_update(
+    core: State<'_, Core>,
+    input: SettingsUpdateInput,
+) -> Result<SettingsDto, ApiError> {
+    with_core_mut(&core, |app| app.settings_update(input))
+}
+
+#[tauri::command]
+fn card_summary(
+    core: State<'_, Core>,
+    query: CardSummaryQuery,
+) -> Result<CardSummaryDto, ApiError> {
+    with_core(&core, |app| app.card_summary(query))
+}
+
+#[tauri::command]
+fn installment_plan_preview(
+    core: State<'_, Core>,
+    input: InstallmentPreviewInput,
+) -> Result<InstallmentPreviewDto, ApiError> {
+    with_core(&core, |app| app.installment_plan_preview(input))
+}
+
+#[tauri::command]
+fn recurring_list(core: State<'_, Core>) -> Result<Vec<RecurringRuleDto>, ApiError> {
+    with_core(&core, App::recurring_list)
+}
+
+#[tauri::command]
+fn recurring_upsert(
+    core: State<'_, Core>,
+    input: RecurringRuleInput,
+) -> Result<RecurringRuleDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_upsert(input))
+}
+
+#[tauri::command]
+fn recurring_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.recurring_delete(id))
+}
+
+#[tauri::command]
+fn recurring_post(
+    core: State<'_, Core>,
+    input: RecurringPostInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_post(input))
+}
+
+#[tauri::command]
+fn recurring_skip(
+    core: State<'_, Core>,
+    input: OccurrenceRef,
+) -> Result<RecurringRuleDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_skip(input))
+}
+
+#[tauri::command]
+fn recurring_link(
+    core: State<'_, Core>,
+    input: RecurringLinkInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.recurring_link(input))
+}
+
+#[tauri::command]
+fn recurring_candidates(
+    core: State<'_, Core>,
+    input: OccurrenceRef,
+) -> Result<Vec<TxRowDto>, ApiError> {
+    with_core(&core, |app| app.recurring_candidates(input))
+}
+
+#[tauri::command]
+fn recurring_since_last_run(core: State<'_, Core>) -> Result<Vec<OccurrenceDto>, ApiError> {
+    with_core(&core, App::recurring_since_last_run)
+}
+
+#[tauri::command]
+fn recurring_detect(
+    core: State<'_, Core>,
+    query: RecurringDetectQuery,
+) -> Result<Vec<RecurringSuggestionDto>, ApiError> {
+    with_core(&core, |app| app.recurring_detect(query))
+}
+
+#[tauri::command]
+fn recurring_dismiss(core: State<'_, Core>, input: RecurringDismissInput) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.recurring_dismiss(input))
+}
+
+#[tauri::command]
+fn report_upcoming(core: State<'_, Core>, query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
+    with_core(&core, |app| app.report_upcoming(query))
+}
+
+#[tauri::command]
+fn report_net_worth(core: State<'_, Core>, query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
+    with_core(&core, |app| app.report_net_worth(query))
+}
+
+#[tauri::command]
+fn fx_rate_list(core: State<'_, Core>, query: FxRateQuery) -> Result<Vec<FxRateDto>, ApiError> {
+    with_core(&core, |app| app.fx_rate_list(query))
+}
+
+#[tauri::command]
+fn fx_rate_upsert(core: State<'_, Core>, input: FxRateInput) -> Result<FxRateDto, ApiError> {
+    with_core_mut(&core, |app| app.fx_rate_upsert(input))
+}
+
+#[tauri::command]
+fn fx_rate_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.fx_rate_delete(id))
+}
+
+#[tauri::command]
+fn fx_rate_import_csv(
+    core: State<'_, Core>,
+    input: FxImportInput,
+) -> Result<FxImportResultDto, ApiError> {
+    with_core_mut(&core, |app| app.fx_rate_import_csv(input))
+}
+
+// ── M3 (REQ-200): NOT_IMPLEMENTED until each slice lands.
+
+#[tauri::command]
+fn member_add(core: State<'_, Core>, input: MemberInput) -> Result<MemberDto, ApiError> {
+    with_core_mut(&core, |app| app.member_add(input))
+}
+
+#[tauri::command]
+fn member_update(core: State<'_, Core>, input: MemberUpdateInput) -> Result<MemberDto, ApiError> {
+    with_core_mut(&core, |app| app.member_update(input))
+}
+
+#[tauri::command]
+fn split_preview(
+    core: State<'_, Core>,
+    input: SplitPreviewInput,
+) -> Result<SplitPreviewDto, ApiError> {
+    with_core(&core, |app| app.split_preview(input))
+}
+
+#[tauri::command]
+fn participant_list(core: State<'_, Core>) -> Result<Vec<ParticipantDto>, ApiError> {
+    with_core(&core, App::participant_list)
+}
+
+#[tauri::command]
+fn participant_rename(
+    core: State<'_, Core>,
+    input: ParticipantRenameInput,
+) -> Result<ParticipantDto, ApiError> {
+    with_core_mut(&core, |app| app.participant_rename(input))
+}
+
+#[tauri::command]
+fn settle_up_summary(core: State<'_, Core>) -> Result<SettleUpDto, ApiError> {
+    with_core(&core, App::settle_up_summary)
+}
+
+#[tauri::command]
+fn settlement_create(
+    core: State<'_, Core>,
+    input: SettlementInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.settlement_create(input))
+}
+
+#[tauri::command]
+fn reimbursement_create(
+    core: State<'_, Core>,
+    input: ReimbursementInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.reimbursement_create(input))
+}
+
+// M9 (REQ-903–905): async, so the ~1 s of scrypt runs off the main thread. The folder and the
+// file come from the dialog; core treats them as untrusted and never logs them.
+#[tauri::command(async)]
+fn backup_create(core: State<'_, Core>, input: BackupCreateInput) -> Result<BackupDto, ApiError> {
+    with_core_mut(&core, |app| app.backup_create(input))
+}
+
+#[tauri::command(async)]
+fn backup_restore(
+    core: State<'_, Core>,
+    input: BackupRestoreInput,
+) -> Result<RestoreDto, ApiError> {
+    with_core_mut(&core, |app| app.backup_restore(input))
+}
+
+// M5 (REQ-500): off the main thread, since reading or writing a large file takes seconds.
+
+#[tauri::command(async)]
+fn import_detect(
+    core: State<'_, Core>,
+    input: ImportDetectInput,
+) -> Result<ImportDetectDto, ApiError> {
+    with_core(&core, |app| app.import_detect(input))
+}
+
+#[tauri::command(async)]
+fn import_preview(
+    core: State<'_, Core>,
+    input: ImportPreviewInput,
+) -> Result<ImportPreviewDto, ApiError> {
+    with_core(&core, |app| app.import_preview(input))
+}
+
+#[tauri::command(async)]
+fn import_profile_list(core: State<'_, Core>) -> Result<Vec<ImportProfileDto>, ApiError> {
+    with_core(&core, App::import_profile_list)
+}
+
+#[tauri::command(async)]
+fn import_profile_save(
+    core: State<'_, Core>,
+    input: ImportProfileSaveInput,
+) -> Result<ImportProfileDto, ApiError> {
+    with_core_mut(&core, |app| app.import_profile_save(input))
+}
+
+#[tauri::command(async)]
+fn import_profile_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.import_profile_delete(id))
+}
+
+#[tauri::command(async)]
+fn import_stage(
+    core: State<'_, Core>,
+    input: ImportStageInput,
+) -> Result<ImportBatchDto, ApiError> {
+    with_core_mut(&core, |app| app.import_stage(input))
+}
+
+#[tauri::command(async)]
+fn import_workbook_stage(
+    core: State<'_, Core>,
+    input: ImportWorkbookStageInput,
+) -> Result<ImportWorkbookDto, ApiError> {
+    with_core_mut(&core, |app| app.import_workbook_stage(input))
+}
+
+#[tauri::command(async)]
+fn import_list(core: State<'_, Core>) -> Result<Vec<ImportBatchDto>, ApiError> {
+    with_core(&core, App::import_list)
+}
+
+#[tauri::command(async)]
+fn import_get(core: State<'_, Core>, id: String) -> Result<ImportBatchDto, ApiError> {
+    with_core(&core, |app| app.import_get(id))
+}
+
+#[tauri::command(async)]
+fn import_account_set(
+    core: State<'_, Core>,
+    input: ImportAccountSetInput,
+) -> Result<ImportBatchDto, ApiError> {
+    with_core_mut(&core, |app| app.import_account_set(input))
+}
+
+#[tauri::command(async)]
+fn import_rows(
+    core: State<'_, Core>,
+    query: ImportRowsQuery,
+) -> Result<Page<ImportRowDto>, ApiError> {
+    with_core(&core, |app| app.import_rows(query))
+}
+
+#[tauri::command(async)]
+fn import_rows_update(
+    core: State<'_, Core>,
+    input: ImportRowsUpdateInput,
+) -> Result<ImportRowsChangeDto, ApiError> {
+    with_core_mut(&core, |app| app.import_rows_update(input))
+}
+
+#[tauri::command(async)]
+fn import_rows_share(
+    core: State<'_, Core>,
+    input: ImportRowsShareInput,
+) -> Result<ImportRowsChangeDto, ApiError> {
+    with_core_mut(&core, |app| app.import_rows_share(input))
+}
+
+#[tauri::command(async)]
+fn import_unknown_categories(
+    core: State<'_, Core>,
+    id: String,
+) -> Result<Vec<UnknownCategoryDto>, ApiError> {
+    with_core(&core, |app| app.import_unknown_categories(id))
+}
+
+#[tauri::command(async)]
+fn import_category_resolve(
+    core: State<'_, Core>,
+    input: ImportCategoryResolveInput,
+) -> Result<ImportRowsChangeDto, ApiError> {
+    with_core_mut(&core, |app| app.import_category_resolve(input))
+}
+
+#[tauri::command(async)]
+fn import_discard(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.import_discard(id))
+}
+
+#[tauri::command(async)]
+fn import_commit(core: State<'_, Core>, id: String) -> Result<ImportCommitDto, ApiError> {
+    with_core_mut(&core, |app| app.import_commit(id))
+}
+
+#[tauri::command(async)]
+fn import_undo_preview(
+    core: State<'_, Core>,
+    id: String,
+) -> Result<ImportUndoPreviewDto, ApiError> {
+    with_core(&core, |app| app.import_undo_preview(id))
+}
+
+#[tauri::command(async)]
+fn import_undo(core: State<'_, Core>, input: ImportUndoInput) -> Result<ImportUndoDto, ApiError> {
+    with_core_mut(&core, |app| app.import_undo(input))
+}
+
+#[tauri::command(async)]
+fn import_workbook_get(core: State<'_, Core>, id: String) -> Result<ImportWorkbookDto, ApiError> {
+    with_core(&core, |app| app.import_workbook_get(id))
+}
+
+#[tauri::command(async)]
+fn import_workbook_update(
+    core: State<'_, Core>,
+    input: ImportWorkbookUpdateInput,
+) -> Result<ImportWorkbookDto, ApiError> {
+    with_core_mut(&core, |app| app.import_workbook_update(input))
+}
+
+#[tauri::command(async)]
+fn import_mapping_list(core: State<'_, Core>) -> Result<Vec<ImportMappingDto>, ApiError> {
+    with_core(&core, App::import_mapping_list)
+}
+
+#[tauri::command(async)]
+fn import_mapping_update(
+    core: State<'_, Core>,
+    input: ImportMappingUpdateInput,
+) -> Result<ImportMappingDto, ApiError> {
+    with_core_mut(&core, |app| app.import_mapping_update(input))
+}
+
+#[tauri::command(async)]
+fn import_mapping_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.import_mapping_delete(id))
+}
+
+#[tauri::command(async)]
+fn rule_list(core: State<'_, Core>) -> Result<Vec<RuleDto>, ApiError> {
+    with_core(&core, App::rule_list)
+}
+
+#[tauri::command(async)]
+fn rule_save(core: State<'_, Core>, input: RuleInput) -> Result<RuleSaveDto, ApiError> {
+    with_core_mut(&core, |app| app.rule_save(input))
+}
+
+#[tauri::command(async)]
+fn rule_move(core: State<'_, Core>, input: RuleMoveInput) -> Result<Vec<RuleDto>, ApiError> {
+    with_core_mut(&core, |app| app.rule_move(input))
+}
+
+#[tauri::command(async)]
+fn rule_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.rule_delete(id))
+}
+
+#[tauri::command(async)]
+fn rule_apply_preview(
+    core: State<'_, Core>,
+    input: RuleApplyPreviewInput,
+) -> Result<RuleApplyPreviewDto, ApiError> {
+    with_core(&core, |app| app.rule_apply_preview(input))
+}
+
+#[tauri::command(async)]
+fn rule_apply(core: State<'_, Core>, input: RuleApplyInput) -> Result<RuleApplyDto, ApiError> {
+    with_core_mut(&core, |app| app.rule_apply(input))
+}
+
+#[tauri::command(async)]
+fn rule_propose(
+    core: State<'_, Core>,
+    input: RuleProposeInput,
+) -> Result<RuleProposalDto, ApiError> {
+    with_core(&core, |app| app.rule_propose(input))
+}
+
+#[tauri::command(async)]
+fn suggestion_ignore(core: State<'_, Core>, input: SuggestionIgnoreInput) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.suggestion_ignore(input))
+}
+
+#[tauri::command(async)]
+fn suggestion_ignored_list(core: State<'_, Core>) -> Result<Vec<IgnoredSuggestionDto>, ApiError> {
+    with_core(&core, App::suggestion_ignored_list)
+}
+
+#[tauri::command(async)]
+fn suggestion_restore(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
+    with_core_mut(&core, |app| app.suggestion_restore(id))
+}
+
+// These two never wait for the app, which a running import holds.
+
+#[tauri::command]
+fn import_progress(imports: State<'_, ImportControl>) -> Option<ImportProgressDto> {
+    imports.progress()
+}
+
+#[tauri::command]
+fn import_cancel(imports: State<'_, ImportControl>) -> bool {
+    imports.cancel()
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -166,11 +692,21 @@ fn init_logging(dir: &std::path::Path) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // `dialog_open_file` (docs/04 "Shell-only"): the file picker the rate CSV import uses
+        // (Q-ui-fx-networth-2). The capability allows `open` only.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             init_logging(&app.path().app_log_dir()?);
             let data_dir = app.path().app_data_dir()?;
             let core = App::open(&mr_krabs_core::default_db_file(&data_dir))?;
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "mr krabs started");
+            let imports = core.import_control();
+            let handle = app.handle().clone();
+            imports.on_progress(move |progress| {
+                // A missed step doesn't matter: the next one, or `import_progress`, tells.
+                let _ = handle.emit("import:progress", progress);
+            });
+            app.manage(imports);
             app.manage(Mutex::new(core));
             Ok(())
         })
@@ -193,6 +729,82 @@ pub fn run() {
             tx_update,
             tx_delete,
             tx_restore,
+            category_create,
+            category_update,
+            category_move,
+            category_archive,
+            category_delete,
+            budget_set,
+            budget_copy_month,
+            budget_matrix,
+            report_month_calendar,
+            report_cash_flow,
+            report_spending,
+            settings_update,
+            card_summary,
+            installment_plan_preview,
+            recurring_list,
+            recurring_upsert,
+            recurring_delete,
+            recurring_post,
+            recurring_skip,
+            recurring_link,
+            recurring_candidates,
+            recurring_since_last_run,
+            recurring_detect,
+            recurring_dismiss,
+            report_upcoming,
+            report_net_worth,
+            fx_rate_list,
+            fx_rate_upsert,
+            fx_rate_delete,
+            fx_rate_import_csv,
+            member_add,
+            member_update,
+            split_preview,
+            participant_list,
+            participant_rename,
+            settle_up_summary,
+            settlement_create,
+            reimbursement_create,
+            backup_create,
+            backup_restore,
+            import_detect,
+            import_preview,
+            import_profile_list,
+            import_profile_save,
+            import_profile_delete,
+            import_stage,
+            import_workbook_stage,
+            import_list,
+            import_get,
+            import_account_set,
+            import_rows,
+            import_rows_update,
+            import_rows_share,
+            import_unknown_categories,
+            import_category_resolve,
+            import_discard,
+            import_commit,
+            import_undo_preview,
+            import_undo,
+            import_workbook_get,
+            import_workbook_update,
+            import_mapping_list,
+            import_mapping_update,
+            import_mapping_delete,
+            rule_list,
+            rule_save,
+            rule_move,
+            rule_delete,
+            rule_apply_preview,
+            rule_apply,
+            rule_propose,
+            suggestion_ignore,
+            suggestion_ignored_list,
+            suggestion_restore,
+            import_progress,
+            import_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mr Krabs");

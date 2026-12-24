@@ -69,6 +69,8 @@ pub enum DomainError {
     UnknownAccount(String),
     #[error("account {0} is archived")]
     ArchivedAccount(String),
+    #[error("account {0} is kept by the app")]
+    AppOwnedAccount(String),
     /// An account leg's currency differs from its account's. A transfer between accounts of
     /// different currencies lands here in M1; FR-CU-04 (M4) extends it with FX legs.
     #[error("account {account} is in {expected}, the posting is in {found}")]
@@ -95,6 +97,9 @@ pub enum DomainError {
     NonPositiveAmount,
     #[error("a transfer needs two different accounts")]
     SameAccountTransfer,
+    /// An FX exchange between two amounts of the same currency (DEC-104 Q10).
+    #[error("an FX exchange needs two different currencies")]
+    SameCurrencyExchange,
     /// FR-AC-06: an entry with a reconciled leg is locked against edits.
     #[error("the entry is reconciled (posting {posting_id}) and cannot be edited")]
     ReconciledEntryLocked { posting_id: String },

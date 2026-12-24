@@ -15,6 +15,9 @@ import {
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
+  // M4 reads the shell and Resumen make; on dev they answer NOT_IMPLEMENTED (U2 F17).
+  report: { upcoming: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
   household: { create: vi.fn() },
   settings: { get: vi.fn() },
   money: { parse: vi.fn() },
@@ -45,6 +48,8 @@ const notImplemented = (cmd: string) => new ApiError("NOT_IMPLEMENTED", `${cmd} 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  api.report.upcoming.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "report_upcoming"));
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "recurring_since_last_run"));
   api.app.health.mockResolvedValue({
     status: "ok",
     version: "0.1.0",
@@ -116,6 +121,13 @@ describe("S6 onboarding", () => {
 });
 
 describe("S6 accounts sidebar", () => {
+  it("Resumen's Próximos reads as not available while report_upcoming is a stub (U2 F17)", async () => {
+    renderApp();
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    expect(await within(card).findByText("Aún no disponible")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  });
+
   it("shows names and balance display strings verbatim, grouped by kind in MASTER order", async () => {
     api.account.list.mockResolvedValue([
       account("a-card", "Visa Prueba", "credit_card", "-$45.990"),
@@ -196,6 +208,7 @@ describe("S6 account dialog", () => {
         name: "Corriente Prueba",
         kind: "checking",
         currency: "CLP",
+        scope: "household",
         institution: null,
         numberMask: null,
         openingBalance: { amount: { amount: "500.000", currency: "CLP" }, date: "2026-11-01" },
@@ -220,6 +233,7 @@ describe("S6 account dialog", () => {
         name: "Billetera",
         kind: "cash",
         currency: "CLP",
+        scope: "household",
         institution: null,
         numberMask: null,
         openingBalance: null,
@@ -293,12 +307,12 @@ describe("S6 account dialog", () => {
 });
 
 describe("S6 shell", () => {
-  it("renders the existing home page inside the layout outlet, next to the sidebar", async () => {
+  // The home page is Resumen since M2 (Q-ui-calendar-dashboard-2); the M0 health widgets left it.
+  it("renders the home page inside the layout outlet, next to the sidebar", async () => {
     renderApp("/");
     expect(await screen.findByRole("region", { name: "Cuentas" })).toBeInTheDocument();
     const main = screen.getByRole("main");
-    expect(await within(main).findByText("En línea")).toBeInTheDocument();
-    expect(within(main).getByText("en memoria")).toBeInTheDocument();
+    expect(await within(main).findByRole("heading", { name: "Resumen" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Principal" })).toBeInTheDocument();
   });
 });

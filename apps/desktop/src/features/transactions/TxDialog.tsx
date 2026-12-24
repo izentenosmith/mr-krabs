@@ -1,65 +1,59 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 import { useTranslation } from "react-i18next";
-import type { AccountDto, NewTxInput, TxDetailDto } from "@mr-krabs/api-client";
+import { CircleAlertIcon } from "lucide-react";
+import {
+  api,
+  ApiError,
+  type AccountDto,
+  type BudgetMode,
+  type InstallmentPreviewDto,
+  type InstallmentPreviewInput,
+  type MemberDto,
+  type NewTxInput,
+  type ParticipantDto,
+  type SplitPreviewDto,
+  type SplitPreviewInput,
+  type TxDetailDto,
+} from "@mr-krabs/api-client";
 
+import { ErrorAlert } from "@/components/ErrorAlert";
+import { MemberDot } from "@/components/MemberDot";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { LockedButton } from "@/features/recurring/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { cn } from "@/lib/utils";
 
-const TYPES = ["expense", "income", "transfer"] as const satisfies readonly NewTxInput["type"][];
+import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
+import { SplitEditor } from "./SplitEditor";
+import { initialSplit, splitText, toSplitInput } from "./splitForm";
+import { useSplitField } from "./useSplitField";
+import { useLivePreview } from "./useLivePreview";
+import { TxSummary, isReadOnly } from "./TxSummary";
+import {
+  REQUIRED,
+  TX_TYPES,
+  createDefaults,
+  editDefaults,
+  fieldMapFor,
+  isRefund,
+  schema,
+  sourceAccount,
+  toInput,
+  type TxField,
+  type TxFormValues,
+  type TxPreset,
+  type TxType,
+} from "./txForm";
 
-/** The dialog's form fields (a transfer's source account is `accountId`). */
-type TxField = "accountId" | "categoryId" | "toAccountId" | "amount" | "date" | "description" | "memo";
-
-/**
- * `ApiError.fields` wire paths of `NewTxInput` (X-8) → the form field that shows them, for
- * the fields visible for `type`. A path for a hidden field reaches the form-level error.
- */
-function fieldMapFor(type: (typeof TYPES)[number]): Partial<Record<string, TxField>> {
-  const common = {
-    amount: "amount",
-    "amount.amount": "amount",
-    "amount.currency": "amount",
-    date: "date",
-    description: "description",
-    memo: "memo",
-  } as const;
-  return type === "transfer"
-    ? { ...common, fromAccountId: "accountId", toAccountId: "toAccountId" }
-    : { ...common, accountId: "accountId", categoryId: "categoryId" };
-}
-
-const REQUIRED = "errors.field.required";
-const present = (s: string) => s.trim() !== "";
-
-// Shape only: which fields must be filled for each type. Whether an amount, date or pair
-// of accounts is valid is Rust's call (CLAUDE.md rule 5).
-const schema = z
-  .object({
-    type: z.enum(TYPES),
-    accountId: z.string(),
-    categoryId: z.string(),
-    /** Transfer only; for a transfer `accountId` is the source account. */
-    toAccountId: z.string(),
-    amount: z.string(),
-    date: z.string(),
-    description: z.string(),
-    memo: z.string(),
-  })
-  .superRefine((v, ctx) => {
-    const required: TxField[] = ["accountId", "amount", "date"];
-    required.push(v.type === "transfer" ? "toAccountId" : "categoryId");
-    for (const field of required) {
-      if (!present(v[field])) ctx.addIssue({ code: "custom", path: [field], message: REQUIRED });
-    }
-  });
-type FormValues = z.infer<typeof schema>;
+export type { TxPreset, TxType } from "./txForm";
 
 export interface CategoryOption {
   id: string;
@@ -77,8 +71,16 @@ export interface CategoryOptions {
   income: CategoryOption[] | undefined;
 }
 
-const listFor = (categories: CategoryOptions, kind: string) =>
-  kind === "income" ? categories.income : kind === "transfer" ? [] : categories.expense;
+/** The picker's list for a type: a purchase takes expense categories; transfers take none. */
+const listFor = (categories: CategoryOptions, type: string) =>
+  type === "income"
+    ? categories.income
+    : type === "transfer" || type === "fx_exchange"
+      ? []
+      : categories.expense;
+
+/** Types whose category list is empty: switching to them keeps a hidden category (F41). */
+const categoryless = (type: string) => type === "transfer" || type === "fx_exchange";
 
 /**
  * Whether an edited transaction's stored category can stay: it is in its kind's list, or
@@ -89,69 +91,59 @@ function keepsCategory(categories: CategoryOptions, initial: TxDetailDto) {
   return list === undefined || list.some((c) => c.id === initial.categoryId);
 }
 
+/**
+ * The transaction dialog's interface (U1, DEC-105; M3 builds on it). Every M4 prop is
+ * optional: M1/M2 callers keep working unchanged.
+ */
 export interface TxDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Edit of an installment purchase or FX exchange shows the read-only summary (DEC-109). */
   mode: "create" | "edit";
   initial?: TxDetailDto;
+  /** Tarjeta lists the `credit_card` ones; Cuenta, Desde and Hacia list them all. */
   accounts: AccountDto[];
   categories: CategoryOptions;
-  onSubmit: (input: NewTxInput) => Promise<void>;
-  /** Edit mode only: deletes the transaction (undo is offered by the caller). */
+  /** Rejects with the core's error, which the form shows. Resolves to Rust's saved detail. */
+  onSubmit: (input: NewTxInput) => Promise<TxDetailDto | void>;
+  /** Create mode only: a quick-add's day and row, or the card page's purchase preset. */
+  preset?: TxPreset;
+  /** Edit mode only (and the read-only summary's Eliminar); undo is the caller's. */
   onDelete?: () => Promise<void>;
+  /** The household's default budget mode (`settings_get`); `undefined` while unknown. */
+  budgetMode?: BudgetMode;
+  /** `installment_plan_preview`, for the "En cuotas" schedule; the real command by default. */
+  previewInstallments?: (input: InstallmentPreviewInput) => Promise<InstallmentPreviewDto>;
+  /** The page's focus after a success (DEC-112); without it the dialog returns to its opener. */
+  onCloseAutoFocus?: (event: Event) => void;
+  /** Names a category by id, archived ones included, for the read-only summary. */
+  categoryName?: (id: string) => string | undefined;
+  /**
+   * Opened by id (`/transactions?entryId=`, M3 U3): the title takes focus on open, and while
+   * `initial` is not loaded yet (edit mode) the same shell reads "Movimiento" / "Cargando…"
+   * (pages/transactions.md "Opening one entry by id").
+   */
+  focusTitle?: boolean;
+  /**
+   * The household's members (`app_bootstrap`, pages/transactions.md "M3"): Compartir, Pagó and
+   * Atribuir a. Omitted, the dialog has none of them (M1–M4 callers).
+   */
+  household?: HouseholdState;
+  /** The name of the recurring item `initial` pays, once loaded (pages/transactions.md "M5: refunds"). */
+  recurringName?: string;
+  /** `split_preview`, for the "Partes" region; the real command by default. */
+  previewSplit?: (input: SplitPreviewInput) => Promise<SplitPreviewDto>;
 }
 
-/** Today's civil date (`YYYY-MM-DD`) in local time, the dialog's default date. */
-function today() {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+/** The members as `app_bootstrap` answered them, and the friends `participant_list` knows. */
+export type HouseholdState =
+  | { status: "pending" }
+  | { status: "error"; retry: () => void }
+  | { status: "ready"; members: MemberDto[]; participants: ParticipantDto[] };
 
-function defaults(categories: CategoryOptions, initial?: TxDetailDto): FormValues {
-  if (!initial || initial.kind === "opening_balance") {
-    return {
-      type: "expense",
-      accountId: "",
-      categoryId: "",
-      toAccountId: "",
-      amount: "",
-      date: today(),
-      description: "",
-      memo: "",
-    };
-  }
-  return {
-    type: initial.kind,
-    accountId: initial.accountId,
-    // Only a category the picker can show (an archived or missing one would be re-sent
-    // invisibly); otherwise the user picks again (X-13 F1).
-    categoryId: keepsCategory(categories, initial) ? (initial.categoryId ?? "") : "",
-    toAccountId: initial.toAccountId ?? "",
-    // The detail amount is positive and in Rust's es-CL text, which Rust parses back
-    // (never the row's signed amount, X-7).
-    amount: initial.amount.display,
-    date: initial.date,
-    description: initial.description,
-    memo: initial.memo,
-  };
-}
+/** `split_preview`; one module-level function, so the debounce sees one identity. */
+export const askSplitPreview = (input: SplitPreviewInput) => api.split.preview(input);
 
-const optional = (s: string) => (present(s) ? s : null);
-
-/**
- * Builds `NewTxInput` from what was typed. The amount stays text; its currency is the
- * account's code. Rust parses and validates everything (design Q1, rule 5).
- */
-function toInput(v: FormValues, accounts: AccountDto[]): NewTxInput {
-  const currency = accounts.find((a) => a.id === v.accountId)?.currency ?? "";
-  const amount = { amount: v.amount, currency };
-  const text = { date: v.date, description: optional(v.description), memo: optional(v.memo) };
-  if (v.type === "transfer") {
-    return { type: "transfer", fromAccountId: v.accountId, toAccountId: v.toAccountId, amount, ...text };
-  }
-  return { type: v.type, accountId: v.accountId, categoryId: v.categoryId, amount, ...text };
-}
 
 /** Options in order, consecutive ones of the same root inside one `<optgroup>`. */
 function CategoryOptionList({ options }: { options: CategoryOption[] }) {
@@ -188,156 +180,738 @@ export function AccountOptions({ accounts }: { accounts: AccountDto[] }) {
   ));
 }
 
-/** Add/edit dialog for expense, income and transfer. Presentational: input out, errors in. */
-export function TxDialog({
-  open,
+/** Add/edit dialog for every transaction type. Presentational: input out, errors in. */
+export function TxDialog(props: TxDialogProps) {
+  const { open, onOpenChange, mode, initial } = props;
+  const { t } = useTranslation();
+  const readOnly = mode === "edit" && isReadOnly(initial);
+  // A write in flight: Escape, the overlay and Cancelar can't close the dialog (#31 F42, R4).
+  const [busy, setBusy] = useState(false);
+  // The read-only summary opens on "Cerrar" (DEC-109). Through Radix's open autofocus, not an
+  // effect in the body: a child's effect would run before Radix records the opener to return to.
+  const closeButton = useRef<HTMLButtonElement>(null);
+  // What the mounted form would save; before it says so, what it opens on.
+  const [formRefund, setFormRefund] = useState<boolean | null>(null);
+  const refund = formRefund ?? (mode === "edit" && initial?.kind === "refund");
+  const title = refund
+    ? ({ create: "tx.refund.newTitle", edit: "tx.refund.editTitle" } as const)
+    : ({ create: "tx.form.newTitle", edit: "tx.form.editTitle" } as const);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const loading = !!props.focusTitle && mode === "edit" && !initial;
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        // Bounded to the window: the fields scroll between header and footer (transactions.md
+        // Scrolling); wide enough for the five type labels at 1024×700 (#30, DEC-115).
+        className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
+        aria-busy={busy || undefined}
+        onCloseAutoFocus={props.onCloseAutoFocus}
+        // Esc closes an open name list first, the dialog only on a second Esc (transactions.md Keyboard).
+        onEscapeKeyDown={(e) => {
+          const el = document.activeElement;
+          if (el?.getAttribute("role") === "combobox" && el.getAttribute("aria-expanded") === "true") e.preventDefault();
+        }}
+        onOpenAutoFocus={(e) => {
+          if (props.focusTitle) {
+            e.preventDefault();
+            return titleRef.current?.focus();
+          }
+          if (!readOnly) return;
+          e.preventDefault();
+          closeButton.current?.focus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={props.focusTitle ? -1 : undefined}
+            className={props.focusTitle ? "focus-visible:outline-hidden" : undefined}
+          >
+            {loading ? t("settleUp.entryTitle") : t(title[mode])}
+          </DialogTitle>
+        </DialogHeader>
+        {loading ? (
+          <p aria-busy className="text-muted-foreground text-sm">
+            {t("shell.loading")}
+          </p>
+        ) : readOnly ? (
+          <ReadOnlyBody {...props} detail={initial!} onBusy={setBusy} closeRef={closeButton} />
+        ) : (
+          <TxForm {...props} onBusy={setBusy} onRefund={setFormRefund} />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * "Eliminar" in edit mode (M1's undoable delete; the caller owns undo): `deleting` while it runs.
+ * A caller that rejects (an entry with shares, transactions.md "Reimbursed external share") gets
+ * the refusal back as `refusal`, shown in the dialog with focus on Eliminar.
+ */
+function useDelete(onDelete: (() => Promise<void>) | undefined) {
+  const [deleting, setDeleting] = useState(false);
+  const [refusal, setRefusal] = useState<ApiError | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const remove = async () => {
+    if (!onDelete || deleting) return;
+    setDeleting(true);
+    setRefusal(null);
+    try {
+      await onDelete();
+    } catch (raw) {
+      setRefusal(ApiError.from(raw));
+    } finally {
+      setDeleting(false);
+    }
+  };
+  // After the refusal renders, so the re-enabled button can take focus.
+  useEffect(() => {
+    if (refusal) button.current?.focus();
+  }, [refusal]);
+  return { deleting, remove, refusal, button };
+}
+
+/** A delete in flight keeps Eliminar focused: aria-disabled and aria-busy, never native `disabled` (R4). */
+function DeleteButton({
+  disabled,
+  deleting,
+  onClick,
+  buttonRef,
+}: {
+  disabled: boolean;
+  deleting: boolean;
+  onClick: () => void;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+}) {
+  const { t } = useTranslation();
+  return (
+    <LockedButton
+      ref={buttonRef}
+      type="button"
+      variant="ghost"
+      className="text-destructive sm:mr-auto"
+      locked={disabled}
+      aria-busy={deleting || undefined}
+      onClick={onClick}
+    >
+      {t("tx.form.delete")}
+    </LockedButton>
+  );
+}
+
+/** A refused delete of an entry with shares (DEC-203 Q11 (3)). */
+function DeleteRefusal({ error }: { error: ApiError | null }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return error.code === "CONFLICT" ? (
+    <ErrorAlert>
+      <p>{t("tx.split.reimbursedConflict")}</p>
+    </ErrorAlert>
+  ) : (
+    <FormError code={error.code} />
+  );
+}
+
+/** DEC-109: the summary, "Eliminar" (M1's undoable delete) and "Cerrar", which takes focus. */
+type BodyProps = TxDialogProps & { onBusy: (busy: boolean) => void };
+
+function ReadOnlyBody({
+  detail,
+  accounts,
+  categories,
+  categoryName,
+  onDelete,
+  onOpenChange,
+  onBusy,
+  closeRef,
+}: BodyProps & { detail: TxDetailDto; closeRef: React.Ref<HTMLButtonElement> }) {
+  const { t } = useTranslation();
+  const { deleting, remove, refusal, button } = useDelete(onDelete);
+  useEffect(() => onBusy(deleting), [deleting, onBusy]);
+  return (
+    <>
+      <div className="min-h-0 overflow-y-auto">
+        <TxSummary detail={detail} accounts={accounts} categories={categories} categoryName={categoryName} />
+      </div>
+      <DeleteRefusal error={refusal} />
+      <DialogFooter>
+        {onDelete && (
+          <DeleteButton buttonRef={button} disabled={deleting} deleting={deleting} onClick={() => void remove()} />
+        )}
+        <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
+          {t("tx.form.close")}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+function TxForm({
   onOpenChange,
   mode,
   initial,
   accounts,
   categories,
+  preset,
   onSubmit,
   onDelete,
-}: TxDialogProps) {
+  budgetMode,
+  previewInstallments = askPreview,
+  household,
+  recurringName,
+  previewSplit = askSplitPreview,
+  onBusy,
+  onRefund,
+}: BodyProps & { onRefund: (refund: boolean | null) => void }) {
   const { t } = useTranslation();
-  const { register, handleSubmit, watch, setError, setValue, getValues, formState } = useForm<FormValues>({
+  const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
-    defaultValues: defaults(categories, initial),
+    defaultValues: initial
+      ? editDefaults(initial, keepsCategory(categories, initial))
+      : createDefaults(
+          preset,
+          budgetMode,
+          !!listFor(categories, preset?.type ?? preset?.kind ?? "expense")?.some((c) => c.id === preset?.categoryId),
+        ),
   });
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
   const type = watch("type");
+  const refund = isRefund({ type, refund: watch("refund") });
+  useEffect(() => {
+    onRefund(refund);
+    return () => onRefund(null);
+  }, [refund, onRefund]);
   const accountId = watch("accountId");
-  const currency = accounts.find((a) => a.id === accountId)?.currency;
-  const optionsFor = (kind: FormValues["type"]) => listFor(categories, kind);
-  const categoryOptions = optionsFor(type);
+  const toAccountId = watch("toAccountId");
+  const cardId = watch("cardId");
+  const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? "";
+  const cards = useMemo(() => accounts.filter((a) => a.kind === "credit_card"), [accounts]);
+  // Memoised: the F19 effect below runs when the list changes, not on every render.
+  const categoryOptions = useMemo(() => listFor(categories, type), [categories, type]);
+  const expenseOptions = categories.expense;
   const categoryId = watch("categoryId");
   // A stored category dropped because its list no longer offers it is explained at once
   // (X-13 F11); `errors.field.archived` covers archived and removed categories.
   // Decided once, when the dialog opens: later edits are the user's.
-  const [categoryDropped] = useState(
-    () => !!initial?.categoryId && !keepsCategory(categories, initial),
-  );
+  const [categoryDropped] = useState(() => !!initial?.categoryId && !keepsCategory(categories, initial));
   useEffect(() => {
     if (categoryDropped) setError("categoryId", { type: "server", message: "errors.field.archived" });
   }, [categoryDropped, setError]);
-  // A category belongs to one type's list: switching types drops one the new list doesn't
-  // have, so what is sent is always what the select shows (F15).
+
+  // Switching type clears nothing (transactions.md "Switching type"): the account carries to
+  // Tarjeta / Desde where it is allowed, and a category the new list doesn't offer is dropped
+  // (F15) — except for a type with no category, which keeps it hidden (F41).
   const typeField = register("type", {
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-      const next = e.target.value as FormValues["type"];
-      // A transfer has no category; keep the value so switching back restores it (F41).
-      if (next === "transfer") return;
-      if (!optionsFor(next)?.some((c) => c.id === getValues("categoryId"))) setValue("categoryId", "");
+      const next = e.target.value as TxType;
+      setShareKept(split.on);
+      setTypeError(null);
+      setRefundUnshareable(false);
+      clearErrors("categoryId"); // a message about the old type's category no longer applies (#33 F18)
+      const account = getValues("accountId");
+      const card = getValues("cardId");
+      if (next === "installment_purchase" && !card && cards.some((c) => c.id === account)) setValue("cardId", account);
+      if (next !== "installment_purchase" && !account && card) setValue("accountId", card);
+      if (categoryless(next)) return;
+      if (!listFor(categories, next)?.some((c) => c.id === getValues("categoryId"))) setValue("categoryId", "");
     },
   });
-  const [deleting, setDeleting] = useState(false);
-  const busy = deleting || formState.isSubmitting;
-  const remove = async () => {
-    if (!onDelete || busy) return;
-    setDeleting(true);
-    try {
-      await onDelete();
-    } finally {
-      setDeleting(false);
-    }
+
+  // Late presets never overwrite a value the user chose (transactions.md Focus, R9): the
+  // household's budget mode and the last interest category fill their field only untouched.
+  const budgetTouched = useRef(false);
+  useEffect(() => {
+    if (budgetMode && !budgetTouched.current) setValue("budgetMode", budgetMode);
+  }, [budgetMode, setValue]);
+  const interestTouched = useRef(false);
+
+  const [price, installments, installmentAmount, date, chosenMode] = watch([
+    "price",
+    "installments",
+    "installmentAmount",
+    "date",
+    "budgetMode",
+  ]);
+  const previewInput = useMemo<InstallmentPreviewInput | null>(() => {
+    if (type !== "installment_purchase") return null;
+    const filled = [cardId, price, installments, installmentAmount, date].every((s) => s.trim() !== "");
+    if (!filled || !/^\d+$/.test(installments.trim())) return null;
+    const currency = currencyOf(cardId);
+    return {
+      accountId: cardId,
+      price: { amount: price, currency },
+      installments: Number(installments.trim()),
+      installmentAmount: { amount: installmentAmount, currency },
+      date,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- currencyOf reads `accounts`
+  }, [type, cardId, price, installments, installmentAmount, date, accounts]);
+  const preview = useInstallmentPreview(previewInput, previewInstallments);
+  const suggestedInterest = preview.status === "ready" ? preview.data.defaultInterestCategoryId : null;
+  // An untouched value is the last suggestion (or empty), so a newer suggestion replaces it.
+  const lastSuggestion = useRef<string | null>(null);
+  useEffect(() => {
+    if (!suggestedInterest || interestTouched.current) return;
+    const value = getValues("interestCategoryId");
+    if (value && value !== lastSuggestion.current) return;
+    lastSuggestion.current = suggestedInterest;
+    setValue("interestCategoryId", suggestedInterest);
+  }, [suggestedInterest, getValues, setValue]);
+
+  // ---------- M3: Compartir, Pagó, Atribuir a (pages/transactions.md "M3") ----------
+  const members = useMemo(
+    () => (household?.status === "ready" ? household.members : []),
+    [household],
+  );
+  const participants = household?.status === "ready" ? household.participants : [];
+  const membersWaiting = household?.status === "pending" || household?.status === "error";
+  const splitField = useSplitField(members, (ms) => initialSplit(ms, initial));
+  const { split } = splitField;
+  // Once Compartir was on, the switch stays on a type or account that can't share, until the
+  // type changes, or the account does with the refund off, so turning it off never removes the focused control.
+  const [shareKept, setShareKept] = useState(false);
+  const [typeError, setTypeError] = useState<string | null>(null);
+  const [attributionCleared, setAttributionCleared] = useState(false);
+  const [refundClearedAttribution, setRefundClearedAttribution] = useState(false);
+  // Guardar was pressed on a refund with Compartir on.
+  const [refundUnshareable, setRefundUnshareable] = useState(false);
+  const refundSwitch = useRef<HTMLButtonElement>(null);
+  const typeGroup = useRef<HTMLFieldSetElement>(null);
+  const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+
+  const sourceId = type === "installment_purchase" ? cardId : accountId;
+  const source = accounts.find((a) => a.id === sourceId);
+  const personal = source?.scope === "personal";
+  const payerId = personal ? (source?.ownerMemberId ?? null) : null;
+  const payer = members.find((m) => m.id === payerId);
+  const shareable = type === "expense" || type === "installment_purchase";
+  const shareShown = members.length > 0 && (split.on || shareKept || (shareable && personal && !refund));
+  const partsShown = shareShown && split.on;
+  const householdSource = !!source && !personal;
+  const twoMembers = members.length === 2;
+  const waitingInstallments = type === "installment_purchase" && preview.status !== "ready";
+  const amount = watch("amount");
+  const splitAmount =
+    type === "installment_purchase" ? (preview.status === "ready" ? preview.data.total.display : "") : amount.trim();
+  const splitInput = useMemo<SplitPreviewInput | null>(() => {
+    if (!partsShown || !shareable || !personal || splitAmount === "") return null;
+    return {
+      accountId: sourceId,
+      amount: { amount: splitAmount, currency: source?.currency ?? "" },
+      split: toSplitInput(split, payerId),
+    };
+  }, [partsShown, shareable, personal, splitAmount, sourceId, source, split, payerId]);
+  const splitPreview = useLivePreview(splitInput, previewSplit);
+  // The preview's per-part refusal shows while it answers the split on screen.
+  const rowErrors = splitField.rowErrors(
+    payerId,
+    splitPreview.status === "invalid" && !splitPreview.busy ? splitPreview.fields : undefined,
+  );
+
+  const toggleRefund = (on: boolean) => {
+    setValue("refund", on);
+    setShareKept(split.on);
+    setRefundUnshareable(false);
+    setRefundClearedAttribution(on && getValues("attributedMemberId") !== "");
+    if (on) setValue("attributedMemberId", "");
   };
 
-  const submit = handleSubmit(async (v) => {
+  const toggleShare = (on: boolean) => {
+    setRefundUnshareable(false);
+    setShareKept(on || shareKept);
+    if (on) {
+      setAttributionCleared(getValues("attributedMemberId") !== "");
+      setValue("attributedMemberId", "");
+    } else setAttributionCleared(false);
+    splitField.setOn(on);
+  };
+
+  const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete);
+  const saving = formState.isSubmitting;
+  const busy = deleting || saving;
+  useEffect(() => onBusy(busy), [busy, onBusy]);
+
+  // When the picker's list arrives or changes while open (a tree that failed and recovered),
+  // the select shows the value that will be sent (#33 F19).
+  useEffect(() => {
+    setValue("categoryId", getValues("categoryId"));
+  }, [categoryOptions, setValue, getValues]);
+
+  // While app_bootstrap is pending or failed, an edit would resend without its split: only a new
+  // Gasto from a household account (which can't be shared) saves (transactions.md States).
+  const membersBlockSave =
+    membersWaiting &&
+    shareable &&
+    !(household?.status === "error" && mode === "create" && type === "expense" && householdSource);
+
+  const validated = handleSubmit(async (v) => {
+    splitField.clearRefusal();
+    if (membersBlockSave) return;
+    // An account the list doesn't have would be sent with currency "": ask for one (#31 F22).
+    const sourceField = sourceAccount(v);
+    if (!accounts.some((a) => a.id === v[sourceField])) {
+      setError(sourceField, { type: "required", message: REQUIRED });
+      return;
+    }
     try {
-      await onSubmit(toInput(v, accounts));
+      await onSubmit(toInput(v, accounts, split.on ? { split: toSplitInput(split, payerId) } : {}));
     } catch (raw) {
-      applyServerErrors(raw, setError, fieldMapFor(v.type));
+      const error = ApiError.from(raw);
+      const onReason = (reason: string) => {
+        if (reason === "householdAccount") {
+          setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
+          setFocus(sourceField);
+        } else if (reason === "notAnExpense") {
+          setTypeError("errors.field.notAnExpense");
+          focusType();
+        } else return false;
+        return true;
+      };
+      if (splitField.refused(raw, split, payerId, { onReason })) return;
+      if (
+        error.code === "CONFLICT" &&
+        initial?.split &&
+        !refund && // refused for the paid-back share, whatever the account
+        // A reconciled entry's CONFLICT is its lock, not a reimbursed share (X-6 F1).
+        initial.status !== "reconciled" &&
+        accounts.find((a) => a.id === initial.accountId)?.ownerMemberId !== source?.ownerMemberId
+      ) {
+        // DEC-210: moving to the other member's account is refused only for a reimbursed share.
+        splitField.setMessages(["tx.split.ownerChangeRefused"]);
+        setFocus("accountId");
+      } else applyServerErrors(raw, setError, fieldMapFor(v.type));
     }
   });
 
+  // A transfer's or exchange's input has no `split`: the contract's shape check, before any
+  // other field's (no request; transactions.md "Type changes").
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    setTypeError(null);
+    if (split.on && (type === "transfer" || type === "fx_exchange")) {
+      e.preventDefault();
+      // A new save: the previous save's split messages no longer answer anything.
+      splitField.clearRefusal();
+      setTypeError("tx.split.typeCannotShare");
+      focusType();
+      return;
+    }
+    if (split.on && refund) {
+      e.preventDefault();
+      splitField.clearRefusal();
+      setRefundUnshareable(true);
+      refundSwitch.current?.focus();
+      return;
+    }
+    return validated(e);
+  };
+
+  const wrongRefundCategory = refund && formState.errors.categoryId?.message === "errors.field.wrongKind";
+  const categoryField = (options: typeof categoryOptions, label = t("tx.form.category")) => (
+    <Field
+      key="category"
+      label={label}
+      error={wrongRefundCategory ? t("tx.refund.wrongCategory") : err("categoryId")}
+    >
+      <select {...register("categoryId", { onChange: () => clearErrors("categoryId") })} className={controlClass}>
+        <option value="">{t("tx.form.choose")}</option>
+        {options === undefined && categoryId ? (
+          // The list is unavailable: keep showing what will be sent (F10).
+          <option value={categoryId}>{t("tx.form.currentCategory")}</option>
+        ) : (
+          <CategoryOptionList options={options ?? []} />
+        )}
+      </select>
+    </Field>
+  );
+  const accountField = (label: string) => (
+    <Field key="account" label={label} error={err("accountId")}>
+      <select {...register("accountId", { onChange: () => setShareKept(split.on || (refund && shareKept)) })} className={controlClass}>
+        <option value="">{t("tx.form.choose")}</option>
+        <AccountOptions accounts={accounts} />
+      </select>
+    </Field>
+  );
+  // After Cuenta / Tarjeta: who paid (derived, DEC-200 Q3), or why a household account isn't shared.
+  const paymentNotes = (
+    <>
+      {twoMembers && shareable && payer && (
+        // Nobody paid a refund; the line keeps its height, so the switch below never moves.
+        <p className={cn("-mt-2 flex items-center gap-1 text-xs", refund && "invisible")}>
+          <MemberDot color={payer.color} />
+          {t("tx.split.paidBy", { name: payer.displayName })}
+        </p>
+      )}
+      {partsShown && householdSource && (
+        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
+      )}
+    </>
+  );
+  const refundNotes = [
+    refund && { id: "tx-refund-hint", text: t("tx.refund.hint") },
+    refund && refundClearedAttribution && { id: "tx-refund-attribution", text: t("tx.refund.clearsAttribution") },
+    refund &&
+      !!initial?.recurringRuleId && {
+        id: "tx-refund-recurring",
+        text: t(initial.refundReopensDate ? "tx.refund.reopensRecurring" : "tx.refund.stopsPaying", {
+          name: recurringName ?? t("tx.refund.someRecurring"),
+        }),
+      },
+  ].filter((note) => note !== false);
+  const refundDescribedBy = [...refundNotes.map((note) => note.id), refundUnshareable && "tx-refund-error"].filter(Boolean);
+  // Under Monto, in its column: Tab goes Monto → the switch → Fecha (transactions.md "M5: refunds").
+  const refundField = type === "expense" && (
+    <>
+      <div className="flex items-center gap-2">
+        <Switch
+          ref={refundSwitch}
+          id="tx-refund"
+          checked={refund}
+          onCheckedChange={toggleRefund}
+          aria-invalid={refundUnshareable || undefined}
+          aria-describedby={refundDescribedBy.join(" ") || undefined}
+        />
+        <label htmlFor="tx-refund" className="text-sm font-medium">
+          {t("tx.refund.switch")}
+        </label>
+      </div>
+      {refundNotes.map((note) => (
+        <p key={note.id} id={note.id} className="text-muted-foreground text-xs">
+          {note.text}
+        </p>
+      ))}
+      {refundUnshareable && (
+        <p id="tx-refund-error" className="text-destructive flex items-center gap-1 text-xs">
+          <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+          {t("tx.refund.cannotShare")}
+        </p>
+      )}
+    </>
+  );
+  const shareFields = shareShown && (
+    <>
+      <div className="flex items-center gap-2">
+        <Switch id="tx-share" checked={split.on} onCheckedChange={toggleShare} />
+        <label htmlFor="tx-share" className="text-sm font-medium">
+          {t("tx.split.share")}
+        </label>
+      </div>
+      {split.on && attributionCleared && (
+        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
+      )}
+      {partsShown && (
+        <SplitEditor
+          state={split}
+          onChange={splitField.change}
+          members={members}
+          participants={participants}
+          payerId={payerId}
+          currency={source?.currency ?? ""}
+          // A household account or a type that can't share (transactions.md "Type changes").
+          noPreview={householdSource || !shareable}
+          waitingInstallments={waitingInstallments}
+          waitingTotal={type === "installment_purchase" && preview.status === "ready" && preview.busy}
+          preview={splitPreview}
+          stored={splitField.stored}
+          rowErrors={rowErrors}
+          focusError={splitField.focusError}
+        />
+      )}
+    </>
+  );
+  const attributionField = twoMembers && type === "expense" && !refund && !split.on && (
+    <Field label={t("tx.split.attributeTo")} error={err("attributedMemberId")}>
+      <select {...register("attributedMemberId")} className={controlClass}>
+        <option value="">{t("tx.split.nobodyOption")}</option>
+        <MemberOptions members={members} />
+      </select>
+    </Field>
+  );
+  const toAccountField = (
+    <Field key="to" label={t("tx.form.to")} error={err("toAccountId")}>
+      <select {...register("toAccountId")} className={controlClass}>
+        <option value="">{t("tx.form.choose")}</option>
+        <AccountOptions accounts={accounts} />
+      </select>
+    </Field>
+  );
+  const dateField = (label: string) => (
+    <Field key="date" label={label} error={err("date")}>
+      <input type="date" {...register("date")} className={controlClass} />
+    </Field>
+  );
+  // Tab order (transactions.md Keyboard): … Descripción → Compartir → Partes → Atribuir a → Nota.
+  const descriptionField = (
+    <Field label={t("tx.form.description")} error={err("description")}>
+      <input {...register("description")} className={controlClass} />
+    </Field>
+  );
+  const memoField = (
+    <Field label={t("tx.form.memo")} error={err("memo")}>
+      <input {...register("memo")} className={controlClass} />
+    </Field>
+  );
+  const textFields = (
+    <>
+      {descriptionField}
+      {shareFields}
+      {attributionField}
+      {memoField}
+    </>
+  );
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          <fieldset className="flex gap-1 rounded-md border p-1">
-            <legend className="sr-only">{t("tx.type.legend")}</legend>
-            {TYPES.map((value) => (
-              <label
-                key={value}
-                className="has-[:checked]:bg-accent has-[:focus-visible]:ring-ring/50 flex-1 cursor-pointer rounded px-3 py-1 text-center text-sm has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
-              >
-                <input type="radio" value={value} {...typeField} className="sr-only" />
-                {t(`tx.type.${value}`)}
-              </label>
-            ))}
-          </fieldset>
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+      <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
+        <fieldset
+          ref={typeGroup}
+          className="flex gap-1 rounded-md border p-1"
+          aria-describedby={typeError ? "tx-type-error" : undefined}
+        >
+          <legend className="sr-only">{t("tx.type.legend")}</legend>
+          {(mode === "create" ? TX_TYPES : TX_TYPES.slice(0, 3)).map((value) => (
+            <label
+              key={value}
+              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-ring/50 flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
+            >
+              <input type="radio" value={value} {...typeField} className="sr-only" />
+              {t(`tx.type.${value}`)}
+            </label>
+          ))}
+        </fieldset>
+        {typeError && (
+          <p id="tx-type-error" className="text-destructive -mt-2 flex items-center gap-1 text-xs">
+            <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+            {t(typeError as "tx.split.typeCannotShare")}
+          </p>
+        )}
 
-          <Field label={t(type === "transfer" ? "tx.form.from" : "tx.form.account")} error={err("accountId")}>
-            <select {...register("accountId")} className={controlClass}>
-              <option value="">{t("tx.form.choose")}</option>
-              <AccountOptions accounts={accounts} />
-            </select>
-          </Field>
-
-          {type === "transfer" ? (
-            <Field key="to" label={t("tx.form.to")} error={err("toAccountId")}>
-              <select {...register("toAccountId")} className={controlClass}>
-                <option value="">{t("tx.form.choose")}</option>
-                <AccountOptions accounts={accounts} />
+        {type === "installment_purchase" ? (
+          <>
+            <Field key="card" label={t("tx.form.card")} error={err("cardId")}>
+              <select {...register("cardId")} className={controlClass}>
+                {cards.length > 0 && <option value="">{t("tx.form.choose")}</option>}
+                <AccountOptions accounts={cards} />
               </select>
             </Field>
-          ) : (
-            <Field key="category" label={t("tx.form.category")} error={err("categoryId")}>
-              <select {...register("categoryId")} className={controlClass}>
+            {cards.length === 0 && <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.noCard")}</p>}
+            {paymentNotes}
+            {categoryField(expenseOptions)}
+            <Field label={t("tx.form.price")} error={err("price")}>
+              <MoneyInput currency={currencyOf(cardId)} {...register("price")} />
+            </Field>
+            <div className="grid grid-cols-[5rem_1fr] gap-4">
+              <Field label={t("tx.form.count")} error={err("installments")}>
+                <input inputMode="numeric" autoComplete="off" {...register("installments")} className={controlClass} />
+              </Field>
+              <Field label={t("tx.form.installmentAmount")} error={err("installmentAmount")}>
+                <MoneyInput currency={currencyOf(cardId)} {...register("installmentAmount")} />
+              </Field>
+            </div>
+            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
+            <Field label={t("tx.form.interestCategory")} error={err("interestCategoryId")}>
+              <select
+                {...register("interestCategoryId", { onChange: () => (interestTouched.current = true) })}
+                className={controlClass}
+              >
                 <option value="">{t("tx.form.choose")}</option>
-                {categoryOptions === undefined && categoryId ? (
-                  // The list is unavailable: keep showing what will be sent (F10).
-                  <option value={categoryId}>{t("tx.form.currentCategory")}</option>
-                ) : (
-                  <CategoryOptionList options={categoryOptions ?? []} />
-                )}
+                <CategoryOptionList options={expenseOptions ?? []} />
               </select>
             </Field>
-          )}
-
-          <div className="grid grid-cols-2 gap-4">
-            <Field label={t("tx.form.amount")} error={err("amount")}>
-              <MoneyInput currency={currency ?? ""} {...register("amount")} />
-            </Field>
-            <Field label={t("tx.form.date")} error={err("date")}>
-              <input type="date" {...register("date")} className={controlClass} />
-            </Field>
-          </div>
-
-          <Field label={t("tx.form.description")} error={err("description")}>
-            <input {...register("description")} className={controlClass} />
-          </Field>
-          <Field label={t("tx.form.memo")} error={err("memo")}>
-            <input {...register("memo")} className={controlClass} />
-          </Field>
-
-          <FormError code={formState.errors.root?.server?.type as string | undefined} />
-
-          <DialogFooter>
-            {onDelete && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-destructive sm:mr-auto"
-                disabled={busy}
-                onClick={() => void remove()}
+            <Field label={t("tx.form.budgetMode")} error={err("budgetMode")}>
+              <select
+                {...register("budgetMode", { onChange: () => (budgetTouched.current = true) })}
+                className={controlClass}
               >
-                {t("tx.form.delete")}
-              </Button>
-            )}
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              {t("tx.form.cancel")}
-            </Button>
-            <Button type="submit" disabled={busy}>
-              {t("tx.form.save")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+                {/* Kept once chosen: removing the selected option would show another one. */}
+                {(!budgetMode || chosenMode === "") && <option value="">{t("tx.form.budgetModeUnknown")}</option>}
+                <option value="per_installment">{t("tx.form.perInstallment")}</option>
+                <option value="at_purchase">{t("tx.form.atPurchase")}</option>
+              </select>
+            </Field>
+            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.budgetModeHint")}</p>
+            {dateField(t("tx.form.purchaseDate"))}
+            {descriptionField}
+            {memoField}
+            <InstallmentPreview state={preview} />
+            {/* After the cuotas fields (transactions.md "Where it shows"); no attribution on a purchase. */}
+            {shareFields}
+          </>
+        ) : type === "fx_exchange" ? (
+          <>
+            {accountField(t("tx.form.from"))}
+            <Field label={t("tx.form.outAmount")} error={err("outAmount")}>
+              <MoneyInput currency={currencyOf(accountId)} {...register("outAmount")} />
+            </Field>
+            {toAccountField}
+            <Field label={t("tx.form.inAmount")} error={err("inAmount")}>
+              <MoneyInput currency={currencyOf(toAccountId)} {...register("inAmount")} />
+            </Field>
+            {dateField(t("tx.form.date"))}
+            {textFields}
+          </>
+        ) : (
+          <>
+            {accountField(t(type === "transfer" ? "tx.form.from" : "tx.form.account"))}
+            {type !== "transfer" && paymentNotes}
+            {type === "transfer" ? toAccountField : categoryField(categoryOptions)}
+            <div className="grid grid-cols-2 items-start gap-4">
+              <div className="grid gap-2">
+                <Field label={t("tx.form.amount")} error={err("amount")}>
+                  <MoneyInput currency={currencyOf(accountId)} {...register("amount")} />
+                </Field>
+                {refundField}
+              </div>
+              {dateField(t("tx.form.date"))}
+            </div>
+            {textFields}
+          </>
+        )}
+
+      </div>
+      {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
+      <FormError
+        code={formState.errors.root?.server?.type as string | undefined}
+        messageKey={formState.errors.root?.server?.message}
+      />
+      {splitField.messages.length > 0 && (
+        <ErrorAlert>
+          {splitField.messages.map((key) => (
+            <p key={key}>{splitText(t, key)}</p>
+          ))}
+        </ErrorAlert>
+      )}
+      <DeleteRefusal error={refusal} />
+      {household?.status === "error" && (
+        <ErrorAlert>
+          <p>{t("tx.split.membersFailed")}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
+            {t("shell.retry")}
+          </Button>
+        </ErrorAlert>
+      )}
+
+      <DialogFooter>
+        {onDelete && (
+          <DeleteButton buttonRef={deleteButton} disabled={busy} deleting={deleting} onClick={() => void remove()} />
+        )}
+        <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+          {t("tx.form.cancel")}
+        </Button>
+        {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
+        <Button
+          type="submit"
+          disabled={deleting}
+          aria-disabled={saving || membersBlockSave || undefined}
+          aria-busy={saving || undefined}
+          onClick={(e) => (saving || membersBlockSave) && e.preventDefault()}
+        >
+          {t("tx.form.save")}
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }

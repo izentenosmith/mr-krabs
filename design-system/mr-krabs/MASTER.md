@@ -44,9 +44,13 @@ in a component. Light and dark follow the macOS appearance (`prefers-color-schem
 | `warning` | `#B45309` | `#FBBF24` | Bill outside expected range, card near limit, sync conflict |
 | `scope-personal` | `#6D28D9` | `#A78BFA` | Personal scope badge |
 | `scope-household` | `#0F766E` | `#2DD4BF` | Household scope badge |
+| `member-a` | `#881D83` | `#E175D9` | First member's mark (dot, bar). **Marks only, never text** — see Member colours *(proposed, DEC-203)* |
+| `member-b` | `#646EA0` | `#A8B4EB` | Second member's mark. **Marks only, never text** *(proposed, DEC-203)* |
 
 Each fill token has a `-foreground` pair for text placed on it (white in light,
 `#0F172A` in dark).
+Mark-only tokens (the member colours) have no `-foreground` pair: no text is ever placed on them
+*(proposed, DEC-203)*.
 
 **Contrast (WCAG):** every text pair above is ≥ 4.5:1 on `background` and `card` in its
 mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
@@ -57,9 +61,11 @@ mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
 |---|---|
 | Expense | `foreground`, leading `−` |
 | Income | `success`, leading `+` |
+| Refund (money back on an expense category, M5) | `foreground`, leading `+`, with a visible "Devolución" — not `success`: it lowers an expense, it is not income (DEC-501; `pages/transactions.md`) |
 | Transfer between own accounts | `muted-foreground`, `⇄` icon, no sign — never styled as spending (FR-TX-02) |
 | Over budget | `destructive` + alert icon + "excedido" text |
 | Out-of-range bill | `warning` + alert icon + "Fuera de rango" |
+| Report grids and tiles (M2) | `foreground` for every plain amount, `display` as received (state cells keep their state color: `VarianceCell`, "déficit"): the row's section or the tile's caption names the kind, so income is not `success` there. A credit (a negative actual in an expense category, or a negative expense total; never a Planificado or Diferencia cell) adds a visible `text-xs text-muted-foreground` "crédito" (`pages/budget.md`). |
 
 ### Status & scope badges (icon + label, always)
 
@@ -74,6 +80,42 @@ mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
 |---|---|---|
 | Personal | `User` | `scope-personal` |
 | Hogar | `House` | `scope-household` |
+
+### Member colours (M3)
+
+*(proposed, DEC-203)* A household has exactly two members (DEC-200 Q1); each holds one of two
+colours, `member-a` or `member-b` (on the wire `MemberDto.color` is `member_a` / `member_b`, C0's
+field; a household created before M3 may answer `null`, drawn as `member-a`). The colour is a
+**mark only**: an 8px dot (`size-2 rounded-full`) before the member's name, or a 3px bar at the
+start of a row. It is never text, never a fill behind text, never a chart series in M3. **Member
+identity is never colour alone**: the dot always sits next to the member's name, and where there
+is no room for the name, its initial plus a visually hidden full name. Choosing the colours is in
+Ajustes → Hogar (`pages/settings.md`).
+
+Measured 2026-12-21 (WCAG 2.x contrast; OKLab ΔE ×100, as §8.1):
+
+| Check | Light (`card` / `background`) | Dark (`card` / `background`) |
+|---|---|---|
+| `member-a` contrast | 8.23 / 7.87 | 5.92 / 6.59 |
+| `member-b` contrast | 4.91 / 4.69 | 7.94 / 8.84 |
+| ΔE `member-a` ↔ `member-b` | 18.0 | 16.2 |
+| ΔE to nearest status or brand colour | 15.7 (`member-b`↔`success`) | 15.3 (`member-a`↔`destructive`) |
+| ΔE to nearest scope, primary or chart colour | 10.5 (`member-b`↔`chart-1`, `chart-2`) | 9.9 (`member-b`↔`primary`) |
+
+Every mark is ≥ 3:1 on `card`, `background` and `popover` (WCAG 1.4.11), also on `muted`
+(lowest 4.48:1). Two-member colours are hard to keep clear of the twelve colours already taken;
+the closeness to `chart-1`/`chart-2`, the scope colours and `primary` — kept at ΔE ≥ 8, a floor
+the test enforces *(proposed, DEC-203)* — is accepted because a
+member dot always carries the name, a scope badge always carries its icon and label (§2), and no
+M3 chart has a series per member. Colour-blind separation of `member-a` from `member-b` is not
+relied on for the same reason.
+
+**What guards it.** `apps/desktop/src/chart-palette.test.ts` ("member tokens", "member colours")
+fails when either token is missing in a mode, is not `#rrggbb`, is below 3:1 on
+`card`/`background`/`popover`, equals any status, brand, primary, scope or chart colour, is within
+ΔE 15 of a status or brand colour or of the other member, within ΔE 8 of a scope, primary or
+chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rules, or is not mapped in `@theme`
+(`bg-member-a`, `bg-member-b`). Re-measure this table when a value changes.
 
 ---
 
@@ -105,7 +147,8 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
   popover/menu `shadow-md`, dialog/sheet `shadow-lg`. Max two floating layers at once.
-- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · toast 100.
+- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · tooltip 60 ·
+  toast 100. A tooltip shows above the dialog it sits in *(approved, DEC-274)*.
 
 ---
 
@@ -119,6 +162,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 │ Transacc.  │  content (tables, matrices, charts)      │
 │ Presupuesto│                                          │
 │ Calendario │                                          │
+│ Categorías │                                          │
 │ Importar   │                                          │
 │ Reportes   │                                          │
 │ ─ Cuentas ─│                                          │
@@ -130,8 +174,17 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 - Lens switcher (FR-HH-03) is a `ToggleGroup` at the top of the sidebar; the active lens
   persists per window.
 - Active nav item: `accent` fill + 3px `brand` left marker + 500 weight.
-- One primary button per view (`+ Nuevo` in the toolbar). Others are `outline`/`ghost`.
+- At most one primary button per view, last in its page header row (§5.4; the toolbar in
+  the sketch above is that row). Transacciones' is "Nuevo"; some views have none. Others are
+  `outline`/`ghost`.
 - Destructive actions live in menus or dialogs, never next to the primary button.
+- **Grid pages scroll inside their grid (DEC-48).** On grid pages (Presupuesto, Calendario,
+  Categorías; from M5 also Revisar importación, `pages/importar.md`, DEC-505) the content is bounded to the window: the page header row stays put (and any
+  notice above the grid, as `pages/budget.md` says), and the grid's region fills the rest of the
+  window's height and scrolls inside itself on both axes, so its sticky header row, first column
+  and bottom rows hold and long grids virtualize (§7). The window itself does not scroll on these
+  pages, and the sidebar scrolls on its own. Every other page
+  keeps window scroll.
 
 ### Keyboard (NFR-11)
 
@@ -140,18 +193,20 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 | ⌘K | Command palette |
 | ⌘N | New transaction |
 | ⌘1 / ⌘2 / ⌘3 | Lens: Personal / Household / Combined |
-| ⌘F | Focus search |
+| ⌘F | Focus search (on views that have one) |
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
-| ⌘Z | Undo last delete or import (FR-TX-08, FR-IM-05) |
+| ⌘Z | Undo: runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. For an import, that action opens its undo preview and undoes nothing by itself (DEC-502 Q4, §7.2). Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
-Focus ring always visible: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
+Focus ring always visible on controls: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
+A page title that takes focus programmatically (`h2 tabIndex=-1`) is not a control and shows
+no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outline) (DEC-66).
 
 ---
 
 ### 5.1 Accounts sidebar
 - Section header "Cuentas" (`text-xs font-medium text-muted-foreground`) with a ghost icon
   button `Plus` (`aria-label` "Nueva cuenta"). Not a primary button (the view's primary is
-  the toolbar's "+ Nuevo").
+  the view's own, §5).
 - Accounts are grouped by kind, in this order, empty groups hidden; group caption `text-xs
   text-muted-foreground`:
   1. Bancos y efectivo — checking, cuenta_vista, savings, cash
@@ -165,12 +220,248 @@ Focus ring always visible: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`)
   A personal account shows the `User` icon in `scope-personal` with a visually hidden
   "Personal" label. An edit button (ghost icon `Pencil`, `aria-label` "Editar {name}") is
   in the tab order and visible on row hover or focus.
+- **Card rows (M4, `pages/cards.md`):** a `credit_card` row's name is a link to its card page
+  (`/cards/{accountId}`), `text-foreground`, underline on hover and focus, with §5's active style
+  on the row while that page is shown. A card's USD section (its own USD `credit_card` account,
+  the two linked by `linkedAccountId`, DEC-102 Q4) keeps its own row, right under its card; its
+  link opens **the CLP card's page** (`/cards/{clpAccountId}`), where the section is shown. A
+  USD card linked to no CLP card is a card of its own and opens its own page. Other account rows
+  are unchanged (they have no page in M4). While the CLP card's page is shown only the CLP row
+  takes the active style and `aria-current="page"`; the USD row stays plain. *(approved, M4/DEC-115)*
 - Archived toggle: ghost small button at the end of the section, "Mostrar archivadas" /
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
-- M1 has one member, so there is no lens switcher yet; the sidebar asks for `view: combined`.
-  The switcher arrives with FR-HH-03.
+- **Focus after the account dialog** *(proposed, X-109)*: a cancel returns to the button that
+  opened it (§7.3 R11 b). After a save, once the list shows the result, focus goes to that
+  account's edit button (R6); after an archive that hides the row, to the next row's, else the
+  previous row's, else the header's "Nueva cuenta" (R11 a). While a save or an archive is in
+  flight, all the dialog's buttons are locked and it cannot close (R4).
+- **Accounts follow the lens** *(proposed, DEC-203)*: the list asks `account_list` for the
+  active lens's `view` (Mío: my personal accounts and my "Por cobrar"; Hogar: household accounts;
+  Todo: every account on this Mac). With two members, a personal row shows the owner's mark
+  before the `User` icon: the member dot (Member colours, §2), then the owner's initial as text
+  (`text-xs font-medium text-muted-foreground`, never in the member colour; `aria-hidden`), then
+  a visually hidden (`sr-only`) "de {nombre}", so identity is never colour alone (§2). The
+  initial is the first letter of `displayName` as typed, upper-cased; when both members' initials
+  are the same, both rows show the first two letters. With one member there is no mark (DEC-214) *(proposed, DEC-203)*. Receivable
+  accounts ("Por cobrar", `AccountDto.systemRole = receivable`) are listed under Otros like any
+  `other_asset` and have no edit button (core creates and names them, DEC-201 Q5).
+- **Text that does not fit** *(approved, DEC-247)*: a name (account, description, category,
+  member) truncates with "…" and, when truncated, shows its full text in a tooltip (`bg-popover`,
+  border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. An amount
+  (`MoneyDto.display`, "mi parte {monto}") never truncates: the amount column of a list grows to
+  its widest rendered amount (never below its base width), taking space from the name columns, or
+  the share line wraps under the amount. In the sidebar, the edit button takes no width until its
+  row is hovered or holds focus (it stays in the tab order), so the name gets that space
+  *(approved, DEC-250)*.
+- **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
+  tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
+  name in it, one per line, each labelled by its column ("Categoría: …") where the list has
+  column headers, above the first cut name; a row with a single cut name shows that name alone.
+  Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
+  included) opens no tooltip and closes an open one, so typing is never covered; the names
+  show on hover *(approved, DEC-275)*.
+- **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
+  category and account columns truncate first; the description column never goes below 9rem, so
+  a few letters and "…" stay visible beside its marks.
+
+#### Lens switcher (M3)
+
+*(proposed, DEC-203)* — ruled by DEC-203 Q10; the views by DEC-200 Q2.
+
+- **What it is:** the lens is the view every report and list reads (M2/DEC-30 Q9, extended by
+  DEC-200 Q2): **Mío** = `personal`, **Hogar** = `household`, **Todo** = `combined`
+  ("Mío | Hogar | Todo", en "Mine | Household | All"). docs/03 says what each includes.
+- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
+  the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
+  `aria-label` is "Vista" / "View". It is Radix `ToggleGroup type="single"` as installed: the root
+  is `role="radiogroup"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
+  `aria-keyshortcuts` ("Meta+1", "Meta+2", "Meta+3"); its tooltip reads "Mío (⌘1)" etc. One item
+  is always pressed: clicking the pressed item does nothing (the group is never empty).
+- **Look** *(approved, DEC-221; DEC-224)*: the group sits on the sidebar's `muted` surface. The
+  pressed item is `bg-background text-foreground shadow-xs font-medium` with a 2px `foreground`
+  bar under its label (DEC-224); the other items are `text-muted-foreground` on the sidebar
+  surface, with no fill and no bar. Measured 2026-12-21 (WCAG 2.x):
+
+  | Check | Light | Dark |
+  |---|---|---|
+  | pressed text (`foreground` on `background`) | 17.06 | 16.30 |
+  | other items' text (`muted-foreground` on `muted`) | 6.92 | 5.71 |
+  | pressed fill against the sidebar (`background` on `muted`) | 1.05 | 1.22 |
+  | pressed text against other items' text (`foreground` / `muted-foreground`) | 2.36 | 2.34 |
+  | pressed bar against the sidebar (`foreground` on `muted`) | 16.30 | 13.35 |
+  | pressed bar against the pill (`foreground` on `background`) | 17.06 | 16.30 |
+
+  Every label passes 4.5:1. The pressed fill and the text-colour change are each below 3:1
+  against what surrounds them; the `foreground` bar is the state cue that passes 3:1 (WCAG
+  1.4.11) in both themes, with `font-medium` and the pill as extra cues and `aria-checked` for
+  assistive technology.
+- **Shortcuts:** ⌘1 / ⌘2 / ⌘3 choose Mío / Hogar / Todo from anywhere in the window (§5
+  Keyboard), except while a dialog is open (the lens never changes under a dialog) and while an
+  inline edit holds the keys (budget.md: every key goes to the input); there they do nothing and
+  are not stopped.
+- **Per window, and kept on this Mac:** each window has its own lens (per window); the choice is kept on this Mac. The last lens chosen is kept
+  as a device preference (as the language, §5.3: never synced, never sent to Rust); a new window
+  or the next launch starts on it, and the very first launch starts on **Todo** — so every screen
+  reads as before M3 until the lens is switched (design, Backwards-compatibility).
+- **With one member** the switcher is shown too: Mío and Hogar still split personal and
+  household accounts (M2/DEC-30 Q9).
+- **Which pages read it:** Resumen (and its Próximos card), Transacciones, Presupuesto,
+  Calendario, Patrimonio and the accounts list above. Categorías, Recurrentes, Tasas de cambio,
+  card pages, Liquidar cuentas, Ajustes and, from M5, Importar and Reglas are lens-independent and say so in one line of their
+  spec (**Lens (M3):**); the switcher stays usable there and changes what the next lens page shows.
+- **Not a filter line:** the lens is not URL state and shows no "Filtrado por" line; the pressed
+  item is the only indicator, and a page title never repeats it.
+
+**Focus**
+
+One target per case *(proposed, DEC-203)*:
+
+- **From the switcher** (a click, or Space / Enter on the focused item): it switches at once and
+  focus **stays on the switcher** (on the item now checked). ← → only move focus between items
+  (Radix roving focus); they do not switch.
+- **⌘1–3 with focus outside every region that swaps** (the sidebar's other controls, a sidebar
+  account row that stays in the new lens, a page or card header control, a lens-independent
+  page): focus does not move. The sidebar's account list never swaps to "Cargando…": it keeps
+  its rows until the answer and then removes the rows not in the new lens (an R9 exception, so
+  surviving rows keep focus by id, R10).
+- **⌘1–3 with focus inside a region that swaps to "Cargando…"** (R9 c: every lens region swaps),
+  **or on a sidebar row the switch removes** (an account not in the new lens): that element
+  unmounts, so focus moves to the page title (R11 d), focused with `preventScroll` so focusing
+  itself scrolls nothing (the window's position is then whatever the shorter "Cargando…" content
+  allows, Scrolling below). This overrides R11's order for a lens switch: the page's own target
+  and the primary (R11 a–c) are skipped, because the content they would anchor is being
+  replaced; the old row or cell is not restored when the answer arrives.
+- The switch announces nothing: the checked state is the announcement.
+
+**Disabled with a reason** *(approved, DEC-216)*: an `aria-disabled` control whose reason shows
+as a visible line (budget's Copiar in Todo, settle-up's Saldar and Registrar reembolso) names
+that line with `aria-describedby`, so a screen reader reads the reason with the control.
+
+**Scrolling**
+
+- The switcher is fixed at the top of the sidebar; the sidebar's account list scrolls under it
+  (§5). A switch scrolls nothing itself: window pages and grid regions keep their scroll
+  position (R1) unless the swap to "Cargando…" makes the content shorter, which clamps it; the
+  position is not restored when the answer arrives *(proposed, DEC-203)*.
+
+**Late results**
+
+- A switch changes the inputs of every lens read on the page (R9): an answer for the previous
+  lens that arrives after the switch is **dropped — never rendered, never moves focus**, and does
+  not clear the new lens's "Cargando…". Regions swap to "Cargando…" (inputs changed from a control
+  outside them, R9 c).
+- A write already in flight finishes in the lens it was sent from (a blur-committed Planificado
+  cell, budget.md); its refetch asks for the current lens, and R7 applies when its origin is no
+  longer shown (success: nothing moves; `VALIDATION`: `toast.error`).
+- Quick switching (⌘1 ⌘2 ⌘3): only the last lens's answers are shown; nothing in between renders.
+
+**Accessibility (axe):** the sidebar's Vitest tests include an axe check with the switcher
+rendered in each lens (M9/DEC-903 Q8).
+
+**Copy (es-CL / en)**
+
+| Key | es-CL | en |
+|---|---|---|
+| group label | Vista | View |
+| mine | Mío | Mine |
+| household | Hogar | Household |
+| all | Todo | All |
+| tooltip | {lente} (⌘{n}) | {lens} (⌘{n}) |
+| account owner (hidden) | de {nombre} | owned by {name} |
+
+#### Account dialog: Ámbito and Visibilidad (M3)
+
+*(proposed, DEC-203)* — X-205 (builder U1 `feat/ui-lens-members`, DEC-204); FR-PV-01, DEC-203
+Q11.4. Data: `account_create` / `account_update` with `AccountInput.scope?` and
+`AccountInput.visibility?` (omitted: Rust's defaults, household `shared_full`, personal
+`shared_summary`); `AccountDto.scope` / `AccountDto.visibility`.
+
+- **Order:** in the M1 account dialog, after Moneda: Ámbito → Dueño (below) → Visibilidad. Each is
+  a native `<select>` (§7.1: short fixed list), label above.
+- **Ámbito:** "Hogar" (`household`) | "Personal" (`personal`), preset "Hogar" on a new account.
+  Edit shows the stored scope. Changing it on an account with shared entries is Rust's
+  `CONFLICT` (DEC-203 Q11.4), shown as the form-level message with the copy of
+  `pages/transactions.md` ("account scope conflict"); archiving stays possible.
+- **Visibilidad:** shown only while Ámbito is "Personal": "Privada" (`private`) | "Resumen
+  compartido" (`shared_summary`) | "Completa" (`shared_full`), preset "Resumen compartido" on a new
+  account (FR-PV-01's default, Rust's). Edit shows the stored visibility; changing it is allowed
+  (what leaves the device is decided at send time, ADR-0012). Under it, a `text-xs
+  text-muted-foreground` line (the select's `aria-describedby`) explains the chosen option. With
+  Ámbito "Hogar" the field is not rendered and `visibility` is omitted (a household account is
+  `shared_full`).
+- Shown with one member or two (the setting matters once a second Mac joins, M7/M8).
+- Receivable ("Por cobrar") accounts never open this dialog.
+
+**Focus**
+
+- Changing Ámbito to "Hogar" removes Dueño and Visibilidad while focus stays on Ámbito; to
+  "Personal" adds them after it, focus staying on Ámbito. `CONFLICT`: as Dueño below (focus stays
+  on Guardar, message announced).
+
+**Scrolling**
+
+- The dialog is bounded to the window and scrolls between its header and footer (as
+  `pages/cards.md`'s account dialog and `pages/transactions.md`'s dialog), so "Guardar" is
+  visible at 1024×700 *(approved, DEC-222)*.
+
+**Late results**
+
+- Nothing is asked while the fields change; save in flight: R4, R5.
+
+**Accessibility (axe):** the account dialog's Vitest tests include an axe check with Ámbito
+"Personal" and Visibilidad shown (M9/DEC-903 Q8).
+
+| Key | es-CL | en |
+|---|---|---|
+| scope | Ámbito | Scope |
+| scope household / personal | Hogar / Personal | Household / Personal |
+| visibility | Visibilidad | Visibility |
+| visibility options | Privada / Resumen compartido / Completa | Private / Shared summary / Full |
+| private hint | Tu pareja no ve esta cuenta. | Your partner doesn't see this account. |
+| summary hint | Tu pareja ve solo el saldo. | Your partner sees the balance only. |
+| full hint | Tu pareja ve el saldo y los movimientos. | Your partner sees the balance and the transactions. |
+
+#### Account dialog: Dueño (M3)
+
+*(proposed, DEC-203)* — ruled by DEC-201 Q4 (with two members the account form has an owner; I
+enter my partner's accounts) and DEC-203 Q11.4. Data: `account_create` / `account_update` with
+C0's `AccountInput.ownerMemberId?` (personal accounts; omitted means me); `AccountDto.ownerMemberId`.
+Builder: U1 `feat/ui-lens-members` (DEC-204).
+
+- **Dueño:** in the M1 account dialog, after Ámbito, a native `<select>` "Dueño" listing both
+  members (me first, "(tú)" after my name), preset to me on a new account. Shown only with two
+  members and only while Ámbito is personal; a household account has no owner field.
+- **Edit:** shows the stored owner. Changing the owner or the scope of an account with shared
+  entries is Rust's `CONFLICT` (DEC-203 Q11.4), shown as the form-level message with the copy of
+  `pages/transactions.md` ("account scope conflict"); archiving stays possible.
+- Receivable ("Por cobrar") accounts never open this dialog (they cannot be edited by hand).
+
+**Focus**
+
+- Dueño is one tab stop after Ámbito; changing Ámbito to household removes it while focus stays
+  on Ámbito. `CONFLICT`: focus stays on Guardar and the message is announced (`role="alert"`).
+  Save and cancel follow the M1 dialog (R6, R11 b).
+
+**Scrolling**
+
+- The dialog follows Ámbito and Visibilidad's rule above: bounded to the window, scrolling
+  between its header and footer *(approved, DEC-222)*.
+
+**Late results**
+
+- Members load with `app_bootstrap`; until it answers the field is not rendered
+  and Guardar is `aria-disabled` (as the split editor, `pages/transactions.md`). Save in
+  flight: R4, R5.
+
+**Accessibility (axe):** the account dialog's Vitest tests include an axe check with two members
+and Dueño shown (M9/DEC-903 Q8).
+
+| Key | es-CL | en |
+|---|---|---|
+| owner | Dueño | Owner |
+| me suffix | (tú) | (you) |
 
 ### 5.2 Onboarding
 - Full window on `background`; one centered `card` (max-w-md, border, no shadow, p-6).
@@ -184,6 +475,45 @@ Focus ring always visible: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`)
 - **Onboarding:** the same group, as a top-right ghost control above the card, so the language is chosen before any typing.
 - It switches at once (no reload, no confirmation, no toast), and keyboard focus stays on the toggle.
 - Not in the command palette or the toolbar.
+
+### 5.4 Pages and period stepper (M2)
+- **Sidebar order** (Lucide icon): Resumen (`LayoutDashboard`) · Transacciones
+  (`ArrowLeftRight`) · Presupuesto (`Table2`) · Calendario (`CalendarDays`) · Categorías
+  (`FolderTree`) · Recurrentes (`Repeat`, M4) · Patrimonio (`Landmark`, M4) · Tasas de cambio
+  (`Coins`, M4). Ajustes (`Settings`, M4) is not in this list: it is a ghost icon button on the
+  sidebar footer's sync-status line, before the language toggle (§5.3), with `aria-label`
+  "Ajustes"; while its page is shown it takes §5's active style as far as an icon button can:
+  the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav rows).
+  Reportes joins when its milestone lands. Items use §5's active style.
+  *(The three M4 items and the Ajustes button: approved, M4/DEC-115.)*
+- **M5 nav item:** Importar (`FileInput`, `pages/importar.md`) joins the sidebar order after Categorías and
+  before Recurrentes, as §5's sketch has it *(DEC-513)*. Reglas (`pages/reglas.md`) has no
+  item: it opens from Importar and Categorías (DEC-505 Q15).
+- **M3 nav item:** Liquidar cuentas (`HandCoins`, `pages/settle-up.md`) joins the sidebar order
+  after Patrimonio and before Tasas de cambio *(proposed, DEC-203)*.
+- **Period stepper** (Presupuesto, Calendario, Resumen): in the page's header row, a
+  ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
+  ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
+  the UI language, e.g. "Noviembre 2026"), and `ChevronRight` ("Mes siguiente" / "Año
+  siguiente"). The label button's accessible name is "Ir al período actual ({período})"; it
+  is `aria-disabled` (never the native `disabled`, which would drop focus) while the current
+  period is shown. A visually hidden `aria-live="polite"`
+  region announces the new period after every step. Month and weekday names come from the
+  i18n catalogue (es-CL and en), never from hand-written formatting.
+- **Shared period:** one month, kept per window across Presupuesto, Calendario and Resumen.
+  A year view (Presupuesto's "Año") shows that month's year and steps it by a year, keeping
+  the month number.
+- **Page header row** (44px): page title (§3) on the left, the page's controls after it,
+  the page's single primary button last (if it has one). This row *is* the toolbar of §5's
+  sketch: no page has a second toolbar, stepper or primary above it.
+- **Period helper** (X-17): one tested module, `apps/desktop/src/lib/period.ts`, holds the
+  only calendar arithmetic in TS — previous/next month or year, the 12-month window ending at
+  a month, a month's first and last civil day — used **only to build query inputs**; Rust
+  still validates every period and date. It never touches money and never formats a
+  percentage (those arrive as `PercentDto.display`).
+- **Shared page rules** (matrix, calendar and dashboard pages in `pages/`): row semantics,
+  sticky rules, section rows, drill-down, credits and the other-currency notes
+  (converted / no rate, DEC-100 Q3) are specified once in `pages/budget.md` and reused.
 
 ## 6. Motion
 
@@ -208,7 +538,7 @@ Card, Table, Dialog, Sheet, Command, ToggleGroup, Select, Input, Tooltip, Sonner
 | `ScopeBadge` | Personal/Hogar icon + label + scope color. |
 | `StatusBadge` | Pendiente/Liquidado/Conciliado/Propuesto per §2. |
 | `BudgetBar` | Progress bar + "% usado" + "$X restante/excedido" text; over budget → `destructive` + icon. |
-| `VarianceCell` | Signed Δ with ▲/▼ icon; for the plan-vs-real matrix (FR-RP-07). |
+| `VarianceCell` | Signed Δ with ▲/▼ icon; for the plan-vs-real matrix (FR-RP-07). States in `pages/budget.md`. |
 | `ProposedRow` | AI-proposed import row: Sparkles + "Propuesto", tinted until approved. |
 
 Lists over 50 rows are virtualized (NFR-05).
@@ -235,17 +565,216 @@ Lists over 50 rows are virtualized (NFR-05).
   - In a region (sidebar, page) it replaces the content, and the view's primary button is disabled.
   - In a dialog it is the form-level message, and the form stays open with its values.
 - **Errors from an action outside a form** (delete, restore, loading more rows): Sonner `toast.error` with the same per-code text as §7.1's form-level error.
+- **Not yet available from an action outside a form** (an in-cell edit, a copy, a keyboard move answering `NOT_IMPLEMENTED`): Sonner default toast (never `toast.error`) with the `Hourglass` icon and "Aún no disponible" + "Esta función llega en una próxima versión."
+- **Cell error popover** (an in-cell edit answering `VALIDATION`): a popover anchored under the cell (`bg-popover`, border, `shadow-md`, `text-xs`) with `CircleAlert` + the field message in `text-destructive`. It never takes focus (the input keeps it). The input has `aria-invalid` and `aria-describedby` pointing at it (as §7.1), so the message is read whenever focus returns to the input; the popover is `role="alert"` only when focus never left the input (Enter commit), so it is announced once either way. It closes when the edit is committed, cancelled, or its text changes.
 - **Undo toast:** Sonner default toast. The text says what happened ("Transacción eliminada"), with one `Deshacer` action and an 8 s duration.
+  After an import (M5) `Deshacer` opens the undo preview (`pages/importar.md`) instead of undoing at once,
+  because undoing one can delete transactions edited since (DEC-502 Q4). The preview stays reachable from
+  Importar once the toast is gone.
+
+### 7.3 Async results and focus (M4)
+
+Every answer from Rust arrives later than the action that asked for it, and by then the user
+may have typed, moved, closed or navigated. These rules say where focus goes and what the screen
+shows when an answer arrives. They generalise M2's rulings and the M2 specs built on them, each
+cited. A rule or part marked *(approved, M4/DEC-115)* is a generalisation no M2 ruling makes,
+approved by the owner with this section. **Scope:** pages and page additions specified from M4 on have three mandatory sections —
+**Focus**, **Scrolling**, **Late results** — that apply these rules by number (R1…R13) and state
+every page-specific case. The M2 pages (Presupuesto, Calendario, Categorías, Resumen's M2 cards,
+Transacciones' M1/M2 parts) keep the rules their own specs state; where those specs are silent
+these rules apply. A page rule that departs from one says "override of MASTER §7.3 Rn" and why.
+
+**Scrolling**
+
+- **R1 — Who scrolls (M2/DEC-48).** The grid pages listed in §5 (Presupuesto, Calendario,
+  Categorías, and from M5 Revisar importación, DEC-505) are bounded to the window and their grid scrolls inside its own region on both
+  axes (`GridPage` + `GridRegion`). Every other page scrolls with the window. M4 adds no grid
+  page. Each page's **Scrolling** section names which it is.
+- **R2 — A grid card may fit its rows (M2/DEC-54, Categorías).** DEC-54 made Categorías' card fit
+  its rows (`flex min-h-0 flex-col` without `flex-1`). *(approved, M4/DEC-115)*: any
+  later grid page whose grid is usually short may do the same, saying so in its spec.
+- **R3 — Long lists virtualize in their scroll region (§7, NFR-05).** Over 50 rows: a list in a
+  window-scrolled page uses the window as its scroll element (as Transacciones); a list in a
+  bounded region uses `useTreegridVirtualRows`, which keeps the roving-stop row rendered at any
+  scroll position (kit interface §6a). *(approved, M4/DEC-115)*: a window-scrolled
+  list on a page specified from M4 on keeps the row holding focus rendered too, and re-measures
+  its offset when content above it changes height (a banner).
+
+**Writes in flight**
+
+- **R4 — A pending write locks what sent it (categories.md "Saving", from M2/DEC-57).** From the
+  moment an inline edit is committed until Rust answers, its input is read-only with `aria-busy`,
+  and Esc, Enter and typing do nothing to it. *(approved, M4/DEC-115, following
+  §5.4's period-label button)*: a button that started a write keeps focus and is `aria-disabled`
+  + `aria-busy` (never native `disabled`, which drops focus); a control that cannot be made
+  read-only natively (a radio group) ignores its change and arrow keys instead. *(approved,
+  M4/DEC-115, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
+  its overlay or "Cancelar". Other parts of the page stay usable.
+- **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** categories.md
+  rules that no rename starts on any row while one is in flight. *(approved, M4/DEC-115)*: on a page specified from M4 on, while one inline edit or row action is in flight,
+  no other that sends **the same command** can start on that page (its triggers do nothing,
+  without an error); different commands do not block each other unless the page says so. A
+  dialog may open while a row action is still in flight; the row action's
+  answer then follows R7 for its row and never moves focus out of the dialog.
+- **R6 — After an inline edit or row action, focus moves only once the screen shows the result
+  (budget.md "Saving").** Focus moves to its next target only once the refetched list shows the
+  new state; a row target is found by id in the new list, and when it is gone the page's R11
+  target applies. A commit by blur leaves focus wherever the user put it. **Dialogs (M4/DEC-112,
+  following categories.md):** a **cancelled** dialog returns focus to its opener (R11 b,
+  M2/DEC-70). After a **successful** save or delete the dialog closes and focus rests on the
+  opener while the refetch runs — or, if the opener is already gone, on the page title (R11 d) —
+  and once the refetched list shows the result focus moves to the target the page spec names:
+  the created or saved row (by the id Rust returned); after a delete, the next row, else the
+  previous, else R11 c–d. When the saved row is not shown (filtered out, another period), focus
+  stays where it rests. If the user has moved focus elsewhere meanwhile, nothing moves (R10).
+  Every M4 page names these targets in its **Focus** section.
+
+**Results that arrive after the user moved on**
+
+- **R7 — The origin is gone (categories.md, from M2/DEC-57).** When an answer arrives and the
+  row, cell or dialog that sent it is **no longer shown** — no longer in the page's data (filtered
+  out, removed by a refetch, the page or tab changed); a row only scrolled out of a virtualized
+  list is still shown — success changes nothing but the refetch; a `VALIDATION` shows its field
+  message as `toast.error`; no input reopens, no dialog reopens, and focus does not move.
+  *(approved, M4/DEC-115)*: when the origin that disappeared held focus, R11 applies
+  (never the body). A
+  dialog still open when its answer arrives is shown: R7 does not apply to it, and the page
+  says how it closes.
+- **R8 — Leaving a failed edit (M2/DEC-58).** An inline edit that failed `VALIDATION` and that the
+  user leaves again with the text unchanged is discarded as Esc would, when the open edit
+  suspends its region's keys (categories.md). budget.md's matrix keeps its own rule (the input
+  stays open). *(approved, M4/DEC-115)*: every inline edit added after M2 follows
+  DEC-58's behaviour. M4's pages have no inline edits; their writes are dialogs and row actions.
+- **R9 — Reads answer only the question still asked; regions don't flash (approved, M4/DEC-115; generalises dashboard.md's plot rule).** A read answer is shown only if its inputs
+  (period, filter, currency, form values) are still the current ones; an answer for inputs the
+  user has since changed is dropped silently. A region that already shows data **keeps it** with
+  `aria-busy` while the next answer loads when (a) the inputs are unchanged (a refetch after a
+  write, sync or a retry of the same read) or (b) the inputs were changed from inside the region
+  (Enter on a plot). It swaps to "Cargando…" only when the inputs were changed from a control
+  outside it (a stepper, a toggle). A page that keeps data in other cases says so. Reads and
+  writes never pause offline (M2/DEC-69).
+
+**Focus that a refetch, a removal or a navigation would lose**
+
+- **R10 — Focus returns only to a region it was in (M2/DEC-60, budget.md).** After a refetch,
+  focus returns to the same row/cell (by id), or the nearest remaining one, **only if focus was
+  inside that region** and no edit is open. "Inside" is budget.md's definition: the last element
+  in the page to take focus was in the region; a click on blank page area leaves it; switching
+  apps (window blur) does not. A refetch started elsewhere (another card, sync, a launch banner)
+  never pulls focus into a region; a dialog's success target (R6) is not such a refetch: the
+  user's own save asked for it. ⌘/Ctrl+Enter inside a grid does nothing and is not stopped.
+  DEC-60 ruled this for the report grid; *(approved, M4/DEC-115)*: the same for every
+  list and card region on M4 pages.
+- **R11 — When the focused element disappears.** In order: (a) the target the page spec names
+  for that action (for example the next row's first control; after a dialog's success, R6); (b)
+  for a dialog closed without a write (Cancelar, Esc, the overlay, "Cerrar"), the control it was opened from, except that a dialog opened from a treegrid row (its
+  `Plus` or its actions menu) returns to the row itself (categories.md, M2/DEC-70); in a plain
+  table, a dialog opened from a row's menu returns to the row's first focusable control or the
+  one the page names; (c) the page's primary button, when it is shown
+  and enabled; (d) the page title, `h2 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
+  the page body. (a), (b) for treegrid rows and (d) are M2's; *(approved, M4/DEC-115)*: the order, and (b) for plain tables, on every M4 page.
+  *(approved, DEC-127, from rates.md's F72 note)*: when a refetch the user did not cause (sync,
+  another window) removes the row that holds focus, R10's "focus returns to the same row … or the
+  nearest remaining one" is read as the page's after-delete order (R6: the next row, else the
+  previous, else (c), else (d)), on every list and table of a page specified from M4 on. Focus
+  moves only when it was on the removed row.
+- **R12 — Clearing URL state replaces history (M2/DEC-65).** An action that removes a filter or a
+  drill-down the page was opened with ("Quitar filtro") replaces the current history entry, so
+  Back goes to where the user came from. *(approved, M4/DEC-115)*: the same for any
+  later page that offers a clear-filter action.
+- **R13 — Navigation from content lands on the new page's title (approved, M4/DEC-115).** When a link or button inside the content (not the sidebar) navigates to another
+  page — and so unmounts the element that had focus — focus moves to the new page's title (`h2
+  tabIndex=-1`, no ring, R11 d) once it renders, so it never stays on the body. Sidebar links keep
+  focus on the link (the sidebar is not unmounted). Back and Forward follow the same rule.
 
 ## 8. Charts
 
 - Budget vs. actual → bars with target marker. Cash flow → bars above and below zero
   (in/out). Net worth → line.
 - Every chart ships with: a table view of the same series, an `aria-label` summary,
-  visible legend, tooltips reachable by keyboard.
-- Series values arrive pre-computed from Rust; the UI renders only.
-- The categorical chart palette is defined (and contrast-checked) when the first chart
-  lands (M2 dashboard); it must not reuse `destructive`/`success` for non-semantic series.
+  visible legend, tooltips reachable by keyboard. Two exemptions: a single-series chart
+  needs no legend (its title names the series), and a chart whose every value is directly
+  labelled in text needs no tooltip and, if it is itself a `<table>`, no separate table view.
+- Series values arrive pre-computed from Rust; the UI renders only. Every number shown
+  (tooltip, label, table) is a `display` string; there are no numeric axis tick labels,
+  because they would need number formatting in TS. Plotted values arrive as Rust-computed
+  signed `MoneyDto` plot values (X-17); the UI passes `Number(minor)` to the chart library as
+  an opaque coordinate and does nothing else with it.
+- Marks: bars 4px radius on the data end (single-segment bars; stacked segments are square),
+  anchored to the baseline; 2px `card` gap between
+  stacked segments; lines 2px; markers 8px with a 2px `card` ring; gridlines `border`,
+  horizontal only, plus at most one 1px dashed `muted-foreground` vertical guide marking the
+  focused point. Legend and labels use text tokens (`foreground`, `muted-foreground`), never
+  the series color.
+- **Tooltip size and placement** *(approved, DEC-127; from Patrimonio's F74, also Resumen's
+  CashFlowChart, X-106)*: the tooltip (`bg-popover`, border, `shadow-md`, `text-xs`) keeps its
+  natural width, capped at the plot's (`w-max max-w-full`), inside a box that spans the plot area.
+  It is anchored at `left: p%` and shifted by `translateX(-p%)`, where p is the focused point's
+  place across the plot (a line's point scale: index ÷ (count − 1), 50 for a single point; a bar
+  chart's band centre: (index + 0.5) ÷ count). So it always covers its point and never leaves the
+  plot: left-aligned on the first point, centred in the middle, right-aligned on the last. Never
+  `-translate-x-1/2` centring, which overflows at the edges. p is a layout fraction, not a money
+  value (§8's coordinates rule is untouched).
+- **No dual axes.** Two measures of different scale are two charts.
+
+### 8.1 Chart palette
+
+Categorical series take `chart-1`, `chart-2`, `chart-3` **in this order**, and a series
+keeps its color wherever it appears (color follows the entity, never its rank). These are
+**marks only, never text**. A chart needs at most three colored series; a fourth becomes a
+different mark (a `foreground` line, as Flujo libre), a facet, or folds into "Otros" drawn
+in `muted-foreground` — an "Otros" value Rust computes, never one summed in TS. A single-series chart uses the color of the entity it shows (for
+example `chart-2` for spending).
+
+| Token | Light | Dark | Hue |
+|---|---|---|---|
+| `chart-1` | `#2A92BB` | `#2A92BB` | sky blue |
+| `chart-2` | `#5C48A2` | `#876FE4` | violet |
+| `chart-3` | `#B54696` | `#B54696` | magenta |
+
+Chosen to stay clear of the reserved colors: no green (`success`), red (`destructive`),
+amber (`warning`) or coral (`brand`). Measured 2026-11-23 (WCAG 2.x contrast; OKLab ΔE ×100,
+CVD simulated with Machado 2009):
+
+| Check | Light (`card` / `background`) | Dark (`card` / `background`) |
+|---|---|---|
+| `chart-1` contrast | 3.54 / 3.39 | 4.53 / 5.04 |
+| `chart-2` contrast | 7.23 / 6.91 | 4.15 / 4.61 |
+| `chart-3` contrast | 4.91 / 4.69 | 3.27 / 3.64 |
+| Flujo libre line (`foreground`) | 17.85 / 17.06 | 14.65 / 16.30 |
+| Normal-vision ΔE, worst pair (all pairs) | 16.7 (2↔3) | 15.1 (1↔2) |
+| Protan/deutan ΔE, worst pair (all pairs) | 6.0 (1↔3) | 6.0 (1↔3) |
+| ΔE to nearest reserved color | 16.0 (`chart-1`↔`success`, `chart-3`↔`destructive`) | 18.6 (`chart-3`↔`destructive`) |
+
+Every mark is ≥ 3:1 against `card`, `background` and `popover` (WCAG 1.4.11). Marks are never
+drawn on a `muted` fill (dark `chart-3` on `muted` is 2.98:1). The 1↔3 pair sits in the
+colorblind floor band (6–8), so **identity is never color alone**: a visible legend on
+every multi-series chart, position (in the cash-flow chart income is above zero and saving
+below), the table view, and tooltips.
+
+`chart-2` is near `scope-personal` in hue (ΔE 10.4 light / 9.0 dark); that is accepted
+because scope colors appear only in badges with an icon and a label, and a chart series never
+carries scope meaning.
+
+Use in code: chart configs reference the tokens as `color: "var(--chart-N)"`, never the
+`theme: {light, dark}` form of `components/ui/chart.tsx` (its `.dark` selector never matches;
+the app's dark mode is `prefers-color-scheme`). Tailwind utilities are `fill-chart-N`,
+`bg-chart-N`.
+
+**What guards it.** `apps/desktop/src/chart-palette.test.ts` fails when a chart token is
+missing in either mode, is not `#rrggbb`, is below 3:1 on `card`/`background`/`popover`, equals
+any status, brand, primary or scope color, is within OKLab ΔE 15 of a status or brand color or
+of another series, or is not mapped in `@theme`. It reads `index.css` with a CSS parser and
+also fails when the file's shape lets anything else supply these colors: not exactly one
+top-level light `:root`, one unconditional `@media (prefers-color-scheme: dark)` holding only a
+`:root` rule, and one top-level `@theme inline`; a chart or surface token (`--chart…`, `--card`,
+`--background`, `--popover`, any case) declared anywhere else; a `--color-chart…` or surface
+`--color-*` declared outside `@theme` or mapped to anything but its `var(--…)`; an extra chart
+token; an escaped custom-property name. It guards the tokens, not which utility a component
+paints with: that `body` and `Card` use `bg-background` and `bg-card` is the component's job
+(§7). The colorblind (protan/deutan) figures above
+were measured once with the dataviz palette validator; re-measure and update this table when a
+value changes.
 
 ---
 

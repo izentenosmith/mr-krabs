@@ -1,12 +1,13 @@
 // Failure paths of the page that the acceptance suite doesn't name one by one:
 // opening a row, loading more rows, and a first page that fails for another reason.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError, type TxRowDto } from "@mr-krabs/api-client";
 
 import { Toaster } from "@/components/ui/sonner";
-import { shouldRetry } from "@/lib/api-errors";
+import { chooseLens } from "@/features/lens/lens";
+import { createAppQueryClient } from "@/lib/query-client";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -79,6 +80,12 @@ const row: TxRowDto = {
   counterAccountName: null,
   amount: { minor: "1", currency: "CLP", display: "−$1.000" },
   status: "pending",
+  installments: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  isShared: false,
+  myShare: null,
+  isSettlement: false,
 };
 
 let lastClient: QueryClient;
@@ -146,6 +153,22 @@ describe("TransactionsPage dialog identity", () => {
     });
   });
 
+  it("M3 F4: an opening still pending when the lens switches is abandoned: no dialog opens after the switch", async () => {
+    const slow = deferred<ReturnType<typeof detail>>();
+    api.tx.get.mockReturnValue(slow.promise);
+    renderPage();
+    fireEvent.click(await screen.findByRole("row", { name: /Feria Prueba/ }));
+    await waitFor(() => expect(api.tx.get).toHaveBeenCalled());
+    try {
+      act(() => chooseLens("personal"));
+      await act(async () => slow.resolve(detail("t1", "Feria Prueba")));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      act(() => chooseLens("combined"));
+    }
+  });
+
   it("a late tx_get never turns an open create form into an edit (F1)", async () => {
     const slow = deferred<ReturnType<typeof detail>>();
     api.tx.get.mockReturnValue(slow.promise);
@@ -180,27 +203,25 @@ describe("TransactionsPage dialog identity", () => {
     expect(api.tx.update).toHaveBeenCalledWith("t2", expect.objectContaining({ description: "Otra Prueba" }));
   });
 
-  it("a save that finishes after its dialog closed leaves a newer dialog open (F12)", async () => {
+  // F12's path (Cancel during a save, then a newer dialog) is closed by #31 F42: a dialog can't
+  // be closed while its write is in flight. The keyed close stays as defence in depth.
+  it("a dialog can't be cancelled while its save is in flight, and closes when it lands (F12 → #31 F42)", async () => {
     const slow = deferred<ReturnType<typeof detail>>();
     api.tx.create.mockReturnValue(slow.promise);
     renderPage();
     await clickNuevo();
-    let d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
     fireEvent.click(d.getByRole("radio", { name: "Transferencia" }));
     fireEvent.change(d.getByLabelText("Desde"), { target: { value: "a1" } });
     fireEvent.change(d.getByLabelText("Hacia"), { target: { value: "a1" } });
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "5" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalled());
+    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
     fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await clickNuevo();
-    d = within(await screen.findByRole("dialog", { name: "Nueva transacción" }));
-    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "8" } });
-    slow.resolve(detail("t9", "x"));
-    await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
-    expect(d.getByLabelText("Monto")).toHaveValue("8");
+    slow.resolve(detail("t9", "x"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 
@@ -348,8 +369,8 @@ describe("TransactionsPage with the app's retry policy", () => {
   it("NOT_IMPLEMENTED shows the not-yet-available state at once, without retries (F2)", async () => {
     api.account.list.mockResolvedValue([]);
     api.tx.list.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "tx_list"));
-    // The same QueryClient options as main.tsx.
-    const client = new QueryClient({ defaultOptions: { queries: { retry: shouldRetry } } });
+    // main.tsx's own QueryClient (#31 F51): a change to the app's policy fails this test.
+    const client = createAppQueryClient();
     render(
       <QueryClientProvider client={client}>
         <TransactionsPage onAccountIdChange={vi.fn()} />

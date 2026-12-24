@@ -15,11 +15,14 @@ pub enum TxType {
     Expense,
     Income,
     Transfer,
+    /// Money back against an expense category (ADR-0009): its legs classify as income, and
+    /// only the category's kind, which core knows, tells them apart.
+    Refund,
     OpeningBalance,
 }
 
-/// A transaction as the user enters it. Amounts of expense, income and transfer are positive;
-/// an opening balance may be negative (a card's debt) but not zero.
+/// A transaction as the user enters it. Amounts of expense, income, transfer and refund are
+/// positive; an opening balance may be negative (a card's debt) but not zero.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewTx {
     Expense {
@@ -35,6 +38,12 @@ pub enum NewTx {
     Transfer {
         from: String,
         to: String,
+        amount: Money,
+    },
+    /// Money back into `account` from an expense `category` (DEC-501).
+    Refund {
+        account: String,
+        category: String,
         amount: Money,
     },
     /// FR-AC-03. `date` is the entry date core stores (a real `YYYY-MM-DD` date, checked on
@@ -61,6 +70,9 @@ pub struct JournalEntry {
 pub struct AccountInfo {
     pub currency: CurrencyCode,
     pub archived: bool,
+    /// Kept by the app ("Por cobrar"): only the app's own writes post to it, never an entry a
+    /// user enters (F2).
+    pub app_owned: bool,
 }
 
 /// The accounts an entry may post to, by id.
@@ -133,14 +145,12 @@ impl NewTx {
                 account,
                 category,
                 amount,
-            } => {
-                let amount = positive(*amount)?;
-                (
-                    TxType::Income,
-                    Posting::account(account, amount),
-                    Posting::category(category, amount.checked_neg()?),
-                )
-            }
+            } => money_in(TxType::Income, account, category, *amount)?,
+            Self::Refund {
+                account,
+                category,
+                amount,
+            } => money_in(TxType::Refund, account, category, *amount)?,
             Self::Transfer { from, to, amount } => {
                 if from == to {
                     return Err(DomainError::SameAccountTransfer);
@@ -176,7 +186,22 @@ impl NewTx {
     }
 }
 
-fn positive(amount: Money) -> Result<Money, DomainError> {
+/// The legs of money entering `account` against `category`: an income or a refund.
+fn money_in(
+    tx_type: TxType,
+    account: &str,
+    category: &str,
+    amount: Money,
+) -> Result<(TxType, Posting, Posting), DomainError> {
+    let amount = positive(amount)?;
+    Ok((
+        tx_type,
+        Posting::account(account, amount),
+        Posting::category(category, amount.checked_neg()?),
+    ))
+}
+
+pub(crate) fn positive(amount: Money) -> Result<Money, DomainError> {
     if amount.minor > 0 {
         Ok(amount)
     } else {
@@ -198,7 +223,7 @@ impl TxType {
     fn expected_kind(self) -> EntryKind {
         match self {
             Self::Expense => EntryKind::Expense,
-            Self::Income => EntryKind::Income,
+            Self::Income | Self::Refund => EntryKind::Income,
             Self::Transfer | Self::OpeningBalance => EntryKind::Transfer,
         }
     }
@@ -210,8 +235,10 @@ impl JournalEntry {
     fn legs_fit_type(&self) -> bool {
         let counter_fits = matches!(
             (self.tx_type, &self.counter_leg.leg),
-            (TxType::Expense | TxType::Income, Leg::Category(_))
-                | (TxType::Transfer, Leg::Account(_))
+            (
+                TxType::Expense | TxType::Income | TxType::Refund,
+                Leg::Category(_)
+            ) | (TxType::Transfer, Leg::Account(_))
                 | (TxType::OpeningBalance, Leg::FxTrading)
         );
         // A transfer's account leg is the one money leaves; `roles` relies on it.
@@ -230,24 +257,7 @@ impl JournalEntry {
     /// leg is the kind its role needs for that type.
     pub fn validate(&self, ctx: &LedgerContext) -> Result<(), DomainError> {
         let postings = self.postings();
-        for p in &postings {
-            if let Leg::Account(id) = &p.leg {
-                let info = ctx
-                    .accounts
-                    .get(id)
-                    .ok_or_else(|| DomainError::UnknownAccount(id.clone()))?;
-                if info.archived {
-                    return Err(DomainError::ArchivedAccount(id.clone()));
-                }
-                if info.currency != p.amount.currency {
-                    return Err(DomainError::CurrencyMismatch {
-                        account: id.clone(),
-                        expected: info.currency,
-                        found: p.amount.currency,
-                    });
-                }
-            }
-        }
+        check_account_legs(&postings, ctx)?;
         validate_balanced(&postings)?;
         let derived = classify(&postings);
         let expected = self.tx_type.expected_kind();
@@ -264,6 +274,36 @@ impl JournalEntry {
         }
         Ok(())
     }
+}
+
+/// Every account leg's account exists in `ctx`, is neither archived nor app-owned, and has the
+/// leg's currency.
+pub(crate) fn check_account_legs(
+    postings: &[Posting],
+    ctx: &LedgerContext,
+) -> Result<(), DomainError> {
+    for p in postings {
+        if let Leg::Account(id) = &p.leg {
+            let info = ctx
+                .accounts
+                .get(id)
+                .ok_or_else(|| DomainError::UnknownAccount(id.clone()))?;
+            if info.archived {
+                return Err(DomainError::ArchivedAccount(id.clone()));
+            }
+            if info.app_owned {
+                return Err(DomainError::AppOwnedAccount(id.clone()));
+            }
+            if info.currency != p.amount.currency {
+                return Err(DomainError::CurrencyMismatch {
+                    account: id.clone(),
+                    expected: info.currency,
+                    found: p.amount.currency,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fails when the entry is locked: any of its legs is reconciled (FR-AC-06; the lock is
@@ -329,6 +369,65 @@ pub fn roles(legs: &[StoredLeg]) -> Result<(&StoredLeg, &StoredLeg), DomainError
         (true, true) if b.posting.amount.minor < 0 && a.posting.amount.minor > 0 => Ok((b, a)),
         _ => Err(DomainError::UnsupportedEntryShape),
     }
+}
+
+/// The legs of an expense friends share (DEC-201 Q5): the category leg keeps the household's
+/// part and a receivable account leg takes the friends' `external` part, so only the
+/// household part is expense. Without an external part the entry is its two legs. A split
+/// that leaves the household no part is refused (`NonPositiveAmount`).
+pub fn with_receivable(
+    entry: &JournalEntry,
+    external: Money,
+    receivable: &str,
+) -> Result<Vec<Posting>, DomainError> {
+    if external.is_zero() {
+        return Ok(entry.postings().to_vec());
+    }
+    let household = positive(entry.counter_leg.amount.checked_sub(external)?)?;
+    Ok(vec![
+        entry.account_leg.clone(),
+        Posting {
+            amount: household,
+            ..entry.counter_leg.clone()
+        },
+        Posting::account(receivable, external),
+    ])
+}
+
+/// The inverse of [`with_receivable`] on stored legs: an expense's receivable leg (the one
+/// account leg `is_receivable` accepts, beside one other account leg and a category leg) is
+/// folded back into its category leg, so the entry reads and is edited as its two-leg form;
+/// the receivable leg comes back on its own. Any other shape is returned as it is.
+pub fn fold_receivable(
+    legs: &[StoredLeg],
+    is_receivable: impl Fn(&str) -> bool,
+) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), DomainError> {
+    let receivable = |l: &StoredLeg| matches!(&l.posting.leg, Leg::Account(a) if is_receivable(a));
+    let category = |l: &StoredLeg| matches!(l.posting.leg, Leg::Category(_));
+    let account = |l: &StoredLeg| matches!(l.posting.leg, Leg::Account(_)) && !receivable(l);
+    let count = |f: &dyn Fn(&StoredLeg) -> bool| legs.iter().filter(|l| f(l)).count();
+    if legs.len() != 3 || count(&receivable) != 1 || count(&category) != 1 || count(&account) != 1 {
+        return Ok((legs.to_vec(), None));
+    }
+    let r = legs.iter().find(|l| receivable(l)).cloned();
+    let external = r.as_ref().map(|l| l.posting.amount);
+    let folded = legs
+        .iter()
+        .filter(|l| !receivable(l))
+        .map(|l| {
+            Ok(match (category(l), external) {
+                (true, Some(e)) => StoredLeg {
+                    posting: Posting {
+                        amount: l.posting.amount.checked_add(e)?,
+                        ..l.posting.clone()
+                    },
+                    ..l.clone()
+                },
+                _ => l.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, DomainError>>()?;
+    Ok((folded, r))
 }
 
 fn rewrite(stored: &StoredLeg, posting: &Posting) -> LegUpdate {

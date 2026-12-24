@@ -10,6 +10,7 @@ members = [
     "crates/mr-krabs-core",
     "apps/devserver",
     "apps/desktop/src-tauri",
+    "tools/fixtures",
 ]
 # `cargo build/test` without -p skips the Tauri shell (needs macOS/WebView toolchain).
 default-members = [
@@ -21,6 +22,7 @@ default-members = [
     "crates/mrk-sync",
     "crates/mr-krabs-core",
     "apps/devserver",
+    "tools/fixtures",
 ]
 
 [workspace.package]
@@ -49,9 +51,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 thiserror = "2"
+# Exact decimal FX rates (ADR-0003); std only: no serde, no float conversions used.
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
 # Declared here so M1 crates share one version: UUIDv7 ids, civil dates (docs/02-architecture.md).
 uuid = { version = "1", features = ["v5", "v7", "serde"] }
 jiff = { version = "0.2", features = ["serde"] }
+# Backup file format v1 (DEC-902 Q4): age with a scrypt passphrase recipient, read forever.
+age = { version = "0.11", default-features = false }
 # Wire contract: DTOs derive specta::Type; a core test exports packages/api-client/src/bindings.ts
 # (docs/04, design Q4). Pre-1.0, so pinned exactly; bump all three together.
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
@@ -62,6 +68,11 @@ specta-typescript = "=0.0.15"
 proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
+# mrk-fixtures only. The first two write XLSX files; the last two read them back independently.
+miniz_oxide = "0.9.1"
+crc32fast = "1.5"
+calamine = "0.40"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

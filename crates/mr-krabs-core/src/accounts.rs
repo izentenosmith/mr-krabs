@@ -5,22 +5,25 @@
 
 use std::collections::BTreeMap;
 
+use mrk_domain::card;
 use mrk_domain::{
     AccountInfo, BalanceRow, DomainError, LedgerContext, LegStatus, NewTx, Posting, StoredLeg,
     account_balances, ensure_unlocked, plan_update, validate_civil_date,
 };
-use mrk_money::Money;
+use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, PostingRow, Write};
 
 use crate::api::{
-    AccountDetailDto, AccountDto, AccountInput, AccountListQuery, AccountScope, AccountSummaryDto,
-    OpeningBalanceDto, View, Visibility,
+    AccountDetailDto, AccountDto, AccountInput, AccountKind, AccountListQuery, AccountScope,
+    AccountSummaryDto, OpeningBalanceDto, View, Visibility,
 };
 use crate::household::NAME_MAX;
+use crate::shares::RECEIVABLE;
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, from_wire, new_id,
     parse_amount, posting_row, sort_order, stored_leg, wire,
 };
+use crate::transactions::SETTLEMENT;
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 const INSTITUTION_MAX: usize = 100;
@@ -67,7 +70,9 @@ impl App {
     pub fn account_create(&mut self, input: AccountInput) -> Result<AccountDto, ApiError> {
         command("account_create", || {
             let me = self.me()?;
-            let (row, opening) = account_from_input(None, &input, &me)?;
+            self.check_owner(&input)?;
+            let (mut row, opening) = account_from_input(None, &input, &me)?;
+            self.set_card_fields(&mut row, &input)?;
             self.store.write(|w| {
                 w.insert_account(&row)?;
                 if let Some(o) = &opening {
@@ -87,8 +92,28 @@ impl App {
     ) -> Result<AccountDto, ApiError> {
         command("account_update", || {
             let me = self.me()?;
+            self.check_owner(&input)?;
             let existing = self.live_account(&id)?;
-            let (row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            // "Por cobrar" is core's (Q-household-commands-4 A): archived, never edited.
+            if existing.system_role.is_some() {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "a receivable account is kept by the app",
+                ));
+            }
+            let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            // Who paid a shared expense or a settlement is its account's owner
+            // (DEC-203 Q11 (4), DEC-243).
+            if (row.scope != existing.scope || row.owner_member_id != existing.owner_member_id)
+                && self.has_member_bound_legs(&id)?
+            {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "the account paid shared expenses or settlements: its scope and owner are \
+                     fixed",
+                ));
+            }
+            self.set_card_fields(&mut row, &input)?;
             let stored = self.stored_opening(&id)?;
             let currency_changed = row.currency_code != existing.currency_code;
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
@@ -193,6 +218,99 @@ impl App {
         })
     }
 
+    /// Checks the input's card fields against the account about to be written and the
+    /// household's other accounts (DEC-102 Q4), and sets them on `row`.
+    fn set_card_fields(&self, row: &mut AccountRow, input: &AccountInput) -> Result<(), ApiError> {
+        let is_card = input.kind == AccountKind::CreditCard;
+        let currency = currency_code(&row.currency_code)?;
+        let mut f = Fields::default();
+        if !is_card {
+            for (field, set) in [
+                ("creditLimit", input.credit_limit.is_some()),
+                ("statementDay", input.statement_day.is_some()),
+                ("dueDay", input.due_day.is_some()),
+                ("linkedAccountId", input.linked_account_id.is_some()),
+            ] {
+                if set {
+                    f.add(field, "notACard");
+                }
+            }
+        }
+        for (field, day) in [
+            ("statementDay", input.statement_day),
+            ("dueDay", input.due_day),
+        ] {
+            if day.is_some_and(|d| !card::DAYS.contains(&d)) {
+                f.add(field, "outOfRange");
+            }
+        }
+        let limit = match &input.credit_limit {
+            Some(l) if is_card => {
+                if l.currency != row.currency_code {
+                    return Err(field_error(
+                        ErrorCode::CurrencyMismatch,
+                        "creditLimit",
+                        "currencyMismatch",
+                        "the limit must be in the account's currency",
+                    ));
+                }
+                let c = Currency::built_in(&row.currency_code)
+                    .ok_or_else(|| ApiError::internal("currency checked"))?;
+                let amount = parse_amount("creditLimit", &l.amount, c)?;
+                if amount.minor < 0 {
+                    f.add("creditLimit", "outOfRange");
+                }
+                Some(amount.minor)
+            }
+            _ => None,
+        };
+        // A card holding installment purchases, deleted ones included (their delete can be
+        // undone), stays a card (F5, F11).
+        if !is_card && self.store.account_has_plans(&row.id)? {
+            f.add("kind", "hasInstallments");
+        }
+        let accounts = self.store.accounts()?;
+        // The card this account is the section of, if any.
+        let parent = accounts
+            .iter()
+            .find(|a| a.id != row.id && a.linked_account_id.as_deref() == Some(row.id.as_str()));
+        if let Some(parent) = parent {
+            if !is_card {
+                f.add("kind", "linkedSection");
+            }
+            if parent.currency_code == row.currency_code {
+                f.add("currency", "linkedSection");
+            }
+        }
+        if let (true, Some(target)) = (is_card, input.linked_account_id.as_deref()) {
+            let reason = match accounts.iter().find(|a| a.id == target) {
+                _ if target == row.id => Some("self"),
+                None => Some("notFound"),
+                Some(t) if t.is_archived => Some("archived"),
+                Some(t) if t.kind != wire(AccountKind::CreditCard) => Some("notACard"),
+                Some(t) if t.currency_code == currency.as_str() => Some("sameCurrency"),
+                Some(t) if t.linked_account_id.is_some() || parent.is_some() => Some("chained"),
+                Some(_)
+                    if accounts.iter().any(|a| {
+                        a.id != row.id && a.linked_account_id.as_deref() == Some(target)
+                    }) =>
+                {
+                    Some("alreadyLinked")
+                }
+                Some(_) => None,
+            };
+            if let Some(reason) = reason {
+                f.add("linkedAccountId", reason);
+            }
+        }
+        f.finish()?;
+        row.credit_limit_minor = limit;
+        row.statement_day = input.statement_day.filter(|_| is_card);
+        row.due_day = input.due_day.filter(|_| is_card);
+        row.linked_account_id = input.linked_account_id.clone().filter(|_| is_card);
+        Ok(())
+    }
+
     fn live_account(&self, id: &str) -> Result<AccountRow, ApiError> {
         check_id(id)?;
         self.store
@@ -210,8 +328,12 @@ impl App {
 
     /// Balance of every account with a counted leg (no SQL aggregation, rule 3).
     pub(crate) fn balances(&self) -> Result<BTreeMap<String, Money>, ApiError> {
-        let rows = self
-            .store
+        account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
+    }
+
+    /// Every account leg with its entry's date and liveness, as balances read them.
+    pub(crate) fn balance_rows(&self) -> Result<Vec<BalanceRow>, ApiError> {
+        self.store
             .account_legs()?
             .into_iter()
             .map(|l| {
@@ -224,8 +346,7 @@ impl App {
                     live: l.live,
                 })
             })
-            .collect::<Result<Vec<_>, ApiError>>()?;
-        account_balances(&rows, ALL_DATES).map_err(domain_error)
+            .collect()
     }
 
     fn balance_of(
@@ -258,6 +379,9 @@ fn account_from_input(
         }
     }
     let scope = input.scope.unwrap_or(AccountScope::Household);
+    if scope == AccountScope::Household && input.owner_member_id.is_some() {
+        f.add("ownerMemberId", "notAllowed");
+    }
     let visibility = match scope {
         AccountScope::Household => {
             if input
@@ -302,10 +426,13 @@ fn account_from_input(
         kind: wire(input.kind),
         currency_code: currency.code.to_string(),
         scope: wire(scope),
-        // A personal account keeps its owner; a new one (or one becoming personal) is mine.
+        // The owner named, else a personal account keeps its owner; a new one (or one
+        // becoming personal) is mine (DEC-201 Q4, Q-m3-contract-5 A).
         owner_member_id: (scope == AccountScope::Personal).then(|| {
-            existing
-                .and_then(|a| a.owner_member_id.clone())
+            input
+                .owner_member_id
+                .clone()
+                .or_else(|| existing.and_then(|a| a.owner_member_id.clone()))
                 .unwrap_or_else(|| me.to_owned())
         }),
         visibility: wire(visibility),
@@ -313,6 +440,12 @@ fn account_from_input(
         number_mask,
         is_archived: existing.is_some_and(|a| a.is_archived),
         sort_order: existing.map_or(0, |a| a.sort_order),
+        // Set by `set_card_fields`.
+        credit_limit_minor: None,
+        statement_day: None,
+        due_day: None,
+        linked_account_id: None,
+        system_role: existing.and_then(|a| a.system_role.clone()),
     };
     if let Some(o) = &opening {
         // Expanding checks the date and the legs before anything is written.
@@ -349,6 +482,7 @@ fn context(row: &AccountRow) -> Result<LedgerContext, ApiError> {
         AccountInfo {
             currency: currency_code(&row.currency_code)?,
             archived: row.is_archived,
+            app_owned: row.system_role.as_deref() == Some(RECEIVABLE),
         },
     );
     Ok(ctx)
@@ -363,7 +497,11 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         kind: OPENING_BALANCE.into(),
         description: String::new(),
         memo: String::new(),
+        payer_member_id: None,
+        attributed_member_id: None,
         deleted: false,
+        recurring_rule_id: None,
+        recurring_date: None,
     };
     let postings: Vec<PostingRow> = entry
         .postings()
@@ -430,6 +568,49 @@ fn remove_opening(w: &Write<'_>, row: &AccountRow, s: StoredOpening) -> Result<(
     Ok(())
 }
 
+impl App {
+    /// A named owner is a member of the household (DEC-201 Q4).
+    fn check_owner(&self, input: &AccountInput) -> Result<(), ApiError> {
+        match &input.owner_member_id {
+            Some(id)
+                if check_id(id).is_err() || !self.store.members()?.iter().any(|m| &m.id == id) =>
+            {
+                Err(field_error(
+                    ErrorCode::Validation,
+                    "ownerMemberId",
+                    "unknown",
+                    "no such member",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a live shared expense or settlement has a leg on the account: either one's
+    /// payer is the account's owner.
+    fn has_member_bound_legs(&self, id: &str) -> Result<bool, ApiError> {
+        let mut shared: Vec<String> = self
+            .store
+            .entry_shares()?
+            .into_iter()
+            .map(|s| s.entry_id)
+            .chain(
+                self.store
+                    .live_entries_of_kind(SETTLEMENT)?
+                    .into_iter()
+                    .map(|e| e.id),
+            )
+            .collect();
+        shared.sort();
+        shared.dedup();
+        Ok(self
+            .store
+            .postings_of(&shared)?
+            .iter()
+            .any(|p| !p.deleted && p.account_id.as_deref() == Some(id)))
+    }
+}
+
 fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
     Ok(AccountDto {
         id: a.id.clone(),
@@ -443,5 +624,18 @@ fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
         number_mask: a.number_mask.clone(),
         is_archived: a.is_archived,
         sort_order: sort_order(a.sort_order)?,
+        credit_limit: a
+            .credit_limit_minor
+            .map(|minor| {
+                Ok::<_, ApiError>(MoneyDto::from_money(Money::new(
+                    minor,
+                    currency_code(&a.currency_code)?,
+                )))
+            })
+            .transpose()?,
+        statement_day: a.statement_day,
+        due_day: a.due_day,
+        linked_account_id: a.linked_account_id.clone(),
+        system_role: a.system_role.as_deref().map(from_wire).transpose()?,
     })
 }

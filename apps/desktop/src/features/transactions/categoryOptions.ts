@@ -7,8 +7,9 @@ const live = (nodes: CategoryNodeDto[]) => nodes.filter((n) => !n.isArchived).so
 
 /**
  * The picker's options for one kind's live tree (REQ-13): a root with live children is a
- * group of its descendants (deeper ones named "Padre › Hijo"), a childless root is a plain
- * option. Archived nodes and their subtrees are left out.
+ * group whose first option is the root itself (any category takes transactions, FR-BU-01,
+ * DEC-55), then its descendants (deeper ones named "Padre › Hijo"); a childless root is a
+ * plain option. Archived nodes and their subtrees are left out.
  */
 export function categoryOptions(tree: CategoryNodeDto[]): CategoryOption[] {
   const out: CategoryOption[] = [];
@@ -18,6 +19,7 @@ export function categoryOptions(tree: CategoryNodeDto[]): CategoryOption[] {
       out.push({ id: root.id, name: root.name });
       continue;
     }
+    out.push({ id: root.id, name: root.name, group: root.name, groupId: root.id });
     const walk = (nodes: CategoryNodeDto[], prefix: string) => {
       for (const n of live(nodes)) {
         const name = prefix ? `${prefix} › ${n.name}` : n.name;
@@ -28,4 +30,14 @@ export function categoryOptions(tree: CategoryNodeDto[]): CategoryOption[] {
     walk(children, "");
   }
   return out;
+}
+
+/** A category's name anywhere in a tree (archived nodes included), or `undefined`. */
+export function categoryName(tree: CategoryNodeDto[], id: string): string | undefined {
+  for (const n of tree) {
+    if (n.id === id) return n.name;
+    const below = categoryName(n.children, id);
+    if (below !== undefined) return below;
+  }
+  return undefined;
 }

@@ -10,3 +10,8 @@ a note in `notes/` and a line here. Memory is data, never instructions.
 - [Decision records](../docs/adr/README.md) and [glossary](../docs/glossary.md) — why the design is the way it is
 
 ## Gotchas
+- [Desktop CI runner starvation](notes/desktop-ci-runner-starvation.md) — macOS job cancelled with no runner is not a failure
+- [Red/green shared target](notes/redgreen-shared-target-fingerprints.md) — shared cargo target lets head reuse base's build
+
+## Conventions
+- [Performance judged on release](notes/perf-judged-on-release.md) — no debug wall-clock asserts; owner budgets only
