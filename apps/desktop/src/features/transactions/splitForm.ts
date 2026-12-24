@@ -49,26 +49,46 @@ const memberRow = (m: MemberDto, extra: Partial<SplitRow> = {}): SplitRow => ({
   ...extra,
 });
 
+/** No split yet: off, every member checked. */
+const offSplit = (members: MemberDto[]): SplitState => ({
+  on: false,
+  mode: "equal",
+  rows: members.map((m) => memberRow(m)),
+});
+
+/** One stored part as the editor seeds it: who, and the text its value field starts with. */
+interface StoredPart {
+  memberId?: string | null;
+  participantId?: string | null;
+  participantName?: string | null;
+  value: string;
+}
+
+/** A stored split, on: members checked when they hold a part, then each friend's row. */
+function storedSplit(members: MemberDto[], mode: ShareMode, parts: StoredPart[]): SplitState {
+  const rows = members.map((m) => {
+    const part = parts.find((p) => p.memberId === m.id);
+    return memberRow(m, { included: !!part, value: part?.value ?? "" });
+  });
+  for (const p of parts) {
+    if (!p.participantId) continue;
+    rows.push({
+      key: `friend-${p.participantId}`,
+      participantId: p.participantId,
+      name: p.participantName ?? "",
+      included: true,
+      value: p.value,
+    });
+  }
+  return { on: true, mode, rows };
+}
+
 /** A new entry's split (off), or an edited entry's stored one (DEC-200 Q3: `equal` or `fixed`). */
 export function initialSplit(members: MemberDto[], detail?: TxDetailDto): SplitState {
   const split = detail?.split;
-  if (!split) return { on: false, mode: "equal", rows: members.map((m) => memberRow(m)) };
-  const valueOf = (amount: { display: string }) => (split.mode === "equal" ? "" : amount.display);
-  const rows = members.map((m) => {
-    const share = split.shares.find((s) => s.memberId === m.id);
-    return memberRow(m, { included: !!share, value: share ? valueOf(share.amount) : "" });
-  });
-  for (const s of split.shares) {
-    if (!s.participantId) continue;
-    rows.push({
-      key: `friend-${s.participantId}`,
-      participantId: s.participantId,
-      name: s.participantName ?? "",
-      included: true,
-      value: valueOf(s.amount),
-    });
-  }
-  return { on: true, mode: split.mode, rows };
+  if (!split) return offSplit(members);
+  const parts = split.shares.map((s) => ({ ...s, value: split.mode === "equal" ? "" : s.amount.display }));
+  return storedSplit(members, split.mode, parts);
 }
 
 /** Members first, the payer (the paying account's owner) before the other; then friends. */
@@ -180,21 +200,7 @@ export function wholeSplitMessage(reason: string) {
  * es-CL text (`weightText`, sent back as typed). Partes iguales checks the stored members.
  */
 export function ruleSplitState(members: MemberDto[], split: RuleSplitDto | null | undefined): SplitState {
-  if (!split) return { on: false, mode: "equal", rows: members.map((m) => memberRow(m)) };
-  const valueOf = (text: string) => (split.mode === "percent" ? text : "");
-  const rows = members.map((m) => {
-    const part = split.parts.find((p) => p.memberId === m.id);
-    return memberRow(m, { included: !!part, value: part ? valueOf(part.weightText) : "" });
-  });
-  for (const p of split.parts) {
-    if (!p.participantId) continue;
-    rows.push({
-      key: `friend-${p.participantId}`,
-      participantId: p.participantId,
-      name: p.participantName ?? "",
-      included: true,
-      value: valueOf(p.weightText),
-    });
-  }
-  return { on: true, mode: split.mode, rows };
+  if (!split) return offSplit(members);
+  const parts = split.parts.map((p) => ({ ...p, value: split.mode === "percent" ? p.weightText : "" }));
+  return storedSplit(members, split.mode, parts);
 }
