@@ -174,7 +174,7 @@ export function PostDialog({
                   {accountsText} {t("recurring.postDialog.fromRule")}
                 </p>
               )}
-              {split && <WeightsLine split={split} members={members} />}
+              {split && namesEveryone(split, members) && <WeightsLine split={split} members={members} />}
             </>
           )}
 
@@ -200,6 +200,10 @@ export function PostDialog({
     </Dialog>
   );
 }
+
+/** Whether every part of `split` has a name to show: a member the household lists, or a friend's. */
+const namesEveryone = (split: RuleSplitDto, members: MemberDto[]) =>
+  split.parts.every((p) => (p.memberId ? members.some((m) => m.id === p.memberId) : !!p.participantName));
 
 /**
  * pages/recurring.md "Registrar a shared rule" (DEC-263): the rule's weights as Rust formats
