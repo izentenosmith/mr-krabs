@@ -644,3 +644,96 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   participant row and with a `VALIDATION` shown; and on the list with shared, attributed and
   settlement rows (M9/DEC-903 Q8). Rows carry names and text markers, so no state is colour
   alone (MASTER §2).
+
+# M5: refunds ("Devolución")
+
+DEC-501 Q1, closing M2/X-30. Money that comes back on an expense category is a refund. It is worked out from the entry, not
+stored, and every report already nets it. Data (C0's names): `tx_create` / `tx_update` with the `refund` type (`RefundInput`
+{account, category, amount, date, description, memo}); `TxKind` gains `refund` in `tx_list` and `tx_get`. Builder: F1. Approved by the owner; a detail no
+earlier ruling settled is marked *(DEC-513)*.
+
+## Layout: the dialog
+
+```
+[ Gasto | Ingreso | Transferencia | En cuotas | Cambio de moneda ]
+Cuenta        [Cuenta corriente ▾]
+Categoría     [Ropa ▾]
+Monto         [     12.000] CLP
+[■] Es una devolución
+    Te devolvieron dinero de un gasto: baja lo gastado en esa categoría.
+```
+
+- **"Es una devolución"** is a `Switch` under Monto, on **Gasto** only, off by default *(DEC-513)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
+  The line under it (`text-xs text-muted-foreground`, its `aria-describedby`) shows while it is on.
+- With it on, the title reads "Nueva devolución", or "Editar devolución", and Guardar sends the `refund` type.
+- **It cannot be shared or attributed** (DEC-501; DEC-201 Q6). Turning it on hides "Atribuir a" and clears it, with "Al
+  marcarla como devolución, se quita la atribución." when one was set. Compartir hides when it was off from the start; once it was
+  on, it stays rendered until the refund switch or the type changes or the dialog closes, so turning it off as the message asks
+  never removes the focused control. When Compartir is **on**, both
+  stay as they are, nothing is dropped silently, and Guardar shows under the switch "Una devolución no se comparte; apaga
+  Compartir para guardar." (the form's shape check; Rust refuses it as well). Turning Compartir off then keeps "Atribuir a" hidden, on "Nadie" (override of "Shared and
+  attributed are exclusive" above); it comes back when the refund switch goes off.
+- **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
+- **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
+  vuelve a quedar pendiente." shows under the switch before Guardar *(DEC-513)*.
+- **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
+  form, as every hidden field (M4 above).
+- **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared
+  expense has to stop being shared first. A reconciled one is refused as any other.
+- A refund is not linked to the purchase it returns (DEC-501).
+
+## List rows
+
+- As an expense row, on every list built on `TxRowDto` (Transacciones, card pages): the category, then after the description
+  a `text-xs text-muted-foreground` "Devolución", which never truncates (as DEC-248's marks). The amount is `+` in
+  `foreground` (MASTER §2), never `success`.
+- Reports do not change: a refund still lowers its category, and one larger than the spending still reads "crédito".
+- Under a category's drill-down it shows in its expense category.
+- "Eliminar" and its undo toast ("Transacción eliminada") are M1's.
+
+## States (MASTER §7.2)
+
+- `NOT_IMPLEMENTED` until F1 lands: the dialog's form-level message, its values kept.
+- `VALIDATION` under the field Rust names; an income category sent by an old form reads "Elige una categoría de gasto."
+- Loading, load error and empty are the dialog's and the list's own.
+
+## Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| refund switch | Es una devolución | It is a refund |
+| refund hint | Te devolvieron dinero de un gasto: baja lo gastado en esa categoría. | You got money back from an expense: it lowers what you spent in that category. |
+| refund new | Nueva devolución | New refund |
+| refund edit | Editar devolución | Edit refund |
+| refund marker | Devolución | Refund |
+| refund clears attribution | Al marcarla como devolución, se quita la atribución. | Marking it as a refund removes the attribution. |
+| refund frees recurring | Al marcarla como devolución, {recurrente} vuelve a quedar pendiente. | Marking it as a refund makes {recurring} unpaid again. |
+| refund cannot share | Una devolución no se comparte; apaga Compartir para guardar. | A refund can't be shared; turn Share off to save. |
+| refund category | Elige una categoría de gasto. | Choose an expense category. |
+
+## Keyboard
+
+- Tab order: … Monto → "Es una devolución" → Fecha …; Space toggles it.
+
+## Focus (MASTER §7.3)
+
+- Turning it on or off keeps focus on the switch; what appears or hides comes after it. Refused with Compartir on: focus goes
+  to "Es una devolución", where the message shows. Save and cancel are the dialog's (R6, R11 b).
+
+## Scrolling
+
+- As the dialog: bounded to the window, Guardar in view at 1024×700. The page scrolls with the window (R1).
+
+## Late results
+
+- Save in flight: R4, R5. A category tree that arrives late never changes the switch (R9). An entry shared in another window
+  while this dialog is open: Rust's `VALIDATION` shows as the form-level message.
+
+## Accessibility (axe)
+
+- F1's Vitest tests include an axe check (M9/DEC-903 Q8) on the dialog with the switch on, with the sharing message, and on
+  the list with a refund row. "Devolución" and the `+` are text, so the kind is never told by color.
+
+## After changing a category
+
+A saved change of category offers "Crear regla" in a toast: `pages/reglas.md` ("Crear regla"), built by U3.
