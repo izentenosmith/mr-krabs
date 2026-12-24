@@ -52,6 +52,87 @@ describe("accounts sidebar", () => {
     expect(await s.findByText("Cerrada")).toBeInTheDocument();
   });
 
+  describe("X-109: focus after the account dialog (MASTER §7.3 R6, R11)", () => {
+    const rows = ["Alfa", "Beta", "Gama"].map((name, i) => account(`a-${i}`, name, "checking", "$0"));
+    let store: AccountSummaryDto[];
+    beforeEach(() => {
+      store = [...rows];
+      api.account.list.mockImplementation(async () => [...store]);
+      api.account.get.mockImplementation(async (id: string) => detail(store.find((s) => s.account.id === id)!, null));
+      api.account.update.mockImplementation(async (id: string) => store.find((s) => s.account.id === id)!.account);
+      api.account.archive.mockImplementation(async (id: string) => {
+        const gone = store.find((s) => s.account.id === id)!;
+        store = store.filter((s) => s !== gone);
+        return gone.account;
+      });
+    });
+    const sidebar = async () => within(await screen.findByRole("region", { name: "Cuentas" }));
+    const edit = async (name: string) => (await sidebar()).findByRole("button", { name: `Editar ${name}` });
+    /** Opens a row's editor as WebKit does: the press leaves focus on the body. */
+    const openEditor = async (name: string) => {
+      fireEvent.click(await edit(name));
+      const dialog = await screen.findByRole("dialog", { name: "Editar cuenta" });
+      await within(dialog).findByRole("button", { name: "Guardar" });
+      return within(dialog);
+    };
+
+    it.each(["Guardar", "Cancelar"])("%s gives focus back to the row's edit button", async (press) => {
+      renderApp();
+      const d = await openEditor("Beta");
+      fireEvent.click(d.getByRole("button", { name: press }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(async () => expect(await edit("Beta")).toHaveFocus());
+    });
+
+    it.each([
+      ["Beta", "Gama"],
+      ["Gama", "Beta"],
+    ])("archiving %s moves focus to %s once the row is gone", async (archived, target) => {
+      renderApp();
+      const d = await openEditor(archived);
+      fireEvent.click(d.getByRole("button", { name: "Archivar" }));
+      await waitFor(async () => expect((await sidebar()).queryByText(archived)).toBeNull());
+      await waitFor(async () => expect(await edit(target)).toHaveFocus());
+    });
+
+    it("archiving the only account moves focus to Nueva cuenta", async () => {
+      store = [rows[0]!];
+      renderApp();
+      const d = await openEditor("Alfa");
+      fireEvent.click(d.getByRole("button", { name: "Archivar" }));
+      await waitFor(async () => expect((await sidebar()).queryByText("Alfa")).toBeNull());
+      await waitFor(async () => expect((await sidebar()).getAllByRole("button", { name: "Nueva cuenta" })[0]).toHaveFocus());
+    });
+
+    it("with no accounts, a cancel returns to the Nueva cuenta that was pressed", async () => {
+      store = [];
+      renderApp();
+      const empty = await (await sidebar()).findByText("Nueva cuenta");
+      fireEvent.click(empty);
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+      await waitFor(() => expect(empty).toHaveFocus());
+    });
+
+    it("a new account's row takes focus once it is listed; a cancel returns to Nueva cuenta", async () => {
+      const made = account("a-9", "Delta", "checking", "$0");
+      api.account.create.mockImplementation(async () => {
+        store = [...store, made];
+        return made.account;
+      });
+      renderApp();
+      const plus = await (await sidebar()).findByRole("button", { name: "Nueva cuenta" });
+      fireEvent.click(plus);
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+      await waitFor(() => expect(plus).toHaveFocus());
+      fireEvent.click(plus);
+      const d = within(await screen.findByRole("dialog"));
+      fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Delta" } });
+      await waitFor(() => expect(d.getByRole("button", { name: "Guardar" })).not.toHaveAttribute("aria-disabled"));
+      fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+      await waitFor(async () => expect(await edit("Delta")).toHaveFocus());
+    });
+  });
+
   it("X-8/X-9: editing a EUR account re-sends its opening balance display text verbatim", async () => {
     const eur = account("a-eur", "Cuenta Euro", "savings", "€1.234,56", { currency: "EUR" });
     api.account.list.mockResolvedValue([eur]);

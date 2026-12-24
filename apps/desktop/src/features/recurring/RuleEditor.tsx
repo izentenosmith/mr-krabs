@@ -344,6 +344,16 @@ export function RuleEditor({
     if (currency) lastCurrency.current = currency;
   }, [currency, setValue]);
 
+  // A refused save brings its first field with an error into view, message included; focus stays on
+  // Guardar (recurring.md Scrolling, X-113). Counted, so the same refusal twice scrolls twice.
+  const fields = useRef<HTMLDivElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals === 0) return;
+    const invalid = fields.current?.querySelector('[aria-invalid="true"]');
+    invalid?.closest("[data-field]")?.scrollIntoView({ block: "nearest" });
+  }, [refusals]);
+
   // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
   const members = household?.status === "ready" ? household.members : NO_MEMBERS;
   const participants = household?.status === "ready" ? household.participants : NO_PARTICIPANTS;
@@ -368,13 +378,15 @@ export function RuleEditor({
       const input = toRuleInput(v, accounts, rule?.id);
       await onSubmit(sharing ? { ...input, split: toSplitInput(sent, payerId) } : input);
     } catch (raw) {
+      // A split refusal shows itself: focus on the part it names, or a form message (transactions.md).
       if (!(sharing && splitField.refused(raw, sent, payerId, { message: ruleSplitMessage }))) {
         applyServerErrors(raw, setError, FIELD_MAP);
+        setRefusals((n) => n + 1);
       }
     } finally {
       setSubmitting(false);
     }
-  });
+  }, () => setRefusals((n) => n + 1));
   const unit = t(`recurring.editor.unit.${freq}`);
 
   return (
@@ -389,7 +401,7 @@ export function RuleEditor({
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
-          <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
+          <div ref={fields} className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
             </Field>

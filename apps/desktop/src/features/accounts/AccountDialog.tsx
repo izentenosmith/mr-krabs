@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ApiError, type AccountDetailDto, type AccountDto, type AccountInput } from "@mr-krabs/api-client";
 
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -18,6 +17,7 @@ import { FormError } from "@/components/form/FormError";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { NotAvailable } from "@/components/NotAvailable";
+import { LockedButton } from "@/features/recurring/LockedButton";
 import type { People } from "@/features/shell/bootstrap";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
@@ -150,10 +150,13 @@ function AccountForm({
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
   const [moved, setMoved] = useState(false);
   const save = useRef<HTMLButtonElement>(null);
-  useEffect(() => onBusy(isSubmitting), [isSubmitting, onBusy]);
+  const [archiving, setArchiving] = useState(false);
+  // One write at a time: a save or an archive in flight locks the whole footer (R4).
+  const busy = isSubmitting || archiving;
+  useEffect(() => onBusy(busy), [busy, onBusy]);
 
   const submit = handleSubmit(async (values) => {
-    if (people === undefined) return;
+    if (people === undefined || archiving) return;
     // A CONFLICT is the shared-entries refusal only when this edit moves the account (DEC-203 Q11.4).
     setMoved(
       detail !== undefined &&
@@ -173,10 +176,13 @@ function AccountForm({
   });
 
   const archive = async () => {
+    setArchiving(true);
     try {
       await onArchive?.();
     } catch (err) {
       applyServerErrors(err, setError, {});
+    } finally {
+      setArchiving(false);
     }
   };
 
@@ -186,7 +192,6 @@ function AccountForm({
   // Dueño: two members, personal only (MASTER §5.1). Until the members load nothing is saved.
   const withOwner = (people?.members.length ?? 0) >= 2;
   const waiting = people === undefined;
-  const blocked = isSubmitting || waiting;
   const formCode = errors.root?.server?.type?.toString();
   const kind = watch("kind");
   const currency = watch("currency");
@@ -350,25 +355,25 @@ function AccountForm({
       <DialogFooter className="sm:justify-between">
         <div>
           {onArchive && (
-            <Button type="button" variant="ghost" className="text-destructive" onClick={archive} disabled={isSubmitting}>
+            <LockedButton
+              type="button"
+              variant="ghost"
+              className="text-destructive"
+              locked={busy}
+              aria-busy={archiving || undefined}
+              onClick={archive}
+            >
               {t("accounts.archive")}
-            </Button>
+            </LockedButton>
           )}
         </div>
         <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>
+          <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
             {t("accounts.cancel")}
-          </Button>
-          {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
-          <Button
-            ref={save}
-            type="submit"
-            aria-disabled={blocked || undefined}
-            aria-busy={isSubmitting || undefined}
-            onClick={(e) => blocked && e.preventDefault()}
-          >
+          </LockedButton>
+          <LockedButton ref={save} type="submit" locked={busy || waiting} aria-busy={isSubmitting || undefined}>
             {t("accounts.save")}
-          </Button>
+          </LockedButton>
         </div>
       </DialogFooter>
     </form>
