@@ -1775,14 +1775,19 @@ describe("X-214: cut names in the rules table and Próximos show a tooltip (DEC-
     expect(sub.closest("[title]")).toBeNull();
     fireEvent.mouseOver(name);
     expect(await tip(longName)).toBeInTheDocument();
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
     fireEvent.mouseLeave(name.closest("tr")!);
     fireEvent.mouseOver(sub);
     expect(await tip(longSub)).toBeInTheDocument();
     fireEvent.mouseLeave(sub.closest("tr")!);
     await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Tab" });
     act(() => button.focus());
-    expect(await tip(`${longName}${longSub}`)).toBeInTheDocument();
+    const combined = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(combined).toHaveTextContent(longName);
+    expect(combined).toHaveTextContent(longSub);
   });
 
   it("AC2 edge: a rule name that fits shows none", async () => {

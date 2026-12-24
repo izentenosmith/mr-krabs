@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { CheckIcon, CircleAlertIcon, HourglassIcon, UserPlusIcon, XIcon } from "lucide-react";
 import type { MemberDto, ParticipantDto, ShareMode, SplitPreviewDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { controlClass } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberDot } from "@/components/MemberDot";
@@ -164,6 +165,7 @@ export function SplitEditor(props: SplitEditorProps) {
         {rows.map((r) => (
           <div
             key={r.key}
+            {...CUT_ROW}
             ref={(el) => {
               if (el) rowEls.current.set(r.key, el);
               else rowEls.current.delete(r.key);
@@ -185,10 +187,11 @@ export function SplitEditor(props: SplitEditorProps) {
                   />
                 )}
                 <MemberDot color={members.find((m) => m.id === r.memberId)?.color ?? null} />
-                <span className="min-w-0 flex-1 truncate">
-                  {memberName(r.memberId)}
+                {/* The payer mark never cuts away with the name (DEC-248). */}
+                <span className="flex min-w-0 flex-1">
+                  <CutText>{memberName(r.memberId)}</CutText>
                   {!noPreview && r.memberId === payerId && (
-                    <span className="text-muted-foreground ml-1">{t("tx.split.payerSuffix")}</span>
+                    <span className="text-muted-foreground ml-1 shrink-0 whitespace-nowrap">{t("tx.split.payerSuffix")}</span>
                   )}
                 </span>
               </>
