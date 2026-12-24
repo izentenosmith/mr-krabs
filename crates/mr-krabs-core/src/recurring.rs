@@ -820,6 +820,33 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an expense that becomes a refund writes to the rule it paid: its next date moved
+    /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
+    /// Which date an entry paid is worked out from its own date, as `last_paid` does. One dated
+    /// on or after the next date paid late, so it counts for the date before.
+    pub(crate) fn reopen_write(&self, entry: &EntryRow) -> Result<Option<RuleWrite>, ApiError> {
+        let Some(rule_id) = self.live_link(entry)? else {
+            return Ok(None);
+        };
+        let rule = self.live_rule(&rule_id, "recurringLink")?;
+        let latest = self.store.entries_paying(&rule_id)?.into_iter().next();
+        let Some(previous) = rule.rec.step(rule.next, -1) else {
+            return Ok(None);
+        };
+        let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
+        let paid = rule.rec.occurrence_of(rule.next, rule.window(), date);
+        if latest.is_none_or(|l| l.id != entry.id) || paid.is_none_or(|p| p < previous) {
+            return Ok(None);
+        }
+        Ok(Some(RuleWrite {
+            vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            rule: RecurringRuleRow {
+                next_date: previous.to_string(),
+                ..rule.row
+            },
+        }))
+    }
+
     /// An entry keeping its link to `rule_id` may change legs only onto the rule's template;
     /// unchanged legs stay linked even after the rule's template was edited.
     pub(crate) fn keep_link(

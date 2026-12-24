@@ -675,7 +675,10 @@ Monto         [     12.000] CLP
   attributed are exclusive" above); it comes back when the refund switch goes off.
 - **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
 - **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
-  vuelve a quedar pendiente." shows under the switch before Guardar *(DEC-513)*.
+  vuelve a quedar pendiente." shows under the switch before Guardar, when it paid the date just before the item's next one
+  *(DEC-513, DEC-523)*. For an older date it only stops paying: "Al marcarla como devolución, deja de pagar {recurrente}."
+  While the item's name isn't loaded, {recurrente} reads "un pago recurrente". Deleting an entry or clearing its link moves no
+  date (M4/DEC-118).
 - **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
   form, as every hidden field (M4 above).
 - **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared
@@ -707,6 +710,8 @@ Monto         [     12.000] CLP
 | refund marker | Devolución | Refund |
 | refund clears attribution | Al marcarla como devolución, se quita la atribución. | Marking it as a refund removes the attribution. |
 | refund frees recurring | Al marcarla como devolución, {recurrente} vuelve a quedar pendiente. | Marking it as a refund makes {recurring} unpaid again. |
+| refund stops paying recurring | Al marcarla como devolución, deja de pagar {recurrente}. | Marking it as a refund means it no longer pays {recurring}. |
+| refund recurring unnamed | un pago recurrente | a recurring payment |
 | refund cannot share | Una devolución no se comparte; apaga Compartir para guardar. | A refund can't be shared; turn Share off to save. |
 | refund category | Elige una categoría de gasto. | Choose an expense category. |
 

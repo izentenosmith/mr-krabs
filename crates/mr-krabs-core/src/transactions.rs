@@ -230,6 +230,14 @@ impl App {
             let current = entry.recurring_rule_id.clone();
             let new_postings = plan.entry.postings();
             let (rule_id, link) = match recurring_link(&input).map(|l| l.rule_id.clone()) {
+                // A refund pays nothing; the date an expense paid may come back (DEC-523).
+                None if matches!(input, NewTxInput::Refund(_)) => {
+                    let reopened = match self.kind_of(&entry, &legs)? {
+                        TxKind::Expense => self.reopen_write(&entry)?,
+                        _ => None,
+                    };
+                    (None, reopened)
+                }
                 None => (current, None),
                 Some(None) => (None, None),
                 Some(Some(rule)) if current.as_deref() == Some(&rule) => (current, None),

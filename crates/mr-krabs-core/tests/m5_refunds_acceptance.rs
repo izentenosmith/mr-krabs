@@ -536,6 +536,71 @@ fn ac8_an_attributed_expense_loses_its_attribution_as_a_refund() {
     assert_eq!(env.list(mine), Vec::<Value>::new());
 }
 
+/// AC9 (DEC-523 point 1): only the date just before the item's next one comes back.
+#[test]
+fn ac9_a_refund_stops_paying_a_bill_and_reopens_only_its_latest_date() {
+    let mut env = Env::new("ac9");
+    let checking = env.checking.clone();
+    let rule = text(
+        &env.ok(
+            "recurring_upsert",
+            json!({ "input": {
+                "name": "Arriendo", "kind": "bill",
+                "template": { "type": "expense", "accountId": checking, "categoryId": clothes() },
+                "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+                "startDate": "2026-10-05", "amount": null
+            } }),
+        )["id"],
+    );
+    let post = |env: &mut Env, occurrence: &str, date: &str| {
+        text(
+            &env.ok(
+                "recurring_post",
+                json!({ "input": {
+                    "ruleId": rule, "occurrenceDate": occurrence, "date": date,
+                    "amount": clp("12.000")
+                } }),
+            )["id"],
+        )
+    };
+    let next = |env: &mut Env| text(&env.ok("recurring_list", json!({}))[0]["nextDate"]);
+    let october = post(&mut env, "2026-10-05", "2026-10-05");
+    let november = post(&mut env, "2026-11-05", "2026-11-06");
+    // Paid late, after the next date had already come.
+    let december = post(&mut env, "2026-12-05", "2027-01-08");
+    assert_eq!(next(&mut env), "2027-01-05");
+
+    let as_refund = refund(&checking, "12.000");
+    // An older date: the entry stops paying, the item stays where it was.
+    let older = env.update(&october, as_refund.clone());
+    assert_eq!(older["kind"], "refund");
+    assert_eq!(older["recurringRuleId"], Value::Null);
+    assert_eq!(next(&mut env), "2027-01-05");
+    // The latest one: its date is unpaid again.
+    let latest = env.update(&december, as_refund.clone());
+    assert_eq!(latest["recurringRuleId"], Value::Null);
+    assert_eq!(next(&mut env), "2026-12-05");
+    // Already a refund: saving it again moves nothing.
+    env.update(&december, as_refund);
+    assert_eq!(next(&mut env), "2026-12-05");
+    // Clearing a link still moves nothing (DEC-118).
+    let cleared = with(
+        &category_tx("expense", &checking, &clothes(), "12.000", "2026-11-06"),
+        "recurringLink",
+        json!({ "ruleId": null }),
+    );
+    env.update(&november, cleared);
+    assert_eq!(next(&mut env), "2026-12-05");
+    // A skipped date is not the one the entry paid.
+    let fresh = post(&mut env, "2026-12-05", "2026-12-05");
+    env.ok(
+        "recurring_skip",
+        json!({ "input": { "ruleId": rule, "occurrenceDate": "2027-01-05" } }),
+    );
+    env.update(&fresh, refund(&checking, "12.000"));
+    assert_eq!(next(&mut env), "2027-02-05");
+}
+
 /// AC11.
 #[test]
 fn ac11_a_deleted_refund_comes_back_as_it_was() {
