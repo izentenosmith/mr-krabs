@@ -23,6 +23,26 @@ gantt
 ```
 *(Dates are indicative; milestones are ordered by dependency, not deadlines.)*
 
+## Status
+
+As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone.
+
+| Milestone | Status |
+|---|---|
+| M0 Foundation | ✅ Done |
+| M1 Vertical slice | ✅ Done |
+| M2 Categories, budgets, plan-vs-real | ✅ Done |
+| M3 Household features | ✅ Done; one open defect: "Copiar mes anterior" |
+| M4 Credit cards and recurring | ✅ Done |
+| M5 Import I | In progress: 4 of 15 slices merged; nothing can be imported yet |
+| Reconciliation | Not scheduled |
+| M6 Import II (PDF + AI) | Not started |
+| M7 Sync core | Not started (the HLC and change log exist since M1) |
+| M8 Sync network | Not started |
+| M9 Hardening and release | In progress: encrypted backup and restore merged |
+
+`main` received M2, M3, M4, M9's backup and M5's merged slices on 2026-12-24 (#57). No version has been tagged yet.
+
 ---
 
 ### M0 · Foundation ✅
@@ -78,15 +98,28 @@ gantt
   - Report commands (#42): `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` drill-down by category with descendants. ✅
   - UI: M2 design-system pages and chart palette (#39); report kit — period stepper, treegrid keyboard, virtual rows, `ReportGrid`, drill-down (#46); grid pages scroll in their own bounded region (#47, DEC-48); Presupuesto with in-cell budgets and copy month (#45); Calendario and Resumen, with M1's transaction follow-ups (#48); Categorías — tree by kind with create, rename, move, archive and delete-with-merge, merges into an archived-in-effect target refused (X-29), and M1's S6 smells N1–N4 (#50). ✅
   - **Journey (#49):** `apps/devserver/src/journey_m2.rs` (`jrn2_m2_month_over_http_on_a_file_db`) runs a month over HTTP on a file-backed database — household in CLP; rename Supermercado, create Mascota under Gastos variables, move Restaurantes under Ocio; November budgets (one on the Comida group) copied into December around a pre-filled slot (5 lines); salary 2.450.000, expenses on leaves and on the group, a 10.500 refund, 300.000 to savings, one USD expense → matrix Comida 450.000 planned / 210.000 actual / 240.000 left, expenses 960.990, saved 300.000, free cash flow 1.189.010, the USD expense counted in `excluded`; calendar day totals; savings rate 12,2 %; spending shares 72,8 / 21,9 / 3,3 / 2,0 % summing to 10000 bp; the group drill-down lists its descendants' entries; the same matrix after reopening the file. A refund has no command in M2, so the journey writes that one entry into the file.
-- **Follow-ups (open; M2 is done without them):**
-  - Categories (U1): merging an archived category keeps its subcategories archived (DEC-63), a wording fix (Q-13), and #50's minors F19, F21 and F34.
-  - Transactions and calendar (U3): the drill-down filter line "Filtrado por … · Quitar filtro" with the budget page's focus rule made spec (#51; X-22, DEC-61, DEC-60); then quick-add keeping its input when a category-tree refetch fails (F32, DEC-64), with "Quitar filtro" replacing the history entry (DEC-65) and the focused page title showing no ring (DEC-66).
+- **Follow-ups (all closed):**
+  - Categories (U1), closed by #56: merging an archived category keeps its subcategories archived (DEC-63), a wording fix (Q-13), and #50's minors F19, F21 and F34.
+  - Transactions and calendar (U3), closed by #51 and #54: the drill-down filter line "Filtrado por … · Quitar filtro" with the budget page's focus rule made spec (#51; X-22, DEC-61, DEC-60); then quick-add keeping its input when a category-tree refetch fails (F32, DEC-64), with "Quitar filtro" replacing the history entry (DEC-65) and the focused page title showing no ring (DEC-66).
+  - Queries and saves no longer pause while the Mac is offline (#55; X-32, DEC-69).
 - **Closed in M5 F1:** a refund listed as "income +" under an expense category in `tx_list` / `tx_get` while every report netted it as a negative expense (X-30); it now lists as a refund (DEC-501).
 
-### M3 · Household features
+### M3 · Household features ✅
 - Members, scopes (personal/household), visibility settings, view switcher (Personal / Household / Combined).
 - Shared expenses with splits, attribution to member, external participants + receivables, settle-up.
-- **Done when:** a month of shared expenses yields a correct "who owes whom".
+- **Done when:** a month of shared expenses yields a correct "who owes whom". ✅ (proved end to end over HTTP by the journey below)
+- **Delivered** (PRs #75–#80, #83–#85, #90–#96, #100, #101 and #108 into `dev`; design review 2026-12-21, DEC-200–DEC-204):
+  - Contract (#75, #78): every M3 DTO and command in the specta bindings, registered as stubs first. Design system (#79, #80): lens switcher, member colours, settle-up page, ADR-0015 and ADR-0016. ✅
+  - `mrk-domain` (#76): exact equal, percent and fixed splits, share rules, the running settle-up balance per currency. Reports (#77, #83): Personal, Household and Combined in every report and in Próximos. ✅
+  - Household commands (#91): members, account owners, shared expenses, friends outside the household with their "Por cobrar", attribution to a member. Settle-up (#94): summary, settlements between members, friends' reimbursements. Recurring rules carry split weights (#100). ✅
+  - UI: lens switcher, budget per lens and Ajustes "Hogar" (#84, #85); split editor, attribution and member filters (#90); Liquidar cuentas with its payment and reimbursement dialogs (#95); amounts never truncate and cut names show in a tooltip (#93, #96, #108). ✅
+  - **Journey (#101):** `apps/devserver/src/journey_m3.rs` (`jrn200_m3_household_month_over_http_on_a_file_db`) runs a two-member November over HTTP on a file-backed database — rent 50/50, a 60/40 bill the partner paid, a fixed split, two 3-way splits with a friend, one attributed and one unshared expense → the partner owes 275.502; spending is 784.828 in Todo, 772.828 in Hogar and 390.665 in Mío; the settlement brings the balance to 0 without changing any spending; the friend's reimbursement closes their share; the same numbers after reopening the file.
+- **Follow-ups (open):**
+  - **Defect:** "Copiar mes anterior" works in no lens. Todo disables it by design; Mío and Hogar send `budget_copy_month` with their `view`, which core still answers with `NOT_IMPLEMENTED` (`crates/mr-krabs-core/src/budgets.rs`; DEC-202 Q7). It worked in M2, before the lenses.
+  - A shared expense with no description needs a name in the lists (`fix/ui-blank-shared-description`, in progress).
+  - Re-saving a percent rule unchanged after a member joins writes a 0 % share row; needs a design ruling (X-216).
+  - No page has an `h1`: the shared header uses `h2` (X-215). At 1024 px, Transacciones is wider than the window (X-217). A failed bootstrap refetch replaces the app with the error screen even when data is cached (X-207).
+  - For M7: the visibility label written on split rows is not ADR-0016's rule, so the sender must derive it (X-209).
 
 ### M4 · Credit cards & recurring ✅
 - Card accounts (limit, cycle, due day, national/international sections), installment plans + schedule, budget mode.
@@ -98,13 +131,15 @@ gantt
   - Cards (#63): card fields, cycles, billed/used/available, `card_summary`, installment purchases with interest legs and their preview. Recurring (#62): rules, occurrences, post/skip/link with candidates, since last run, detection, the FR-BU-06 flag. FX (#64): rates, CSV import, FX exchange. ✅
   - Reports: `report_upcoming` (#69), listing a card payment by what is left to pay (#74, DEC-126 item 1); budget mode per installment or at purchase in every month report (#70); conversion in every report and `report_net_worth` by kind (#73, DEC-125). ✅
   - UI and design system: MASTER §7.3, the M4 page specs, ADR-0013/0014 and the glossary (#58, #61); card fields, card page and the "En cuotas" / "Cambio de moneda" dialog types (#68); Recurrentes, the launch banner and Resumen "Próximos" (#65, focus fixes #66); Tasas de cambio, Patrimonio, Ajustes and the report currency notes (#67); the missing copy and rules (#72, DEC-127), wired into the UI with the report notes naming the UF (#82, X-106, X-110). ✅
-  - **Card payments:** a payment pays the oldest unpaid statement first, only the excess lowers the next cycle, and left to pay includes older unpaid debt (#87, X-111, DEC-132, DEC-133). ✅
+  - **Card payments:** a payment pays the oldest unpaid statement first, only the excess lowers the next cycle, and left to pay includes older unpaid debt (#87, X-111, DEC-132, DEC-133). Every statement has its own due month, also in short months (#89, X-115). ✅
   - **Journey:** `apps/devserver/src/journey_m4.rs` (`jrn3_m4_month_over_http_on_a_file_db`) runs a month over HTTP on a file-backed database, today fixed at 2026-12-03 — household in CLP; checking, USD savings, a CLP Visa (statement 25, due 5) with a linked USD section, a UF mortgage, a personal account; USD rates from a `fecha;valor` file (3 added, then 3 unchanged) and by hand, UF rates by hand; 470.000 CLP exchanged for 500,00 USD; Pasajes in 3 cuotas at purchase and Refrigerador in 6 × 105.000 per installment (30.000 interest); rent posted, electricity linked to its 11-12 payment and flagged out of range (52.000 vs 30.000–45.000), streaming skipped, salary posted in its window; detection finds the monthly Internet bill → Próximos lists the overdue rent, the Visa's payment due 12-05 with the two cuotas it includes (billed 285.000; 385.000 left to pay with November's unpaid 100.000), its USD section's unpaid 20,00 USD, and the next occurrences; payments of 200.000 and 85.000 pay the oldest statement first and leave 185.000, then 100.000 (DEC-132, DEC-133); matrix expenses 25.990 / 325.990 / 807.990 / 181.514 for September–December with the per-installment parts (100.000 + 5.000) in December and the at-purchase 300.000 in October, calendar totals equal to the matrix, one USD purchase converted (33,33 USD → 31.514) and one before any rate excluded; card used 775.424 of 2.000.000 with the USD section converted; net worth −93.643.990 / −94.200.380 / −94.018.770 / −94.212.144 by kind, the personal view 200.000; the same matrix and net worth after reopening the file.
 - **Follow-ups (open; M4 is done without them):**
   - An overdue unpaid card statement has no item of its own in Próximos; the card's next payment carries its debt (X-116, DEC-133).
+  - An archived account cannot be unarchived, so an archived card's debt can't be paid (X-118), and the USD section of an archived card links to an unavailable page (X-119): `fix/archived-accounts`, in progress.
   - Owner check #1: a real rate export, the Tauri file picker and Patrimonio in `pnpm tauri dev` (DEC-126 item 3).
   - Tracked minors: #60 the write-nothing helper should count the recurring and share tables; #62 F1 (since last run has no cap), F3 (detection's rule cover matches by name only), F6 (no reconciliation lock on `recurring_link`); #64 F32, F35, F39; #65 F42–F45, F47, F50, F54; #66 F55, F57, F61, F62, F70, F71; #67 F72, F73, F75, F76, F78, F80, F74-c, F74-e, F90, F69; #68 the scroll-in focus retry and the kept-row spacer test; #70 F18, F20–F23; #73 F4 (no cap on the net-worth and cash-flow month range), F13, F29, F30.
   - `report_upcoming` keeps each item in its own currency and counts other currencies in `excluded`, never `converted`: by design (Q-fx-reports-3).
+  - Closed since: a last cuota in 9999-12, focus in the account editor and the hidden rule error (#98; X-108, X-109, X-113), and two flaky tests (#97; X-114, X-117).
   - M7 builds the merge rule for natural-key rows (`fx_rate`, `budget_line`): `docs/05-sync.md` rule 12 (X-104). Still to decide there: budget lines that meet through a category merge.
 
 ### M5 · Import I
@@ -117,6 +152,10 @@ gantt
 - **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), `.xls` files (DEC-501), PDF and AI (M6), sync (M7).
 - **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.
 - **Slices** (one PR each into `dev`; DEC-506): D0 page specs and docs · C0 commands, types and the one migration · G1 synthetic files · F1 refunds · P1 file reading and profiles · M1 duplicate, transfer and card-line matching · L1 rules and suggestions · K1 staging and review commands · K2 Commit and undo · W1 workbook commands · U1 Importar and column matching · U2 the review · U3 Reglas · U4 workbook screens · J1 journeys and time budgets.
+- **Progress (2026-12-24):**
+  - Merged: D0 (#102), C0 with migration `0005_import` (#104), G1 (#105), F1 with migration `0006_entry_recurring_date` (#107). ✅
+  - In progress on their branches: M1 (`feat/m5-matching`) and L1 (`feat/m5-rules`).
+  - Not started: P1, K1, K2, W1, U1–U4, J1. Until they land, every import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
@@ -137,12 +176,18 @@ gantt
 - Encrypted backups/restore, CSV export, optional SQLCipher at rest, Touch ID app lock.
 - Signed & notarized `.dmg` (needs an Apple Developer account — the only potential cost, **optional**: unsigned builds work locally), GitHub Releases for distribution (free).
 - es-CL / en translations, accessibility pass.
+- **Progress (2026-12-24):** started before M5–M8 because these parts don't depend on them.
+  - Merged: encrypted backup and restore from Ajustes → Respaldo (#88, [ADR-0017](adr/0017-backup-file-format.md)). ✅
+  - In review: the universal `.dmg` release build (#86) and refusing a restored database whose schema is not the app's (#109).
+  - In progress on their branches: CSV export (`feat/csv-export`) and the translations pass (`feat/i18n-pass`).
+  - Not started: the accessibility pass; encryption at rest with Touch ID, which waits for M5's schema.
+  - Owner checks on a real Mac are still open: the app window and file picker, and a backup and restore round trip.
 
 ## Parallel tracks after M1
 Milestones above are listed in dependency order, but not all of them depend on each other. Once M1 is done, three tracks can run side by side (starting each is the owner's call):
 - **Ledger:** M2 → { M3 ‖ M4 } → M5. M3 (members, scopes, settle-up) doesn't need budgets; M4 needs M2's categories and budget mode; M5 needs M2 and M4.
 - **Sync:** M8's transport (mDNS, pairing, Noise) needs only M1's device identity; M7's merge engine can start on M1's change log and add per-entity rules as M2–M4 add tables. Starting sync before M4 relaxes the principle at the top of this page, so it needs the owner's go.
-- **Edges:** M6's PDF parsers and the `mrk-ai` provider are pure and can start after M1 (their staging commit waits for M5); M9's packaging is independent, and backups wait for the schema to settle after M5.
+- **Edges:** M6's PDF parsers and the `mrk-ai` provider are pure and can start after M1 (their staging commit waits for M5); M9's packaging and backups are independent (restoring an older backup migrates it forward); encryption at rest waits for the schema to settle after M5.
 
 ## Definition of done (every milestone)
 - Rust tests for all new domain behavior; no money math outside Rust.
