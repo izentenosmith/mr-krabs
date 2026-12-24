@@ -159,7 +159,7 @@ test_least_privilege_and_known_actions() {
   [ -n "$sign" ] || fail "no sign job"
   bad="$(q "$WF/release.yml" "[.jobs[\"$sign\"].steps[] | .uses // empty | select(test(\"^actions/(checkout|upload-artifact|download-artifact)@[0-9a-f]{40}\$\") | not)] | join(\", \")")"
   assert_eq "$bad" "" "sign job actions must be SHA-pinned actions/*"
-  assert_eq "$(q "$WF/ci.yml" '.jobs | keys | sort | join(",")')" "branch-policy,desktop,docker,frontend,guardrails,rust"
+  assert_eq "$(q "$WF/ci.yml" '.jobs | keys | sort | join(",")')" "branch-policy,desktop,desktop-linux,docker,frontend,guardrails,rust"
 }
 
 # Never-logged: key and certificate files are 0600 under RUNNER_TEMP, the keychain and both
