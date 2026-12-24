@@ -1,5 +1,6 @@
-//! What the journeys (JRN-1, JRN-2) share: a database file in a temp directory, the devserver
-//! as `main` builds it on that file, and `POST /api/invoke/<command>` over the router.
+//! What the journeys (JRN-1, JRN-2, JRN-3, JRN-200) share: a database file in a temp directory,
+//! the devserver as `main` builds it on that file, and `POST /api/invoke/<command>` over the
+//! router.
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -75,4 +76,19 @@ pub fn find_category<'a>(nodes: &'a Value, name: &str) -> Option<&'a Value> {
             find_category(&n["children"], name)
         }
     })
+}
+
+/// The devserver as `main` builds it, on the file at `path`, with "today" fixed by the test
+/// hook `App::set_today` (no command sets it).
+pub fn serve_on(path: &FsPath, today: &str) -> Router {
+    let mut app = App::open(path).unwrap();
+    app.set_today(Some(today)).unwrap();
+    router(Arc::new(Mutex::new(app)))
+}
+
+/// A `MoneyDto`'s minor units.
+pub fn minor(m: &Value) -> i64 {
+    str_of(m, "minor")
+        .parse()
+        .unwrap_or_else(|_| panic!("minor is not an integer in {m}"))
 }

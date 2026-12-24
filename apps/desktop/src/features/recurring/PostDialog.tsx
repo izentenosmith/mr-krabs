@@ -1,15 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, type OccurrenceDto, type TxRowDto } from "@mr-krabs/api-client";
+import { ApiError, type MemberDto, type OccurrenceDto, type RuleSplitDto, type TxRowDto } from "@mr-krabs/api-client";
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { Button } from "@/components/ui/button";
+import { MemberDot } from "@/components/MemberDot";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { fieldMessage } from "@/lib/api-errors";
+import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+
+import { LockedButton } from "./LockedButton";
 
 /** `recurring_candidates` as the dialog sees it. */
 export type CandidatesState =
@@ -23,10 +26,15 @@ export interface PostDialogProps {
   /** "{cuenta} · {categoría}" or "{desde} → {hacia}" of the rule, when the page has it. */
   accountsText?: string;
   candidates: CandidatesState;
+  /** The rule's weights when it is shared (DEC-263), with the members that name them. */
+  split?: RuleSplitDto | null;
+  members?: MemberDto[];
   onCancel: () => void;
   /** Each rejects with the core's error when the dialog stays open; the caller closes it. */
   onPost: (amount: string, date: string) => Promise<void>;
   onLink: (entryId: string) => Promise<void>;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 const NEW = "";
@@ -37,10 +45,20 @@ function presetAmount(o: OccurrenceDto) {
   return e && e.mode !== "range" ? e.amount.display : "";
 }
 
-type FormMessage = { code: string } | { key: "alreadyLinked" | "candidateGone" };
+type FormMessage = { code: string; messageKey: string } | { key: "alreadyLinked" | "candidateGone" };
 
 /** pages/recurring.md "Registrar (post or link)". Presentational. */
-export function PostDialog({ occurrence, accountsText, candidates, onCancel, onPost, onLink }: PostDialogProps) {
+export function PostDialog({
+  occurrence,
+  accountsText,
+  candidates,
+  split,
+  members = [],
+  onCancel,
+  onPost,
+  onLink,
+  onCloseAutoFocus,
+}: PostDialogProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const groupName = useId();
@@ -51,6 +69,8 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
   const [message, setMessage] = useState<FormMessage>();
   const [busy, setBusy] = useState(false);
   const group = useRef<HTMLFieldSetElement>(null);
+  /** The candidate the last Vincular VALIDATION answered: its message explains that candidate. */
+  const answered = useRef<string | null>(null);
   const items = candidates.status === "ok" ? candidates.items : [];
 
   // A chosen candidate the latest answer no longer offers: back to a new entry, with the
@@ -59,11 +79,15 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
   useEffect(() => {
     if (!chosenGone) return;
     const inside = !!group.current?.contains(document.activeElement);
+    // When the refetch follows a Vincular VALIDATION for this candidate, that answer's message
+    // stays: it says why (recurring.md; a940d86, D1 F1). Otherwise — a Registrar answer, or a
+    // candidate chosen after the answer — the candidate-gone line says what happened (D1 F17).
+    const explained = answered.current === choice;
+    answered.current = null;
     setChoice(NEW);
-    // After a Vincular VALIDATION ("ya está vinculado") that answer's message stays (a940d86).
-    setMessage((m) => (m && "key" in m && m.key === "alreadyLinked" ? m : { key: "candidateGone" }));
+    setMessage((m) => (explained && m ? m : { key: "candidateGone" }));
     if (inside) queueMicrotask(() => group.current?.querySelector<HTMLInputElement>("input:checked")?.focus());
-  }, [chosenGone]);
+  }, [chosenGone, choice]);
 
   const linking = choice !== NEW;
   const submit = async (e: React.FormEvent) => {
@@ -72,11 +96,13 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
     setBusy(true);
     setFieldErrors({});
     setMessage(undefined);
+    answered.current = null;
     try {
       if (linking) await onLink(choice);
       else await onPost(amount, date);
     } catch (raw) {
       const error = ApiError.from(raw);
+      if (linking && error.code === "VALIDATION") answered.current = choice;
       const fields = error.fields ?? {};
       const amountKey = fields.amount ?? fields["amount.amount"];
       const dateKey = fields.date;
@@ -85,7 +111,7 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
       } else if (error.code === "VALIDATION" && fields.entryId === "errors.field.alreadyLinked") {
         setMessage({ key: "alreadyLinked" });
       } else {
-        setMessage({ code: error.code });
+        setMessage({ code: error.code, messageKey: answerCopyKey(raw) });
       }
     } finally {
       setBusy(false);
@@ -94,7 +120,7 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
             {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.dayShort(occurrence.date) })}
@@ -148,12 +174,13 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
                   {accountsText} {t("recurring.postDialog.fromRule")}
                 </p>
               )}
+              {split && namesEveryone(split, members) && <WeightsLine split={split} members={members} />}
             </>
           )}
 
           {message &&
             ("code" in message ? (
-              <FormError code={message.code} />
+              <FormError code={message.code} messageKey={message.messageKey} />
             ) : (
               <ErrorAlert>
                 <p>{t(`recurring.postDialog.${message.key}`)}</p>
@@ -161,15 +188,44 @@ export function PostDialog({ occurrence, accountsText, candidates, onCancel, onP
             ))}
 
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.postDialog.cancel")}
-            </Button>
-            <Button type="submit" aria-busy={busy || undefined} disabled={busy}>
+            </LockedButton>
+            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t(linking ? "recurring.postDialog.link" : "recurring.postDialog.submit")}
-            </Button>
+            </LockedButton>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Whether every part of `split` has a name to show: a member the household lists, or a friend's. */
+const namesEveryone = (split: RuleSplitDto, members: MemberDto[]) =>
+  split.parts.every((p) => (p.memberId ? members.some((m) => m.id === p.memberId) : !!p.participantName));
+
+/**
+ * pages/recurring.md "Registrar a shared rule" (DEC-263): the rule's weights as Rust formats
+ * them, one part per person in `split.parts` order; weights only, never amounts. Plain text.
+ */
+function WeightsLine({ split, members }: { split: RuleSplitDto; members: MemberDto[] }) {
+  const { t } = useTranslation();
+  return (
+    <p {...CUT_ROW} className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 text-sm">
+      <span>{t("recurring.postDialog.weightsLabel")}</span>
+      {split.parts.map((p, i) => {
+        const member = p.memberId ? members.find((m) => m.id === p.memberId) : undefined;
+        const name = member?.displayName ?? p.participantName ?? "";
+        return (
+          <span key={p.memberId ?? p.participantId ?? i} className="inline-flex min-w-0 items-center gap-1">
+            {i > 0 && <span aria-hidden>{t("recurring.postDialog.weightsSeparator").trim()} </span>}
+            {member && <MemberDot color={member.color} />}
+            <CutText className="max-w-40">{name}</CutText>{" "}
+            <span className="whitespace-nowrap tabular-nums">{p.weight.display}</span>
+          </span>
+        );
+      })}
+    </p>
   );
 }

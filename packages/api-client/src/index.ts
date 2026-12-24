@@ -1,10 +1,29 @@
-import { createHttpInvoke, detectTransport, tauriInvoke, type Invoke } from "./transport";
+import {
+  createHttpInvoke,
+  createPollImportProgress,
+  createPromptOpenFile,
+  createPromptOpenFolder,
+  detectTransport,
+  noOpenFile,
+  noOpenFolder,
+  tauriInvoke,
+  tauriOnImportProgress,
+  tauriOpenFile,
+  tauriOpenFolder,
+  type Invoke,
+  type OnImportProgress,
+  type OpenFile,
+  type OpenFolder,
+} from "./transport";
 import type {
   AccountDetailDto,
   AccountDto,
   AccountInput,
   AccountListQuery,
   AccountSummaryDto,
+  BackupCreateInput,
+  BackupDto,
+  BackupRestoreInput,
   BootstrapDto,
   BreakdownDto,
   BudgetCellDto,
@@ -51,6 +70,7 @@ import type {
   RecurringRuleDto,
   RecurringRuleInput,
   RecurringSuggestionDto,
+  RestoreDto,
   SettingsDto,
   SettingsUpdateInput,
   SpendingQuery,
@@ -59,20 +79,102 @@ import type {
   TxRowDto,
   UpcomingDto,
   UpcomingQuery,
+  MemberDto,
+  MemberInput,
+  MemberUpdateInput,
+  ParticipantDto,
+  ParticipantRenameInput,
+  ReimbursementInput,
+  SettleUpDto,
+  SettlementInput,
+  SplitPreviewDto,
+  SplitPreviewInput,
+  IgnoredSuggestionDto,
+  ImportAccountSetInput,
+  ImportBatchDto,
+  ImportCategoryResolveInput,
+  ImportCommitDto,
+  ImportDetectDto,
+  ImportDetectInput,
+  ImportMappingDto,
+  ImportMappingUpdateInput,
+  ImportPreviewDto,
+  ImportPreviewInput,
+  ImportProfileDto,
+  ImportProfileSaveInput,
+  ImportProgressDto,
+  ImportRowDto,
+  ImportRowsChangeDto,
+  ImportRowsQuery,
+  ImportRowsShareInput,
+  ImportRowsUpdateInput,
+  ImportStageInput,
+  ImportUndoDto,
+  ImportUndoInput,
+  ImportUndoPreviewDto,
+  ImportWorkbookDto,
+  ImportWorkbookStageInput,
+  ImportWorkbookUpdateInput,
+  RuleApplyDto,
+  RuleApplyInput,
+  RuleApplyPreviewDto,
+  RuleApplyPreviewInput,
+  RuleDto,
+  RuleInput,
+  RuleMoveInput,
+  RuleProposalDto,
+  RuleProposeInput,
+  RuleSaveDto,
+  SuggestionIgnoreInput,
+  UnknownCategoryDto,
 } from "./types";
 
 export * from "./types";
 export { ApiError, type FieldErrors } from "./errors";
-export { createHttpInvoke, detectTransport, type Invoke, type TransportKind } from "./transport";
+export {
+  createHttpInvoke,
+  createPromptOpenFile,
+  createPromptOpenFolder,
+  detectTransport,
+  noOpenFile,
+  noOpenFolder,
+  tauriOnImportProgress,
+  type FileFilter,
+  type Invoke,
+  type OnImportProgress,
+  type OpenFile,
+  type OpenFolder,
+  type TransportKind,
+} from "./transport";
 
-export function createApi(invoke: Invoke) {
+export function createApi(
+  invoke: Invoke,
+  openFile: OpenFile = noOpenFile,
+  openFolder: OpenFolder = noOpenFolder,
+  onImportProgress: OnImportProgress = createPollImportProgress(invoke),
+) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
   // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4
   // commands (card, installment, recurring, fx, settings.update, report.upcoming/netWorth) and
   // the M4 transaction types, recurring links and card fields answer NOT_IMPLEMENTED until
-  // their slice lands (REQ-35).
+  // their slice lands (REQ-35). The M3 commands (member, split, participant, settleUp,
+  // settlement, reimbursement) and the M3 fields on existing inputs (split, attribution,
+  // account owner, memberId filters, rule splits, a non-combined Próximos view) answer
+  // NOT_IMPLEMENTED until their slice lands (REQ-200).
   return {
+    /** Shell-only, not a core command: the user's file pick (`dialog_open_file`). */
+    dialog: {
+      openFile: openFile,
+      /** Shell-only: the folder a backup goes to (B1, Q-backup-restore-2). */
+      openFolder: openFolder,
+    },
+    /** M9 B1 (REQ-903–905). The passphrase goes only into this one call; it is never stored. */
+    backup: {
+      create: (input: BackupCreateInput) => invoke<BackupDto>("backup_create", { input }),
+      /** Replaces all data; afterwards every query must be refetched. */
+      restore: (input: BackupRestoreInput) => invoke<RestoreDto>("backup_restore", { input }),
+    },
     app: {
       health: () => invoke<HealthDto>("app_health"),
       bootstrap: () => invoke<BootstrapDto>("app_bootstrap"),
@@ -83,6 +185,29 @@ export function createApi(invoke: Invoke) {
     settings: {
       get: () => invoke<SettingsDto>("settings_get"),
       update: (input: SettingsUpdateInput) => invoke<SettingsDto>("settings_update", { input }),
+    },
+    member: {
+      add: (input: MemberInput) => invoke<MemberDto>("member_add", { input }),
+      /** Omitted fields are left unchanged. */
+      update: (input: MemberUpdateInput) => invoke<MemberDto>("member_update", { input }),
+    },
+    split: {
+      /** The dialog's live split and "faltan $X", computed in Rust. */
+      preview: (input: SplitPreviewInput) => invoke<SplitPreviewDto>("split_preview", { input }),
+    },
+    participant: {
+      list: () => invoke<ParticipantDto[]>("participant_list"),
+      rename: (input: ParticipantRenameInput) =>
+        invoke<ParticipantDto>("participant_rename", { input }),
+    },
+    settleUp: {
+      summary: () => invoke<SettleUpDto>("settle_up_summary"),
+    },
+    settlement: {
+      create: (input: SettlementInput) => invoke<TxDetailDto>("settlement_create", { input }),
+    },
+    reimbursement: {
+      create: (input: ReimbursementInput) => invoke<TxDetailDto>("reimbursement_create", { input }),
     },
     money: {
       parse: (input: MoneyInput) => invoke<MoneyDto>("money_parse", { input }),
@@ -153,6 +278,63 @@ export function createApi(invoke: Invoke) {
       delete: (id: string) => invoke<null>("tx_delete", { id }),
       restore: (id: string) => invoke<null>("tx_restore", { id }),
     },
+    /** M5 (REQ-500): each answers NOT_IMPLEMENTED until its slice lands. */
+    import: {
+      detect: (input: ImportDetectInput) => invoke<ImportDetectDto>("import_detect", { input }),
+      preview: (input: ImportPreviewInput) => invoke<ImportPreviewDto>("import_preview", { input }),
+      /** Takes a while for a large file: follow it with `onProgress`, stop it with `cancel`. */
+      stage: (input: ImportStageInput) => invoke<ImportBatchDto>("import_stage", { input }),
+      list: () => invoke<ImportBatchDto[]>("import_list"),
+      get: (id: string) => invoke<ImportBatchDto>("import_get", { id }),
+      setAccount: (input: ImportAccountSetInput) => invoke<ImportBatchDto>("import_account_set", { input }),
+      rows: (query: ImportRowsQuery) => invoke<Page<ImportRowDto>>("import_rows", { query }),
+      updateRows: (input: ImportRowsUpdateInput) => invoke<ImportRowsChangeDto>("import_rows_update", { input }),
+      /** `split: null` stops sharing them. */
+      shareRows: (input: ImportRowsShareInput) => invoke<ImportRowsChangeDto>("import_rows_share", { input }),
+      unknownCategories: (id: string) => invoke<UnknownCategoryDto[]>("import_unknown_categories", { id }),
+      resolveCategory: (input: ImportCategoryResolveInput) =>
+        invoke<ImportRowsChangeDto>("import_category_resolve", { input }),
+      discard: (id: string) => invoke<null>("import_discard", { id }),
+      commit: (id: string) => invoke<ImportCommitDto>("import_commit", { id }),
+      undoPreview: (id: string) => invoke<ImportUndoPreviewDto>("import_undo_preview", { id }),
+      undo: (input: ImportUndoInput) => invoke<ImportUndoDto>("import_undo", { input }),
+      /** `null` when nothing runs. */
+      progress: () => invoke<ImportProgressDto | null>("import_progress"),
+      /** `false` when nothing runs, or it can't be stopped any more. */
+      cancel: () => invoke<boolean>("import_cancel"),
+      onProgress: onImportProgress,
+    },
+    importProfile: {
+      list: () => invoke<ImportProfileDto[]>("import_profile_list"),
+      /** Creates the format when `input.id` is omitted. */
+      save: (input: ImportProfileSaveInput) => invoke<ImportProfileDto>("import_profile_save", { input }),
+      delete: (id: string) => invoke<null>("import_profile_delete", { id }),
+    },
+    importWorkbook: {
+      stage: (input: ImportWorkbookStageInput) => invoke<ImportWorkbookDto>("import_workbook_stage", { input }),
+      get: (id: string) => invoke<ImportWorkbookDto>("import_workbook_get", { id }),
+      update: (input: ImportWorkbookUpdateInput) => invoke<ImportWorkbookDto>("import_workbook_update", { input }),
+    },
+    importMapping: {
+      list: () => invoke<ImportMappingDto[]>("import_mapping_list"),
+      update: (input: ImportMappingUpdateInput) => invoke<ImportMappingDto>("import_mapping_update", { input }),
+      delete: (id: string) => invoke<null>("import_mapping_delete", { id }),
+    },
+    rule: {
+      list: () => invoke<RuleDto[]>("rule_list"),
+      /** Creates the rule when `input.id` is omitted. */
+      save: (input: RuleInput) => invoke<RuleSaveDto>("rule_save", { input }),
+      move: (input: RuleMoveInput) => invoke<RuleDto[]>("rule_move", { input }),
+      delete: (id: string) => invoke<null>("rule_delete", { id }),
+      applyPreview: (input: RuleApplyPreviewInput) => invoke<RuleApplyPreviewDto>("rule_apply_preview", { input }),
+      apply: (input: RuleApplyInput) => invoke<RuleApplyDto>("rule_apply", { input }),
+      propose: (input: RuleProposeInput) => invoke<RuleProposalDto>("rule_propose", { input }),
+    },
+    suggestion: {
+      ignore: (input: SuggestionIgnoreInput) => invoke<null>("suggestion_ignore", { input }),
+      ignoredList: () => invoke<IgnoredSuggestionDto[]>("suggestion_ignored_list"),
+      restore: (id: string) => invoke<null>("suggestion_restore", { id }),
+    },
   };
 }
 
@@ -164,4 +346,7 @@ const baseUrl =
 export const transport = detectTransport();
 
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
-export const api: Api = createApi(transport === "tauri" ? tauriInvoke : createHttpInvoke(baseUrl));
+export const api: Api =
+  transport === "tauri"
+    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriOnImportProgress)
+    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder());

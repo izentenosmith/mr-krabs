@@ -69,7 +69,7 @@ gantt
 - `budget_set`, `budget_copy_month`, `budget_matrix` (annual plan vs real, group subtotals, monthly cash flow, total expenses).
 - `report_month_calendar` (day grid), `report_cash_flow`, `report_spending`.
 - UI: Budget matrix page, Month calendar page, Dashboard (cash flow, spending by group).
-- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. ✅ (every M2 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below). One gap: no command records a refund yet (an income entry refuses an expense category), so the journey writes that one entry into the file; how a refund is classified and shown (X-30) is ruled before M5's import writes refunds.
+- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. ✅ (every M2 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below). No M2 command recorded a refund, so the journey writes that one entry into the file; `tx_create` records one since M5 F1 (DEC-501).
 - **Delivered** (PRs #37–#50 into `dev`, except #44, which is not M2; design review 2026-11-23, DEC-29–DEC-31):
   - Contract (#37): every M2 DTO and command in the specta bindings; `TxQuery.categoryId`; percentages as `PercentDto { bp, display }` and chart coordinates as signed `plot` money values, all from Rust (X-17). ✅
   - `mrk-domain` reports (#40): one category tree for every report (orphans and cycles placed as roots, X-16), additive roll-up, actual = net of category legs, saved = net transfers into savings/investment accounts, free cash flow, base currency only with other currencies counted in `excluded` (DEC-29); `budget_matrix`, `month_calendar`, `cash_flow`, `spending` (largest-remainder shares summing to 10000 bp); property tests. ✅
@@ -81,25 +81,45 @@ gantt
 - **Follow-ups (open; M2 is done without them):**
   - Categories (U1): merging an archived category keeps its subcategories archived (DEC-63), a wording fix (Q-13), and #50's minors F19, F21 and F34.
   - Transactions and calendar (U3): the drill-down filter line "Filtrado por … · Quitar filtro" with the budget page's focus rule made spec (#51; X-22, DEC-61, DEC-60); then quick-add keeping its input when a category-tree refetch fails (F32, DEC-64), with "Quitar filtro" replacing the history entry (DEC-65) and the focused page title showing no ring (DEC-66).
-- **Deferred to M5:** a refund lists as "income +" under an expense category in `tx_list` / `tx_get` while every report nets it as a negative expense (X-30); it needs a ruling before import writes refunds.
+- **Closed in M5 F1:** a refund listed as "income +" under an expense category in `tx_list` / `tx_get` while every report netted it as a negative expense (X-30); it now lists as a refund (DEC-501).
 
 ### M3 · Household features
 - Members, scopes (personal/household), visibility settings, view switcher (Personal / Household / Combined).
 - Shared expenses with splits, attribution to member, external participants + receivables, settle-up.
 - **Done when:** a month of shared expenses yields a correct "who owes whom".
 
-### M4 · Credit cards & recurring
+### M4 · Credit cards & recurring ✅
 - Card accounts (limit, cycle, due day, national/international sections), installment plans + schedule, budget mode.
 - Recurring rules (bills with expected, approximate or ranged amounts, salaries with pay-day window, subscriptions), `report_upcoming`, recurring-pattern detection and the "since last run" list (FR-TX-09).
 - FX rates (manual + CSV), USD/UF support, `fx_exchange` entries; net worth report.
+- **Done when:** for a month, the household records card purchases (cuotas, national and international), sees each card's cycle, due date and limit, gets its bills and salaries listed as upcoming or "since last run" and posts them in one click, sees out-of-range bills flagged, enters USD/UF rates by hand or CSV, records an FX exchange, and every report (matrix, calendar, cash flow, spending, net worth) converts other currencies into CLP. ✅ (every M4 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below).
+- **Delivered** (PRs #58–#74 and #82 into `dev`, except #71, which is not M4; design review 2026-12-06, DEC-100–DEC-105):
+  - Contract (#60): every M4 DTO and command in the specta bindings, registered as stubs first; none answers `NOT_IMPLEMENTED` now. Money (#59): exact `rust_decimal` rates, `convert` half to even, the `fecha;valor` parser. ✅
+  - Cards (#63): card fields, cycles, billed/used/available, `card_summary`, installment purchases with interest legs and their preview. Recurring (#62): rules, occurrences, post/skip/link with candidates, since last run, detection, the FR-BU-06 flag. FX (#64): rates, CSV import, FX exchange. ✅
+  - Reports: `report_upcoming` (#69), listing a card payment by what is left to pay (#74, DEC-126 item 1); budget mode per installment or at purchase in every month report (#70); conversion in every report and `report_net_worth` by kind (#73, DEC-125). ✅
+  - UI and design system: MASTER §7.3, the M4 page specs, ADR-0013/0014 and the glossary (#58, #61); card fields, card page and the "En cuotas" / "Cambio de moneda" dialog types (#68); Recurrentes, the launch banner and Resumen "Próximos" (#65, focus fixes #66); Tasas de cambio, Patrimonio, Ajustes and the report currency notes (#67); the missing copy and rules (#72, DEC-127), wired into the UI with the report notes naming the UF (#82, X-106, X-110). ✅
+  - **Card payments:** a payment pays the oldest unpaid statement first, only the excess lowers the next cycle, and left to pay includes older unpaid debt (#87, X-111, DEC-132, DEC-133). ✅
+  - **Journey:** `apps/devserver/src/journey_m4.rs` (`jrn3_m4_month_over_http_on_a_file_db`) runs a month over HTTP on a file-backed database, today fixed at 2026-12-03 — household in CLP; checking, USD savings, a CLP Visa (statement 25, due 5) with a linked USD section, a UF mortgage, a personal account; USD rates from a `fecha;valor` file (3 added, then 3 unchanged) and by hand, UF rates by hand; 470.000 CLP exchanged for 500,00 USD; Pasajes in 3 cuotas at purchase and Refrigerador in 6 × 105.000 per installment (30.000 interest); rent posted, electricity linked to its 11-12 payment and flagged out of range (52.000 vs 30.000–45.000), streaming skipped, salary posted in its window; detection finds the monthly Internet bill → Próximos lists the overdue rent, the Visa's payment due 12-05 with the two cuotas it includes (billed 285.000; 385.000 left to pay with November's unpaid 100.000), its USD section's unpaid 20,00 USD, and the next occurrences; payments of 200.000 and 85.000 pay the oldest statement first and leave 185.000, then 100.000 (DEC-132, DEC-133); matrix expenses 25.990 / 325.990 / 807.990 / 181.514 for September–December with the per-installment parts (100.000 + 5.000) in December and the at-purchase 300.000 in October, calendar totals equal to the matrix, one USD purchase converted (33,33 USD → 31.514) and one before any rate excluded; card used 775.424 of 2.000.000 with the USD section converted; net worth −93.643.990 / −94.200.380 / −94.018.770 / −94.212.144 by kind, the personal view 200.000; the same matrix and net worth after reopening the file.
+- **Follow-ups (open; M4 is done without them):**
+  - An overdue unpaid card statement has no item of its own in Próximos; the card's next payment carries its debt (X-116, DEC-133).
+  - Owner check #1: a real rate export, the Tauri file picker and Patrimonio in `pnpm tauri dev` (DEC-126 item 3).
+  - Tracked minors: #60 the write-nothing helper should count the recurring and share tables; #62 F1 (since last run has no cap), F3 (detection's rule cover matches by name only), F6 (no reconciliation lock on `recurring_link`); #64 F32, F35, F39; #65 F42–F45, F47, F50, F54; #66 F55, F57, F61, F62, F70, F71; #67 F72, F73, F75, F76, F78, F80, F74-c, F74-e, F90, F69; #68 the scroll-in focus retry and the kept-row spacer test; #70 F18, F20–F23; #73 F4 (no cap on the net-worth and cash-flow month range), F13, F29, F30.
+  - `report_upcoming` keeps each item in its own currency and counts other currencies in `excluded`, never `converted`: by design (Q-fx-reports-3).
+  - M7 builds the merge rule for natural-key rows (`fx_rate`, `budget_line`): `docs/05-sync.md` rule 12 (X-104). Still to decide there: budget lines that meet through a category merge.
 
 ### M5 · Import I
 - CSV/XLSX mapping profiles (with optional category column), staging tables, review UI, dedup with match scores, transfer matching, batch revert.
 - Category resolution by name with the unknown-categories panel (FR-IM-07).
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history and planned budgets in through staging.
-- Rules engine with stages + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08).
+- Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08).
 - Synthetic fixtures generator (statements and a synthetic workbook).
-- Before import writes refunds: rule how a refund is classified and shown, since `tx_list` / `tx_get` list it as "income +" under an expense category while reports net it as a negative expense (X-30, deferred from M2).
+- Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; F1, closes X-30). ✅
+- **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), `.xls` files (DEC-501), PDF and AI (M6), sync (M7).
+- **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.
+- **Slices** (one PR each into `dev`; DEC-506): D0 page specs and docs · C0 commands, types and the one migration · G1 synthetic files · F1 refunds · P1 file reading and profiles · M1 duplicate, transfer and card-line matching · L1 rules and suggestions · K1 staging and review commands · K2 Commit and undo · W1 workbook commands · U1 Importar and column matching · U2 the review · U3 Reglas · U4 workbook screens · J1 journeys and time budgets.
+
+### Reconciliation (after M5, not scheduled)
+- FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
 
 ### M6 · Import II (PDF + AI)
 - Built-in PDF parsers for the household's banks (golden tests on synthetic PDFs).

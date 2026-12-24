@@ -1,41 +1,82 @@
 //! Reports (REQ-22–REQ-25, DEC-29/DEC-30/DEC-31): the store loads rows by date or period
 //! range, `mrk_domain::report` computes every number, and this module maps the result to the
 //! wire DTOs, formatted in Rust (X-17). Inputs are checked here so each refusal names its
-//! field; the report functions check them again.
+//! field; the report functions check them again. Rates are loaded once per report and other
+//! currencies converted in `mrk_domain` (ADR-0014).
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
     AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
-    ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportPosting, Scope, TreeRow,
-    Viewer,
+    NetWorthData, ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportInstallment,
+    ReportPlan, ReportPosting, ReportShare, Scope, ShareHolder, TreeRow, Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
-use mrk_store::DatedPosting;
+use mrk_store::{DatedPosting, EntryShareRow, InstallmentRow};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
     BreakdownDto, BreakdownRowDto, BudgetMatrixDto, BudgetMatrixQuery, BudgetMatrixRowDto,
-    BudgetMatrixSummaryDto, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto, CalendarRowDto,
-    CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind, ExcludedDto,
-    MonthCalendarQuery, NetWorthDto, NetWorthQuery, PercentDto, PlanActualDto, ReportCategoryDto,
-    SpendingQuery, UpcomingDto, UpcomingQuery, View,
+    BudgetMatrixSummaryDto, BudgetMode, BudgetSummaryRowDto, CalendarDayTotalsDto, CalendarDto,
+    CalendarRowDto, CashFlowDto, CashFlowMonthDto, CashFlowPlotDto, CashFlowQuery, CategoryKind,
+    ConvertedDto, ExcludedDto, MonthCalendarQuery, NetWorthDto, NetWorthPlotDto, NetWorthPointDto,
+    NetWorthQuery, PercentDto, PlanActualDto, ReportCategoryDto, SpendingQuery, View,
 };
 use crate::categories::live_categories;
-use crate::support::{command, currency_code, field_error, stored_leg};
+use crate::support::{command, currency_code, field_error, from_wire, stored_leg};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-/// M4 reports: contract stubs (REQ-35) until their slices land — `report_upcoming` by P1
-/// (DEC-103 Q7), `report_net_worth` by F2 (DEC-103 Q9).
+/// M4: net worth (REQ-49, DEC-103 Q9). `report_upcoming` is in `upcoming.rs`.
 impl App {
-    pub fn report_upcoming(&self, _query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
-        command("report_upcoming", || {
-            Err(ApiError::not_implemented("report_upcoming"))
-        })
-    }
-
-    pub fn report_net_worth(&self, _query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
+    /// One point per month `from..=to` (today for the current month) of the accounts in
+    /// `view`, every leg loaded once and the balances swept in Rust.
+    pub fn report_net_worth(&self, query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
         command("report_net_worth", || {
-            Err(ApiError::not_implemented("report_net_worth"))
+            let (from, to) = month_range(&query.from, &query.to)?;
+            let base = currency_code(&self.household_row()?.base_currency_code)?;
+            let (accounts, legs, rates) =
+                (self.report_accounts()?, self.balance_rows()?, self.rates()?);
+            let data = NetWorthData {
+                base,
+                accounts: &accounts,
+                legs: &legs,
+                rates: &rates,
+            };
+            let nw = report::net_worth(
+                &data,
+                &self.viewer(query.view)?,
+                from,
+                to,
+                &self.today()?.to_string(),
+            )
+            .map_err(report_error)?;
+            let points = nw
+                .points
+                .iter()
+                .map(|p| {
+                    Ok(NetWorthPointDto {
+                        month: p.month.to_string(),
+                        date: p.date.clone(),
+                        assets: MoneyDto::from_money(p.assets),
+                        liabilities: MoneyDto::from_money(p.liabilities),
+                        net_worth: MoneyDto::from_money(p.net_worth),
+                        plot: NetWorthPlotDto {
+                            assets: MoneyDto::from_money(p.assets),
+                            liabilities: MoneyDto::from_money(negated(p.liabilities, base)?),
+                            net_worth: MoneyDto::from_money(p.net_worth),
+                        },
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?;
+            Ok(NetWorthDto {
+                view: query.view,
+                base_currency: base.to_string(),
+                points,
+                excluded: excluded_dtos(&nw.excluded),
+                converted: converted_dtos(&nw.converted),
+                is_empty: nw.is_empty,
+            })
         })
     }
 }
@@ -78,7 +119,7 @@ impl App {
                 rows,
                 summary,
                 excluded: excluded_dtos(&m.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&m.converted),
             })
         })
     }
@@ -116,7 +157,7 @@ impl App {
                     expense: money_dtos(&c.expense_by_day),
                 },
                 excluded: excluded_dtos(&c.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&c.converted),
             })
         })
     }
@@ -159,15 +200,24 @@ impl App {
                 base_currency: base.to_string(),
                 months,
                 excluded: excluded_dtos(&cf.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&cf.converted),
             })
         })
     }
 
     pub fn report_spending(&self, query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
         command("report_spending", || {
+            if let Some(m) = &query.member_id {
+                self.check_member_filter(m)?;
+            }
             let (from, to) = month_range(&query.from, &query.to)?;
-            let data = self.report_data(from, to, false)?;
+            let mut data = self.report_data(from, to, false)?;
+            // Spending by member (DEC-201 Q6): only the entries attributed to the member.
+            if let Some(m) = &query.member_id {
+                let ids: std::collections::BTreeSet<String> =
+                    self.store.entries_attributed_to(m)?.into_iter().collect();
+                data.postings.retain(|p| ids.contains(&p.entry_id));
+            }
             let base = data.base;
             let s = report::spending(
                 &data,
@@ -199,14 +249,16 @@ impl App {
                 rows,
                 total: MoneyDto::from_money(s.total),
                 excluded: excluded_dtos(&s.excluded),
-                converted: Vec::new(),
+                converted: converted_dtos(&s.converted),
             })
         })
     }
 
     /// What a report over the months `first..=last` reads: the live categories and accounts,
-    /// the live postings dated in those months and, with `budgets`, their live budget lines.
-    /// `NOT_FOUND` before the household exists.
+    /// the live postings dated in those months, every live per-installment plan the report
+    /// must place (dated in them, or with an installment due in them) with all its purchase
+    /// entry's postings, the live shares of every entry read, with `budgets` the months' live
+    /// budget lines, and every rate. `NOT_FOUND` before the household exists.
     fn report_data(
         &self,
         first: Month,
@@ -214,25 +266,68 @@ impl App {
         budgets: bool,
     ) -> Result<ReportData, ApiError> {
         let base = currency_code(&self.household_row()?.base_currency_code)?;
-        let accounts = self
+        let accounts = self.report_accounts()?;
+        let (from, to) = (first.first_day(), last.last_day());
+        let mut dated = self.store.postings_between(&from, &to)?;
+        // Only per-installment plans need their schedule: a purchase with no plan in the data
+        // is placed on its date, which is what at_purchase means (F9).
+        let mut plan_rows = Vec::new();
+        for (plan, entry) in
+            self.store
+                .plans_for_report(&from, &to, &first.to_string(), &last.to_string())?
+        {
+            if from_wire::<BudgetMode>(&plan.budget_mode)? == BudgetMode::PerInstallment {
+                plan_rows.push((plan, entry));
+            }
+        }
+        // Purchases dated outside the months whose installments fall in them.
+        let loaded: BTreeSet<&str> = dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
+        let outside: Vec<String> = plan_rows
+            .iter()
+            .filter(|(_, entry)| !loaded.contains(entry.as_str()))
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        dated.extend(self.store.postings_of_entries(&outside)?);
+        let entries: BTreeSet<&str> = dated.iter().map(|p| p.posting.entry_id.as_str()).collect();
+        let shares = self
             .store
-            .accounts()?
+            .entry_shares()?
             .into_iter()
-            .map(|a| {
-                Ok(ReportAccount {
-                    kind: AccountKind::from_code(&a.kind)
-                        .ok_or_else(|| ApiError::internal(format!("unknown kind {:?}", a.kind)))?,
-                    scope: scope(&a.scope, a.owner_member_id)?,
-                    id: a.id,
+            .filter(|s| entries.contains(s.entry_id.as_str()))
+            .map(report_share)
+            .collect::<Result<_, _>>()?;
+        let postings = dated.iter().map(report_posting).collect::<Result<_, _>>()?;
+        let plan_ids: Vec<String> = plan_rows.iter().map(|(p, _)| p.id.clone()).collect();
+        let mut schedules: BTreeMap<String, Vec<InstallmentRow>> = BTreeMap::new();
+        for i in self.store.installments_of(&plan_ids)? {
+            if !i.deleted {
+                schedules.entry(i.plan_id.clone()).or_default().push(i);
+            }
+        }
+        let plans = plan_rows
+            .into_iter()
+            .map(|(plan, entry_id)| {
+                let currency = currency_code(&plan.currency_code)?;
+                // A due month that does not parse (only sync or a hand edit can store one)
+                // leaves the schedule short, so the plan is placed at purchase (F3).
+                let installments = schedules
+                    .remove(&plan.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|i| {
+                        Some(ReportInstallment {
+                            due_month: Month::parse(&i.due_month).ok()?,
+                            amount: Money::new(i.amount_minor, currency),
+                        })
+                    })
+                    .collect();
+                Ok(ReportPlan {
+                    entry_id,
+                    budget_mode: report::BudgetMode::PerInstallment,
+                    installments,
                 })
             })
             .collect::<Result<_, ApiError>>()?;
-        let postings = self
-            .store
-            .postings_between(&first.first_day(), &last.last_day())?
-            .iter()
-            .map(report_posting)
-            .collect::<Result<_, _>>()?;
         let budget_lines = if budgets {
             self.store
                 .budget_lines_between(&first.to_string(), &last.to_string())?
@@ -255,10 +350,29 @@ impl App {
             accounts,
             postings,
             budget_lines,
+            shares,
+            plans,
+            rates: self.rates()?,
         })
     }
 
-    fn viewer(&self, view: View) -> Result<Viewer, ApiError> {
+    /// The live accounts, archived ones included (history keeps them).
+    pub(crate) fn report_accounts(&self) -> Result<Vec<ReportAccount>, ApiError> {
+        self.store
+            .accounts()?
+            .into_iter()
+            .map(|a| {
+                Ok(ReportAccount {
+                    kind: AccountKind::from_code(&a.kind)
+                        .ok_or_else(|| ApiError::internal(format!("unknown kind {:?}", a.kind)))?,
+                    scope: scope(&a.scope, a.owner_member_id)?,
+                    id: a.id,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn viewer(&self, view: View) -> Result<Viewer, ApiError> {
         Ok(Viewer {
             view: match view {
                 View::Personal => report::View::Personal,
@@ -304,6 +418,19 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
         opening_balance: p.entry_kind == OPENING_BALANCE,
         leg: leg.leg,
         amount: leg.amount,
+    })
+}
+
+pub(crate) fn report_share(s: EntryShareRow) -> Result<ReportShare, ApiError> {
+    let holder = match (s.member_id, s.participant_id) {
+        (Some(member), None) => ShareHolder::Member(member),
+        (None, Some(participant)) => ShareHolder::Participant(participant),
+        _ => return Err(ApiError::internal("a share has no single holder")),
+    };
+    Ok(ReportShare {
+        amount: Money::new(s.amount_minor, currency_code(&s.currency_code)?),
+        entry_id: s.entry_id,
+        holder,
     })
 }
 
@@ -397,6 +524,16 @@ fn percent(bp: i64) -> PercentDto {
 
 fn money_dtos(amounts: &[Money]) -> Vec<MoneyDto> {
     amounts.iter().copied().map(MoneyDto::from_money).collect()
+}
+
+fn converted_dtos(converted: &[Excluded]) -> Vec<ConvertedDto> {
+    converted
+        .iter()
+        .map(|e| ConvertedDto {
+            currency: e.currency.to_string(),
+            count: e.count,
+        })
+        .collect()
 }
 
 fn excluded_dtos(excluded: &[Excluded]) -> Vec<ExcludedDto> {

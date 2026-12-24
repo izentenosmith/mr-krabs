@@ -1,0 +1,126 @@
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+
+/** Marks the row a `CutText` belongs to: its hover and focus drive the tooltip. */
+export const CUT_ROW = { "data-cut-row": "" } as const;
+
+// Whether the last input was a pointer press: focus that follows one (a click, a dialog closed by
+// a click handing focus back to its row) is not keyboard focus, so it opens no tooltips (DEC-256).
+let pointerLast = false;
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", () => (pointerLast = true), true);
+  document.addEventListener("mousedown", () => (pointerLast = true), true);
+  document.addEventListener("keydown", () => (pointerLast = false), true);
+}
+
+type Item = { label: string | null; text: string };
+/** `list`: on keyboard focus, the row's cut names, held by the first of them alone (DEC-259). */
+type Hint = { hover: boolean; focus: boolean; cut: boolean; list: Item[] | null };
+const same = (a: Hint, b: Hint) =>
+  a.hover === b.hover && a.focus === b.focus && a.cut === b.cut && JSON.stringify(a.list) === JSON.stringify(b.list);
+const isCut = (el: Element) => el.scrollWidth > el.clientWidth;
+
+/**
+ * A name that truncates with "…" and, when cut, shows its full text in a tooltip (MASTER §5.1,
+ * DEC-247) above it:
+ * - the pointer shows only the tooltip of the name under it; in a row with a single name, anywhere
+ *   on the row counts (DEC-256);
+ * - keyboard focus anywhere in its row shows one tooltip above the first cut name, listing every
+ *   cut name in the row, each labelled by its column (`label`) when it has one; a single cut name
+ *   shows alone (DEC-259); focus in a form field of the row (input, select) shows none (DEC-275);
+ * - Escape closes it, wherever focus is.
+ * Its row is the nearest ancestor spread with `CUT_ROW`.
+ */
+export function CutText({
+  children,
+  label,
+  className,
+  ...rest
+}: {
+  children: string;
+  /** The column's header ("Categoría"), for the keyboard-focus list of a row's cut names. */
+  label?: string;
+} & Omit<ComponentProps<"span">, "children">) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [hint, setHintState] = useState<Hint>({ hover: false, focus: false, cut: false, list: null });
+  // A pointer crossing inside a row re-runs every name's handler: only a change re-renders.
+  const setHint = (next: (h: Hint) => Hint) =>
+    setHintState((h) => {
+      const n = next(h);
+      return same(h, n) ? h : n;
+    });
+
+  useEffect(() => {
+    const el = ref.current;
+    const row = el?.closest<HTMLElement>("[data-cut-row]");
+    if (!el || !row) return;
+    const cut = () => isCut(el);
+    // The row's cut names, in order; only the first of them holds the list.
+    const cutList = () => {
+      const cuts = [...row.querySelectorAll<HTMLElement>("[data-cut-text]")].filter(isCut);
+      return cuts[0] === el ? cuts.map((c) => ({ label: c.dataset.cutLabel ?? null, text: c.textContent ?? "" })) : null;
+    };
+    const alone = () => row.querySelectorAll("[data-cut-text]").length === 1;
+    const over = (e: Event) =>
+      setHint((h) => ({ ...h, hover: alone() || el.contains(e.target as Node), cut: cut() }));
+    // The row's own mouseenter follows the mouseover of the name under the pointer: in a row with
+    // several names it must not undo that hover (N-209).
+    const enter = () => {
+      if (alone()) setHint((h) => ({ ...h, hover: true, cut: cut() }));
+    };
+    const leave = () => setHint((h) => ({ ...h, hover: false }));
+    const focusIn = (e: FocusEvent) => {
+      // A form field holds the user's typing: it opens no row tooltip, and closes one, whether
+      // reached by keyboard or by a click (DEC-275).
+      if ((e.target as Element).matches("input, select, textarea"))
+        setHint((h) => ({ ...h, focus: false, list: null }));
+      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList() }));
+    };
+    const focusOut = (e: FocusEvent) => {
+      if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, list: null }));
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false, list: null }));
+    };
+    row.addEventListener("mouseover", over);
+    row.addEventListener("mouseenter", enter);
+    row.addEventListener("mouseleave", leave);
+    row.addEventListener("focusin", focusIn);
+    row.addEventListener("focusout", focusOut);
+    document.addEventListener("keydown", key);
+    return () => {
+      row.removeEventListener("mouseover", over);
+      row.removeEventListener("mouseenter", enter);
+      row.removeEventListener("mouseleave", leave);
+      row.removeEventListener("focusin", focusIn);
+      row.removeEventListener("focusout", focusOut);
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
+
+  // While the row holds keyboard focus only its list shows; otherwise the hovered cut name.
+  const open = hint.focus ? (hint.list?.length ?? 0) > 0 : hint.hover && hint.cut;
+  const lines = hint.focus && hint.list && hint.list.length > 1 ? hint.list : null;
+  return (
+    // Driven by the row alone: Radix's own trigger closes would hide it while the row is hovered.
+    <Tooltip open={open}>
+      <TooltipTrigger asChild>
+        <span ref={ref} data-cut-text="" data-cut-label={label} className={cn("truncate", className)} {...rest}>
+          {children}
+        </span>
+      </TooltipTrigger>
+      {/* Above the text: beside it, it would cover the row's amount (DEC-247). */}
+      <TooltipContent side="top" align="start">
+        {lines
+          ? lines.map((item, i) => (
+              <span key={i} className="block">
+                {item.label ? `${item.label}: ${item.text}` : item.text}
+              </span>
+            ))
+          : children}
+      </TooltipContent>
+    </Tooltip>
+  );
+}

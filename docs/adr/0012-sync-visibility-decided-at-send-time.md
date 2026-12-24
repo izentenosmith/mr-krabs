@@ -2,6 +2,10 @@
 
 **Status:** Accepted (2026-11-22, owner decision DEC-9 during M1, from finding X-5)
 
+Amended by [ADR-0016](0016-shared-and-settlement-entries-are-household-data.md) (M3, DEC-202 Q9): shared and settlement entries are household data, sent with their category legs, shares and participant rows; the account leg's account only when it is `shared_full`, never an entry without a leg; "Por cobrar" accounts are `shared_summary` (DEC-211); M7 designs how reimbursements and other references arrive without an unbalanced or dangling entry (DEC-212) *(proposed, DEC-203)*.
+
+Amended for M5 *(DEC-513)*: rules and import profiles with `scope = device` ("Solo en este Mac", DEC-504 Q11), with their conditions, actions and remembered categories, are never sent. Here the scope is the rule and no account is looked up. An `import_batch` row is sent only when the account it was made for and every account it wrote to are `shared_full`; otherwise it stays and its sent entries go without their import reference. A sent one leaves out a `device` profile, so nothing arrives pointing at a row that never comes ([docs/05](../05-sync.md#visibility-filtering)).
+
 ## Context
 From M1 every change-log row carries `visibility ∈ {household, private}` (ADR-0010), and FR-PV-02 requires that private data never reaches the partner's device. docs/05 sends only balance snapshots for `shared_summary` accounts, but it doesn't say how their posting rows are labelled. Personal budget lines and payee rules scoped to a private account have no rule either. An account's visibility can also change after its rows were logged, so any label fixed at write time can go stale.
 

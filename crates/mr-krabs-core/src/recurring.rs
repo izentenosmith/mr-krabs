@@ -14,9 +14,11 @@ use mrk_domain::recurring::{
     Date, DetectEntry, Expectation, Flag, Freq, Recurrence, RecurrenceError, Suggestion, detect,
     window_end,
 };
-use mrk_domain::{Leg, Posting, StoredLeg, roles};
-use mrk_money::Money;
-use mrk_store::{EntryFilter, EntryRow, RecurringRuleRow, TemplateLegRow, Visibility};
+use mrk_domain::{Leg, Participant, Posting, StoredLeg, is_equal_weights, roles};
+use mrk_money::{Money, format_percent_es_cl};
+use mrk_store::{
+    EntryFilter, EntryRow, RecurringRuleRow, RuleShareRow, TemplateLegRow, Visibility,
+};
 
 use crate::api::{
     AmountExpectationDto, AmountExpectationInput, ApproximateAmountDto, CategoryTxInput,
@@ -24,9 +26,11 @@ use crate::api::{
     OccurrenceRef, PaidOccurrenceDto, PercentDto, RangeAmountDto, RecurrenceDto,
     RecurringDetectQuery, RecurringDismissInput, RecurringKind, RecurringLinkInput,
     RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
-    RecurringTemplateDto, RecurringTemplateInput, TemplateCategoryDto, TemplateCategoryInput,
-    TemplateTransferDto, TemplateTransferInput, TransferInput, TxDetailDto, TxRowDto,
+    RecurringTemplateDto, RecurringTemplateInput, RuleSharePartDto, RuleSplitDto, ShareMode,
+    SplitInput, TemplateCategoryDto, TemplateCategoryInput, TemplateTransferDto,
+    TemplateTransferInput, TransferInput, TxDetailDto, TxKind, TxRowDto,
 };
+use crate::shares::{RuleWeights, posting_split, split_error};
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
     stored_leg, wire,
@@ -44,10 +48,12 @@ const REGULAR: &str = "regular";
 const PAGE: u32 = 500;
 
 /// A rule row to write with an entry: the rule with its next date moved past the occurrence
-/// the entry pays.
+/// the entry pays, or back to the one a refund stops paying.
 pub(crate) struct RuleWrite {
     pub(crate) rule: RecurringRuleRow,
     pub(crate) vis: Visibility,
+    /// The occurrence the entry pays; `None` when the date moved back.
+    pub(crate) pays: Option<Date>,
 }
 
 /// A stored rule, read back and checked.
@@ -59,6 +65,8 @@ struct Rule {
     source: TemplateLegRow,
     dest: TemplateLegRow,
     expectation: Option<Expectation>,
+    /// The live weights of a shared rule, in the order they were added; empty when unshared.
+    shares: Vec<RuleShareRow>,
 }
 
 impl Rule {
@@ -68,6 +76,23 @@ impl Rule {
 
     fn window(&self) -> u32 {
         u32::try_from(self.row.window_days).unwrap_or(0)
+    }
+
+    /// The date `entry`, linked to this rule, paid: the stored one (DEC-525), else the
+    /// occurrence nearest to its own date, but never one still pending: a later entry paid late.
+    fn paid_date(&self, entry: &EntryRow) -> Result<Date, ApiError> {
+        if let Some(stored) = &entry.recurring_date {
+            return stored.parse().map_err(ApiError::internal);
+        }
+        let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
+        let nearest = self
+            .rec
+            .occurrence_of(self.next, self.window(), date)
+            .unwrap_or(date);
+        Ok(self
+            .rec
+            .step(self.next, -1)
+            .map_or(nearest, |previous| nearest.min(previous)))
     }
 
     /// The account the rule posts from or to and is seen from: an expense's or a transfer's
@@ -83,6 +108,14 @@ impl Rule {
         [&self.source, &self.dest]
             .into_iter()
             .find_map(|l| l.category_id.as_deref())
+    }
+
+    /// Every account the rule posts to or from: one, or a transfer's two.
+    fn account_ids(&self) -> Vec<&str> {
+        [&self.source, &self.dest]
+            .into_iter()
+            .filter_map(|l| l.account_id.as_deref())
+            .collect()
     }
 
     /// The destination account of a transfer rule.
@@ -144,19 +177,53 @@ impl Rule {
         )
     }
 
-    /// The transaction posting `amount` on `date` writes.
-    fn post_input(&self, amount: MoneyInput, date: String) -> Result<NewTxInput, ApiError> {
+    /// The weights of a shared rule, by person.
+    fn weights(&self) -> Result<Vec<(Participant, u32)>, ApiError> {
+        self.shares
+            .iter()
+            .map(|s| {
+                let who = match (&s.member_id, &s.participant_id) {
+                    (Some(m), None) => Participant::Member(m.clone()),
+                    (None, Some(p)) => Participant::External(p.clone()),
+                    _ => return Err(ApiError::internal(format!("malformed weight {}", s.id))),
+                };
+                Ok((who, u32::try_from(s.weight_bp).map_err(ApiError::internal)?))
+            })
+            .collect()
+    }
+
+    /// The transaction posting `amount` on `date` writes: shared by the rule's weights when
+    /// it has them, as equal parts when they are an equal split for `payer` (REQ-216,
+    /// DEC-264).
+    fn post_input(
+        &self,
+        amount: MoneyInput,
+        date: String,
+        payer: Option<&str>,
+    ) -> Result<NewTxInput, ApiError> {
         let description = Some(self.row.description.clone()).filter(|d| !d.is_empty());
-        Ok(tx_input(&self.template()?, amount, date, description))
+        let split = if self.shares.is_empty() {
+            None
+        } else {
+            Some(posting_split(payer, self.weights()?)?)
+        };
+        Ok(tx_input(
+            &self.template()?,
+            amount,
+            date,
+            description,
+            split,
+        ))
     }
 }
 
-/// The transaction a template writes for `amount` on `date`.
+/// The transaction a template writes for `amount` on `date`; `split` shares an expense.
 fn tx_input(
     template: &RecurringTemplateInput,
     amount: MoneyInput,
     date: String,
     description: Option<String>,
+    split: Option<SplitInput>,
 ) -> NewTxInput {
     match template {
         RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => {
@@ -168,6 +235,8 @@ fn tx_input(
                 description,
                 memo: None,
                 recurring_link: None,
+                split,
+                attributed_member_id: None,
             };
             if matches!(template, RecurringTemplateInput::Income(_)) {
                 NewTxInput::Income(c)
@@ -403,6 +472,18 @@ impl App {
                     ..l
                 })
                 .collect();
+            let RuleWeights {
+                weights,
+                new_participants,
+            } = match &input.split {
+                Some(split) => self.template_weights(&input.template, split)?,
+                None => RuleWeights::default(),
+            };
+            let old = existing
+                .as_ref()
+                .map(|r| r.shares.as_slice())
+                .unwrap_or_default();
+            let (updated, added) = share_writes(&id, &currency, old, weights);
             let vis = self.legs_visibility(&legs)?;
             self.store.write(|w| {
                 if existing.is_some() {
@@ -410,10 +491,19 @@ impl App {
                     for l in &legs {
                         w.update_template_leg(l, vis)?;
                     }
-                    Ok::<_, ApiError>(())
                 } else {
-                    Ok(w.insert_recurring_rule(&row, &legs, vis)?)
+                    w.insert_recurring_rule(&row, &legs, vis)?;
                 }
+                for p in &new_participants {
+                    w.insert_participant(p)?;
+                }
+                for s in &updated {
+                    w.update_rule_share(s, vis)?;
+                }
+                for s in &added {
+                    w.insert_rule_share(s, vis)?;
+                }
+                Ok::<_, ApiError>(())
             })?;
             tracing::debug!(rule = %id, "recurring rule saved");
             let rule = self.live_rule(&id, "id")?;
@@ -432,8 +522,10 @@ impl App {
                 return Ok(());
             }
             let legs = self.store.template_legs(&id)?;
+            let shares = self.store.rule_shares(&id)?;
             let vis = self.legs_visibility(&legs)?;
-            // Entries keep their link; a link to a deleted rule reads as none (DEC-118).
+            // Entries keep their link and their shares; a link to a deleted rule reads as
+            // none (DEC-118). The rule's weights go with it.
             self.store.write(|w| {
                 w.update_recurring_rule(
                     &RecurringRuleRow {
@@ -451,6 +543,15 @@ impl App {
                         vis,
                     )?;
                 }
+                for s in &shares {
+                    w.update_rule_share(
+                        &RuleShareRow {
+                            deleted: true,
+                            ..s.clone()
+                        },
+                        vis,
+                    )?;
+                }
                 Ok::<_, ApiError>(())
             })
         })
@@ -464,7 +565,8 @@ impl App {
                 .date
                 .clone()
                 .unwrap_or_else(|| input.occurrence_date.clone());
-            let tx = rule.post_input(input.amount.clone(), date)?;
+            let payer = self.payer_of_account(rule.account_id())?;
+            let tx = rule.post_input(input.amount.clone(), date, payer.as_deref())?;
             let c = check_input(&tx)?;
             let link = self.advance(&rule)?;
             let id = self.create_entry(&tx, c, Some(link))?;
@@ -523,6 +625,7 @@ impl App {
                 w.update_entry(
                     &EntryRow {
                         recurring_rule_id: Some(rule.row.id.clone()),
+                        recurring_date: Some(occurrence.to_string()),
                         ..entry.clone()
                     },
                     vis,
@@ -554,9 +657,11 @@ impl App {
                 category_ids: rule.category_id().map(|c| vec![c.to_owned()]),
                 ..EntryFilter::default()
             };
-            let names = self.names()?;
+            let entries = self.entries_in(filter)?;
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let names = self.names_for(&ids)?;
             let mut rows = Vec::new();
-            for entry in self.entries_in(filter)?.into_iter().rev() {
+            for entry in entries.into_iter().rev() {
                 let (entry, legs) = self.stored_entry(&entry.id)?;
                 if self.live_link(&entry)?.is_none()
                     && self.is_candidate(&rule, occurrence, &entry, &legs)?
@@ -571,33 +676,51 @@ impl App {
     pub fn recurring_since_last_run(&self) -> Result<Vec<OccurrenceDto>, ApiError> {
         command("recurring_since_last_run", || {
             let today = self.today()?;
-            let mut out = Vec::new();
-            for rule in self.live_rules()? {
-                let expected = rule
-                    .expectation
-                    .map(|e| expectation_dto(e, rule.currency()))
-                    .transpose()?;
-                for date in rule.rec.occurrences(rule.next, today) {
-                    let end = window_end(date, rule.window()).unwrap_or(date);
-                    out.push(OccurrenceDto {
-                        rule_id: rule.row.id.clone(),
-                        rule_name: rule.row.name.clone(),
-                        kind: rule.kind()?,
-                        date: date.to_string(),
-                        window_end: end.to_string(),
-                        currency: rule.currency().to_owned(),
-                        expected: expected.clone(),
-                        overdue: end < today,
-                        actionable: date == rule.next,
-                        rule_next_date: rule.row.next_date.clone(),
-                    });
-                }
-            }
+            let mut out = self.pending_occurrences(today, today, usize::MAX, &|_| true)?;
             out.sort_by(|a, b| {
                 (&a.date, &a.rule_name, &a.rule_id).cmp(&(&b.date, &b.rule_name, &b.rule_id))
             });
             Ok(out)
         })
+    }
+
+    /// Every live rule's unpaid occurrences from its next date (its oldest pending one) up
+    /// to `to`, at most `per_rule` each, unsorted: since last run and `report_upcoming`
+    /// (DEC-103 Q7). Overdue = the window ended before `today`. Only the rules one of whose
+    /// accounts `in_view` keeps are read (Próximos per view, DEC-202 Q7).
+    pub(crate) fn pending_occurrences(
+        &self,
+        today: Date,
+        to: Date,
+        per_rule: usize,
+        in_view: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<OccurrenceDto>, ApiError> {
+        let mut out = Vec::new();
+        for rule in self.live_rules()? {
+            if !rule.account_ids().into_iter().any(in_view) {
+                continue;
+            }
+            let expected = rule
+                .expectation
+                .map(|e| expectation_dto(e, rule.currency()))
+                .transpose()?;
+            for date in rule.rec.occurrences_capped(rule.next, to, per_rule) {
+                let end = window_end(date, rule.window()).unwrap_or(date);
+                out.push(OccurrenceDto {
+                    rule_id: rule.row.id.clone(),
+                    rule_name: rule.row.name.clone(),
+                    kind: rule.kind()?,
+                    date: date.to_string(),
+                    window_end: end.to_string(),
+                    currency: rule.currency().to_owned(),
+                    expected: expected.clone(),
+                    overdue: end < today,
+                    actionable: date == rule.next,
+                    rule_next_date: rule.row.next_date.clone(),
+                });
+            }
+        }
+        Ok(out)
     }
 
     pub fn recurring_detect(
@@ -717,6 +840,48 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an expense that becomes a refund writes to the rule it paid: its next date moved
+    /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
+    /// Nothing either while another live entry is known to have paid that date. Among entries with
+    /// no stored date (DEC-525) only the newest counts.
+    pub(crate) fn reopen_write(
+        &self,
+        entry: &EntryRow,
+        kind: TxKind,
+    ) -> Result<Option<RuleWrite>, ApiError> {
+        if kind != TxKind::Expense || entry.deleted {
+            return Ok(None);
+        }
+        let Some(rule_id) = self.live_link(entry)? else {
+            return Ok(None);
+        };
+        let rule = self.live_rule(&rule_id, "recurringLink")?;
+        let Some(previous) = rule.rec.step(rule.next, -1) else {
+            return Ok(None);
+        };
+        if rule.paid_date(entry)? != previous {
+            return Ok(None);
+        }
+        let mut others = self.store.entries_paying(&rule_id)?;
+        others.retain(|e| e.id != entry.id);
+        let known = Some(previous.to_string());
+        let newer = |e: &EntryRow| (&e.entry_date, &e.id) > (&entry.entry_date, &entry.id);
+        if others.iter().any(|e| match &e.recurring_date {
+            Some(_) => e.recurring_date == known,
+            None => entry.recurring_date.is_none() && newer(e),
+        }) {
+            return Ok(None);
+        }
+        Ok(Some(RuleWrite {
+            pays: None,
+            vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            rule: RecurringRuleRow {
+                next_date: previous.to_string(),
+                ..rule.row
+            },
+        }))
+    }
+
     /// An entry keeping its link to `rule_id` may change legs only onto the rule's template;
     /// unchanged legs stay linked even after the rule's template was edited.
     pub(crate) fn keep_link(
@@ -763,6 +928,7 @@ impl App {
         };
         Ok(Rule {
             expectation: stored_expectation(&row)?,
+            shares: self.store.rule_shares(&row.id)?,
             row,
             rec,
             next,
@@ -802,6 +968,7 @@ impl App {
                 ..rule.row.clone()
             },
             vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            pays: Some(rule.next),
         })
     }
 
@@ -840,7 +1007,7 @@ impl App {
             amount: "1".into(),
             currency: currency.clone(),
         };
-        let probe = tx_input(template, one, "2000-01-01".into(), None);
+        let probe = tx_input(template, one, "2000-01-01".into(), None, None);
         let c = check_input(&probe).map_err(under_template)?;
         let postings = c.entry.postings();
         c.entry
@@ -890,7 +1057,8 @@ impl App {
             && signature_of(&postings) == rule.signature())
     }
 
-    /// A live, unlinked, regular two-leg expense or income, as detection reads it.
+    /// A live, unlinked, regular two-leg expense or income, as detection reads it. A refund is
+    /// neither: money back every month is not a bill (N-522).
     fn detectable(
         &self,
         entry: &EntryRow,
@@ -905,6 +1073,9 @@ impl App {
             (Leg::Category(cat), Leg::Account(acc)) => (acc, (cat, &a.posting.amount)),
             _ => return Ok(None),
         };
+        if self.kind_of(entry, legs)? == TxKind::Refund {
+            return Ok(None);
+        }
         let Some(amount) = category.1.minor.checked_abs() else {
             return Ok(None);
         };
@@ -968,13 +1139,85 @@ impl App {
             currency: rule.currency().to_owned(),
             description: rule.row.description.clone(),
             last_paid: self.last_paid(rule)?,
+            split: self.rule_split_dto(rule)?,
         })
     }
 
-    /// The latest live entry paying the rule, its amount on the rule's account and the
-    /// FR-BU-06 flag (REQ-42).
+    /// A shared rule's weights as read back (DEC-202 Q8): `equal` when they are exactly an
+    /// equal split for the paying account's owner, else `percent`, each with the es-CL text it
+    /// reopens Porcentaje with (D0 Q-7).
+    fn rule_split_dto(&self, rule: &Rule) -> Result<Option<RuleSplitDto>, ApiError> {
+        let rows = &rule.shares;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let names: BTreeMap<String, String> = self
+            .store
+            .participants()?
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect();
+        let weights = rule.weights()?;
+        let payer = self.payer_of_account(rule.account_id())?;
+        let mode = if is_equal_weights(payer.as_deref(), &weights) {
+            ShareMode::Equal
+        } else {
+            ShareMode::Percent
+        };
+        let parts = rows
+            .iter()
+            .zip(&weights)
+            .map(|(r, &(_, bp))| {
+                Ok(RuleSharePartDto {
+                    member_id: r.member_id.clone(),
+                    participant_id: r.participant_id.clone(),
+                    participant_name: r
+                        .participant_id
+                        .as_ref()
+                        .and_then(|p| names.get(p).cloned()),
+                    weight: PercentDto::from_bp(i32::try_from(bp).map_err(ApiError::internal)?),
+                    weight_text: format_percent_es_cl(bp),
+                })
+            })
+            .collect::<Result<_, ApiError>>()?;
+        Ok(Some(RuleSplitDto { mode, parts }))
+    }
+
+    /// The weights a rule's split makes (REQ-216): only an expense rule paid from a personal
+    /// account is shared, as only such an expense is (DEC-200 Q3).
+    fn template_weights(
+        &self,
+        template: &RecurringTemplateInput,
+        split: &SplitInput,
+    ) -> Result<RuleWeights, ApiError> {
+        let RecurringTemplateInput::Expense(t) = template else {
+            return Err(split_error("notAnExpense", "only an expense can be shared"));
+        };
+        let account = self
+            .store
+            .account(&t.account_id)?
+            .ok_or_else(|| ApiError::internal("the template was checked"))?;
+        self.rule_weights(&account, split)
+    }
+
+    /// The live entry that paid the rule's latest date, and that date. On a tie the newest entry,
+    /// unless only an older one has its date stored.
+    fn latest_payment(&self, rule: &Rule) -> Result<Option<(Date, EntryRow)>, ApiError> {
+        let mut latest: Option<(Date, EntryRow)> = None;
+        for entry in self.store.entries_paying(&rule.row.id)? {
+            let date = rule.paid_date(&entry)?;
+            if latest.as_ref().is_none_or(|(d, e)| {
+                (date, entry.recurring_date.is_some()) > (*d, e.recurring_date.is_some())
+            }) {
+                latest = Some((date, entry));
+            }
+        }
+        Ok(latest)
+    }
+
+    /// The rule's latest payment, its amount on the rule's account and the FR-BU-06 flag (REQ-42).
     fn last_paid(&self, rule: &Rule) -> Result<Option<PaidOccurrenceDto>, ApiError> {
-        let Some(entry) = self.store.entries_paying(&rule.row.id)?.into_iter().next() else {
+        let Some((occurrence, entry)) = self.latest_payment(rule)? else {
             return Ok(None);
         };
         let legs: Vec<StoredLeg> = self
@@ -984,6 +1227,8 @@ impl App {
             .filter(|p| !p.deleted)
             .map(stored_leg)
             .collect::<Result<_, _>>()?;
+        // A friend split's receivable leg folds back into its category leg first (F4).
+        let legs = self.folded(&legs)?;
         let (account_leg, counter) = roles(&legs).map_err(ApiError::internal)?;
         let on_rule_account = [account_leg, counter]
             .into_iter()
@@ -995,11 +1240,6 @@ impl App {
                 .ok_or_else(|| ApiError::internal("amount out of range"))?,
             paid.currency,
         );
-        let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
-        let occurrence = rule
-            .rec
-            .occurrence_of(rule.next, rule.window(), date)
-            .unwrap_or(date);
         let flag = rule.expectation.map(|e| {
             if paid.currency.to_string() == rule.currency() && e.flag(paid.minor) == Flag::InRange {
                 OccurrenceFlag::InRange
@@ -1185,6 +1425,51 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
         window,
         next,
     })
+}
+
+/// How a rule's stored weights become `weights` (an edit replaces the split, DEC-203 Q11 (2)):
+/// a person already there keeps their row, rewritten in place with the new weight and the
+/// rule's currency; a person no longer there is soft-deleted; a new one gets a new row.
+/// Answers the rows to update, the removed ones first so the live-row unique index never sees
+/// two rows for a person, and the rows to insert.
+fn share_writes(
+    rule_id: &str,
+    currency: &str,
+    old: &[RuleShareRow],
+    weights: Vec<(Participant, u32)>,
+) -> (Vec<RuleShareRow>, Vec<RuleShareRow>) {
+    let person = |s: &RuleShareRow| (s.member_id.clone(), s.participant_id.clone());
+    let mut by_person: BTreeMap<(Option<String>, Option<String>), &RuleShareRow> =
+        old.iter().map(|s| (person(s), s)).collect();
+    let (mut kept, mut added) = (Vec::new(), Vec::new());
+    for (who, bp) in weights {
+        let key = match who {
+            Participant::Member(m) => (Some(m), None),
+            Participant::External(p) => (None, Some(p)),
+        };
+        let row = |id: String| RuleShareRow {
+            id,
+            rule_id: rule_id.to_owned(),
+            member_id: key.0.clone(),
+            participant_id: key.1.clone(),
+            weight_bp: i64::from(bp),
+            currency_code: currency.to_owned(),
+            deleted: false,
+        };
+        match by_person.remove(&key) {
+            Some(s) => kept.push(row(s.id.clone())),
+            None => added.push(row(new_id())),
+        }
+    }
+    let mut updated: Vec<RuleShareRow> = by_person
+        .into_values()
+        .map(|s| RuleShareRow {
+            deleted: true,
+            ..s.clone()
+        })
+        .collect();
+    updated.extend(kept);
+    (updated, added)
 }
 
 /// The row a rule is stored as (`auto_post` stays 0, DEC-100).

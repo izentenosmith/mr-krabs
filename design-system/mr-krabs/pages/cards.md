@@ -91,8 +91,8 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 | Cupo disponible | available = limit − used | "de {cupo}" |
 
   Dates and percentages are Rust's `display`/i18n names (`usePeriodNames`), never formatted in TS.
-  Which payments reduce which cycle (a closed cycle's bill paid during the open one) is K1's rule,
-  open with the M4 nexus; the tiles show whatever `card_summary` answers and do no arithmetic.
+  A payment pays the oldest unpaid statement first; only the excess lowers the next cycle
+  (M4/DEC-132). The tiles show whatever `card_summary` answers and do no arithmetic.
 - **Meter:** as Resumen's "Gastos por grupo" bar (CSS width from the `bp` of Rust's used share,
   capped at 100 %, no TS arithmetic), 8px tall, track `bg-muted`, fill `primary`. Near or over
   the limit (Rust's state on the DTO, C0): **near** — fill and text `warning`, `TriangleAlert`
@@ -232,3 +232,18 @@ the result, unless the user moved focus meanwhile, R10; a cancel returns to the 
   refetch on success; a `VALIDATION` keeps it open with the field errors.
 - **A USD section unlinked or archived elsewhere while the page is open:** the next refetch
   removes the Sección en dólares card; focus inside it goes to "Nueva compra en cuotas" (R11 c).
+
+## M3
+
+- **Lens (M3):** lens-independent — a card page belongs to one account and shows it whatever
+  the lens. Its movement rows show the shared and attributed markers of `pages/transactions.md`;
+  a shared purchase counts at full amount on the card (the card owes all of it). With two
+  members, the page title is followed by the owner's member dot and name (`text-sm
+  text-muted-foreground`). *(proposed, DEC-203)*
+- **Focus (M3):** *(proposed, DEC-203)* a lens switch changes nothing on a card page
+  (lens-independent): focus stays where it was, except on a sidebar row the switch removes,
+  where MASTER §5.1 sends it to the page title.
+- **Scrolling (M3):** *(proposed, DEC-203)* unchanged; a lens switch scrolls nothing.
+- **Late results (M3):** *(proposed, DEC-203)* no card read is dropped on a lens switch (it does not read the lens).
+- **Accessibility (axe, M3):** *(proposed, DEC-203)* the card page's Vitest tests include an axe check with a shared
+  and an attributed movement row and the owner's dot (M9/DEC-903 Q8).

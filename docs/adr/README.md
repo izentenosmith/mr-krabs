@@ -16,5 +16,8 @@
 | [0012](0012-sync-visibility-decided-at-send-time.md) | Sync visibility is decided at send time | Accepted |
 | [0013](0013-installment-purchase-one-entry.md) | An installment purchase is one entry; budget mode attributes at report time | Accepted |
 | [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at the latest rate on or before its date, then sum | Accepted |
+| [0015](0015-one-household-create-per-household.md) | One `household_create` per household; later devices join and link to an existing member | Proposed (DEC-200, DEC-203) |
+| [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Proposed (DEC-202, DEC-203) |
+| [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Proposed (DEC-902, DEC-903, DEC-907) |
 
 Template: Context → Decision → Consequences.

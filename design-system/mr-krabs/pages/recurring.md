@@ -72,7 +72,7 @@ first; each pending row past its window shows its own "Atrasado".)
   today (DEC-103 Q7), oldest first. Two-line row (52px): line 1 — the overdue badge if any, the
   occurrence date (`usePeriodNames`), "{nombre} · {tipo}", the expected amount right-aligned, then
   the actions; line 2 — `text-xs text-muted-foreground` "{cuenta} · {categoría}" (truncate with
-  `title`). This fits the ~720px content column at 1024×700.
+  DEC-247's tooltip). This fits the ~720px content column at 1024×700.
 - **Overdue** (Rust's state per occurrence: past the window's last day), on each such row: before
   the date, `Clock` (14px) + visible "Atrasado" in `warning` (MASTER §2 uses `warning` for a bill outside expectations; it
   is never `destructive`: nothing failed).
@@ -161,7 +161,7 @@ form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 - Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-[13px]`,
   two-line rows (52px), amounts right-aligned `tabular-nums`. Columns: **Nombre** (line 1: a
   button "Editar {nombre}" whose text is the name, opening the editor; line 2: `text-xs
-  text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with `title`, the kind's
+  text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with DEC-247's tooltip, the kind's
   icon before it), **Frecuencia**, **Próxima** (next date), **Monto esperado**, **Último** (the last
   paid occurrence's amount `display`, or "—"; the flag text on line 2), and the menu cell. At
   1024×700 this fits the content column; if a long amount text still overflows, the table scrolls
@@ -373,6 +373,26 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
 | review / hide | Revisar / Ocultar aviso | Review / Hide notice |
 
+### Field messages (R1's field codes) *(approved, DEC-127)*
+
+R1 answers `VALIDATION` with these codes in `ApiError.fields` (wire field → `errors.field.<code>`).
+Each code has one text, used wherever its field message shows: under the field it names when the
+form has that field (MASTER §7.1), otherwise as the dialog's form-level message (Registrar item 3,
+Omitir), or as the `toast.error` of Registrar item 1 and of an action outside a form (§7.2). Like
+the other `errors.field.*` messages they end without a period. They replaced the generic
+"Revisa los datos ingresados." these codes showed until DEC-127 (Q-ui-recurring-5).
+
+| Code | Field · command | Where it shows | es-CL | en |
+|---|---|---|---|---|
+| `notActionable` | `occurrenceDate` · `recurring_post`, `recurring_link`, `recurring_skip` (a date later than the rule's oldest pending one) | Registrar / Omitir form-level message | Primero registra u omite la fecha pendiente más antigua de esta regla | First record or skip this rule's oldest pending date |
+| `notOccurrence` | `occurrenceDate` · `recurring_candidates` (the date is not one of the rule's) | a read: the Registrar dialog keeps its "No pudimos buscar movimientos ya registrados." line; the text is for any place that shows the field message | Esta fecha no es una de las fechas de la regla; elige una pendiente | This date is not one of the rule's dates; choose a pending one |
+| `noLaterOccurrence` | `startDate` · `recurring_upsert`; `occurrenceDate` · `recurring_post`, `recurring_link`, `recurring_skip` (the rule has no date after this one) | under Próxima fecha in the editor; Registrar / Omitir form-level message | La regla no tiene más fechas; revisa la próxima fecha y la frecuencia | The rule has no more dates; check the next date and the frequency |
+| `notCandidate` | `entryId` · `recurring_link` (the transaction is outside the occurrence's window or uses other accounts) | Registrar (Vincular) form-level message | Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro | That transaction does not match the rule's account, category or dates; choose another |
+| `mismatch` | `kind` · `recurring_upsert` (Tipo does not fit the template: Ingreso with an expense, Transferencia without Desde/Hacia) | under Tipo in the editor | No corresponde a los campos elegidos; elige otro tipo | Does not fit the fields chosen; choose another type |
+| `rangeOrder` | `amount.min` · `recurring_upsert` (Rango with Mínimo > Máximo) | under Mínimo in the editor | El mínimo es mayor que el máximo; corrige uno de los dos | The minimum is more than the maximum; correct one of them |
+| `invalidRange` | `from` · `recurring_detect` (from after to; the UI sends no range today) | Buscar patrones' `toast.error` | La fecha de inicio es posterior a la de término; elige otra | The start date is after the end date; choose another |
+| `notTemplate` | `recurringLink` · `tx_create`, `tx_update` (a linked transaction whose accounts or category are not the rule's) | the transaction dialog's form-level message (Transacciones) | El movimiento debe usar la cuenta y la categoría de la regla que paga | The transaction must use the account and category of the rule it pays |
+
 ## Keyboard
 
 - No page shortcuts and no roving focus: the lists are plain tables and lists whose controls are
@@ -424,6 +444,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
   with the window (R3); a household rarely has 50, but the rule holds.
 - Dialogs are bounded to the window and scroll between header and footer; at 1024×700 the editor
   scrolls with "Guardar" visible.
+- When the editor's Guardar is refused, the first field with an error scrolls into view with its
+  message (MASTER §7.1). For a Rust `VALIDATION`, focus stays on Guardar. *(proposed, X-113)*
 - The banner is in flow above the header row and scrolls away with the page; on grid pages it
   stays put above the header row and the grid region shrinks to fit (R1).
 
@@ -450,3 +472,56 @@ became actionable is reached the same way, by position, never by jumping to it.)
   gone, R11 a).
 - **Banner count:** follows the latest since-last-run answer only; an answer that arrives after
   the user hid the banner changes nothing visible.
+
+## M3
+
+- **Lens (M3):** lens-independent — the rule list, detection and since-last-run show every rule
+  whatever the lens (a rule is not a report). *(proposed, DEC-203)*
+- **Split rules** (DEC-202 Q8; builder R1 `feat/recurring-shares`, after U2): a Gasto rule paid
+  from a personal account shows the split editor of `pages/transactions.md` ("Compartir", rows,
+  "Agregar a alguien", its Focus, Scrolling and Late results; not its preview or remainder line), with two modes
+  only: **Partes iguales** and **Porcentaje**. A rule stores **weights** in basis points
+  (`RecurringRuleInput.split`, `RuleSplitDto.parts[].weight` as `PercentDto`, docs/03), never
+  amounts: each occurrence is split by Rust over its confirmed amount with `allocate` (M4/DEC-117:
+  template legs store direction only). "Montos fijos" is not offered (a rule's amount varies); a
+  rule's preview line reads "Cada ocurrencia se reparte con estos pesos." (en "Each occurrence is
+  split with these weights."). Nothing is computed before save (no command previews weights,
+  and the UI does no arithmetic): Partes iguales member rows show only their "Participa" checkbox and participant rows only
+  their name and `X` (as `pages/transactions.md`);
+  Porcentaje rows show the typed text; there is no remainder line and no `split_preview` (a rule
+  has no fixed amount). On save Rust validates the weights — percentages that do not sum to
+  100 % are `VALIDATION` on `split`, shown as the form-level message "Los porcentajes deben
+  sumar 100 %." Editing a saved rule opens in the mode Rust derives from its weights (C0b's
+  `RuleSplitDto.mode`, Q-m3-design-system-4 → A: equal when the weights are an equal split,
+  else percent) — the UI never compares weights. In Partes iguales each stored member's
+  "Participa" is checked and each stored participant is a row; in Porcentaje each input is seeded with the weight's exact es-CL text
+  as Rust formats it (`PercentDto.display` is rounded to tenths, so seeding reads C0b's
+  `RuleSplitPartDto.weightText`, Q-7 a), sent back as typed and parsed by Rust. Posting an
+  occurrence from since-last-run creates a shared entry with those weights; the user edits it
+  afterwards like any entry. *(proposed, DEC-203)*
+- **Registrar a shared rule (DEC-263):** the Registrar dialog of an occurrence whose rule has a
+  split (`RecurringRuleDto.split`, from the rules list the page already holds) shows one read-only
+  line under the account line: "Se reparte: " then each part in `split.parts` order, a member with
+  its MemberDot and name, a friend with its name, each followed by `weight.display`, parts joined by
+  " · " (e.g. "Se reparte: ● Ana 50,0 % · ● Pedro 30,0 % · Carla 20,0 %"). Weights only, never
+  amounts (no command previews weights; Rust splits the confirmed amount on save). A cut name
+  truncates with "…" and shows the full name on hover and focus (DEC-247). An unshared rule shows
+  no line. The line is plain text (not focusable, not live); Focus, Scrolling and Late results are
+  the dialog's existing ones (the line follows the rules list's latest answer).
+- **Focus (M3):** *(proposed, DEC-203)* the split editor's Focus rules of `pages/transactions.md` apply inside the
+  rule dialog; save and cancel follow the rule dialog's existing rules. A lens switch changes
+  nothing here (lens-independent).
+- **Scrolling (M3):** *(proposed, DEC-203)* the rule dialog's body scrolls as the transaction dialog's does with
+  Compartir on (`max-h-64` Partes region beyond 6 rows).
+- **Late results (M3):** *(proposed, DEC-203)* the rule list does not refetch on a lens switch; rule saves follow the
+  page's existing Late results (R4–R7).
+- **Accessibility (axe, M3):** *(proposed, DEC-203)* the rule dialog's Vitest tests include an
+  axe check with Compartir on in each of the two modes (M9/DEC-903 Q8).
+- **Copy (M3):** *(proposed, DEC-203)*
+
+| Key | es-CL | en |
+|---|---|---|
+| weights note | Cada ocurrencia se reparte con estos pesos. | Each occurrence is split with these weights. |
+| weights sum | Los porcentajes deben sumar 100 %. | The percentages must add up to 100 %. |
+| post weights label | Se reparte: | Split: |
+| post weights separator | " · " | " · " |

@@ -13,8 +13,10 @@ import {
 } from "@mr-krabs/api-client";
 
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
+import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { renderApp, withHousehold } from "./harness";
 
@@ -200,6 +202,20 @@ describe("Resumen (REQ-30)", () => {
     expect(within(screen.getByRole("tooltip")).getByText("Diciembre 2025")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("X-106 (MASTER §8): the tooltip keeps its natural width and is placed so it never leaves the plot", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    const tip = () => screen.getByRole("tooltip");
+    expect(tip()).toHaveClass("w-max", "max-w-full");
+    expect(tip()).not.toHaveClass("-translate-x-1/2");
+    // A bar chart's band centre, (index + 0.5) ÷ 12, shifted by the same fraction of its width.
+    const at = (i: number) => `${((i + 0.5) / 12) * 100}%`;
+    expect(tip()).toHaveStyle({ left: at(11), transform: `translateX(-${at(11)})` }); // the last month
+    fireEvent.keyDown(group, { key: "Home" });
+    expect(tip()).toHaveStyle({ left: at(0), transform: `translateX(-${at(0)})` });
   });
 
   it("Enter makes the focused month the shown month, keeping the plot focused", async () => {
@@ -435,4 +451,69 @@ describe("Resumen — refetch failures over data (tyr iteration 2)", () => {
       expect(screen.getByRole("group", { name: october })).toHaveFocus();
     },
   );
+});
+
+describe("M3 F7 — a lens switch after a chart change", () => {
+  // The lens is kept per window: put it back on Todo for the tests after this one.
+  afterEach(() => act(() => chooseLens("combined")));
+
+  it("shows Cargando…, never the previous lens's chart", async () => {
+    renderApp("/");
+    const group = await plot();
+    api.report.cashFlow.mockImplementation(() => new Promise(() => {}));
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    fireEvent.keyDown(group, { key: "Enter" });
+    // Within one lens a chart change keeps the chart on screen while the next window loads.
+    expect(screen.getByRole("group", { name: /^Flujo de caja/ })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Vista" })).getByRole("radio", { name: /Mío/ }));
+    await waitFor(() => expect(api.report.cashFlow).toHaveBeenLastCalledWith(expect.objectContaining({ view: "personal" })));
+    expect(screen.queryByRole("group", { name: /^Flujo de caja/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getAllByText("Cargando…").length).toBeGreaterThan(0);
+  });
+});
+
+describe("M3 F9 — ⌘1–3 from the page's content", () => {
+  it("⌘1 with focus on the chart moves focus to the page title (the content swaps, MASTER §5.1)", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "1", metaKey: true });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+  });
+});
+
+describe("X-214: a cut group name in Gastos por grupo shows a tooltip (DEC-247, DEC-273)", () => {
+  const cut = stubCut();
+  const long = "Mantención y reparaciones del hogar y jardín";
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+  const withLong = (): BreakdownDto => {
+    const s = spendingFor();
+    return { ...s, rows: s.rows.map((r) => (r.category.id === "Hogar" ? { ...r, category: { ...r.category, name: long } } : r)) };
+  };
+
+  it("AC1: on row hover and when its link takes keyboard focus; the row header carries no title", async () => {
+    api.report.spending.mockResolvedValue(withLong());
+    cut.add(long);
+    renderApp("/");
+    const link = await screen.findByRole("link", { name: `${long}, ver gastos de noviembre 2026` });
+    const row = link.closest("tr")!;
+    expect(row.querySelector("[title]")).toBeNull();
+    fireEvent.mouseOver(leafWith(long, row));
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+    fireEvent.mouseLeave(row);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => link.focus());
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("AC1 edge: a group name that fits shows none", async () => {
+    renderApp("/");
+    const link = await screen.findByRole("link", { name: "Hogar, ver gastos de noviembre 2026" });
+    fireEvent.mouseOver(link);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
 });

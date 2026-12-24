@@ -1,31 +1,20 @@
-import { useMemo, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { CashFlowMonthDto } from "@mr-krabs/api-client";
 
+import { bandPercent, tooltipPlacement } from "@/components/chart/tooltipPlacement";
+import { usePlotKeyboard } from "@/components/chart/usePlotKeyboard";
+import { createViewModeStore, type ViewMode } from "@/components/chart/useWindowViewMode";
 import { ReportAmount, creditSuffix } from "@/components/report/ReportAmount";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
-type ViewMode = "chart" | "table";
-
 // "Gráfico | Tabla" is kept per window (dashboard.md), like the shown month.
-let viewMode: ViewMode = "chart";
-const viewListeners = new Set<() => void>();
-
-export function setCashFlowView(next: ViewMode) {
-  viewMode = next;
-  for (const l of viewListeners) l();
-}
-
-function useViewMode(): [ViewMode, (mode: ViewMode) => void] {
-  const mode = useSyncExternalStore(
-    (l) => (viewListeners.add(l), () => viewListeners.delete(l)),
-    () => viewMode,
-  );
-  return [mode, setCashFlowView];
-}
+const viewStore = createViewModeStore();
+export const setCashFlowView = viewStore.set;
+const useViewMode = viewStore.useViewMode;
 
 /** MASTER §8.1: series colors as tokens, in this order; Flujo libre is a foreground line. */
 const config = {
@@ -124,12 +113,6 @@ function Plot({
 }: CashFlowChartProps & { range: { from: string; to: string } }) {
   const { t } = useTranslation();
   const names = usePeriodNames();
-  const [focused, setFocused] = useState<string | null>(null);
-  const [plotFocused, setPlotFocused] = useState(false);
-  const [hidden, setHidden] = useState(false);
-  const [hover, setHover] = useState<number | null>(null);
-  const [announcement, setAnnouncement] = useState("");
-
   const data = useMemo(
     () =>
       months.map((m) => ({
@@ -142,12 +125,7 @@ function Plot({
       })),
     [months],
   );
-  const indexOf = (month: string | null) => months.findIndex((m) => m.month === month);
-  const focusedIndex = indexOf(focused) >= 0 ? indexOf(focused) : indexOf(shownMonth);
-  // One band carries the guide and the tooltip: hover first, else the keyboard's focus.
-  const active = hover ?? (plotFocused && !hidden && focusedIndex >= 0 ? focusedIndex : null);
-  const activeMonth = active === null ? undefined : months[active];
-  const shown = months[indexOf(shownMonth)] ?? months.at(-1);
+  const shown = months.find((m) => m.month === shownMonth) ?? months.at(-1);
   const summary = (m: CashFlowMonthDto) =>
     t("dashboard.monthSummary", {
       month: names.inText(m.month),
@@ -157,31 +135,12 @@ function Plot({
       free: m.freeCashFlow.display,
       rate: rateText(m, t("dashboard.noRate")),
     });
-
-  const moveTo = (index: number) => {
-    const m = months[Math.max(0, Math.min(months.length - 1, index))];
-    if (!m) return;
-    setFocused(m.month);
-    setHidden(false);
-    setAnnouncement(summary(m));
-  };
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    const at = focusedIndex;
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      e.preventDefault();
-      if (e.metaKey) moveTo(e.key === "ArrowLeft" ? 0 : months.length - 1);
-      else moveTo(at + (e.key === "ArrowLeft" ? -1 : 1));
-    } else if (e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      moveTo(e.key === "Home" ? 0 : months.length - 1);
-    } else if (e.key === "Escape") {
-      setHidden(true);
-    } else if (e.key === "Enter") {
-      const m = months[at];
-      if (m && m.month !== shownMonth) onShowMonth(m.month);
-    }
-  };
+  const { active, activeMonth, announcement, plotProps, chartMouseProps } = usePlotKeyboard({
+    months,
+    shownMonth,
+    onShowMonth,
+    summary,
+  });
 
   return (
     <div className="flex flex-col gap-2">
@@ -201,14 +160,7 @@ function Plot({
               })
             : undefined
         }
-        tabIndex={0}
-        onFocus={() => {
-          setPlotFocused(true);
-          setHidden(false);
-          setFocused(shownMonth);
-        }}
-        onBlur={() => setPlotFocused(false)}
-        onKeyDown={onKeyDown}
+        {...plotProps}
         className="focus-visible:ring-ring/50 relative rounded-md outline-none focus-visible:ring-[3px]"
       >
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
@@ -221,11 +173,7 @@ function Plot({
             // would add a second, invisible one (F17).
             accessibilityLayer={false}
             margin={{ top: 8, right: 0, bottom: 0, left: 0 }}
-            onMouseMove={(state) => {
-              const i = state?.activeTooltipIndex;
-              setHover(i === undefined || i === null ? null : Number(i));
-            }}
-            onMouseLeave={() => setHover(null)}
+            {...chartMouseProps}
           >
             <CartesianGrid vertical={false} stroke="var(--border)" />
             {/* Draws nothing: Recharts tracks the hovered band only with a Tooltip present (F27). */}
@@ -277,8 +225,8 @@ function Plot({
         {activeMonth && active !== null && (
           <div
             role="tooltip"
-            className="bg-popover pointer-events-none absolute top-0 z-40 -translate-x-1/2 rounded-md border p-2 text-xs shadow-md"
-            style={{ left: `${((active + 0.5) / months.length) * 100}%` }}
+            className="bg-popover pointer-events-none absolute top-0 z-40 w-max max-w-full rounded-md border p-2 text-xs shadow-md"
+            style={tooltipPlacement(bandPercent(active, months.length))}
           >
             <p className="mb-1 font-medium">{names.label(activeMonth.month)}</p>
             <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5">

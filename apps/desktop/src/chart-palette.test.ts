@@ -168,7 +168,7 @@ describe("index.css structure", () => {
     );
   });
 
-  it.each([...series, ...surfaces])("maps --color-%s to var(--%s) in @theme", (name) => {
+  it.each([...series, ...surfaces])("maps --color-%s to its own var in @theme", (name) => {
     expect(themeOwn[`color-${name}`]).toBe(`var(--${name})`);
   });
 });
@@ -202,4 +202,91 @@ describe.each([
       expect(deltaE(hex(t, a), hex(t, b))).toBeGreaterThanOrEqual(15);
     },
   );
+});
+
+/**
+ * Member colours (M3, DEC-200 Q1, DEC-203 Q10; MASTER §2): marks only, never text, so the
+ * chart rule applies — at least 3:1 on every surface, never a reserved or chart colour,
+ * perceptually apart from the status and brand hues and from each other.
+ */
+const members = ["member-a", "member-b"];
+
+describe("member tokens", () => {
+  it.each(members)("maps --color-%s to its own var in @theme", (name) => {
+    expect(themeOwn[`color-${name}`]).toBe(`var(--${name})`);
+  });
+
+  it.each(members)("declares --%s in the light :root rule", (name) => {
+    expect(lightOwn[name]).toBeDefined();
+  });
+
+  it.each(members)("declares --%s in the dark :root rule", (name) => {
+    expect(darkOwn[name]).toBeDefined();
+  });
+});
+
+describe.each([
+  ["light", light],
+  ["dark", dark],
+])("member colours (%s)", (_mode, t) => {
+  it.each(members.flatMap((m) => surfaces.map((surface) => [m, surface])))(
+    "%s on %s is at least 3:1",
+    (name, surface) => {
+      expect(contrast(hex(t, name), hex(t, surface))).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it("equals no status, brand, primary, scope or chart color", () => {
+    const taken = new Set([...reserved, ...series].map((r) => hex(t, r)));
+    for (const m of members) expect(taken.has(hex(t, m))).toBe(false);
+  });
+
+  it.each(members.flatMap((m) => distant.map((r) => [m, r])))(
+    "%s is at least ΔE 15 from %s",
+    (name, other) => {
+      expect(deltaE(hex(t, name), hex(t, other))).toBeGreaterThanOrEqual(15);
+    },
+  );
+
+  it("member-a and member-b are at least ΔE 15 apart", () => {
+    expect(deltaE(hex(t, "member-a"), hex(t, "member-b"))).toBeGreaterThanOrEqual(15);
+  });
+});
+
+/** Member tokens sit under the same structural guard as the chart tokens (DEC-203 Q10). */
+const memberProp = (prop: string) => /^--member-/i.test(prop);
+const memberColor = (prop: string) => /^--color-member-/i.test(prop);
+
+describe("member token structure", () => {
+  it("declares member tokens only in the light and dark :root rules", () => {
+    const stray = decls.filter((d) => memberProp(d.prop) && d.parent !== lightRule && d.parent !== darkRule);
+    expect(stray.map((d) => `${d.prop} in ${(d.parent as Rule).selector ?? "?"}`)).toEqual([]);
+  });
+
+  it("defines no member token beyond member-a and member-b, in lower case", () => {
+    const names = decls.filter((d) => memberProp(d.prop)).map((d) => d.prop.slice(2));
+    expect([...new Set(names)].sort()).toEqual([...members].sort());
+  });
+
+  it("maps member colours only in @theme, and nothing beyond them", () => {
+    const mapped = decls.filter((d) => memberColor(d.prop));
+    expect(mapped.filter((d) => d.parent !== theme).map((d) => d.prop)).toEqual([]);
+    expect(mapped.map((d) => d.prop.slice(2)).sort()).toEqual(members.map((m) => `color-${m}`).sort());
+  });
+});
+
+/** Accepted closeness to scope, primary and chart colours has a floor (MASTER §2): ΔE ≥ 8. */
+const near = ["primary", "scope-personal", "scope-household", ...series];
+
+describe.each([
+  ["light", light],
+  ["dark", dark],
+])("member colours, floors (%s)", (_mode, t) => {
+  it.each(members)("%s on muted is at least 3:1", (name) => {
+    expect(contrast(hex(t, name), hex(t, "muted"))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(members.flatMap((m) => near.map((r) => [m, r])))("%s is at least ΔE 8 from %s", (name, other) => {
+    expect(deltaE(hex(t, name), hex(t, other))).toBeGreaterThanOrEqual(8);
+  });
 });

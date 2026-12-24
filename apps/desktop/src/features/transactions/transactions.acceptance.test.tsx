@@ -84,6 +84,7 @@ function summary(id: string, name: string, currency = "CLP"): AccountSummaryDto 
       statementDay: null,
       dueDay: null,
       linkedAccountId: null,
+      systemRole: null,
     },
     balance: { minor: "1", currency, display: "$1" },
   };
@@ -134,6 +135,11 @@ function row(id: string, kind: TxKind, extra: Partial<TxRowDto> = {}): TxRowDto 
     amount: { minor: "7", currency: "CLP", display: "$0" },
     status: "pending",
     installments: null,
+    payerMemberId: null,
+    attributedMemberId: null,
+    isShared: false,
+    myShare: null,
+    isSettlement: false,
     ...extra,
   };
 }
@@ -174,6 +180,10 @@ const expenseDetail: TxDetailDto = {
   recurringRuleId: null,
   installment: null,
   toAmount: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  split: null,
+  isSettlement: false,
 };
 
 function page(items: TxRowDto[], nextCursor: string | null = null): Page<TxRowDto> {
@@ -221,6 +231,8 @@ function fill(d: ReturnType<typeof within>, label: string, value: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // M3: the dialog reads the members from app_bootstrap; none here, so no Compartir (U2).
+  api.app.bootstrap.mockResolvedValue({ household: null, members: [], me: null, settings: null, schemaVersion: 3 });
   api.account.list.mockResolvedValue(accounts);
   api.tx.list.mockResolvedValue(page([expenseRow, transferRow]));
   api.tx.create.mockResolvedValue(expenseDetail);

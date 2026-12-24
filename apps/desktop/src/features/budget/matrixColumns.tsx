@@ -104,10 +104,12 @@ interface MonthColumnsOptions {
   monthInText: string;
   currency: string;
   editor: PlannedEditing;
+  /** Todo (DEC-202 Q7): planned cells show Rust's sum, read-only (pages/budget.md "Per lens"). */
+  readOnly?: boolean;
 }
 
 /** Month mode: Planificado · Real · Diferencia for the shown month (pages/budget.md). */
-export function monthColumns({ t, month, monthInText, currency, editor }: MonthColumnsOptions) {
+export function monthColumns({ t, month, monthInText, currency, editor, readOnly = false }: MonthColumnsOptions) {
   const m = monthParts(month).month - 1;
   const at = (row: Row) => row.data.months[m];
   const columns: ReportGridColumn<MatrixRowData>[] = [
@@ -128,6 +130,23 @@ export function monthColumns({ t, month, monthInText, currency, editor }: MonthC
         }
         const { category } = row;
         const shown = isZero(cell.planned) ? "" : cell.planned.display;
+        if (readOnly) {
+          // A plain gridcell: its name comes from this text; it keeps its place in the grid.
+          return (
+            <>
+              <span aria-hidden className="tabular-nums">
+                {shown}
+              </span>
+              <span className="sr-only">
+                {t("budget.plannedReadOnlyName", {
+                  value: shown || t("budget.noAmount"),
+                  category: category.name,
+                  period: monthInText,
+                })}
+              </span>
+            </>
+          );
+        }
         const seed = plannedSeed(category.isGroup, row.data, m);
         return (
           <PlannedCell

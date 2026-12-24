@@ -1,5 +1,5 @@
 // Regression tests from tyr-verdict iteration 1 (.workflow/ledger.md), through the App.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { AccountSummaryDto } from "@mr-krabs/api-client";
 
 import { account, detail, renderApp, withHousehold } from "@/acceptance/harness";
@@ -52,6 +52,87 @@ describe("accounts sidebar", () => {
     expect(await s.findByText("Cerrada")).toBeInTheDocument();
   });
 
+  describe("X-109: focus after the account dialog (MASTER §7.3 R6, R11)", () => {
+    const rows = ["Alfa", "Beta", "Gama"].map((name, i) => account(`a-${i}`, name, "checking", "$0"));
+    let store: AccountSummaryDto[];
+    beforeEach(() => {
+      store = [...rows];
+      api.account.list.mockImplementation(async () => [...store]);
+      api.account.get.mockImplementation(async (id: string) => detail(store.find((s) => s.account.id === id)!, null));
+      api.account.update.mockImplementation(async (id: string) => store.find((s) => s.account.id === id)!.account);
+      api.account.archive.mockImplementation(async (id: string) => {
+        const gone = store.find((s) => s.account.id === id)!;
+        store = store.filter((s) => s !== gone);
+        return gone.account;
+      });
+    });
+    const sidebar = async () => within(await screen.findByRole("region", { name: "Cuentas" }));
+    const edit = async (name: string) => (await sidebar()).findByRole("button", { name: `Editar ${name}` });
+    /** Opens a row's editor as WebKit does: the press leaves focus on the body. */
+    const openEditor = async (name: string) => {
+      fireEvent.click(await edit(name));
+      const dialog = await screen.findByRole("dialog", { name: "Editar cuenta" });
+      await within(dialog).findByRole("button", { name: "Guardar" });
+      return within(dialog);
+    };
+
+    it.each(["Guardar", "Cancelar"])("%s gives focus back to the row's edit button", async (press) => {
+      renderApp();
+      const d = await openEditor("Beta");
+      fireEvent.click(d.getByRole("button", { name: press }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(async () => expect(await edit("Beta")).toHaveFocus());
+    });
+
+    it.each([
+      ["Beta", "Gama"],
+      ["Gama", "Beta"],
+    ])("archiving %s moves focus to %s once the row is gone", async (archived, target) => {
+      renderApp();
+      const d = await openEditor(archived);
+      fireEvent.click(d.getByRole("button", { name: "Archivar" }));
+      await waitFor(async () => expect((await sidebar()).queryByText(archived)).toBeNull());
+      await waitFor(async () => expect(await edit(target)).toHaveFocus());
+    });
+
+    it("archiving the only account moves focus to Nueva cuenta", async () => {
+      store = [rows[0]!];
+      renderApp();
+      const d = await openEditor("Alfa");
+      fireEvent.click(d.getByRole("button", { name: "Archivar" }));
+      await waitFor(async () => expect((await sidebar()).queryByText("Alfa")).toBeNull());
+      await waitFor(async () => expect((await sidebar()).getAllByRole("button", { name: "Nueva cuenta" })[0]).toHaveFocus());
+    });
+
+    it("with no accounts, a cancel returns to the Nueva cuenta that was pressed", async () => {
+      store = [];
+      renderApp();
+      const empty = await (await sidebar()).findByText("Nueva cuenta");
+      fireEvent.click(empty);
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+      await waitFor(() => expect(empty).toHaveFocus());
+    });
+
+    it("a new account's row takes focus once it is listed; a cancel returns to Nueva cuenta", async () => {
+      const made = account("a-9", "Delta", "checking", "$0");
+      api.account.create.mockImplementation(async () => {
+        store = [...store, made];
+        return made.account;
+      });
+      renderApp();
+      const plus = await (await sidebar()).findByRole("button", { name: "Nueva cuenta" });
+      fireEvent.click(plus);
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+      await waitFor(() => expect(plus).toHaveFocus());
+      fireEvent.click(plus);
+      const d = within(await screen.findByRole("dialog"));
+      fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Delta" } });
+      await waitFor(() => expect(d.getByRole("button", { name: "Guardar" })).not.toHaveAttribute("aria-disabled"));
+      fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+      await waitFor(async () => expect(await edit("Delta")).toHaveFocus());
+    });
+  });
+
   it("X-8/X-9: editing a EUR account re-sends its opening balance display text verbatim", async () => {
     const eur = account("a-eur", "Cuenta Euro", "savings", "€1.234,56", { currency: "EUR" });
     api.account.list.mockResolvedValue([eur]);
@@ -77,5 +158,82 @@ describe("accounts sidebar", () => {
         }),
       ),
     );
+  });
+
+  describe("DEC-247/DEC-250: a name truncates with a tooltip, the edit button gives way", () => {
+    // jsdom has no layout: "Mi cuenta USD" reports the overflow a browser measured (8 of 96px).
+    const long = (el: HTMLElement) => el.textContent === "Mi cuenta USD" && el.children.length === 0;
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return long(this) ? 96 : 0;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return long(this) ? 8 : 0;
+        },
+      });
+      api.account.list.mockResolvedValue([
+        account("a-1", "Mi cuenta USD", "checking", "US$530.864,22", { currency: "USD" }),
+        account("a-2", "Corta", "checking", "$0"),
+      ]);
+    });
+    afterEach(() => {
+      // jsdom defines both on Element: dropping the HTMLElement stubs restores them.
+      delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    });
+
+    it("a truncated name shows its full text on row hover", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      fireEvent.mouseEnter((await s.findByText("Mi cuenta USD")).closest("li")!);
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
+    it("a truncated name shows its full text when its row's edit button takes focus", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const edit = await s.findByRole("button", { name: "Editar Mi cuenta USD" });
+      act(() => edit.focus());
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
+    it("X-213: a card's cut name, a link to its page, shows its full text on row hover and link focus", async () => {
+      api.account.list.mockResolvedValue([account("c-1", "Mi cuenta USD", "credit_card", "−$1")]);
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const link = await s.findByRole("link", { name: "Mi cuenta USD" });
+      fireEvent.mouseOver(link);
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+      fireEvent.mouseLeave(link.closest("li")!);
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => link.focus());
+      expect(await screen.findByRole("tooltip", { name: "Mi cuenta USD" })).toBeInTheDocument();
+    });
+
+    it("edge: a name that fits shows no tooltip", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      fireEvent.mouseEnter((await s.findByText("Corta")).closest("li")!);
+      const edit = await s.findByRole("button", { name: "Editar Corta" });
+      act(() => edit.focus());
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+
+    it("the edit button takes no width until its row is hovered or holds focus, and stays a Tab stop", async () => {
+      renderApp();
+      const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+      const edit = await s.findByRole("button", { name: "Editar Mi cuenta USD" });
+      expect(edit.className).toMatch(/(^|\s)w-0(\s|$)/);
+      expect(edit.className).toContain("group-hover:w-6");
+      expect(edit.className).toContain("group-focus-within:w-6");
+      expect(edit).not.toHaveAttribute("tabindex", "-1");
+    });
   });
 });

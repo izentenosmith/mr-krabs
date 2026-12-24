@@ -88,6 +88,16 @@ impl Write<'_> {
         )
     }
 
+    /// Stores the household's default budget mode for new installment plans (`settings_update`).
+    pub fn update_household_budget_mode(&self, h: &HouseholdRow) -> Result<()> {
+        self.update(
+            "household",
+            &h.id,
+            Visibility::Household,
+            &[("budget_mode", &h.budget_mode)],
+        )
+    }
+
     pub fn insert_member(&self, household_id: &str, m: &MemberRow) -> Result<()> {
         self.insert(
             "member",
@@ -99,6 +109,16 @@ impl Write<'_> {
                 ("display_name", &m.display_name),
                 ("color", &m.color),
             ],
+        )
+    }
+
+    /// Writes a member's name and colour; only changed fields are logged.
+    pub fn update_member(&self, m: &MemberRow) -> Result<()> {
+        self.update(
+            "member",
+            &m.id,
+            Visibility::Household,
+            &[("display_name", &m.display_name), ("color", &m.color)],
         )
     }
 

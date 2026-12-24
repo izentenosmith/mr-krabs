@@ -10,10 +10,14 @@ import { appLayoutRoute } from "@/routes/tree";
  */
 export interface TransactionsSearch {
   accountId?: string;
+  /** The member filter (pages/transactions.md "Member filter", DEC-201 Q6). */
+  memberId?: string;
   categoryId?: string;
   day?: string;
   month?: string;
   year?: string;
+  /** Opens that entry's dialog over the list (pages/transactions.md "Opening one entry by id"). */
+  entryId?: string;
 }
 
 const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
@@ -26,15 +30,21 @@ const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined)
 export function validateTransactionsSearch(search: Record<string, unknown>): TransactionsSearch {
   const out: TransactionsSearch = {
     accountId: undefined,
+    memberId: undefined,
     categoryId: undefined,
     day: undefined,
     month: undefined,
     year: undefined,
+    entryId: undefined,
   };
   const accountId = text(search.accountId);
   const categoryId = text(search.categoryId);
   if (accountId) out.accountId = accountId;
+  const memberId = text(search.memberId);
+  if (memberId) out.memberId = memberId;
   if (categoryId) out.categoryId = categoryId;
+  const entryId = text(search.entryId);
+  if (entryId) out.entryId = entryId;
   // One period: the most specific well-formed one.
   const day = text(search.day);
   const month = text(search.month);
@@ -64,12 +74,19 @@ function TransactionsRoutePage() {
   return (
     <TransactionsPage
       accountId={search.accountId}
+      memberId={search.memberId}
       filter={filterOf(search)}
       drillDown={{ categoryId: search.categoryId, day: search.day, month: search.month, year: search.year }}
       onAccountIdChange={(id, options) =>
         void navigate({ search: (prev) => ({ ...prev, accountId: id }), replace: options?.replace })
       }
+      onMemberIdChange={(id, options) =>
+        void navigate({ search: (prev) => ({ ...prev, memberId: id }), replace: options?.replace })
+      }
+      // "Quitar filtro" clears the drill-down and the member, keeping the account filter.
       onClearDrillDown={() => void navigate({ search: (prev) => ({ accountId: prev.accountId }), replace: true })}
+      entryId={search.entryId}
+      onEntryDone={() => void navigate({ search: (prev) => ({ ...prev, entryId: undefined }), replace: true })}
     />
   );
 }

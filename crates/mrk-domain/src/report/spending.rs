@@ -66,6 +66,9 @@ pub fn spending(
         excluded: excluded_list(
             flows.left_out_entries(|c| c == Counts::Category(CategoryKind::Expense)),
         ),
+        converted: excluded_list(
+            flows.converted_entries(|c| c == Counts::Category(CategoryKind::Expense)),
+        ),
     })
 }
 

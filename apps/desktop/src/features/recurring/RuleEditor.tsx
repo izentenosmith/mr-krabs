@@ -8,6 +8,8 @@ import type {
   AmountExpectationDto,
   AmountExpectationInput,
   Frequency,
+  MemberDto,
+  ParticipantDto,
   RecurrenceDto,
   RecurringKind,
   RecurringRuleDto,
@@ -15,15 +17,23 @@ import type {
   RecurringSuggestionDto,
 } from "@mr-krabs/api-client";
 
+import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { CategoryOption, CategoryOptions } from "@/features/transactions/TxDialog";
+import { Switch } from "@/components/ui/switch";
+import { SplitEditor } from "@/features/transactions/SplitEditor";
+import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
+import type { LivePreview } from "@/features/transactions/useLivePreview";
+import { useSplitField } from "@/features/transactions/useSplitField";
+import type { CategoryOption, CategoryOptions, HouseholdState } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
+
+import { LockedButton } from "./LockedButton";
 
 const KINDS = ["bill", "subscription", "income", "transfer"] as const satisfies readonly RecurringKind[];
 const FREQS = ["weekly", "monthly", "yearly"] as const satisfies readonly Frequency[];
@@ -110,6 +120,12 @@ const FIELD_MAP: Partial<Record<string, RuleField>> = {
   "amount.min": "min",
   "amount.max": "max",
 };
+
+/** A rule never previews its weights (pages/recurring.md "Split rules"). */
+const NO_PREVIEW: LivePreview<never> = { status: "empty" };
+/** A whole-split refusal's message: percentages not adding up have the rule's own copy. */
+const ruleSplitMessage = (reason: string) =>
+  reason === "percentNotHundred" ? "recurring.editor.split.weightsSum" : wholeSplitMessage(reason);
 
 /** The picker a kind shows its category in: expense (bill, subscription) or income. */
 const pickerOf = (kind: RecurringKind) => (kind === "income" ? "income" : kind === "transfer" ? null : "expense");
@@ -256,12 +272,31 @@ export interface RuleEditorProps {
   onCancel: () => void;
   /** Rejects with the core's error; the form shows it. The caller closes on success. */
   onSubmit: (input: RecurringRuleInput) => Promise<void>;
+  /**
+   * The household's members and friends, for Compartir (DEC-202 Q8); none hides it. While they
+   * are pending or failed, a rule with a stored split cannot be saved: the save would drop it.
+   */
+  household?: HouseholdState;
   /** Edit only: opens the delete confirmation over the editor. */
   onDelete?: (opener: HTMLElement) => void;
+  /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
+const NO_MEMBERS: MemberDto[] = [];
+const NO_PARTICIPANTS: ParticipantDto[] = [];
+
 /** pages/recurring.md "Editor": Nueva regla / Editar regla. Presentational. */
-export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, onDelete }: RuleEditorProps) {
+export function RuleEditor({
+  source,
+  accounts,
+  categories,
+  household,
+  onCancel,
+  onSubmit,
+  onDelete,
+  onCloseAutoFocus,
+}: RuleEditorProps) {
   const { t } = useTranslation();
   const rule = source.type === "rule" ? source.rule : undefined;
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } =
@@ -309,28 +344,64 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
     if (currency) lastCurrency.current = currency;
   }, [currency, setValue]);
 
+  // A refused save brings its first field with an error into view, message included; focus stays on
+  // Guardar (recurring.md Scrolling, X-113). Counted, so the same refusal twice scrolls twice.
+  const fields = useRef<HTMLDivElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals === 0) return;
+    const invalid = fields.current?.querySelector('[aria-invalid="true"]');
+    invalid?.closest("[data-field]")?.scrollIntoView({ block: "nearest" });
+  }, [refusals]);
+
+  // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
+  const members = household?.status === "ready" ? household.members : NO_MEMBERS;
+  const participants = household?.status === "ready" ? household.participants : NO_PARTICIPANTS;
+  // Saving a shared rule before its people are known would send no split, which removes it (R1 F1).
+  const membersBlockSave = !!rule?.split && household?.status !== "ready";
+  const splitField = useSplitField(members, (ms) => ruleSplitState(ms, rule?.split));
+  const { split } = splitField;
+  const paying = transfer ? undefined : accounts.find((a) => a.id === watch("accountId"));
+  const personal = paying?.scope === "personal";
+  const payerId = personal ? (paying?.ownerMemberId ?? null) : null;
+  const shareable = members.length > 0 && (kind === "bill" || kind === "subscription") && personal;
+  const sharing = shareable && split.on;
+
   const [submitting, setSubmitting] = useState(false);
   const busy = submitting || formState.isSubmitting;
   const submit = handleSubmit(async (v) => {
+    if (membersBlockSave) return;
     setSubmitting(true);
+    splitField.clearRefusal();
+    const sent = split;
     try {
-      await onSubmit(toRuleInput(v, accounts, rule?.id));
+      const input = toRuleInput(v, accounts, rule?.id);
+      await onSubmit(sharing ? { ...input, split: toSplitInput(sent, payerId) } : input);
     } catch (raw) {
-      applyServerErrors(raw, setError, FIELD_MAP);
+      // A split refusal shows itself: focus on the part it names, or a form message (transactions.md).
+      if (!(sharing && splitField.refused(raw, sent, payerId, { message: ruleSplitMessage }))) {
+        applyServerErrors(raw, setError, FIELD_MAP);
+        setRefusals((n) => n + 1);
+      }
     } finally {
       setSubmitting(false);
     }
-  });
+  }, () => setRefusals((n) => n + 1));
   const unit = t(`recurring.editor.unit.${freq}`);
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="flex max-h-[calc(100vh-2rem)] flex-col">
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="flex max-h-[calc(100vh-2rem)] flex-col"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
-          <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
+        <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
+          <div ref={fields} className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
             </Field>
@@ -373,6 +444,33 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
                   </select>
                 </Field>
               </div>
+            )}
+            {shareable && (
+              <>
+                <div className="flex items-center gap-2">
+                  <Switch id="rule-share" checked={split.on} onCheckedChange={splitField.setOn} />
+                  <label htmlFor="rule-share" className="text-sm font-medium">
+                    {t("tx.split.share")}
+                  </label>
+                </div>
+                {split.on && (
+                  <SplitEditor
+                    state={split}
+                    onChange={splitField.change}
+                    members={members}
+                    participants={participants}
+                    payerId={payerId}
+                    currency={currency ?? ""}
+                    noPreview
+                    waitingInstallments={false}
+                    preview={NO_PREVIEW}
+                    stored={splitField.stored}
+                    rowErrors={splitField.rowErrors(payerId)}
+                    focusError={splitField.focusError}
+                    weightsOnly
+                  />
+                )}
+              </>
             )}
             <div className="grid gap-1.5">
               <Field label={t("recurring.editor.description")} error={err("description")}>
@@ -453,25 +551,40 @@ export function RuleEditor({ source, accounts, categories, onCancel, onSubmit, o
               )}
             </fieldset>
             <FormError code={formState.errors.root?.server?.type as string | undefined} />
+            {splitField.messages.length > 0 && (
+              <ErrorAlert>
+                {splitField.messages.map((key) => (
+                  <p key={key}>{splitText(t, key)}</p>
+                ))}
+              </ErrorAlert>
+            )}
+            {rule?.split && household?.status === "error" && (
+              <ErrorAlert>
+                <p>{t("tx.split.membersFailed")}</p>
+                <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
+                  {t("shell.retry")}
+                </Button>
+              </ErrorAlert>
+            )}
           </div>
           <DialogFooter>
             {onDelete && (
-              <Button
+              <LockedButton
                 type="button"
                 variant="ghost"
                 className="text-destructive sm:mr-auto"
-                disabled={busy}
+                locked={busy}
                 onClick={(e) => onDelete(e.currentTarget)}
               >
                 {t("recurring.editor.delete")}
-              </Button>
+              </LockedButton>
             )}
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.editor.cancel")}
-            </Button>
-            <Button type="submit" aria-busy={busy || undefined} disabled={busy}>
+            </LockedButton>
+            <LockedButton type="submit" locked={busy || membersBlockSave} aria-busy={busy || undefined}>
               {t("recurring.editor.save")}
-            </Button>
+            </LockedButton>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -28,6 +28,7 @@ fn ctx() -> LedgerContext {
     let open = |currency| AccountInfo {
         currency,
         archived: false,
+        app_owned: false,
     };
     accounts.insert("checking".to_owned(), open(CLP));
     accounts.insert("savings".to_owned(), open(CLP));
@@ -37,6 +38,15 @@ fn ctx() -> LedgerContext {
         AccountInfo {
             currency: CLP,
             archived: true,
+            app_owned: false,
+        },
+    );
+    accounts.insert(
+        "receivable".to_owned(),
+        AccountInfo {
+            currency: CLP,
+            archived: false,
+            app_owned: true,
         },
     );
     LedgerContext { accounts }
@@ -142,6 +152,25 @@ fn income_expands_to_account_credit_and_classifies_as_income() {
     );
     assert_eq!(entry.validate(&ctx()), Ok(()));
     assert_eq!(classify(&entry.postings()), EntryKind::Income);
+}
+
+/// ADR-0009's note: a refund's legs classify as income; its type is what core adds.
+#[test]
+fn refund_expands_to_money_in_against_its_category() {
+    let refund = |amount| NewTx::Refund {
+        account: "checking".into(),
+        category: "ropa".into(),
+        amount,
+    };
+    let entry = refund(clp(12_000)).expand().unwrap();
+    assert_eq!(entry.tx_type, TxType::Refund);
+    assert_eq!(entry.account_leg, Posting::account("checking", clp(12_000)));
+    assert_eq!(entry.counter_leg, Posting::category("ropa", clp(-12_000)));
+    assert_eq!(entry.validate(&ctx()), Ok(()));
+    assert_eq!(classify(&entry.postings()), EntryKind::Income);
+    for amount in [clp(0), clp(-1)] {
+        assert_eq!(refund(amount).expand(), Err(DomainError::NonPositiveAmount));
+    }
 }
 
 #[test]
@@ -373,6 +402,30 @@ proptest! {
 }
 
 // ---- Edge cases ---------------------------------------------------------------------------
+
+/// F2: an app-owned account ("Por cobrar") takes no leg of an entry a user enters, on either
+/// side of a transfer; an ordinary account still does.
+#[test]
+fn edge_posting_to_app_owned_account_is_rejected() {
+    let ok = expense("checking", "supermercado", clp(1_000))
+        .expand()
+        .unwrap();
+    assert_eq!(ok.validate(&ctx()), Ok(()));
+    let entry = expense("receivable", "supermercado", clp(1_000))
+        .expand()
+        .unwrap();
+    assert_eq!(
+        entry.validate(&ctx()),
+        Err(DomainError::AppOwnedAccount("receivable".into()))
+    );
+    for (from, to) in [("checking", "receivable"), ("receivable", "checking")] {
+        let t = transfer(from, to, clp(1_000)).expand().unwrap();
+        assert_eq!(
+            t.validate(&ctx()),
+            Err(DomainError::AppOwnedAccount("receivable".into()))
+        );
+    }
+}
 
 #[test]
 fn edge_posting_to_archived_account_is_rejected() {

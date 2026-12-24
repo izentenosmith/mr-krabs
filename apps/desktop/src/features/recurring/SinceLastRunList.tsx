@@ -4,11 +4,12 @@ import { Clock } from "lucide-react";
 import type { OccurrenceDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 import { occurrenceId } from "./queries";
 import { useRecurringText } from "./text";
-import { useWindowRows } from "./windowRows";
+import { useWindowRows } from "@/lib/windowRows";
 
 export interface SinceLastRunListProps {
   /** Brings the occurrence at this index into the window (past 50 rows only some render). */
@@ -39,6 +40,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
         return (
           <li
             key={occurrenceId(o)}
+            {...CUT_ROW}
             data-occurrence-index={index}
             aria-setsize={occurrences.length}
             aria-posinset={index + 1}
@@ -53,14 +55,14 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
                   </span>
                 )}
                 <span className="whitespace-nowrap">{names.dayShort(o.date)}</span>
-                <span className="truncate font-medium">
+                <CutText className="font-medium">
                   {t("recurring.nameAndKind", { name: o.ruleName, kind: text.kind(o.kind) })}
-                </span>
+                </CutText>
                 <span className="ml-auto pl-3 whitespace-nowrap tabular-nums">{text.amount(o.expected)}</span>
               </p>
               {sub && (
-                <p className="text-muted-foreground truncate text-xs" title={sub}>
-                  {sub}
+                <p className="text-muted-foreground text-xs">
+                  <CutText className="block">{sub}</CutText>
                 </p>
               )}
             </div>

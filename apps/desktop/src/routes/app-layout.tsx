@@ -1,8 +1,11 @@
-import { Link, Outlet } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { Settings } from "lucide-react";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
 import { LaunchBanner } from "@/features/recurring/LaunchBanner";
+import { LensSwitcher } from "@/features/lens/LensSwitcher";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 import { cn } from "@/lib/utils";
 import { useIsGridPage } from "@/routes/grid-page";
@@ -14,6 +17,38 @@ export function AppLayout() {
   // A grid page is bounded to the window: its grid region scrolls inside itself, the window
   // doesn't (MASTER §5, DEC-48). Other pages keep window scroll.
   const gridPage = useIsGridPage();
+  // R13 (MASTER §7.3, DEC-115): navigation that unmounted the focused element (a link or
+  // button in the content, Back, Forward) lands on the new page's title, never on the body.
+  // Focus that survived (a sidebar link) stays where it is.
+  const main = useRef<HTMLElement>(null);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const shown = useRef(path);
+  useEffect(() => {
+    if (shown.current === path) return; // the first page: nothing was focused
+    shown.current = path;
+    const box = main.current;
+    if (!box) return;
+    // Done once focus survived or moved, or the page rendered its title (which takes focus
+    // when it is focusable, `tabindex=-1`).
+    const land = () => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return true;
+      const title = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
+      title?.focus();
+      return !!title || !!box.querySelector("h2");
+    };
+    // After the new page has rendered; a page still loading renders its title later.
+    let observer: MutationObserver | undefined;
+    const timer = setTimeout(() => {
+      if (land()) return;
+      observer = new MutationObserver(() => land() && observer?.disconnect());
+      observer.observe(box, { childList: true, subtree: true });
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [path]);
   return (
     <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>
       <aside
@@ -23,6 +58,8 @@ export function AppLayout() {
           <img src="/favicon.png" alt="" className="size-5" />
           <span className="text-sm font-semibold">{t("shell.brand")}</span>
         </div>
+        {/* MASTER §5.1: the lens, under the brand and above the nav. */}
+        <LensSwitcher />
         <nav aria-label={t("shell.nav")}>
           <ul className="flex flex-col gap-0.5">
             {navItems.map((item) => (
@@ -42,9 +79,24 @@ export function AppLayout() {
           </ul>
         </nav>
         <AccountsSidebarContainer />
-        <LanguageToggle className="mt-auto self-end" />
+        {/* MASTER §5.4: Ajustes is a ghost icon button on the footer line, before the language toggle. */}
+        <div className="mt-auto flex items-center justify-end gap-1">
+          <Link
+            to="/settings"
+            aria-label={t("shell.settings")}
+            title={t("shell.settings")}
+            className="hover:bg-accent inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            // One text colour per state: two on one element would let CSS order decide.
+            activeProps={{ className: "bg-accent text-foreground" }}
+            inactiveProps={{ className: "text-muted-foreground" }}
+          >
+            <Settings aria-hidden className="size-4" />
+          </Link>
+          <LanguageToggle />
+        </div>
       </aside>
       <main
+        ref={main}
         data-layout={gridPage ? "grid-page" : "page"}
         // `overflow-auto`, not hidden: in a window smaller than the page needs (Tauri allows
         // 900×600) the content scrolls here instead of being clipped. The window never scrolls.

@@ -7,8 +7,21 @@ import { cn } from "@/lib/utils";
  * above the grid, then the grid region taking the rest of the window's height. Use it on a
  * route marked with `staticData: gridPage`.
  */
-export function GridPage({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("flex min-h-0 flex-1 flex-col gap-4", className)}>{children}</section>;
+export function GridPage({
+  className,
+  children,
+  lensRegion,
+}: {
+  className?: string;
+  children: ReactNode;
+  /** A lens page: a lens switch swaps its content (MASTER §5.1, `data-lens-region`). */
+  lensRegion?: boolean;
+}) {
+  return (
+    <section data-lens-region={lensRegion || undefined} className={cn("flex min-h-0 flex-1 flex-col gap-4", className)}>
+      {children}
+    </section>
+  );
 }
 
 /**

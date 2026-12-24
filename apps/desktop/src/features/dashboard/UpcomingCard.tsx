@@ -5,10 +5,12 @@ import { useTranslation } from "react-i18next";
 import { Clock } from "lucide-react";
 import { api, type UpcomingItemDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { useLens } from "@/features/lens/lens";
 import { KindLabel } from "@/features/recurring/KindLabel";
 import { RECURRING_PATH } from "@/features/recurring/LaunchBanner";
 import { Loading } from "@/features/recurring/Section";
@@ -29,9 +31,12 @@ const itemKey = (i: UpcomingItemDto) =>
 export function UpcomingCard() {
   const { t } = useTranslation();
   const names = usePeriodNames();
+  // The lens's items (DEC-202 Q7, DEC-229): a switch asks again and swaps the card to
+  // "Cargando…"; an answer for a previous lens is never shown (its key is not this one).
+  const view = useLens();
   const upcoming = useQuery({
-    queryKey: ["report", "upcoming", { days: UPCOMING_DAYS }],
-    queryFn: () => api.report.upcoming({ days: UPCOMING_DAYS }),
+    queryKey: ["report", "upcoming", { days: UPCOMING_DAYS, view }],
+    queryFn: () => api.report.upcoming({ days: UPCOMING_DAYS, view }),
   });
   const notAvailable = upcoming.isError && isNotImplemented(upcoming.error);
   const items = upcoming.data?.items ?? [];
@@ -68,7 +73,8 @@ export function UpcomingCard() {
     if (swapped) return retry.current?.focus();
     const links = Array.from(card.current?.querySelectorAll<HTMLElement>("[data-upcoming]") ?? []);
     (links[f] ?? links.at(-1) ?? seeAll.current)?.focus();
-  }, [upcoming.data, swapped]);
+    // `failed`: Reintentar over kept rows goes when a retry succeeds, even with the same data.
+  }, [upcoming.data, swapped, failed]);
 
   return (
     <section
@@ -78,8 +84,8 @@ export function UpcomingCard() {
       onFocus={(e) => {
         const row = (e.target as HTMLElement).closest<HTMLElement>("[data-upcoming]");
         // Focus on another control in the card (Reintentar) still counts as inside it: when that
-        // control goes, the first row takes focus (R11 a).
-        focused.current = row ? Number(row.dataset.index) : (focused.current ?? 0);
+        // control goes, the first row takes focus (R11 a), whichever row had it before.
+        focused.current = row ? Number(row.dataset.index) : 0;
       }}
       onBlur={(e) => {
         // Focus left the region: to another element, or to blank page area (the window still has
@@ -111,10 +117,10 @@ export function UpcomingCard() {
                     ? t("upcoming.cardDue", { card: item.accountName })
                     : t("upcoming.installment", { purchase: item.description, k: item.number, n: item.installments });
               const amount =
-                item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.billed.display : item.amount.display;
+                item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
               const overdue = item.type === "occurrence" && item.overdue;
               return (
-                <li key={key} className="flex h-9 items-center gap-3">
+                <li key={key} {...CUT_ROW} className="flex h-9 items-center gap-3">
                   <span className="text-warning inline-flex w-20 shrink-0 items-center gap-1">
                     {overdue && (
                       <>
@@ -131,9 +137,9 @@ export function UpcomingCard() {
                     data-upcoming={key}
                     data-index={index}
                     onClick={(e) => requestTitleFocusOnArrival(e)}
-                    className="min-w-0 flex-1 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="min-w-0 flex-1 rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   >
-                    {name}
+                    <CutText className="block">{name}</CutText>
                   </Link>
                   <KindLabel kind={kind} label={t(`upcoming.kind.${kind}`)} className="w-28 shrink-0" />
                   <span className="w-36 shrink-0 text-right whitespace-nowrap tabular-nums">{amount}</span>

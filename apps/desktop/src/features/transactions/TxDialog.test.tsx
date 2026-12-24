@@ -20,6 +20,7 @@ const account: AccountDto = {
   statementDay: null,
   dueDay: null,
   linkedAccountId: null,
+  systemRole: null,
 };
 
 function renderDialog(props: Partial<TxDialogProps> = {}) {
@@ -59,10 +60,11 @@ describe("TxDialog", () => {
     fireEvent.click(button);
     fireEvent.click(button);
     expect(onDelete).toHaveBeenCalledTimes(1);
-    expect(button).toBeDisabled();
+    // R4: aria-disabled while in flight, so Eliminar keeps focus (M3 U2 F30).
+    expect(button).toHaveAttribute("aria-disabled", "true");
     expect(d.getByRole("button", { name: "Guardar" })).toBeDisabled();
     finish();
-    await waitFor(() => expect(button).toBeEnabled());
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
   });
 
   it("each type radio carries the MASTER §5 focus ring (F10)", () => {
@@ -84,6 +86,20 @@ describe("TxDialog", () => {
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByRole("alert")).toHaveTextContent("Revisa los datos ingresados.");
+  });
+
+  it("DEC-127: notTemplate on the recurring link (no control) reads as its own copy in the form-level alert", async () => {
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValue(new ApiError("VALIDATION", "dev", { recurringLink: "errors.field.notTemplate" }));
+    const { d } = renderDialog({ onSubmit });
+    fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
+    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await d.findByRole("alert")).toHaveTextContent(
+      "El movimiento debe usar la cuenta y la categoría de la regla que paga",
+    );
   });
 
   it("a server field value outside errors.field.* shows the generic field text (F17)", async () => {
@@ -162,6 +178,10 @@ describe("TxDialog", () => {
         recurringRuleId: null,
         installment: null,
         toAmount: null,
+        payerMemberId: null,
+        attributedMemberId: null,
+        split: null,
+        isSettlement: false,
       },
     });
     expect(d.getByLabelText("Categoría")).toHaveValue("");
@@ -198,6 +218,10 @@ describe("TxDialog", () => {
     recurringRuleId: null,
     installment: null,
     toAmount: null,
+    payerMemberId: null,
+    attributedMemberId: null,
+    split: null,
+    isSettlement: false,
   });
 
   it("with the expense tree unavailable, an edit keeps its category as the current one and saves (X-13 F10)", async () => {

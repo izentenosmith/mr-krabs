@@ -1,0 +1,581 @@
+//! Encrypted whole-file backup and restore (M9 B1; DEC-901 Q1, DEC-902 Q4, DEC-903 Q7,
+//! ADR-0017 "backup file format v1").
+//!
+//! **Format v1** (read forever): the magic line `mrkrabs-backup\n`, one JSON header line
+//! `{"format":1,"schemaVersion":N,"appVersion":"x.y.z"}\n`, then an `age` stream (scrypt
+//! passphrase recipient) of a SQLite snapshot. The header lets a too-new file be refused before
+//! any scrypt work; the decrypted database's `user_version` is authoritative.
+//!
+//! Restore is the only way the live database is replaced (X-901: M7 adds its paired-device rule
+//! here). Everything that can fail runs on a temp copy first, so a refusal leaves the live file
+//! byte-identical.
+//!
+//! Never logged or returned in an error: the passphrase, any path, any row content.
+
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use age::secrecy::SecretString;
+use mrk_store::Store;
+use serde::{Deserialize, Serialize};
+
+use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use crate::support::command;
+use crate::{ApiError, App, ErrorCode, VERSION};
+
+const MAGIC: &[u8] = b"mrkrabs-backup\n";
+const FORMAT: u32 = 1;
+/// The longest header line read before giving up on a file as not a backup.
+const HEADER_MAX: usize = 1024;
+const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+const PRE_RESTORE_PREFIX: &str = "mrkrabs.pre-restore-";
+const PRE_RESTORE_KEEP: usize = 3;
+/// DEC-907: at least 8 Unicode scalar values, no other rule.
+const PASSPHRASE_MIN: usize = 8;
+
+/// A backup passphrase (DEC-907). Never printable: `Debug` is redacted and there is no
+/// `Display`.
+pub(crate) struct Passphrase(SecretString);
+
+impl Passphrase {
+    /// For a new backup: at least [`PASSPHRASE_MIN`] Unicode scalar values.
+    fn for_backup(raw: String) -> Result<Self, ApiError> {
+        if raw.chars().count() < PASSPHRASE_MIN {
+            return Err(ApiError::new(
+                ErrorCode::Validation,
+                "the passphrase is shorter than 8 characters",
+            )
+            .with_field("passphrase", "errors.field.passphraseTooShort"));
+        }
+        Ok(Self(SecretString::from(raw)))
+    }
+
+    /// For a restore: any text; a wrong one is `BACKUP_PASSPHRASE` (DEC-907: no length check).
+    fn for_restore(raw: String) -> Self {
+        Self(SecretString::from(raw))
+    }
+}
+
+impl std::fmt::Debug for Passphrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Passphrase(..)")
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Header {
+    format: u32,
+    schema_version: u32,
+    app_version: String,
+}
+
+fn passphrase_error() -> ApiError {
+    ApiError::new(
+        ErrorCode::BackupPassphrase,
+        "the passphrase is wrong or the backup is damaged",
+    )
+}
+
+fn invalid(message: &str) -> ApiError {
+    ApiError::new(ErrorCode::BackupInvalid, message)
+}
+
+fn too_new() -> ApiError {
+    ApiError::new(
+        ErrorCode::BackupTooNew,
+        "the backup is from a newer version of the app",
+    )
+}
+
+/// An io error as an `INTERNAL` error: its text carries no path (std io errors never do).
+fn io_internal(e: io::Error) -> ApiError {
+    ApiError::internal(format!("io: {}", e.kind()))
+}
+
+/// A consistent copy of `store` at `dest` (VACUUM INTO). SQLite's error text names the target
+/// file, so it does not leave here (no path in an error).
+fn snapshot_into(store: &Store, dest: &Path) -> Result<(), ApiError> {
+    store
+        .snapshot_to(dest)
+        .map_err(|_| ApiError::internal("the database copy failed"))
+}
+
+/// Removes the file (and its SQLite side files) when dropped, unless kept.
+struct TempFile(Option<PathBuf>);
+
+impl TempFile {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+    fn path(&self) -> &Path {
+        self.0.as_deref().expect("temp file already kept")
+    }
+    /// The file is now someone else's: it is not removed.
+    fn keep(mut self) -> PathBuf {
+        self.0.take().expect("temp file already kept")
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            for side in ["", "-wal", "-shm", "-journal"] {
+                let _ = fs::remove_file(with_suffix(&p, side));
+            }
+        }
+    }
+}
+
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+impl App {
+    /// Writes an encrypted backup of the whole database into `folder` (REQ-903) and returns
+    /// its file name. Never overwrites, and never leaves a partial file under a final name.
+    pub fn backup_create(&mut self, input: BackupCreateInput) -> Result<BackupDto, ApiError> {
+        command("backup_create", || {
+            let started = Instant::now();
+            let out = self.write_backup(input);
+            match &out {
+                Ok(dto) => tracing::info!(
+                    schema_version = dto.schema_version,
+                    elapsed_ms = elapsed_ms(started),
+                    "backup created"
+                ),
+                Err(e) => tracing::info!(code = ?e.code, "backup failed"),
+            }
+            out
+        })
+    }
+
+    fn write_backup(&mut self, input: BackupCreateInput) -> Result<BackupDto, ApiError> {
+        let BackupCreateInput { folder, passphrase } = input;
+        let passphrase = Passphrase::for_backup(passphrase)?;
+        let folder = PathBuf::from(folder);
+        if !folder.is_dir() {
+            return Err(ApiError::validation("the backup folder does not exist")
+                .with_field("folder", "errors.field.notFound"));
+        }
+        let schema_version = self.store.schema_version()?;
+        // The plaintext snapshot stays next to the live file (never in the user's folder).
+        let scratch = self
+            .data_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("mrkrabs.backup-{}.tmp", uuid::Uuid::now_v7()));
+        let snapshot = TempFile::new(scratch);
+        snapshot_into(&self.store, snapshot.path())?;
+
+        let header = Header {
+            format: FORMAT,
+            schema_version,
+            app_version: VERSION.to_owned(),
+        };
+        let partial =
+            TempFile::new(folder.join(format!(".mrkrabs-{}.partial", uuid::Uuid::now_v7())));
+        encrypt_into(&header, snapshot.path(), partial.path(), &passphrase)?;
+        let file_name = publish_without_overwrite(partial.path(), &folder)?;
+        Ok(BackupDto {
+            file_name,
+            schema_version,
+            app_version: VERSION.to_owned(),
+        })
+    }
+
+    /// Replaces the live database with the backup at `path` (REQ-904, REQ-905; DEC-903 Q7).
+    /// Any refusal leaves the live file byte-identical.
+    pub fn backup_restore(&mut self, input: BackupRestoreInput) -> Result<RestoreDto, ApiError> {
+        command("backup_restore", || {
+            let started = Instant::now();
+            let out = self.restore(input);
+            match &out {
+                Ok(dto) => tracing::info!(
+                    backup_schema_version = dto.backup_schema_version,
+                    schema_version = dto.schema_version,
+                    elapsed_ms = elapsed_ms(started),
+                    "backup restored"
+                ),
+                Err(e) => tracing::info!(code = ?e.code, "backup restore failed"),
+            }
+            out
+        })
+    }
+
+    fn restore(&mut self, input: BackupRestoreInput) -> Result<RestoreDto, ApiError> {
+        let BackupRestoreInput { path, passphrase } = input;
+        let passphrase = Passphrase::for_restore(passphrase);
+        let live = self
+            .store
+            .path()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| ApiError::validation("restore needs a file-backed database"))?;
+        let data_dir = self
+            .data_dir()
+            .ok_or_else(|| ApiError::internal("the database file has no folder"))?;
+
+        // 1. Header, then decrypt into a temp file beside the live one.
+        let file = File::open(&path).map_err(|_| {
+            ApiError::validation("the backup file cannot be read")
+                .with_field("path", "errors.field.notFound")
+        })?;
+        if !file.metadata().map_err(io_internal)?.is_file() {
+            return Err(invalid("not a backup file"));
+        }
+        let mut reader = BufReader::new(file);
+        let header = read_header(&mut reader)?;
+        let candidate =
+            TempFile::new(data_dir.join(format!("mrkrabs.restore-{}.tmp", uuid::Uuid::now_v7())));
+        decrypt_into(reader, candidate.path(), &passphrase)?;
+
+        // 2. Check and migrate the copy; the live database is not touched.
+        let backup_schema_version = check_and_migrate(candidate.path(), &header)?;
+
+        // 3. Swap: pre-restore copy, close, atomic rename, reopen.
+        let pre_restore = self.pre_restore_copy(&data_dir)?;
+        let candidate = candidate.keep();
+        self.swap_in(&live, &candidate, &data_dir.join(&pre_restore))?;
+        prune_pre_restore(&data_dir);
+        Ok(RestoreDto {
+            backup_schema_version,
+            schema_version: self.store.schema_version()?,
+            pre_restore_file_name: pre_restore,
+        })
+    }
+
+    fn data_dir(&self) -> Option<PathBuf> {
+        self.store
+            .path()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    }
+
+    /// A consistent copy of the live database as `mrkrabs.pre-restore-<UTC ms>.sqlite`.
+    fn pre_restore_copy(&self, data_dir: &Path) -> Result<String, ApiError> {
+        loop {
+            let now = jiff::Timestamp::now();
+            let name = format!(
+                "{PRE_RESTORE_PREFIX}{}{:03}Z.sqlite",
+                now.strftime("%Y%m%dT%H%M%S"),
+                now.subsec_millisecond()
+            );
+            let dest = data_dir.join(&name);
+            if !dest.exists() {
+                snapshot_into(&self.store, &dest)?;
+                return Ok(name);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Closes the live store, renames `candidate` over `live` and reopens. Should the reopen
+    /// fail, the pre-restore copy is put back and reopened.
+    fn swap_in(
+        &mut self,
+        live: &Path,
+        candidate: &Path,
+        pre_restore: &Path,
+    ) -> Result<(), ApiError> {
+        let candidate = TempFile::new(candidate.to_path_buf());
+        let old = std::mem::replace(&mut self.store, Store::open_in_memory()?);
+        let renamed = old
+            .close()
+            .map_err(|_| ApiError::internal("the database could not be closed"))
+            .and_then(|()| {
+                for side in ["-wal", "-shm"] {
+                    match fs::remove_file(with_suffix(live, side)) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(io_internal(e)),
+                    }
+                }
+                fs::rename(candidate.path(), live).map_err(io_internal)
+            });
+        if let Err(e) = renamed {
+            // Nothing was replaced: the live file is reopened as it is.
+            self.store = App::open(live)?.store;
+            return Err(e);
+        }
+        candidate.keep();
+        match App::open(live) {
+            Ok(app) => {
+                self.store = app.store;
+                Ok(())
+            }
+            Err(e) => {
+                tracing::error!(code = ?e.code, "reopen after restore failed; putting the pre-restore copy back");
+                fs::copy(pre_restore, live).map_err(io_internal)?;
+                self.store = App::open(live)?.store;
+                Err(ApiError::internal(
+                    "the restored database could not be opened",
+                ))
+            }
+        }
+    }
+}
+
+/// Encrypts `snapshot` with `passphrase` into `dest`, header first.
+fn encrypt_into(
+    header: &Header,
+    snapshot: &Path,
+    dest: &Path,
+    passphrase: &Passphrase,
+) -> Result<(), ApiError> {
+    let out = File::options()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map_err(io_internal)?;
+    let mut out = BufWriter::new(out);
+    out.write_all(MAGIC).map_err(io_internal)?;
+    serde_json::to_writer(&mut out, header).map_err(ApiError::internal)?;
+    out.write_all(b"\n").map_err(io_internal)?;
+    let encryptor = age::Encryptor::with_user_passphrase(passphrase.0.clone());
+    let mut writer = encryptor.wrap_output(out).map_err(io_internal)?;
+    io::copy(&mut File::open(snapshot).map_err(io_internal)?, &mut writer).map_err(io_internal)?;
+    let out = writer.finish().map_err(io_internal)?;
+    let file = out.into_inner().map_err(|e| io_internal(e.into_error()))?;
+    file.sync_all().map_err(io_internal)
+}
+
+/// Puts the finished `partial` file under the first free `mrkrabs-<local time>[-n].mrkbackup`
+/// name in `folder`: `create_new` claims the name (it fails rather than replace someone's file),
+/// then the rename replaces only that empty claim. No hard links, which exFAT/FAT drives lack.
+fn publish_without_overwrite(partial: &Path, folder: &Path) -> Result<String, ApiError> {
+    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+    for n in 1..1000u32 {
+        let name = if n == 1 {
+            format!("mrkrabs-{stamp}.mrkbackup")
+        } else {
+            format!("mrkrabs-{stamp}-{n}.mrkbackup")
+        };
+        let dest = folder.join(&name);
+        match File::options().write(true).create_new(true).open(&dest) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_internal(e)),
+        }
+        return match fs::rename(partial, &dest) {
+            Ok(()) => Ok(name),
+            Err(e) => {
+                let _ = fs::remove_file(&dest);
+                Err(io_internal(e))
+            }
+        };
+    }
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "no free backup file name in the folder",
+    ))
+}
+
+/// Reads the magic line and the JSON header (format v1 only).
+fn read_header(reader: &mut impl Read) -> Result<Header, ApiError> {
+    let mut magic = [0u8; MAGIC.len()];
+    reader
+        .read_exact(&mut magic)
+        .map_err(|_| invalid("not a backup file"))?;
+    if magic != MAGIC {
+        return Err(invalid("not a backup file"));
+    }
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        reader
+            .read_exact(&mut byte)
+            .map_err(|_| invalid("the backup header is cut off"))?;
+        if byte[0] == b'\n' {
+            break;
+        }
+        line.push(byte[0]);
+        if line.len() > HEADER_MAX {
+            return Err(invalid("the backup header is too long"));
+        }
+    }
+    #[derive(Deserialize)]
+    struct Format {
+        format: u32,
+    }
+    let Format { format } =
+        serde_json::from_slice(&line).map_err(|_| invalid("unreadable backup header"))?;
+    if format > FORMAT {
+        return Err(too_new());
+    }
+    if format != FORMAT {
+        return Err(invalid("unknown backup format"));
+    }
+    let header: Header =
+        serde_json::from_slice(&line).map_err(|_| invalid("unreadable backup header"))?;
+    if header.schema_version > Store::latest_version() {
+        return Err(too_new());
+    }
+    Ok(header)
+}
+
+/// Decrypts the age stream into a new file at `dest`. Any failure — wrong passphrase, a
+/// truncated or tampered stream — is `BACKUP_PASSPHRASE` (DEC-903: indistinguishable).
+fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Result<(), ApiError> {
+    let decryptor = age::Decryptor::new(reader).map_err(|_| passphrase_error())?;
+    let identity = age::scrypt::Identity::new(passphrase.0.clone());
+    let mut stream = decryptor
+        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+        .map_err(|_| passphrase_error())?;
+    let out = File::options()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map_err(io_internal)?;
+    let mut out = BufWriter::new(out);
+    io::copy(&mut stream, &mut out).map_err(|_| passphrase_error())?;
+    let file = out.into_inner().map_err(|e| io_internal(e.into_error()))?;
+    file.sync_all().map_err(io_internal)
+}
+
+/// Checks the decrypted copy and migrates it to the latest schema; returns its schema version
+/// as it was in the backup.
+fn check_and_migrate(candidate: &Path, header: &Header) -> Result<u32, ApiError> {
+    let mut magic = [0u8; SQLITE_MAGIC.len()];
+    let is_sqlite = File::open(candidate)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && magic == SQLITE_MAGIC;
+    if !is_sqlite {
+        return Err(invalid("the backup does not hold a database"));
+    }
+    let mut store =
+        Store::open(candidate).map_err(|_| invalid("the backup database cannot be opened"))?;
+    let version = store
+        .schema_version()
+        .map_err(|_| invalid("the backup database cannot be read"))?;
+    if version > Store::latest_version() {
+        return Err(too_new());
+    }
+    if version != header.schema_version {
+        return Err(invalid("the backup header does not match its database"));
+    }
+    if !store.integrity_ok().unwrap_or(false) {
+        return Err(invalid("the backup database is damaged"));
+    }
+    if store
+        .foreign_key_violations()
+        .map_err(|_| invalid("the backup database cannot be read"))?
+        > 0
+    {
+        return Err(invalid("the backup database has broken references"));
+    }
+    // ADR-0002: a Mr Krabs database never holds triggers or views.
+    if store
+        .sql_logic_object_count()
+        .map_err(|_| invalid("the backup database cannot be read"))?
+        > 0
+    {
+        return Err(invalid("the backup database holds triggers or views"));
+    }
+    store
+        .migrate()
+        .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
+    store
+        .close()
+        .map_err(|_| invalid("the backup database cannot be closed"))?;
+    Ok(version)
+}
+
+/// Keeps the newest [`PRE_RESTORE_KEEP`] pre-restore copies; best effort.
+fn prune_pre_restore(data_dir: &Path) {
+    let Ok(entries) = fs::read_dir(data_dir) else {
+        return;
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(PRE_RESTORE_PREFIX) && n.ends_with(".sqlite"))
+        .collect();
+    names.sort_unstable();
+    let excess = names.len().saturating_sub(PRE_RESTORE_KEEP);
+    for name in &names[..excess] {
+        if fs::remove_file(data_dir.join(name)).is_err() {
+            tracing::warn!("an old pre-restore copy could not be removed");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F4: SQLite's VACUUM INTO error names its target file; the error that leaves must not.
+    #[test]
+    fn a_failed_snapshot_names_no_path() {
+        let store = Store::open_in_memory().unwrap();
+        let dest = Path::new("/nonexistent-b1-folder/inner/copy.sqlite");
+        let e = snapshot_into(&store, dest).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert!(
+            !e.message.contains("nonexistent-b1-folder"),
+            "path leaked: {}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn passphrase_needs_eight_unicode_scalar_values() {
+        assert!(Passphrase::for_backup("ñ".repeat(7)).is_err());
+        assert!(Passphrase::for_backup("ñ".repeat(8)).is_ok());
+        let e = Passphrase::for_backup("short".into()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation);
+        assert_eq!(
+            e.fields.unwrap()["passphrase"],
+            "errors.field.passphraseTooShort"
+        );
+    }
+
+    #[test]
+    fn passphrase_is_never_printed() {
+        let p = Passphrase::for_backup("correct horse battery".into()).unwrap();
+        assert_eq!(format!("{p:?}"), "Passphrase(..)");
+        let input = BackupCreateInput {
+            folder: "/secret/folder".into(),
+            passphrase: "correct horse battery".into(),
+        };
+        let shown = format!("{input:?}");
+        assert!(!shown.contains("correct horse") && !shown.contains("/secret/folder"));
+    }
+
+    #[test]
+    fn header_refuses_other_files_and_newer_formats() {
+        let read = |bytes: &[u8]| read_header(&mut &bytes[..]).map(|h| h.schema_version);
+        assert_eq!(
+            read(b"%PDF-1.7").unwrap_err().code,
+            ErrorCode::BackupInvalid
+        );
+        assert_eq!(
+            read(b"mrkrabs-backup\nnot json\n").unwrap_err().code,
+            ErrorCode::BackupInvalid
+        );
+        assert_eq!(
+            read(b"mrkrabs-backup\n{\"format\":2}\n").unwrap_err().code,
+            ErrorCode::BackupTooNew
+        );
+        let latest = Store::latest_version();
+        let newer = format!(
+            "mrkrabs-backup\n{{\"format\":1,\"schemaVersion\":{},\"appVersion\":\"9\"}}\n",
+            latest + 1
+        );
+        assert_eq!(
+            read(newer.as_bytes()).unwrap_err().code,
+            ErrorCode::BackupTooNew
+        );
+        let ok = format!(
+            "mrkrabs-backup\n{{\"format\":1,\"schemaVersion\":{latest},\"appVersion\":\"9\"}}\n"
+        );
+        assert_eq!(read(ok.as_bytes()).unwrap(), latest);
+    }
+}

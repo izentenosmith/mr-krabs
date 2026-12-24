@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { useTxDialogData } from "@/features/transactions/useTxDialogData";
-import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { answerCopyKey, errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { focusPageTitle, takeTitleFocusRequest } from "@/lib/page-focus";
 
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -33,6 +33,7 @@ import { Loading, Section } from "./Section";
 import { SinceLastRunList } from "./SinceLastRunList";
 import { SuggestionsList } from "./SuggestionsList";
 import { accountText } from "./text";
+import { useFocusRest } from "./useFocusRest";
 
 type Editor = { source: EditorSource; opener: HTMLElement };
 type Confirm = { rule: RecurringRuleDto; opener: HTMLElement };
@@ -75,7 +76,7 @@ function useRefetchFailureToast(qs: UseQueryResult[], quiet: boolean) {
 /** An action outside a form failed (MASTER §7.2): the not-available toast, else its error copy. */
 function actionErrorToast(t: TFunction, raw: unknown) {
   if (isNotImplemented(raw)) notAvailableToast(t);
-  else toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+  else toast.error(t(answerCopyKey(raw)));
 }
 
 /** pages/recurring.md: Recurrentes — since last run, rules and detection (REQ-52). */
@@ -86,6 +87,8 @@ export function RecurringPage() {
   const rules = useQuery(rulesQuery);
   const since = useQuery(sinceLastRunQuery);
   const txData = useTxDialogData();
+  // M3: the members Registrar names a shared rule's weights with (DEC-263); none while app_bootstrap waits.
+  const members = txData.household.status === "ready" ? txData.household.members : undefined;
 
   const title = useRef<HTMLHeadingElement>(null);
   const newRule = useRef<HTMLButtonElement>(null);
@@ -110,7 +113,7 @@ export function RecurringPage() {
     // After Radix's own close focus (it restores in a timeout too, F15).
     setTimeout(() => {
       const active = document.activeElement;
-      // The page title is where focus rests when the opener is gone (restAfterClose, R11 d).
+      // The page title is where focus rests when the opener is gone (useFocusRest, R11 d).
       const untouched =
         !active || active === document.body || active === opener || active === title.current || !active.isConnected;
       if (!untouched) return; // the user moved focus meanwhile (R10)
@@ -134,15 +137,6 @@ export function RecurringPage() {
   const revealSince = useRef<(index: number) => boolean>(null);
   const latest = useRef({ rules: rules.data, since: since.data });
   latest.current = { rules: rules.data, since: since.data };
-  /** A dialog closed: focus rests on its opener while the refetch runs, or the page title if the
-   *  opener is gone (R6, R11 d); after Radix's own close focus, which runs in a timeout. */
-  const restAfterClose = (opener: HTMLElement) =>
-    setTimeout(() => {
-      const active = document.activeElement;
-      if (active && active !== document.body && active.isConnected) return; // the user moved it
-      if (opener.isConnected) opener.focus();
-      else focusPageTitle();
-    }, 0);
   const primaryOrTitle = () => (newRule.current && !newRule.current.disabled ? newRule.current : title.current);
 
   // ---- dialogs ----
@@ -151,6 +145,16 @@ export function RecurringPage() {
   const [occurrenceDialog, setOccurrenceDialog] = useState<OccurrenceDialog | null>(null);
   const occurrenceWriting = useRef(false);
   useRefetchFailureToast([rules, since], !!occurrenceDialog);
+  const refetching = useCallback(
+    () => qc.isFetching({ queryKey: rulesQuery.queryKey }) + qc.isFetching({ queryKey: sinceLastRunQuery.queryKey }) > 0,
+    [qc],
+  );
+  const focusRest = useFocusRest(
+    [editor?.opener, confirm?.opener, occurrenceDialog?.opener],
+    { rules: rules.data, since: since.data, settled },
+    refetching,
+  );
+  const { restOn } = focusRest;
 
   const ruleById = useMemo(() => new Map(rules.data?.map((r) => [r.id, r]) ?? []), [rules.data]);
   const accountsTextOf = useCallback(
@@ -326,7 +330,6 @@ export function RecurringPage() {
     const done = async (message?: string) => {
       setOccurrenceDialog(null);
       occurrenceWriting.current = false; // answered: R5 holds only while the write is in flight
-      restAfterClose(opener);
       if (message) toast.error(message);
       // An error answer already refetched the list (answers 1–3): only the rules are left. A
       // write that made a transaction refreshes every read it touched, the recurring ones too.
@@ -355,7 +358,7 @@ export function RecurringPage() {
       ]);
       if (error.code === "NOT_FOUND") return await done(t("recurring.postDialog.notPending"));
       if (fresh.data && !fresh.data.some((o) => occurrenceId(o) === id)) {
-        return await done(t(errorCopyKey("VALIDATION")));
+        return await done(t(answerCopyKey(raw)));
       }
       throw raw;
     } finally {
@@ -376,7 +379,7 @@ export function RecurringPage() {
       : { status: "loading" };
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-6" onFocus={focusRest.onFocus}>
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("recurring.title")}
@@ -472,7 +475,9 @@ export function RecurringPage() {
           source={editor.source}
           accounts={txData.accountOptions}
           categories={txData.categories}
+          household={txData.household}
           onCancel={cancelEditor}
+          onCloseAutoFocus={restOn(editor.opener)}
           onSubmit={saveRule}
           onDelete={
             editor.source.type === "rule"
@@ -489,6 +494,7 @@ export function RecurringPage() {
           submitLabel={t("recurring.deleteDialog.submit")}
           destructive
           onCancel={cancelDelete}
+          onCloseAutoFocus={restOn(confirm.opener)}
           onConfirm={confirmDelete}
         />
       )}
@@ -496,8 +502,11 @@ export function RecurringPage() {
         <PostDialog
           occurrence={occurrenceDialog.occurrence}
           accountsText={accountsTextOf(occurrenceDialog.occurrence.ruleId)}
+          split={ruleById.get(occurrenceDialog.occurrence.ruleId)?.split}
+          members={members}
           candidates={candidatesState}
           onCancel={cancelOccurrence}
+          onCloseAutoFocus={restOn(occurrenceDialog.opener)}
           onPost={(amount, date) =>
             occurrenceWrite(
               () =>
@@ -533,6 +542,7 @@ export function RecurringPage() {
           cancelLabel={t("recurring.skipDialog.cancel")}
           submitLabel={t("recurring.skipDialog.submit")}
           onCancel={cancelOccurrence}
+          onCloseAutoFocus={restOn(occurrenceDialog.opener)}
           onConfirm={() =>
             occurrenceWrite(
               () =>

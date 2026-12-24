@@ -122,6 +122,7 @@ mod tests {
                 AccountInfo {
                     currency: c.code,
                     archived: false,
+                    app_owned: false,
                 },
             );
         }

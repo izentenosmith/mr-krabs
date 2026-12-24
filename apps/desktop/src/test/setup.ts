@@ -29,3 +29,6 @@ globalThis.ResizeObserver ??= class {
 Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
+
+// jsdom starts from an empty document; mirror index.html's <title> so axe's document-title holds.
+document.title = "Mr Krabs";

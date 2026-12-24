@@ -8,16 +8,17 @@ use std::collections::BTreeMap;
 use mrk_domain::card::{
     self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
 };
-use mrk_domain::{LegStatus, Posting, validate_balanced, validate_civil_date};
+use mrk_domain::{EntryKind, LegStatus, Posting, validate_balanced, validate_civil_date};
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
 use crate::api::{
     AccountKind, BudgetMode, CardCycleDto, CardLimitState, CardPlanDto, CardSectionDto,
-    CardSectionState, CardSummaryDto, CardSummaryQuery, ExcludedDto, InstallmentDto,
+    CardSectionState, CardSummaryDto, CardSummaryQuery, ConvertedDto, ExcludedDto, InstallmentDto,
     InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
-    MoneyInput, PercentDto, TxDetailDto, TxKind,
+    MoneyInput, PercentDto, TxDetailDto, TxKind, UpcomingCardDueDto, UpcomingInstallmentDto,
 };
+use crate::shares::{insert_shares, split_error};
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
     posting_row, wire,
@@ -65,37 +66,60 @@ impl App {
                 .chain(section.iter().map(|s| s.id.clone()))
                 .collect();
             let book = CardBook::load(self, &ids, &as_of)?;
-            let (used, closed, open) = book.part(&card, days, &as_of)?;
+            let (mut used, closed, open) = book.part(&card, days, &as_of)?;
             let currency = currency_code(&card.currency_code)?;
-            let available = card
-                .credit_limit_minor
-                .map(|limit| Money::new(limit, currency).checked_sub(used))
-                .transpose()
-                .map_err(ApiError::internal)?
-                .map(MoneyDto::from_money);
-            let mut excluded = Vec::new();
+            let (mut excluded, mut converted) = (Vec::new(), Vec::new());
             let linked = match &section {
                 Some(s) => {
-                    let (used, closed, open) = book.part(s, days, &as_of)?;
+                    let (section_used, closed, open) = book.part(s, days, &as_of)?;
+                    // The section counts in `used` converted at the latest rate on or before
+                    // today (DEC-102 Q4, cards.md), into the card's own currency; a section
+                    // with no legs has nothing to convert.
                     let count = book.legs_of(&s.id, &as_of).len();
+                    let today = self.today()?.to_string();
+                    let in_card = if count == 0 {
+                        Some(Money::zero(currency))
+                    } else {
+                        self.rates()?
+                            .convert(section_used, currency, &today)
+                            .map_err(ApiError::internal)?
+                    };
+                    let state = match in_card {
+                        Some(amount) => {
+                            used = used.checked_add(amount).map_err(ApiError::internal)?;
+                            CardSectionState::Included
+                        }
+                        None => CardSectionState::NoRate,
+                    };
                     if count > 0 {
-                        excluded.push(ExcludedDto {
-                            currency: s.currency_code.clone(),
-                            count: u32::try_from(count).unwrap_or(u32::MAX),
-                        });
+                        let (currency, count) = (
+                            s.currency_code.clone(),
+                            u32::try_from(count).unwrap_or(u32::MAX),
+                        );
+                        match state {
+                            CardSectionState::Included => {
+                                converted.push(ConvertedDto { currency, count });
+                            }
+                            _ => excluded.push(ExcludedDto { currency, count }),
+                        }
                     }
                     Some(CardSectionDto {
                         account_id: s.id.clone(),
                         currency: s.currency_code.clone(),
-                        // Counted in `used` once FX conversion lands (F2).
-                        state: CardSectionState::NotIncluded,
-                        used: MoneyDto::from_money(used),
+                        state,
+                        used: MoneyDto::from_money(section_used),
                         closed,
                         open,
                     })
                 }
                 None => None,
             };
+            let available = card
+                .credit_limit_minor
+                .map(|limit| Money::new(limit, currency).checked_sub(used))
+                .transpose()
+                .map_err(ApiError::internal)?
+                .map(MoneyDto::from_money);
             let (used_share, limit_state) = match card.credit_limit_minor {
                 Some(limit) => {
                     let (share, state) = card::limit_use(used, Money::new(limit, currency));
@@ -126,7 +150,7 @@ impl App {
                 open,
                 linked,
                 excluded,
-                converted: Vec::new(),
+                converted,
                 plans: book.pending_plans(self, days, &as_of)?,
             })
         })
@@ -207,6 +231,22 @@ impl App {
                 "the card is archived",
             ));
         }
+        // A shared purchase (C0b, D0 Q-4): its members' shares sum to the card leg, price
+        // plus interest, so a friend cannot take a part of it here.
+        let split = match &input.split {
+            Some(split) => {
+                let (payer, planned) =
+                    self.plan_split(&c.card, EntryKind::Expense, c.plan.total, split)?;
+                if !planned.external_total.is_zero() {
+                    return Err(split_error(
+                        "notWithInstallments",
+                        "an installment purchase is shared between members only",
+                    ));
+                }
+                Some((payer, planned.shares))
+            }
+            None => None,
+        };
         let budget_mode = match input.budget_mode {
             Some(m) => m,
             None => self.household_budget_mode()?,
@@ -242,9 +282,12 @@ impl App {
             kind: INSTALLMENT_PURCHASE.into(),
             description: description.unwrap_or_default(),
             memo: memo.unwrap_or_default(),
+            payer_member_id: split.as_ref().map(|(payer, _)| payer.clone()),
+            attributed_member_id: None,
             deleted: false,
             // An installment purchase never pays a recurring occurrence (M4).
             recurring_rule_id: None,
+            recurring_date: None,
         };
         // In order: the account leg, the price leg, then the interest leg; ids are UUIDv7, so
         // id order tells the price leg from the interest leg (also in the same category).
@@ -272,6 +315,9 @@ impl App {
                 w.insert_installment(i, vis)?;
             }
             w.insert_installment_entry(&entry, &plan.id, &rows, vis)?;
+            if let Some((_, shares)) = &split {
+                insert_shares(w, &entry.id, shares, vis)?;
+            }
             // Every balance must stay representable (as `ensure_balances`).
             self.balances().map(|_| ())
         })?;
@@ -326,6 +372,16 @@ impl App {
             status: crate::transactions::status_of(parts.account)?,
             deleted: entry.deleted,
             recurring_rule_id: None,
+            payer_member_id: entry.payer_member_id.clone(),
+            attributed_member_id: None,
+            split: self.split_dto(
+                &self.shares_of(&entry.id)?,
+                total,
+                entry.payer_member_id.as_deref(),
+            )?,
+            is_settlement: false,
+            reimbursed_participant_id: None,
+            refund_reopens_date: false,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),
@@ -429,16 +485,89 @@ impl App {
 
     /// A card's statement and due days; a linked section uses its card's (one statement).
     fn card_days(&self, card: &AccountRow) -> Result<Option<CardDays>, ApiError> {
-        let parent = self
-            .store
-            .accounts()?
-            .into_iter()
-            .find(|a| a.linked_account_id.as_deref() == Some(card.id.as_str()));
-        let owner = parent.as_ref().unwrap_or(card);
-        match (owner.statement_day, owner.due_day) {
-            (Some(s), Some(d)) => Ok(Some(CardDays::new(s, d).map_err(ApiError::internal)?)),
-            _ => Ok(None),
+        days_of(card_owner(card, &self.store.accounts()?))
+    }
+
+    /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's next
+    /// payment with what is left to pay, older debt included, listed while it is above 0, and each
+    /// installment whose due date falls in the horizon, saying whether its card's payment is
+    /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
+    /// has no due date: neither is listed. An archived card takes no payment, so it is left out
+    /// (DEC-135); a card and its linked section each go by their own state.
+    pub(crate) fn upcoming_cards(
+        &self,
+        today: &str,
+        end: &str,
+    ) -> Result<(Vec<UpcomingCardDueDto>, Vec<UpcomingInstallmentDto>), ApiError> {
+        let accounts = self.store.accounts()?;
+        let card_kind = wire(AccountKind::CreditCard);
+        let cards: Vec<&AccountRow> = accounts
+            .iter()
+            .filter(|a| a.kind == card_kind && !a.is_archived)
+            .collect();
+        let ids: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
+        let book = CardBook::load(self, &ids, today)?;
+        let mut dues = Vec::new();
+        let mut installments = Vec::new();
+        for card in cards {
+            let owner = card_owner(card, &accounts);
+            let Some(days) = days_of(owner)? else {
+                continue;
+            };
+            let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
+            let billed = book.billed(card, &cycle, today)?;
+            let left = book.left_to_pay(card, &cycle, today)?;
+            if cycle.due.as_str() <= end && left.minor > 0 {
+                dues.push(UpcomingCardDueDto {
+                    date: cycle.due,
+                    account_id: card.id.clone(),
+                    account_name: card.name.clone(),
+                    card_id: owner.id.clone(),
+                    billed: MoneyDto::from_money(billed),
+                    left_to_pay: MoneyDto::from_money(left),
+                });
+            }
+            for (plan, entry_id) in book.plans.iter().filter(|(p, _)| p.account_id == card.id) {
+                let mut due = Vec::new();
+                for i in book.installments.iter().filter(|i| i.plan_id == plan.id) {
+                    let date = days.due_in(&i.due_month).map_err(ApiError::internal)?;
+                    if today <= date.as_str() && date.as_str() <= end {
+                        due.push((date, i));
+                    }
+                }
+                if due.is_empty() {
+                    continue;
+                }
+                let currency = currency_code(&plan.currency_code)?;
+                let description = self
+                    .store
+                    .entry(entry_id)?
+                    .ok_or_else(|| ApiError::internal("missing purchase entry"))?
+                    .description;
+                for (date, i) in due {
+                    installments.push(UpcomingInstallmentDto {
+                        date,
+                        plan_id: plan.id.clone(),
+                        entry_id: entry_id.clone(),
+                        description: description.clone(),
+                        account_id: card.id.clone(),
+                        account_name: card.name.clone(),
+                        card_id: owner.id.clone(),
+                        number: u8::try_from(i.number).map_err(ApiError::internal)?,
+                        installments: u8::try_from(plan.installments)
+                            .map_err(ApiError::internal)?,
+                        amount: MoneyDto::from_money(Money::new(i.amount_minor, currency)),
+                        payment_listed: false,
+                    });
+                }
+            }
         }
+        for i in &mut installments {
+            i.payment_listed = dues
+                .iter()
+                .any(|d| d.account_id == i.account_id && d.date == i.date);
+        }
+        Ok((dues, installments))
     }
 
     fn check_plan(&self, input: &PlanInput<'_>) -> Result<CheckedPlan, ApiError> {
@@ -677,6 +806,27 @@ impl CardBook {
             .collect()
     }
 
+    /// What `cycle` bills on an account on `as_of` (DEC-102 Q4, DEC-132).
+    fn billed(&self, account: &AccountRow, cycle: &Cycle, as_of: &str) -> Result<Money, ApiError> {
+        let currency = currency_code(&account.currency_code)?;
+        let legs = self.legs_of(&account.id, as_of);
+        card::billed(cycle, &legs, &self.due_of(&account.id)?, as_of, currency)
+            .map_err(ApiError::internal)
+    }
+
+    /// What is left to pay on `today` of an account's statements up to `cycle` (DEC-133).
+    fn left_to_pay(
+        &self,
+        account: &AccountRow,
+        cycle: &Cycle,
+        today: &str,
+    ) -> Result<Money, ApiError> {
+        let currency = currency_code(&account.currency_code)?;
+        let legs = self.legs_of(&account.id, today);
+        card::left_to_pay(cycle, &legs, &self.due_of(&account.id)?, today, currency)
+            .map_err(ApiError::internal)
+    }
+
     /// Used, closed cycle and open cycle of one account on `as_of`.
     fn part(
         &self,
@@ -690,9 +840,8 @@ impl CardBook {
         let Some(days) = days else {
             return Ok((used, None, None));
         };
-        let due = self.due_of(&account.id)?;
         let cycle = |c: Cycle| -> Result<CardCycleDto, ApiError> {
-            let billed = card::billed(&c, &legs, &due, currency).map_err(ApiError::internal)?;
+            let billed = self.billed(account, &c, as_of)?;
             Ok(CardCycleDto {
                 from: c.from,
                 to: c.to,
@@ -761,6 +910,23 @@ impl CardBook {
             ))
         });
         Ok(out)
+    }
+}
+
+/// The card whose page and days an account goes by: the CLP card a linked section belongs
+/// to, else the account itself.
+fn card_owner<'a>(card: &'a AccountRow, accounts: &'a [AccountRow]) -> &'a AccountRow {
+    accounts
+        .iter()
+        .find(|a| a.linked_account_id.as_deref() == Some(card.id.as_str()))
+        .unwrap_or(card)
+}
+
+/// A card's statement and due days, if both are set.
+fn days_of(owner: &AccountRow) -> Result<Option<CardDays>, ApiError> {
+    match (owner.statement_day, owner.due_day) {
+        (Some(s), Some(d)) => Ok(Some(CardDays::new(s, d).map_err(ApiError::internal)?)),
+        _ => Ok(None),
     }
 }
 

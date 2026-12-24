@@ -14,6 +14,9 @@ import {
 } from "@mr-krabs/api-client";
 
 import { launchBanner } from "@/features/recurring/bannerState";
+import i18n from "@/i18n";
+import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -77,6 +80,7 @@ function rule(over: Partial<RecurringRuleDto> = {}): RecurringRuleDto {
     currency: "CLP",
     description: "Arriendo",
     lastPaid: null,
+    split: null,
     ...over,
   };
 }
@@ -158,9 +162,21 @@ const candidate: TxRowDto = {
   amount: money("-$58.200"),
   status: "cleared",
   installments: null,
+  payerMemberId: null,
+  attributedMemberId: null,
+  isShared: false,
+  myShare: null,
+  isSettlement: false,
 };
 
 /** A small stateful fake of R1: rules and pending occurrences. */
+/** `report_upcoming` answering the next occurrence of each rule, in order. */
+const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
+  excluded: [],
+  converted: [],
+  items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
+});
+
 let rules: RecurringRuleDto[];
 let pending: OccurrenceDto[];
 
@@ -480,6 +496,19 @@ describe("editor details (AC3, AC4)", () => {
     expect(api.recurring.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: "r-pay" }));
   });
 
+  it.each([
+    [{ kind: "errors.field.mismatch" }, "No corresponde a los campos elegidos; elige otro tipo"],
+    [{ startDate: "errors.field.noLaterOccurrence" }, "La regla no tiene más fechas; revisa la próxima fecha y la frecuencia"],
+  ])("DEC-127: the editor shows %o under its field with its own copy", async (fields, text) => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Sueldo" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", fields));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    expect(within(dialog).queryByText("Revisa los datos ingresados.")).not.toBeInTheDocument();
+  });
+
   it("deletes from the row menu; focus goes to the next rule's name", async () => {
     await page();
     const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Arriendo" });
@@ -535,7 +564,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     items: [
       { type: "occurrence", ...occ(rule(), "2026-11-05", { overdue: true }) },
       { type: "occurrence", ...occ(salary, "2026-12-20", { windowEnd: "2026-12-25" }) },
-      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", billed: money("$412.300") },
+      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$500.000"), leftToPay: money("$412.300") },
       {
         type: "installment",
         date: "2026-12-15",
@@ -544,9 +573,11 @@ describe("Resumen 'Próximos' (AC10)", () => {
         description: "Refrigerador",
         accountId: "card-1",
         accountName: "Visa Banco",
+        cardId: "card-1",
         number: 3,
         installments: 6,
         amount: money("$104.500"),
+        paymentListed: true,
       },
       ...Array.from({ length: n }, (_, i) => ({ type: "occurrence" as const, ...occ(light, `2027-01-${String(10 + i)}`) })),
     ],
@@ -557,7 +588,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     renderApp("/");
     const card = await screen.findByRole("region", { name: "Próximos" });
     expect(await within(card).findByText("Atrasado")).toBeInTheDocument();
-    expect(api.report.upcoming).toHaveBeenCalledWith({ days: 30 });
+    expect(api.report.upcoming).toHaveBeenCalledWith({ days: 30, view: "combined" });
     expect(within(card).getByText("20–25 dic")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Visa Banco — pago" })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Refrigerador 3 de 6" })).toBeInTheDocument();
@@ -566,6 +597,15 @@ describe("Resumen 'Próximos' (AC10)", () => {
     expect(within(card).getAllByRole("listitem").filter((li) => li.querySelector("[data-upcoming]"))).toHaveLength(8);
     expect(within(card).getByText("y 2 más")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Ver recurrentes" })).toBeInTheDocument();
+  });
+
+  it("P1b (DEC-126): a card payment shows what is left to pay, not its billed amount", async () => {
+    api.report.upcoming.mockResolvedValue(upcoming(0));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const row = (await within(card).findByRole("link", { name: "Visa Banco — pago" })).closest("li")!;
+    expect(within(row).getByText("$412.300")).toBeInTheDocument();
+    expect(within(card).queryByText("$500.000")).not.toBeInTheDocument();
   });
 
   it("not available (P1 not merged): the Hourglass block in the card; empty: its line", async () => {
@@ -595,8 +635,32 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     const dialog = await openPost();
     fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
-    expect(await within(dialog).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    // DEC-127: notCandidate reads as its own copy, not the generic VALIDATION one.
+    expect(
+      await within(dialog).findByText(
+        "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Revisa los datos ingresados.")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Ese movimiento ya está vinculado. Elige otro.")).not.toBeInTheDocument();
+  });
+
+  it("D1 F1: a Vincular notCandidate whose refetch drops the candidate shows the answer's copy, not 'ya no está disponible'", async () => {
+    api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
+    await page();
+    const dialog = await openPost();
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    expect(
+      await within(dialog).findByText(
+        "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
+      ),
+    ).toBeInTheDocument();
+    // The group falls back to a new entry once the refetch drops the candidate (it answers after
+    // the message), and the answer's message stays.
+    expect(await within(dialog).findByRole("button", { name: "Registrar" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("Ese movimiento ya no está disponible.")).not.toBeInTheDocument();
   });
 
   it("F6: after NOT_FOUND the dialog stays open and locked until the list refetch answers, then closes", async () => {
@@ -611,7 +675,8 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    // Locked by aria-disabled, never the native disabled that drops focus (R4, DEC-115).
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveAttribute("aria-disabled", "true");
     api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve([...pending]));
     await act(async () => answer());
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -743,6 +808,30 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(toastSpy.error).toHaveBeenCalledWith("Revisa los datos ingresados.");
   });
 
+  it("DEC-127: a VALIDATION naming its field's code closes Registrar with that code's copy as the toast", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockImplementationOnce(() => {
+      pending = pending.slice(1);
+      return Promise.reject(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSpy.error).toHaveBeenCalledWith("Primero registra u omite la fecha pendiente más antigua de esta regla");
+  });
+
+  it("DEC-127: a VALIDATION naming a field the dialog lacks shows that code's copy as the form message", async () => {
+    await page();
+    const dialog = await openPost(0);
+    api.recurring.post.mockRejectedValueOnce(
+      new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.noLaterOccurrence" }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(
+      await within(dialog).findByText("La regla no tiene más fechas; revisa la próxima fecha y la frecuencia"),
+    ).toBeInTheDocument();
+  });
+
   it("AC6: another VALIDATION stays as the form message; NOT_IMPLEMENTED says not available", async () => {
     await page();
     const dialog = await openPost(0);
@@ -759,8 +848,12 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     const dialog = await openPost(0);
     api.recurring.post.mockImplementationOnce(() => new Promise(() => {}));
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled());
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    // Locked by aria-disabled, never the native disabled that drops focus (R4, DEC-115).
+    await waitFor(() => expect(cancel).toHaveAttribute("aria-disabled", "true"));
     fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(cancel);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
@@ -777,6 +870,44 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument();
   });
 
+  it("D1 F17: a Registrar VALIDATION message does not hide a later candidate-gone (only a Vincular answer's refetch keeps it)", async () => {
+    const qc = testQueryClient();
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+    renderApp("/recurring", qc);
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    const dialog = await openPost(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(
+      await within(dialog).findByText("Primero registra u omite la fecha pendiente más antigua de esta regla"),
+    ).toBeInTheDocument();
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    api.recurring.candidates.mockResolvedValue([]);
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
+    expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
+  });
+
+  it("D1 F17: after a Vincular answer, choosing another candidate that later disappears says it is gone", async () => {
+    const qc = testQueryClient();
+    const other = { ...candidate, id: "tx-enel-2", date: "2026-11-14", description: "ENEL OTRO" };
+    api.recurring.candidates.mockResolvedValue([candidate, other]);
+    api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
+    renderApp("/recurring", qc);
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    const dialog = await openPost(1);
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
+    expect(
+      await within(dialog).findByText(
+        "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByLabelText("14 nov · ENEL OTRO · -$58.200"));
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
+    expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
+  });
+
   it("AC7: Omitir NOT_FOUND closes with its toast", async () => {
     await page();
     fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
@@ -785,6 +916,84 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toastSpy.error).toHaveBeenCalledWith("Esta fecha ya no está pendiente.");
+  });
+
+  it("DEC-127: an Omitir VALIDATION that keeps the occurrence shows its code's copy as the form message", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.skip.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    expect(
+      await within(dialog).findByText("Primero registra u omite la fecha pendiente más antigua de esta regla"),
+    ).toBeInTheDocument();
+  });
+
+  it("DEC-127: a Buscar patrones invalidRange reads as its own toast", async () => {
+    api.recurring.detect.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { from: "errors.field.invalidRange" }));
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await waitFor(() =>
+      expect(toastSpy.error).toHaveBeenCalledWith("La fecha de inicio es posterior a la de término; elige otra"),
+    );
+  });
+
+  it("D1 F4: rangeOrder shows under Mínimo with its own copy", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { "amount.min": "errors.field.rangeOrder" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    const text = await within(dialog).findByText("El mínimo es mayor que el máximo; corrige uno de los dos");
+    expect(within(dialog).getByLabelText("Mínimo")).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByLabelText("Mínimo").getAttribute("aria-describedby")).toContain(text.closest("[id]")!.id);
+  });
+
+  it("X-113: a refused save scrolls the first field with an error into view, message included; focus stays on Guardar", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    const message = "El mínimo es mayor que el máximo; corrige uno de los dos";
+    const shown: { text: string | null; hasInput: boolean }[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push({ text: this.textContent, hasInput: this.contains(within(dialog).getByLabelText("Mínimo")) });
+    });
+    try {
+      const save = within(dialog).getByRole("button", { name: "Guardar" });
+      act(() => save.focus());
+      for (const times of [1, 2]) {
+        // The same refusal twice: the user may have scrolled away between them.
+        api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { "amount.min": "errors.field.rangeOrder" }));
+        fireEvent.click(save);
+        await waitFor(() => expect(shown).toHaveLength(times));
+        expect(shown.at(-1)!.text).toContain(message);
+        expect(shown.at(-1)!.hasInput).toBe(true);
+        expect(save).toHaveFocus();
+      }
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  it("D1 F4: in English, a form-level message and a toast read the code's en copy", async () => {
+    act(() => chooseLanguage("en")); // a device choice: bootstrap would re-apply the household es-CL
+    try {
+      api.recurring.detect.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { from: "errors.field.invalidRange" }));
+      renderApp("/recurring");
+      await screen.findByRole("heading", { level: 2, name: "Recurring" });
+      fireEvent.click(screen.getByRole("button", { name: "Find patterns" }));
+      await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith("The start date is after the end date; choose another"));
+      const since = screen.getByRole("region", { name: "Since last time" });
+      fireEvent.click((await within(since).findAllByRole("button", { name: "Skip" }))[0]!);
+      const dialog = await screen.findByRole("dialog");
+      api.recurring.skip.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Skip" }));
+      expect(await within(dialog).findByText("First record or skip this rule's oldest pending date")).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem("mrk.uiLanguage");
+      loadLanguagePreference(); // no device choice again
+      await act(() => i18n.changeLanguage("es-CL"));
+    }
   });
 
   it("AC8: Buscar patrones is busy while it runs and a second press does nothing", async () => {
@@ -902,12 +1111,6 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
     expect(api.recurring.upsert.mock.calls[0]![0].recurrence).toEqual({ freq: "monthly", interval: 1, monthDay: null });
-  });
-
-  const upItems = (...rs: RecurringRuleDto[]): UpcomingDto => ({
-    excluded: [],
-    converted: [],
-    items: rs.map((r) => ({ type: "occurrence" as const, ...occ(r, r.nextDate) })),
   });
 
   it("F23: a Próximos refetch that fails over shown rows keeps them, with Reintentar; focus stays (R9 a)", async () => {
@@ -1170,16 +1373,20 @@ describe("Iteration 2 minors", () => {
   });
 
   describe("past 50 rows (virtualized, R3)", () => {
-    const scrollTo = async (y: number) => {
+    // jsdom has no layout or scrolling: moving scrollY and firing scroll is what a browser does.
+    const setScroll = (y: number) => {
       Object.defineProperty(window, "scrollY", { value: y, configurable: true });
       Object.defineProperty(window, "pageYOffset", { value: y, configurable: true });
-      await act(async () => window.dispatchEvent(new Event("scroll")));
+      window.dispatchEvent(new Event("scroll"));
     };
-    // jsdom has no layout or scrolling: window.scrollTo moves scrollY and fires scroll, as a browser.
+    /** The user scrolls: the test awaits it, so it is wrapped in act. */
+    const scrollTo = (y: number) => act(async () => setScroll(y));
     beforeEach(() => {
       // ... and the document is as tall as its rows, so a scroll is not clamped to the top.
       Object.defineProperty(document.documentElement, "scrollHeight", { value: 100_000, configurable: true });
-      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => void scrollTo(opts.top ?? 0)) as never);
+      // The app scrolls (router scroll restoration, a reveal) from inside React's own work: no act
+      // here, since an un-awaited act overlapping React's leaves its act queue open for later tests.
+      vi.spyOn(window, "scrollTo").mockImplementation(((opts: ScrollToOptions) => setScroll(opts.top ?? 0)) as never);
     });
     afterEach(async () => {
       await scrollTo(0);
@@ -1257,3 +1464,389 @@ describe("Iteration 2 minors", () => {
   });
 });
 
+
+describe("fix/recurring-focus: D2, focus rests on the opener once a dialog closes (R11)", () => {
+  const holdRules = () => api.recurring.list.mockImplementation(() => new Promise(() => {}));
+
+  it("D2: after Guardar in a new rule, focus rests on Nueva regla while the rules refetch, never the body", async () => {
+    await page();
+    const opener = await screen.findByRole("button", { name: "Nueva regla" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
+    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
+    fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-28" } });
+    fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
+    holdRules();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("D2: after Eliminar from the row menu, focus rests on that row's menu button while the rules refetch", async () => {
+    await page();
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Luz" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    holdRules();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("D2: after Omitir, focus rests on the row's Omitir while the list refetches", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(skip).toHaveFocus());
+  });
+
+  const title = () => screen.getByRole("heading", { level: 2, name: "Recurrentes" });
+
+  it("D2: focus is on the opener in the same commit that removes the dialog, before any timer runs", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSkip!: () => void;
+    api.recurring.skip.mockImplementation(() => new Promise<void>((r) => (answerSkip = r)));
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(answerSkip).toBeTypeOf("function"));
+    await act(async () => answerSkip()); // flushes React's work; Radix's close timeout has not run
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(skip).toHaveFocus();
+  });
+
+
+  it("D2: when the list that settles first removes the opener's row, focus rests on the title until the rules settle", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    let answerRules!: () => void;
+    api.recurring.list.mockImplementation(() => new Promise((r) => (answerRules = () => r([...rules]))));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus()); // resting on the opener, both reads in flight
+    await act(async () => answerSince()); // the list settles first: the skipped row leaves
+    await waitFor(() => expect(skip).not.toBeInTheDocument());
+    expect(title()).toHaveFocus();
+    await act(async () => answerRules());
+    // No actionable row is left (Luz's window is ahead): DEC-112's next stop, Nueva regla.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Nueva regla" })).toHaveFocus());
+  });
+
+  it("F58: Esc on the delete confirm over the editor rests focus on the editor's Eliminar in that commit", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const editor = await screen.findByRole("dialog", { name: "Editar regla" });
+    const del = within(editor).getByRole("button", { name: "Eliminar" });
+    del.focus();
+    fireEvent.click(del);
+    const confirm = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    await act(async () => {}); // the commit that removes the confirm; Radix's close timeout aside
+    expect(screen.queryByRole("dialog", { name: "Eliminar «Luz»" })).not.toBeInTheDocument();
+    expect(del).toHaveFocus();
+  });
+
+  it("F58: Cancelar on the delete confirm over the editor rests focus on the editor's Eliminar", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const editor = await screen.findByRole("dialog", { name: "Editar regla" });
+    const del = within(editor).getByRole("button", { name: "Eliminar" });
+    del.focus();
+    fireEvent.click(del);
+    const confirm = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancelar" }));
+    await act(async () => {});
+    expect(del).toHaveFocus();
+  });
+
+  it("F60: focus moved to the row's other control, then the list that settles first removes the row: the title, never the body", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const post = (await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    api.recurring.list.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus());
+    post.focus(); // the user tabs to the same row's Registrar
+    await act(async () => answerSince());
+    await waitFor(() => expect(post).not.toBeInTheDocument());
+    expect(title()).toHaveFocus();
+  });
+
+  it("F59: once nothing refetches after a dialog closes, a later refetch that removes its opener's row leaves focus alone", async () => {
+    const qc = testQueryClient();
+    renderApp("/recurring", qc);
+    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(skip).toHaveFocus());
+    skip.blur(); // the user clicks blank page area
+    api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve(pending.slice(1)));
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring"] })); // a later sync
+    await waitFor(() => expect(skip).not.toBeInTheDocument());
+    expect(title()).not.toHaveFocus();
+  });
+
+  it("F59: after a write's reads have settled, a later refetch that removes the focused control's row leaves focus alone", async () => {
+    const qc = testQueryClient();
+    renderApp("/recurring", qc);
+    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementationOnce(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus()); // resting, the list in flight
+    api.recurring.sinceLastRun.mockImplementation(() => Promise.resolve(pending.slice(1)));
+    await act(async () => answerSince());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Nueva regla" })).toHaveFocus()); // settled
+    const edit = within(rulesCard()).getByRole("button", { name: "Editar Luz" });
+    edit.focus();
+    edit.blur(); // the user clicks blank page area
+    api.recurring.list.mockImplementation(() => Promise.resolve(rules.filter((r) => r.name !== "Luz")));
+    await act(() => qc.invalidateQueries({ queryKey: ["recurring"] })); // a later sync
+    await waitFor(() => expect(edit).not.toBeInTheDocument());
+    expect(title()).not.toHaveFocus();
+  });
+
+  it("D2: a user who moved focus meanwhile is not pulled to the title when the opener's row leaves (R10)", async () => {
+    await page();
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    skip.focus();
+    fireEvent.click(skip);
+    const dialog = await screen.findByRole("dialog");
+    let answerSince!: () => void;
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (answerSince = () => r(pending.slice(1)))));
+    api.recurring.list.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
+    await waitFor(() => expect(skip).toHaveFocus());
+    const search = screen.getByRole("button", { name: "Buscar patrones" });
+    search.focus(); // the user tabs away, then clicks blank page area
+    search.blur();
+    await act(async () => answerSince());
+    await waitFor(() => expect(skip).not.toBeInTheDocument());
+    expect(title()).not.toHaveFocus();
+  });
+
+  it("D2: when the rules that settle first remove the deleted rule's menu button, focus rests on the title", async () => {
+    await page();
+    const trigger = await within(rulesCard()).findByRole("button", { name: "Más acciones para Luz" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Eliminar…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar «Luz»" });
+    let answerRules!: () => void;
+    api.recurring.list.mockImplementation(
+      () => new Promise((r) => (answerRules = () => r(rules.filter((rule) => rule.name !== "Luz")))),
+    );
+    api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(trigger).toHaveFocus()); // resting on the opener, both reads in flight
+    await act(async () => answerRules()); // the rules settle first: Luz's row leaves
+    await waitFor(() => expect(trigger).not.toBeInTheDocument());
+    expect(title()).toHaveFocus();
+  });
+});
+
+describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it (R4, DEC-115)", () => {
+  const locked = (button: HTMLElement) => {
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  };
+
+  it("D1: Guardar keeps focus, is aria-disabled and aria-busy; Guardar again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    api.recurring.upsert.mockImplementation(() => new Promise(() => {}));
+    const save = within(dialog).getByRole("button", { name: "Guardar" });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
+    locked(save);
+    expect(save).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    locked(within(dialog).getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(save);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.upsert).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Editar regla" })).toBeInTheDocument();
+  });
+
+  it("D1: Registrar keeps focus, is aria-disabled and aria-busy; Registrar again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.post.mockImplementation(() => new Promise(() => {}));
+    const submit = within(dialog).getByRole("button", { name: "Registrar" });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    locked(submit);
+    expect(submit).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.post).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("D1: Omitir keeps focus, is aria-disabled and aria-busy; Omitir again and Cancelar do nothing", async () => {
+    await page();
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    api.recurring.skip.mockImplementation(() => new Promise(() => {}));
+    const submit = within(dialog).getByRole("button", { name: "Omitir" });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    locked(submit);
+    expect(submit).toHaveFocus();
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    locked(cancel);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a second submit would land by now
+    expect(api.recurring.skip).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("fix/recurring-focus: F42, Reintentar over kept rows hands focus to the first row (R11 a)", () => {
+  const failOnce = async (qc: ReturnType<typeof testQueryClient>) => {
+    renderApp("/", qc);
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    await within(card).findByRole("link", { name: "Luz" });
+    await act(() => qc.invalidateQueries({ queryKey: ["report", "upcoming"] }));
+    return card;
+  };
+
+  it("F42: Reintentar succeeding with the same rows moves focus to the first row, never the body", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming
+      .mockResolvedValueOnce(upItems(light, salary))
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "x"))
+      .mockResolvedValue(upItems(light, salary));
+    const card = await failOnce(qc);
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Luz" })).toHaveFocus());
+  });
+
+  it("F42: a row focused before Reintentar does not pull focus back to it; the first row takes it", async () => {
+    const qc = testQueryClient();
+    api.report.upcoming
+      .mockResolvedValueOnce(upItems(light, salary))
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "x"))
+      .mockResolvedValue(upItems(salary, light));
+    const card = await failOnce(qc);
+    within(card).getByRole("link", { name: "Sueldo" }).focus();
+    const retry = await within(card).findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
+    expect(within(card).getAllByRole("link")[0]).toHaveAccessibleName("Sueldo");
+  });
+});
+
+describe("X-214: cut names in the rules table and Próximos show a tooltip (DEC-247, DEC-259, DEC-273)", () => {
+  const cut = stubCut();
+  const longName = "Arriendo del departamento de la playa en temporada";
+  const longSub = "Gasto fijo · Cuenta corriente · Vivienda";
+  const tip = (name: string | RegExp) => screen.findByRole("tooltip", { name });
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+  it("AC2: a cut rule name and its cut accounts line show on hover; keyboard focus on the row lists both; no native title", async () => {
+    rules = [rule({ name: longName })];
+    cut.add(longName).add(longSub);
+    await page();
+    const button = await within(rulesCard()).findByRole("button", { name: `Editar ${longName}` });
+    const name = leafWith(longName, rulesCard());
+    const sub = leafWith(longSub, rulesCard());
+    expect(button).not.toHaveAttribute("title");
+    expect(sub).not.toHaveAttribute("title");
+    expect(sub.closest("[title]")).toBeNull();
+    fireEvent.mouseOver(name);
+    expect(await tip(longName)).toBeInTheDocument();
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    fireEvent.mouseLeave(name.closest("tr")!);
+    fireEvent.mouseOver(sub);
+    expect(await tip(longSub)).toBeInTheDocument();
+    fireEvent.mouseLeave(sub.closest("tr")!);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => button.focus());
+    const combined = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(combined).toHaveTextContent(longName);
+    expect(combined).toHaveTextContent(longSub);
+  });
+
+  it("AC2 edge: a rule name that fits shows none", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    fireEvent.mouseOver(leafWith("Arriendo", rulesCard()));
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("AC3: a cut Próximos name shows on row hover and when its link takes keyboard focus", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule({ name: longName })));
+    cut.add(longName);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const link = await within(card).findByRole("link", { name: longName });
+    fireEvent.mouseOver(link.closest("li")!);
+    expect(await tip(longName)).toBeInTheDocument();
+    fireEvent.mouseLeave(link.closest("li")!);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => link.focus());
+    expect(await tip(longName)).toBeInTheDocument();
+  });
+
+  it("AC3 edge: a Próximos name that fits shows none", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule()));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const link = await within(card).findByRole("link", { name: "Arriendo" });
+    fireEvent.mouseOver(link);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});

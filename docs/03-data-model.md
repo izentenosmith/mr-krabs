@@ -54,11 +54,12 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 | Salary | `checking +1 000 000` · `cat:Sueldo −1 000 000` | Income (credit to income category). |
 | Move money to emergency fund | `checking −100 000` · `savings +100 000` | **Transfer**: no category leg → never counted as expense (FR-TX-02). Reported as "saved". |
 | Credit card purchase, 6 *cuotas* of 20 000 | `card −120 000` · `cat:Compras casa +120 000` + `installment_plan` (6 rows) | Liability grows by total (as banks do). Budget impact per installment month if `budget_mode = per_installment` (computed in Rust). |
+| Refund of an expense | `checking +12 000` · `cat:Ropa −12 000` | Derived: money in on an expense category. Lowers that category; not income (DEC-501, ADR-0009). |
 | Pay credit card | `checking −300 000` · `card +300 000` | Transfer (FR-TX-05). |
 | Card interest | `card −3 500` · `cat:Intereses +3 500` | Expense. |
 | Shared rent paid by A from personal account, 50/50 | `A.checking −600 000` · `cat:Arriendo +600 000`; `payer=A`, shares: A 300 000, B 300 000 (an entry is shared when it has shares) | Settle-up: B owes A 300 000 (computed in Rust). |
 | B settles with A | `B.checking −300 000` · `A.checking +300 000`, `kind=settlement` | Clears the balance; not an expense. |
-| Subscription split 3-way with a friend outside the household | `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000` | Only the household's share is an expense. The friend's share goes to a system *receivable* account (`kind = other_asset`, "Cuentas por cobrar") and is linked through `entry_share.participant_id`; their reimbursement (`checking +5 000` · `Por cobrar −5 000`) sets `settled_entry_id`. |
+| Subscription split 3-way with a friend outside the household | `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000` | Only the household's share is an expense. The friend's share goes to a system *receivable* account (`kind = other_asset`, `account.system_role = 'receivable'`, named "Por cobrar"; one per owner and currency, owned by the payer and created on first use, DEC-201 Q5) and is linked through `entry_share.participant_id`; their reimbursement (`checking +5 000` · `Por cobrar −5 000`) sets `settled_entry_id`. |
 | USD purchase on card's international section | `card_usd −2 500` (USD minor = 25.00) · `cat:Software +2 500` (USD) | Reports convert to CLP with the rate of the date (Rust). |
 | Pay USD card section in CLP | `checking −23 750 (CLP)` · `fx:CLP +23 750` · `fx:USD −2 500` · `card_usd +2 500 (USD)` | `fx_exchange` entry balances per currency through an FX trading pair (`posting.leg = 'fx'`, no target row: the leg's currency is the target); both amounts are recorded, the rate is implied and auditable. FX legs are never income or expense, so this is a transfer. |
 
@@ -71,14 +72,14 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 - Any node can be a posting leg or carry a budget line. Reports roll a node's amounts up through its descendants in Rust (FR-BU-08).
 - `kind` is only `income` or `expense`. Savings and investments are **accounts**, so money moved there is a transfer with no category leg (FR-TX-02).
 - Delete = merge (FR-BU-07), in one transaction:
-  - postings, sub-categories, payee defaults, rules, recurring templates and staged rows move to a chosen target of the same kind;
+  - postings, sub-categories, payee defaults, rules, recurring templates, staged rows and, from M5, workbook labels, remembered categories, staged budgets and ignored suggestions (equal ones become one) move to a chosen target of the same kind;
   - budget lines move too, and two lines for the same month and scope are **summed** (in Rust);
   - the category is soft-deleted with `merged_into_id` set, so references that arrive later from the other device follow it.
 
   A category nothing uses can be deleted without a target. Archive sets `is_archived` and keeps history intact.
 - Imports resolve categories by normalized name (case- and accent-insensitive) in Rust; unresolved names stay in staging until the user maps or creates them (FR-IM-07). The normalized name is stored as `category.name_key` by `mrk_domain::normalize_name`. Live siblings can't share a `name_key`, so a name in a file matches exactly one category. `ñ` stays a letter of its own.
 
-Planned schema additions (forward migrations, M4/M5; shapes tested in [`db-review/design/schema-planned.sql`](db-review/design/schema-planned.sql)): `account_valuation` for manual asset values and partner summaries; the staged rules engine (`rule`, `rule_condition`, `rule_action`, replacing `payee_rule`); import staging for match candidates, workbook budget lines and remembered category mappings. Recurring templates are already rows in v2 (`recurring_rule_posting`, `recurring_rule_share`). A template leg's `amount_minor` is ±1, its direction only (DEC-117): the rule's `amount_mode` / `expected_*` columns hold what it expects, and a posted occurrence carries the amount a person confirmed. Deleting a rule leaves the entries that paid it untouched; a link to a deleted rule reads as no link (DEC-118). The local categorizer (FR-TX-12) needs **no table**: its word → category model is derived in Rust from the categorized entries already in the ledger (principle 1), so it is rebuilt on demand, both devices learn from synced history, and there are no counters to conflict.
+Planned schema additions (shapes tested in [`db-review/design/schema-planned.sql`](db-review/design/schema-planned.sql)): `account_valuation` for manual asset values and partner summaries. M5's tables are listed under [Import and rules](#import-and-rules-m5). Recurring templates are already rows in v2 (`recurring_rule_posting`, `recurring_rule_share`). A template leg's `amount_minor` is ±1, its direction only (DEC-117): the rule's `amount_mode` / `expected_*` columns hold what it expects, and a posted occurrence carries the amount a person confirmed. Deleting a rule leaves the entries that paid it untouched; a link to a deleted rule reads as no link (DEC-118). `journal_entry.recurring_date` is the rule's date an entry paid, not the entry's own (DEC-525): posting, linking an existing entry and creating one with a link store it; an edit of the entry's date or amount keeps it; unlinking, linking to another rule or becoming a refund clears it. It is null, and worked out from the entry's date and the rule as it is now, for links older than the column and for links made while editing a transaction. The local categorizer (FR-TX-12) needs **no table**: its word → category model is derived in Rust from the categorized entries already in the ledger (principle 1), so it is rebuilt on demand, both devices learn from synced history, and there are no counters to conflict.
 
 ## Rust domain model (sketch)
 
@@ -136,17 +137,143 @@ Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE 
 
 ### Scope / view resolution (Rust)
 
-| View | Included accounts | Shared entries count as |
+| View (UI lens) | Included accounts | Shared entries count as |
 |---|---|---|
-| **Personal (me)** | my personal accounts | my share only |
-| **Household** | household accounts + shared entries from personal accounts | full amount |
-| **Combined** | everything visible to me | full amount, settlements eliminated |
+| **Personal (me)** — Mío | my personal accounts (my "Por cobrar" included) | my share only, also when the partner paid |
+| **Household** — Hogar | household accounts + shared entries from personal accounts | full amount |
+| **Combined** — Todo | everything visible to me | full amount |
 
-Partner's `private` accounts never exist on my device (filtered at sync, see [05](05-sync.md)).
+Accounts kept on the partner's own Mac as `private` never exist on my device (filtered at sync, see [05](05-sync.md)). Accounts I enter for my partner live on my Mac like mine (DEC-201 Q4) *(proposed, DEC-203)*.
+
+Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
+- Only entries paid from a **personal** account can be shared — an **expense** (`classify` gives
+  `Expense`: no negative category leg) paid from one personal account (its account leg) (a
+  friend's part posts to "Por cobrar" as well); a mixed entry with a refund leg, an income or a
+  transfer is `VALIDATION` (S1's `NotAnExpense`, Q-10 a); an entry on a household account is
+  already household data.
+- In Personal, the **category legs** of a shared entry are scaled to my share **together**
+  (Q-5 d, as V1's `Portion::apply` does): their total is split among the members by weight with
+  `Money::allocate`, and each member's amount is spread over the legs, so my pieces add up
+  exactly to my allocation (two legs of 1 shared 1 / 1 give each member 1). A refund (negative)
+  leg, possible only on unshared data scaled by attribution or a rule's weights, falls back to
+  allocating each leg by weight; every member weight 0 gives me 0 on every leg.
+  **Balances are never scaled** — an account's
+  balance is its balance in every view. With other currencies, each leg is converted once
+  (ADR-0014), then scaled.
+- Budget lines keep M2/DEC-30 Q9: Personal edits my personal lines, Household household lines;
+  Combined shows their sum read-only.
+- Settlements are `settlement` entries with two account legs: `classify()` makes them transfers,
+  so they never count as income or spending in any view (no special "elimination" is needed);
+  only balances and net worth see them. What one member owes the other is never net worth: it is
+  the settle-up balance.
+- Attribution (`journal_entry.attributed_member_id`) is a label on **unshared** expenses only; it
+  feeds the member filter on spending and the transaction list and never changes a view.
+
+## Household sharing (M3)
+
+*(proposed, DEC-203; rules from DEC-200 Q1/Q3, DEC-201 Q4/Q5, DEC-202 Q8, DEC-203 Q11)* Schema v3
+already holds these tables; M3 adds one column (`account.system_role`).
+
+- **Members.** Exactly two per household; the second is added on one Mac with no device (ADR-0015).
+  `member.color` holds a token name (`member-a` / `member-b`), never hex; the hyphenated name
+  maps to the wire value `member_a` / `member_b` (C0). household_create gives me member_a;
+  `member_add` takes a colour not in use (the form presets it and disables the taken one; a
+  colour in use is `VALIDATION`, Q-m3-contract-2-3); `member_update` with the other member's colour swaps both in one write
+  (`pages/settings.md`); the two never share a colour (a `null` from before M3 is read as
+  `member_a`) *(proposed, DEC-203)*.
+- **Shares** (`entry_share`). A shared entry's split is stored **only as amounts**: one row per
+  member (`member_id`) or external participant (`participant_id`), `amount_minor` in the entry's
+  currency, ≥ 0, summing exactly to the amount paid from the paying account (its leg): the
+  category legs plus any "Por cobrar" leg — in the friend example below, 5 000 × 3 = 15 000. The input mode (equal | percent in
+  basis points | fixed) is not stored: Rust computes the amounts with `Money::allocate`, the payer
+  first in allocate's order, and reports "equal" on read when equal parts reproduce them, else
+  "fixed". The **payer** (`journal_entry.payer_member_id`) is derived from the paying account's
+  owner. An entry is shared when it has shares; shared and attributed are exclusive.
+- **Recurring rule shares** (`recurring_rule_share`). `amount_minor` holds a **weight in basis
+  points** (10 000 = 100 %), not money: posting an occurrence splits its confirmed amount by the
+  weights with `allocate` (DEC-202 Q8; template legs store direction only, M4/DEC-117). The row's
+  `currency_code` stores the currency of the rule's account template leg
+  (`recurring_rule_posting.currency_code`, always set; `recurring_rule.currency_code` may be null),
+  since a weight has no currency of its own. A shared rule has exactly one `account` template leg
+  (a Gasto rule; a transfer or FX rule cannot be shared, `VALIDATION`), and when that leg's
+  account changes, the shares' `currency_code` is rewritten with it
+  *(proposed, DEC-203)*. A person's row is kept across edits and rewritten in place; a removed
+  person's row is soft-deleted, and deleting the rule soft-deletes its rows. Rows read back in the
+  order they were added (UUIDv7 ids). A rule whose weights are an equal split posts as Partes
+  iguales (REQ-216, DEC-264).
+- **Receivable accounts** (`account.system_role = 'receivable'`, migration `NNNN` — the number is
+  assigned by the nexus at K1's gate). Core creates one "Por cobrar" `other_asset` account on first
+  need **per owner + currency**, with the paying account's scope and owner, and is always
+  `shared_summary` (DEC-211): one account collects shares paid from accounts of any visibility,
+  so it cannot take each one's; the partner's device gets its balance as snapshots and the
+  shares behind it (ADR-0016), never its postings
+  *(proposed, DEC-203)*; it cannot be created,
+  renamed or chosen by hand. A split with a friend outside the household posts the friend's part to
+  it: `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000`, shares A 5 000, B 5 000,
+  friend 5 000. In Personal, the category legs are scaled together by my share over the **members'**
+  shares (A: 5 000 of 10 000 → `cat:Streaming` 5 000); the "Por cobrar" leg is an account leg and
+  never scaled. In Household and Combined the category legs count in full (10 000); the friend's
+  5 000 is a receivable, never spending *(proposed, DEC-203)*.
+- **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
+  shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
+  the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
+  reimbursement reopens its shares (clears their `settled_entry_id`: non-null means closed), and
+  a deleted reimbursement is recorded again, never restored (`CONFLICT`, DEC-244); an entry with
+  a reimbursed share cannot be deleted (`CONFLICT`). Neither a reimbursement nor a settlement is
+  edited: it is deleted and recorded again. A reimbursement on an archived "Por cobrar"
+  unarchives it in the same write, as a new split reusing it does. Partial reimbursement is not
+  in M3.
+- **Settle-up between members** is a **running net balance per currency**, never converted: for
+  each currency, what each member is owed by the other on shared entries they paid, minus the
+  settlements between them. No member share is ever marked settled. A settlement is a
+  `settlement` entry from the debtor's personal account to the creditor's (two members, one
+  currency, amount > 0), with `journal_entry.payer_member_id` = the debtor, the from account's
+  owner; paying more than is owed flips the balance. The page lists the entries
+  since the currency's balance last reached zero.
+- **Failure modes** (DEC-203 Q11): a fixed split that no longer sums after an edit, shares on a
+  household account, on an income or a transfer → `VALIDATION`; scope or owner change of an
+  account with shared entries or a live settlement leg → `CONFLICT` (renaming and archiving
+  allowed, DEC-243); a third member → `CONFLICT`; shares
+  on an unknown member or an external participant at 0, a split with no second person, and a
+  split whose category legs net 0 (every part a friend's) → `VALIDATION`; deleting an entry with
+  a reimbursed share, or a `tx_update` that removes or changes one → `CONFLICT`. A `tx_update`
+  that moves a shared entry to the other member's personal account is allowed: Rust recomputes
+  the payer and moves the friends' parts to the new owner's "Por cobrar"; it is `CONFLICT` only
+  when a friend's share is already reimbursed (DEC-210). A `tx_update` keeps
+  each share row's id for the same person (member or participant), so an unchanged reimbursed
+  share keeps its `settled_entry_id` *(proposed, DEC-203)*.
+- **Sync** (ADR-0016): shared and settlement entries are household data; the account
+  leg's account reaches the partner only when it is `shared_full`, and the entry never arrives
+  without a leg. How reimbursements and an entry's other references reach the
+  partner is M7's design, bound by one invariant: the receiving device never gets an unbalanced
+  or dangling entry (DEC-212).
+- **Logging** (DEC-202 Q9): amounts, descriptions, member and participant names are
+  never logged at `info`, `warn` or `error` — only at `debug` or `trace`; errors carry member ids
+  and participant ids, never names. An error message may carry an amount (the remainder of a
+  fixed split), so error messages are never logged at `info` or above either (CLAUDE.md and
+  docs/02 forbid `info`; this narrows it) *(proposed, DEC-203)*.
+
+## Import and rules (M5)
+
+One migration, C0's; until it lands, `payee_rule` and the first import tables are what exists. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
+
+| Table | | Holds |
+|---|---|---|
+| `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, which is dropped once its rows are carried over. A rule has a name, priority (its place in the one list the user orders), a stage that is stored but not shown (DEC-508), on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
+| `import_profile` | synced by scope | How to read a file: column mapping and the header that recognises it |
+| `import_category_mapping` | synced with its profile | A name in the file → a category, or an account for a workbook savings label. `applies_to` says for which rows: `charges`, `credits` or `both`. A workbook's name also carries its part of the sheet (`income`, `expense` or `savings`; none for a statement's) and always applies to `both`. One live row per format, name, part and side, and `both` never beside another (N-511, DEC-511). Written at Commit, by the account the import has then; a discarded review leaves none. A `household` profile takes no name from an import whose account (for a workbook, the label's account or its savings account) is not `shared_full` |
+| `import_batch` | synced from Commit on, by its own account and those it wrote to ([docs/05](05-sync.md#visibility-filtering)) | One import: file name and hash, period, counts (new, merged, skipped and budgets), when it was committed and undone. Under review or discarded, it is not in the change log |
+| `import_batch_local` | local | What only the importing Mac knows: the workbook's year and budget scope, whether its rows were matched and its review opened (`is_prepared`), whether the user has chosen anything in the review (`has_choices`), and the HLC at Commit; a transaction stamped after it was edited since. No row means the import was made elsewhere and cannot be undone here |
+| `import_row`, `import_row_share` | local | The staged rows, each with its decision, and their splits. A row keeps the category text the file had (`source_category`) while under review, and the description the user typed apart from the file's (`edited_description`). `is_share_edited` says that the user set or removed its split (N-516). Commit clears their text and keeps a hash of the line, the decision and the links, which is how a line already imported is recognised. A line that was omitted does not count as imported, nor one whose transaction no longer exists or whose import was undone |
+| `import_row_candidate` | local | Possible matches with their score and kind: duplicate, recorded transfer, convertible transaction, staged row, installment, recurring item |
+| `import_label` | local | One row per workbook label, which is its name and the part of the sheet it is in (DEC-511): its type (expense, income, savings or not imported), its category or savings account once chosen, and its account. Cleared at Commit and deleted on discard, as it is text from the file (DEC-504 Q12) |
+| `import_month`, `import_budget_row` | local | The workbook's months, each with its sheet's total (`sheet_total_minor`), and planned amounts, each with its part of the sheet, whose category text is cleared at Commit; planned savings are kept apart and never imported |
+| `import_change` | local | What an import changed outside its own transactions: one row per field with its old and new value (`op` = `updated`), or per row it added there, such as a leg or a missing opening balance (`created`). Rows of one `unit` go back together or not at all, last unit first, and only if every value is still the one the import left (DEC-502). An opening balance is the exception, in amount and date. Its amount is always recorded, from 0 when the import created it or brought it back and to 0 when it took it to zero; undo gives back new minus old, whatever changed since (DEC-509), and a result of zero removes the opening balance. The date moves back toward the original one, but never past the first movement of a workbook import that stays; with none left, it is the original date (DEC-510). These rows stay after an undo, so that date can be found |
+| `ignored_suggestion` | local | Suggestions the user does not want again (DEC-503) |
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.
-- Entries by `entry_date` for period scans; `fingerprint` for dedup; `import_batch_id` for undo.
+- Entries by `entry_date` for period scans; `fingerprint` for identical text (duplicates are matched by DEC-501's rule, not by it); `import_batch_id` for undo.
 - `change_log(device_id, hlc)` for "send me everything after X from device D".
 - Expected scale: ~5 000 entries/year/household → 100k postings over 10 years; full scans in Rust are well under 100 ms.
 
