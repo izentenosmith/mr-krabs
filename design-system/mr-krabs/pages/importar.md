@@ -503,15 +503,17 @@ movimiento nuevo"; they are drawn here to place them.
 - **After a correction:** When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512).
   - The first value saved for a cell that failed is always a change, an empty Cuota included. A save that leaves the three as they were
     is not a correction: the user's choice stands, "Crear un movimiento nuevo" included.
-  - **What stays:** Descripción, Categoría, Nota, Estado, Precio al contado, Categoría de intereses, Primera cuota and a workbook row's own Cuenta.
+  - **What stays:** Descripción, Nota and Estado always stay with the row, also while the chosen option doesn't use them. Categoría, Precio al
+    contado, Categoría de intereses, Primera cuota and a workbook row's own Cuenta stay while they fit. A value the page filled in and the
+    user didn't change is not the user's: it is filled in again from the corrected row.
     A value fits while one of the row's new options uses it and Rust accepts it; one the chosen option doesn't show comes back with an
     option that does. The other row of a transfer is released as if this one were omitted.
   - **The user sees any difference.** The answer lists the row in `askedAgain`, and the dialog stays open on it, also after "Guardar y ver la
-    siguiente", when the row still lacks something, when it does not end as marked in that save (the option or what it points to, such as
-    another transaction to join), or when something was lost. Above Qué hacer (`role="status"`) it says:
+    siguiente", when the row still lacks something, when it does not end as marked in that save (the option or what it points to:
+    another transaction to join, another recurring item, another number of cuotas), or when something was lost. Above Qué hacer (`role="status"`) it says:
     - "Con este cambio hay que decidir de nuevo. Revisa qué hacer." for the first two;
-    - "Con este cambio se perdió: {lista}." when something was lost, after the other text if both apply. {lista} is Rust's `lost`, in its
-      order, joined by commas and a last "y": "cómo se compartía", "la categoría", "el precio al contado", "la categoría de intereses",
+    - "Con este cambio se perdió: {lista}." when something was lost, after the other text if both apply. {lista} is Rust's `dropped`, in its
+      order and without `choice`, which the first text covers, joined by commas and a last "y": "cómo se compartía", "la categoría", "el precio al contado", "la categoría de intereses",
       "la primera cuota", "la cuenta".
 
     Focus goes to the option chosen, else the first. "Cancelar" then leaves the row as the dialog shows it, because the correction is
