@@ -3,12 +3,14 @@
 | Term | Español | Meaning in Mr Krabs |
 |---|---|---|
 | Account | Cuenta | Asset or liability holding money (checking, card, loan…). |
+| Backup | Respaldo | An encrypted copy of all the household's data in one file (`.mrkbackup`), written to a folder the user picks; opened only with its passphrase (ADR-0017 "backup file format v1"). |
 | Bank statement | Cartola / Estado de cuenta | Periodic document from the bank; *estado de cuenta* usually refers to credit cards. |
 | Billing date | Fecha de facturación | Card statement cut-off day. |
 | Due date | Fecha de pago / vencimiento | Day the card bill must be paid. |
 | Installments | Cuotas | Purchase paid in N monthly parts. |
 | Common expenses | Gastos comunes | Building/condo maintenance fee. |
 | Rent / mortgage payment | Arriendo / Dividendo | Housing costs. |
+| Restore | Restaurar | Replace all current data with a backup's; the replaced data is kept as a pre-restore copy in the app's folder. |
 | UF | Unidad de Fomento (CLF) | Inflation-indexed unit of account, 4 decimals. |
 | RUT | Rol Único Tributario | Chilean tax ID (never stored in fixtures). |
 | Emergency fund | Fondo de emergencia | Savings goal; contributions are transfers, not expenses. |

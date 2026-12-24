@@ -6,6 +6,7 @@
 
 mod accounts;
 pub mod api;
+mod backup;
 mod budgets;
 mod cards;
 mod categories;
