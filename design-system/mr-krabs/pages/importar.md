@@ -500,13 +500,15 @@ movimiento nuevo"; they are drawn here to place them.
   Rust expects), and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
   the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
   *(proposed: direction of a corrected amount)*.
-- **After a correction** is saved whose Fecha, Monto or Cuota differs from the last saved value, Rust prepares the row again, as when the
-  file was read (duplicates, transfers, cuotas and recurring items). If it proposes "Nuevo", the choice sent in the same save stands.
-  If not, that choice is not taken and the row gets Rust's proposal, or none when the user has to choose; everything else in the save is kept.
-  The answer names the row in `askedAgainRowIds`: the dialog stays open, also after "Guardar y ver la siguiente", with "Con este cambio
-  hay que decidir de nuevo. Revisa qué hacer." (`role="status"`) above Qué hacer, and focus on the option chosen, else the first.
-  A save that leaves those three as they were saved does not look again, so the user's choice stands, "Crear un movimiento nuevo"
-  included *(proposed: look again after a correction)*.
+- **After a correction:** When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511).
+  - The first value saved for a cell that failed is always a change, an empty Cuota included. A save that leaves the three as they were
+    is not a correction: the user's choice stands, "Crear un movimiento nuevo" included.
+  - Its split goes with the choice, and the other row of a transfer is released as if this one were omitted. Descripción, Categoría, Nota
+    and Estado stay as the user left them, except a category that no longer fits the direction.
+  - **The user sees any difference:** when the row does not end as the option marked in that save, or still lacks something, the answer
+    names it in `askedAgainRowIds` and the dialog stays open, also after "Guardar y ver la siguiente", with "Con este cambio hay que
+    decidir de nuevo. Revisa qué hacer." (`role="status"`) above Qué hacer, and focus on the option chosen, else the first. So
+    "Crear un movimiento nuevo" on a row that is simply new just closes *(proposed: look again after a correction)*.
 - **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
 
 | Reason | es-CL | en |

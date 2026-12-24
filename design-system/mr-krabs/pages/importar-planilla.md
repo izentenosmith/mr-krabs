@@ -36,9 +36,12 @@ Planilla 2026                                             ⋯  [Revisar movimien
 hogar-2026.xlsx                                      Falta 1 fila por asociar.
 ┌ Filas de la planilla ────────────────────────────────────────────────────────┐
 │ Fila              Tipo          Va a                      Cuenta             │
-│ Supermercado      [Gasto   ▾]   [Supermercado ▾]          [Por defecto ▾]    │
-│ Sueldo            [Ingreso ▾]   [Sueldo ▾]                [Por defecto ▾]    │
 │ Fondo emergencia  [Ahorro  ▾]   [Elige una cuenta ▾]      [Por defecto ▾]    │
+│ Ahorro                                                                       │
+│ Otros             [Ingreso ▾]   [Otros ingresos ▾]        [Por defecto ▾]    │
+│ Ingresos                                                                     │
+│ Otros             [Gasto   ▾]   [Varios ▾]                [Por defecto ▾]    │
+│ Gastos                                                                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ Meses ───────────────────────────────────────────────────────────────────────┐
 │ [✓] Enero       84 movimientos                                               │
@@ -84,7 +87,11 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 ### Filas de la planilla
 
-- One row per label of the workbook, unmatched ones first, then the file's order. **Tipo** (Gasto, Ingreso,
+- One row per label of the workbook, unmatched ones first, then the file's order. A label is its name and the part of the sheet it is
+  in (DEC-511), so "Otros" can be there twice, each row with its own Tipo, Va a and Cuenta. Every row says its part under the name:
+  "Ingresos", "Gastos" or "Ahorro" (`text-xs text-muted-foreground`). The part is what the sheet says and never changes, also when
+  the user picks another Tipo. Wherever else a label is named (control names, "¿Cambiar «{nombre}»?", the added-up line, Reglas), the
+  part follows in parentheses when the name is in more than one: "Otros (Ingresos)". **Tipo** (Gasto, Ingreso,
   Ahorro) is preset by Rust and can be changed (FR-IM-06). **Va a** is a category of that kind (DEC-55 groups, with
   "Crear categoría…" as the list's last option, opening importar.md's dialog with "Tipo" fixed to the row's; created, it is chosen) or, for Ahorro, a savings or investment account: those rows become
   transfers from the row's account and never expenses. What Va a says is remembered at Commit for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
@@ -194,6 +201,8 @@ before Commit (DEC-503).
 | year missing | Escribe un año. | Enter a year. |
 | pick account | Elige una cuenta. | Choose an account. |
 | format name | Planilla del hogar | Household workbook |
+| parts of the sheet | Ingresos / Gastos / Ahorro | Income / Expenses / Savings |
+| label with its part | {fila} ({parte}) | {row} ({part}) |
 | control names | Tipo de {fila} / Va a de {fila} / Cuenta de {fila} | Type of {row} / Target of {row} / Account of {row} |
 | conflict name | Usar para {categoría}, {mes} | Use for {category}, {month} |
 | missing one | Falta {n} fila por asociar. | {n} row left to match. |
