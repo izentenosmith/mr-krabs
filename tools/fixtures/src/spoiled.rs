@@ -407,7 +407,7 @@ pub(crate) fn refused(seed: u64) -> Vec<Fixture> {
         large(
             "false-size-xlsx",
             "A small file that unpacks to 101 MB and declares 4 KB for its sheet",
-            UnpacksTooLarge,
+            Damaged,
             false_size,
         ),
         ready(

@@ -831,7 +831,12 @@ fn ac15_files_over_one_limit_each() {
 
     for name in BOMBS {
         let bomb = fixture(name);
-        assert_eq!(bomb.expected, Expected::Refused(Refusal::UnpacksTooLarge));
+        // One that contradicts its own size is damaged (N-520).
+        let reason = match name {
+            "false-size-xlsx" => Refusal::Damaged,
+            _ => Refusal::UnpacksTooLarge,
+        };
+        assert_eq!(bomb.expected, Expected::Refused(reason), "{name}");
         let bytes = bomb.bytes();
         assert!(bytes.len() < 10_000_000, "{name}");
         let (declared, real) = unpacked_sizes(&bytes);
