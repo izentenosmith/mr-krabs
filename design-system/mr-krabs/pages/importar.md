@@ -472,11 +472,11 @@ movimiento nuevo"; they are drawn here to place them.
 - Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513).
   - The row takes it when "Registrar y marcar como pagado" becomes its choice, on arrival included, if it is an expense from a personal
     account and the user has not set or removed its split: what the user did is never replaced by changing the option. The item's weights apply to the row's amount. Its second line says "Compartido", like any shared row.
-  - "Compartir…" and "Dejar de compartir" change it. A split that differs from the item's is the user's. When the row leaves that choice, or
-    pays another item, a split equal to the item's goes and "Compartido" with it; the user's stays, under the rules below.
+  - "Compartir…" and "Dejar de compartir" change it. A split is the user's once they saved or removed it in this review, whatever the item's is (N-516). When the row leaves that choice, or
+    pays another item, the item's split goes if the user did not touch it, and "Compartido" with it; the user's stays, under the rules below.
     After "Dejar de compartir" the row stays unshared, also when that choice comes back.
   - Commit records the split the review has, also when the item's own changed in Recurrentes meanwhile.
-  - After a correction the item's split is taken again. It counts as lost only when the user had set another or had stopped sharing.
+  - After a correction the item's split is taken again. It counts as lost only when the user had set or removed it and the row ends otherwise. From then on it is the item's again.
 - "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
   (`pages/transactions.md`) and "Guardar" / "Cancelar"; a shared row adds "Dejar de compartir".
 - **One row** (also a selection of one), titled "Compartir fila": the editor as specified there, with the row's account and amount.
@@ -526,8 +526,9 @@ movimiento nuevo"; they are drawn here to place them.
     - **Check the cash price:** When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513). It stays if it still fits, `checkCashPrice` is true
       and the dialog stays open even with nothing lost. A price typed in that same save is not asked about. The text "Cambió el monto o
       el número de cuotas. Revisa el precio al contado." goes under "Precio al contado" (`text-sm`, `role="status"`, its `aria-describedby`), while
-      an option with that field is chosen; until then it goes above Qué hacer, with the other texts. The next save, with the price changed
-      or not, closes as usual, unless it corrects the amount or the cuota again. The page sends the price only when the user edited it
+      an option with that field is chosen; until then it goes above Qué hacer, with the other texts. It is one reminder: the row can be
+      imported without checking the price (DEC-514). The next save, with the price changed or not, closes as usual, unless it corrects the
+      amount or the cuota again. The page sends the price only when the user edited it
       since the last save, so an old one is never taken as just typed.
 
     Focus goes to "Precio al contado" when that is all there is to check; otherwise to the option chosen, else the first. "Cancelar" then leaves the row as the dialog shows it, because the correction is
