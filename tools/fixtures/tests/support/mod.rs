@@ -81,6 +81,11 @@ pub fn expected_rows(fixture: &Fixture) -> &[ExpectedRow] {
     }
 }
 
+/// Without the closing lines, which arrive already skipped (DEC-519).
+pub fn movement_rows(rows: &[ExpectedRow]) -> impl Iterator<Item = &ExpectedRow> {
+    rows.iter().filter(|r| !r.is_skipped)
+}
+
 // --- CSV -----------------------------------------------------------------------------------
 
 pub fn decode(bytes: &[u8], encoding: Encoding) -> String {
@@ -294,8 +299,7 @@ pub fn read_row(layout: &StatementLayout, line: &[Cell]) -> ReadRow {
     }
 }
 
-/// Reads the lines `rows` points at, after checking that nothing else is in the file but the
-/// lines the layout describes.
+/// Reads every line below the titles, after checking that `rows` lists each one.
 pub fn read_statement(
     layout: &StatementLayout,
     bytes: &[u8],
@@ -303,7 +307,11 @@ pub fn read_statement(
 ) -> Vec<ReadRow> {
     let lines = lines(layout, bytes);
     let first = layout.above.len() + usize::from(layout.has_titles);
-    assert_eq!(lines.len(), first + rows.len() + layout.below.len());
+    assert_eq!(
+        lines.len(),
+        first + rows.len(),
+        "a line that no row expects"
+    );
     if layout.has_titles {
         let titles: Vec<String> = lines[first - 1].iter().map(Cell::text).collect();
         let wanted: Vec<&str> = layout.columns.iter().map(|c| c.title).collect();

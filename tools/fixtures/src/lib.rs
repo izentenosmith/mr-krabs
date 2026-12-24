@@ -54,8 +54,8 @@ impl Fixture {
         layout: &'static StatementLayout,
         table: &Table,
     ) -> Self {
-        let rows = table.rows.clone();
-        let is_good = rows.iter().all(|r| r.issues.is_empty());
+        let rows = statement::with_skipped(table.rows.clone());
+        let is_good = rows.iter().all(|r| r.is_skipped || r.issues.is_empty());
         Self {
             name,
             file_name: catalogue::file_name(name),
@@ -96,9 +96,9 @@ pub enum Layout {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expected {
-    /// Accepted, and every row is readable.
+    /// Accepted, and every row is readable but the skipped ones.
     Rows(Vec<ExpectedRow>),
-    /// Accepted, with at least one bad row.
+    /// Accepted, with at least one bad row that is not skipped.
     RowsWithIssues(Vec<ExpectedRow>),
     Workbook(WorkbookContent),
     Refused(Refusal),
@@ -129,7 +129,7 @@ pub enum RowIssue {
     InstallmentUnreadable,
 }
 
-/// One movement a reader should find. A field the layout has no column for is `None`.
+/// One line below the titles, as a reader should find it: a movement or a closing line. A field the layout has no column for is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpectedRow {
     /// Counted from 1, blank lines included. In a CSV, a record with a line break counts once.
@@ -145,6 +145,8 @@ pub struct ExpectedRow {
     pub installment: Option<Installment>,
     pub category: Option<String>,
     pub issues: Vec<RowIssue>,
+    /// After the last line with a readable date: it arrives already skipped (DEC-519).
+    pub is_skipped: bool,
     /// The matching rule this row is here for; only in [`month`]'s files.
     pub case: Option<Case>,
 }

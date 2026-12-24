@@ -32,11 +32,13 @@ formula-text-xlsx | formula-text.xlsx | 2889 bytes | 36039aae | Account with des
 decimals-pesos-xlsx | decimals-pesos.xlsx | 2777 bytes | 1085dfe4 | Account whose number cells have more decimals than the currency: calculation noise, exact halves and real decimals, all rounded (DEC-516)
 decimals-dollars-xlsx | decimals-dollars.xlsx | 2785 bytes | aa06b93a | Account whose number cells have more decimals than the currency: calculation noise, exact halves and real decimals, all rounded (DEC-516)
 too-many-decimals-csv | too-many-decimals.csv | 595 bytes | 3596744d | Card in dollars with an amount of three decimals: in a CSV it is not rounded, it is bad
+last-date-unreadable-csv | last-date-unreadable.csv | 603 bytes | 7f573cdb | Account whose last movement has an impossible date: it arrives skipped, like a closing line (DEC-519)
 long-text-csv | long-text.csv | 100577 bytes | 2b6bb967 | Account with one description of 100,000 characters
 mixed-encoding-csv | mixed-encoding.csv | 515 bytes | dcd5dc79 | Account that mixes UTF-8 and Windows-1252: read whole as Windows-1252, with wrong accents to see in the preview
 rows-500-csv | rows-500.csv | 30371 bytes | 9371d033 | Account of 500 movements, for time budgets; `sized` makes the larger ones
 rows-500-xlsx | rows-500.xlsx | 15003 bytes | 3205cab4 | Account of 500 movements, for time budgets; `sized` makes the larger ones
 no-movements-csv | no-movements.csv | 122 bytes | 6dc2bdc2 | Account with its titles and no movements
+closing-lines-only-csv | closing-lines-only.csv | 126 bytes | 3b1b00cc | Card with its titles, a total and a note, and no movements (DEC-519)
 over-10mb-csv | over-10mb.csv | 11534336 bytes | 271fa50c | 11 MB, with far fewer than 20,000 rows
 over-20000-rows-csv | over-20000-rows.csv | 1276703 bytes | f89123cd | 20,001 movements, well under 10 MB
 over-100mb-unpacked-xlsx | over-100mb-unpacked.xlsx | 105672 bytes | a4129b53 | A small file that unpacks to 101 MB, and says so

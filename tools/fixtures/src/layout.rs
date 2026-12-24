@@ -16,7 +16,7 @@ pub struct StatementLayout {
     pub thousands: Option<char>,
     pub date: DateStyle,
     pub installments: InstallmentStyle,
-    /// Lines after the last movement; none of them is a movement.
+    /// Lines after the last movement, such as totals. None has a date, so all arrive skipped.
     pub below: &'static [FooterLine],
 }
 

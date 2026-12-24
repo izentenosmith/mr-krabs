@@ -93,7 +93,11 @@ fn ac03_the_same_movements_in_each_amount_style() {
         styles[style] = true;
         let file = statement(layout, &movements);
         let read = read_statement(layout, &file.bytes, &file.rows);
-        assert_eq!(read, seen_through(layout, &movements), "{name}");
+        assert_eq!(
+            read[..movements.len()],
+            seen_through(layout, &movements),
+            "{name}"
+        );
     }
     assert_eq!(styles, [true; 3], "signed, cargo/abono, unsigned charges");
 }
@@ -161,7 +165,11 @@ fn ac04_layouts_cover_the_variations() {
         }
         let file = statement(layout, &movements);
         let read = read_statement(layout, &file.bytes, &file.rows);
-        assert_eq!(read, seen_through(layout, &movements), "{name}");
+        assert_eq!(
+            read[..movements.len()],
+            seen_through(layout, &movements),
+            "{name}"
+        );
         // The footer's totals are there to be mistaken for a movement.
         let lines = lines(layout, &file.bytes);
         for (line, footer) in lines[lines.len() - layout.below.len()..]
@@ -293,7 +301,7 @@ fn ac07_a_layout_defined_outside_the_crate_works() {
     let movements = movements(SEED, 30, Currency::USD);
     let file = statement(&HERE, &movements);
     let read = read_statement(&HERE, &file.bytes, &file.rows);
-    assert_eq!(read, seen_through(&HERE, &movements));
+    assert_eq!(read[..movements.len()], seen_through(&HERE, &movements));
     let first = &lines(&HERE, &file.bytes)[4];
     assert_eq!(first[2], Cell::Text("Central".into()));
 }
@@ -490,7 +498,7 @@ fn ac10_the_month_holds_every_matching_case() {
         let rows = expected_rows(fixture);
         assert_reads_back(statement_layout(fixture), &fixture.bytes(), rows);
 
-        for row in rows {
+        for row in movement_rows(rows) {
             let date = row.date.unwrap();
             let amount = row.amount_minor.unwrap();
             // DEC-501: same account, currency and signed amount, within 2 days.
@@ -514,7 +522,7 @@ fn ac10_the_month_holds_every_matching_case() {
                 .iter()
                 .filter(|f| f.account != *account)
                 .flat_map(|f| {
-                    let rows = expected_rows(&f.fixture).iter();
+                    let rows = movement_rows(expected_rows(&f.fixture));
                     rows.map(|r| (f.fixture.name, r))
                 })
                 .filter(|(_, r)| {
@@ -1012,7 +1020,7 @@ fn ac17_everything_is_visibly_invented() {
             }
         }
         if let Expected::Rows(rows) | Expected::RowsWithIssues(rows) = &file.expected {
-            for row in rows {
+            for row in movement_rows(rows) {
                 let text = row.text.to_lowercase();
                 assert!(
                     marks.iter().any(|m| text.contains(m)),
@@ -1145,9 +1153,100 @@ fn ac20_amounts_with_more_decimals_than_their_currency() {
     let rows = expected_rows(&csv);
     let bytes = csv.bytes();
     assert_reads_back(layout, &bytes, rows);
-    let bad: Vec<&ExpectedRow> = rows.iter().filter(|r| !r.issues.is_empty()).collect();
+    let bad: Vec<&ExpectedRow> = movement_rows(rows)
+        .filter(|r| !r.issues.is_empty())
+        .collect();
     assert_eq!(bad.len(), 1);
     assert_eq!(bad[0].issues, [RowIssue::AmountUnreadable]);
     let line = &lines(layout, &bytes)[bad[0].row as usize - 1];
     assert!(line.contains(&Cell::Text("45.995".into())), "{line:?}");
+}
+
+// AC21 — DEC-519: the lines after the last readable date are rows that arrive skipped, and with
+// nothing else there are no rows.
+#[test]
+fn ac21_closing_lines_arrive_skipped() {
+    let mut with_closing_lines = BTreeSet::new();
+    for file in catalogue(SEED) {
+        let (Expected::Rows(rows) | Expected::RowsWithIssues(rows)) = &file.expected else {
+            continue;
+        };
+        let layout = statement_layout(&file);
+        let read = read_statement(layout, &file.bytes(), rows);
+        let last = read.iter().rposition(|r| r.date.is_some()).unwrap();
+        for (index, row) in rows.iter().enumerate() {
+            let label = format!("{} row {}", file.name, row.row);
+            assert_eq!(row.is_skipped, index > last, "{label}");
+            if row.is_skipped {
+                let is_date =
+                    |i: &RowIssue| matches!(i, RowIssue::DateMissing | RowIssue::DateUnreadable);
+                assert_eq!(
+                    row.issues.iter().filter(|i| is_date(i)).count(),
+                    1,
+                    "{label}"
+                );
+                with_closing_lines.insert(file.name);
+            }
+        }
+        // Closing lines alone don't make a file one with bad rows.
+        let is_good = movement_rows(rows).all(|r| r.issues.is_empty());
+        assert_eq!(
+            is_good,
+            matches!(file.expected, Expected::Rows(_)),
+            "{}",
+            file.name
+        );
+    }
+    for name in [
+        "card-csv",
+        "card-xlsx",
+        "account-cargo-abono-csv",
+        "month-card-xlsx",
+    ] {
+        assert!(
+            with_closing_lines.contains(name),
+            "{name} has no closing lines"
+        );
+    }
+
+    // What each closing line says, and all that is wrong with it.
+    let closing = |name: &str| -> Vec<_> {
+        let file = fixture(name);
+        let rows = expected_rows(&file).iter().filter(|r| r.is_skipped);
+        rows.map(|r| (r.text.clone(), r.amount_minor.is_some(), r.issues.clone()))
+            .collect()
+    };
+    use RowIssue::*;
+    assert_eq!(
+        closing("card-csv"),
+        [
+            ("Total a pagar".into(), true, vec![DateMissing]),
+            (String::new(), false, vec![DateUnreadable, AmountMissing]),
+        ]
+    );
+    let note = "Documento ficticio, sin valor";
+    assert_eq!(
+        closing("account-cargo-abono-csv"),
+        [
+            ("Totales".into(), false, vec![DateMissing, BothAmounts]),
+            (note.into(), false, vec![DateMissing, AmountMissing]),
+        ]
+    );
+
+    // A real last movement whose date can't be read is skipped too.
+    let file = fixture("last-date-unreadable-csv");
+    let first = expected_rows(&file).iter().find(|r| r.is_skipped).unwrap();
+    assert_eq!(first.issues, [DateUnreadable]);
+    assert!(first.amount_minor.is_some_and(|a| a != 0));
+    assert!(matches!(file.expected, Expected::Rows(_)));
+
+    let empty = fixture("closing-lines-only-csv");
+    assert_eq!(empty.expected, Expected::Refused(Refusal::NoRows));
+    let layout = statement_layout(&empty);
+    assert!(!layout.below.is_empty());
+    let first = layout.above.len() + usize::from(layout.has_titles);
+    let lines = lines(layout, &empty.bytes());
+    assert_eq!(lines.len(), first + layout.below.len());
+    let dated = |line: &Vec<Cell>| read_row(layout, line).date.is_some();
+    assert!(!lines[first..].iter().any(dated));
 }

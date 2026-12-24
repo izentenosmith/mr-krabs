@@ -32,6 +32,7 @@ pub(crate) fn accepted(seed: u64) -> Vec<Fixture> {
             &DOLLARS,
         ),
         too_many_decimals(seed),
+        last_date_unreadable(seed),
         long_text(seed),
         mixed_encoding(seed),
         rows_500(seed, "rows-500-csv", &ACCOUNT),
@@ -277,6 +278,19 @@ fn too_many_decimals(seed: u64) -> Fixture {
     )
 }
 
+fn last_date_unreadable(seed: u64) -> Fixture {
+    let layout = &ACCOUNT;
+    let mut table = Table::new(layout, &eight(seed, layout));
+    spoil_date(&mut table, 7, layout, text("30/02/2026"));
+    Fixture::statement(
+        "last-date-unreadable-csv",
+        "Account whose last movement has an impossible date: it arrives skipped, like a closing \
+         line (DEC-519)",
+        layout,
+        &table,
+    )
+}
+
 fn long_text(seed: u64) -> Fixture {
     let layout = &ACCOUNT;
     let mut movements = eight(seed, layout);
@@ -378,6 +392,15 @@ pub(crate) fn refused(seed: u64) -> Vec<Fixture> {
                 "Account with its titles and no movements",
                 NoRows,
                 Table::new(&ACCOUNT, &[]).write(&ACCOUNT),
+            )
+        },
+        Fixture {
+            layout: Layout::Statement(&CARD),
+            ..ready(
+                "closing-lines-only-csv",
+                "Card with its titles, a total and a note, and no movements (DEC-519)",
+                NoRows,
+                Table::new(&CARD, &[]).write(&CARD),
             )
         },
         Fixture {

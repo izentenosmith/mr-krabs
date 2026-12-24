@@ -2,7 +2,7 @@
 
 use crate::layout::*;
 use crate::xlsx::{self, Options, Part, Sheet};
-use crate::{Date, ExpectedRow, Movement, StatementFile, csv, text};
+use crate::{Date, ExpectedRow, Movement, RowIssue, StatementFile, csv, text};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
@@ -56,6 +56,7 @@ impl Table {
                 installment: movement.installment.filter(|_| has(Holds::Installment)),
                 category: movement.category.clone().filter(|_| has(Holds::Category)),
                 issues: Vec::new(),
+                is_skipped: false,
                 case: None,
             });
         }
@@ -64,6 +65,8 @@ impl Table {
                 FooterLine::Text(line) => words(line),
                 FooterLine::Totals(label) => totals(layout, label, movements),
             });
+            let row = u32::try_from(lines.len()).expect("a row number");
+            rows.push(closing_row(layout, row, lines.last().expect("the line")));
         }
         Self { lines, rows }
     }
@@ -118,7 +121,70 @@ pub(crate) fn file(layout: &StatementLayout, movements: &[Movement]) -> Statemen
     let table = Table::new(layout, movements);
     StatementFile {
         bytes: table.write(layout),
-        rows: table.rows,
+        rows: with_skipped(table.rows),
+    }
+}
+
+/// Marks the rows after the last readable date, which arrive already skipped (DEC-519).
+pub(crate) fn with_skipped(mut rows: Vec<ExpectedRow>) -> Vec<ExpectedRow> {
+    let movements = rows
+        .iter()
+        .rposition(|r| r.date.is_some())
+        .map_or(0, |i| i + 1);
+    for row in &mut rows[movements..] {
+        row.is_skipped = true;
+    }
+    rows
+}
+
+/// What a reader finds in a line below the movements, read as one more row.
+fn closing_row(layout: &StatementLayout, row: u32, line: &[Value]) -> ExpectedRow {
+    let cell = |wanted: &dyn Fn(Holds) -> bool| {
+        let index = layout.columns.iter().position(|c| wanted(c.holds));
+        index.and_then(|i| line.get(i)).unwrap_or(&Value::Empty)
+    };
+    let words = |wanted: Holds| match cell(&|h| h == wanted) {
+        Value::Text(text) => Some(text.clone()),
+        _ => None,
+    };
+    let mut issues = vec![match cell(&|h| h == Holds::Date) {
+        Value::Empty => RowIssue::DateMissing,
+        _ => RowIssue::DateUnreadable,
+    }];
+    let single = layout.columns.iter().find_map(|c| match c.holds {
+        Holds::Amount(sign) => Some(sign),
+        _ => None,
+    });
+    let amount = match single {
+        Some(sign) => match cell(&|h| h == Holds::Amount(sign)) {
+            Value::Amount(minor) => Ok(signed(sign, *minor)),
+            Value::Empty => Err(RowIssue::AmountMissing),
+            _ => Err(RowIssue::AmountUnreadable),
+        },
+        None => match (cell(&|h| h == Holds::Charge), cell(&|h| h == Holds::Credit)) {
+            (Value::Empty, Value::Empty) => Err(RowIssue::AmountMissing),
+            (Value::Amount(minor), Value::Empty) => Ok(-minor),
+            (Value::Empty, Value::Amount(minor)) => Ok(*minor),
+            (Value::Empty, _) | (_, Value::Empty) => Err(RowIssue::AmountUnreadable),
+            _ => Err(RowIssue::BothAmounts),
+        },
+    };
+    issues.extend(amount.err());
+    if words(Holds::Installment).is_some() {
+        issues.push(RowIssue::InstallmentUnreadable);
+    }
+    ExpectedRow {
+        row,
+        date: None,
+        text: words(Holds::Text).unwrap_or_default(),
+        amount_minor: amount.ok(),
+        currency: layout.currency,
+        balance_minor: None,
+        installment: None,
+        category: words(Holds::Category),
+        issues,
+        is_skipped: false,
+        case: None,
     }
 }
 
