@@ -204,7 +204,7 @@ impl App {
                         ErrorCode::Validation,
                         "mergeIntoId",
                         "mergeRequired",
-                        "the category has transactions, budgets or sub-categories: choose a category to merge it into",
+                        "the category is used by transactions, budgets, sub-categories, rules or imports: choose a category to merge it into",
                     ));
                 }
                 return Ok(self.store.delete_category(id)?);

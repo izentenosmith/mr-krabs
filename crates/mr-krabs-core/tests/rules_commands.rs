@@ -1,0 +1,1236 @@
+//! Acceptance tests of rules, ignored suggestions and remembered categories (REQ-509, REQ-510)
+//! through `dispatch`, from `.workflow/brief.md`: `cNN` is its criterion. What was stored is
+//! read back through a second connection. Every text and amount is invented.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use mr_krabs_core::api::CategorySource;
+use mr_krabs_core::commands::dispatch;
+use mr_krabs_core::import_enrich::{EnrichLine, Enriched, FileCategory};
+use mr_krabs_core::seed::seed_id;
+use mr_krabs_core::{ApiError, App, ErrorCode};
+use mrk_money::{Currency, Money};
+use mrk_store::Store;
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+const REVIEW: &str = "00000000-0000-7000-8000-0000000000b1";
+const NOBODY: &str = "00000000-0000-7000-8000-0000000000ff";
+
+struct Env {
+    dir: PathBuf,
+    app: App,
+    /// A household account, shared in full.
+    joint: String,
+}
+
+impl Env {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("mrk-l1-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = App::open(&dir.join("mrkrabs.sqlite")).unwrap();
+        let mut env = Self {
+            dir,
+            app,
+            joint: String::new(),
+        };
+        env.ok(
+            "household_create",
+            json!({ "input": { "name": "Casa", "myName": "Yo", "baseCurrency": "CLP" } }),
+        );
+        env.joint = env.account("Conjunta", "household", "shared_full");
+        env
+    }
+    fn call(&mut self, name: &str, args: Value) -> Result<Value, ApiError> {
+        dispatch(&mut self.app, name, args)
+    }
+    fn ok(&mut self, name: &str, args: Value) -> Value {
+        self.call(name, args)
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+    /// The refusal's code, writing nothing.
+    fn refused(&mut self, name: &str, args: Value) -> ApiError {
+        let before = self.log_len();
+        let e = self.call(name, args).expect_err(name);
+        assert_eq!(self.log_len(), before, "{name} wrote something");
+        e
+    }
+    fn account(&mut self, name: &str, scope: &str, visibility: &str) -> String {
+        let input = json!({ "name": name, "kind": "checking", "currency": "CLP",
+                            "scope": scope, "visibility": visibility });
+        id_of(&self.ok("account_create", json!({ "input": input })))
+    }
+    fn tx(
+        &mut self,
+        kind: &str,
+        account: &str,
+        category: &str,
+        text: &str,
+        amount: &str,
+    ) -> String {
+        let input = json!({ "type": kind, "accountId": account, "categoryId": category,
+                            "amount": clp(amount), "date": "2026-12-10", "description": text });
+        id_of(&self.ok("tx_create", json!({ "input": input })))
+    }
+    fn spend(&mut self, category: &str, text: &str) -> String {
+        let joint = self.joint.clone();
+        self.tx("expense", &joint, category, text, "5.000")
+    }
+    fn rule(&mut self, text: &str, actions: Value) -> String {
+        self.save(rule(text, actions))
+    }
+    fn save(&mut self, input: Value) -> String {
+        id_of(&self.ok("rule_save", json!({ "input": input }))["rule"])
+    }
+    fn list(&mut self) -> Vec<Value> {
+        self.ok("rule_list", json!({})).as_array().unwrap().clone()
+    }
+    fn names(&mut self) -> Vec<String> {
+        self.list().iter().map(|r| text(&r["name"])).collect()
+    }
+    fn preview(&mut self, rule: &str) -> Value {
+        self.ok("rule_apply_preview", json!({ "input": { "ruleId": rule } }))
+    }
+    fn apply(&mut self, rule: &str, ids: &[&str], token: &Value) -> Value {
+        self.ok(
+            "rule_apply",
+            json!({ "input": { "ruleId": rule, "entryIds": ids, "token": token } }),
+        )
+    }
+    fn category_of(&mut self, entry: &str) -> String {
+        text(&self.ok("tx_get", json!({ "id": entry }))["categoryId"])
+    }
+    fn enrich(&self, text: &str, minor: i64, file: FileCategory<'_>) -> Enriched {
+        self.app.import_enricher().unwrap().enrich(&EnrichLine {
+            description: text,
+            amount: Money::new(minor, Currency::CLP.code),
+            account_id: &self.joint,
+            date: "2026-12-10".parse().unwrap(),
+            file_category: file,
+        })
+    }
+    fn sql(&self, sql: &str) {
+        self.raw().connection().execute_batch(sql).unwrap();
+    }
+    fn raw(&self) -> Store {
+        Store::open(&self.dir.join("mrkrabs.sqlite")).unwrap()
+    }
+    fn lines(&self, sql: &str) -> Vec<String> {
+        let raw = self.raw();
+        let mut stmt = raw.connection().prepare(sql).unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+    fn log_len(&self) -> usize {
+        self.lines("SELECT change_id FROM change_log").len()
+    }
+    /// Reconciles entries of the household account.
+    fn reconcile(&self, entries: &[&str]) {
+        let joint = &self.joint;
+        self.sql(&format!(
+            "INSERT INTO reconciliation (id,account_id,statement_date,statement_balance_minor,status,hlc,hlc_device)
+                 VALUES ('rec','{joint}','2026-12-31',0,'open',0,'');"
+        ));
+        for id in entries {
+            self.sql(&format!(
+                "UPDATE posting SET status = 'reconciled', reconciliation_id = 'rec'
+                 WHERE leg = 'account' AND entry_id = '{id}'"
+            ));
+        }
+    }
+    /// An open review on `account`.
+    fn review(&self, account: &str) {
+        self.sql(&format!(
+            "INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
+                 VALUES ('{REVIEW}','{account}','x.csv','00','mapping','staged','2026-12-11',0,'');
+             INSERT INTO import_batch_local (batch_id) VALUES ('{REVIEW}');"
+        ));
+    }
+    /// A row of it: a charge of $5.000. `set` is more columns, as `, column = value`.
+    fn row(&self, n: u32, text: &str, set: &str) -> String {
+        let id = format!("00000000-0000-7000-8000-00000000a{n:03}");
+        self.sql(&format!(
+            "INSERT INTO import_row (id,batch_id,row_no,txn_date,description,amount_minor,currency_code)
+                 VALUES ('{id}','{REVIEW}',{n},'2026-12-10','{text}',-5000,'CLP');
+             UPDATE import_row SET decision = 'create' {set} WHERE id = '{id}';"
+        ));
+        id
+    }
+    /// `category|source|rule|note|status` of every row, `-` for none.
+    fn rows(&self) -> Vec<String> {
+        self.lines(
+            "SELECT ifnull(category_id,'-') || '|' || ifnull(category_source,'-') || '|' ||
+                    ifnull(rule_id,'-') || '|' || ifnull(memo,'-') || '|' || ifnull(status,'-')
+             FROM import_row ORDER BY row_no",
+        )
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn clp(amount: &str) -> Value {
+    json!({ "amount": amount, "currency": "CLP" })
+}
+fn id_of(v: &Value) -> String {
+    text(&v["id"])
+}
+fn text(v: &Value) -> String {
+    v.as_str()
+        .unwrap_or_else(|| panic!("no text: {v}"))
+        .to_owned()
+}
+fn food() -> String {
+    seed_id("expense.food.supermarket")
+}
+fn delivery() -> String {
+    seed_id("expense.food.delivery")
+}
+fn to(category: &str) -> Value {
+    json!([{ "type": "category", "categoryId": category }])
+}
+fn note(note: &str) -> Value {
+    json!([{ "type": "memo", "text": note }])
+}
+/// "Descripción contiene «text»", named after it.
+fn rule(text: &str, actions: Value) -> Value {
+    json!({ "name": text, "isEnabled": true, "scope": "household", "actions": actions,
+            "conditions": [{ "type": "description", "op": "contains", "text": text }] })
+}
+fn with(mut input: Value, key: &str, value: Value) -> Value {
+    input[key] = value;
+    input
+}
+fn listed(preview: &Value) -> Vec<String> {
+    let rows = preview["rows"].as_array().unwrap();
+    let mut ids: Vec<String> = rows.iter().map(|r| text(&r["entryId"])).collect();
+    ids.sort();
+    ids
+}
+fn sorted(ids: &[&str]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|s| (*s).to_owned()).collect();
+    ids.sort();
+    ids
+}
+
+// ───────────────────────────── which value wins ─────────────────────────────
+
+#[test]
+fn c01_a_saved_rule_gives_its_category_with_its_id() {
+    let mut env = Env::new("c01");
+    let id = env.rule("farmacia", to(&food()));
+    let c = env
+        .enrich("FARMACIA SUR 0123", -5_000, FileCategory::Absent)
+        .category
+        .unwrap();
+    assert!(c.source == CategorySource::Rule);
+    assert_eq!((c.category_id, c.rule_id), (food(), Some(id)));
+}
+
+/// The suggestion's place in the order is tested with the suggestions.
+#[test]
+fn c02_the_files_category_beats_the_rule_but_not_its_note() {
+    let mut env = Env::new("c02");
+    let mut actions = to(&food());
+    actions
+        .as_array_mut()
+        .unwrap()
+        .push(note("receta")[0].clone());
+    let id = env.rule("farmacia", actions);
+    let known = delivery();
+    let e = env.enrich("FARMACIA", -5_000, FileCategory::Known(&known));
+    let c = e.category.unwrap();
+    assert!(c.source == CategorySource::File);
+    assert_eq!((c.category_id, c.rule_id), (known.clone(), None));
+    assert!(
+        e.memo
+            .is_some_and(|m| m.value == "receta" && m.rule_id == id)
+    );
+}
+
+#[test]
+fn c07_a_rule_that_is_off_or_names_something_archived_is_passed_over() {
+    let mut env = Env::new("c07");
+    let last = env.rule("farmacia", to(&delivery()));
+    let old = env.account("Vieja", "household", "shared_full");
+    let mut on_old = rule("farmacia", to(&food()));
+    on_old["conditions"] = json!([{ "type": "account_one_of", "accountIds": [old, env.joint] }]);
+    env.save(on_old);
+    let archived = id_of(&env.ok(
+        "category_create",
+        json!({ "input": { "kind": "expense", "name": "Padre" } }),
+    ));
+    let child = id_of(&env.ok(
+        "category_create",
+        json!({ "input": { "kind": "expense", "name": "Hija", "parentId": archived } }),
+    ));
+    env.rule("farmacia", to(&child));
+    env.save(with(
+        rule("farmacia", to(&food())),
+        "isEnabled",
+        json!(false),
+    ));
+    let winner = |env: &Env| {
+        env.enrich("FARMACIA", -1, FileCategory::Absent)
+            .category
+            .unwrap()
+            .category_id
+    };
+    assert_eq!(winner(&env), child);
+    env.ok(
+        "category_archive",
+        json!({ "input": { "id": archived, "archived": true } }),
+    );
+    assert_eq!(winner(&env), food());
+    env.sql(&format!(
+        "UPDATE account SET is_archived = 1 WHERE id = '{old}'"
+    ));
+    assert_eq!(winner(&env), delivery());
+    let suspended: Vec<bool> = env
+        .list()
+        .iter()
+        .map(|r| r["isSuspended"].as_bool().unwrap())
+        .collect();
+    assert_eq!(suspended, [false, true, true, false]);
+    assert_eq!(id_of(&env.list()[3]), last);
+}
+
+// ───────────────────────────── the list ─────────────────────────────
+
+#[test]
+fn c09_a_new_rule_goes_first_an_edited_one_stays_and_moving_reorders() {
+    let mut env = Env::new("c09");
+    let a = env.rule("a", to(&food()));
+    env.rule("b", to(&food()));
+    env.rule("c", to(&food()));
+    assert_eq!(env.names(), ["c", "b", "a"]);
+    let edited = with(rule("a2", to(&delivery())), "id", json!(a));
+    assert_eq!(env.save(edited), a);
+    assert_eq!(env.names(), ["c", "b", "a2"]);
+    let moved = env.ok("rule_move", json!({ "input": { "id": a, "index": 0 } }));
+    assert_eq!(id_of(&moved[0]), a);
+    assert_eq!(env.names(), ["a2", "c", "b"]);
+    env.ok("rule_move", json!({ "input": { "id": a, "index": 2 } }));
+    assert_eq!(env.names(), ["c", "b", "a2"]);
+    let e = env.refused("rule_move", json!({ "input": { "id": a, "index": 3 } }));
+    assert_eq!(e.code, ErrorCode::Validation);
+    let e = env.refused(
+        "rule_move",
+        json!({ "input": { "id": NOBODY, "index": 0 } }),
+    );
+    assert_eq!(e.code, ErrorCode::NotFound);
+    env.rule("d", to(&food()));
+    assert_eq!(env.names(), ["d", "c", "b", "a2"]);
+}
+
+#[test]
+fn c10_a_rule_that_cannot_work_is_refused_on_its_field() {
+    let mut env = Env::new("c10");
+    let archived = env.account("Vieja", "household", "shared_full");
+    env.sql(&format!(
+        "UPDATE account SET is_archived = 1 WHERE id = '{archived}'"
+    ));
+    let conditions = |c: Value| with(rule("x", to(&food())), "conditions", c);
+    let usd = json!({ "amount": "10", "currency": "USD" });
+    let cases = [
+        (conditions(json!([])), "conditions", "required"),
+        (
+            with(rule("x", to(&food())), "actions", json!([])),
+            "actions",
+            "required",
+        ),
+        (
+            conditions(json!([{ "type": "description", "op": "is", "text": "  " }])),
+            "conditions.0.text",
+            "required",
+        ),
+        (
+            conditions(json!([{ "type": "amount", "from": clp("20"), "to": clp("10") }])),
+            "conditions.0.from",
+            "rangeOrder",
+        ),
+        (
+            conditions(json!([{ "type": "amount", "from": clp("-5"), "to": clp("10") }])),
+            "conditions.0.from",
+            "invalidAmount",
+        ),
+        (
+            conditions(json!([{ "type": "amount", "from": clp("5"), "to": usd }])),
+            "conditions.0.to",
+            "currencyMismatch",
+        ),
+        (
+            conditions(json!([{ "type": "date", "from": "2026-12-02", "to": "2026-12-01" }])),
+            "conditions.0.from",
+            "invalidRange",
+        ),
+        (
+            conditions(json!([{ "type": "date", "from": "2026-02-30", "to": "2026-12-01" }])),
+            "conditions.0.from",
+            "invalidDate",
+        ),
+        (
+            conditions(json!([{ "type": "account", "accountId": archived }])),
+            "conditions.0.accountId",
+            "archived",
+        ),
+        (
+            conditions(json!([{ "type": "description_one_of", "texts": ["a"] },
+                              { "type": "description_one_of", "texts": ["b"] }])),
+            "conditions.1",
+            "notAllowed",
+        ),
+        (rule("x", to(NOBODY)), "actions.0.categoryId", "notFound"),
+    ];
+    for (input, field, reason) in cases {
+        let e = env.refused("rule_save", json!({ "input": input }));
+        let fields = e.fields.unwrap_or_default();
+        let expected = format!("errors.field.{reason}");
+        assert_eq!(fields.get(field), Some(&expected), "{field}: {fields:?}");
+    }
+    assert!(env.list().is_empty());
+}
+
+#[test]
+fn c11_turning_a_rule_on_or_off_works_when_suspended_and_keeps_the_old_payee() {
+    let mut env = Env::new("c11");
+    let category = id_of(&env.ok(
+        "category_create",
+        json!({ "input": { "kind": "expense", "name": "Vieja" } }),
+    ));
+    let suspended = env.rule("farmacia", to(&category));
+    env.ok(
+        "category_archive",
+        json!({ "input": { "id": category, "archived": true } }),
+    );
+    let same = with(rule("farmacia", to(&category)), "id", json!(suspended));
+    env.save(with(same.clone(), "isEnabled", json!(false)));
+    assert_eq!(env.list()[0]["isEnabled"], false);
+    let e = env.refused(
+        "rule_save",
+        json!({ "input": with(same, "name", json!("otra")) }),
+    );
+    assert_eq!(e.code, ErrorCode::Validation);
+
+    // A rule carried over from an older version that only sets a payee.
+    env.sql(&format!(
+        "INSERT INTO payee (id,name,hlc,hlc_device) VALUES ('p','Doña Rosa',1,'a');
+         INSERT INTO rule (id,name,scope,hlc,hlc_device) VALUES ('{NOBODY}','rosa','device',1,'a');
+         INSERT INTO rule_condition (id,rule_id,field,op,text_value,hlc,hlc_device)
+             VALUES ('{NOBODY}:description','{NOBODY}','description','contains','rosa',1,'a');
+         INSERT INTO rule_action (id,rule_id,action,payee_id,hlc,hlc_device)
+             VALUES ('{NOBODY}:payee','{NOBODY}','set_payee','p',1,'a');"
+    ));
+    let old = with(rule("rosa", json!([])), "id", json!(NOBODY));
+    let old = with(old, "scope", json!("device"));
+    env.save(with(old.clone(), "isEnabled", json!(false)));
+    env.save(with(old, "actions", to(&food())));
+    let kept = env.list().into_iter().find(|r| r["id"] == NOBODY).unwrap();
+    assert_eq!(kept["payeeName"], "Doña Rosa");
+    assert_eq!(kept["actions"], to(&food()));
+}
+
+#[test]
+fn c13_deleting_a_rule_deletes_its_parts_and_changes_nothing_else() {
+    let mut env = Env::new("c13");
+    let category = id_of(&env.ok(
+        "category_create",
+        json!({ "input": { "kind": "expense", "name": "Solo la regla" } }),
+    ));
+    let id = env.rule("farmacia", to(&category));
+    env.review(&env.joint.clone());
+    env.row(
+        1,
+        "FARMACIA",
+        &format!(
+            ", category_id = '{}', category_source = 'rule', rule_id = '{id}'",
+            food()
+        ),
+    );
+    let (tx, before) = (env.spend(&food(), "FARMACIA"), env.rows());
+    env.ok("rule_delete", json!({ "id": id }));
+    assert!(env.list().is_empty());
+    assert_eq!((env.category_of(&tx), env.rows()), (food(), before));
+    let live = "SELECT id FROM rule WHERE deleted = 0 UNION ALL SELECT id FROM rule_condition
+                WHERE deleted = 0 UNION ALL SELECT id FROM rule_action WHERE deleted = 0";
+    assert!(env.lines(live).is_empty());
+    env.ok("category_delete", json!({ "input": { "id": category } }));
+    let e = env.refused("rule_delete", json!({ "id": id }));
+    assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn c14_a_category_a_rule_uses_is_not_deleted_and_the_message_says_why() {
+    let mut env = Env::new("c14");
+    let category = id_of(&env.ok(
+        "category_create",
+        json!({ "input": { "kind": "expense", "name": "Usada" } }),
+    ));
+    env.rule("farmacia", to(&category));
+    let e = env.refused("category_delete", json!({ "input": { "id": category } }));
+    assert!(
+        e.message.contains("rules") && e.message.contains("imports"),
+        "{e}"
+    );
+}
+
+#[test]
+fn c15_the_change_log_keeps_a_rule_of_this_mac_private() {
+    let mut env = Env::new("c15");
+    for (scope, label) in [("device", "private"), ("household", "household")] {
+        let id = env.save(with(rule("x", to(&food())), "scope", json!(scope)));
+        env.save(with(
+            with(rule("y", to(&delivery())), "scope", json!(scope)),
+            "id",
+            json!(id),
+        ));
+        env.ok("rule_delete", json!({ "id": id }));
+        let logged = env.lines(&format!(
+            "SELECT DISTINCT entity || '|' || visibility FROM change_log
+             WHERE entity_id = '{id}'
+                OR entity_id IN (SELECT id FROM rule_condition WHERE rule_id = '{id}')
+                OR entity_id IN (SELECT id FROM rule_action WHERE rule_id = '{id}')
+             ORDER BY 1"
+        ));
+        let expected = ["rule_action", "rule_condition", "rule"].map(|t| format!("{t}|{label}"));
+        assert_eq!(logged, expected);
+    }
+}
+
+// ───────────────────────────── crear regla ─────────────────────────────
+
+#[test]
+fn c16_a_rule_from_a_personal_account_starts_on_this_mac_only() {
+    let mut env = Env::new("c16");
+    let mine = env.account("Mía", "personal", "shared_full");
+    let private = env.account("Privada", "personal", "private");
+    let log = env.log_len();
+    for (account, scope) in [
+        (env.joint.clone(), "household"),
+        (mine, "device"),
+        (private, "device"),
+    ] {
+        let entry = env.tx("expense", &account, &food(), "FARMACIA SUR 12", "5.000");
+        let input = json!({ "input": { "type": "entry", "entryId": entry } });
+        let p = env.ok("rule_propose", input);
+        assert_eq!(p["scope"], scope);
+        assert_eq!(
+            (&p["text"], &p["categoryId"]),
+            (&json!("FARMACIA SUR"), &json!(food()))
+        );
+
+        env.sql(
+            "DELETE FROM import_row; DELETE FROM import_batch_local; DELETE FROM import_batch;",
+        );
+        env.review(&account);
+        let row = env.row(1, "FARMACIA SUR 12", "");
+        let input = json!({ "input": { "type": "row", "rowId": row } });
+        let p = env.ok("rule_propose", input);
+        assert_eq!(
+            (&p["scope"], &p["categoryId"]),
+            (&json!(scope), &Value::Null)
+        );
+    }
+    assert!(env.log_len() > log);
+    assert!(env.list().is_empty());
+}
+
+#[test]
+fn c18_covered_only_when_the_rules_already_give_that_category() {
+    let mut env = Env::new("c18");
+    let tx = env.spend(&food(), "FARMACIA SUR 12");
+    let covered = |env: &mut Env| {
+        let input = json!({ "input": { "type": "entry", "entryId": tx } });
+        env.ok("rule_propose", input)["isCovered"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!covered(&mut env));
+    env.rule("farmacia", to(&food()));
+    assert!(covered(&mut env));
+    env.rule("sur", to(&delivery()));
+    assert!(!covered(&mut env));
+}
+
+#[test]
+fn c19_a_new_rule_fills_only_what_is_empty_or_suggested_in_the_review() {
+    let mut env = Env::new("c19");
+    env.review(&env.joint.clone());
+    let other = env.rule("otra", to(&delivery()));
+    let from = |source: &str| {
+        format!(
+            ", category_id = '{}', category_source = '{source}'",
+            delivery()
+        )
+    };
+    env.row(1, "FARMACIA 1", "");
+    env.row(2, "FARMACIA 2", &from("suggested"));
+    env.row(3, "FARMACIA 3", &from("file"));
+    env.row(
+        4,
+        "FARMACIA 4",
+        &format!(
+            "{}, rule_id = '{other}', memo = '', status = 'cleared'",
+            from("rule")
+        ),
+    );
+    env.row(5, "FARMACIA 5", &format!("{}, memo = 'mía'", from("user")));
+    env.row(6, "PANADERIA", "");
+    let actions = json!([{ "type": "category", "categoryId": food() }, { "type": "memo", "text": "receta" },
+                         { "type": "status", "status": "pending" }]);
+    let input = with(rule("farmacia", actions), "reviewId", json!(REVIEW));
+    let saved = env.ok("rule_save", json!({ "input": input }));
+    let (id, food, delivery) = (id_of(&saved["rule"]), food(), delivery());
+    assert_eq!(saved["reviewRowsChanged"], 4);
+    assert_eq!(
+        env.rows(),
+        [
+            format!("{food}|rule|{id}|receta|pending"),
+            format!("{food}|rule|{id}|receta|pending"),
+            format!("{delivery}|file|-|receta|pending"),
+            format!("{delivery}|rule|{other}||cleared"),
+            format!("{delivery}|user|-|mía|pending"),
+            "-|-|-|-|-".to_owned(),
+        ]
+    );
+    let without = env.ok("rule_save", json!({ "input": rule("nada", to(&food)) }));
+    assert_eq!(without["reviewRowsChanged"], Value::Null);
+}
+
+#[test]
+fn c20_rows_that_take_no_category_are_left_alone() {
+    let mut env = Env::new("c20");
+    env.review(&env.joint.clone());
+    let tx = env.spend(&food(), "FARMACIA");
+    let other = env.account("Otra", "household", "shared_full");
+    env.row(1, "FARMACIA", ", decision = 'skip'");
+    env.row(
+        2,
+        "FARMACIA",
+        &format!(", decision = 'merge', matched_entry_id = '{tx}'"),
+    );
+    env.row(
+        3,
+        "FARMACIA",
+        &format!(", decision = 'transfer', transfer_account_id = '{other}'"),
+    );
+    env.row(4, "FARMACIA", ", decision = 'pending'");
+    let mut actions = to(&food());
+    actions
+        .as_array_mut()
+        .unwrap()
+        .push(note("receta")[0].clone());
+    let input = with(rule("farmacia", actions), "reviewId", json!(REVIEW));
+    let saved = env.ok("rule_save", json!({ "input": input }));
+    let id = id_of(&saved["rule"]);
+    assert_eq!(saved["reviewRowsChanged"], 2);
+    let filled = format!("{}|rule|{id}|receta|-", food());
+    assert_eq!(
+        env.rows(),
+        ["-|-|-|-|-", "-|-|-|-|-", "-|-|-|receta|-", filled.as_str()]
+    );
+}
+
+#[test]
+fn c21_a_review_that_is_not_open_refuses_the_rule() {
+    let mut env = Env::new("c21");
+    let id = env.rule("a", to(&food()));
+    env.review(&env.joint.clone());
+    let editing = with(
+        with(rule("b", to(&food())), "reviewId", json!(REVIEW)),
+        "id",
+        json!(id),
+    );
+    let e = env.refused("rule_save", json!({ "input": editing }));
+    assert_eq!(e.code, ErrorCode::Validation);
+    env.sql("UPDATE import_batch SET status = 'committed'");
+    for review in [REVIEW, NOBODY] {
+        let input = with(rule("b", to(&food())), "reviewId", json!(review));
+        let e = env.refused("rule_save", json!({ "input": input }));
+        assert_eq!(e.code, ErrorCode::NotFound);
+    }
+    assert_eq!(env.names(), ["a"]);
+}
+
+#[test]
+fn c22_no_rule_is_made_unless_it_is_asked_for() {
+    let mut env = Env::new("c22");
+    for _ in 0..3 {
+        env.spend(&food(), "FARMACIA SUR");
+    }
+    env.enrich("FARMACIA SUR", -5_000, FileCategory::Absent);
+    env.ok(
+        "suggestion_ignore",
+        json!({ "input": { "description": "FARMACIA SUR", "categoryId": food() } }),
+    );
+    assert!(env.lines("SELECT id FROM rule").is_empty());
+}
+
+// ───────────────────────────── aplicar a movimientos ─────────────────────────────
+
+#[test]
+fn c23_the_preview_lists_only_what_this_rule_decides_and_would_change() {
+    let mut env = Env::new("c23");
+    let changes = env.spend(&food(), "FARMACIA NORTE");
+    env.spend(&delivery(), "FARMACIA NORTE");
+    let by_earlier = env.spend(&food(), "FARMACIA SUR");
+    env.spend(&food(), "PANADERIA");
+    let mut actions = to(&delivery());
+    actions
+        .as_array_mut()
+        .unwrap()
+        .push(note("receta")[0].clone());
+    let id = env.rule("farmacia", to(&delivery()));
+    env.rule("sur", to(&food()));
+    let p = env.preview(&id);
+    assert_eq!(listed(&p), sorted(&[&changes]));
+    let row = &p["rows"][0];
+    assert_eq!(
+        row["category"],
+        json!({ "beforeId": food(), "afterId": delivery() })
+    );
+    assert_eq!((&row["memo"], &row["status"]), (&Value::Null, &Value::Null));
+
+    // The earlier rule gives the category; the note is still this one's.
+    env.save(with(rule("farmacia", actions), "id", json!(id)));
+    let p = env.preview(&id);
+    assert_eq!(p["rows"].as_array().unwrap().len(), 3);
+    let row = p["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entryId"] == by_earlier.as_str());
+    let row = row.unwrap();
+    assert_eq!(row["category"], Value::Null);
+    assert_eq!(row["memo"], json!({ "before": "", "after": "receta" }));
+}
+
+#[test]
+fn c24_transfers_reconciled_and_cuotas_are_left_out() {
+    let mut env = Env::new("c24");
+    let (joint, other) = (
+        env.joint.clone(),
+        env.account("Otra", "household", "shared_full"),
+    );
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "transfer", "fromAccountId": joint, "toAccountId": other,
+                "amount": clp("5.000"), "date": "2026-12-10", "description": "FARMACIA" } }),
+    );
+    let card = id_of(&env.ok(
+        "account_create",
+        json!({ "input": { "name": "Tarjeta", "kind": "credit_card", "currency": "CLP",
+                "scope": "household", "visibility": "shared_full", "statementDay": 10, "dueDay": 25 } }),
+    ));
+    env.ok(
+        "tx_create",
+        json!({ "input": { "type": "installment_purchase", "accountId": card, "categoryId": food(),
+                "price": clp("30.000"), "installments": 3, "installmentAmount": clp("10.000"),
+                "date": "2026-12-10", "description": "FARMACIA" } }),
+    );
+    let reconciled = env.spend(&food(), "FARMACIA");
+    // Already as the rule leaves it: not counted.
+    let equal = env.spend(&delivery(), "FARMACIA");
+    env.reconcile(&[&reconciled, &equal]);
+    let changes = env.spend(&food(), "FARMACIA");
+    let id = env.rule("farmacia", to(&delivery()));
+    let p = env.preview(&id);
+    assert_eq!(listed(&p), sorted(&[&changes]));
+    assert_eq!(
+        (&p["reconciledCount"], &p["installmentCount"]),
+        (&json!(1), &json!(1))
+    );
+}
+
+#[test]
+fn c26_applying_changes_exactly_the_ticked_ones() {
+    let mut env = Env::new("c26");
+    let ids: Vec<String> = (0..3).map(|_| env.spend(&food(), "FARMACIA")).collect();
+    let before = env.ok("tx_get", json!({ "id": ids[0] }));
+    let actions = json!([{ "type": "category", "categoryId": delivery() }, { "type": "memo", "text": "receta" },
+                         { "type": "status", "status": "pending" }]);
+    let id = env.rule("farmacia", actions);
+    let p = env.preview(&id);
+    let log = env.log_len();
+    let out = env.apply(&id, &[&ids[0], &ids[1]], &p["token"]);
+    assert_eq!(
+        out,
+        json!({ "type": "applied", "changed": 2, "skipped": 0 })
+    );
+    let mut expected = before;
+    expected["categoryId"] = json!(delivery());
+    expected["memo"] = json!("receta");
+    expected["status"] = json!("pending");
+    assert_eq!(env.ok("tx_get", json!({ "id": ids[0] })), expected);
+    assert_eq!(env.category_of(&ids[2]), food());
+    // Category leg, note and status of two transactions.
+    assert_eq!(env.log_len() - log, 6);
+    assert_eq!(listed(&env.preview(&id)), sorted(&[&ids[2]]));
+}
+
+#[test]
+fn c27_what_changed_since_the_preview_is_skipped() {
+    let mut env = Env::new("c27");
+    let [fine, edited, deleted, reconciled] = [(); 4].map(|()| env.spend(&food(), "FARMACIA"));
+    let unlisted = env.spend(&food(), "PANADERIA");
+    let id = env.rule("farmacia", to(&delivery()));
+    let p = env.preview(&id);
+    let joint = env.joint.clone();
+    env.ok(
+        "tx_update",
+        json!({ "id": edited, "input": { "type": "expense", "accountId": joint, "categoryId": food(),
+                "amount": clp("7.000"), "date": "2026-12-10", "description": "FARMACIA" } }),
+    );
+    env.ok("tx_delete", json!({ "id": deleted }));
+    env.reconcile(&[&reconciled]);
+    let ticked = [&*fine, &*edited, &*deleted, &*reconciled, &*unlisted];
+    let out = env.apply(&id, &ticked, &p["token"]);
+    assert_eq!(
+        out,
+        json!({ "type": "applied", "changed": 1, "skipped": 4 })
+    );
+    assert_eq!(env.category_of(&fine), delivery());
+    for same in [&edited, &reconciled, &unlisted] {
+        assert_eq!(env.category_of(same), food());
+    }
+}
+
+#[test]
+fn c28_any_change_in_the_rules_since_the_preview_refuses_the_whole_request() {
+    let mut env = Env::new("c28");
+    let tx = env.spend(&food(), "FARMACIA");
+    let id = env.rule("farmacia", to(&delivery()));
+    let other = env.rule("otra", to(&food()));
+    let changed = json!({ "type": "rule_changed" });
+    let edit = |id: &str, name: &str| with(rule(name, to(&delivery())), "id", json!(id));
+    type Change<'a> = Box<dyn Fn(&mut Env) + 'a>;
+    let changes: [Change<'_>; 5] = [
+        Box::new(|env| drop(env.save(edit(&id, "farmaci")))),
+        Box::new(|env| drop(env.save(edit(&other, "otra2")))),
+        Box::new(|env| drop(env.rule("farm", to(&food())))),
+        Box::new(|env| drop(env.ok("rule_move", json!({ "input": { "id": id, "index": 0 } })))),
+        Box::new(|env| drop(env.ok("rule_delete", json!({ "id": other })))),
+    ];
+    for change in changes {
+        let token = env.preview(&id)["token"].clone();
+        change(&mut env);
+        let log = env.log_len();
+        assert_eq!(env.apply(&id, &[&tx], &token), changed);
+        assert_eq!(env.log_len(), log);
+    }
+    let token = env.preview(&id)["token"].clone();
+    env.ok(
+        "category_archive",
+        json!({ "input": { "id": delivery(), "archived": true } }),
+    );
+    assert_eq!(env.apply(&id, &[&tx], &token), changed);
+    env.ok(
+        "category_archive",
+        json!({ "input": { "id": delivery(), "archived": false } }),
+    );
+    // An earlier rule that stops applying changes what this one decides.
+    let earlier = env.account("Vieja", "household", "shared_full");
+    let mut on_earlier = rule("farmacia", note("receta"));
+    on_earlier["conditions"][0] = json!({ "type": "account", "accountId": earlier });
+    env.save(on_earlier);
+    let token = env.preview(&id)["token"].clone();
+    env.sql(&format!(
+        "UPDATE account SET is_archived = 1 WHERE id = '{earlier}'"
+    ));
+    assert_eq!(env.apply(&id, &[&tx], &token), changed);
+    env.ok("rule_delete", json!({ "id": id }));
+    let args = json!({ "input": { "ruleId": id, "entryIds": [tx], "token": token } });
+    assert_eq!(env.refused("rule_apply", args).code, ErrorCode::NotFound);
+    assert_eq!(env.category_of(&tx), food());
+}
+
+#[test]
+fn c29_a_failure_halfway_writes_nothing() {
+    let mut env = Env::new("c29");
+    let ids: Vec<String> = (0..3).map(|_| env.spend(&food(), "FARMACIA")).collect();
+    let id = env.rule("farmacia", to(&delivery()));
+    let p = env.preview(&id);
+    // Only the database can fail here: with one place for the category, the second write does.
+    env.sql(&format!(
+        "CREATE UNIQUE INDEX stop ON posting(category_id) WHERE category_id = '{}'",
+        delivery()
+    ));
+    let log = env.log_len();
+    let ticked: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let args = json!({ "input": { "ruleId": id, "entryIds": ticked, "token": p["token"] } });
+    env.call("rule_apply", args).unwrap_err();
+    assert_eq!(env.log_len(), log);
+    for id in &ids {
+        assert_eq!(env.category_of(id), food());
+    }
+}
+
+// ───────────────────────────── ignored suggestions ─────────────────────────────
+
+#[test]
+fn c35_an_ignored_suggestion_is_listed_and_can_be_allowed_again() {
+    let mut env = Env::new("c35");
+    let ignore = json!({ "input": { "description": "FARMACIA SUR 12", "categoryId": food() } });
+    env.ok("suggestion_ignore", ignore.clone());
+    env.ok("suggestion_ignore", ignore);
+    let listed = env.ok("suggestion_ignored_list", json!({}));
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&listed[0]["text"], &listed[0]["categoryId"]),
+        (&json!("FARMACIA SUR"), &json!(food()))
+    );
+    env.ok("suggestion_restore", json!({ "id": listed[0]["id"] }));
+    assert_eq!(env.ok("suggestion_ignored_list", json!({})), json!([]));
+}
+
+#[test]
+fn c36_suggestions_leave_nothing_to_sync() {
+    let mut env = Env::new("c36");
+    env.spend(&food(), "FARMACIA SUR");
+    let log = env.log_len();
+    env.enrich("FARMACIA SUR", -5_000, FileCategory::Absent);
+    let ignore = json!({ "input": { "description": "FARMACIA SUR", "categoryId": food() } });
+    env.ok("suggestion_ignore", ignore);
+    let id = id_of(&env.ok("suggestion_ignored_list", json!({}))[0]);
+    env.ok("suggestion_restore", json!({ "id": id }));
+    assert_eq!(env.log_len(), log);
+}
+
+// ───────────────────────────── remembered categories ─────────────────────────────
+
+/// A "Hogar" and a "Solo en este Mac" format with remembered names; answers the ids' prefix.
+fn mappings(env: &Env, savings: &str) -> impl Fn(u32) -> String + use<> {
+    let id = |n: u32| format!("00000000-0000-7000-8000-00000000c{n:03}");
+    let salary = seed_id("income.salary");
+    env.sql(&format!(
+        "INSERT INTO import_profile (id,name,format,parser_kind,mapping_json,scope,hlc,hlc_device) VALUES
+             ('ph','Banco','csv','mapping','{{}}','household',1,'a'), ('pw','Planilla','xlsx','workbook',NULL,'household',1,'a'),
+             ('pd','Mac','xlsx','workbook',NULL,'device',1,'a');
+         INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,sheet_part,category_id,account_id,hlc,hlc_device) VALUES
+             ('{}','ph','varios','Varios','charges',NULL,'{food}',NULL,1,'a'),
+             ('{}','ph','varios','Varios','credits',NULL,'{food}',NULL,1,'a'),
+             ('{}','ph','super','Súper','both',NULL,'{food}',NULL,1,'a'),
+             ('{}','pw','sueldo','Sueldo','both','income','{salary}',NULL,1,'a'),
+             ('{}','pw','ahorro','Ahorro','both','savings',NULL,'{savings}',1,'a'),
+             ('{}','pd','ahorro','Ahorro','both','savings',NULL,'{savings}',1,'a');",
+        id(1), id(2), id(3), id(4), id(5), id(6), food = food(),
+    ));
+    id
+}
+
+fn savings(env: &mut Env, name: &str, scope: &str, visibility: &str) -> String {
+    let input = json!({ "name": name, "kind": "savings", "currency": "CLP",
+                        "scope": scope, "visibility": visibility });
+    id_of(&env.ok("account_create", json!({ "input": input })))
+}
+
+#[test]
+fn c37_remembered_names_are_listed_with_side_part_and_target() {
+    let mut env = Env::new("c37");
+    let account = savings(&mut env, "Ahorro", "household", "shared_full");
+    let id = mappings(&env, &account);
+    env.sql(&format!(
+        "UPDATE import_category_mapping SET deleted = 1 WHERE id = '{}';
+         UPDATE import_profile SET deleted = 1 WHERE id = 'pd';",
+        id(3)
+    ));
+    let list = env.ok("import_mapping_list", json!({}));
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    let find = |n| rows.iter().find(|r| r["id"] == id(n)).unwrap();
+    assert_eq!(
+        *find(1),
+        json!({ "id": id(1), "profileId": "ph", "name": "Varios", "appliesTo": "charges", "part": null,
+                "target": { "type": "category", "categoryId": food() } })
+    );
+    assert_eq!(find(5)["part"], "savings");
+    assert_eq!(
+        find(5)["target"],
+        json!({ "type": "account", "accountId": account })
+    );
+}
+
+#[test]
+fn c38_a_remembered_name_takes_only_what_fits_it() {
+    let mut env = Env::new("c38");
+    let shared = savings(&mut env, "Ahorro", "household", "shared_full");
+    let another = savings(&mut env, "Otro ahorro", "household", "shared_full");
+    let private = savings(&mut env, "Secreto", "personal", "private");
+    let id = mappings(&env, &shared);
+    let (salary, checking) = (seed_id("income.salary"), env.joint.clone());
+    let category = |id: &str| json!({ "type": "category", "categoryId": id });
+    let account = |id: &str| json!({ "type": "account", "accountId": id });
+    for (n, target, fits) in [
+        (1, category(&delivery()), true),
+        (1, category(&salary), false),
+        (1, account(&shared), false),
+        (2, category(&salary), true),
+        (2, category(&delivery()), true),
+        (3, category(&salary), false),
+        (4, category(&food()), false),
+        (4, category(&salary), true),
+        (5, account(&another), true),
+        (5, account(&checking), false),
+        (5, account(&private), false),
+        (5, category(&food()), false),
+        (6, account(&private), true),
+    ] {
+        let args = json!({ "input": { "id": id(n), "target": target } });
+        if fits {
+            assert_eq!(
+                env.ok("import_mapping_update", args)["target"],
+                target,
+                "{n}"
+            );
+        } else {
+            let e = env.refused("import_mapping_update", args);
+            assert_eq!(e.code, ErrorCode::Validation, "{n} {target}");
+        }
+    }
+    env.ok(
+        "category_archive",
+        json!({ "input": { "id": food(), "archived": true } }),
+    );
+    let args = json!({ "input": { "id": id(1), "target": category(&food()) } });
+    env.refused("import_mapping_update", args);
+}
+
+#[test]
+fn c39_forgetting_a_name_changes_no_transaction_or_row() {
+    let mut env = Env::new("c39");
+    let account = savings(&mut env, "Ahorro", "household", "shared_full");
+    let id = mappings(&env, &account);
+    env.review(&account);
+    env.row(
+        1,
+        "SUPER",
+        &format!(", category_id = '{}', category_source = 'file'", food()),
+    );
+    let (tx, rows) = (env.spend(&food(), "SUPER"), env.rows());
+    env.ok("import_mapping_delete", json!({ "id": id(3) }));
+    assert_eq!(
+        env.ok("import_mapping_list", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!((env.category_of(&tx), env.rows()), (food(), rows));
+    let e = env.refused("import_mapping_delete", json!({ "id": id(3) }));
+    assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+// ───────────────────────────── abuse and limits ─────────────────────────────
+
+#[test]
+fn c40_a_bad_expression_is_refused_and_not_repeated() {
+    let mut env = Env::new("c40");
+    let long = "a".repeat(201);
+    for (pattern, reason) in [
+        ("(secreto", "invalid"),
+        (long.as_str(), "tooLong"),
+        (r"((\w{50}){50}){50}", "invalid"),
+    ] {
+        let mut input = rule("x", to(&food()));
+        input["conditions"][0] = json!({ "type": "description", "op": "matches", "text": pattern });
+        let e = env.refused("rule_save", json!({ "input": input }));
+        let shown = format!("{e:?} {e}");
+        assert!(!shown.contains(pattern), "{reason}");
+        let fields = e.fields.unwrap();
+        assert_eq!(
+            fields["conditions.0.text"],
+            format!("errors.field.{reason}")
+        );
+    }
+}
+
+#[test]
+fn c41_texts_and_amounts_reach_no_log() {
+    let mut env = Env::new("c41");
+    env.review(&env.joint.clone());
+    let row = env.row(1, "SECRETO", "");
+    let tx = env.spend(&food(), "SECRETO");
+    let shown = Mutex::new(String::new());
+    let log = whole_log(|| {
+        let env = &mut env;
+        let see = |r: Result<Value, ApiError>| {
+            if let Err(e) = r {
+                shown.lock().unwrap().push_str(&format!("{e:?} {e}\n"));
+            }
+        };
+        let mut input = with(rule("SECRETO", note("SECRETO")), "reviewId", json!(REVIEW));
+        input["conditions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "type": "amount", "from": clp("0"), "to": clp("987.654") }));
+        let saved = env.call("rule_save", json!({ "input": input })).unwrap();
+        let id = id_of(&saved["rule"]);
+        let mut bad = rule("SECRETO", to("SECRETO"));
+        bad["conditions"][0] =
+            json!({ "type": "description", "op": "matches", "text": "(SECRETO" });
+        see(env.call("rule_save", json!({ "input": bad })));
+        see(env.call("rule_list", json!({})));
+        see(env.call(
+            "rule_propose",
+            json!({ "input": { "type": "row", "rowId": row } }),
+        ));
+        let p = env.preview(&id);
+        env.apply(&id, &[&tx], &p["token"]);
+        let ignore = json!({ "input": { "description": "SECRETO", "categoryId": food() } });
+        see(env.call("suggestion_ignore", ignore));
+        see(env.call(
+            "suggestion_ignore",
+            json!({ "input": { "description": "SECRETO", "categoryId": NOBODY } }),
+        ));
+        see(env.call("rule_move", json!({ "input": { "id": id, "index": 9 } })));
+        see(env.call("rule_delete", json!({ "id": id })));
+    });
+    let shown = shown.into_inner().unwrap();
+    assert!(log.contains("rule_save") && !shown.is_empty());
+    for private in ["SECRETO", "secreto", "987654", "987.654"] {
+        assert!(!log.contains(private), "logged {private}");
+        assert!(!shown.contains(private), "in an error: {private}");
+    }
+}
+
+#[test]
+fn c42_long_lists_and_texts_are_refused() {
+    let mut env = Env::new("c42");
+    let condition = |text: &str| json!({ "type": "description", "op": "contains", "text": text });
+    let conditions = |c: Value| with(rule("x", to(&food())), "conditions", c);
+    let one_of = |n: usize| {
+        let texts: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
+        conditions(json!([{ "type": "description_one_of", "texts": texts }]))
+    };
+    for (fits, too_much) in [
+        (
+            conditions(json!(vec![condition("a"); 20])),
+            conditions(json!(vec![condition("a"); 21])),
+        ),
+        (one_of(50), one_of(51)),
+        (
+            conditions(json!([condition(&"a".repeat(500))])),
+            conditions(json!([condition(&"a".repeat(501))])),
+        ),
+        (
+            rule("x", note(&"a".repeat(2_000))),
+            rule("x", note(&"a".repeat(2_001))),
+        ),
+        (
+            with(rule("x", to(&food())), "name", json!("a".repeat(80))),
+            with(rule("x", to(&food())), "name", json!("a".repeat(81))),
+        ),
+    ] {
+        env.save(fits);
+        let e = env.refused("rule_save", json!({ "input": too_much }));
+        assert_eq!(e.code, ErrorCode::Validation);
+    }
+}
+
+/// Criterion 43, measured and not asserted: no budget exists for the preview or the apply, and
+/// the 1 s and 10 s of DEC-505 are the whole preparation's.
+/// `cargo test --release -p mr-krabs-core --test rules_commands -- --ignored --nocapture timing`
+#[test]
+#[ignore = "a measurement, in release"]
+fn timing_of_100_rules_on_20_000_transactions() {
+    const N: usize = 20_000;
+    let mut env = Env::new("timing");
+    let (joint, food) = (env.joint.clone(), food());
+    let mut sql = String::from("BEGIN;");
+    for i in 0..N {
+        let day = i % 28 + 1;
+        sql.push_str(&format!(
+            "INSERT INTO journal_entry (id,entry_date,kind,description,memo,hlc,hlc_device)
+                 VALUES ('e{i}','2026-11-{day:02}','regular','COMERCIO {i} SUR','',0,'');
+             INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,hlc,hlc_device)
+                 VALUES ('a{i}','e{i}','account','{joint}',-5000,'CLP','cleared',0,'');
+             INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,hlc_device)
+                 VALUES ('c{i}','e{i}','category','{food}',5000,'CLP',0,'');"
+        ));
+    }
+    env.sql(&(sql + "COMMIT;"));
+    let last = env.rule("comercio", to(&delivery()));
+    for i in 0..99 {
+        env.rule(&format!("tienda {i}"), to(&food));
+    }
+    let timed = |what: &str, started: std::time::Instant| {
+        println!("{what}: {} ms", started.elapsed().as_millis());
+    };
+    for n in [500, N] {
+        let started = std::time::Instant::now();
+        let enricher = env.app.import_enricher().unwrap();
+        for i in 0..n {
+            let description = format!("COMERCIO {i} SUR");
+            let enriched = enricher.enrich(&EnrichLine {
+                description: &description,
+                amount: Money::new(-5_000, Currency::CLP.code),
+                account_id: &joint,
+                date: "2026-12-10".parse().unwrap(),
+                file_category: FileCategory::Absent,
+            });
+            assert!(enriched.category.is_some());
+        }
+        timed(&format!("enrich {n} lines"), started);
+    }
+    let started = std::time::Instant::now();
+    let p = env.preview(&last);
+    timed("preview 20,000", started);
+    let ids = listed(&p);
+    assert_eq!(ids.len(), N);
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let started = std::time::Instant::now();
+    let out = env.apply(&last, &ids, &p["token"]);
+    timed("apply 20,000", started);
+    assert_eq!(out["changed"], N);
+}
+
+/// Everything `f` logs, at every level. `f` runs on its own named thread, and only that
+/// thread's lines are answered.
+fn whole_log(f: impl FnOnce() + Send) -> String {
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    static LOG: OnceLock<Buf> = OnceLock::new();
+    let buf = LOG.get_or_init(|| {
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_thread_names(true)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        buf
+    });
+    const THREAD: &str = "l1-log-capture";
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name(THREAD.into())
+            .spawn_scoped(s, f)
+            .unwrap()
+            .join()
+            .unwrap();
+    });
+    let bytes = buf.0.lock().unwrap().clone();
+    let lines = String::from_utf8(bytes).unwrap();
+    lines
+        .lines()
+        .filter(|l| l.contains(THREAD))
+        .collect::<Vec<_>>()
+        .join("\n")
+}

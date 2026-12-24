@@ -1284,7 +1284,7 @@ pub(crate) fn status_of(p: &PostingRow) -> Result<api::LegStatus, ApiError> {
 
 /// The row's money: `minor` signed as seen from its account; `display` per MASTER §2 (X-7):
 /// expense `−$45.990`, income `+$1.000`, transfer unsigned, opening balance by its sign.
-fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiError> {
+pub(crate) fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiError> {
     let unsigned = abs(amount)?.display_es_cl();
     let sign = match kind {
         TxKind::Expense => Some(MINUS),
