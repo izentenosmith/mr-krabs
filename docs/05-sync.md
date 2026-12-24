@@ -122,9 +122,16 @@ sequenceDiagram
 9. **Category cycles**: concurrent moves can form a cycle no single device wrote. After a batch, the merger walks the `parent_id` chain of every category whose parent changed. On a cycle, it makes the member with the highest `parent_id` field clock `(hlc, device)` a root of its kind, and raises `sync_conflict(kind = tree_cycle)`. Both devices hold the same field clocks, so they detach the same node.
 10. **Merged categories**: a row that arrives referencing a category deleted by merge (`merged_into_id` set) is re-pointed, by a local write, to the end of the `merged_into_id` chain. A chain ending in a category deleted without a merge raises `edit_vs_delete`.
 11. **Seeded rows are not changes**: rows written by the seeder (`hlc = 0`, `hlc_device = 'seed'`, [ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)) are never in `change_log`. Each device seeds them itself, with identical ids.
+12. **Rows with a natural key** (X-104): `fx_rate` (base, quote, date) and `budget_line` (period, category, scope, member) allow one live row per key, so two devices that each create the same rate or budget line hold two ids for one fact. The merger looks for the key before it writes, never relying on the index's error, and treats those ids as one **group**:
+    - **Survivor:** the lowest id in the group. The other rows are stored as tombstones.
+    - **Values:** rule 1 across the whole group: the survivor takes each value from the id with the highest `(hlc, device)` for it, **and that clock**. A later edit made to another id of the group therefore reaches the survivor. Values that mean nothing apart move together, by the highest clock among them: `amount_minor` with `currency_code`, `rate` with `source`.
+    - **Deletes:** a delete the user makes applies to every id its device has in the group, one logged change per id. An id with such a delete leaves its group; a group with none left is deleted. So a delete does not remove the row of a device it had not synced with, and a rate deleted and entered again (a new id) is not revived as the old one.
+    - **Not a change:** the survivor's merged values and the other rows' tombstones are derived. They are never logged, so both devices compute them from the same changes, in any order, and get the same row. No conflict is raised, as in rule 1.
+    - **Open for M7:** two budget lines can also meet when rule 10 re-points one to a merged category. Merging categories on one device sums such lines; whether sync does too is not decided. This rule does not cover it.
 
 ## Testing strategy
 - Property tests: random interleavings of operations on 2–3 simulated peers with random partitions ⇒ all peers converge to identical tables (excluding local-only), and every non-conflicted entry is balanced.
+- Rule 12: both devices create the same key, then edit and delete either id, delivered in every order and batch split ⇒ one identical live row, or none.
 - Fuzz the frame decoder.
 - Integration test: two app instances on loopback with real mDNS disabled (direct connect).
 

@@ -91,7 +91,9 @@ jobs:
         run: pnpm build
 
   desktop:
-    # Compiles the Tauri shell on macOS (the target platform).
+    # Compiles the Tauri shell on macOS (the target platform). Not on a push to dev: the release
+    # PR dev -> main runs it on the same commit, and free macOS runners are scarce (X-112).
+    if: github.event_name != 'push' || github.ref != 'refs/heads/dev'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +103,25 @@ jobs:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Build UI
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Check Tauri shell
+        run: cargo check --locked -p mr-krabs-desktop
+
+  desktop-linux:
+    # The same check where a runner is always free (X-112). It cannot see a failure in the
+    # macOS-only dependencies, so it adds to `desktop` and does not replace it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries (WebKitGTK)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
       - name: Build UI
         run: pnpm install --frozen-lockfile && pnpm build
       - name: Check Tauri shell
