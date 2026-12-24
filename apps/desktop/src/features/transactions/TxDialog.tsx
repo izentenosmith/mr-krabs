@@ -194,8 +194,8 @@ export function TxDialog(props: TxDialogProps) {
   const [formRefund, setFormRefund] = useState<boolean | null>(null);
   const refund = formRefund ?? (mode === "edit" && initial?.kind === "refund");
   const title = refund
-    ? (["tx.refund.newTitle", "tx.refund.editTitle"] as const)
-    : (["tx.form.newTitle", "tx.form.editTitle"] as const);
+    ? ({ create: "tx.refund.newTitle", edit: "tx.refund.editTitle" } as const)
+    : ({ create: "tx.form.newTitle", edit: "tx.form.editTitle" } as const);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const loading = !!props.focusTitle && mode === "edit" && !initial;
   return (
@@ -229,7 +229,7 @@ export function TxDialog(props: TxDialogProps) {
             tabIndex={props.focusTitle ? -1 : undefined}
             className={props.focusTitle ? "focus-visible:outline-hidden" : undefined}
           >
-            {loading ? t("settleUp.entryTitle") : t(title[mode === "create" ? 0 : 1])}
+            {loading ? t("settleUp.entryTitle") : t(title[mode])}
           </DialogTitle>
         </DialogHeader>
         {loading ? (
