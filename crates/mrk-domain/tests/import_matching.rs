@@ -9,8 +9,8 @@ use mrk_domain::card::CardDays;
 use mrk_domain::import_match::{
     AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchCandidate, MatchInput,
     MatchTarget, NotConvertible, PaidItem, Pending, Proposal, RecordedCategory, RecordedCuota,
-    RecordedEntry, RecordedSide, Seen, TakenBy, UnpaidItem, line_identities, match_lines,
-    seen_before,
+    RecordedEntry, RecordedSide, Seen, SheetLabel, TakenBy, UnpaidItem, line_identities,
+    match_lines, seen_before,
 };
 use mrk_domain::recurring::{Date, Expectation};
 use mrk_money::{Currency, Money};
@@ -55,6 +55,7 @@ fn line(account: &str, row: i64, date: u32, text: &str, amount: i64) -> Line {
         date: day(date),
         amount: clp(amount),
         text: text.into(),
+        label: None,
         installment: None,
         has_category: false,
         is_savings: false,
@@ -1724,4 +1725,37 @@ fn f41_a_line_that_lost_the_transfer_still_lists_its_other_side() {
     let m = run(lines, vec![t]);
     assert_eq!(m["checking-1"].proposal, merge("t"));
     assert!(targets(&m["checking-2"]).contains(&staged("savings-1")));
+}
+
+/// N-527: two labels of a workbook with the same day and amount are two lines.
+#[test]
+fn f34_a_workbook_row_is_known_by_its_label_and_part_of_the_sheet() {
+    let row = |row_no, part: &str, name: &str, text: &str| Line {
+        label: Some(SheetLabel {
+            part: part.into(),
+            name: name.into(),
+        }),
+        ..line(CHECKING, row_no, 10, text, -800)
+    };
+    let id = |l: Line| line_identities(&[l]).remove(0);
+    let power = id(row(1, "expense", "Luz", ""));
+    // Read again, with the name written another way.
+    assert_eq!(id(row(7, "expense", " LÚZ ", "")), power);
+    for other in [
+        row(1, "expense", "Agua", ""),
+        row(1, "savings", "Luz", ""),
+        row(1, "expense", "Luz", "nota"),
+        line(CHECKING, 1, 10, "", -800),
+        line(CHECKING, 1, 10, "Luz", -800),
+    ] {
+        assert_ne!(id(other), power);
+    }
+    // Where the name ends and the text begins is part of it.
+    assert_ne!(
+        id(row(1, "expense", "a", "b|c")),
+        id(row(1, "expense", "a|b", "c"))
+    );
+    // One left out of the first file doesn't change the number of the other.
+    let both = line_identities(&[row(1, "expense", "Agua", ""), row(2, "expense", "Luz", "")]);
+    assert_eq!(both[1], power);
 }

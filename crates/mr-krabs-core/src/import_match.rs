@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_domain::import_match::{
     AccountFacts, EarlierLine, EntryType, Held, Line, MatchInput, PaidItem, RecordedCategory,
-    RecordedCuota, RecordedEntry, RecordedSide, Seen, line_identities, match_lines, seen_before,
+    RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel, line_identities, match_lines,
+    seen_before,
 };
 use mrk_domain::normalize_name;
 use mrk_domain::recurring::{Date, window_end};
@@ -351,13 +352,20 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
             .and_then(small)
             .zip(row.installment_total.and_then(small)),
         // The file's name may still have to be matched, but it is there. A suggestion is a guess.
-        has_category: row.source_category.is_some_and(|c| !c.trim().is_empty())
+        has_category: row
+            .source_category
+            .as_ref()
+            .is_some_and(|c| !c.trim().is_empty())
             || (row.category_id.is_some() && row.category_source.as_deref() != Some("suggested")),
         row_id: row.id,
         batch_id: row.batch_id,
         row_no: row.row_no,
         account_id,
         text: row.description,
+        label: row
+            .sheet_part
+            .zip(row.source_category)
+            .map(|(part, name)| SheetLabel { part, name }),
         is_savings: false,
         seen: None,
         held,

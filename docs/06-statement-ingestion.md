@@ -67,6 +67,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 In detail:
 
 - Shared words give 20 × the words in common ÷ the words of the shorter text, rounded down. A word has 3 characters or more and at least one letter.
+- A line is the same as an earlier one when its account, date, amount, currency, cuota and text are, and in a workbook also its label: the name and the part of the sheet. So a statement never takes a workbook's row for one of its own lines, and joins its transaction instead.
 - A skipped line stays in the review as "Ya importada", and the user can bring it back. The transaction it stands for is taken for the other lines of its review, also when a workbook wrote it: one more identical line is left to the user. Once brought back, it no longer holds it.
 - When two rows want the same transaction, the one that scores best takes it, and on a tie neither does. The others are left to the user with that candidate marked as taken, never as new. A candidate that is taken still counts when a row has several: if it scores as much or more, the user chooses. So does a possible other side of a transfer, which has no score to compare. What the user chose for a row is taken in every open review.
 - A row keeps at most 20 candidates. With that many there is no clear best, and the user chooses.

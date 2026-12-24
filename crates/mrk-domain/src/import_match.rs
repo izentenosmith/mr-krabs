@@ -41,6 +41,8 @@ pub struct Line {
     pub amount: Money,
     /// The file's text.
     pub text: String,
+    /// A workbook row's.
+    pub label: Option<SheetLabel>,
     /// Number and total.
     pub installment: Option<(u8, u8)>,
     /// From the file, a rule or the user; a suggestion doesn't count.
@@ -51,6 +53,13 @@ pub struct Line {
     pub seen: Option<Seen>,
     /// Set once the user decided the row.
     pub held: Option<Held>,
+}
+
+/// A label of the workbook: one name can be in two parts of a sheet (DEC-511).
+#[derive(Clone)]
+pub struct SheetLabel {
+    pub part: String,
+    pub name: String,
 }
 
 /// What an earlier import did with this same line.
@@ -310,9 +319,14 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
     let mut out = vec![String::new(); lines.len()];
     for (i, l) in rows {
         let (number, total) = l.installment.unwrap_or((0, 0));
-        // The text goes last: nothing in it can be read as another field.
+        let label = l.label.as_ref().map_or_else(String::new, |label| {
+            let name = normalize_name(&label.name);
+            format!("{} {}:{name}", label.part, name.len())
+        });
+        // The label says how long its name is and the text goes last: nothing in them can be read
+        // as another field.
         let content = format!(
-            "{}|{}|{}|{}|{number}/{total}|{}",
+            "{}|{}|{}|{}|{number}/{total}|{label}|{}",
             l.account_id,
             l.date,
             l.amount.minor,

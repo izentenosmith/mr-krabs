@@ -630,15 +630,6 @@ fn a_workbook_takes_part_only_with_what_it_will_import() {
     env.stage(CHECKING);
     let row = format!("{CHECKING}:{}", book[1].row);
     let m = &env.matches()[&row];
-    assert_eq!(
-        m.proposal,
-        Some(Proposal::Skip),
-        "the same line, by its key"
-    );
-    env.sql(&format!(
-        "UPDATE import_row SET description = description || ' SUCURSAL' WHERE id = '{row}'"
-    ));
-    let m = &env.matches()[&row];
     assert_eq!(m.proposal, merge(&format!("entry of book:{}", book[1].row)));
     assert_eq!(m.candidates[0].taken, None);
 }
@@ -778,7 +769,13 @@ fn a_line_repeated_after_a_workbook_is_not_merged_into_the_first_one() {
     let env = Env::new("repeated");
     env.record("e", "checking", "2026-11-10", "Bus", -5_000);
     let row = env.put("book", "checking", "2026-11-10", "BUS", -5_000);
-    env.sql("UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1");
+    let as_workbook = |label: &str| {
+        env.sql(&format!(
+            "UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1; \
+             UPDATE import_row SET sheet_part = 'expense', source_category = '{label}';"
+        ));
+    };
+    as_workbook("Transporte");
     let key = env.matches()[&row].line_key.clone();
     env.set(
         &row,
@@ -790,13 +787,17 @@ fn a_line_repeated_after_a_workbook_is_not_merged_into_the_first_one() {
     env.set_status("book", "committed");
     let first = env.put("next", "checking", "2026-11-10", "BUS", -5_000);
     let second = env.put("next", "checking", "2026-11-10", "BUS", -5_000);
+    // The same day, amount and text under another label is another line (N-527).
+    as_workbook("Colegio");
+    assert_eq!(env.matches()[&first].seen_before, None);
+    as_workbook("Transporte");
     let matches = env.matches();
     assert_eq!(matches[&first].proposal, Some(Proposal::Skip));
     assert_eq!(matches[&second].proposal, CHOOSE);
     let taken = Some(TakenBy::EarlierImport);
     assert_eq!(matches[&second].candidates[0].taken, taken);
     // Another review isn't concerned: a workbook's transaction is free for a bank's line.
-    let bank = env.put("bank", "checking", "2026-11-10", "COMPRA BUS", -5_000);
+    let bank = env.put("bank", "checking", "2026-11-10", "BUS", -5_000);
     assert_eq!(env.matches()[&bank].proposal, merge("e"));
     // Brought back, the first one doesn't stand for the transaction any more.
     env.set(&first, "decision = 'create', decided_by = 'user'");
