@@ -35,6 +35,8 @@ pub(crate) const REGULAR: &str = "regular";
 pub(crate) const SETTLEMENT: &str = "settlement";
 /// `journal_entry.kind` of an FX exchange (DEC-104 Q10): four legs, read-only once saved.
 const FX_EXCHANGE: &str = "fx_exchange";
+/// `category.kind` of an expense category.
+const EXPENSE: &str = "expense";
 const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
 /// Separates the date and the id in a page cursor.
@@ -54,9 +56,6 @@ pub(crate) struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
-            if let NewTxInput::Refund(_) = &input {
-                return Err(ApiError::not_implemented("a refund"));
-            }
             if let NewTxInput::InstallmentPurchase(i) = &input {
                 return self.installment_create(i);
             }
@@ -355,12 +354,12 @@ impl App {
             let folded = self.folded(&legs)?;
             let (account, counter) = roles(&folded).map_err(internal)?;
             let journal = JournalEntry {
-                tx_type: match tx_kind(&entry, &legs)? {
+                tx_type: match self.kind_of(&entry, &legs)? {
                     TxKind::Expense => TxType::Expense,
                     TxKind::Income => TxType::Income,
                     TxKind::Transfer => TxType::Transfer,
                     TxKind::OpeningBalance => TxType::OpeningBalance,
-                    TxKind::Refund => return Err(ApiError::not_implemented("a refund")),
+                    TxKind::Refund => TxType::Refund,
                 },
                 account_leg: account.posting.clone(),
                 counter_leg: counter.posting.clone(),
@@ -652,6 +651,7 @@ impl App {
         for s in self.store.entry_shares_of(entry_ids)? {
             shares.entry(s.entry_id.clone()).or_default().push(s);
         }
+        let categories = self.store.category_rows()?;
         let mut reimbursed = BTreeMap::new();
         for s in self.store.shares_settled_by(entry_ids)? {
             if let (Some(by), Some(friend)) = (s.settled_entry_id, s.participant_id) {
@@ -665,12 +665,12 @@ impl App {
                 .into_iter()
                 .map(|a| (a.id, a.name))
                 .collect(),
-            categories: self
-                .store
-                .category_rows()?
-                .into_iter()
-                .map(|c| (c.id, c.name))
+            expense_categories: categories
+                .iter()
+                .filter(|c| c.kind == EXPENSE)
+                .map(|c| c.id.clone())
                 .collect(),
+            categories: categories.into_iter().map(|c| (c.id, c.name)).collect(),
             receivables: self.receivable_ids()?.into_iter().collect(),
             shares,
             me: self.store.local_member_id()?,
@@ -808,7 +808,7 @@ impl App {
         check_id(id)?;
         let expected = match entry.tx_type {
             TxType::Income => "income",
-            _ => "expense",
+            _ => EXPENSE,
         };
         match self.store.category(id)? {
             Some(c) if !c.deleted => {
@@ -904,6 +904,19 @@ impl App {
         Ok(legs)
     }
 
+    /// [`tx_kind`] of one entry, reading its category.
+    pub(crate) fn kind_of(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<TxKind, ApiError> {
+        let mut expense_categories = BTreeSet::new();
+        for l in legs {
+            if let Leg::Category(id) = &l.posting.leg
+                && self.store.category(id)?.is_some_and(|c| c.kind == EXPENSE)
+            {
+                expense_categories.insert(id.as_str());
+            }
+        }
+        tx_kind(entry, legs, |c| expense_categories.contains(c))
+    }
+
     pub(crate) fn detail(&self, id: &str) -> Result<TxDetailDto, ApiError> {
         let (entry, legs) = self.stored_entry(id)?;
         if entry.kind == INSTALLMENT_PURCHASE {
@@ -935,7 +948,7 @@ impl App {
         }
         let legs = self.folded(&legs)?;
         let (account, counter) = roles(&legs).map_err(internal)?;
-        let kind = tx_kind(&entry, &legs)?;
+        let kind = self.kind_of(&entry, &legs)?;
         let recurring_rule_id = self.live_link(&entry)?;
         let split = self.split_dto(
             &self.shares_of(&entry.id)?,
@@ -1025,6 +1038,8 @@ impl App {
 pub(crate) struct Names {
     pub(crate) accounts: BTreeMap<String, String>,
     pub(crate) categories: BTreeMap<String, String>,
+    /// The expense categories, which tell a refund from an income.
+    expense_categories: BTreeSet<String>,
     pub(crate) receivables: BTreeSet<String>,
     /// The live shares of the entries being shown, by entry id.
     pub(crate) shares: BTreeMap<String, Vec<EntryShareRow>>,
@@ -1098,7 +1113,7 @@ pub(crate) fn tx_row(
     } else {
         (account_leg, counter)
     };
-    let kind = tx_kind(entry, legs)?;
+    let kind = tx_kind(entry, legs, |c| names.expense_categories.contains(c))?;
     let account_id = target(&seen.posting.leg).unwrap_or_default();
     let (category_id, counter_account_id) = match &other.posting.leg {
         Leg::Category(c) => (Some(c.clone()), None),
@@ -1392,7 +1407,8 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             (&c.amount, &c.date, &c.description, &c.memo)
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
-        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
+        NewTxInput::Refund(r) => (&r.amount, &r.date, &r.description, &r.memo),
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
             return Err(ApiError::internal(OWN_PATH));
         }
     };
@@ -1423,7 +1439,12 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             to: checked_id(&t.to_account_id)?,
             amount,
         },
-        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
+        NewTxInput::Refund(r) => NewTx::Refund {
+            account: checked_id(&r.account_id)?,
+            category: checked_id(&r.category_id)?,
+            amount,
+        },
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
             return Err(ApiError::internal(OWN_PATH));
         }
     };
@@ -1553,15 +1574,29 @@ fn abs(m: Money) -> Result<Money, ApiError> {
 }
 
 /// What an entry is: an opening balance by its kind, otherwise derived from its legs
-/// (ADR-0009: `journal_entry.kind` records intent only).
-fn tx_kind(entry: &EntryRow, legs: &[StoredLeg]) -> Result<TxKind, ApiError> {
+/// (ADR-0009: `journal_entry.kind` records intent only). Money in against an expense category
+/// is a refund (DEC-501).
+fn tx_kind(
+    entry: &EntryRow,
+    legs: &[StoredLeg],
+    is_expense_category: impl Fn(&str) -> bool,
+) -> Result<TxKind, ApiError> {
     if entry.kind == OPENING_BALANCE {
         return Ok(TxKind::OpeningBalance);
     }
     let postings: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
     match classify(&postings) {
         EntryKind::Expense => Ok(TxKind::Expense),
-        EntryKind::Income => Ok(TxKind::Income),
+        EntryKind::Income => {
+            let refund = postings
+                .iter()
+                .any(|p| matches!(&p.leg, Leg::Category(c) if is_expense_category(c)));
+            Ok(if refund {
+                TxKind::Refund
+            } else {
+                TxKind::Income
+            })
+        }
         EntryKind::Transfer => Ok(TxKind::Transfer),
         EntryKind::Mixed => Err(ApiError::internal(format!(
             "entry {} mixes income and expense",
