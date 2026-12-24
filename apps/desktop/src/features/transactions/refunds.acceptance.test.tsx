@@ -245,6 +245,12 @@ async function openEdit(stored: TxDetailDto): Promise<Scope> {
   return within(await screen.findByRole("dialog"));
 }
 
+/** The page applies the language in the household's settings, so both must be English. */
+async function englishHousehold() {
+  api.app.bootstrap.mockResolvedValue({ ...twoMembers, settings: { ...twoMembers.settings!, locale: "en" } });
+  await i18n.changeLanguage("en");
+}
+
 const refundRow = row("r1", {
   kind: "refund",
   description: "Cambio de talla",
@@ -452,7 +458,7 @@ describe("M5 F1 refunds — the list", () => {
   });
 
   it("AC29 every new text exists in English", async () => {
-    await i18n.changeLanguage("en");
+    await englishHousehold();
     api.tx.list.mockResolvedValue({ items: [refundRow], nextCursor: null });
     renderPage();
     expect(await screen.findByText("Refund")).toBeInTheDocument();
@@ -477,7 +483,7 @@ describe("M5 F1 refunds — the list", () => {
   });
 
   it("AC29 the sharing message and the edit title in English", async () => {
-    await i18n.changeLanguage("en");
+    await englishHousehold();
     const d = await openEdit(detail({ kind: "refund", amount: money("$12.000") }));
     expect(screen.getByRole("dialog", { name: "Edit refund" })).toBeInTheDocument();
     fireEvent.click(d.getByRole("switch", { name: "It is a refund" }));

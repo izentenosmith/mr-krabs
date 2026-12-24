@@ -29,6 +29,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Switch } from "@/components/ui/switch";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { cn } from "@/lib/utils";
 
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
@@ -42,6 +43,7 @@ import {
   createDefaults,
   editDefaults,
   fieldMapFor,
+  isRefund,
   schema,
   sourceAccount,
   toInput,
@@ -186,6 +188,12 @@ export function TxDialog(props: TxDialogProps) {
   // The read-only summary opens on "Cerrar" (DEC-109). Through Radix's open autofocus, not an
   // effect in the body: a child's effect would run before Radix records the opener to return to.
   const closeButton = useRef<HTMLButtonElement>(null);
+  // What the mounted form would save; before it says so, what it opens on.
+  const [formRefund, setFormRefund] = useState<boolean | null>(null);
+  const refund = formRefund ?? (mode === "edit" && initial?.kind === "refund");
+  const title = refund
+    ? (["tx.refund.newTitle", "tx.refund.editTitle"] as const)
+    : (["tx.form.newTitle", "tx.form.editTitle"] as const);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const loading = !!props.focusTitle && mode === "edit" && !initial;
   return (
@@ -219,7 +227,7 @@ export function TxDialog(props: TxDialogProps) {
             tabIndex={props.focusTitle ? -1 : undefined}
             className={props.focusTitle ? "focus-visible:outline-hidden" : undefined}
           >
-            {loading ? t("settleUp.entryTitle") : t(mode === "create" ? "tx.form.newTitle" : "tx.form.editTitle")}
+            {loading ? t("settleUp.entryTitle") : t(title[mode === "create" ? 0 : 1])}
           </DialogTitle>
         </DialogHeader>
         {loading ? (
@@ -229,7 +237,7 @@ export function TxDialog(props: TxDialogProps) {
         ) : readOnly ? (
           <ReadOnlyBody {...props} detail={initial!} onBusy={setBusy} closeRef={closeButton} />
         ) : (
-          <TxForm {...props} onBusy={setBusy} />
+          <TxForm {...props} onBusy={setBusy} onRefund={setFormRefund} />
         )}
       </DialogContent>
     </Dialog>
@@ -353,7 +361,8 @@ function TxForm({
   household,
   previewSplit = askSplitPreview,
   onBusy,
-}: BodyProps) {
+  onRefund,
+}: BodyProps & { onRefund: (refund: boolean | null) => void }) {
   const { t } = useTranslation();
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
@@ -368,6 +377,11 @@ function TxForm({
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
   const type = watch("type");
+  const refund = isRefund({ type, refund: watch("refund") });
+  useEffect(() => {
+    onRefund(refund);
+    return () => onRefund(null);
+  }, [refund, onRefund]);
   const accountId = watch("accountId");
   const toAccountId = watch("toAccountId");
   const cardId = watch("cardId");
@@ -393,6 +407,7 @@ function TxForm({
       const next = e.target.value as TxType;
       setShareKept(split.on);
       setTypeError(null);
+      setRefundUnshareable(false);
       clearErrors("categoryId"); // a message about the old type's category no longer applies (#33 F18)
       const account = getValues("accountId");
       const card = getValues("cardId");
@@ -458,6 +473,10 @@ function TxForm({
   const [shareKept, setShareKept] = useState(false);
   const [typeError, setTypeError] = useState<string | null>(null);
   const [attributionCleared, setAttributionCleared] = useState(false);
+  const [refundClearedAttribution, setRefundClearedAttribution] = useState(false);
+  // Guardar was pressed on a refund with Compartir on.
+  const [refundUnshareable, setRefundUnshareable] = useState(false);
+  const refundSwitch = useRef<HTMLButtonElement>(null);
   const typeGroup = useRef<HTMLFieldSetElement>(null);
   const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
 
@@ -467,7 +486,7 @@ function TxForm({
   const payerId = personal ? (source?.ownerMemberId ?? null) : null;
   const payer = members.find((m) => m.id === payerId);
   const shareable = type === "expense" || type === "installment_purchase";
-  const shareShown = members.length > 0 && (split.on || shareKept || (shareable && personal));
+  const shareShown = members.length > 0 && (split.on || shareKept || (shareable && personal && !refund));
   const partsShown = shareShown && split.on;
   const householdSource = !!source && !personal;
   const twoMembers = members.length === 2;
@@ -490,7 +509,16 @@ function TxForm({
     splitPreview.status === "invalid" && !splitPreview.busy ? splitPreview.fields : undefined,
   );
 
+  const toggleRefund = (on: boolean) => {
+    setValue("refund", on);
+    setShareKept(split.on);
+    setRefundUnshareable(false);
+    setRefundClearedAttribution(on && getValues("attributedMemberId") !== "");
+    if (on) setValue("attributedMemberId", "");
+  };
+
   const toggleShare = (on: boolean) => {
+    setRefundUnshareable(false);
     setShareKept(on || shareKept);
     if (on) {
       setAttributionCleared(getValues("attributedMemberId") !== "");
@@ -567,11 +595,23 @@ function TxForm({
       focusType();
       return;
     }
+    if (split.on && refund) {
+      e.preventDefault();
+      splitField.clearRefusal();
+      setRefundUnshareable(true);
+      refundSwitch.current?.focus();
+      return;
+    }
     return validated(e);
   };
 
+  const wrongRefundCategory = refund && formState.errors.categoryId?.message === "errors.field.wrongKind";
   const categoryField = (options: typeof categoryOptions, label = t("tx.form.category")) => (
-    <Field key="category" label={label} error={err("categoryId")}>
+    <Field
+      key="category"
+      label={label}
+      error={wrongRefundCategory ? t("tx.refund.wrongCategory") : err("categoryId")}
+    >
       <select {...register("categoryId", { onChange: () => clearErrors("categoryId") })} className={controlClass}>
         <option value="">{t("tx.form.choose")}</option>
         {options === undefined && categoryId ? (
@@ -595,13 +635,52 @@ function TxForm({
   const paymentNotes = (
     <>
       {twoMembers && shareable && payer && (
-        <p className="-mt-2 flex items-center gap-1 text-xs">
+        // Nobody paid a refund; the line keeps its height, so the switch below never moves.
+        <p className={cn("-mt-2 flex items-center gap-1 text-xs", refund && "invisible")}>
           <MemberDot color={payer.color} />
           {t("tx.split.paidBy", { name: payer.displayName })}
         </p>
       )}
       {partsShown && householdSource && (
         <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
+      )}
+    </>
+  );
+  const refundNotes = [
+    refund && "tx-refund-hint",
+    refund && refundClearedAttribution && "tx-refund-attribution",
+    refundUnshareable && "tx-refund-error",
+  ].filter(Boolean);
+  // Under Monto, in its column: Tab goes Monto → the switch → Fecha (transactions.md "M5: refunds").
+  const refundField = type === "expense" && (
+    <>
+      <div className="flex items-center gap-2">
+        <Switch
+          ref={refundSwitch}
+          id="tx-refund"
+          checked={refund}
+          onCheckedChange={toggleRefund}
+          aria-describedby={refundNotes.join(" ") || undefined}
+        />
+        <label htmlFor="tx-refund" className="text-sm font-medium">
+          {t("tx.refund.switch")}
+        </label>
+      </div>
+      {refund && (
+        <p id="tx-refund-hint" className="text-muted-foreground text-xs">
+          {t("tx.refund.hint")}
+        </p>
+      )}
+      {refund && refundClearedAttribution && (
+        <p id="tx-refund-attribution" className="text-muted-foreground text-xs">
+          {t("tx.refund.clearsAttribution")}
+        </p>
+      )}
+      {refundUnshareable && (
+        <p id="tx-refund-error" className="text-destructive flex items-center gap-1 text-xs">
+          <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+          {t("tx.refund.cannotShare")}
+        </p>
       )}
     </>
   );
@@ -636,7 +715,7 @@ function TxForm({
       )}
     </>
   );
-  const attributionField = twoMembers && type === "expense" && !split.on && (
+  const attributionField = twoMembers && type === "expense" && !refund && !split.on && (
     <Field label={t("tx.split.attributeTo")} error={err("attributedMemberId")}>
       <select {...register("attributedMemberId")} className={controlClass}>
         <option value="">{t("tx.split.nobodyOption")}</option>
@@ -772,10 +851,13 @@ function TxForm({
             {accountField(t(type === "transfer" ? "tx.form.from" : "tx.form.account"))}
             {type !== "transfer" && paymentNotes}
             {type === "transfer" ? toAccountField : categoryField(categoryOptions)}
-            <div className="grid grid-cols-2 gap-4">
-              <Field label={t("tx.form.amount")} error={err("amount")}>
-                <MoneyInput currency={currencyOf(accountId)} {...register("amount")} />
-              </Field>
+            <div className="grid grid-cols-2 items-start gap-4">
+              <div className="grid gap-2">
+                <Field label={t("tx.form.amount")} error={err("amount")}>
+                  <MoneyInput currency={currencyOf(accountId)} {...register("amount")} />
+                </Field>
+                {refundField}
+              </div>
               {dateField(t("tx.form.date"))}
             </div>
             {textFields}

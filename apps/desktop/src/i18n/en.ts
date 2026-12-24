@@ -543,6 +543,17 @@ export const en: Messages<typeof esCL> = {
       nobodyOption: "Nobody",
       shared: "Shared",
     },
+    // pages/transactions.md "M5: refunds" (DEC-501, DEC-513)
+    refund: {
+      switch: "It is a refund",
+      hint: "You got money back from an expense: it lowers what you spent in that category.",
+      newTitle: "New refund",
+      editTitle: "Edit refund",
+      mark: "Refund",
+      clearsAttribution: "Marking it as a refund removes the attribution.",
+      cannotShare: "A refund can't be shared; turn Share off to save.",
+      wrongCategory: "Choose an expense category.",
+    },
     member: {
       filter: "Member",
       all: "Everyone",
