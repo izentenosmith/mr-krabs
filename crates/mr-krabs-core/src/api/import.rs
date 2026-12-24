@@ -1,9 +1,9 @@
 //! M5: importing files, rules and learned categories (REQ-500; docs/04, DEC-500 to DEC-508).
 //!
 //! A file is untrusted (DEC-504): its content reaches the screen through these types and never a
-//! log or an error message, so inputs holding a path or its text print as `Name { .. }`.
+//! log or an error message, so types holding a path or its text print as `Name { .. }`.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
 use super::{BudgetScope, CategoryKind, LegStatus, MoneyDto, MoneyInput, SplitInput};
@@ -38,7 +38,36 @@ redacted!(
     RuleActionInput,
     RuleInput,
     SuggestionIgnoreInput,
+    ImportDetectDto,
+    ImportPreviewDto,
+    ImportPreviewLineDto,
+    ImportPreviewRowDto,
+    ImportIssueDto,
+    ImportProfileDto,
+    ImportBatchDto,
+    ImportRowDto,
+    ImportCandidateDto,
+    UnknownCategoryDto,
+    LaterMergeDto,
+    UndoBlockerDto,
+    ImportLabelDto,
+    ImportBudgetSumDto,
+    ImportBudgetConflictDto,
+    ImportPlannedSavingsDto,
+    RuleConditionDto,
+    RuleActionDto,
+    RuleDto,
+    RuleApplyRowDto,
+    MemoChangeDto,
+    RuleProposalDto,
+    ImportMappingDto,
+    IgnoredSuggestionDto,
 );
+
+/// A field that may be left out but not sent as `null`.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
 
 // ───────────────────────────── the file and its columns ─────────────────────────────
 
@@ -153,7 +182,7 @@ pub struct ColumnMapping {
 }
 
 /// A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
-/// Only `import_preview` takes one.
+/// `import_detect` suggests one and only `import_preview` takes one.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ColumnMappingDraft {
@@ -187,7 +216,7 @@ pub struct ImportDetectInput {
 
 /// What Rust makes of a file before anything is kept. A refused file is `IMPORT_PARSE`, with
 /// its reason in `fields` as `file: errors.import.<reason>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDetectDto {
     pub file_name: String,
@@ -195,8 +224,8 @@ pub struct ImportDetectDto {
     pub format: ImportFormat,
     /// XLSX sheets in the file's order; empty for a CSV.
     pub sheets: Vec<String>,
-    /// Rust's suggestion; `null` for a workbook, or when no table is found.
-    pub mapping: Option<ColumnMapping>,
+    /// Rust's suggestion, with the columns it could not tell left out; `null` for a workbook.
+    pub mapping: Option<ColumnMappingDraft>,
     pub preview: ImportPreviewDto,
     /// The saved formats that fit, the last one used first.
     pub profiles: Vec<ImportProfileDto>,
@@ -219,7 +248,7 @@ pub struct ImportPreviewInput {
 }
 
 /// The first lines of a file, as they come and as they are read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewDto {
     /// The title of each column; `null` where it has none.
@@ -229,14 +258,14 @@ pub struct ImportPreviewDto {
     pub rows: Vec<ImportPreviewRowDto>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewLineDto {
     pub line: u32,
     pub cells: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewRowDto {
     pub line: u32,
@@ -266,22 +295,28 @@ pub enum ImportIssueCode {
 #[serde(rename_all = "snake_case")]
 pub enum ImportField {
     Date,
+    Description,
     Amount,
     Installment,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportIssueDto {
     pub code: ImportIssueCode,
     pub field: ImportField,
     /// Only the cell that failed, as the file has it; `null` when it is empty.
     pub cell: Option<String>,
+    /// For an amount: whether its column holds charges (`true`) or credits; `null` when the
+    /// file doesn't say.
+    pub is_charge: Option<bool>,
+    /// The user already corrected it: it no longer holds the row back and stays editable.
+    pub is_corrected: bool,
 }
 
 // ───────────────────────────── saved formats ─────────────────────────────
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportProfileDto {
     pub id: String,
@@ -386,7 +421,7 @@ pub struct ImportCountsDto {
 }
 
 /// An import: a review, or a committed or undone one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportBatchDto {
     pub id: String,
@@ -544,7 +579,7 @@ pub struct InstallmentRefDto {
     pub total: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportRowDto {
     pub id: String,
@@ -611,7 +646,7 @@ pub enum ImportCandidateKind {
 }
 
 /// Something a row may already be. Only its kind's id is set.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportCandidateDto {
     pub kind: ImportCandidateKind,
@@ -688,40 +723,53 @@ pub enum ImportRowChoice {
     InOpeningBalance {},
 }
 
-/// Omitted fields are left as they are.
+/// Omitted fields are left as they are; `null` is refused. Empty text clears `memo` and
+/// `cashPrice`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportRowPatch {
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = ImportRowChoice)]
     pub choice: Option<ImportRowChoice>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub category_id: Option<String>,
     /// Empty = the file's text.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub description: Option<String>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub memo: Option<String>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = RuleStatus)]
     pub status: Option<RuleStatus>,
     /// Another account for this row alone (a workbook's).
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub account_id: Option<String>,
     /// Only for a cell that could not be read.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub date: Option<String>,
     /// Only for a cell that could not be read; es-CL text, a charge with a minus sign.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub amount: Option<String>,
     /// Only for a cell that could not be read; as in "3/12", empty = not an installment.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub installment: Option<String>,
     /// `YYYY-MM`.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub first_due_month: Option<String>,
     /// es-CL text, in the row's currency.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub cash_price: Option<String>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub interest_category_id: Option<String>,
 }
 
@@ -758,7 +806,7 @@ pub struct ImportRowsChangeDto {
 }
 
 /// A category name in the file that means nothing yet, for the sides that still need one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UnknownCategoryDto {
     pub name: String,
@@ -766,6 +814,8 @@ pub struct UnknownCategoryDto {
     pub credit_count: u32,
     /// The kind a category created for it starts with.
     pub suggested_kind: CategoryKind,
+    /// What it is resolved to is remembered with the format, not only for this import.
+    pub is_remembered: bool,
 }
 
 /// The rows a file's category name is resolved for.
@@ -828,7 +878,7 @@ pub struct UnpaidRecurringDto {
 }
 
 /// Transactions this import created that a later one merged with; they are deleted anyway.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LaterMergeDto {
     pub count: u32,
@@ -844,7 +894,7 @@ pub enum UndoBlockReason {
 }
 
 /// A transaction that keeps the import from being undone (DEC-502 Q4).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoBlockerDto {
     pub entry_id: String,
@@ -931,7 +981,7 @@ pub enum ImportLabelKind {
     Skip,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportLabelDto {
     pub name: String,
@@ -941,6 +991,12 @@ pub struct ImportLabelDto {
     /// `null` = the default account.
     pub account_id: Option<String>,
     pub row_count: u32,
+    /// Its planned amounts.
+    pub budget_count: u32,
+    /// It still needs a target: the review waits for it.
+    pub is_missing: bool,
+    /// Its target is remembered with the format, not only for this import.
+    pub is_remembered: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -972,7 +1028,7 @@ pub struct ImportBalanceDto {
 }
 
 /// Planned amounts of several labels that go to one category.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportBudgetSumDto {
     pub category_id: String,
@@ -982,7 +1038,7 @@ pub struct ImportBudgetSumDto {
 }
 
 /// A month and category with one budget in the app and another in the file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportBudgetConflictDto {
     /// Stands for every row added up in `file`.
@@ -995,7 +1051,7 @@ pub struct ImportBudgetConflictDto {
     pub use_file: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPlannedSavingsDto {
     pub name: String,
@@ -1121,7 +1177,7 @@ pub struct RuleInput {
     pub review_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "type",
     rename_all = "snake_case",
@@ -1136,7 +1192,7 @@ pub enum RuleConditionDto {
     Date { from: String, to: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "type",
     rename_all = "snake_case",
@@ -1149,7 +1205,7 @@ pub enum RuleActionDto {
 }
 
 /// A rule. They come in order: for each of category, note and status the first match wins.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleDto {
     pub id: String,
@@ -1200,7 +1256,7 @@ pub struct RuleApplyPreviewDto {
 }
 
 /// `null` = that field does not change.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleApplyRowDto {
     pub entry_id: String,
@@ -1219,7 +1275,7 @@ pub struct CategoryChangeDto {
     pub after_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoChangeDto {
     pub before: String,
@@ -1241,12 +1297,13 @@ pub struct RuleApplyInput {
     pub token: String,
 }
 
-/// `skipped`: listed ones that changed since the preview, left as they are.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RuleApplyDto {
-    pub changed: u32,
-    pub skipped: u32,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RuleApplyDto {
+    /// `skipped`: listed ones that changed since the preview, left as they are.
+    Applied { changed: u32, skipped: u32 },
+    /// The rule itself changed since the preview: nothing was written.
+    RuleChanged {},
 }
 
 /// What "Crear regla" starts from: a row under review or a transaction (N-506).
@@ -1262,7 +1319,7 @@ pub enum RuleProposeInput {
     Entry { entry_id: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleProposalDto {
     /// The description without its numbers and dates.
@@ -1276,7 +1333,7 @@ pub struct RuleProposalDto {
 // ───────────────────────────── learned categories ─────────────────────────────
 
 /// What a saved format remembers a name in its files means.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportMappingDto {
     pub id: String,
@@ -1301,7 +1358,7 @@ pub struct SuggestionIgnoreInput {
     pub category_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IgnoredSuggestionDto {
     pub id: String,
@@ -1344,7 +1401,7 @@ mod tests {
 
     /// DEC-504 Q12: what a user's file says, or where it is, can't reach a log through `{:?}`.
     #[test]
-    fn debug_of_an_input_with_a_path_or_bank_text_shows_none_of_it() {
+    fn debug_of_a_type_with_a_path_or_bank_text_shows_none_of_it() {
         let s = "SECRETO";
         let mapping = json!({
             "format": "xlsx", "sheet": s, "headerRow": 1, "dateColumn": 0, "dateFormat": "yyyy-mm-dd",
@@ -1383,6 +1440,16 @@ mod tests {
             debug::<RuleInput>(json!({ "name": s, "isEnabled": true, "scope": "device",
                 "conditions": [condition], "actions": [action] })),
             debug::<SuggestionIgnoreInput>(json!({ "description": s, "categoryId": "c" })),
+            debug::<ImportPreviewLineDto>(json!({ "line": 1, "cells": [s] })),
+            debug::<ImportIssueDto>(
+                json!({ "code": "date_unreadable", "field": "date", "cell": s,
+                "isCharge": null, "isCorrected": false }),
+            ),
+            debug::<LaterMergeDto>(json!({ "count": 1, "fileName": s })),
+            debug::<RuleConditionDto>(json!({ "type": "description", "op": "is", "text": s })),
+            debug::<RuleActionDto>(json!({ "type": "memo", "text": s })),
+            debug::<MemoChangeDto>(json!({ "before": s, "after": s })),
+            debug::<IgnoredSuggestionDto>(json!({ "id": "i", "text": s, "categoryId": "c" })),
         ];
         for text in shown {
             assert!(text.ends_with(" { .. }") && !text.contains(s), "{text}");

@@ -501,8 +501,10 @@ pub fn while_running(imports: &ImportControl, name: &str) -> Option<Result<Value
     }
 }
 
+/// The reason is left out: serde quotes what was sent, which may be a path or a bank's text
+/// (DEC-504).
 fn from_args<T: DeserializeOwned>(args: Value) -> Result<T, ApiError> {
-    serde_json::from_value(args).map_err(ApiError::validation)
+    serde_json::from_value(args).map_err(|_| ApiError::validation("invalid arguments"))
 }
 
 fn to_value<T: Serialize>(v: T) -> Result<Value, ApiError> {

@@ -636,7 +636,7 @@ export type ColumnMapping = {
 
 /**
  *  A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
- *  Only `import_preview` takes one.
+ *  `import_detect` suggests one and only `import_preview` takes one.
  */
 export type ColumnMappingDraft = {
 	format: ImportFormat,
@@ -979,8 +979,8 @@ export type ImportDetectDto = {
 	format: ImportFormat,
 	/**  XLSX sheets in the file's order; empty for a CSV. */
 	sheets: string[],
-	/**  Rust's suggestion; `null` for a workbook, or when no table is found. */
-	mapping: ColumnMapping | null,
+	/**  Rust's suggestion, with the columns it could not tell left out; `null` for a workbook. */
+	mapping: ColumnMappingDraft | null,
 	preview: ImportPreviewDto,
 	/**  The saved formats that fit, the last one used first. */
 	profiles: ImportProfileDto[],
@@ -995,7 +995,7 @@ export type ImportDetectInput = {
 };
 
 /**  The field a failed cell was for. */
-export type ImportField = "date" | "amount" | "installment";
+export type ImportField = "date" | "description" | "amount" | "installment";
 
 export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
 
@@ -1009,6 +1009,13 @@ export type ImportIssueDto = {
 	field: ImportField,
 	/**  Only the cell that failed, as the file has it; `null` when it is empty. */
 	cell: string | null,
+	/**
+	 *  For an amount: whether its column holds charges (`true`) or credits; `null` when the
+	 *  file doesn't say.
+	 */
+	isCharge: boolean | null,
+	/**  The user already corrected it: it no longer holds the row back and stays editable. */
+	isCorrected: boolean,
 };
 
 /**  One account's statement, or the household's workbook of a whole year. */
@@ -1022,6 +1029,12 @@ export type ImportLabelDto = {
 	/**  `null` = the default account. */
 	accountId: string | null,
 	rowCount: number,
+	/**  Its planned amounts. */
+	budgetCount: number,
+	/**  It still needs a target: the review waits for it. */
+	isMissing: boolean,
+	/**  Its target is remembered with the format, not only for this import. */
+	isRemembered: boolean,
 };
 
 /**  One label as the page now shows it: a target left out is one not chosen yet. */
@@ -1209,27 +1222,30 @@ export type ImportRowDto = {
 	issues: ImportIssueDto[],
 };
 
-/**  Omitted fields are left as they are. */
+/**
+ *  Omitted fields are left as they are; `null` is refused. Empty text clears `memo` and
+ *  `cashPrice`.
+ */
 export type ImportRowPatch = {
-	choice?: ImportRowChoice | null,
-	categoryId?: string | null,
+	choice?: ImportRowChoice,
+	categoryId?: string,
 	/**  Empty = the file's text. */
-	description?: string | null,
-	memo?: string | null,
-	status?: RuleStatus | null,
+	description?: string,
+	memo?: string,
+	status?: RuleStatus,
 	/**  Another account for this row alone (a workbook's). */
-	accountId?: string | null,
+	accountId?: string,
 	/**  Only for a cell that could not be read. */
-	date?: string | null,
+	date?: string,
 	/**  Only for a cell that could not be read; es-CL text, a charge with a minus sign. */
-	amount?: string | null,
+	amount?: string,
 	/**  Only for a cell that could not be read; as in "3/12", empty = not an installment. */
-	installment?: string | null,
+	installment?: string,
 	/**  `YYYY-MM`. */
-	firstDueMonth?: string | null,
+	firstDueMonth?: string,
 	/**  es-CL text, in the row's currency. */
-	cashPrice?: string | null,
-	interestCategoryId?: string | null,
+	cashPrice?: string,
+	interestCategoryId?: string,
 };
 
 /**  Rows by id, or every row of a filter, loaded or not. */
@@ -1949,11 +1965,11 @@ export type RuleActionDto = { type: "category"; categoryId: string } | { type: "
 
 export type RuleActionInput = { type: "category"; categoryId: string } | { type: "memo"; text: string } | { type: "status"; status: RuleStatus };
 
+export type RuleApplyDto = 
 /**  `skipped`: listed ones that changed since the preview, left as they are. */
-export type RuleApplyDto = {
-	changed: number,
-	skipped: number,
-};
+{ type: "applied"; changed: number; skipped: number } | 
+/**  The rule itself changed since the preview: nothing was written. */
+{ type: "rule_changed" };
 
 export type RuleApplyInput = {
 	ruleId: string,
@@ -2429,6 +2445,8 @@ export type UnknownCategoryDto = {
 	creditCount: number,
 	/**  The kind a category created for it starts with. */
 	suggestedKind: CategoryKind,
+	/**  What it is resolved to is remembered with the format, not only for this import. */
+	isRemembered: boolean,
 };
 
 /**  Recurring items that go back to unpaid. */

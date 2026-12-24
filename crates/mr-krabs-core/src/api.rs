@@ -819,8 +819,14 @@ pub enum NewTxInput {
     Refund(RefundInput),
 }
 
+impl std::fmt::Debug for RefundInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RefundInput { .. }")
+    }
+}
+
 /// A refund: it lowers its category's spending. Never shared or attributed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefundInput {
     pub account_id: String,

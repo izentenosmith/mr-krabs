@@ -2,8 +2,10 @@
 //! both shells and the client are built from. The database is read back through a second
 //! connection to the same file.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use mr_krabs_core::api::ImportStep;
 use mr_krabs_core::commands::{COMMANDS, dispatch};
 use mr_krabs_core::seed::seed_id;
 use mr_krabs_core::{App, ErrorCode};
@@ -52,18 +54,28 @@ impl Db {
             .map(Result::unwrap)
             .collect()
     }
-    /// Every table with its number of rows, the change log included.
-    fn counts(&self) -> Vec<(String, i64)> {
+    /// Every table with all its rows, the change log included.
+    fn contents(&self) -> Vec<(String, Vec<String>)> {
         let raw = self.raw();
         raw.table_names()
             .unwrap()
             .into_iter()
             .map(|t| {
-                let n = raw
+                let mut stmt = raw
                     .connection()
-                    .query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0))
+                    .prepare(&format!("SELECT * FROM {t}"))
                     .unwrap();
-                (t, n)
+                let columns = stmt.column_count();
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((0..columns)
+                            .map(|i| format!("{:?}|", r.get_ref(i).unwrap()))
+                            .collect())
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                (t, rows)
             })
             .collect()
     }
@@ -232,6 +244,9 @@ fn the_catalogue_gains_the_36_m5_commands_and_each_dispatches() {
     for (name, args) in calls {
         let r = dispatch(&mut app, name, args);
         assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
+        // Its own stub, not another command's.
+        let message = r.unwrap_err().message;
+        assert_eq!(message.split(' ').next(), Some(name), "{message}");
     }
     // Nothing is running: no progress to show and nothing to cancel.
     assert_eq!(
@@ -244,15 +259,35 @@ fn the_catalogue_gains_the_36_m5_commands_and_each_dispatches() {
     );
 }
 
+/// The app's own control: what a slice begins is what every shell sees.
+#[test]
+fn a_running_import_is_seen_and_cancelled_through_the_commands() {
+    let mut app = App::open_in_memory().unwrap();
+    let run = app.import_control().begin(ImportStep::Matching, Some(4));
+    let seen = dispatch(&mut app, "import_progress", json!({})).unwrap();
+    assert_eq!(
+        seen,
+        json!({ "step": "matching", "done": 0, "total": 4, "cancellable": true })
+    );
+    assert_eq!(
+        dispatch(&mut app, "import_cancel", json!({})).unwrap(),
+        json!(true)
+    );
+    assert_eq!(run.advance(1).unwrap_err().code, ErrorCode::ImportCancelled);
+}
+
 #[test]
 fn m5_stubs_write_nothing_before_and_after_onboarding() {
     let db = Db::new("stubs");
-    for mut app in [db.app(), db.onboarded()] {
-        let before = db.counts();
+    for onboarded in [false, true] {
+        let mut app = if onboarded { db.onboarded() } else { db.app() };
+        let households = db.lines("SELECT id FROM household").len();
+        assert_eq!(households, usize::from(onboarded));
+        let before = db.contents();
         for (name, args) in stub_calls() {
             let r = dispatch(&mut app, name, args);
             assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
-            assert_eq!(db.counts(), before, "{name} wrote");
+            assert_eq!(db.contents(), before, "{name} wrote");
         }
     }
 }
@@ -274,6 +309,18 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         };
         refused(name, json!({}));
         refused(name, json!({ key.clone(): 1 }));
+        // The message never says what was sent: it may be a path or a bank's text (DEC-504).
+        for args in [
+            json!({ key.clone(): "SECRETO" }),
+            json!({ key.clone(): { "SECRETO": 1 } }),
+        ] {
+            if key == "id" && args["id"].is_string() {
+                continue;
+            }
+            let e = dispatch(&mut App::open_in_memory().unwrap(), name, args).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Validation, "{name}");
+            assert!(!e.message.contains("SECRETO"), "{name}: {}", e.message);
+        }
         if key != "id" {
             let mut extra = args.clone();
             extra[&key]["nope"] = json!(1);
@@ -351,6 +398,26 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         "import_rows_share",
         nested("import_rows_share", "/input/rows"),
     );
+    for (name, pointer) in [
+        ("import_preview", "/input/mapping/amount"),
+        ("import_stage", "/input/profile"),
+        ("import_stage", "/input/profile/mapping"),
+        ("import_rows_share", "/input/split"),
+        ("import_category_resolve", "/input/target"),
+        ("import_workbook_update", "/input/labels/0"),
+        ("import_workbook_update", "/input/months/0"),
+        ("import_workbook_update", "/input/budgets/0"),
+        ("import_mapping_update", "/input/target"),
+    ] {
+        refused(name, nested(name, pointer));
+    }
+    // A patch leaves out what it doesn't change; `null` is not a way to clear.
+    for key in ["categoryId", "memo", "cashPrice", "installment"] {
+        refused(
+            "import_rows_update",
+            with("import_rows_update", "/input/patch", json!({ key: null })),
+        );
+    }
     refused("rule_save", nested("rule_save", "/input/conditions/0"));
     refused("rule_save", nested("rule_save", "/input/actions/0"));
 }
@@ -364,16 +431,19 @@ fn a_refund_is_not_implemented_before_any_lookup_and_cannot_be_shared() {
         "amount": { "amount": "5.000", "currency": "CLP" }, "date": "2026-12-01",
         "description": "Cambio", "memo": ""
     });
-    let before = db.counts();
+    let before = db.contents();
     for (name, args) in [
         ("tx_create", json!({ "input": refund })),
         ("tx_update", json!({ "id": "nope", "input": refund })),
     ] {
         let r = dispatch(&mut app, name, args.clone());
         assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
-        for key in ["split", "attributedMemberId"] {
+        for (key, value) in [
+            ("split", json!({ "mode": "equal", "parts": [] })),
+            ("attributedMemberId", json!("m")),
+        ] {
             let mut args = args.clone();
-            args["input"][key] = json!({ "mode": "equal", "parts": [] });
+            args["input"][key] = value;
             let r = dispatch(&mut app, name, args);
             assert_eq!(code(&r), Some(ErrorCode::Validation), "{name} {key}: {r:?}");
         }
@@ -386,7 +456,7 @@ fn a_refund_is_not_implemented_before_any_lookup_and_cannot_be_shared() {
         r.is_err() && code(&r) != Some(ErrorCode::NotImplemented),
         "{r:?}"
     );
-    assert_eq!(db.counts(), before);
+    assert_eq!(db.contents(), before);
 }
 
 /// Rules, remembered categories, staged rows and ignored suggestions on Supermercado, and one
@@ -452,6 +522,69 @@ fn merging_a_category_moves_every_m5_reference_and_logs_the_replicated_ones() {
 }
 
 #[test]
+fn merging_a_category_leaves_the_rows_of_every_other_one() {
+    let db = Db::new("merge-others");
+    let (mut app, from, into) = merge_fixture(&db);
+    let other = seed_id("expense.leisure.cinema");
+    db.run(&format!(
+        "INSERT INTO import_row (id,batch_id,row_no,category_id,interest_category_id) VALUES ('ox','b',2,'{other}','{other}'), ('on','b',3,NULL,NULL);
+         INSERT INTO import_label (batch_id,name_key,name,kind,category_id) VALUES ('b','ox','Ox','expense','{other}');
+         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,category_id,amount_minor,currency_code)
+             VALUES ('ox','b',2,'budget','2026-12','{other}',1000,'CLP');
+         INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('ox','super','SUPER','{other}');
+         INSERT INTO rule_action (id,rule_id,action,category_id,hlc,hlc_device) VALUES ('ox','rh','set_category','{other}',1,'a');
+         INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,category_id,hlc,hlc_device)
+             VALUES ('ox','ph','ox','Ox','{other}',1,'a');"
+    ));
+    let rows = "SELECT id || ifnull(category_id,'-') || ifnull(interest_category_id,'-') FROM import_row WHERE id IN ('ox','on')
+         UNION ALL SELECT name_key || category_id FROM import_label WHERE name_key = 'ox'
+         UNION ALL SELECT id || category_id FROM import_budget_row WHERE id = 'ox'
+         UNION ALL SELECT id || category_id FROM ignored_suggestion WHERE id = 'ox'
+         UNION ALL SELECT id || category_id FROM rule_action WHERE id = 'ox'
+         UNION ALL SELECT id || category_id FROM import_category_mapping WHERE id = 'ox' ORDER BY 1";
+    let before = db.lines(rows);
+    assert_eq!(before.len(), 7);
+    app.category_delete(&from, Some(&into)).unwrap();
+    assert_eq!(db.lines(rows), before);
+}
+
+/// What was only chosen in an open workbook goes back to "not chosen yet"; a committed import
+/// keeps what it did.
+#[test]
+fn deleting_a_category_resets_the_workbook_choices_that_named_it() {
+    let db = Db::new("reset");
+    let mut app = db.onboarded();
+    let cinema = seed_id("expense.leisure.cinema");
+    db.run(&format!(
+        "INSERT INTO import_batch (id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device) VALUES
+             ('b','x.xlsx','00','mapping','staged','2026-12-01',0,''), ('c','y.xlsx','01','mapping','committed','2026-12-01',0,'');
+         INSERT INTO import_label (batch_id,name_key,name,kind,category_id) VALUES ('b','cine','Cine','expense','{cinema}');
+         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,category_id,amount_minor,currency_code,decision) VALUES
+             ('g','b',1,'budget','2026-12','{cinema}',1000,'CLP','accept'), ('h','c',1,'budget','2026-12','{cinema}',1000,'CLP','accept');
+         INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('s','cine','CINE','{cinema}');
+         INSERT INTO rule (id,name,scope,hlc,hlc_device,deleted) VALUES ('r','R','device',1,'a',1);
+         INSERT INTO rule_action (id,rule_id,action,category_id,hlc,hlc_device,deleted) VALUES ('a','r','set_category','{cinema}',1,'a',1);
+         INSERT INTO import_profile (id,name,format,parser_kind,mapping_json,scope,hlc,hlc_device) VALUES ('p','P','csv','mapping','{{}}','device',1,'a');
+         INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,category_id,hlc,hlc_device,deleted)
+             VALUES ('m','p','cine','Cine','{cinema}',1,'a',1);"
+    ));
+    // Deleted rules and names nobody can see don't ask for a merge target either.
+    app.category_delete(&cinema, None).unwrap();
+    assert_eq!(
+        db.lines(
+            "SELECT name || '|' || kind || '|' || ifnull(category_id,'-') FROM import_label
+             UNION ALL SELECT id || '|' || decision || '|' || ifnull(category_id,'-') FROM import_budget_row
+             UNION ALL SELECT id FROM ignored_suggestion ORDER BY 1"
+        ),
+        [
+            "Cine|expense|-".to_owned(),
+            "g|pending|-".to_owned(),
+            format!("h|accept|{cinema}"),
+        ]
+    );
+}
+
+#[test]
 fn deleting_a_category_an_m5_row_uses_asks_for_a_merge_target() {
     let db = Db::new("used");
     let mut app = db.onboarded();
@@ -482,10 +615,21 @@ fn deleting_a_category_an_m5_row_uses_asks_for_a_merge_target() {
                 "INSERT INTO import_row (id,batch_id,row_no,category_id) VALUES ('x','b',1,'{cinema}')"
             ),
         ),
+        (
+            "import_row",
+            format!(
+                "INSERT INTO import_row (id,batch_id,row_no,interest_category_id) VALUES ('x','b',1,'{cinema}')"
+            ),
+        ),
     ] {
         db.run(&insert);
         let e = app.category_delete(&cinema, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::Validation, "{table}: {e}");
+        let fields = e.fields.unwrap();
+        assert_eq!(
+            fields["mergeIntoId"], "errors.field.mergeRequired",
+            "{table}"
+        );
         db.run(&format!("DELETE FROM {table} WHERE id = 'x'"));
     }
     app.category_delete(&cinema, None).unwrap();
@@ -500,10 +644,28 @@ fn binding<'a>(source: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("bindings.ts has no {name}"))
 }
 
+/// `roots` and every type they are made of, `MoneyDto` left out.
+fn reachable(source: &str, roots: &[&str]) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut next: Vec<String> = roots.iter().map(|r| (*r).to_owned()).collect();
+    while let Some(name) = next.pop() {
+        if name == "MoneyDto" || !seen.insert(name.clone()) {
+            continue;
+        }
+        let words = binding(source, &name).split(|c: char| !c.is_alphanumeric());
+        next.extend(
+            words
+                .filter(|w| source.contains(&format!("export type {w} = ")))
+                .map(str::to_owned),
+        );
+    }
+    seen
+}
+
 #[test]
 fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
     let source = repo_file("packages/api-client/src/bindings.ts");
-    for name in [
+    let returned = [
         "ImportDetectDto",
         "ImportPreviewDto",
         "ImportProfileDto",
@@ -524,10 +686,42 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         "ImportMappingDto",
         "IgnoredSuggestionDto",
         "ImportProgressDto",
+    ];
+    let types = reachable(&source, &returned);
+    for nested in [
+        "ImportIssueDto",
+        "ImportMonthDto",
+        "ImportCandidateDto",
+        "RuleApplyRowDto",
     ] {
+        assert!(types.contains(nested), "{nested} is not reached");
+    }
+    for name in &types {
         let body = binding(&source, name);
         for banned in ["raw", "_minor", "Minor", "sha256"] {
             assert!(!body.contains(banned), "{name} carries {banned}: {body}");
+        }
+        // An amount of money is never a plain number.
+        for field in body
+            .split(['{', ',', ';', '\n'])
+            .filter(|f| f.contains(": number"))
+        {
+            let field = field.trim().to_lowercase();
+            let money = [
+                "amount",
+                "price",
+                "balance",
+                "sheet",
+                "file:",
+                "app:",
+                "rowstotal",
+            ];
+            assert!(
+                field.contains("count")
+                    || field.contains("column")
+                    || !money.iter().any(|m| field.contains(m)),
+                "{name}: {field}"
+            );
         }
     }
     // What each shape has to say, field by field.
@@ -550,7 +744,25 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
             ],
         ),
         ("RuleApplyPreviewDto", vec!["token: string"]),
-        ("ImportDetectDto", vec!["openBatchId: string | null"]),
+        (
+            "ImportDetectDto",
+            vec![
+                "openBatchId: string | null",
+                "mapping: ColumnMappingDraft | null",
+            ],
+        ),
+        (
+            "ImportIssueDto",
+            vec!["isCorrected: boolean", "isCharge: boolean | null"],
+        ),
+        (
+            "ImportLabelDto",
+            vec![
+                "budgetCount: number",
+                "isMissing: boolean",
+                "isRemembered: boolean",
+            ],
+        ),
         (
             "ColumnMapping",
             vec![
@@ -589,6 +801,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "batch: ImportBatchDto",
                 "changed: number",
                 "skipped: number",
+                "askedAgainRowIds: string[]",
             ],
         ),
         (
@@ -597,6 +810,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "chargeCount: number",
                 "creditCount: number",
                 "suggestedKind: ",
+                "isRemembered: boolean",
             ],
         ),
         (
@@ -638,7 +852,15 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
             "RuleSaveDto",
             vec!["rule: RuleDto", "reviewRowsChanged: number | null"],
         ),
-        ("RuleApplyDto", vec!["changed: number", "skipped: number"]),
+        (
+            "RuleApplyDto",
+            vec![
+                "\"applied\"",
+                "changed: number",
+                "skipped: number",
+                "\"rule_changed\"",
+            ],
+        ),
         (
             "RuleProposalDto",
             vec![
@@ -669,6 +891,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "installment_unreadable",
             ],
         ),
+        ("ImportField", vec!["description"]),
     ] {
         let body = binding(&source, name);
         for field in fields {
@@ -699,6 +922,12 @@ fn the_desktop_shell_runs_m5_commands_off_the_main_thread_and_emits_progress() {
         for key in args.as_object().unwrap().keys() {
             assert!(signature.contains(&format!("{key}: ")), "{name}: no {key}");
         }
+        let body = shell.split(&format!("\nfn {name}(")).nth(1).unwrap();
+        let body = body.split("\n}").next().unwrap();
+        assert!(
+            body.contains(&format!("app.{name}(")) || body.contains(&format!("App::{name})")),
+            "{name} calls something else: {body}"
+        );
     }
     for name in WHILE_RUNNING {
         assert!(
@@ -710,7 +939,11 @@ fn the_desktop_shell_runs_m5_commands_off_the_main_thread_and_emits_progress() {
         assert!(!body.contains("Core"), "{name} waits for the app: {body}");
     }
     assert!(
-        shell.contains(".emit(\"import:progress\""),
+        shell.contains(".emit(\"import:progress\", progress)"),
         "no import:progress event"
     );
+    // The control the shell keeps is the app's own.
+    for wiring in ["= core.import_control();", "app.manage(imports);"] {
+        assert!(shell.contains(wiring), "no `{wiring}`");
+    }
 }
