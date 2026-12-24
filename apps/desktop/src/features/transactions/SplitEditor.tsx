@@ -187,8 +187,9 @@ export function SplitEditor(props: SplitEditorProps) {
                   />
                 )}
                 <MemberDot color={members.find((m) => m.id === r.memberId)?.color ?? null} />
-                {/* The payer mark never cuts away with the name (DEC-248). */}
-                <span className="flex min-w-0 flex-1">
+                {/* The payer mark never cuts away with the name (DEC-248). w-0: the name's full width
+                    must not widen the dialog's grid column; flex-1 gives it the row's free space. */}
+                <span className="flex w-0 min-w-0 flex-1">
                   <CutText>{memberName(r.memberId)}</CutText>
                   {!noPreview && r.memberId === payerId && (
                     <span className="text-muted-foreground ml-1 shrink-0 whitespace-nowrap">{t("tx.split.payerSuffix")}</span>
