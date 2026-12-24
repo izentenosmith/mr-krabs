@@ -22,14 +22,14 @@ flowchart LR
 ```
 
 ### Stages
-1. **Detect** — by extension, magic bytes, and text fingerprints (bank names, RUT of the bank, header patterns).
+1. **Detect** — by extension and magic bytes; a CSV or XLSX is then recognised by its header against the saved profiles, never by bank (DEC-501). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
 2. **Extract**
    - *Mapping* (CSV/XLSX via `csv`, `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category), date format (`dd/mm/yyyy`), thousands separator (`.`), decimal separator (`,`), skip rows. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
    - *Built-in PDF* (`pdf-extract`/`lopdf` text layer): per-bank parsers with golden-file tests. Initial targets are decided by which banks the household uses.
    - *AI* (optional): see below.
 3. **Normalize** — dates, amounts and `Cuota 3/12` parsed exactly in Rust from the cell's text. An XLSX number is taken as text and never goes through float arithmetic (X-501). A cell that fails marks its row as bad and does not stop the file.
-4. **Validate** — the file's closing balance, when it has one, is compared with the account's and shown; it never blocks (DEC-503). Reconciling a statement is a separate, later item (FR-AC-06). For the workbook, each month's rows are compared with its sheet's total.
+4. **Validate** — the file's closing balance, when it has one, is compared with the account's balance on the period's last day, this import counted, and shown; it never blocks (DEC-503). Reconciling a statement is a separate, later item (FR-AC-06). For the workbook, each month's rows are compared with its sheet's total.
 5. **Enrich** — in this order:
    - **Category:** (1) the one named in the file, matched by name (FR-IM-07); (2) rules (FR-TX-10); (3) the local learned categorizer (FR-TX-12), which scores the description's words against the household's past categorizations; (4) an AI suggestion, only when AI is enabled (M6). Each row records its source.
    - **Matching:** duplicates, transfers and card lines (below).
@@ -82,7 +82,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 
 ## The household workbook (DEC-503)
 
-History lands in the real accounts and their opening balances are adjusted, so today's balance does not change. A month that already has transactions starts unticked; ticked, the duplicate rule applies row by row. Budgets fill empty months only; where one exists both amounts show and the recorded one stays unless the user picks the other. Savings rows become transfers (FR-IM-06); planned savings are listed as not imported.
+History lands in the real accounts and their opening balances are adjusted, so today's balance does not change; each is shown before and after. There is a default account, changeable per row, and one budget scope for the whole file, "Hogar" preselected. A month that already has transactions starts unticked; ticked, the duplicate rule applies row by row. Budgets fill empty months only; where one exists both amounts show and the recorded one stays unless the user picks the other. Savings rows become transfers (FR-IM-06); planned savings are listed as not imported. Importing a statement later for a month that came from the workbook shows a warning before Commit.
 
 ## Undo (DEC-502)
 
@@ -94,7 +94,7 @@ All or nothing, after a preview, on the Mac that made the import:
 | Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since |
 | Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
-| Opening balances and budgets | Restored |
+| Opening balances and budgets | Go back, unless they changed since |
 | Categories, profiles and rules made along the way | Stay |
 
 The same file can be imported again afterwards.

@@ -6,7 +6,8 @@
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,
 `rule_save`, `rule_move`, `rule_delete`, `rule_apply_preview`, `rule_apply`, `import_mapping_list`,
-`import_mapping_update`, `import_mapping_delete`, `suggestion_ignored_list`, `suggestion_restore`.
+`import_mapping_update`, `import_mapping_delete`, `suggestion_ignored_list`, `suggestion_restore`,
+`rule_propose` (the text, category and scope a new rule starts with, and whether a rule already covers it, N-506).
 
 **Lens (M3):** lens-independent.
 
@@ -17,7 +18,8 @@ movimientos…", which shows what it will change first.
 ## Layout
 
 ```
-Reglas   [ Reglas | Categorías recordadas | Sugerencias ignoradas ]      [Nueva regla]
+Reglas de movimientos
+         [ Reglas | Categorías recordadas | Sugerencias ignoradas ]      [Nueva regla]
 ┌──────────────────────────────────────────────────────────────────────────────────┐
 │ 1  Supermercados                                          [House] Hogar       ⋯  │
 │    Descripción contiene «SUPERMERCADO» → Supermercado                            │
@@ -29,6 +31,9 @@ Reglas   [ Reglas | Categorías recordadas | Sugerencias ignoradas ]      [Nueva
 
 - **Route** `/rules`, opened from Importar's "Reglas" and Categorías' "Reglas" (DEC-505 Q15). It has no sidebar item, and
   no sidebar item is active while it shows.
+- **Not Recurrentes' rules.** `recurring.md` has its own "Reglas", "Nueva regla" and "Crear regla" for payments that repeat; they
+  open that page's editor and nothing here changes them. So the two are not confused, this page's title is "Reglas de
+  movimientos" *(proposed: title Reglas de movimientos)*; the buttons that lead here still say "Reglas" (DEC-505).
 - **Header row:** the title, a `ToggleGroup` with the three sections *(proposed: sections as tabs)*, kept in the URL
   (`?section=mappings`, `?section=ignored`), and the primary "Nueva regla", shown on the first section only.
 - `/rules?rule={id}` (the review's "Regla" link) opens the page with that rule's dialog over it.
@@ -49,7 +54,7 @@ Reglas   [ Reglas | Categorías recordadas | Sugerencias ignoradas ]      [Nueva
 
 ### Rule dialog
 
-Used by "Nueva regla", "Editar…" and every "Crear regla…" in the app.
+Used by "Nueva regla", "Editar…" and "Crear regla…" in the review and in Transacciones; not by Recurrentes.
 
 ```
 Nueva regla
@@ -71,7 +76,8 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
   Text is compared ignoring case and accents, except "coincide con". "Es una de" takes values separated with Enter as
   removable chips.
 - **Entonces** — at least one of Categoría, Nota and Estado (DEC-503: no payees or tags). Estado: "No cambiar", "Liquidado",
-  "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos".
+  "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos". An expense category also fits money coming in,
+  which becomes a refund; a rule with an income category does not match money going out.
 - **Nombre** — optional; empty, Rust names it from its first condition *(proposed: automatic rule name)*.
 - **Alcance** — "Hogar" syncs, "Solo en este Mac" does not. Preset to "Solo en este Mac" when the rule comes from a row or a
   transaction of a personal account, or has a condition on one, else "Hogar" (DEC-504 Q11). The line under it: "Hogar: tu
@@ -92,17 +98,20 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
   {categoría}" with "Crear regla" *(proposed: offer a rule after a category change)*. It is not an undo toast, so ⌘Z ignores it.
   It shows only when no rule already gives that category for that text.
-- {texto} is Rust's proposal: the description without its numbers and dates.
+- {texto} is `rule_propose`'s: the description without its numbers and dates.
 
 ### Aplicar a movimientos
 
 "Aplicar a movimientos…" opens a `Dialog` (`sm:max-w-2xl`) with `rule_apply_preview`'s list:
 
 - "{n} movimientos cambiarían:" and one row each with a checkbox (all ticked), date, description, amount, and what changes:
-  "Salud → Farmacia". Reconciled transactions are not listed, and "{n} conciliados no se tocan." says so.
+  "Salud → Farmacia". Reconciled transactions are not listed, and "{n} conciliados no se tocan." says so. Nor
+  are transfers, exchanges, opening balances and purchases in cuotas (saved ones can't be edited, M4/DEC-109): "{n} compras en
+  cuotas no se pueden cambiar." shows when there are any. A rule that sets a note or a status shows "Nota: {antes} → {después}" or
+  "Estado: {antes} → {después}".
 - Primary "Aplicar a {n} movimientos", sending the ticked ids, so exactly what was listed changes (REQ-509). Below:
   "No se puede deshacer de una vez." because no undo covers it.
-- One changed since the list was made is left alone: the toast reads "Regla aplicada a {n} movimientos. {m} habían cambiado y
+- The request carries the preview's token, so Rust knows what the list was made from. One changed since then is left alone: the toast reads "Regla aplicada a {n} movimientos. {m} habían cambiado y
   quedaron igual."
 - Nothing to change: "Ningún movimiento cambiaría." and only "Cerrar".
 
@@ -133,7 +142,8 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 
 | Key | es-CL | en |
 |---|---|---|
-| title | Reglas | Rules |
+| title | Reglas de movimientos | Transaction rules |
+| button to this page | Reglas | Rules |
 | sections | Reglas / Categorías recordadas / Sugerencias ignoradas | Rules / Remembered categories / Ignored suggestions |
 | new | Nueva regla | New rule |
 | edit title | Editar regla | Edit rule |
@@ -190,6 +200,24 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | archived | Archivada | Archived |
 | archived rule | No se aplica hasta que la edites. | It isn't applied until you edit it. |
 | rule gone | Esa regla ya no existe. | That rule no longer exists. |
+| archived value | Está archivada; elige otra opción | It is archived; choose another option |
+| status values | Liquidado / Pendiente | Cleared / Pending |
+| apply installments | {n} compras en cuotas no se pueden cambiar. | {n} purchases in installments can't be changed. |
+| apply note / status | Nota: {antes} → {después} / Estado: {antes} → {después} | Note: {before} → {after} / Status: {before} → {after} |
+| close | Cerrar | Close |
+| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} | More actions for {name} / Remove {value} / Allow {category} again for {text} |
+
+### Copy: singular forms (n = 1)
+
+| Key | es-CL | en |
+|---|---|---|
+| created in review | Regla creada. Se usó en {n} fila de esta revisión. | Rule created. Used on {n} row of this review. |
+| apply count | {n} movimiento cambiaría: | {n} transaction would change: |
+| apply reconciled | {n} conciliado no se toca. | {n} reconciled is left alone. |
+| apply installments | {n} compra en cuotas no se puede cambiar. | {n} purchase in installments can't be changed. |
+| apply button | Aplicar a {n} movimiento | Apply to {n} transaction |
+| applied | Regla aplicada a {n} movimiento. | Rule applied to {n} transaction. |
+| applied partly, second part | {m} había cambiado y quedó igual. | {m} had changed and was left as it was. |
 
 ## Keyboard
 
@@ -202,7 +230,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 
 - Arriving: the page title (R13). With `?rule=`: the dialog's title, as `transactions.md` does for `?entryId=` (override of
   R13); closing it removes the parameter (R12) and focuses that rule's name button.
-- Changing section: focus stays on the `ToggleGroup` (R9 c).
+- Changing section: focus stays on the `ToggleGroup`.
 - **Rule dialog** opens on the first condition's value. "Agregar condición": the new row's field select. `X`: the next
   condition's field, else the previous, else "Agregar condición" (R11 a).
 - Cancelled: its opener (R11 b); from the toast in Transacciones, where focus was. Saved here: the rule's name button, by id

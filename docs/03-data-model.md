@@ -72,7 +72,7 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 - Any node can be a posting leg or carry a budget line. Reports roll a node's amounts up through its descendants in Rust (FR-BU-08).
 - `kind` is only `income` or `expense`. Savings and investments are **accounts**, so money moved there is a transfer with no category leg (FR-TX-02).
 - Delete = merge (FR-BU-07), in one transaction:
-  - postings, sub-categories, payee defaults, rules, recurring templates and staged rows move to a chosen target of the same kind;
+  - postings, sub-categories, payee defaults, rules, recurring templates, staged rows and, from M5, remembered categories, staged budgets and ignored suggestions (equal ones become one) move to a chosen target of the same kind;
   - budget lines move too, and two lines for the same month and scope are **summed** (in Rust);
   - the category is soft-deleted with `merged_into_id` set, so references that arrive later from the other device follow it.
 
@@ -259,12 +259,12 @@ One migration (C0). "Synced" tables carry `hlc`, `hlc_device` and `deleted`; loc
 | `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, whose rows are carried over. A rule has a name, stage, priority, on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
 | `import_profile` | synced by scope | How to read a file: column mapping and the header that recognises it |
 | `import_category_mapping` | synced with its profile | A name in the file → a category, or an account for a workbook savings label |
-| `import_batch` | synced; follows its account's privacy | One import: file name and hash, period, counts, when it was committed and undone |
-| `import_batch_local` | local | What only the importing Mac knows. No row means the import was made elsewhere and cannot be undone here |
+| `import_batch` | synced; follows its account's privacy | One import: file name and hash, period, counts, when it was committed and undone (new, merged, skipped and budgets) |
+| `import_batch_local` | local | What only the importing Mac knows: the workbook's year and budget scope, and the HLC at Commit; a transaction stamped after it was edited since. No row means the import was made elsewhere and cannot be undone here |
 | `import_row`, `import_row_share` | local | The staged rows, each with its decision, and their splits. Commit clears their text and keeps a hash of the line, the decision and the links, which is how a line already imported is recognised |
-| `import_row_candidate` | local | Possible matches with their score |
-| `import_month`, `import_budget_row` | local | The workbook's months and planned amounts |
-| `import_change` | local | What an import changed on data that already existed, old and new value, including legs or links it added there: what undo gives back (DEC-502) |
+| `import_row_candidate` | local | Possible matches with their score and kind: duplicate, recorded transfer, convertible transaction, staged row, installment, recurring item |
+| `import_month`, `import_budget_row` | local | The workbook's months and planned amounts; planned savings are kept apart and never imported |
+| `import_change` | local | What an import changed on data that already existed: one row per field with its old and new value (`op` = `updated`), or per leg or link it added there (`created`). Rows of one `unit` go back together or not at all, last unit first, and only if every value is still the one the import left (DEC-502) |
 | `ignored_suggestion` | local | Suggestions the user does not want again (DEC-503) |
 
 ## Indexing strategy

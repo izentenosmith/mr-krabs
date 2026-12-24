@@ -668,10 +668,14 @@ Monto         [     12.000] CLP
   The line under it (`text-xs text-muted-foreground`, its `aria-describedby`) shows while it is on.
 - With it on, the title reads "Nueva devolución", or "Editar devolución", and Guardar sends the `refund` type.
 - **It cannot be shared or attributed** (DEC-501; DEC-201 Q6). Turning it on hides "Atribuir a" and clears it, with "Al
-  marcarla como devolución, se quita la atribución." when one was set. Compartir hides when it is off. When Compartir is **on**, both
+  marcarla como devolución, se quita la atribución." when one was set. Compartir hides when it was off from the start; once it was
+  on, it stays rendered until the refund switch or the type changes or the dialog closes, so turning it off as the message asks
+  never removes the focused control. When Compartir is **on**, both
   stay as they are, nothing is dropped silently, and Guardar shows under the switch "Una devolución no se comparte; apaga
   Compartir para guardar." (the form's shape check; Rust refuses it as well).
-- **"Pagó {nombre}"** does not show on a refund: nobody paid.
+- **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
+- **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
+  vuelve a quedar pendiente." shows under the switch before Guardar.
 - **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
   form, as every hidden field (M4 above).
 - **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared
@@ -703,6 +707,7 @@ Monto         [     12.000] CLP
 | refund edit | Editar devolución | Edit refund |
 | refund marker | Devolución | Refund |
 | refund clears attribution | Al marcarla como devolución, se quita la atribución. | Marking it as a refund removes the attribution. |
+| refund frees recurring | Al marcarla como devolución, {recurrente} vuelve a quedar pendiente. | Marking it as a refund makes {recurring} unpaid again. |
 | refund cannot share | Una devolución no se comparte; apaga Compartir para guardar. | A refund can't be shared; turn Share off to save. |
 | refund category | Elige una categoría de gasto. | Choose an expense category. |
 

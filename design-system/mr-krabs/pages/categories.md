@@ -8,7 +8,7 @@ here are budget.md's **Report grid (shared)**; the departures are listed under K
 ## Layout
 
 ```
-Categorías                                [Gastos | Ingresos]   [+ Nueva categoría]
+Categorías                    [Gastos | Ingresos]   [Reglas]   [+ Nueva categoría]
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ ▾ Comida                                              [+] [✎] [⋯]        │
 │     Supermercado                                                         │
@@ -204,5 +204,8 @@ The shared treegrid keys (budget.md), with these page-specific departures, state
   one line.
 - **Late results:** nothing is asked (R9 does not apply). An open rename commits by blur when the link is pressed, and its
   answer follows R7.
+- **"Nueva categoría" from an import** (`pages/importar.md`): the same dialog with Nombre filled in and "Tipo" as a radio group
+  (Gasto | Ingreso) instead of read-only text, because no tab chose it. Changing Tipo empties "Dentro de" and lists that kind's
+  categories. Once created the kind is as fixed as any (DEC-30 Q10).
 - **States:** always enabled; Reglas shows its own loading, error and not-available states.
 - **Accessibility (axe):** U3 adds the button to this page's axe check (M9/DEC-903 Q8).

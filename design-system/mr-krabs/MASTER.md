@@ -301,7 +301,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   household accounts (M2/DEC-30 Q9).
 - **Which pages read it:** Resumen (and its Próximos card), Transacciones, Presupuesto,
   Calendario, Patrimonio and the accounts list above. Categorías, Recurrentes, Tasas de cambio,
-  card pages, Liquidar cuentas and Ajustes are lens-independent and say so in one line of their
+  card pages, Liquidar cuentas, Ajustes and, from M5, Importar and Reglas are lens-independent and say so in one line of their
   spec (**Lens (M3):**); the switcher stays usable there and changes what the next lens page shows.
 - **Not a filter line:** the lens is not URL state and shows no "Filtrado por" line; the pressed
   item is the only indicator, and a page title never repeats it.
