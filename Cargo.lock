@@ -2503,6 +2503,7 @@ dependencies = [
  "jiff",
  "mrk-ai",
  "mrk-domain",
+ "mrk-fixtures",
  "mrk-import",
  "mrk-money",
  "mrk-store",

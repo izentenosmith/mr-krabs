@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use mrk_domain::import_match::UnpaidItem;
 use mrk_domain::recurring::{
     Date, DetectEntry, Expectation, Flag, Freq, Recurrence, RecurrenceError, Suggestion, detect,
     window_end,
@@ -835,6 +836,27 @@ impl App {
             Some(row) if !row.deleted => ensure_template(&self.rule_of(row)?, new),
             _ => Ok(()),
         }
+    }
+
+    /// What an imported line may pay: every live expense or income at its next date, its oldest
+    /// unpaid one (DEC-523). A transfer follows the rules for transfers instead.
+    pub(crate) fn unpaid_items(&self) -> Result<Vec<UnpaidItem>, ApiError> {
+        self.live_rules()?
+            .into_iter()
+            .filter(|rule| rule.to_account_id().is_none())
+            .map(|rule| {
+                Ok(UnpaidItem {
+                    account_id: rule.account_id().to_owned(),
+                    is_income: rule.dest.account_id.is_some(),
+                    currency: currency_code(rule.currency())?,
+                    due: rule.next,
+                    window_days: rule.window(),
+                    expected: rule.expectation,
+                    text: format!("{} {}", rule.row.name, rule.row.description),
+                    rule_id: rule.row.id,
+                })
+            })
+            .collect()
     }
 
     fn live_rules(&self) -> Result<Vec<Rule>, ApiError> {
