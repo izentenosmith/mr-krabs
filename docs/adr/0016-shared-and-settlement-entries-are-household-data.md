@@ -1,7 +1,7 @@
 # ADR-0016 · Shared and settlement entries are household data for sync
 
-**Status:** Proposed (2026-12-21, owner decision DEC-202 Q9 during M3; written by the M3 docs
-slice D0, *(proposed, DEC-203)* until the owner approves the docs PR). Amends
+**Status:** Accepted (2026-12-21, owner decision DEC-202 Q9 during M3; approved with
+PR #79, DEC-219). Amends
 [ADR-0012](0012-sync-visibility-decided-at-send-time.md) for shared and settlement entries.
 
 ## Context
@@ -26,10 +26,10 @@ over-share whole accounts to split one dinner.
   when neither account is `shared_full` is M7's decision (an entry-level amount with the two
   members; never a leg with its account withheld, which the posting CHECK forbids), but this
   invariant binds it
-  *(proposed, DEC-203; DEC-201 Q4 left the mechanism to M7)*.
+  *(approved, DEC-219; DEC-201 Q4 left the mechanism to M7)*.
 - Participant rows travel with the shared entries that reference them: the receiver needs them
   for the shares' foreign keys, so a friend's name (`external_participant.name`) reaches the
-  partner's device *(proposed, DEC-203)*.
+  partner's device *(approved, DEC-219)*.
 - **Invariant (DEC-212): the receiving device never gets an unbalanced or dangling entry.** How M7
   meets it is M7's design: reimbursements (whose `settled_entry_id` the friends' shares
   reference), the legs of accounts that do not leave the device, and an entry's other references
@@ -42,7 +42,7 @@ over-share whole accounts to split one dinner.
 - No check between members on one Mac (DEC-201 Q4): privacy is what leaves a device (FR-PV-02).
 - Amounts, descriptions, member and participant names are **never logged at `info`**, `warn` or
   `error` — only at `debug` or `trace`; errors carry member ids and participant ids, never names,
-  and since an error message may carry an amount it is never logged at `info` or above either (DEC-202 Q9, docs/03) *(proposed, DEC-203)*.
+  and since an error message may carry an amount it is never logged at `info` or above either (DEC-202 Q9, docs/03) *(approved, DEC-219)*.
 - M7 builds this; M3 only records it.
 
 ## Alternatives

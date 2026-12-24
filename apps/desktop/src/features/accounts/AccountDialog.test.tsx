@@ -15,6 +15,7 @@ function renderEdit(isArchived: boolean) {
       onOpenChange={vi.fn()}
       onSubmit={vi.fn()}
       onArchive={vi.fn()}
+      onUnarchive={vi.fn()}
       people={people}
     />,
   );
@@ -26,10 +27,11 @@ describe("AccountDialog", () => {
     expect(screen.getByRole("button", { name: "Archivar" })).toBeInTheDocument();
   });
 
-  it("F4: hides Archivar for an account that is already archived", () => {
+  it("F4, X-118: an archived account offers Desarchivar in place of Archivar", () => {
     renderEdit(true);
     expect(screen.getByRole("button", { name: "Guardar" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Archivar" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Desarchivar" })).toBeInTheDocument();
   });
 
   it("R4: a save in flight keeps the dialog open; Guardar is aria-disabled + aria-busy and sends once", async () => {
@@ -43,6 +45,7 @@ describe("AccountDialog", () => {
         onOpenChange={onOpenChange}
         onSubmit={onSubmit}
         onArchive={vi.fn()}
+        onUnarchive={vi.fn()}
         people={people}
       />,
     );
@@ -71,6 +74,7 @@ describe("AccountDialog", () => {
         onOpenChange={onOpenChange}
         onSubmit={onSubmit}
         onArchive={onArchive}
+        onUnarchive={vi.fn()}
         people={people}
       />,
     );
@@ -103,6 +107,7 @@ describe("AccountDialog", () => {
         onOpenChange={vi.fn()}
         onSubmit={() => new Promise<void>((r) => (finish = r))}
         onArchive={onArchive}
+        onUnarchive={vi.fn()}
         people={people}
       />,
     );
@@ -128,6 +133,7 @@ describe("AccountDialog", () => {
         onOpenChange={vi.fn()}
         onSubmit={vi.fn().mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"))}
         onArchive={vi.fn()}
+        onUnarchive={vi.fn()}
         people={people}
       />,
     );
@@ -145,6 +151,7 @@ describe("AccountDialog", () => {
         onOpenChange={vi.fn()}
         onSubmit={onSubmit}
         onArchive={vi.fn()}
+        onUnarchive={vi.fn()}
         people={undefined}
       />,
     );
@@ -158,6 +165,7 @@ describe("AccountDialog", () => {
         onOpenChange={vi.fn()}
         onSubmit={onSubmit}
         onArchive={vi.fn()}
+        onUnarchive={vi.fn()}
         people={people}
       />,
     );

@@ -219,6 +219,7 @@ export function createApi(
       update: (id: string, input: AccountInput) =>
         invoke<AccountDto>("account_update", { id, input }),
       archive: (id: string) => invoke<AccountDto>("account_archive", { id }),
+      unarchive: (id: string) => invoke<AccountDto>("account_unarchive", { id }),
     },
     category: {
       tree: (query: CategoryTreeQuery) => invoke<CategoryNodeDto[]>("category_tree", { query }),
