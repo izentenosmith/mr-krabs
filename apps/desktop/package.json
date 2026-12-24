@@ -48,6 +48,7 @@
     "@vitejs/plugin-react": "^5.0.0",
     "axe-core": "4.14.1",
     "eslint": "^9.33.0",
+    "eslint-plugin-i18next": "^6.1.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^16.3.0",
     "jsdom": "^26.1.0",

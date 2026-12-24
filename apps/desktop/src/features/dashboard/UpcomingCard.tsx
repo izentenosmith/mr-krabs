@@ -27,6 +27,9 @@ type MonthKey = `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
 const itemKey = (i: UpcomingItemDto) =>
   i.type === "occurrence" ? `o:${i.ruleId}@${i.date}` : i.type === "installment" ? `i:${i.planId}:${i.number}` : `c:${i.accountId}@${i.date}`;
 
+/** The kind label an item shows: a rule's own kind, else the card or installment kind. */
+const kindOf = (i: UpcomingItemDto) => (i.type === "occurrence" ? i.kind : i.type === "card_due" ? "card" : "installment");
+
 /** pages/dashboard.md "Próximos" (DEC-103 Q7): Rust's order, overdue first. */
 export function UpcomingCard() {
   const { t } = useTranslation();
@@ -109,7 +112,7 @@ export function UpcomingCard() {
           <ul className="flex flex-col text-[13px]">
             {shown.map((item, index) => {
               const key = itemKey(item);
-              const kind = item.type === "occurrence" ? item.kind : item.type === "card_due" ? "card" : "installment";
+              const kind = kindOf(item);
               const name =
                 item.type === "occurrence"
                   ? item.ruleName
