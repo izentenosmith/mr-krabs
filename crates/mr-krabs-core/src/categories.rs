@@ -301,7 +301,7 @@ pub(crate) fn nodes_of(rows: &[CategoryRow]) -> Result<Vec<CategoryNode>, ApiErr
 }
 
 /// A stored kind code as the domain's kind.
-fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
+pub(crate) fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
     match code {
         "income" => Ok(mrk_domain::CategoryKind::Income),
         "expense" => Ok(mrk_domain::CategoryKind::Expense),

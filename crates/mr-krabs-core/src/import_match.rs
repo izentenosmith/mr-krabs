@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::api::ImportSeenBefore;
 use crate::cards::{card_owner, days_of};
+use crate::categories::domain_kind;
 use crate::shares::RECEIVABLE;
 use crate::support::currency_code;
 use crate::{ApiError, App};
@@ -67,11 +68,12 @@ impl App {
             .zip(keys)
             .map(|(l, key)| (l.row_id.clone(), (key, l.seen)))
             .collect();
+        let accounts = self.match_accounts()?;
         let input = MatchInput {
-            entries: self.entries_around(&lines)?,
+            entries: self.entries_around(&lines, &accounts)?,
             cuotas: self.cuotas_on_cards_of(&lines)?,
             items: self.unpaid_items()?,
-            accounts: self.match_accounts()?,
+            accounts,
             lines,
         };
         match_lines(&input)
@@ -205,7 +207,11 @@ impl App {
     }
 
     /// The live entries dated around the lines.
-    fn entries_around(&self, lines: &[Line]) -> Result<Vec<RecordedEntry>, ApiError> {
+    fn entries_around(
+        &self,
+        lines: &[Line],
+        accounts: &BTreeMap<String, AccountFacts>,
+    ) -> Result<Vec<RecordedEntry>, ApiError> {
         let dates = lines.iter().map(|l| l.date);
         let (Some(first), Some(last)) = (dates.clone().min(), dates.max()) else {
             return Ok(Vec::new());
@@ -239,22 +245,10 @@ impl App {
             .store
             .category_rows()?
             .into_iter()
-            .map(|c| {
-                let kind = if c.kind == mrk_domain::CategoryKind::Income.as_str() {
-                    mrk_domain::CategoryKind::Income
-                } else {
-                    mrk_domain::CategoryKind::Expense
-                };
-                (c.id, kind)
-            })
-            .collect();
+            .map(|c| Ok((c.id, domain_kind(&c.kind)?)))
+            .collect::<Result<_, ApiError>>()?;
         // "Por cobrar" is the app's: an entry with it is not a transfer between two accounts.
-        let app_owned: BTreeSet<String> = self
-            .match_accounts()?
-            .into_iter()
-            .filter(|(_, facts)| facts.is_app_owned)
-            .map(|(id, _)| id)
-            .collect();
+        let is_app_owned = |id: &str| accounts.get(id).is_some_and(|a| a.is_app_owned);
         let mut out = Vec::with_capacity(ids.len());
         for e in self.store.entries_of(&ids)? {
             let legs = legs.remove(&e.id).unwrap_or_default();
@@ -272,7 +266,7 @@ impl App {
             for DatedPosting { posting: p, .. } in legs {
                 let amount = Money::new(p.amount_minor, currency_code(&p.currency_code)?);
                 entry.is_reconciled |= p.status.as_deref() == Some("reconciled");
-                if let Some(account_id) = p.account_id.filter(|a| !app_owned.contains(a)) {
+                if let Some(account_id) = p.account_id.filter(|a| !is_app_owned(a)) {
                     entry.sides.push(RecordedSide {
                         is_used: used.contains(&(entry.id.clone(), account_id.clone())),
                         account_id,
