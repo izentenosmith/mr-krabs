@@ -1,7 +1,10 @@
 //! The list of named files.
 
-use crate::layouts::{self, STATEMENTS};
-use crate::{Expected, Fixture, Layout, StatementLayout, invented, statement};
+use crate::layouts::{self, STATEMENTS, WORKBOOKS};
+use crate::statement::Table;
+use crate::{
+    Expected, Fixture, Layout, StatementLayout, WorkbookLayout, household, invented, month,
+};
 
 /// Small files are built with the catalogue; the large ones only when asked for.
 #[derive(Clone, Debug)]
@@ -10,27 +13,38 @@ pub(crate) enum Content {
 }
 
 pub(crate) fn all(seed: u64) -> Vec<Fixture> {
-    plain_statements(seed)
+    let mut all = plain_statements(seed);
+    all.extend(workbooks(seed));
+    all.extend(month(seed).files.into_iter().map(|f| f.fixture));
+    all
 }
 
 fn plain_statements(seed: u64) -> Vec<Fixture> {
     let fixture = |(name, layout): &(&'static str, &'static StatementLayout)| {
         let movements = invented::movements(seed, 40, layout.currency);
-        let file = statement::file(layout, &movements);
-        Fixture {
-            name,
-            file_name: file_name(name),
-            purpose: layouts::purpose(name),
-            layout: Layout::Statement(layout),
-            expected: Expected::Rows(file.rows),
-            content: Content::Ready(file.bytes),
-        }
+        let table = Table::new(layout, &movements);
+        Fixture::statement(name, layouts::purpose(name), layout, &table)
     };
     STATEMENTS.iter().map(fixture).collect()
 }
 
+fn workbooks(seed: u64) -> Vec<Fixture> {
+    let fixture = |(name, layout): &(&'static str, &'static WorkbookLayout)| {
+        let content = household::content(seed, layout);
+        Fixture {
+            name,
+            file_name: file_name(name),
+            purpose: layouts::purpose(name),
+            layout: Layout::Workbook(layout),
+            content: Content::Ready(household::write(layout, &content)),
+            expected: Expected::Workbook(content),
+        }
+    };
+    WORKBOOKS.iter().map(fixture).collect()
+}
+
 /// `account-bom-csv` is `account-bom.csv`.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let (stem, extension) = name.rsplit_once('-').expect("a name with its format");
     format!("{stem}.{extension}")
 }

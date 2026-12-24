@@ -11,6 +11,7 @@ pub mod sized;
 mod archive;
 mod catalogue;
 mod csv;
+mod household;
 mod invented;
 mod layout;
 mod month;
@@ -29,6 +30,7 @@ pub use layout::*;
 pub use month::*;
 
 use catalogue::Content;
+use statement::Table;
 
 /// One generated file, and what a reader is expected to make of it. Its bytes are only built by
 /// [`Fixture::bytes`], so listing the catalogue does not build the large files.
@@ -44,6 +46,28 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    fn statement(
+        name: &'static str,
+        purpose: &'static str,
+        layout: &'static StatementLayout,
+        table: &Table,
+    ) -> Self {
+        let rows = table.rows.clone();
+        let is_good = rows.iter().all(|r| r.issues.is_empty());
+        Self {
+            name,
+            file_name: catalogue::file_name(name),
+            purpose,
+            layout: Layout::Statement(layout),
+            expected: if is_good {
+                Expected::Rows(rows)
+            } else {
+                Expected::RowsWithIssues(rows)
+            },
+            content: Content::Ready(table.write(layout)),
+        }
+    }
+
     pub fn bytes(&self) -> Vec<u8> {
         match &self.content {
             Content::Ready(bytes) => bytes.clone(),
@@ -166,6 +190,6 @@ pub fn statement(layout: &StatementLayout, movements: &[Movement]) -> StatementF
 
 /// Writes `content` as an XLSX workbook in `layout`. A total listed in `wrong_totals` is written
 /// different from the sum of its rows.
-pub fn workbook(_layout: &WorkbookLayout, _content: &WorkbookContent) -> Vec<u8> {
-    todo!("G1")
+pub fn workbook(layout: &WorkbookLayout, content: &WorkbookContent) -> Vec<u8> {
+    household::write(layout, content)
 }

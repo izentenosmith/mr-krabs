@@ -1,6 +1,10 @@
 //! One invented household month across several files, with a case for each matching rule.
 
-use crate::{Currency, Date, Fixture};
+use std::collections::HashSet;
+
+use crate::random::Random;
+use crate::statement::Table;
+use crate::{Currency, Date, Fixture, Installment, Movement, StatementLayout, layouts};
 
 /// The files are in the catalogue too, under the same names.
 #[derive(Clone, Debug)]
@@ -81,6 +85,343 @@ pub enum Case {
     },
 }
 
-pub fn month(_seed: u64) -> HouseholdMonth {
-    todo!("G1")
+/// A movement of the month before its file is written: the key finds its line afterwards.
+struct Planned {
+    key: &'static str,
+    day: i8,
+    text: &'static str,
+    amount_minor: i64,
+    installment: Option<Installment>,
+    case: Link,
+}
+
+/// A case that may still name a line by its key.
+#[derive(Clone)]
+enum Link {
+    None,
+    Known(Case),
+    TransferTo {
+        file: &'static str,
+        key: &'static str,
+    },
+    SameAs {
+        file: &'static str,
+        key: &'static str,
+    },
+}
+
+const CHECKING: &str = "month-checking-csv";
+const SAVINGS: &str = "month-savings-csv";
+const CARD: &str = "month-card-xlsx";
+const OVERLAP: &str = "month-checking-overlap-csv";
+
+/// Hands out amounts that are all different, so no two lines match unless they are meant to.
+struct Amounts {
+    random: Random,
+    used: HashSet<i64>,
+}
+
+impl Amounts {
+    fn next(&mut self) -> i64 {
+        loop {
+            let amount = self.random.between(1_990, 289_990);
+            if self.used.insert(amount) {
+                return amount;
+            }
+        }
+    }
+}
+
+/// November 2026 of an invented household.
+pub fn month(seed: u64) -> HouseholdMonth {
+    let mut amounts = Amounts {
+        random: Random::new(seed, "month"),
+        used: HashSet::new(),
+    };
+    let mut recorded = Vec::new();
+    let mut record = |id, account, kind, day, text: &str, amount_minor| {
+        recorded.push(Recorded {
+            id,
+            account,
+            kind,
+            date: november(day),
+            text: text.into(),
+            amount_minor,
+            currency: Currency::CLP,
+        });
+    };
+    let line = |key, day, text, amount_minor| Planned {
+        key,
+        day,
+        text,
+        amount_minor,
+        installment: None,
+        case: Link::None,
+    };
+    let cuota = |number, of| Some(Installment { number, of });
+
+    // Recorded a day apart from the bank's date, with other words.
+    let groceries = -amounts.next();
+    record(
+        "groceries",
+        "checking",
+        RecordedKind::Movement,
+        5,
+        "Almacén inventado",
+        groceries,
+    );
+    // Two recorded coffees fit one line.
+    let coffee = -amounts.next();
+    record(
+        "coffee-1",
+        "checking",
+        RecordedKind::Movement,
+        9,
+        "Café ficticio",
+        coffee,
+    );
+    record(
+        "coffee-2",
+        "checking",
+        RecordedKind::Movement,
+        11,
+        "Café ficticio",
+        coffee,
+    );
+    // The card was paid from the account, and that is recorded.
+    let payment = amounts.next();
+    let to_card = RecordedKind::Transfer { to: "card" };
+    record(
+        "card-payment",
+        "checking",
+        to_card,
+        14,
+        "Pago tarjeta ficticia",
+        -payment,
+    );
+    let rent = -amounts.next();
+    record(
+        "rent",
+        "checking",
+        RecordedKind::UnpaidRecurring,
+        3,
+        "Arriendo inventado",
+        rent,
+    );
+    // Six cuotas of the same amount.
+    let sofa = -amounts.next();
+    let six = RecordedKind::Purchase { installments: 6 };
+    record("sofa", "card", six, 1, "Sofá mueblería inventada", sofa * 6);
+
+    let saved = amounts.next();
+    let book = amounts.next();
+    let mut checking = vec![
+        line("salary", 1, "SUELDO EMPRESA FICTICIA LTDA", 1_950_000),
+        Planned {
+            case: Link::Known(Case::Recurring { recorded: "rent" }),
+            ..line("rent", 4, "TRANSFERENCIA ARRIENDO CASA INVENTADA", rent)
+        },
+        Planned {
+            case: Link::Known(Case::Duplicate {
+                recorded: "groceries",
+            }),
+            ..line("groceries", 6, "COMPRA ALMACÉN INVENTADO", groceries)
+        },
+        Planned {
+            case: Link::Known(Case::Ambiguous {
+                recorded: ["coffee-1", "coffee-2"],
+            }),
+            ..line("coffee", 10, "CAFETERÍA FICTICIA CENTRO", coffee)
+        },
+        Planned {
+            case: Link::TransferTo {
+                file: SAVINGS,
+                key: "saved",
+            },
+            ..line("saved", 12, "TRASPASO A AHORRO FICTICIO", -saved)
+        },
+        Planned {
+            case: Link::Known(Case::Duplicate {
+                recorded: "card-payment",
+            }),
+            ..line("card", 14, "PAGO TARJETA FICTICIA", -payment)
+        },
+        line(
+            "power",
+            18,
+            "CUENTA LUZ ELÉCTRICA FICTICIA",
+            -amounts.next(),
+        ),
+        line("pharmacy", 21, "FARMACIA INVENTADA", -amounts.next()),
+        line("bakery", 24, "PANADERÍA IMAGINARIA", -amounts.next()),
+    ];
+    // The next statement starts before the first one ends.
+    let again = |key| {
+        let first: &Planned = checking.iter().find(|p| p.key == key).expect("a line");
+        Planned {
+            case: Link::SameAs {
+                file: CHECKING,
+                key,
+            },
+            ..line(key, first.day, first.text, first.amount_minor)
+        }
+    };
+    let overlap = vec![
+        again("pharmacy"),
+        again("bakery"),
+        line("water", 26, "CUENTA AGUA IMAGINARIA", -amounts.next()),
+        line("hardware", 28, "FERRETERÍA IMAGINARIA", -amounts.next()),
+    ];
+    checking.push(line("cinema", 23, "CINE IMAGINARIO", -amounts.next()));
+
+    let savings = vec![
+        line("interest", 2, "INTERESES BANCO FICTICIO", amounts.next()),
+        Planned {
+            case: Link::TransferTo {
+                file: CHECKING,
+                key: "saved",
+            },
+            ..line("saved", 13, "TRASPASO DESDE CUENTA FICTICIA", saved)
+        },
+    ];
+
+    let card = vec![
+        line("fuel", 2, "BENCINERA IMAGINARIA", -amounts.next()),
+        Planned {
+            installment: cuota(2, 6),
+            case: Link::Known(Case::RecordedInstallment { recorded: "sofa" }),
+            ..line("sofa", 5, "MUEBLERÍA INVENTADA SOFÁ", sofa)
+        },
+        Planned {
+            installment: cuota(1, 3),
+            case: Link::Known(Case::FirstInstallment),
+            ..line("shoes", 7, "ZAPATERÍA ÑANDÚ IMAGINARIO", -amounts.next())
+        },
+        Planned {
+            installment: cuota(4, 12),
+            case: Link::Known(Case::LaterInstallment),
+            ..line("fridge", 8, "ELECTRODOMÉSTICOS FICTICIOS", -amounts.next())
+        },
+        line("book", 9, "LIBRERÍA PÁGINAS FICTICIAS", -book),
+        Planned {
+            case: Link::Known(Case::CardPayment {
+                recorded: Some("card-payment"),
+            }),
+            ..line("payment", 15, "PAGO RECIBIDO TARJETA FICTICIA", payment)
+        },
+        Planned {
+            case: Link::Known(Case::Refund),
+            ..line(
+                "book-back",
+                17,
+                "DEVOLUCIÓN LIBRERÍA PÁGINAS FICTICIAS",
+                book,
+            )
+        },
+        Planned {
+            case: Link::Known(Case::CardPayment { recorded: None }),
+            ..line(
+                "extra-payment",
+                25,
+                "ABONO RECIBIDO TARJETA FICTICIA",
+                amounts.next(),
+            )
+        },
+    ];
+
+    let planned = [
+        (CHECKING, "checking", checking),
+        (SAVINGS, "savings", savings),
+        (CARD, "card", card),
+        (OVERLAP, "checking", overlap),
+    ];
+    HouseholdMonth {
+        files: files(planned),
+        recorded,
+    }
+}
+
+fn november(day: i8) -> Date {
+    Date::constant(2026, 11, day)
+}
+
+fn files(mut planned: [(&'static str, &'static str, Vec<Planned>); 4]) -> Vec<MonthFile> {
+    for (_, _, lines) in &mut planned {
+        lines.sort_by_key(|p| p.day);
+    }
+    let mut tables: Vec<(&'static StatementLayout, Table)> = planned
+        .iter()
+        .map(|(name, _, lines)| {
+            let layout = match *name {
+                SAVINGS => &layouts::ACCOUNT_CARGO_ABONO,
+                CARD => &layouts::CARD_XLSX,
+                _ => &layouts::ACCOUNT,
+            };
+            (layout, Table::new(layout, &movements(lines)))
+        })
+        .collect();
+    let row_of = |file: &str, key: &str, tables: &[(&'static StatementLayout, Table)]| {
+        let index = planned.iter().position(|(name, ..)| *name == file);
+        let index = index.expect("a file of the month");
+        let line = planned[index].2.iter().position(|p| p.key == key);
+        tables[index].1.rows[line.expect("a line of the file")].row
+    };
+    let cases: Vec<Vec<Option<Case>>> = planned
+        .iter()
+        .map(|(_, _, lines)| {
+            let case = |line: &Planned| match line.case.clone() {
+                Link::None => None,
+                Link::Known(case) => Some(case),
+                Link::TransferTo { file, key } => {
+                    let row = row_of(file, key, &tables);
+                    Some(Case::Transfer { file, row })
+                }
+                Link::SameAs { file, key } => {
+                    let row = row_of(file, key, &tables);
+                    Some(Case::AlreadyImported { file, row })
+                }
+            };
+            lines.iter().map(case).collect()
+        })
+        .collect();
+    let mut files = Vec::new();
+    for (((name, account, _), (layout, table)), cases) in planned.iter().zip(&mut tables).zip(cases)
+    {
+        for (row, case) in table.rows.iter_mut().zip(cases) {
+            row.case = case;
+        }
+        files.push(MonthFile {
+            account,
+            fixture: Fixture::statement(name, purpose(name), layout, table),
+        });
+    }
+    files
+}
+
+fn movements(lines: &[Planned]) -> Vec<Movement> {
+    let mut balance = 500_000;
+    let movement = |line: &Planned| {
+        balance += line.amount_minor;
+        Movement {
+            date: november(line.day),
+            text: line.text.into(),
+            amount_minor: line.amount_minor,
+            balance_minor: balance,
+            installment: line.installment,
+            category: None,
+        }
+    };
+    lines.iter().map(movement).collect()
+}
+
+fn purpose(name: &str) -> &'static str {
+    match name {
+        CHECKING => {
+            "The month, account: recorded, ambiguous, recurring and card payment lines, and one \
+             side of a transfer"
+        }
+        SAVINGS => "The month, savings: the other side of the transfer",
+        CARD => "The month, card: cuotas, payments and a refund",
+        _ => "The month, account again: its first lines are already in the other statement",
+    }
 }
