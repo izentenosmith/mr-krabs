@@ -60,6 +60,7 @@ jobs:
     outputs:
       artifact: ${{ steps.out.outputs.artifact }}
       mode: ${{ steps.mode.outputs.mode }}
+      sha256: ${{ steps.out.outputs.sha256 }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -152,7 +153,14 @@ jobs:
           name: mr-krabs-${{ env.VERSION }}-universal-dmg-signed
           path: ${{ env.DMG }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1 # draft-release reads it in this run; it is not kept around (F47)
+
+      # In ad-hoc mode the bundle's .dmg ships: fetch it only to record its digest (F46).
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.mode.outputs.mode == 'adhoc'
+        with:
+          name: ${{ needs.bundle.outputs.artifact }}
+          path: ${{ runner.temp }}/adhoc
 
       - name: Release artifact
         id: out
@@ -161,12 +169,19 @@ jobs:
           ADHOC: ${{ needs.bundle.outputs.artifact }}
         run: |
           if [ "$MODE" = developer-id ]; then
+            dmg="$DMG"
             echo "artifact=mr-krabs-$VERSION-universal-dmg-signed" >>"$GITHUB_OUTPUT"
             echo "Signing mode: Developer ID (notarized, stapled)" >>"$GITHUB_STEP_SUMMARY"
           else
+            shopt -s nullglob
+            dmgs=("$RUNNER_TEMP"/adhoc/*.dmg)
+            [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one ad-hoc .dmg, found ${#dmgs[@]}"; exit 1; }
+            dmg="${dmgs[0]}"
             echo "artifact=$ADHOC" >>"$GITHUB_OUTPUT"
             echo "Signing mode: ad-hoc (no signing secrets in the release environment)" >>"$GITHUB_STEP_SUMMARY"
           fi
+          # The digest later jobs must find: this job never runs the app (F46).
+          echo "sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
 
       - name: Remove the signing material
         if: always()
@@ -174,9 +189,9 @@ jobs:
           rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/cert.p12"
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
 
-  # Inspects and launch-checks the artifact the sign job chose (F32, F33): no environment, no
-  # secrets, nothing after the launch, so the app it starts can reach no signing material
-  # and change nothing that is drafted.
+  # Inspects and launch-checks the artifact the sign job chose (F32, F33): no environment and
+  # no secrets, so the app it starts reaches no signing material. Whatever it leaves behind
+  # cannot change what is drafted unnoticed: draft-release checks the sign job's digest (F46).
   verify:
     needs: [version, sign]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -194,11 +209,14 @@ jobs:
         env:
           MODE: ${{ needs.sign.outputs.mode }}
           VERSION: ${{ needs.version.outputs.version }}
+          SHA256: ${{ needs.sign.outputs.sha256 }}
         run: |
           set -o pipefail
           shopt -s nullglob
           dmgs=("$RUNNER_TEMP"/dist/*.dmg)
           [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one .dmg, found ${#dmgs[@]}"; exit 1; }
+          got="$(shasum -a 256 "${dmgs[0]}" | cut -d' ' -f1)"
+          [ "$got" = "$SHA256" ] || { echo "::error::digest mismatch: not the .dmg the sign job recorded"; exit 1; }
           mkdir -p "$RUNNER_TEMP/launch"
           INSPECT_COPY_TO="$RUNNER_TEMP/launch" tools/release/inspect-bundle.sh "${dmgs[0]}" "$VERSION" "$MODE" |
             tee "$RUNNER_TEMP/inspect.txt"
@@ -232,4 +250,5 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.version.outputs.version }}
           MODE: ${{ needs.sign.outputs.mode }}
-        run: tools/release/draft-release.sh "$TAG" "$VERSION" "$GITHUB_SHA" dist "$MODE"
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: tools/release/draft-release.sh "$TAG" "$VERSION" "$GITHUB_SHA" dist "$MODE" "$SHA256"

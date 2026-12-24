@@ -12,7 +12,13 @@ fake_gh() {
   cat >"$T/bin/gh" <<EOF
 #!/bin/bash
 { for a in "\$@"; do printf '%s\n' "\$a"; done; echo --; } >>"$T/gh.log"
-if [ "\$1 \$2" = "release view" ]; then exit "\${FAKE_RELEASE_EXISTS:-1}"; fi
+if [ "\$1 \$2" = "release view" ]; then
+  case "\${FAKE_RELEASE_EXISTS:-no}" in
+    yes) exit 0 ;;
+    no) echo "release not found" >&2; exit 1 ;;
+    *) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+  esac
+fi
 if [ "\$1" = api ]; then
   case "\$2" in repos/*/commits/*) echo "\$FAKE_TAG_SHA"; exit 0 ;; esac
   exit 1
@@ -23,9 +29,15 @@ EOF
   : >"$T/gh.log"
 }
 
-draft() { # <tag> <dist> [tag sha] [signing mode]
-  FAKE_TAG_SHA="${3:-$BUILT}" GH_REPO=owner/repo PATH="$T/bin:$PATH" run "$DRAFT" "$1" 1.2.3 "$BUILT" "$2" "${4:-adhoc}"
+# The SHA-256 of the one .dmg in <dist>.
+dist_sha() { shasum -a 256 "$1"/*.dmg | cut -d' ' -f1; }
+
+draft() { # <tag> <dist> [tag sha] [signing mode] [digest]
+  FAKE_TAG_SHA="${3:-$BUILT}" GH_REPO=owner/repo PATH="$T/bin:$PATH" run "$DRAFT" "$1" 1.2.3 "$BUILT" "$2" "${4:-adhoc}" "${5:-$(dist_sha "$2" 2>/dev/null)}"
 }
+
+# The arguments of the `release view` call, one per line.
+view_args() { awk '/^release$/{getline n; if (n=="view") {p=1; next}} p && /^--$/{exit} p' "$T/gh.log"; }
 
 # The arguments of the `release create` call, one per line ("" if there was none).
 create_args() { awk '/^release$/{getline n; if (n=="create") {p=1; next}} p && /^--$/{exit} p' "$T/gh.log"; }
@@ -98,10 +110,16 @@ test_refuses_when_a_release_exists() {
   : >"$T/dist/x.dmg"
   draft v1.2.3 "$T/dist"
   assert_code 0 "contrast: no release yet"
+  assert_eq "$(view_args | head -1)" "v1.2.3" "the lookup is for the tag (F41)"
   fake_gh
-  FAKE_RELEASE_EXISTS=0 draft v1.2.3 "$T/dist"
+  FAKE_RELEASE_EXISTS=yes draft v1.2.3 "$T/dist"
   assert_nonzero "a release exists"
   assert_out_has "already exists"
+  assert_eq "$(create_args)" "" "no release created"
+  fake_gh
+  FAKE_RELEASE_EXISTS=error draft v1.2.3 "$T/dist"
+  assert_nonzero "the lookup failed (F41)"
+  assert_out_has "cannot check"
   assert_eq "$(create_args)" "" "no release created"
 }
 
@@ -123,4 +141,22 @@ test_notes_state_the_signing_mode() {
   draft v1.2.3 "$T/dist" "$BUILT" sorta
   assert_nonzero "unknown mode"
   assert_eq "$(create_args)" "" "no release created"
+}
+
+# Abuse case (F46): the .dmg must have the digest the sign job recorded.
+test_refuses_a_dmg_with_another_digest() {
+  mktmp
+  fake_gh
+  mkdir "$T/dist"
+  printf 'dmg' >"$T/dist/x.dmg"
+  draft v1.2.3 "$T/dist" "$BUILT" adhoc "$(dist_sha "$T/dist")"
+  assert_code 0 "contrast: the recorded digest"
+  fake_gh
+  draft v1.2.3 "$T/dist" "$BUILT" adhoc 1111111111111111111111111111111111111111111111111111111111111111
+  assert_nonzero "another digest"
+  assert_out_has "digest mismatch"
+  assert_eq "$(create_args)" "" "no release created"
+  fake_gh
+  GH_REPO=owner/repo PATH="$T/bin:$PATH" run "$DRAFT" v1.2.3 1.2.3 "$BUILT" "$T/dist" adhoc
+  assert_nonzero "no digest given"
 }

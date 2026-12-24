@@ -108,7 +108,7 @@ F
   cat >"$T/bin/xcrun" <<'F'
 #!/bin/bash
 [ "$1 $2" = "stapler validate" ] || exit 64
-case "$3" in *.dmg) exit "${FAKE_DMG_TICKET:-0}" ;; esac
+case "$3" in *.dmg) exit "${FAKE_DMG_TICKET:-0}" ;; *.app) exit "${FAKE_APP_TICKET:-0}" ;; esac
 exit 0
 F
   chmod +x "$T/bin/codesign" "$T/bin/xcrun"
@@ -134,4 +134,7 @@ test_developer_id_dmg_needs_its_own_signature_and_ticket() {
   FAKE_DMG_TICKET=1 PATH="$T/bin:$PATH" run "$INSPECT" "$T/x.dmg" 0.1.0 developer-id
   assert_nonzero "dmg not stapled"
   assert_out_has "the .dmg has no stapled notarization ticket"
+  FAKE_APP_TICKET=1 PATH="$T/bin:$PATH" run "$INSPECT" "$T/x.dmg" 0.1.0 developer-id
+  assert_nonzero "app not stapled (F40)"
+  assert_out_has "the app has no stapled notarization ticket"
 }

@@ -57,7 +57,7 @@ test_release_workflow_is_tag_to_draft_release() {
   [ -n "$release_job" ] || fail "no job runs draft-release.sh"
   needs_of "$f" "$release_job" | grep -qx "$sign_job" || fail "the draft needs the sign job"
   OUT="$(job_runs "$f" "$release_job")"
-  assert_out_has 'draft-release.sh "$TAG" "$VERSION" "$GITHUB_SHA" dist "$MODE"'
+  assert_out_has 'draft-release.sh "$TAG" "$VERSION" "$GITHUB_SHA" dist "$MODE" "$SHA256"'
 }
 
 # Criterion (F2): a dispatch builds ad-hoc only — the sign and draft jobs run for a tag push
@@ -114,7 +114,7 @@ test_signing_steps_are_gated_on_the_signing_mode() {
   [ -n "$mode_id" ] || fail "a step with an id runs signing-mode.sh"
   q "$f" ".jobs[\"$sign\"].steps[] | select(.id == \"$mode_id\") | .run" | grep -q 'signing-mode.sh "$GITHUB_REF"' ||
     fail "signing-mode.sh is given the ref (F5)"
-  ungated="$(q "$f" "[.jobs[\"$sign\"].steps[] | select(((.env // {}) | tostring | test(\"secrets\\\\.APPLE_\")) and ((.run // \"\") | test(\"signing-mode.sh\") | not)) | select(((.if // \"\") | test(\"steps.$mode_id.outputs.mode == 'developer-id'\")) | not) | .name] | join(\", \")")"
+  ungated="$(q "$f" "[.jobs[\"$sign\"].steps[] | select(((.env // {}) | tostring | test(\"secrets\\\\.APPLE_\")) and ((.run // \"\") | test(\"signing-mode.sh\") | not)) | select((.if // \"\") != \"steps.$mode_id.outputs.mode == 'developer-id'\") | .name] | join(\", \")")"
   assert_eq "$ungated" "" "steps using signing secrets without the developer-id gate"
   OUT="$(job_runs "$f" "$sign")"
   assert_out_has "notarytool submit"
@@ -180,7 +180,9 @@ test_secret_material_is_never_logged() {
   for file in cert.p12 AuthKey.p8; do
     writer="$(q "$f" "[.jobs[\"$sign\"].steps[] | select((.run // \"\") | contains(\">\\\"\$RUNNER_TEMP/$file\\\"\")) | .run] | first // \"\"")"
     [ -n "$writer" ] || fail "no step writes \$RUNNER_TEMP/$file"
-    case "$writer" in *"umask 077"*) ;; *) fail "the step writing $file does not set umask 077 (F29)" ;; esac
+    um="$(printf '%s\n' "$writer" | grep -n 'umask 077' | head -1 | cut -d: -f1)"
+    wr="$(printf '%s\n' "$writer" | grep -nF ">\"\$RUNNER_TEMP/$file\"" | head -1 | cut -d: -f1)"
+    [ -n "$um" ] && [ "$um" -lt "$wr" ] || fail "the step writing $file does not set umask 077 before the write (F29, F42)"
     case "$cleanup" in *"rm -f"*"\"\$RUNNER_TEMP/$file\""*) ;; *) fail "the always() step does not remove \$RUNNER_TEMP/$file (F29)" ;; esac
   done
   case "$cleanup" in *'security delete-keychain "$RUNNER_TEMP/signing.keychain-db"'*) ;; *) fail "no always() step deletes the signing keychain" ;; esac
@@ -218,6 +220,10 @@ test_no_build_code_runs_next_to_signing_material() {
   OUT="$(job_runs "$f" "$sign")"
   assert_out_lacks "launch-check.sh"
   assert_out_lacks "Contents/MacOS"
+  # Every line that names the app starts with a command that only reads, signs or packs it.
+  odd="$(printf '%s\n' "$OUT" | grep -E '\$\{?(app|APP)\b' | sed 's/^[[:space:]]*//' |
+    grep -Ev '^(app="\$\(find |\[ -n "\$app" \]|codesign |ditto |xcrun (notarytool|stapler) |echo "APP=\$app"|tools/release/make-dmg\.sh "\$APP")' || true)"
+  assert_eq "$odd" "" "the sign job does something else with the app (F39)"
   verify="$(job_running "$f" 'launch-check.sh')"
   [ -n "$verify" ] || fail "no release.yml job launch-checks the release artifact"
   [ "$verify" != "$sign" ] || fail "the sign job launch-checks"
@@ -247,6 +253,7 @@ test_the_drafted_dmg_is_the_verified_one() {
   assert_eq "$(q "$f" "[.jobs[\"$verify\"].steps[-1].run // \"\"] | first | test(\"launch-check.sh\")")" "true" "the launch check is the verify job's last step"
   assert_eq "$(q "$f" ".jobs[\"$sign\"].outputs.artifact")" "\${{ steps.out.outputs.artifact }}" "sign exports the chosen artifact"
   assert_eq "$(q "$f" ".jobs[\"$sign\"].outputs.mode")" "\${{ steps.mode.outputs.mode }}" "sign exports the signing mode"
+  assert_eq "$(q "$f" "[.jobs[\"$sign\"].steps[] | select((.uses // \"\") | startswith(\"actions/upload-artifact\")) | .with[\"retention-days\"]] | first")" "1" "the signed artifact lives one day (F47)"
 }
 
 # Criterion (F23, F35): the sign job's artifact choice — the signed .dmg in developer-id
@@ -255,20 +262,54 @@ test_sign_job_picks_the_artifact_of_its_mode() {
   mktmp
   f="$WF/release.yml"
   sign="$(sign_job)"
+  mkdir -p "$T/out-dmg" "$T/adhoc"
+  printf 'signed' >"$T/out-dmg/Mr Krabs_1.2.3_universal.dmg"
+  printf 'adhoc' >"$T/adhoc/Mr Krabs_1.2.3_universal.dmg"
+  signed_sha="$(shasum -a 256 "$T/out-dmg/Mr Krabs_1.2.3_universal.dmg" | cut -d' ' -f1)"
+  adhoc_sha="$(shasum -a 256 "$T/adhoc/Mr Krabs_1.2.3_universal.dmg" | cut -d' ' -f1)"
   : >"$T/out" ; : >"$T/sum"
-  MODE=developer-id VERSION=1.2.3 ADHOC=mr-krabs-1.2.3-universal-dmg GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" \
-    run_step "$f" "$sign" '.id == "out"'
+  MODE=developer-id VERSION=1.2.3 ADHOC=mr-krabs-1.2.3-universal-dmg DMG="$T/out-dmg/Mr Krabs_1.2.3_universal.dmg" RUNNER_TEMP="$T" \
+    GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" run_step "$f" "$sign" '.id == "out"'
   assert_code 0
-  assert_eq "$(cat "$T/out")" "artifact=mr-krabs-1.2.3-universal-dmg-signed" "developer-id → the signed dmg"
+  grep -qx "artifact=mr-krabs-1.2.3-universal-dmg-signed" "$T/out" || fail "developer-id → the signed dmg ($(cat "$T/out"))"
+  grep -qx "sha256=$signed_sha" "$T/out" || fail "developer-id → the signed dmg's digest (F46)"
   grep -q "Developer ID" "$T/sum" || fail "summary lacks the developer-id mode"
   assert_eq "$(q "$f" "[.jobs[\"$sign\"].steps[] | select((.uses // \"\") | startswith(\"actions/upload-artifact\")) | .with.name] | first // \"\"")" "mr-krabs-\${{ env.VERSION }}-universal-dmg-signed" "the signed upload has that name"
   : >"$T/out" ; : >"$T/sum"
-  MODE=adhoc VERSION=1.2.3 ADHOC=mr-krabs-1.2.3-universal-dmg GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" \
-    run_step "$f" "$sign" '.id == "out"'
+  MODE=adhoc VERSION=1.2.3 ADHOC=mr-krabs-1.2.3-universal-dmg RUNNER_TEMP="$T" \
+    GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" run_step "$f" "$sign" '.id == "out"'
   assert_code 0
-  assert_eq "$(cat "$T/out")" "artifact=mr-krabs-1.2.3-universal-dmg" "adhoc → the bundle's dmg"
+  grep -qx "artifact=mr-krabs-1.2.3-universal-dmg" "$T/out" || fail "adhoc → the bundle's dmg ($(cat "$T/out"))"
+  grep -qx "sha256=$adhoc_sha" "$T/out" || fail "adhoc → the bundle dmg's digest (F46)"
   grep -q "ad-hoc" "$T/sum" || fail "summary lacks the ad-hoc mode"
   assert_eq "$(q "$f" ".jobs[\"$sign\"].steps[] | select(.id == \"out\") | .env.ADHOC")" "\${{ needs.bundle.outputs.artifact }}" "ADHOC is the bundle's artifact"
+  assert_eq "$(q "$f" ".jobs[\"$sign\"].outputs.sha256")" "\${{ steps.out.outputs.sha256 }}" "sign exports the digest"
+  assert_eq "$(q "$f" "[.jobs[\"$sign\"].steps[] | select((.uses // \"\") | startswith(\"actions/download-artifact\")) | select(.with.name == \"\${{ needs.bundle.outputs.artifact }}\") | .with.path] | first // \"\"")" "\${{ runner.temp }}/adhoc" "adhoc mode fetches the bundle's dmg to digest it"
+}
+
+# Abuse case (F46): verify and draft-release refuse a .dmg whose digest is not the one the
+# sign job recorded.
+test_later_jobs_check_the_signed_digest() {
+  mktmp
+  f="$WF/release.yml"
+  sign="$(sign_job)"
+  verify="$(job_running "$f" 'launch-check.sh')"
+  draft="$(job_running "$f" 'draft-release.sh')"
+  want='${{ needs.'"$sign"'.outputs.sha256 }}'
+  assert_eq "$(q "$f" "[.jobs[\"$verify\"].steps[] | select((.run // \"\") | test(\"inspect-bundle.sh\")) | .env.SHA256] | first // \"\"")" "$want" "verify gets the digest"
+  assert_eq "$(q "$f" "[.jobs[\"$draft\"].steps[] | select((.run // \"\") | test(\"draft-release.sh\")) | .env.SHA256] | first // \"\"")" "$want" "draft gets the digest"
+  OUT="$(job_runs "$f" "$draft")"
+  assert_out_has 'draft-release.sh "$TAG" "$VERSION" "$GITHUB_SHA" dist "$MODE" "$SHA256"'
+  mkdir -p "$T/dist"
+  printf 'dmg' >"$T/dist/Mr Krabs_1.2.3_universal.dmg"
+  good="$(shasum -a 256 "$T/dist/Mr Krabs_1.2.3_universal.dmg" | cut -d' ' -f1)"
+  sel='(.run // "") | test("inspect-bundle.sh")'
+  SHA256=0000000000000000000000000000000000000000000000000000000000000000 RUNNER_TEMP="$T" MODE=adhoc VERSION=1.2.3 \
+    run_step "$f" "$verify" "$sel"
+  assert_nonzero "verify: wrong digest"
+  assert_out_has "digest mismatch"
+  SHA256="$good" RUNNER_TEMP="$T" MODE=adhoc VERSION=1.2.3 run_step "$f" "$verify" "$sel"
+  assert_out_lacks "digest mismatch"
 }
 
 # Edge case (F26): a non-PR bundle with no expected version fails instead of reading
@@ -280,8 +321,15 @@ test_a_release_bundle_needs_its_expected_version() {
   VERSION="" GITHUB_EVENT_NAME=push run_step "$b" bundle "$sel"
   assert_nonzero "push with no version"
   assert_out_has "no expected version"
-  VERSION="" GITHUB_EVENT_NAME=pull_request run_step "$b" bundle "$sel"
-  assert_out_lacks "no expected version"
+  mkdir -p "$T/apps/desktop/src-tauri" "$T/tools/release"
+  printf '{"version": "9.8.7"}\n' >"$T/apps/desktop/src-tauri/tauri.conf.json"
+  printf '#!/bin/bash\necho "inspect called: $2 $3"\n' >"$T/tools/release/inspect-bundle.sh"
+  chmod +x "$T/tools/release/inspect-bundle.sh"
+  VERSION="" GITHUB_EVENT_NAME=pull_request RUNNER_TEMP="$T" GITHUB_STEP_SUMMARY="$T/sum" DMG=x.dmg run_step "$b" bundle "$sel"
+  assert_code 0 "a PR bundle falls back to its tree's version (F38)"
+  assert_out_has "inspect called: 9.8.7 adhoc"
+  VERSION=1.2.3 GITHUB_EVENT_NAME=push RUNNER_TEMP="$T" GITHUB_STEP_SUMMARY="$T/sum" DMG=x.dmg run_step "$b" bundle "$sel"
+  assert_out_has "inspect called: 1.2.3 adhoc"
   f="$WF/release.yml"
   assert_eq "$(q "$f" '.jobs.version.outputs.version')" '${{ steps.check.outputs.version }}' "version job output wiring"
   q "$f" '.jobs.version.steps[] | select(.id == "check") | .run' | grep -qF 'echo "version=$version" >>"$GITHUB_OUTPUT"' ||
@@ -305,4 +353,8 @@ test_release_docs_name_the_owner_setup() {
   assert_out_has "an agent session never approves a \`release\` deployment"
   assert_out_has "with the **Developer** role"
   assert_out_has "tags matching \`v*\`"
+  assert_out_has "before the first \`v*\` tag"
+  assert_out_has "no repository-level \`APPLE_*\` secrets"
+  assert_out_has "delete the run's artifacts"
+  assert_out_has "owner check #3"
 }
