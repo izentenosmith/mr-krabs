@@ -5,7 +5,8 @@ use crate::catalogue::file_name;
 use crate::compound;
 use crate::layout::*;
 use crate::layouts::{
-    ACCOUNT, ACCOUNT_CARGO_ABONO, ACCOUNT_WINDOWS_1252, ACCOUNT_XLSX, CARD, CARD_XLSX,
+    ACCOUNT, ACCOUNT_CARGO_ABONO, ACCOUNT_DOLLARS_XLSX, ACCOUNT_WINDOWS_1252, ACCOUNT_XLSX, CARD,
+    CARD_DOLLARS, CARD_XLSX,
 };
 use crate::sized;
 use crate::statement::{Table, Value};
@@ -23,6 +24,14 @@ pub(crate) fn accepted(seed: u64) -> Vec<Fixture> {
         external_link(seed),
         text_like_formulas(seed, "formula-text-csv", &ACCOUNT),
         text_like_formulas(seed, "formula-text-xlsx", &ACCOUNT_XLSX),
+        decimals(seed, "decimals-pesos-xlsx", &ACCOUNT_XLSX, &PESOS),
+        decimals(
+            seed,
+            "decimals-dollars-xlsx",
+            &ACCOUNT_DOLLARS_XLSX,
+            &DOLLARS,
+        ),
+        too_many_decimals(seed),
         long_text(seed),
         mixed_encoding(seed),
         rows_500(seed, "rows-500-csv", &ACCOUNT),
@@ -207,6 +216,64 @@ fn text_like_formulas(seed: u64, name: &'static str, layout: &'static StatementL
          are",
         layout,
         &Table::new(layout, &movements),
+    )
+}
+
+/// Numbers as a spreadsheet can save them, and the amounts they are read as, worked out by hand:
+/// 15 significant digits, then the currency's decimals, a half away from zero (DEC-516).
+const PESOS: [(&str, i64); 6] = [
+    ("-45990.000000000007", -45_990),
+    ("1234.5", 1_235),
+    ("-1234.5", -1_235),
+    ("1234.4999999999998", 1_235),
+    ("-2500.4", -2_500),
+    ("-2500.6", -2_501),
+];
+const DOLLARS: [(&str, i64); 6] = [
+    ("-45.990000000000002", -4_599),
+    ("10.005", 1_001),
+    ("-10.005", -1_001),
+    ("-45.994999999999997", -4_600),
+    ("-12.344", -1_234),
+    ("9.9999999999999995E-3", 1),
+];
+
+fn decimals(
+    seed: u64,
+    name: &'static str,
+    layout: &'static StatementLayout,
+    numbers: &[(&'static str, i64)],
+) -> Fixture {
+    let mut movements = movements(seed, numbers.len(), layout.currency);
+    let mut balance = 1_000_000;
+    for (movement, (_, amount)) in movements.iter_mut().zip(numbers) {
+        balance += amount;
+        movement.amount_minor = *amount;
+        movement.balance_minor = balance;
+    }
+    let mut table = Table::new(layout, &movements);
+    for (row, (number, _)) in numbers.iter().enumerate() {
+        let amount = Holds::Amount(ChargeSign::Negative);
+        set(&mut table, layout, row, amount, Value::Number(number));
+    }
+    Fixture::statement(
+        name,
+        "Account whose number cells have more decimals than the currency: calculation noise, \
+         exact halves and real decimals, all rounded (DEC-516)",
+        layout,
+        &table,
+    )
+}
+
+fn too_many_decimals(seed: u64) -> Fixture {
+    let layout = &CARD_DOLLARS;
+    let mut table = Table::new(layout, &eight(seed, layout));
+    spoil_amount(&mut table, 3, layout, text("45.995"));
+    Fixture::statement(
+        "too-many-decimals-csv",
+        "Card in dollars with an amount of three decimals: in a CSV it is not rounded, it is bad",
+        layout,
+        &table,
     )
 }
 

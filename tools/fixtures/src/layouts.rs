@@ -147,6 +147,11 @@ pub(crate) static ACCOUNT_XLSX: StatementLayout = StatementLayout {
     ..ACCOUNT
 };
 
+pub(crate) static ACCOUNT_DOLLARS_XLSX: StatementLayout = StatementLayout {
+    currency: Currency::USD,
+    ..ACCOUNT_XLSX
+};
+
 pub(crate) static ACCOUNT_TEXT_DATES: StatementLayout = StatementLayout {
     format: xlsx(DateCells::Text),
     ..ACCOUNT

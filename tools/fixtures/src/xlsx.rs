@@ -218,6 +218,7 @@ fn cell(at: &str, value: &Value, options: Options, strings: &mut Strings) -> Str
             let serial = serial(*date, options.dates_from_1904);
             format!("<c r=\"{at}\" s=\"1\"><v>{serial}</v></c>")
         }
+        Value::Number(number) => format!("<c r=\"{at}\"><v>{number}</v></c>"),
         Value::Formula { formula, saved } => {
             let formula = escape(formula);
             let saved = saved.map_or(String::new(), |minor| {

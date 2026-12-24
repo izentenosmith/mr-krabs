@@ -1013,3 +1013,71 @@ fn ac18_git_ignores_statements_outside_the_synthetic_folder() {
         assert!(!ignored(&synthetic), "{synthetic} is ignored");
     }
 }
+
+// AC20 — DEC-516: a spreadsheet's amount is rounded as the spreadsheet shows it: to 15 significant
+// digits, then to the currency's decimals, a half away from zero. A CSV's is not rounded.
+#[test]
+fn ac20_amounts_with_more_decimals_than_their_currency() {
+    // The number as the file has it, and the amount worked out by hand.
+    let pesos = [
+        ("-45990.000000000007", -45_990),
+        ("1234.5", 1_235),
+        ("-1234.5", -1_235),
+        ("1234.4999999999998", 1_235),
+        ("-2500.4", -2_500),
+        ("-2500.6", -2_501),
+    ];
+    let dollars = [
+        ("-45.990000000000002", -4_599),
+        ("10.005", 1_001),
+        ("-10.005", -1_001),
+        ("-45.994999999999997", -4_600),
+        ("-12.344", -1_234),
+        ("9.9999999999999995E-3", 1),
+    ];
+    for (name, currency, wanted) in [
+        ("decimals-pesos-xlsx", Currency::CLP, pesos),
+        ("decimals-dollars-xlsx", Currency::USD, dollars),
+    ] {
+        let file = fixture(name);
+        let layout = statement_layout(&file);
+        assert_eq!(layout.currency, currency);
+        assert!(matches!(file.expected, Expected::Rows(_)), "{name}");
+        let amounts: Vec<Option<i64>> = expected_rows(&file)
+            .iter()
+            .map(|r| r.amount_minor)
+            .collect();
+        assert_eq!(amounts, wanted.map(|(_, minor)| Some(minor)), "{name}");
+
+        let bytes = file.bytes();
+        let parts = parts(&bytes);
+        let (_, sheet) = parts
+            .iter()
+            .find(|(part, _)| part.starts_with("xl/worksheets/"))
+            .unwrap();
+        let amount = column(layout, |h| matches!(h, Holds::Amount(_))).unwrap();
+        let letter = char::from(b'A' + u8::try_from(amount).unwrap());
+        for (row, (number, _)) in expected_rows(&file).iter().zip(wanted) {
+            let cell = format!("<c r=\"{letter}{}\"><v>{number}</v></c>", row.row);
+            assert!(sheet.contains(&cell), "{name}: no {cell}");
+        }
+        let Format::Xlsx { sheet, .. } = layout.format else {
+            panic!("{name} is not an XLSX");
+        };
+        for row in expected_rows(&file) {
+            let line = &sheet_rows(&bytes, sheet)[row.row as usize - 1];
+            assert!(matches!(line[amount], Cell::Number(_)), "{name}: {line:?}");
+        }
+    }
+
+    let csv = fixture("too-many-decimals-csv");
+    let layout = statement_layout(&csv);
+    let rows = expected_rows(&csv);
+    let bytes = csv.bytes();
+    assert_reads_back(layout, &bytes, rows);
+    let bad: Vec<&ExpectedRow> = rows.iter().filter(|r| !r.issues.is_empty()).collect();
+    assert_eq!(bad.len(), 1);
+    assert_eq!(bad[0].issues, [RowIssue::AmountUnreadable]);
+    let line = &lines(layout, &bytes)[bad[0].row as usize - 1];
+    assert!(line.contains(&Cell::Text("45.995".into())), "{line:?}");
+}
