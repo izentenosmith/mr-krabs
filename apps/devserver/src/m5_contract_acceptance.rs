@@ -30,8 +30,8 @@ async fn progress_and_cancel_answer_while_another_request_holds_the_app() {
     let holder = std::thread::spawn(move || {
         let _guard = app.lock().unwrap();
         held.send(()).unwrap();
-        // The limit frees a request that wrongly waits for the app, so the test ends.
-        let _ = wait_release.recv_timeout(Duration::from_secs(5));
+        // The limit frees a request that wrongly waits for the app, so the test ends: `false`.
+        wait_release.recv_timeout(Duration::from_secs(5)).is_ok()
     });
     wait_held.recv().unwrap();
 
@@ -63,7 +63,7 @@ async fn progress_and_cancel_answer_while_another_request_holds_the_app() {
         answers.push((command, answer));
     }
     let _ = release.send(());
-    holder.join().unwrap();
+    assert!(holder.join().unwrap(), "the answers waited for the app");
 
     assert_eq!(
         answers,

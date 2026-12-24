@@ -274,7 +274,8 @@ fn each_payee_rule_becomes_one_rule_with_the_same_id() {
         ]
     );
     // Two Macs that migrate the same rules get the same child ids, whatever order they hold them in.
-    let ids = "SELECT id FROM rule_condition UNION ALL SELECT id FROM rule_action ORDER BY 1";
+    let ids = "SELECT rule_id || '|' || field || '|' || id FROM rule_condition \
+               UNION ALL SELECT rule_id || '|' || action || '|' || id FROM rule_action ORDER BY 1";
     let (insert, values) = PAYEE_RULES.split_once("VALUES").unwrap();
     let mut values: Vec<&str> = values.trim().trim_end_matches(';').split(",\n").collect();
     values.reverse();
