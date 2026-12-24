@@ -127,7 +127,8 @@ importar.md's, with these differences:
 - The table adds the account to Descripción's second line when it is not the default one, and the row dialog has "Cuenta" for a
   new transaction, so one movement can go to another account than its label's (DEC-503). Its duplicates are looked for again.
 - There is no closing balance to compare, and no notice about rows before the opening balance; the opening-balance notice takes its place.
-- The primary reads "Importar {n} movimientos y {m} presupuestos", or without the part that is zero. The toast does the same: "Se
+- The primary names no account, because a workbook can write to several: "Importar {n} movimientos y {m} presupuestos", or
+  without the part that is zero. The toast does the same: "Se
   importaron {n} movimientos y {m} presupuestos" or "Se importaron {m} presupuestos".
 - In Importar's history the counts add "{n} presupuestos"; the period is the year.
 - **Undo** (importar.md's preview) adds the lines "{n} saldos iniciales vuelven a como estaban, salvo los que cambiaste después."
@@ -199,6 +200,7 @@ before Commit (DEC-503).
 | planned savings hint | No se importa: en Mr Krabs el ahorro es una cuenta y no lleva presupuesto. | Not imported: in Mr Krabs savings are an account and have no budget. |
 | months covered | {n} meses | {n} months |
 | commit both | Importar {n} movimientos y {m} presupuestos | Import {n} transactions and {m} budgets |
+| commit transactions only | Importar {n} movimientos | Import {n} transactions |
 | commit budgets only | Importar {m} presupuestos | Import {m} budgets |
 | imported both | Se importaron {n} movimientos y {m} presupuestos | {n} transactions and {m} budgets imported |
 | imported budgets only | Se importaron {m} presupuestos | {m} budgets imported |

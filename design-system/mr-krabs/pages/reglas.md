@@ -44,8 +44,8 @@ Reglas de movimientos
   below a sentence with its conditions and what it sets. A rule turned off is `text-muted-foreground` and says
   "Desactivada". Conditions are joined by commas and a last "y", results by commas: "Descripción contiene «X», cuenta Visa y monto
   de $5.000 a $20.000 → Hogar, nota «Y», estado Pendiente".
-- **Order** (pending Q-m5-design-system-2): the user orders one list; for each of category, note and status the first
-  rule that matches and sets it wins. A hint above the list says "La primera regla que calza gana." The row menu has
+- **Order** (DEC-508): the user orders one list; for each of category, note and status the first
+  rule that matches and sets it wins. Stages are stored but not shown. A hint above the list says "La primera regla que calza gana." The row menu has
   "Subir" and "Bajar", also ⌥↑ and ⌥↓ (as Categorías).
 - **Row menu:** "Editar…", "Subir", "Bajar", "Activar" or "Desactivar", "Aplicar a movimientos…", "Eliminar…".
 - A rule kept from an older version that sets a payee shows "Beneficiario: {nombre} (no se usa)" and keeps it when

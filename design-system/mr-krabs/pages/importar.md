@@ -1,7 +1,7 @@
 # Page: Importar (history, column matching, review, undo)
 
 > **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is
-> ruled by DEC-501 to DEC-505; what no ruling settles is marked *(proposed)* with a short name. Builders: U1
+> ruled by DEC-501 to DEC-505 and DEC-508; what no ruling settles is marked *(proposed)* with a short name. Builders: U1
 > (Importar, column matching, undo) and U2 (the review). The workbook's own screen is
 > [importar-planilla.md](importar-planilla.md); rules are [reglas.md](reglas.md).
 
@@ -76,7 +76,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 
 | What Rust finds | What happens |
 |---|---|
-| One saved format matches | Straight to the review (DEC-505 Q14), with the account last used with that format (pending Q-m5-design-system-1) |
+| One saved format matches | Straight to the review (DEC-505 Q14), with the account last used with that format (DEC-508) |
 | One matches and no live account was used with it before | Asociar columnas, already filled in, with only "Cuenta" to choose |
 | Several match | Asociar columnas, with "Formato" listing them and the most recently used one chosen |
 | None matches | Asociar columnas with Rust's suggestions |
@@ -232,7 +232,7 @@ come first in reading and tab order.
 # Revisar importación
 
 ```
-Revisar importación                                        ⋯  [Importar 42 movimientos]
+Revisar importación                                        ⋯  [Importar 42 en Cuenta corriente]
 cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3 por resolver.
 ⚠ El saldo final no coincide: el archivo dice $1.200.000 y en Mr Krabs quedaría $1.187.500.
 ┌ ▾ Categorías del archivo que no reconocemos (2) ────────────────────────────────────┐
@@ -255,8 +255,10 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 ```
 
 - **Header row:** the title, an actions menu `MoreHorizontal` ("Más acciones": "Usar otras columnas…",
-  "Descartar…"), and the primary "Importar {n} movimientos" with Rust's Commit count (DEC-505 Q14): the rows that
-  create or change a transaction, merges and conversions included. The toast after Commit says the same number.
+  "Descartar…"), and the primary "Importar {n} en {cuenta}" with Rust's Commit count (DEC-505 Q14): the rows that
+  create or change a transaction, merges and conversions included. The toast after Commit says the same number. It names the
+  account because the app may have picked it (DEC-508). The button is at most 20rem wide: a longer account name truncates with
+  DEC-247's tooltip, never the count, and the button's accessible name is always the whole text.
 - **Commit is always in view** and is `aria-disabled` while any row is unresolved, described by the visible
   line "Faltan {n} por resolver." A press on it then sends nothing and moves focus to the first
   unresolved row (under "Todas" if the filter hides it). With nothing unresolved
@@ -265,7 +267,7 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
   says "No creó ni cambió movimientos."
 - **Summary line** (`text-sm text-muted-foreground`): file name · account · period. The account line's
   "Cambiar" (ghost, small) opens a dialog with "Cuenta" and the warning "La revisión se prepara de nuevo y se
-  pierde lo que elegiste." (pending Q-m5-design-system-1). A file name truncates (DEC-247).
+  pierde lo que elegiste." (DEC-508). A file name truncates (DEC-247).
 - **Closing balance** (DEC-503 Q7): shown when the file has one, never blocks. Agreeing: "El saldo final
   coincide: {saldo}." (`Check`, `muted-foreground`). Not agreeing: the line above (`TriangleAlert`,
   `warning`). "Quedaría" is the account's balance on the period's last day with this import counted, from
@@ -274,7 +276,8 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
   (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
   los incluía, omítelos." (`TriangleAlert`, `warning`), with the button "Ver", which shows "Todas"
-  with those rows selected and focus on the first. It never blocks *(proposed: warn about rows before the opening balance)*. A
+  with those rows selected and focus on the first. "Omitir" in the selection bar then skips them together. It never
+  blocks and changes no balance (DEC-508). A
   workbook never shows it: its opening balances move to before its first movement.
 - **Account archived meanwhile:** "La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar»." (`role="alert"`);
   the primary is `aria-disabled`, described by it. In a workbook's review it ends "Reactívala o elige otra en «Ver planilla».",
@@ -340,7 +343,7 @@ truncating with the tooltip of DEC-247.
 - **Qué se hará:** the choice; the second line says with what.
 - **Monto:** MASTER §2, refunds included (DEC-501 Q1).
 - **Suggested categories** count as resolved and the summary line adds "{n} categorías sugeridas"
-  (pending Q-m5-design-system-3).
+  (DEC-508).
 
 | Rust's decision | Qué se hará | Second line |
 |---|---|---|
@@ -626,8 +629,7 @@ Strings already given in both languages above are not repeated.
 | pick account | Elige una cuenta. | Choose an account. |
 | no accounts | Crea una cuenta para importar. | Create an account to import. |
 | review title | Revisar importación | Review import |
-| commit one | Importar {n} movimiento | Import {n} transaction |
-| commit other | Importar {n} movimientos | Import {n} transactions |
+| commit | Importar {n} en {cuenta} | Import {n} into {account} |
 | commit nothing | Terminar sin movimientos | Finish with no transactions |
 | missing one | Falta {n} por resolver. | {n} left to resolve. |
 | missing other | Faltan {n} por resolver. | {n} left to resolve. |

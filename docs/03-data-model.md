@@ -256,7 +256,7 @@ One migration, C0's; until it lands, `payee_rule` and the first import tables ar
 
 | Table | | Holds |
 |---|---|---|
-| `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, which is dropped once its rows are carried over. A rule has a name, stage and priority (how they order rules is pending Q-m5-design-system-2), on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
+| `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, which is dropped once its rows are carried over. A rule has a name, priority (its place in the one list the user orders), a stage that is stored but not shown (DEC-508), on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
 | `import_profile` | synced by scope | How to read a file: column mapping and the header that recognises it |
 | `import_category_mapping` | synced with its profile | A name in the file → a category, or an account for a workbook savings label. `applies_to` says for which rows: `charges`, `credits` or `both`; one live row per format, name and side, and `both` never beside another (N-511) |
 | `import_batch` | synced from Commit on, by the accounts it wrote to ([docs/05](05-sync.md#visibility-filtering)) | One import: file name and hash, period, counts (new, merged, skipped and budgets), when it was committed and undone. Under review or discarded, it is not in the change log |
