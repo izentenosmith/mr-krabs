@@ -699,6 +699,7 @@ CREATE TABLE import_change (
     CHECK ((op = 'updated') = (old_json IS NOT NULL)),
     CHECK ((op = 'updated') = (new_json IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_import_change_entity ON import_change(entity, entity_id);
 
 -- Learned suggestions the user turned off (FR-TX-12).
 CREATE TABLE ignored_suggestion (

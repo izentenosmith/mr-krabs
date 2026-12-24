@@ -162,12 +162,14 @@ CREATE TABLE import_row_new (
 
 -- A merge that named no transaction is a choice still to make.
 INSERT INTO import_row_new (id, batch_id, row_no, raw_json, txn_date, description, amount_minor, currency_code,
-    category_id, installment_no, installment_total, suggested_payee_id, confidence, decision, matched_entry_id, issues_json)
+    category_id, installment_no, installment_total, suggested_payee_id, confidence, decision,
+    pending_reason, matched_entry_id, issues_json)
 SELECT id, batch_id, row_no, raw_json, txn_date, description, amount_minor, currency_code,
     suggested_category_id, installment_no, installment_total, suggested_payee_id, confidence,
     CASE WHEN decision = 'accept' THEN 'create'
          WHEN decision = 'merge' AND duplicate_of_entry_id IS NULL THEN 'pending'
          ELSE decision END,
+    CASE WHEN decision = 'merge' AND duplicate_of_entry_id IS NULL THEN 'choose_match' END,
     duplicate_of_entry_id, issues_json
 FROM import_row;
 
@@ -292,6 +294,7 @@ CREATE TABLE import_change (
     CHECK ((op = 'updated') = (old_json IS NOT NULL)),
     CHECK ((op = 'updated') = (new_json IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_import_change_entity ON import_change(entity, entity_id);
 
 -- Learned suggestions the user turned off (FR-TX-12).
 CREATE TABLE ignored_suggestion (

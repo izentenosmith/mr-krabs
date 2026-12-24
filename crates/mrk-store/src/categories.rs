@@ -175,17 +175,17 @@ impl Store {
 
     /// How many rows a merge would re-point (`apply_category_merge`): postings and recurring
     /// postings (soft-deleted ones too, so a deleted transaction stays restorable), payee
-    /// defaults, rule actions, remembered import categories and rows of an import under review,
-    /// plus live budget lines and live children. Ignored suggestions and the rest of a workbook
-    /// under review follow a merge but never ask for one.
+    /// defaults and rows of an import under review, plus live rule actions, remembered import
+    /// categories, budget lines and children. Ignored suggestions and the rest of a workbook
+    /// under review follow a merge but never ask for one (`delete_category` resets them).
     /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT (SELECT count(*) FROM posting                WHERE category_id = ?1)
                   + (SELECT count(*) FROM recurring_rule_posting WHERE category_id = ?1)
                   + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
-                  + (SELECT count(*) FROM rule_action             WHERE category_id = ?1)
-                  + (SELECT count(*) FROM import_category_mapping WHERE category_id = ?1)
+                  + (SELECT count(*) FROM rule_action             WHERE deleted = 0 AND category_id = ?1)
+                  + (SELECT count(*) FROM import_category_mapping WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id))
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
@@ -201,6 +201,25 @@ impl Store {
             tx.execute("UPDATE category SET deleted = 1 WHERE id = ?1", [id])?;
             Ok(())
         })?;
+        // An open workbook that named it goes back to "not chosen yet". Local-only: not logged.
+        const OPEN: &str = "category_id = ?1
+             AND batch_id IN (SELECT id FROM import_batch WHERE status = 'staged')";
+        tx.execute(
+            &format!("UPDATE import_label SET category_id = NULL WHERE {OPEN}"),
+            [id],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE import_budget_row SET category_id = NULL,
+                     decision = CASE decision WHEN 'accept' THEN 'pending' ELSE decision END
+                 WHERE {OPEN}"
+            ),
+            [id],
+        )?;
+        tx.execute(
+            "DELETE FROM ignored_suggestion WHERE category_id = ?1",
+            [id],
+        )?;
         tx.commit()?;
         Ok(())
     }

@@ -110,7 +110,9 @@ const ROWS: &str = "
         ('r2','ib2',2,'[\"03/12\"]','2026-12-03','CINE',-8000,'CLP',2,3,'fun',NULL,NULL,'e1','merge','[]'),
         ('r3','ib2',3,'[\"x\"]',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'pending','[\"date\"]'),
         ('r4','ib2',4,'[\"04/12\"]','2026-12-04','PAGO',9000,'CLP',NULL,NULL,NULL,NULL,NULL,NULL,'skip','[]'),
-        ('r5','ib2',5,'[\"05/12\"]','2026-12-05','ROTO',-1,'CLP',NULL,NULL,NULL,NULL,NULL,NULL,'merge','[]');
+        ('r5','ib2',5,'[\"05/12\"]','2026-12-05','ROTO',-1,'CLP',NULL,NULL,NULL,NULL,NULL,NULL,'merge','[]'),
+        ('r6','ib1',1,'[\"a\"]','2026-11-02','SUPER',-5000,'CLP',NULL,NULL,'food',NULL,NULL,'e1','skip','[]'),
+        ('r7','ib1',2,'[\"b\"]','2026-11-03','PAN',-900,'CLP',NULL,NULL,'food',NULL,NULL,NULL,'accept','[]');
     INSERT INTO change_log (change_id,hlc,device_id,entity,entity_id,op,fields_json,visibility,applied_at)
         VALUES ('c1',1,'a','journal_entry','e1','upsert','{}','private','2026-11-02');
 ";
@@ -207,15 +209,18 @@ fn a_version_4_database_migrates_without_losing_a_row() {
             &s,
             "SELECT id, batch_id, row_no, raw_json, txn_date, description, amount_minor, currency_code, \
                     installment_no, installment_total, category_id, suggested_payee_id, confidence, \
-                    matched_entry_id, decision, issues_json FROM import_row ORDER BY id"
+                    matched_entry_id, decision, pending_reason, issues_json FROM import_row ORDER BY id"
         ),
         [
-            r#"r1|ib2|1|["02/12"]|2026-12-02|SUPER|-5000|CLP|-|-|food|py|0.9|-|create|[]"#,
-            r#"r2|ib2|2|["03/12"]|2026-12-03|CINE|-8000|CLP|2|3|fun|-|-|e1|merge|[]"#,
-            r#"r3|ib2|3|["x"]|-|-|-|-|-|-|-|-|-|-|pending|["date"]"#,
-            r#"r4|ib2|4|["04/12"]|2026-12-04|PAGO|9000|CLP|-|-|-|-|-|-|skip|[]"#,
+            r#"r1|ib2|1|["02/12"]|2026-12-02|SUPER|-5000|CLP|-|-|food|py|0.9|-|create|-|[]"#,
+            r#"r2|ib2|2|["03/12"]|2026-12-03|CINE|-8000|CLP|2|3|fun|-|-|e1|merge|-|[]"#,
+            r#"r3|ib2|3|["x"]|-|-|-|-|-|-|-|-|-|-|pending|-|["date"]"#,
+            r#"r4|ib2|4|["04/12"]|2026-12-04|PAGO|9000|CLP|-|-|-|-|-|-|skip|-|[]"#,
             // A merge that named no transaction is a choice still to make.
-            r#"r5|ib2|5|["05/12"]|2026-12-05|ROTO|-1|CLP|-|-|-|-|-|-|pending|[]"#,
+            r#"r5|ib2|5|["05/12"]|2026-12-05|ROTO|-1|CLP|-|-|-|-|-|-|pending|choose_match|[]"#,
+            // An import already committed, and a skipped line that is a transaction already recorded.
+            r#"r6|ib1|1|["a"]|2026-11-02|SUPER|-5000|CLP|-|-|food|-|-|e1|skip|-|[]"#,
+            r#"r7|ib1|2|["b"]|2026-11-03|PAN|-900|CLP|-|-|food|-|-|-|create|-|[]"#,
         ]
     );
     assert_eq!(s.foreign_key_violations().unwrap(), 0);
@@ -268,9 +273,13 @@ fn each_payee_rule_becomes_one_rule_with_the_same_id() {
             "q4|set_category|food|-|8|b|1",
         ]
     );
-    // Two Macs that migrate the same rules get the same child ids.
+    // Two Macs that migrate the same rules get the same child ids, whatever order they hold them in.
     let ids = "SELECT id FROM rule_condition UNION ALL SELECT id FROM rule_action ORDER BY 1";
-    let other = Db::v4("rules-b", &format!("{ROWS}{PAYEE_RULES}"));
+    let (insert, values) = PAYEE_RULES.split_once("VALUES").unwrap();
+    let mut values: Vec<&str> = values.trim().trim_end_matches(';').split(",\n").collect();
+    values.reverse();
+    let reversed = format!("{ROWS}{insert}VALUES {};", values.join(",\n"));
+    let other = Db::v4("rules-b", &reversed);
     assert_eq!(lines(&s, ids), lines(&other.migrated(), ids));
     assert!(!s.table_names().unwrap().contains(&"payee_rule".to_owned()));
 }
@@ -373,22 +382,65 @@ fn import_change_stores_a_conversion_a_paid_item_and_an_opening_balance() {
             ('ib1',7,3,'journal_entry','o','created',NULL,NULL,NULL),
             ('ib1',8,3,'posting','o1','created',NULL,NULL,NULL),
             ('ib1',9,3,'posting','o2','created',NULL,NULL,NULL),
-            ('ib1',10,4,'posting','o3','updated','amount_minor','900000','650000');"#,
+            ('ib1',10,3,'posting','o1','updated','amount_minor','0','900000'),
+            ('ib1',11,3,'journal_entry','o','updated','entry_date','null','"2026-01-01"'),
+            ('ib1',12,4,'posting','x1','updated','amount_minor','900000','650000'),
+            ('ib1',13,4,'journal_entry','x','updated','entry_date','"2026-01-01"','"2025-12-31"'),
+            ('ib1',14,5,'journal_entry','y','updated','deleted','0','1'),
+            ('ib1',15,5,'posting','y1','updated','amount_minor','900000','0'),
+            ('ib1',16,5,'journal_entry','y','updated','entry_date','"2026-01-01"','null'),
+            ('ib1',17,6,'journal_entry','z','updated','deleted','1','0'),
+            ('ib1',18,6,'posting','z1','updated','amount_minor','0','70000'),
+            ('ib1',19,6,'journal_entry','z','updated','entry_date','null','"2026-01-01"');"#,
     )
     .unwrap();
     // Undo reads the units from last to first, each whole.
     assert_eq!(
         lines(
             &s,
-            "SELECT unit, count(*), min(op) FROM import_change WHERE batch_id = 'ib1' \
-             GROUP BY unit ORDER BY unit DESC"
+            "SELECT unit, entity, entity_id, op, field, old_json, new_json FROM import_change \
+             WHERE batch_id = 'ib1' ORDER BY unit DESC, seq DESC"
         ),
-        ["4|1|updated", "3|3|created", "2|1|updated", "1|4|updated"]
+        [
+            // An opening balance brought back, taken to zero, moved, and created.
+            r#"6|journal_entry|z|updated|entry_date|null|"2026-01-01""#,
+            "6|posting|z1|updated|amount_minor|0|70000",
+            "6|journal_entry|z|updated|deleted|1|0",
+            r#"5|journal_entry|y|updated|entry_date|"2026-01-01"|null"#,
+            "5|posting|y1|updated|amount_minor|900000|0",
+            "5|journal_entry|y|updated|deleted|0|1",
+            r#"4|journal_entry|x|updated|entry_date|"2026-01-01"|"2025-12-31""#,
+            "4|posting|x1|updated|amount_minor|900000|650000",
+            r#"3|journal_entry|o|updated|entry_date|null|"2026-01-01""#,
+            "3|posting|o1|updated|amount_minor|0|900000",
+            "3|posting|o2|created|-|-|-",
+            "3|posting|o1|created|-|-|-",
+            "3|journal_entry|o|created|-|-|-",
+            // A recurring item paid, then an expense turned into a transfer.
+            r#"2|recurring_rule|rr|updated|next_date|"2026-12-05"|"2027-01-05""#,
+            r#"1|posting|p2|updated|status|null|"cleared""#,
+            r#"1|posting|p2|updated|account_id|null|"sav""#,
+            r#"1|posting|p2|updated|category_id|"food"|null"#,
+            r#"1|posting|p2|updated|leg|"category"|"account""#,
+        ]
+    );
+    // What the imports still in place did to one row is looked up on every undo (DEC-510).
+    let plan: String = c
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT * FROM import_change WHERE entity = 'posting' AND entity_id = 'x1'",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(
+        plan.starts_with("SEARCH import_change USING INDEX"),
+        "{plan}"
     );
     for sql in [
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json,new_json) VALUES ('ib1',20,5,'posting','x','created','leg',NULL,NULL)",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op) VALUES ('ib1',21,5,'posting','x','updated')",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json) VALUES ('ib1',22,5,'posting','x','updated','leg','null')",
+        "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,new_json) VALUES ('ib1',25,5,'posting','x','updated','leg','null')",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op) VALUES ('ib1',23,5,'posting','x','removed')",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op) VALUES ('nope',24,5,'posting','x','created')",
     ] {
@@ -422,6 +474,24 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_row_share (row_id,position,new_participant_name,value) VALUES ('w1',0,'Ana','50')",
         "INSERT INTO import_row_candidate (row_id,position,kind,entry_id,score) VALUES ('w1',0,'duplicate','e1',80)",
         "INSERT INTO import_month (batch_id,period,is_included) VALUES ('ib2','2026-12',0)",
+        // every other decision, pending reason, candidate, condition and action
+        "INSERT INTO import_row (id,batch_id,row_no,decision,matched_entry_id) VALUES ('w4','ib2',14,'convert','e1')",
+        "INSERT INTO import_row (id,batch_id,row_no,decision,transfer_account_id,paired_row_id) VALUES ('w5','ib2',15,'transfer','sav','w1')",
+        "INSERT INTO import_row (id,batch_id,row_no,decision) VALUES ('w6','ib2',16,'installment_rest')",
+        "INSERT INTO import_row (id,batch_id,row_no,decision) VALUES ('w7','ib2',17,'in_opening_balance')",
+        "INSERT INTO import_row (id,batch_id,row_no,pending_reason) VALUES ('w8','ib2',18,'choose_match')",
+        "INSERT INTO import_row (id,batch_id,row_no,pending_reason) VALUES ('w9','ib2',19,'account_missing')",
+        "INSERT INTO import_row (id,batch_id,row_no,pending_reason) VALUES ('w10','ib2',20,'choose_installment')",
+        "INSERT INTO import_row_candidate (row_id,position,kind,entry_id) VALUES ('w1',1,'recorded_transfer','e1')",
+        "INSERT INTO import_row_candidate (row_id,position,kind,entry_id) VALUES ('w1',2,'convertible','e1')",
+        "INSERT INTO import_row_candidate (row_id,position,kind,staged_row_id) VALUES ('w1',3,'staged_row','w2')",
+        "INSERT INTO import_row_candidate (row_id,position,kind,installment_id) VALUES ('w1',4,'installment','in1')",
+        "INSERT INTO import_row_candidate (row_id,position,kind,recurring_rule_id) VALUES ('w1',5,'recurring','rr')",
+        "INSERT INTO rule_condition (id,rule_id,field,op,payee_id,hlc,hlc_device) VALUES ('c3','ru','payee','is','py',1,'a')",
+        "INSERT INTO rule_condition (id,rule_id,field,op,date_from,date_to,hlc,hlc_device) VALUES ('c4','ru','date','between','2026-01-01','2026-12-31',1,'a')",
+        "INSERT INTO rule_action (id,rule_id,action,payee_id,hlc,hlc_device) VALUES ('a3','ru','set_payee','py',1,'a')",
+        "INSERT INTO rule_action (id,rule_id,action,tag_id,hlc,hlc_device) VALUES ('a4','ru','add_tag','tg',1,'a')",
+        "INSERT INTO rule_action (id,rule_id,action,text_value,hlc,hlc_device) VALUES ('a5','ru','set_memo','nota',1,'a')",
         "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('g1','ib2',1,'budget','2026-12','Comida',1000,'CLP')",
         "INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('s1','super','SUPER','food')",
     ] {
@@ -464,6 +534,35 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_row_candidate (row_id,position,kind,score) VALUES ('w1',1,'duplicate',80)",
         "INSERT INTO import_row_candidate (row_id,position,kind,entry_id) VALUES ('w1',1,'installment','e1')",
         "INSERT INTO import_row_candidate (row_id,position,kind,entry_id,score) VALUES ('w1',1,'duplicate','e1',101)",
+        "INSERT INTO import_row_candidate (row_id,position,kind) VALUES ('w1',9,'staged_row')",
+        "INSERT INTO import_row_candidate (row_id,position,kind) VALUES ('w1',9,'recurring')",
+        // a value outside its list, and a reason to wait on a row that is decided
+        "UPDATE import_row SET pending_reason = 'choose_match' WHERE id = 'w1'",
+        "UPDATE import_row SET pending_reason = 'other' WHERE id = 'w8'",
+        "UPDATE import_row SET category_source = 'other' WHERE id = 'w1'",
+        "UPDATE import_row SET decided_by = 'other' WHERE id = 'w1'",
+        "UPDATE import_row SET status = 'reconciled' WHERE id = 'w1'",
+        "UPDATE import_row SET share_mode = 'other' WHERE id = 'w1'",
+        "UPDATE rule SET stage = 'other' WHERE id = 'ru'",
+        "UPDATE rule SET origin = 'other' WHERE id = 'ru'",
+        "UPDATE rule SET is_enabled = 2 WHERE id = 'ru'",
+        "UPDATE rule_condition SET op = 'between' WHERE id = 'c1'",
+        "UPDATE rule_condition SET op = 'contains' WHERE id = 'c2'",
+        "UPDATE rule_condition SET amount_min_minor = -1 WHERE id = 'c2'",
+        "UPDATE rule_condition SET payee_id = NULL WHERE id = 'c3'",
+        "UPDATE rule_condition SET date_from = NULL WHERE id = 'c4'",
+        "UPDATE rule_condition SET date_to = '2025-12-31' WHERE id = 'c4'",
+        "UPDATE rule_action SET payee_id = NULL WHERE id = 'a3'",
+        "UPDATE rule_action SET tag_id = NULL WHERE id = 'a4'",
+        "UPDATE rule_action SET text_value = NULL WHERE id = 'a5'",
+        "UPDATE import_batch SET created_count = -1 WHERE id = 'ib2'",
+        "UPDATE import_batch SET merged_count = -1 WHERE id = 'ib2'",
+        "UPDATE import_batch SET skipped_count = -1 WHERE id = 'ib2'",
+        "UPDATE import_batch SET budget_count = -1 WHERE id = 'ib2'",
+        "UPDATE import_batch_local SET is_prepared = 2 WHERE batch_id = 'ib2'",
+        "UPDATE import_batch_local SET has_choices = 2 WHERE batch_id = 'ib2'",
+        "UPDATE import_budget_row SET kind = 'other' WHERE id = 'g1'",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('x','ib2',1,'budget','2026-12','Comida',1,'CLP')",
         // the rest
         "INSERT INTO import_batch_local (batch_id,budget_scope) VALUES ('ib1','shared')",
         "INSERT INTO import_month (batch_id,period,is_included) VALUES ('ib2','2026-12-01',1)",
