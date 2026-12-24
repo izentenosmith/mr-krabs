@@ -17,7 +17,7 @@ use crate::api::{
     MemberUpdateInput, MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef,
     ParticipantRenameInput, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
     RecurringPostInput, RecurringRuleInput, ReimbursementInput, SettingsUpdateInput,
-    SettlementInput, SpendingQuery, SplitPreviewInput, TxQuery, UpcomingQuery,
+    SettlementInput, SpendingQuery, SplitPreviewInput, TxExportCsvInput, TxQuery, UpcomingQuery,
 };
 use crate::api::{
     ImportAccountSetInput, ImportCategoryResolveInput, ImportDetectInput, ImportMappingUpdateInput,
@@ -91,6 +91,8 @@ pub const COMMANDS: &[&str] = &[
     // M9 (REQ-903–905)
     "backup_create",
     "backup_restore",
+    // M9 (DEC-902 Q5, REQ-906)
+    "tx_export_csv",
     // M5 (REQ-500): NOT_IMPLEMENTED until each slice lands, except the last two.
     "import_detect",
     "import_preview",
@@ -365,6 +367,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "backup_restore" => {
             let a: Input<BackupRestoreInput> = from_args(args)?;
             to_value(app.backup_restore(a.input)?)
+        }
+        "tx_export_csv" => {
+            let a: Input<TxExportCsvInput> = from_args(args)?;
+            to_value(app.tx_export_csv(a.input)?)
         }
         "import_detect" => {
             let a: Input<ImportDetectInput> = from_args(args)?;
@@ -786,10 +792,15 @@ mod tests {
         ]
     }
 
-    /// The M9 commands (REQ-903–905) with documented arguments. On an in-memory app the
-    /// restore refuses (VALIDATION); the round trip is proven over HTTP in the devserver.
+    /// The M9 commands (REQ-903–905, DEC-902 Q5) with documented arguments. On an in-memory
+    /// app the restore refuses (VALIDATION); the round trip is proven over HTTP in the
+    /// devserver.
     fn m9_calls() -> Vec<(&'static str, Value)> {
         vec![
+            (
+                "tx_export_csv",
+                json!({ "input": { "query": { "view": "combined" }, "path": "/tmp/mrk-e1.csv" } }),
+            ),
             (
                 "backup_create",
                 json!({ "input": { "folder": "/nonexistent", "passphrase": "ocho car" } }),
@@ -1519,7 +1530,7 @@ mod tests {
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 2 + 36 + 1);
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1797,6 +1808,12 @@ mod tests {
                 "{name} has no #[tauri::command]"
             );
         }
+        // The CSV export writes a file, maybe to a slow volume: it runs off the main thread,
+        // so the window stays responsive (M9 E1 F7).
+        assert!(
+            source.contains("#[tauri::command(async)]\nfn tx_export_csv("),
+            "tx_export_csv runs on the main thread"
+        );
         let calls = m1_stub_calls()
             .into_iter()
             .chain(m2_calls())
@@ -1856,6 +1873,8 @@ mod tests {
             .register::<NewTxInput>()
             .register::<TxQuery>()
             .register::<Page<TxRowDto>>()
+            .register::<TxExportCsvInput>()
+            .register::<TxExportCsvDto>()
             .register::<TxDetailDto>()
             .register::<CategoryDto>()
             .register::<CategoryInput>()

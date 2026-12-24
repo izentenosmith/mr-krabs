@@ -24,6 +24,7 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { categoryName } from "./categoryOptions";
 import { DrillDownLine } from "./DrillDownLine";
+import { ExportCsvButton } from "./ExportCsvButton";
 import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { useParticipantNames } from "./settlement";
 import { StateBlock } from "./StateBlock";
@@ -330,6 +331,10 @@ export function TransactionsPage({
             </select>
           </>
         )}
+        <ExportCsvButton
+          query={{ view, accountId, memberId: listMemberId, ...filter }}
+          locked={notAvailable || list.isPending || rows.length === 0}
+        />
         <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}

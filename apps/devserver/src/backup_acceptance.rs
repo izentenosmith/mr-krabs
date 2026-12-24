@@ -828,7 +828,8 @@ fn capability_is_unchanged_by_backup() {
     .unwrap();
     assert_eq!(
         caps["permissions"],
-        json!(["core:default", "dialog:allow-open"])
+        // M9 E1 adds the save dialog for the CSV export (DEC-902 Q5); backup adds nothing.
+        json!(["core:default", "dialog:allow-open", "dialog:allow-save"])
     );
 }
 
