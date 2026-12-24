@@ -10,14 +10,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    AccountInput, AccountListQuery, BudgetCopyInput, BudgetMatrixQuery, BudgetSetInput,
-    CardSummaryQuery, CashFlowQuery, CategoryArchiveInput, CategoryDeleteInput, CategoryInput,
-    CategoryMoveInput, CategoryTreeQuery, CategoryUpdateInput, FxImportInput, FxRateInput,
-    FxRateQuery, HouseholdInput, InstallmentPreviewInput, MemberInput, MemberUpdateInput,
-    MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef, ParticipantRenameInput,
-    RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput, RecurringPostInput,
-    RecurringRuleInput, ReimbursementInput, SettingsUpdateInput, SettlementInput, SpendingQuery,
-    SplitPreviewInput, TxExportCsvInput, TxQuery, UpcomingQuery,
+    AccountInput, AccountListQuery, BackupCreateInput, BackupRestoreInput, BudgetCopyInput,
+    BudgetMatrixQuery, BudgetSetInput, CardSummaryQuery, CashFlowQuery, CategoryArchiveInput,
+    CategoryDeleteInput, CategoryInput, CategoryMoveInput, CategoryTreeQuery, CategoryUpdateInput,
+    FxImportInput, FxRateInput, FxRateQuery, HouseholdInput, InstallmentPreviewInput, MemberInput,
+    MemberUpdateInput, MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef,
+    ParticipantRenameInput, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
+    RecurringPostInput, RecurringRuleInput, ReimbursementInput, SettingsUpdateInput,
+    SettlementInput, SpendingQuery, SplitPreviewInput, TxExportCsvInput, TxQuery, UpcomingQuery,
 };
 use crate::{ApiError, App, ErrorCode};
 
@@ -80,6 +80,9 @@ pub const COMMANDS: &[&str] = &[
     "settle_up_summary",
     "settlement_create",
     "reimbursement_create",
+    // M9 (REQ-903–905)
+    "backup_create",
+    "backup_restore",
     // M9 (DEC-902 Q5, REQ-906)
     "tx_export_csv",
 ];
@@ -307,6 +310,14 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "reimbursement_create" => {
             let a: Input<ReimbursementInput> = from_args(args)?;
             to_value(app.reimbursement_create(a.input)?)
+        }
+        "backup_create" => {
+            let a: Input<BackupCreateInput> = from_args(args)?;
+            to_value(app.backup_create(a.input)?)
+        }
+        "backup_restore" => {
+            let a: Input<BackupRestoreInput> = from_args(args)?;
+            to_value(app.backup_restore(a.input)?)
         }
         "tx_export_csv" => {
             let a: Input<TxExportCsvInput> = from_args(args)?;
@@ -550,14 +561,6 @@ mod tests {
     }
 
     /// Valid documented arguments for every M3 command (REQ-200, the shapes in bindings.ts).
-    /// Valid documented arguments for every M9 command (DEC-902 Q5, the shapes in bindings.ts).
-    fn m9_calls() -> Vec<(&'static str, Value)> {
-        vec![(
-            "tx_export_csv",
-            json!({ "input": { "query": { "view": "combined" }, "path": "/tmp/mrk-e1.csv" } }),
-        )]
-    }
-
     fn m3_calls() -> Vec<(&'static str, Value)> {
         let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
         vec![
@@ -599,6 +602,26 @@ mod tests {
                     "participantId": "p", "shareIds": ["s1", "s2"], "toAccountId": "a",
                     "date": "2026-12-21"
                 } }),
+            ),
+        ]
+    }
+
+    /// The M9 commands (REQ-903–905, DEC-902 Q5) with documented arguments. On an in-memory
+    /// app the restore refuses (VALIDATION); the round trip is proven over HTTP in the
+    /// devserver.
+    fn m9_calls() -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "tx_export_csv",
+                json!({ "input": { "query": { "view": "combined" }, "path": "/tmp/mrk-e1.csv" } }),
+            ),
+            (
+                "backup_create",
+                json!({ "input": { "folder": "/nonexistent", "passphrase": "ocho car" } }),
+            ),
+            (
+                "backup_restore",
+                json!({ "input": { "path": "/nonexistent.mrkbackup", "passphrase": "x" } }),
             ),
         ]
     }
@@ -1272,7 +1295,7 @@ mod tests {
         expected.extend(m4_calls().iter().map(|(n, _)| *n));
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 1);
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1543,6 +1566,7 @@ mod tests {
         listed.sort_unstable();
         assert_eq!(handlers, listed);
         for name in COMMANDS {
+            // `(async)`: off the main thread, for a command that runs for seconds (scrypt).
             assert!(
                 source.contains(&format!("#[tauri::command]\nfn {name}("))
                     || source.contains(&format!("#[tauri::command(async)]\nfn {name}(")),
@@ -1663,7 +1687,12 @@ mod tests {
             .register::<ParticipantRenameInput>()
             .register::<SettleUpDto>()
             .register::<SettlementInput>()
-            .register::<ReimbursementInput>();
+            .register::<ReimbursementInput>()
+            // M9 (REQ-903–905)
+            .register::<crate::api::BackupCreateInput>()
+            .register::<crate::api::BackupDto>()
+            .register::<crate::api::BackupRestoreInput>()
+            .register::<crate::api::RestoreDto>();
         let generated = specta_typescript::Typescript::default()
             .header(
                 "// Generated from crates/mr-krabs-core/src/api.rs by the `bindings_are_fresh` test.\n\

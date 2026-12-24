@@ -11,6 +11,7 @@ use mr_krabs_core::api::{
     CategoryTreeQuery, CategoryUpdateInput, HouseholdDto, HouseholdInput, MonthCalendarQuery,
     NewTxInput, Page, SettingsDto, SpendingQuery, TxDetailDto, TxQuery, TxRowDto,
 };
+use mr_krabs_core::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
 use mr_krabs_core::api::{
     CardSummaryDto, CardSummaryQuery, FxImportInput, FxImportResultDto, FxRateDto, FxRateInput,
     FxRateQuery, InstallmentPreviewDto, InstallmentPreviewInput, NetWorthDto, NetWorthQuery,
@@ -413,6 +414,21 @@ fn tx_export_csv(
     App::tx_export_csv_shared(&core, input)
 }
 
+// M9 (REQ-903–905): async, so the ~1 s of scrypt runs off the main thread. The folder and the
+// file come from the dialog; core treats them as untrusted and never logs them.
+#[tauri::command(async)]
+fn backup_create(core: State<'_, Core>, input: BackupCreateInput) -> Result<BackupDto, ApiError> {
+    with_core_mut(&core, |app| app.backup_create(input))
+}
+
+#[tauri::command(async)]
+fn backup_restore(
+    core: State<'_, Core>,
+    input: BackupRestoreInput,
+) -> Result<RestoreDto, ApiError> {
+    with_core_mut(&core, |app| app.backup_restore(input))
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -513,6 +529,8 @@ pub fn run() {
             settlement_create,
             reimbursement_create,
             tx_export_csv,
+            backup_create,
+            backup_restore,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mr Krabs");

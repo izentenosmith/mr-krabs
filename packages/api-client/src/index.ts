@@ -1,15 +1,19 @@
 import {
   createHttpInvoke,
   createPromptOpenFile,
+  createPromptOpenFolder,
   createPromptSaveFile,
   detectTransport,
   noOpenFile,
+  noOpenFolder,
   noSaveFile,
   tauriInvoke,
   tauriOpenFile,
+  tauriOpenFolder,
   tauriSaveFile,
   type Invoke,
   type OpenFile,
+  type OpenFolder,
   type SaveFile,
 } from "./transport";
 import type {
@@ -18,6 +22,9 @@ import type {
   AccountInput,
   AccountListQuery,
   AccountSummaryDto,
+  BackupCreateInput,
+  BackupDto,
+  BackupRestoreInput,
   BootstrapDto,
   BreakdownDto,
   BudgetCellDto,
@@ -64,6 +71,7 @@ import type {
   RecurringRuleDto,
   RecurringRuleInput,
   RecurringSuggestionDto,
+  RestoreDto,
   SettingsDto,
   SettingsUpdateInput,
   SpendingQuery,
@@ -91,18 +99,26 @@ export { ApiError, type FieldErrors } from "./errors";
 export {
   createHttpInvoke,
   createPromptOpenFile,
+  createPromptOpenFolder,
+  createPromptSaveFile,
   detectTransport,
   noOpenFile,
-  createPromptSaveFile,
+  noOpenFolder,
   noSaveFile,
   type FileFilter,
   type Invoke,
   type OpenFile,
+  type OpenFolder,
   type SaveFile,
   type TransportKind,
 } from "./transport";
 
-export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile, saveFile: SaveFile = noSaveFile) {
+export function createApi(
+  invoke: Invoke,
+  openFile: OpenFile = noOpenFile,
+  openFolder: OpenFolder = noOpenFolder,
+  saveFile: SaveFile = noSaveFile,
+) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
   // NOT_IMPLEMENTED; every M2 command is built, `tx.list` with `categoryId` included. The M4
@@ -116,8 +132,16 @@ export function createApi(invoke: Invoke, openFile: OpenFile = noOpenFile, saveF
     /** Shell-only, not a core command: the user's file pick (`dialog_open_file`). */
     dialog: {
       openFile: openFile,
+      /** Shell-only: the folder a backup goes to (B1, Q-backup-restore-2). */
+      openFolder: openFolder,
       /** `dialog_save_file` (M9 E1): where the CSV export writes, or null when cancelled. */
       saveFile: saveFile,
+    },
+    /** M9 B1 (REQ-903–905). The passphrase goes only into this one call; it is never stored. */
+    backup: {
+      create: (input: BackupCreateInput) => invoke<BackupDto>("backup_create", { input }),
+      /** Replaces all data; afterwards every query must be refetched. */
+      restore: (input: BackupRestoreInput) => invoke<RestoreDto>("backup_restore", { input }),
     },
     app: {
       health: () => invoke<HealthDto>("app_health"),
@@ -237,5 +261,5 @@ export const transport = detectTransport();
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
 export const api: Api =
   transport === "tauri"
-    ? createApi(tauriInvoke, tauriOpenFile, tauriSaveFile)
-    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptSaveFile());
+    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriSaveFile)
+    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder(), createPromptSaveFile());

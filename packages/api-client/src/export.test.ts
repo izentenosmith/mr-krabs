@@ -52,11 +52,14 @@ describe("E1 C14: dialog_save_file and tx.exportCsv", () => {
   it("e1_c14 createApi hands out the save dialog it is given, and null without one (F2)", async () => {
     const saveFile = vi.fn().mockResolvedValue("/Users/x/t.csv");
     const openFile = vi.fn();
+    const openFolder = vi.fn();
     const invoke = vi.fn();
     const options = { defaultPath: "t.csv" };
-    await expect(createApi(invoke, openFile, saveFile).dialog.saveFile(options)).resolves.toBe("/Users/x/t.csv");
+    const api = createApi(invoke, openFile, openFolder, saveFile);
+    await expect(api.dialog.saveFile(options)).resolves.toBe("/Users/x/t.csv");
     expect(saveFile).toHaveBeenCalledWith(options);
     expect(openFile).not.toHaveBeenCalled();
+    expect(openFolder).not.toHaveBeenCalled();
     await expect(createApi(invoke).dialog.saveFile(options)).resolves.toBeNull();
   });
 

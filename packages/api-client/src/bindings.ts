@@ -135,6 +135,31 @@ export type ApproximateAmountInput = {
 	tolerancePct: number,
 };
 
+/**
+ *  `backup_create`: the folder the user picked and the passphrase typed twice (DEC-902 Q4,
+ *  DEC-907). `Debug` shows neither: they are never logged.
+ */
+export type BackupCreateInput = {
+	folder: string,
+	passphrase: string,
+};
+
+/**  A backup written into the folder: its file name only, never the folder. */
+export type BackupDto = {
+	fileName: string,
+	schemaVersion: number,
+	appVersion: string,
+};
+
+/**
+ *  `backup_restore`: the backup file the user picked and its passphrase. `Debug` shows
+ *  neither.
+ */
+export type BackupRestoreInput = {
+	path: string,
+	passphrase: string,
+};
+
 /**  What the app needs at start: `household` is `null` until onboarding creates it. */
 export type BootstrapDto = {
 	household: HouseholdDto | null,
@@ -592,7 +617,16 @@ export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" |
 /**  The postings of an entry do not sum to zero per currency. */
 "UNBALANCED_ENTRY" | 
 /**  The change collides with existing state (e.g. editing a reconciled leg). */
-"CONFLICT" | "INTERNAL";
+"CONFLICT" | "INTERNAL" | 
+/**
+ *  A backup did not decrypt: a wrong passphrase or a damaged file, indistinguishable by
+ *  design (DEC-903 Q7).
+ */
+"BACKUP_PASSPHRASE" | 
+/**  A backup from a newer app: a newer format or schema (DEC-903 Q7). */
+"BACKUP_TOO_NEW" | 
+/**  Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7). */
+"BACKUP_INVALID";
 
 export type ExactAmountDto = {
 	amount: MoneyDto,
@@ -1219,6 +1253,16 @@ export type ReportCategoryDto = {
 	isArchived: boolean,
 	/**  Has sub-categories: its amounts are roll-up subtotals. */
 	isGroup: boolean,
+};
+
+/**
+ *  A finished restore: the schema the backup had, the schema now, and the name of the copy of
+ *  the replaced data kept in the app's folder (DEC-903 Q7).
+ */
+export type RestoreDto = {
+	backupSchemaVersion: number,
+	schemaVersion: number,
+	preRestoreFileName: string,
 };
 
 export type RuleSharePartDto = {

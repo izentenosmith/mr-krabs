@@ -79,6 +79,26 @@ export const tauriOpenFile: OpenFile = async (options = {}) => {
 export const noOpenFile: OpenFile = async () => null;
 
 /**
+ * `dialog_open_folder` (B1, Q-backup-restore-2): the folder the user picked for a backup, or
+ * `null` when they cancelled. Like a file pick, the path is untrusted input to Rust.
+ */
+export type OpenFolder = () => Promise<string | null>;
+
+/** Inside the Tauri app: the native folder dialog (`open` with `directory`, `dialog:allow-open`). */
+export const tauriOpenFolder: OpenFolder = async () => {
+  try {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({ multiple: false, directory: true });
+    return typeof picked === "string" ? picked : null;
+  } catch (e) {
+    throw e instanceof Error ? new ApiError("INTERNAL", e.message) : ApiError.from(e);
+  }
+};
+
+/** No folder picker: what `createApi` uses unless its transport passes one. */
+export const noOpenFolder: OpenFolder = async () => null;
+
+/**
  * Dev only (devserver over HTTP, Q-ui-fx-networth-2): a browser cannot hand a path to the
  * server, so the developer types a path on the devserver's machine. Empty or cancelled → null.
  */
@@ -116,6 +136,14 @@ export const noSaveFile: SaveFile = async () => null;
 export function createPromptSaveFile(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): SaveFile {
   return async () => {
     const path = prompt("Path of the CSV file to write on the dev server's machine")?.trim();
+    return path ? path : null;
+  };
+}
+
+/** Dev only, as [`createPromptOpenFile`]: the developer types a folder on the devserver's machine. */
+export function createPromptOpenFolder(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): OpenFolder {
+  return async () => {
+    const path = prompt("Folder on the dev server's machine")?.trim();
     return path ? path : null;
   };
 }

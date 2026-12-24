@@ -239,3 +239,108 @@ and any added by other milestones) are unchanged; this adds rows to the existing
 - The settings page's Vitest tests include an axe check with one member (Agregar shown), with
   two members, and with the member dialog open (M9/DEC-903 Q8). Colour radios carry their names,
   so identity is never colour alone (MASTER §2).
+
+# M9: Respaldo
+
+*(approved, DEC-908)* — ruled by DEC-902 Q4 (a passphrase typed at every backup and restore; a
+forgotten one is unrecoverable and the UI says so), DEC-903 Q7 (the restore codes) and DEC-907 (a
+backup passphrase has at least 8 characters, Rust's `VALIDATION` on `passphrase`; restore does not
+check the length). Data: `backup_create {input: {folder, passphrase}}` → `BackupDto {fileName,
+schemaVersion, appVersion}`; `backup_restore {input: {path, passphrase}}` → `RestoreDto
+{backupSchemaVersion, schemaVersion, preRestoreFileName}`; shell-only pickers `dialog.openFolder`
+and `dialog.openFile`. Builder: B1 `feat/backup-restore`. The sections above (M4, M3) are
+unchanged; this adds a third card after Hogar. Lens-independent (M3).
+
+While a backup or restore is in flight, its fields and buttons are `aria-disabled` and ignore
+input, the form is `aria-busy`, and nothing is native `disabled`, which would drop focus
+(MASTER §7.3 R4, DEC-908).
+
+## Layout
+
+```
+┌ Respaldo ──────────────────────────────────────────────────────────────┐
+│ Guarda una copia cifrada de todos los datos en la carpeta que elijas   │
+│ (por ejemplo, iCloud Drive).                                            │
+│ [Crear respaldo…]  [Restaurar…]                                         │
+│ ✓ Respaldo guardado: mrkrabs-20261221-174500.mrkbackup                  │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+- The card matches the others (`SettingsCard`): max width 720px, title `text-base font-semibold`. Description in `text-sm text-muted-foreground`.
+- Buttons: "Crear respaldo…" is `default`, "Restaurar…" is `outline`. The ellipsis says a dialog follows. They sit side by side, 8px apart.
+- Result line: `text-xs text-muted-foreground`, `role="status"`, with a `Check` icon. It shows the file name only, never the folder path, and stays until the next action.
+
+## Crear respaldo (Dialog)
+
+1. Clicking opens the shell's folder picker (`dialog.openFolder`). On cancel nothing happens and focus goes back to the button.
+2. Dialog "Crear respaldo" contains, in order:
+   - the chosen folder's last path segment, as read-only text ("Carpeta: Respaldos");
+   - **Contraseña** and **Repetir contraseña** (`type="password"`, `autocomplete="new-password"`);
+   - a warning `Alert` with a `TriangleAlert` icon, in `text-sm`: "Si olvidas esta contraseña no hay forma de recuperar el respaldo. Nadie puede restablecerla.";
+   - footer: "Cancelar" (ghost) and "Crear respaldo" (default).
+3. Validation (form shape, zod): both fields are required. On submit, a mismatch shows "Las contraseñas no coinciden." under the second field. A rule Rust rejects (`VALIDATION`) shows its i18n message under the first field.
+4. While submitting:
+   - the button shows a spinner and "Cifrando…";
+   - fields and buttons are `aria-disabled` and ignore input, and the form has `aria-busy`. They are never native `disabled`, which drops focus (MASTER §7.3 R4). Focus stays where it was;
+   - Esc and an overlay click do not close the dialog (R4).
+5. On success the dialog closes, both fields are cleared, the result line shows, and focus returns to "Crear respaldo…".
+6. On error the dialog stays open with an `ErrorAlert` above the footer and focus on the alert. The fields keep their values so the user can retry.
+
+## Restaurar (destructive confirmation dialog)
+
+1. Clicking opens the shell's file picker, filtered to `*.mrkbackup`. On cancel nothing happens and focus goes back to the button.
+2. A `Dialog` with `role="alertdialog"` (the app has no separate AlertDialog component) titled "¿Restaurar este respaldo?" contains, in order:
+   - "Se reemplazarán todos los datos actuales por los del respaldo {archivo}. Se guardará una copia de los datos actuales en la carpeta de la aplicación.";
+   - **Contraseña** (`autocomplete="current-password"`);
+   - the same can't-be-recovered note, in `text-xs text-muted-foreground`;
+   - footer: "Cancelar" (ghost, with initial focus, per the destructive-dialog rule) and "Restaurar" (`destructive`).
+3. While submitting: "Restaurando…". The field and buttons are `aria-disabled` and ignore input, and the form has `aria-busy`. They are never native `disabled` (MASTER §7.3 R4). Esc and an overlay click do not close the dialog.
+4. On success the dialog closes and every query is reset and refetched, so the whole app shows the restored data at once. `toast.success` says "Datos restaurados desde el respaldo." and focus goes to "Restaurar…".
+5. Errors stay in the dialog as an `ErrorAlert`, and the data on screen does not change:
+   - `BACKUP_PASSPHRASE`: "La contraseña no es correcta o el archivo está dañado."
+   - `BACKUP_TOO_NEW`: "Este respaldo es de una versión más nueva de Mr Krabs. Actualiza la aplicación para restaurarlo."
+   - `BACKUP_INVALID`: "El archivo no es un respaldo válido de Mr Krabs."
+   - any other code: the generic error message (MASTER §7.2).
+
+## In the browser (devserver)
+
+Dev only: the HTTP transport has no native picker, so both pickers are the dev path prompt the
+rates import already uses (`createPromptOpenFile`): the developer types a path on the devserver's
+machine; empty or cancelled sends nothing. The flows are proven over HTTP and on the Mac (owner
+check #2).
+
+## Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| backup card | Respaldo | Backup |
+| backup desc | Guarda una copia cifrada de todos los datos en la carpeta que elijas (por ejemplo, iCloud Drive). | Save an encrypted copy of all your data to a folder you choose (for example, iCloud Drive). |
+| create button | Crear respaldo… | Create backup… |
+| restore button | Restaurar… | Restore… |
+| create title | Crear respaldo | Create backup |
+| folder | Carpeta: {name} | Folder: {name} |
+| passphrase | Contraseña | Passphrase |
+| passphrase repeat | Repetir contraseña | Repeat passphrase |
+| mismatch | Las contraseñas no coinciden. | The passphrases don't match. |
+| unrecoverable | Si olvidas esta contraseña no hay forma de recuperar el respaldo. Nadie puede restablecerla. | If you forget this passphrase the backup cannot be recovered. No one can reset it. |
+| encrypting | Cifrando… | Encrypting… |
+| created | Respaldo guardado: {file} | Backup saved: {file} |
+| restore title | ¿Restaurar este respaldo? | Restore this backup? |
+| restore body | Se reemplazarán todos los datos actuales por los del respaldo {file}. Se guardará una copia de los datos actuales en la carpeta de la aplicación. | All current data will be replaced by the backup {file}. A copy of the current data is kept in the app's folder. |
+| restore confirm | Restaurar | Restore |
+| restoring | Restaurando… | Restoring… |
+| restored | Datos restaurados desde el respaldo. | Data restored from the backup. |
+| BACKUP_PASSPHRASE | La contraseña no es correcta o el archivo está dañado. | The passphrase is wrong or the file is damaged. |
+| BACKUP_TOO_NEW | Este respaldo es de una versión más nueva de Mr Krabs. Actualiza la aplicación para restaurarlo. | This backup is from a newer version of Mr Krabs. Update the app to restore it. |
+| BACKUP_INVALID | El archivo no es un respaldo válido de Mr Krabs. | This file isn't a valid Mr Krabs backup. |
+| errors.field.passphraseTooShort *(approved, DEC-914)* | La contraseña debe tener al menos 8 caracteres. | The passphrase must be at least 8 characters. |
+
+## Keyboard and focus (MASTER §7.3)
+
+- When a dialog opens, focus goes to the first passphrase field (create) or to "Cancelar" (restore, destructive).
+- Tab order: fields, warning, Cancel, confirm. Enter submits.
+- However a dialog closes, focus returns to the button that opened it. On an error, focus goes to the `ErrorAlert`.
+
+## Scrolling
+
+Window scroll (R1). Both dialogs fit at 1024×700 without scrolling inside.
