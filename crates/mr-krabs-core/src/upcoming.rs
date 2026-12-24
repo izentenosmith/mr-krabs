@@ -1,5 +1,5 @@
 //! `report_upcoming` (REQ-44, DEC-103 Q7): what is due from today to today + `days` — unpaid
-//! recurring occurrences (`recurring.rs`), each card's next payment and the installments
+//! recurring occurrences (`recurring.rs`), each card's overdue debt and next payment and the installments
 //! due (`cards.rs`) — in the order `mrk_domain::upcoming::Rank` gives. Amounts stay in their
 //! own currency; `excluded` counts the items in another currency than the base until F2
 //! converts them. A view keeps the items whose account it sees (DEC-202 Q7): a card due or an
@@ -85,7 +85,7 @@ fn rank(item: &UpcomingItemDto) -> Rank {
             &o.rule_id,
         ),
         UpcomingItemDto::CardDue(c) => Rank::new(
-            false,
+            c.overdue,
             &c.date,
             Kind::CardDue,
             &c.account_name,

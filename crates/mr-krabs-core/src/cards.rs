@@ -488,11 +488,11 @@ impl App {
         days_of(card_owner(card, &self.store.accounts()?))
     }
 
-    /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's next
-    /// payment with what is left to pay, older debt included, listed while it is above 0, and each
-    /// installment whose due date falls in the horizon, saying whether its card's payment is
-    /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
-    /// has no due date: neither is listed. An archived card takes no payment, so it is left out
+    /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's
+    /// overdue debt, one item on the oldest unpaid statement's due date (X-116); its next payment
+    /// with what is left to pay of it, while that is above 0; and each installment whose due date
+    /// falls in the horizon, saying whether its card's payment is listed (that payment's billed
+    /// amount includes it, DEC-102 Q4). A card without days has no due date: none is listed. An archived card takes no payment, so it is left out
     /// (DEC-135); a card and its linked section each go by their own state.
     pub(crate) fn upcoming_cards(
         &self,
@@ -517,17 +517,24 @@ impl App {
             // An archived card has no page: its live section opens its own (X-119).
             let page = if owner.is_archived { card } else { owner };
             let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
-            let billed = book.billed(card, &cycle, today)?;
-            let left = book.left_to_pay(card, &cycle, today)?;
-            if cycle.due.as_str() <= end && left.minor > 0 {
+            let mut list = |cycle: Cycle, left: Money, overdue: bool| -> Result<(), ApiError> {
                 dues.push(UpcomingCardDueDto {
+                    billed: MoneyDto::from_money(book.billed(card, &cycle, today)?),
                     date: cycle.due,
                     account_id: card.id.clone(),
                     account_name: card.name.clone(),
                     card_id: page.id.clone(),
-                    billed: MoneyDto::from_money(billed),
                     left_to_pay: MoneyDto::from_money(left),
+                    overdue,
                 });
+                Ok(())
+            };
+            if let Some(late) = book.overdue(card, days, &cycle, today)? {
+                list(late.since, late.amount, true)?;
+            }
+            let left = book.left_to_pay(card, &cycle, today)?;
+            if cycle.due.as_str() <= end && left.minor > 0 {
+                list(cycle, left, false)?;
             }
             for (plan, entry_id) in book.plans.iter().filter(|(p, _)| p.account_id == card.id) {
                 let mut due = Vec::new();
@@ -816,7 +823,28 @@ impl CardBook {
             .map_err(ApiError::internal)
     }
 
-    /// What is left to pay on `today` of an account's statements up to `cycle` (DEC-133).
+    /// What an account's statements before `next` still owe on `today` (X-116).
+    fn overdue(
+        &self,
+        account: &AccountRow,
+        days: CardDays,
+        next: &Cycle,
+        today: &str,
+    ) -> Result<Option<card::Overdue>, ApiError> {
+        let currency = currency_code(&account.currency_code)?;
+        let legs = self.legs_of(&account.id, today);
+        card::overdue(
+            days,
+            next,
+            &legs,
+            &self.due_of(&account.id)?,
+            today,
+            currency,
+        )
+        .map_err(ApiError::internal)
+    }
+
+    /// What is left to pay on `today` of an account's `cycle` itself.
     fn left_to_pay(
         &self,
         account: &AccountRow,
