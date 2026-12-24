@@ -15,6 +15,7 @@ import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
 import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
+import { rulesQuery } from "@/features/recurring/queries";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -118,6 +119,9 @@ export function TransactionsPage({
   // personal account and a household one): its edit also offers the row's own accounts, so
   // they show and go back unchanged (F13). New entries keep the lens's accounts.
   const edited = dialog?.mode === "edit" ? (dialog.detail ?? null) : null;
+  // Named in the dialog when this expense becomes a refund; a failure leaves it unnamed (DEC-523).
+  const paidRuleId = edited?.recurringRuleId;
+  const rules = useQuery({ ...rulesQuery, enabled: !!paidRuleId });
   const dialogAccounts = useMemo(() => {
     if (!edited) return accountOptions;
     const own = [edited.accountId, edited.toAccountId];
@@ -391,6 +395,7 @@ export function TransactionsPage({
           categories={categories}
           budgetMode={budgetMode}
           household={household}
+          recurringName={rules.data?.find((r) => r.id === paidRuleId)?.name}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}

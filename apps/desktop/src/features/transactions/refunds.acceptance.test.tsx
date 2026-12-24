@@ -36,6 +36,7 @@ const api = vi.hoisted(() => ({
   participant: { list: vi.fn(), rename: vi.fn() },
   tx: { create: vi.fn(), get: vi.fn(), list: vi.fn(), update: vi.fn(), delete: vi.fn(), restore: vi.fn() },
   category: { tree: vi.fn() },
+  recurring: { list: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -200,6 +201,7 @@ beforeEach(() => {
   api.settings.get.mockResolvedValue({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" });
   api.split.preview.mockResolvedValue(evenTwo);
   api.participant.list.mockResolvedValue([javiera]);
+  api.recurring.list.mockResolvedValue([{ id: "r1", name: "Arriendo" }]);
   api.tx.list.mockResolvedValue({ items: [row("e1")], nextCursor: null } satisfies Page<TxRowDto>);
   api.tx.create.mockResolvedValue(detail({ id: "n1" }));
   api.tx.update.mockResolvedValue(detail());
@@ -376,6 +378,34 @@ describe("M5 F1 refunds — the dialog", () => {
     expect(d.getByText("Pagó Ana Prueba")).toHaveClass("invisible");
     toggle(refundSwitch(d));
     expect(d.getByText("Pagó Ana Prueba")).not.toHaveClass("invisible");
+  });
+
+  it("AC24 an expense that paid a recurring item: the switch says what happens to it before Guardar", async () => {
+    const LATEST = "Al marcarla como devolución, Arriendo vuelve a quedar pendiente.";
+    const d = await openEdit(detail({ recurringRuleId: "r1", refundReopensDate: true }));
+    await waitFor(() => expect(api.recurring.list).toHaveBeenCalled());
+    expect(d.queryByText(LATEST)).toBeNull();
+    toggle(refundSwitch(d));
+    expect(await d.findByText(LATEST)).toBeInTheDocument();
+    expect(refundSwitch(d)).toHaveAccessibleDescription(expect.stringContaining(LATEST));
+    toggle(refundSwitch(d));
+    expect(d.queryByText(LATEST)).toBeNull();
+    expect(api.tx.update).not.toHaveBeenCalled();
+  });
+
+  it("AC24 an older date only stops being paid, and an unnamed item reads un pago recurrente", async () => {
+    api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    const d = await openEdit(detail({ recurringRuleId: "r1", refundReopensDate: false }));
+    toggle(refundSwitch(d));
+    expect(d.getByText("Al marcarla como devolución, deja de pagar un pago recurrente.")).toBeInTheDocument();
+  });
+
+  it("AC24 an expense that pays nothing says nothing and asks for no items", async () => {
+    const d = await openEdit(detail());
+    toggle(refundSwitch(d));
+    expect(d.getByText(HINT)).toBeInTheDocument();
+    expect(d.queryByText(/pendiente|deja de pagar/)).toBeNull();
+    expect(api.recurring.list).not.toHaveBeenCalled();
   });
 
   it("AC25 another type hides the switch and sends its own input; back on Gasto it is as it was", async () => {

@@ -129,6 +129,8 @@ export interface TxDialogProps {
    * Atribuir a. Omitted, the dialog has none of them (M1–M4 callers).
    */
   household?: HouseholdState;
+  /** The name of the recurring item `initial` pays, once loaded (pages/transactions.md "M5: refunds"). */
+  recurringName?: string;
   /** `split_preview`, for the "Partes" region; the real command by default. */
   previewSplit?: (input: SplitPreviewInput) => Promise<SplitPreviewDto>;
 }
@@ -359,6 +361,7 @@ function TxForm({
   budgetMode,
   previewInstallments = askPreview,
   household,
+  recurringName,
   previewSplit = askSplitPreview,
   onBusy,
   onRefund,
@@ -649,6 +652,7 @@ function TxForm({
   const refundNotes = [
     refund && "tx-refund-hint",
     refund && refundClearedAttribution && "tx-refund-attribution",
+    refund && initial?.recurringRuleId && "tx-refund-recurring",
     refundUnshareable && "tx-refund-error",
   ].filter(Boolean);
   // Under Monto, in its column: Tab goes Monto → the switch → Fecha (transactions.md "M5: refunds").
@@ -674,6 +678,13 @@ function TxForm({
       {refund && refundClearedAttribution && (
         <p id="tx-refund-attribution" className="text-muted-foreground text-xs">
           {t("tx.refund.clearsAttribution")}
+        </p>
+      )}
+      {refund && initial?.recurringRuleId && (
+        <p id="tx-refund-recurring" className="text-muted-foreground text-xs">
+          {t(initial.refundReopensDate ? "tx.refund.reopensRecurring" : "tx.refund.stopsPaying", {
+            name: recurringName ?? t("tx.refund.someRecurring"),
+          })}
         </p>
       )}
       {refundUnshareable && (
