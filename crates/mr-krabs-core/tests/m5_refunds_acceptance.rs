@@ -570,6 +570,11 @@ fn ac9_a_refund_stops_paying_a_bill_and_reopens_only_its_latest_date() {
     let december = post(&mut env, "2026-12-05", "2027-01-08");
     assert_eq!(next(&mut env), "2027-01-05");
 
+    // The detail says beforehand which of the two a refund would do.
+    for (id, reopens) in [(&october, false), (&november, false), (&december, true)] {
+        assert_eq!(env.get(id)["refundReopensDate"], reopens, "{id}");
+    }
+
     let as_refund = refund(&checking, "12.000");
     // An older date: the entry stops paying, the item stays where it was.
     let older = env.update(&october, as_refund.clone());
@@ -579,6 +584,7 @@ fn ac9_a_refund_stops_paying_a_bill_and_reopens_only_its_latest_date() {
     // The latest one: its date is unpaid again.
     let latest = env.update(&december, as_refund.clone());
     assert_eq!(latest["recurringRuleId"], Value::Null);
+    assert_eq!(latest["refundReopensDate"], false);
     assert_eq!(next(&mut env), "2026-12-05");
     // Already a refund: saving it again moves nothing.
     env.update(&december, as_refund);

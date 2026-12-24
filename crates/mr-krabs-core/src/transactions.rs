@@ -232,11 +232,8 @@ impl App {
             let (rule_id, link) = match recurring_link(&input).map(|l| l.rule_id.clone()) {
                 // A refund pays nothing; the date an expense paid may come back (DEC-523).
                 None if matches!(input, NewTxInput::Refund(_)) => {
-                    let reopened = match self.kind_of(&entry, &legs)? {
-                        TxKind::Expense => self.reopen_write(&entry)?,
-                        _ => None,
-                    };
-                    (None, reopened)
+                    let kind = self.kind_of(&entry, &legs)?;
+                    (None, self.reopen_write(&entry, kind)?)
                 }
                 None => (current, None),
                 Some(None) => (None, None),
@@ -985,6 +982,7 @@ impl App {
                 split: None,
                 is_settlement: false,
                 reimbursed_participant_id: None,
+                refund_reopens_date: false,
             });
         }
         let legs = self.folded(&legs)?;
@@ -1002,6 +1000,7 @@ impl App {
             abs(account.posting.amount)?
         };
         let reimbursed_participant_id = self.reimbursed_participant(&entry.id)?;
+        let refund_reopens_date = self.reopen_write(&entry, kind)?.is_some();
         Ok(TxDetailDto {
             id: entry.id,
             kind,
@@ -1028,6 +1027,7 @@ impl App {
             split,
             is_settlement: entry.kind == SETTLEMENT,
             reimbursed_participant_id,
+            refund_reopens_date,
         })
     }
 

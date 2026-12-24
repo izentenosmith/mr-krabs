@@ -824,7 +824,14 @@ impl App {
     /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
     /// Which date an entry paid is worked out from its own date, as `last_paid` does. One dated
     /// on or after the next date paid late, so it counts for the date before.
-    pub(crate) fn reopen_write(&self, entry: &EntryRow) -> Result<Option<RuleWrite>, ApiError> {
+    pub(crate) fn reopen_write(
+        &self,
+        entry: &EntryRow,
+        kind: TxKind,
+    ) -> Result<Option<RuleWrite>, ApiError> {
+        if kind != TxKind::Expense {
+            return Ok(None);
+        }
         let Some(rule_id) = self.live_link(entry)? else {
             return Ok(None);
         };

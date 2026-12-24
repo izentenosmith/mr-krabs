@@ -380,6 +380,7 @@ impl App {
             )?,
             is_settlement: false,
             reimbursed_participant_id: None,
+            refund_reopens_date: false,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),
