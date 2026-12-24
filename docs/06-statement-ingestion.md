@@ -77,7 +77,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 
 ## Owner, sharing and what syncs
 
-- The owner comes from the account. Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513). Selected ones can be shared during the review (DEC-502).
+- The owner comes from the account. Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513). Selected ones can be shared during the review (DEC-502). Changing what to do with a row never loses a split the user set; only a correction drops it, and says so.
 - Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". One made from a personal account, or that names a private one, starts as "Solo en este Mac", and choosing "Hogar" warns; for a format, whenever it remembers any name (DEC-509). A "Hogar" profile does not remember the names of an import whose account is not fully shared: they serve that import only. Names are remembered at Commit, by the account the import has then. The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
 ## The household workbook (DEC-503)

@@ -485,14 +485,16 @@ movimiento nuevo"; they are drawn here to place them.
   shows "—" and the total line reads "Cada movimiento se reparte por separado." `split_preview` is not asked.
 - Only new expenses paid from a personal account can be shared, purchases in cuotas ("Crear la compra", "Crear las cuotas que faltan")
   included. Those can be shared between the two members only (docs/04): their editor does not show "Agregar a alguien", nor does the
-  one for several rows when any is a purchase in cuotas. A row shared with someone else that becomes one loses its split. In a selection the others are left as they
+  one for several rows when any is a purchase in cuotas. A row shared with someone else that becomes one can't use its split (below). In a selection the others are left as they
   were and the toast counts them: "Compartidos {n}. {m} quedaron igual: solo se comparten gastos nuevos de una cuenta
   personal."
   None shared: "No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal."
 - **Who paid** each one is its account's owner. With rows of both members' accounts the editor shows "Pagó" as "Según la cuenta de
   cada fila" and lists the members in the household's order. It opens on "Partes iguales" with both members, whatever the rows had.
   "Dejar de compartir" shows when any selected row is shared.
-- A shared row later omitted, merged or made a transfer loses its split; going back to "Nuevo" starts unshared, unless it pays a shared recurring item (above).
+- **Changing what to do with a row never loses a split the user set; only a correction drops it, and says so.** While the row can't use it (omitted, merged, a transfer, or a purchase in
+  cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
+  comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una
   cuenta personal."; a merged row keeps the split it has.
 
