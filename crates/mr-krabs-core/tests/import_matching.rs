@@ -641,6 +641,32 @@ fn a_workbook_takes_part_only_with_what_it_will_import() {
     assert_eq!(m.candidates[0].taken, None);
 }
 
+/// N-525: a savings label makes its rows transfers, so only what is recorded is offered.
+#[test]
+fn a_workbooks_savings_row_is_only_compared_with_what_is_recorded() {
+    let env = Env::new("savings-label");
+    let row = env.put("book", "checking", "2026-11-12", "AHORRO", -7_000);
+    env.put("file", "savings", "2026-11-12", "AHORRO", 7_000);
+    env.sql(
+        "UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1 \
+             WHERE batch_id = 'book'; \
+         UPDATE import_row SET sheet_part = 'savings', source_category = 'Fondo' \
+             WHERE batch_id = 'book'; \
+         INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) \
+             VALUES ('book','fondo','savings','Fondo','expense');",
+    );
+    assert_eq!(
+        env.matches()[&row].candidates.len(),
+        1,
+        "not a savings label yet"
+    );
+    env.sql("UPDATE import_label SET kind = 'savings'");
+    let m = &env.matches()[&row];
+    assert_eq!((m.proposal.clone(), m.candidates.len()), (create(), 0));
+    env.record("e", "checking", "2026-11-12", "Ahorro", -7_000);
+    assert_eq!(env.matches()[&row].proposal, merge("e"));
+}
+
 #[test]
 fn ac24_logs_errors_and_debug_output_have_no_text_or_amount() {
     #[derive(Clone, Default)]

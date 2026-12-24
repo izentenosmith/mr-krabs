@@ -45,6 +45,9 @@ pub struct Line {
     pub installment: Option<(u8, u8)>,
     /// From the file, a rule or the user; a suggestion doesn't count.
     pub has_category: bool,
+    /// A workbook's savings row: its label already makes it a transfer, so all that matters is
+    /// whether it is recorded (N-525).
+    pub is_savings: bool,
     pub seen: Option<Seen>,
     /// Set once the user decided the row.
     pub held: Option<Held>,
@@ -357,7 +360,8 @@ impl Review<'_> {
             all.truncate(MAX_CANDIDATES);
             // Only a line that is nothing else can pay an item (N-508).
             let l = self.lines[i];
-            if all.is_empty() && !l.is_skipped() && self.propose_unmatched(l) == NEW {
+            let is_open = !l.is_skipped() && !l.is_savings;
+            if all.is_empty() && is_open && self.propose_unmatched(l) == NEW {
                 *all = self.find_items(i);
             }
         }
@@ -407,6 +411,10 @@ impl Review<'_> {
             .collect();
         // Both lists come by distance, date and id, and the sort keeps that order.
         recorded.sort_by_key(|(days, f)| (std::cmp::Reverse(f.score), *days));
+        let recorded = recorded.into_iter().map(|(_, f)| f).take(MAX_CANDIDATES);
+        if l.is_savings {
+            return recorded.collect();
+        }
         let staged = self.index.staged(l).into_iter().map(|s| Found {
             what: What::Staged(s),
             score: None,
@@ -417,13 +425,7 @@ impl Review<'_> {
             score: None,
             taken: self.choices.conversion(e, l).map(TakenBy::Row),
         });
-        recorded
-            .into_iter()
-            .map(|(_, f)| f)
-            .take(MAX_CANDIDATES)
-            .chain(staged)
-            .chain(convertible)
-            .collect()
+        recorded.chain(staged).chain(convertible).collect()
     }
 
     /// The recorded cuotas with the line's numbers, those that share a word first (DEC-523).

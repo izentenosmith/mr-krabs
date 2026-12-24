@@ -56,6 +56,7 @@ fn line(account: &str, row: i64, date: u32, text: &str, amount: i64) -> Line {
         text: text.into(),
         installment: None,
         has_category: false,
+        is_savings: false,
         seen: None,
         held: None,
     }
@@ -1182,4 +1183,31 @@ fn f17_a_line_left_to_the_user_does_not_take_an_item_from_another() {
     );
     assert_eq!(m["checking-1"].proposal, choose());
     assert_eq!(m["checking-2"].proposal, pays("rent"));
+}
+
+/// N-525: the workbook's label makes it a transfer, so nothing else is offered.
+#[test]
+fn f10_a_savings_row_is_only_compared_with_what_is_recorded() {
+    let saved = || Line {
+        is_savings: true,
+        ..traspaso(CHECKING, 1, 12, -7_000)
+    };
+    let recorded = transfer("t", CHECKING, SAVINGS, 12, "Traspaso", 7_000);
+    assert_eq!(only(saved(), vec![recorded]).proposal, merge("t"));
+    let pot = UnpaidItem {
+        due: day(12),
+        ..item("pot", "Traspaso", Some(Expectation::Exact(7_000)))
+    };
+    let m = run_with(
+        vec![saved(), traspaso(SAVINGS, 1, 12, 7_000)],
+        vec![entry("e", SAVINGS, 12, "Traspaso", 7_000)],
+        vec![],
+        vec![pot],
+    );
+    assert_eq!(targets(&m["checking-1"]), []);
+    assert_eq!(m["checking-1"].proposal, create());
+    // The savings account's own line is not new on its own: the workbook may be about it.
+    let m = run(vec![saved(), traspaso(SAVINGS, 1, 12, 7_000)], vec![]);
+    assert_eq!(targets(&m["savings-1"]), [staged("checking-1")]);
+    assert_eq!(m["savings-1"].proposal, choose());
 }

@@ -205,10 +205,14 @@ impl App {
             let Some(account) = account.filter(|a| accounts.contains_key(a)) else {
                 continue;
             };
+            let is_savings = label.is_some_and(|l| l.kind == "savings");
             // One date that can't be read doesn't stop the other rows. It is not repeated: it may
             // come from the file.
             if let Ok(date) = row.txn_date.parse() {
-                lines.push(line(row, account, date)?);
+                lines.push(Line {
+                    is_savings,
+                    ..line(row, account, date)?
+                });
             }
         }
         Ok(lines)
@@ -328,6 +332,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
         row_no: row.row_no,
         account_id,
         text: row.description,
+        is_savings: false,
         seen: None,
         held,
     })
