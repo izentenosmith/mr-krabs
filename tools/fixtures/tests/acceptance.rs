@@ -1,0 +1,1017 @@
+//! Acceptance tests for G1 (REQ-502), one per criterion of `.workflow/brief.md`, through
+//! `mrk-fixtures`' public API only.
+
+mod support;
+
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use calamine::Reader;
+use mrk_fixtures::layouts::{STATEMENTS, WORKBOOKS};
+use mrk_fixtures::*;
+use pretty_assertions::assert_eq;
+use support::*;
+
+const MIB: u64 = 1024 * 1024;
+/// Too large to unpack in memory here; covered by `ac15`.
+const BOMBS: [&str; 2] = ["over-100mb-unpacked-xlsx", "false-size-xlsx"];
+
+fn is_xlsx(layout: &StatementLayout) -> bool {
+    matches!(layout.format, Format::Xlsx { .. })
+}
+
+fn encoding(layout: &StatementLayout) -> Option<Encoding> {
+    match layout.format {
+        Format::Csv { encoding, .. } => Some(encoding),
+        Format::Xlsx { .. } => None,
+    }
+}
+
+// AC1 — tracer bullet: a CSV account statement says exactly what is expected of it.
+#[test]
+fn ac01_csv_statement_holds_its_expected_rows() {
+    let file = fixture("account-csv");
+    let layout = statement_layout(&file);
+    assert_eq!(encoding(layout), Some(Encoding::Utf8));
+    let rows = expected_rows(&file);
+    assert!(rows.len() >= 20, "only {} rows", rows.len());
+    assert!(rows.iter().any(|r| r.amount_minor > Some(0)));
+    assert!(rows.iter().any(|r| r.amount_minor < Some(0)));
+    assert_reads_back(layout, &file.bytes(), rows);
+}
+
+// AC2 — repeatable from a seed, on every machine.
+#[test]
+fn ac02_same_seed_same_bytes() {
+    let (first, second) = (catalogue(SEED), catalogue(SEED));
+    let names: BTreeSet<_> = first.iter().map(|f| f.name).collect();
+    assert_eq!(names.len(), first.len(), "names are unique");
+
+    let mut listing = String::new();
+    for (a, b) in first.iter().zip(&second) {
+        assert_eq!((a.name, &a.expected), (b.name, &b.expected));
+        let bytes = a.bytes();
+        assert!(bytes == b.bytes(), "{} differs between two runs", a.name);
+        assert!(!a.purpose.is_empty(), "{} has no purpose", a.name);
+        listing.push_str(&format!(
+            "{} | {} | {} bytes | {:08x} | {}\n",
+            a.name,
+            a.file_name,
+            bytes.len(),
+            crc32fast::hash(&bytes),
+            a.purpose
+        ));
+    }
+    assert_ne!(
+        movements(SEED, 50, Currency::CLP),
+        movements(SEED + 1, 50, Currency::CLP)
+    );
+    let other = catalogue(SEED + 1);
+    let account = other.iter().find(|f| f.name == "account-csv").unwrap();
+    assert!(account.bytes() != fixture("account-csv").bytes());
+    insta::assert_snapshot!("catalogue", listing);
+}
+
+// AC3 — one signed amount, cargo/abono and an unsigned card column say the same.
+#[test]
+fn ac03_the_same_movements_in_each_amount_style() {
+    let movements = movements(SEED, 40, Currency::CLP);
+    let mut styles = [false; 3];
+    for (name, layout) in STATEMENTS {
+        if layout.currency != Currency::CLP {
+            continue;
+        }
+        let style = match (
+            column(layout, |h| h == Holds::Amount(ChargeSign::Negative)),
+            column(layout, |h| h == Holds::Amount(ChargeSign::Positive)),
+            column(layout, |h| h == Holds::Charge),
+            column(layout, |h| h == Holds::Credit),
+        ) {
+            (Some(_), None, None, None) => 0,
+            (None, None, Some(_), Some(_)) => 1,
+            (None, Some(_), None, None) => 2,
+            other => panic!("{name} mixes amount columns: {other:?}"),
+        };
+        styles[style] = true;
+        let file = statement(layout, &movements);
+        let read = read_statement(layout, &file.bytes, &file.rows);
+        assert_eq!(read, seen_through(layout, &movements), "{name}");
+    }
+    assert_eq!(styles, [true; 3], "signed, cargo/abono, unsigned charges");
+}
+
+// AC4 — the layouts between them cover what the reader has to handle.
+#[test]
+fn ac04_layouts_cover_the_variations() {
+    let all: Vec<&StatementLayout> = STATEMENTS.iter().map(|(_, l)| *l).collect();
+    let some = |what: &str, test: &dyn Fn(&StatementLayout) -> bool| {
+        assert!(all.iter().any(|l| test(l)), "no layout with {what}");
+    };
+    some("lines above the titles", &|l| {
+        l.above.len() > 1 && l.above.iter().any(|line| line.is_empty()) && l.has_titles
+    });
+    some("no titles", &|l| !l.has_titles);
+    some("the text before the date", &|l| {
+        column(l, |h| h == Holds::Text) < column(l, |h| h == Holds::Date)
+    });
+    for wanted in [';', ',', '\t', '|'] {
+        some(
+            &format!("separator {wanted:?}"),
+            &|l| matches!(l.format, Format::Csv { separator, .. } if separator == wanted),
+        );
+    }
+    some("a decimal comma", &|l| l.decimal == ',');
+    some("a decimal point", &|l| l.decimal == '.');
+    some("thousands points", &|l| l.thousands == Some('.'));
+    some("no thousands marks", &|l| l.thousands.is_none());
+    for wanted in [
+        DateStyle::DayMonthYear,
+        DateStyle::MonthDayYear,
+        DateStyle::YearMonthDay,
+    ] {
+        some(&format!("{wanted:?}"), &|l| l.date == wanted);
+    }
+    for wanted in [Holds::Balance, Holds::Category, Holds::Installment] {
+        some(&format!("{wanted:?}"), &|l| {
+            column(l, |h| h == wanted).is_some()
+        });
+    }
+    for wanted in [InstallmentStyle::Short, InstallmentStyle::Long] {
+        some(&format!("{wanted:?} cuotas"), &|l| {
+            l.installments == wanted && column(l, |h| h == Holds::Installment).is_some()
+        });
+    }
+    some("a footer text", &|l| {
+        l.below.iter().any(|f| matches!(f, FooterLine::Text(_)))
+    });
+    some("a total line", &|l| {
+        l.below.iter().any(|f| matches!(f, FooterLine::Totals(_)))
+    });
+    some("dollars", &|l| l.currency == Currency::USD);
+
+    // Every layout reads back, with texts that need quoting and amounts with cents.
+    for (name, layout) in STATEMENTS {
+        let movements = movements(SEED, 60, layout.currency);
+        for needle in ['"', '\n', ';', ',', '\t', '|', 'ñ', '€'] {
+            assert!(
+                movements.iter().any(|m| m.text.contains(needle)),
+                "no text with {needle:?}"
+            );
+        }
+        if layout.currency == Currency::USD {
+            assert!(movements.iter().any(|m| m.amount_minor % 100 != 0));
+        }
+        let file = statement(layout, &movements);
+        let read = read_statement(layout, &file.bytes, &file.rows);
+        assert_eq!(read, seen_through(layout, &movements), "{name}");
+        // The footer's totals are there to be mistaken for a movement.
+        let lines = lines(layout, &file.bytes);
+        for (line, footer) in lines[lines.len() - layout.below.len()..]
+            .iter()
+            .zip(layout.below)
+        {
+            if let FooterLine::Totals(label) = footer {
+                assert!(line.iter().any(|c| c.text() == *label));
+                assert!(line.iter().any(|c| minor(layout, c).is_some()));
+            }
+        }
+    }
+}
+
+// AC5 — the same statement in each encoding.
+#[test]
+fn ac05_the_same_statement_in_each_encoding() {
+    let files = ["account-csv", "account-bom-csv", "account-windows-1252-csv"].map(fixture);
+    let wanted = [Encoding::Utf8, Encoding::Utf8Bom, Encoding::Windows1252];
+    for (file, wanted) in files.iter().zip(wanted) {
+        let layout = statement_layout(file);
+        assert_eq!(encoding(layout), Some(wanted), "{}", file.name);
+        assert_eq!(expected_rows(file), expected_rows(&files[0]));
+        assert_reads_back(layout, &file.bytes(), expected_rows(file));
+    }
+    let texts: String = expected_rows(&files[0]).iter().map(|r| &*r.text).collect();
+    for needle in ['ñ', 'á', '€'] {
+        assert!(texts.contains(needle), "no {needle}");
+    }
+    assert!(String::from_utf8(files[2].bytes()).is_err());
+}
+
+// AC6 — the same statement as XLSX, read by calamine.
+#[test]
+fn ac06_xlsx_reads_back_like_its_csv() {
+    let csv = fixture("account-csv");
+    let mut date_cells = Vec::new();
+    for name in [
+        "account-xlsx",
+        "account-text-dates-xlsx",
+        "account-1904-xlsx",
+    ] {
+        let file = fixture(name);
+        let layout = statement_layout(&file);
+        let Format::Xlsx { sheet, dates } = layout.format else {
+            panic!("{name} is not an XLSX");
+        };
+        date_cells.push(dates);
+        let bytes = file.bytes();
+        assert_reads_back(layout, &bytes, expected_rows(&file));
+        let said = |f: &Fixture| -> Vec<_> {
+            expected_rows(f)
+                .iter()
+                .map(|r| (r.date, r.text.clone(), r.amount_minor))
+                .collect()
+        };
+        assert_eq!(said(&file), said(&csv), "{name}");
+
+        let rows = sheet_rows(&bytes, sheet);
+        let date = column(layout, |h| h == Holds::Date);
+        for expected in expected_rows(&file) {
+            let line = &rows[expected.row as usize - 1];
+            assert_eq!(
+                matches!(cell_at(line, date), Cell::Date(_)),
+                dates != DateCells::Text
+            );
+            let amounts = layout.columns.iter().zip(line).filter(|(c, cell)| {
+                matches!(c.holds, Holds::Amount(_) | Holds::Charge | Holds::Credit)
+                    && !cell.is_empty()
+            });
+            for (_, cell) in amounts {
+                assert!(matches!(cell, Cell::Number(_)), "{name}: {cell:?}");
+            }
+        }
+    }
+    assert_eq!(
+        date_cells,
+        [DateCells::From1900, DateCells::Text, DateCells::From1904]
+    );
+}
+
+// AC7 — a new layout is a value: this one exists only here.
+#[test]
+fn ac07_a_layout_defined_outside_the_crate_works() {
+    const HERE: StatementLayout = StatementLayout {
+        format: Format::Csv {
+            separator: '|',
+            encoding: Encoding::Windows1252,
+        },
+        currency: Currency::USD,
+        above: &[
+            &["Movimientos de prueba"],
+            &[],
+            &["Titular", "Persona Ficticia"],
+        ],
+        has_titles: true,
+        columns: &[
+            Column {
+                title: "Saldo",
+                holds: Holds::Balance,
+            },
+            Column {
+                title: "Abono",
+                holds: Holds::Credit,
+            },
+            Column {
+                title: "Sucursal",
+                holds: Holds::Other("Central"),
+            },
+            Column {
+                title: "Glosa",
+                holds: Holds::Text,
+            },
+            Column {
+                title: "Cargo",
+                holds: Holds::Charge,
+            },
+            Column {
+                title: "Día",
+                holds: Holds::Date,
+            },
+        ],
+        decimal: ',',
+        thousands: Some('.'),
+        date: DateStyle::MonthDayYear,
+        installments: InstallmentStyle::Short,
+        below: &[FooterLine::Totals("Totales"), FooterLine::Text(&["Fin"])],
+    };
+    let movements = movements(SEED, 30, Currency::USD);
+    let file = statement(&HERE, &movements);
+    let read = read_statement(&HERE, &file.bytes, &file.rows);
+    assert_eq!(read, seen_through(&HERE, &movements));
+    let first = &lines(&HERE, &file.bytes)[4];
+    assert_eq!(first[2], Cell::Text("Central".into()));
+}
+
+/// Reads a workbook by its documented layout: actual and planned amounts, and the totals of
+/// actual amounts that don't match.
+fn read_workbook(layout: &WorkbookLayout, bytes: &[u8]) -> WorkbookContent {
+    let mut content = WorkbookContent::default();
+    let amount = |cell: &Cell| -> Option<i64> {
+        match cell {
+            Cell::Empty => None,
+            Cell::Number(text) => Some(text.parse().expect("whole pesos")),
+            other => panic!("not an amount: {other:?}"),
+        }
+    };
+    // Calls `each(part, label or None for the total, cells)` for every row of every part.
+    let walk = |sheet: &str, each: &mut dyn FnMut(Part, Option<&'static str>, &[Cell])| {
+        let rows = sheet_rows(bytes, sheet);
+        let mut next = rows.iter();
+        for part in layout.parts {
+            assert!(
+                next.any(|r| r[0].text() == part.title),
+                "{sheet}: no {}",
+                part.title
+            );
+            for label in part.labels {
+                let row = next.next().expect("a label row");
+                assert_eq!(row[0].text(), *label, "{sheet}");
+                each(part.part, Some(label), &row[1..]);
+            }
+            let row = next.next().expect("a total row");
+            assert_eq!(row[0].text(), part.total, "{sheet}");
+            each(part.part, None, &row[1..]);
+        }
+    };
+    let get = |cells: &[Cell], index: usize| cells.get(index).and_then(&amount);
+    match layout.months {
+        Months::SheetEach { sheets, summary } => {
+            for (month, sheet) in (1i8..).zip(sheets) {
+                let mut sum = 0;
+                walk(sheet, &mut |part, label, cells| match label {
+                    Some(label) => {
+                        let mut row_sum = 0;
+                        for day in 1i8..=31 {
+                            if let Some(amount_minor) = get(cells, day as usize - 1) {
+                                row_sum += amount_minor;
+                                content.actual.push(ActualAmount {
+                                    part,
+                                    label,
+                                    month,
+                                    day: Some(day),
+                                    amount_minor,
+                                });
+                            }
+                        }
+                        assert_eq!(get(cells, 31).unwrap_or(0), row_sum, "{sheet} {label}");
+                        sum += row_sum;
+                    }
+                    None => {
+                        if get(cells, 31) != Some(sum) {
+                            content.wrong_totals.push(WrongTotal { part, month });
+                        }
+                        sum = 0;
+                    }
+                });
+            }
+            walk(summary, &mut |part, label, cells| {
+                let Some(label) = label else { return };
+                for month in 1i8..=12 {
+                    if let Some(amount_minor) = get(cells, month as usize - 1) {
+                        content.planned.push(PlannedAmount {
+                            part,
+                            label,
+                            month,
+                            amount_minor,
+                        });
+                    }
+                }
+            });
+        }
+        Months::Columns { sheet } => {
+            let mut sums = [0; 12];
+            walk(sheet, &mut |part, label, cells| {
+                for month in 1i8..=12 {
+                    let index = month as usize - 1;
+                    let actual = get(cells, 2 * index + 1);
+                    let Some(label) = label else {
+                        if actual != Some(std::mem::take(&mut sums[index])) {
+                            content.wrong_totals.push(WrongTotal { part, month });
+                        }
+                        continue;
+                    };
+                    if let Some(amount_minor) = get(cells, 2 * index) {
+                        content.planned.push(PlannedAmount {
+                            part,
+                            label,
+                            month,
+                            amount_minor,
+                        });
+                    }
+                    if let Some(amount_minor) = actual {
+                        sums[index] += amount_minor;
+                        content.actual.push(ActualAmount {
+                            part,
+                            label,
+                            month,
+                            day: None,
+                            amount_minor,
+                        });
+                    }
+                }
+            });
+        }
+    }
+    content
+}
+
+fn check_workbook(name: &str) -> &'static WorkbookLayout {
+    let file = fixture(name);
+    let Layout::Workbook(layout) = file.layout else {
+        panic!("{name} is not a workbook");
+    };
+    let Expected::Workbook(mut wanted) = file.expected.clone() else {
+        panic!("{name} expects {:?}", file.expected);
+    };
+    let mut read = read_workbook(layout, &file.bytes());
+    for content in [&mut wanted, &mut read] {
+        content
+            .actual
+            .sort_by_key(|a| (a.part as u8, a.label, a.month, a.day));
+        content
+            .planned
+            .sort_by_key(|p| (p.part as u8, p.label, p.month));
+        content
+            .wrong_totals
+            .sort_by_key(|w| (w.part as u8, w.month));
+    }
+    assert_eq!(read, wanted);
+    assert_eq!(wanted.wrong_totals.len(), 1, "one total that doesn't match");
+    for part in [Part::Income, Part::Expense, Part::Savings] {
+        assert!(wanted.actual.iter().any(|a| a.part == part), "{part:?}");
+        assert!(wanted.planned.iter().any(|p| p.part == part), "{part:?}");
+    }
+    let labels = |part: Part| -> BTreeSet<&str> {
+        let used = wanted.actual.iter().filter(|a| a.part == part);
+        used.map(|a| a.label).collect()
+    };
+    assert!(
+        !labels(Part::Income).is_disjoint(&labels(Part::Expense)),
+        "one label under income and under expenses"
+    );
+    assert!(WORKBOOKS.iter().any(|(_, l)| *l == layout));
+    layout
+}
+
+// AC8 — a sheet per month, with planned amounts in a summary.
+#[test]
+fn ac08_workbook_with_a_sheet_per_month() {
+    let layout = check_workbook("workbook-sheet-per-month-xlsx");
+    assert!(matches!(layout.months, Months::SheetEach { .. }));
+}
+
+// AC9 — months in columns, described by the same type.
+#[test]
+fn ac09_workbook_with_months_in_columns() {
+    let layout = check_workbook("workbook-months-in-columns-xlsx");
+    assert!(matches!(layout.months, Months::Columns { .. }));
+}
+
+// AC10 — a month whose files agree, with a row for each matching rule.
+#[test]
+fn ac10_the_month_holds_every_matching_case() {
+    let month = month(SEED);
+    let days = |a: Date, b: Date| (a - b).get_days().abs();
+    let recorded = |id: &str| {
+        let found = month.recorded.iter().find(|r| r.id == id);
+        found.unwrap_or_else(|| panic!("no recorded {id}"))
+    };
+    let file = |name: &str| {
+        let found = month.files.iter().position(|f| f.fixture.name == name);
+        found.unwrap_or_else(|| panic!("no file {name}"))
+    };
+    let row_of = |name: &str, row: u32| {
+        let rows = expected_rows(&month.files[file(name)].fixture).iter();
+        rows.clone().find(|r| r.row == row).expect("the other line")
+    };
+    let mut seen = BTreeSet::new();
+
+    for (index, MonthFile { account, fixture }) in month.files.iter().enumerate() {
+        let listed = support::fixture(fixture.name);
+        assert_eq!(listed.expected, fixture.expected);
+        let rows = expected_rows(fixture);
+        assert_reads_back(statement_layout(fixture), &fixture.bytes(), rows);
+
+        for row in rows {
+            let date = row.date.unwrap();
+            let amount = row.amount_minor.unwrap();
+            // DEC-501: same account, currency and signed amount, within 2 days.
+            let duplicates: Vec<&str> = month
+                .recorded
+                .iter()
+                .filter(|r| {
+                    matches!(
+                        r.kind,
+                        RecordedKind::Movement | RecordedKind::Transfer { .. }
+                    ) && r.account == *account
+                        && r.currency == row.currency
+                        && r.amount_minor == amount
+                        && days(r.date, date) <= 2
+                })
+                .map(|r| r.id)
+                .collect();
+            // DEC-504: another account, same currency, opposite amount, at most 1 day apart.
+            let other_sides: Vec<(&str, u32)> = month
+                .files
+                .iter()
+                .filter(|f| f.account != *account)
+                .flat_map(|f| {
+                    let rows = expected_rows(&f.fixture).iter();
+                    rows.map(|r| (f.fixture.name, r))
+                })
+                .filter(|(_, r)| {
+                    r.currency == row.currency
+                        && r.amount_minor == Some(-amount)
+                        && days(r.date.unwrap(), date) <= 1
+                })
+                .map(|(name, r)| (name, r.row))
+                .collect();
+            let label = format!("{} row {}: {:?}", fixture.name, row.row, row.case);
+
+            match &row.case {
+                None => {
+                    assert!(duplicates.is_empty(), "{label} matches {duplicates:?}");
+                    assert!(other_sides.is_empty(), "{label} matches {other_sides:?}");
+                }
+                Some(Case::Duplicate { recorded }) => {
+                    assert_eq!(duplicates, [*recorded], "{label}");
+                    seen.insert("duplicate");
+                }
+                Some(Case::Ambiguous { recorded }) => {
+                    let wanted: BTreeSet<_> = recorded.iter().copied().collect();
+                    assert_eq!(wanted.len(), 2);
+                    assert_eq!(duplicates.into_iter().collect::<BTreeSet<_>>(), wanted);
+                    seen.insert("ambiguous");
+                }
+                Some(Case::Transfer { file, row: other }) => {
+                    assert_eq!(other_sides, [(*file, *other)], "{label}");
+                    let back = Case::Transfer {
+                        file: fixture.name,
+                        row: row.row,
+                    };
+                    assert_eq!(row_of(file, *other).case, Some(back), "{label}");
+                    assert!(duplicates.is_empty(), "{label}");
+                    seen.insert("transfer");
+                }
+                Some(Case::CardPayment { recorded: None }) => {
+                    assert!(amount > 0 && other_sides.is_empty(), "{label}");
+                    seen.insert("card payment, not recorded");
+                }
+                Some(Case::CardPayment { recorded: Some(id) }) => {
+                    let transfer = recorded(id);
+                    assert_eq!(transfer.kind, RecordedKind::Transfer { to: account });
+                    assert_eq!(transfer.amount_minor, -amount, "{label}");
+                    assert_eq!(transfer.currency, row.currency, "{label}");
+                    assert!(days(transfer.date, date) <= 2, "{label}");
+                    seen.insert("card payment, recorded");
+                }
+                Some(Case::Refund) => {
+                    assert!(amount > 0, "{label}");
+                    let charge = rows
+                        .iter()
+                        .any(|r| r.amount_minor == Some(-amount) && r.date < row.date);
+                    assert!(charge, "{label}: no earlier charge");
+                    seen.insert("refund");
+                }
+                Some(Case::FirstInstallment) => {
+                    assert_eq!(row.installment.unwrap().number, 1, "{label}");
+                    assert!(amount < 0 && row.installment.unwrap().of > 1, "{label}");
+                    seen.insert("cuota 1");
+                }
+                Some(Case::LaterInstallment) => {
+                    let Installment { number, of } = row.installment.unwrap();
+                    assert!(amount < 0 && number > 1 && number <= of, "{label}");
+                    seen.insert("later cuota");
+                }
+                Some(Case::RecordedInstallment { recorded: id }) => {
+                    let purchase = recorded(id);
+                    let Installment { number, of } = row.installment.unwrap();
+                    assert_eq!(purchase.kind, RecordedKind::Purchase { installments: of });
+                    assert_eq!(purchase.account, *account, "{label}");
+                    assert_eq!(purchase.amount_minor, amount * i64::from(of), "{label}");
+                    assert!(purchase.date <= date && number <= of, "{label}");
+                    seen.insert("recorded cuota");
+                }
+                Some(Case::Recurring { recorded: id }) => {
+                    let item = recorded(id);
+                    assert_eq!(item.kind, RecordedKind::UnpaidRecurring);
+                    assert_eq!((item.account, item.amount_minor), (*account, amount));
+                    assert!(days(item.date, date) <= 2, "{label}");
+                    seen.insert("recurring");
+                }
+                Some(Case::AlreadyImported { file: name, row: n }) => {
+                    let earlier = file(name);
+                    assert!(earlier < index && month.files[earlier].account == *account);
+                    let line = row_of(name, *n);
+                    let said = |r: &ExpectedRow| (r.date, r.text.clone(), r.amount_minor);
+                    assert_eq!(said(line), said(row), "{label}");
+                    seen.insert("already imported");
+                }
+            }
+        }
+    }
+    let wanted = [
+        "duplicate",
+        "ambiguous",
+        "transfer",
+        "card payment, recorded",
+        "card payment, not recorded",
+        "refund",
+        "cuota 1",
+        "later cuota",
+        "recorded cuota",
+        "recurring",
+        "already imported",
+    ];
+    assert_eq!(seen, BTreeSet::from(wanted));
+}
+
+// AC11 — files of the exact size asked for.
+#[test]
+fn ac11_sized_files_are_exact() {
+    for count in [500, 20_000] {
+        for file in [
+            sized::csv_of_movements(SEED, count),
+            sized::xlsx_of_movements(SEED, count),
+        ] {
+            assert_eq!(file.rows.len(), count);
+            assert!(file.rows.iter().all(|r| r.issues.is_empty()));
+            assert!((file.bytes.len() as u64) < 10_000_000);
+        }
+    }
+    // Read back in full at the smaller size, with the layouts the catalogue lists for them.
+    for (name, file) in [
+        ("rows-500-csv", sized::csv_of_movements(SEED, 500)),
+        ("rows-500-xlsx", sized::xlsx_of_movements(SEED, 500)),
+    ] {
+        assert_reads_back(statement_layout(&fixture(name)), &file.bytes, &file.rows);
+    }
+    for size in [10_000, 10_001, 1_000_000, 10_000_000, 10_485_761] {
+        let bytes = sized::csv_of_bytes(SEED, size);
+        assert_eq!(bytes.len(), size);
+        let text = String::from_utf8(bytes).expect("UTF-8");
+        assert!(text.lines().count() < 20_000);
+    }
+    for size in [10_000, 10_001, 1_000_000, 100_000_000, 104_857_601] {
+        let bytes = sized::xlsx_unpacking_to(SEED, size);
+        assert_eq!(unpacked_sizes(&bytes), (size, size));
+        assert!((bytes.len() as u64) < 10_000_000);
+    }
+    let small = sized::xlsx_unpacking_to(SEED, 1_000_000);
+    let sheet = open(&small).sheet_names()[0].clone();
+    assert!(!sheet_rows(&small, &sheet).is_empty());
+}
+
+// AC12 — bad rows are named with their issue, and the good ones are still there.
+#[test]
+fn ac12_bad_rows_are_named() {
+    let mut seen = Vec::new();
+    for name in ["bad-rows-csv", "bad-rows-cargo-abono-csv", "bad-rows-xlsx"] {
+        let file = fixture(name);
+        assert!(matches!(file.expected, Expected::RowsWithIssues(_)));
+        let layout = statement_layout(&file);
+        let rows = expected_rows(&file);
+        let bytes = file.bytes();
+        assert_reads_back(layout, &bytes, rows);
+        assert!(rows.iter().filter(|r| r.issues.is_empty()).count() >= 3);
+
+        let lines = lines(layout, &bytes);
+        for row in rows {
+            let line = &lines[row.row as usize - 1];
+            let amounts: Vec<&Cell> = layout
+                .columns
+                .iter()
+                .zip(line)
+                .filter(|(c, _)| {
+                    matches!(c.holds, Holds::Amount(_) | Holds::Charge | Holds::Credit)
+                })
+                .map(|(_, cell)| cell)
+                .collect();
+            let filled = amounts.iter().filter(|c| !c.is_empty()).count();
+            let date = cell_at(line, column(layout, |h| h == Holds::Date));
+            let cuota = cell_at(line, column(layout, |h| h == Holds::Installment));
+            for issue in &row.issues {
+                let really = match issue {
+                    RowIssue::DateUnreadable => !date.is_empty() && row.date.is_none(),
+                    RowIssue::DateMissing => date.is_empty() && row.date.is_none(),
+                    RowIssue::AmountUnreadable => filled == 1 && row.amount_minor.is_none(),
+                    RowIssue::AmountMissing => filled == 0 && row.amount_minor.is_none(),
+                    RowIssue::BothAmounts => filled == 2 && row.amount_minor.is_none(),
+                    RowIssue::InstallmentUnreadable => {
+                        !cuota.is_empty() && row.installment.is_none()
+                    }
+                    RowIssue::FormulaNoResult => {
+                        let Format::Xlsx { sheet, .. } = layout.format else {
+                            panic!("{name}: a formula in a CSV");
+                        };
+                        let formulas = open(&bytes).worksheet_formula(sheet).unwrap();
+                        let at = |c: usize| formulas.get_value((row.row - 1, c as u32));
+                        let has_formula =
+                            (0..line.len()).any(|c| at(c).is_some_and(|f| !f.is_empty()));
+                        has_formula && filled == 0 && row.amount_minor.is_none()
+                    }
+                };
+                assert!(really, "{name} row {}: {issue:?} in {line:?}", row.row);
+                if !seen.contains(issue) {
+                    seen.push(*issue);
+                }
+            }
+        }
+    }
+    assert_eq!(seen.len(), 7, "every issue appears: {seen:?}");
+}
+
+// AC13 — formulas give their saved result; text that looks like one stays text.
+#[test]
+fn ac13_formula_cells_and_text_that_looks_like_one() {
+    for name in ["formulas-xlsx", "external-link-xlsx"] {
+        let file = fixture(name);
+        let layout = statement_layout(&file);
+        let bytes = file.bytes();
+        assert_reads_back(layout, &bytes, expected_rows(&file));
+        let Format::Xlsx { sheet, .. } = layout.format else {
+            panic!("{name} is not an XLSX");
+        };
+        let formulas = open(&bytes).worksheet_formula(sheet).unwrap();
+        let formulas: Vec<&String> = formulas
+            .used_cells()
+            .map(|(_, _, f)| f)
+            .filter(|f| !f.is_empty())
+            .collect();
+        assert!(!formulas.is_empty(), "{name} has no formula");
+        if name == "external-link-xlsx" {
+            assert!(formulas.iter().any(|f| f.contains("[1]")));
+            let parts = parts(&bytes);
+            let links: Vec<_> = parts
+                .iter()
+                .filter(|(part, _)| part.starts_with("xl/externalLinks/"))
+                .collect();
+            assert!(
+                links
+                    .iter()
+                    .any(|(_, xml)| xml.contains("TargetMode=\"External\""))
+            );
+        }
+    }
+    for name in ["formula-text-csv", "formula-text-xlsx"] {
+        let file = fixture(name);
+        let bytes = file.bytes();
+        let rows = expected_rows(&file);
+        assert_reads_back(statement_layout(&file), &bytes, rows);
+        for first in ['=', '+', '-', '@'] {
+            assert!(rows.iter().any(|r| r.text.starts_with(first)), "{first}");
+        }
+        assert!(rows.iter().all(|r| r.issues.is_empty()));
+    }
+}
+
+// AC14 — a very long description, and a statement with nothing in it.
+#[test]
+fn ac14_long_text_and_no_movements() {
+    let long = fixture("long-text-csv");
+    let rows = expected_rows(&long);
+    assert_reads_back(statement_layout(&long), &long.bytes(), rows);
+    assert!(rows.iter().any(|r| r.text.chars().count() == 100_000));
+
+    let empty = fixture("no-movements-csv");
+    assert_eq!(empty.expected, Expected::Refused(Refusal::NoRows));
+    let layout = statement_layout(&empty);
+    assert!(layout.has_titles);
+    assert!(read_statement(layout, &empty.bytes(), &[]).is_empty());
+}
+
+// AC15 — files over each limit, one limit at a time.
+#[test]
+fn ac15_files_over_one_limit_each() {
+    let large = fixture("over-10mb-csv");
+    assert_eq!(large.expected, Expected::Refused(Refusal::TooLarge));
+    let bytes = large.bytes();
+    assert!(bytes.len() as u64 > 10 * MIB);
+    assert!(bytes.iter().filter(|b| **b == b'\n').count() < 20_000);
+
+    let many = fixture("over-20000-rows-csv");
+    assert_eq!(many.expected, Expected::Refused(Refusal::TooManyRows));
+    let bytes = many.bytes();
+    assert!(bytes.len() < 10_000_000);
+    let layout = statement_layout(&many);
+    let around = layout.above.len() + usize::from(layout.has_titles) + layout.below.len();
+    assert_eq!(lines(layout, &bytes).len() - around, 20_001);
+
+    for name in BOMBS {
+        let bomb = fixture(name);
+        assert_eq!(bomb.expected, Expected::Refused(Refusal::UnpacksTooLarge));
+        let bytes = bomb.bytes();
+        assert!(bytes.len() < 10_000_000, "{name}");
+        let (declared, real) = unpacked_sizes(&bytes);
+        assert!(real > 100 * MIB, "{name} unpacks to {real}");
+        if name == "false-size-xlsx" {
+            assert!(declared < 1_000_000, "{name} declares {declared}");
+        } else {
+            assert_eq!(declared, real, "{name}");
+        }
+    }
+}
+
+// AC16 — damaged and mistyped files, each really damaged in the way it says.
+#[test]
+fn ac16_damaged_and_mistyped_files() {
+    const OLD_OFFICE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    let refused = |name: &str, extension: &str, reason: Refusal| {
+        let file = fixture(name);
+        assert_eq!(file.expected, Expected::Refused(reason), "{name}");
+        assert!(file.file_name.ends_with(extension), "{}", file.file_name);
+        file.bytes()
+    };
+    let sheet_part = |bytes: &[u8]| {
+        let parts = parts(bytes);
+        let found = parts
+            .into_iter()
+            .find(|(name, _)| name.starts_with("xl/worksheets/"));
+        found.expect("a sheet").1
+    };
+
+    let cut = refused("truncated-xlsx", ".xlsx", Refusal::Damaged);
+    assert!(cut.starts_with(b"PK"));
+    assert!(::zip::ZipArchive::new(std::io::Cursor::new(&cut)).is_err());
+
+    let checksum = refused("wrong-checksum-xlsx", ".xlsx", Refusal::Damaged);
+    let mut archive = zip(&checksum);
+    let failed = (0..archive.len()).any(|index| {
+        let mut part = archive.by_index(index).unwrap();
+        part.read_to_end(&mut Vec::new()).is_err()
+    });
+    assert!(failed, "every checksum is right");
+
+    let broken = refused("broken-sheet-xlsx", ".xlsx", Refusal::Damaged);
+    assert!(!sheet_part(&broken).trim_end().ends_with("</worksheet>"));
+
+    let missing = refused("missing-sheet-xlsx", ".xlsx", Refusal::Damaged);
+    let names: Vec<String> = parts(&missing).into_iter().map(|(name, _)| name).collect();
+    assert!(names.iter().any(|n| n == "xl/workbook.xml"));
+    assert!(!names.iter().any(|n| n.starts_with("xl/worksheets/")));
+    assert!(!open(&missing).sheet_names().is_empty());
+
+    let doctype = refused("doctype-xlsx", ".xlsx", Refusal::Damaged);
+    let sheet = sheet_part(&doctype);
+    assert!(sheet.contains("<!DOCTYPE") && sheet.matches("<!ENTITY").count() >= 5);
+
+    let text = refused("text-named-xlsx", ".xlsx", Refusal::TypeMismatch);
+    assert!(String::from_utf8(text).is_ok_and(|t| t.contains(';')));
+
+    let workbook = refused("xlsx-named-csv", ".csv", Refusal::TypeMismatch);
+    assert!(!open(&workbook).sheet_names().is_empty());
+
+    let utf16 = refused("utf16-csv", ".csv", Refusal::TypeMismatch);
+    assert!(utf16.starts_with(&[0xFF, 0xFE]) && utf16.len() % 2 == 0);
+
+    let old = refused("old-excel-xls", ".xls", Refusal::OldExcel);
+    assert!(old.starts_with(OLD_OFFICE));
+
+    let password = refused("password-xlsx", ".xlsx", Refusal::Password);
+    assert!(password.starts_with(OLD_OFFICE));
+    for stream in ["EncryptionInfo", "EncryptedPackage"] {
+        let name: Vec<u8> = stream.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(password.windows(name.len()).any(|w| w == name), "{stream}");
+    }
+
+    // Two encodings in one file: read whole as Windows-1252, wrong accents and all (N-518).
+    let mixed = fixture("mixed-encoding-csv");
+    let layout = statement_layout(&mixed);
+    assert_eq!(encoding(layout), Some(Encoding::Windows1252));
+    let bytes = mixed.bytes();
+    assert!(std::str::from_utf8(&bytes).is_err());
+    let rows = expected_rows(&mixed);
+    assert_reads_back(layout, &bytes, rows);
+    assert!(rows.iter().any(|r| r.text.contains("Ã±")));
+    assert!(rows.iter().any(|r| r.text.contains('ñ')));
+}
+
+/// Check digit of a Chilean RUT: weights 2 to 7 from the right, modulo 11.
+fn check_digit(body: &str) -> char {
+    let digits = body.bytes().rev().filter(u8::is_ascii_digit);
+    let sum: u32 = digits
+        .zip((2..=7).cycle())
+        .map(|(digit, weight)| u32::from(digit - b'0') * weight)
+        .sum();
+    match 11 - sum % 11 {
+        11 => '0',
+        10 => 'K',
+        n => char::from_digit(n, 10).unwrap(),
+    }
+}
+
+/// (RUT-shaped texts, how many of them have a valid check digit).
+fn ruts(text: &str) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut shaped, mut valid) = (0, 0);
+    for (dash, _) in chars.iter().enumerate().filter(|(_, c)| **c == '-') {
+        let Some(digit) = chars.get(dash + 1).map(char::to_ascii_uppercase) else {
+            continue;
+        };
+        let ends = !chars.get(dash + 2).is_some_and(|c| c.is_alphanumeric());
+        let body: String = chars[..dash]
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || **c == '.')
+            .collect();
+        let body: String = body.chars().rev().filter(char::is_ascii_digit).collect();
+        if (7..=8).contains(&body.len()) && ends && (digit.is_ascii_digit() || digit == 'K') {
+            shaped += 1;
+            valid += usize::from(check_digit(&body) == digit);
+        }
+    }
+    (shaped, valid)
+}
+
+// AC17 — nothing in the files could be a real person, shop, bank, RUT or address.
+#[test]
+fn ac17_everything_is_visibly_invented() {
+    let real = format!("RUT 12.345.678-{}", check_digit("12345678"));
+    assert_eq!(ruts(&real), (1, 1), "the check sees a valid RUT");
+
+    let marks = ["fictici", "inventad", "imaginari"];
+    let mut shaped = 0;
+    for file in catalogue(SEED) {
+        if BOMBS.contains(&file.name) {
+            continue;
+        }
+        let bytes = file.bytes();
+        // An archive that opens is searched part by part; anything else as it is.
+        let whole = ::zip::ZipArchive::new(std::io::Cursor::new(&bytes)).is_ok()
+            && file.name != "wrong-checksum-xlsx";
+        let texts: Vec<String> = if whole {
+            parts(&bytes).into_iter().map(|(_, text)| text).collect()
+        } else {
+            vec![bytes.iter().copied().map(char::from).collect()]
+        };
+        for text in &texts {
+            let (some, valid) = ruts(text);
+            shaped += some;
+            assert_eq!(valid, 0, "{} holds a valid RUT", file.name);
+            for scheme in ["http://", "https://", "file://"] {
+                for (at, _) in text.match_indices(scheme) {
+                    let rest = &text[at + scheme.len()..];
+                    let host = rest.split(['/', '"', '<', ' ', '\'']).next().unwrap();
+                    let format = [
+                        "schemas.openxmlformats.org",
+                        "schemas.microsoft.com",
+                        "www.w3.org",
+                    ];
+                    assert!(
+                        host.ends_with(".invalid") || format.contains(&host),
+                        "{}: {host}",
+                        file.name
+                    );
+                }
+            }
+        }
+        if let Expected::Rows(rows) | Expected::RowsWithIssues(rows) = &file.expected {
+            for row in rows {
+                let text = row.text.to_lowercase();
+                assert!(
+                    marks.iter().any(|m| text.contains(m)),
+                    "{} row {}: {}",
+                    file.name,
+                    row.row,
+                    row.text
+                );
+            }
+        }
+    }
+    assert!(shaped > 0, "no RUT-shaped text to check");
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+// AC18 — X-507: a real statement can't be committed by accident, whatever its extension.
+#[test]
+fn ac18_git_ignores_statements_outside_the_synthetic_folder() {
+    // A scratch repository, so that it works where the checkout belongs to another user.
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gitignore");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&scratch)
+            .output()
+            .expect("git runs");
+        output.status.code()
+    };
+    assert_eq!(git(&["init", "--quiet"]), Some(0));
+    std::fs::copy(repo_root().join(".gitignore"), scratch.join(".gitignore")).unwrap();
+    let ignored = |path: &str| match git(&["check-ignore", "--quiet", "--no-index", path]) {
+        Some(0) => true,
+        Some(1) => false,
+        other => panic!("git check-ignore {path}: {other:?}"),
+    };
+    for extension in ["txt", "csv", "xlsx", "xls", "pdf"] {
+        for folder in ["", "docs/", "crates/mrk-import/tests/"] {
+            let path = format!("{folder}cartola.{extension}");
+            assert!(ignored(&path), "{path} could be committed");
+        }
+        let synthetic = format!("tools/fixtures/synthetic/cartola.{extension}");
+        assert!(!ignored(&synthetic), "{synthetic} is ignored");
+    }
+}

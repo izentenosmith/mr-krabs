@@ -1,0 +1,156 @@
+//! Synthetic bank statements, a synthetic household workbook, and damaged or hostile files, for
+//! development and tests only (`docs/06-statement-ingestion.md`, "Test fixtures").
+//!
+//! Everything here is invented. The same seed gives the same bytes. Amounts are `i64` minor units
+//! and are written with this crate's own formatter, never with the app's, so a parser is not
+//! checked against itself.
+
+pub mod layouts;
+pub mod sized;
+
+mod layout;
+mod month;
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub use jiff::civil::Date;
+pub use mrk_money::Currency;
+
+pub use layout::*;
+pub use month::*;
+
+/// One generated file, and what a reader is expected to make of it. Its bytes are only built by
+/// [`Fixture::bytes`], so listing the catalogue does not build the large files.
+#[derive(Clone, Debug)]
+pub struct Fixture {
+    pub name: &'static str,
+    /// As the user would choose it; its extension can disagree with the content.
+    pub file_name: &'static str,
+    pub purpose: &'static str,
+    pub layout: Layout,
+    pub expected: Expected,
+}
+
+impl Fixture {
+    pub fn bytes(&self) -> Vec<u8> {
+        todo!("G1")
+    }
+
+    /// Writes the file into `dir`, which must exist, and returns its path.
+    pub fn write_to(&self, _dir: &Path) -> io::Result<PathBuf> {
+        todo!("G1")
+    }
+}
+
+/// How the file is laid out: what a user would answer when matching its columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Statement(&'static StatementLayout),
+    Workbook(&'static WorkbookLayout),
+    /// Not readable as either.
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expected {
+    /// Accepted, and every row is readable.
+    Rows(Vec<ExpectedRow>),
+    /// Accepted, with at least one bad row.
+    RowsWithIssues(Vec<ExpectedRow>),
+    Workbook(WorkbookContent),
+    Refused(Refusal),
+}
+
+/// Why a file is refused (`pages/importar.md`, "A refused file").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    TooLarge,
+    UnpacksTooLarge,
+    TooManyRows,
+    Damaged,
+    Password,
+    TypeMismatch,
+    OldExcel,
+    NoRows,
+}
+
+/// Why a row is bad. Same names as `ImportIssueCode` in `mr-krabs-core`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowIssue {
+    DateUnreadable,
+    DateMissing,
+    AmountUnreadable,
+    AmountMissing,
+    BothAmounts,
+    FormulaNoResult,
+    InstallmentUnreadable,
+}
+
+/// One movement a reader should find. A field the layout has no column for is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpectedRow {
+    /// Counted from 1, blank lines included. In a CSV, a record with a line break counts once.
+    pub row: u32,
+    /// `None` when the date is one of `issues`.
+    pub date: Option<Date>,
+    /// Exactly as in the file.
+    pub text: String,
+    /// Minor units, money out negative. `None` when the amount is one of `issues`.
+    pub amount_minor: Option<i64>,
+    pub currency: Currency,
+    pub balance_minor: Option<i64>,
+    pub installment: Option<Installment>,
+    pub category: Option<String>,
+    pub issues: Vec<RowIssue>,
+    /// The matching rule this row is here for; only in [`month`]'s files.
+    pub case: Option<Case>,
+}
+
+/// "3 of 12".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Installment {
+    pub number: u8,
+    pub of: u8,
+}
+
+/// A movement to put in a statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Movement {
+    pub date: Date,
+    pub text: String,
+    /// Minor units of the layout's currency, money out negative.
+    pub amount_minor: i64,
+    /// The account's balance after this movement.
+    pub balance_minor: i64,
+    pub installment: Option<Installment>,
+    pub category: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatementFile {
+    pub bytes: Vec<u8>,
+    pub rows: Vec<ExpectedRow>,
+}
+
+/// Every named file, in a fixed order.
+pub fn catalogue(_seed: u64) -> Vec<Fixture> {
+    todo!("G1")
+}
+
+/// `count` ordinary movements, oldest first: charges and credits, some in cuotas, some with a
+/// category, with accents and `€`, separators, quotes and line breaks among their texts.
+pub fn movements(_seed: u64, _count: usize, _currency: Currency) -> Vec<Movement> {
+    todo!("G1")
+}
+
+/// Writes `movements` in `layout`.
+pub fn statement(_layout: &StatementLayout, _movements: &[Movement]) -> StatementFile {
+    todo!("G1")
+}
+
+/// Writes `content` as an XLSX workbook in `layout`. A total listed in `wrong_totals` is written
+/// different from the sum of its rows.
+pub fn workbook(_layout: &WorkbookLayout, _content: &WorkbookContent) -> Vec<u8> {
+    todo!("G1")
+}
