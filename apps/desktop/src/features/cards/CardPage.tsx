@@ -18,6 +18,7 @@ import { useTxDelete } from "@/features/transactions/useTxDelete";
 import { treeQuery, useTxDialogData } from "@/features/transactions/useTxDialogData";
 import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
+import { takeTitleFocusRequest } from "@/lib/page-focus";
 import { today } from "@/lib/period";
 
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
@@ -62,6 +63,10 @@ export function CardPage({ accountId }: { accountId: string }) {
   // Focus after a dialog's success (DEC-112; cards.md Focus): the target once the refetched
   // summary shows it, else the next / previous plan, else the page's fallback (R10, R11).
   const title = useRef<HTMLHeadingElement>(null);
+  // A content link (Resumen's Próximos) lands here on the title (R13).
+  useEffect(() => {
+    if (takeTitleFocusRequest()) title.current?.focus();
+  }, []);
   const editButton = useRef<HTMLButtonElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const plansBox = useRef<HTMLDivElement>(null);
