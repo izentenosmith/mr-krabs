@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, createPromptOpenFolder, detectTransport } from "./index";
+import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, createPromptOpenFolder, detectTransport, tauriOnImportProgress } from "./index";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -134,5 +134,43 @@ describe("dialog.openFolder (B1, Q-backup-restore-2)", () => {
     await expect(createPromptOpenFolder(() => " /tmp/respaldos ")()).resolves.toBe("/tmp/respaldos");
     await expect(createPromptOpenFolder(() => null)()).resolves.toBeNull();
     await expect(createPromptOpenFolder(() => "  ")()).resolves.toBeNull();
+  });
+});
+
+describe("import.onProgress (M5, N-502)", () => {
+  const progress = { step: "reading", done: 1, total: null, cancellable: true };
+
+  it("over HTTP it asks again after a failed question, one question at a time", async () => {
+    vi.useFakeTimers();
+    let answer: (v: unknown) => void = () => {};
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("TRANSPORT", "x"))
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const seen: unknown[] = [];
+    const stop = createApi(invoke).import.onProgress((p) => seen.push(p));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([]);
+    // Stopped while a question is open: its answer is not reported and nothing more is asked.
+    stop();
+    answer(progress);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(seen).toEqual([]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it("in the desktop app, stopping before the listener is ready still removes it", async () => {
+    const unlisten = vi.fn();
+    let ready: (stop: () => void) => void = () => {};
+    const listen = vi.fn(() => new Promise((resolve) => (ready = resolve)));
+    vi.doMock("@tauri-apps/api/event", () => ({ listen }));
+    const stop = tauriOnImportProgress(() => {});
+    await vi.waitFor(() => expect(listen).toHaveBeenCalled());
+    stop();
+    ready(unlisten);
+    await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+    vi.doUnmock("@tauri-apps/api/event");
   });
 });

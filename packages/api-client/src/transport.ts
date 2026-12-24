@@ -1,3 +1,4 @@
+import type { ImportProgressDto } from "./bindings";
 import { ApiError } from "./errors";
 
 /**
@@ -47,6 +48,57 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
     throw ApiError.from(e);
   }
 };
+
+/**
+ * Follows the running import: calls back with its progress, and with `null` when it is not
+ * running (over HTTP also before it starts). Returns the function that stops following.
+ */
+export type OnImportProgress = (callback: (progress: ImportProgressDto | null) => void) => () => void;
+
+/** Inside the Tauri app: the shell's `import:progress` event. */
+export const tauriOnImportProgress: OnImportProgress = (callback) => {
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  void import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<ImportProgressDto | null>("import:progress", (event) => {
+        if (!stopped) callback(event.payload);
+      }),
+    )
+    .then((stop) => {
+      if (stopped) stop();
+      else unlisten = stop;
+    })
+    // Without the event the import still runs and answers; only its progress is not shown.
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    unlisten?.();
+    unlisten = undefined;
+  };
+};
+
+const PROGRESS_POLL_MS = 500;
+
+/** Over HTTP there are no events: it asks `import_progress`, one question at a time. */
+export function createPollImportProgress(invoke: Invoke): OnImportProgress {
+  return (callback) => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      // A question that fails is asked again: the import's own call reports real failures.
+      const progress = await invoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
+      if (stopped) return;
+      if (progress !== undefined) callback(progress);
+      timer = setTimeout(() => void ask(), PROGRESS_POLL_MS);
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  };
+}
 
 /** A filter for the shell's file dialog, e.g. `{ name: "CSV", extensions: ["csv", "txt"] }`. */
 export interface FileFilter {

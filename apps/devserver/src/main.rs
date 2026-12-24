@@ -7,7 +7,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Path, Request, State};
 use axum::http::{StatusCode, header};
@@ -15,20 +15,31 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mr_krabs_core::{ApiError, App, ErrorCode, commands};
+use mr_krabs_core::{ApiError, App, ErrorCode, ImportControl, commands};
 use serde_json::Value;
 use tower_http::trace::TraceLayer;
 
 type Shared = Arc<Mutex<App>>;
 
+/// The app, and its imports' progress and cancel, which answer without waiting for it.
+#[derive(Clone)]
+struct Shell {
+    app: Shared,
+    imports: ImportControl,
+}
+
 pub fn router(app: Shared) -> Router {
+    let imports = app
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .import_control();
     Router::new()
         .route("/api/health", get(health))
         .route("/api/commands", get(list_commands))
         .route("/api/invoke/{command}", post(invoke))
         .layer(middleware::from_fn(local_host_only))
         .layer(TraceLayer::new_for_http())
-        .with_state(app)
+        .with_state(Shell { app, imports })
 }
 
 /// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
@@ -59,8 +70,8 @@ fn is_local_host(host: &str) -> bool {
             .any(|n| name.eq_ignore_ascii_case(n))
 }
 
-async fn health(State(app): State<Shared>) -> Response {
-    run(&app, "app_health", Value::Object(Default::default()))
+async fn health(State(shell): State<Shell>) -> Response {
+    run(&shell, "app_health", Value::Object(Default::default()))
 }
 
 async fn list_commands() -> Json<&'static [&'static str]> {
@@ -68,21 +79,23 @@ async fn list_commands() -> Json<&'static [&'static str]> {
 }
 
 async fn invoke(
-    State(app): State<Shared>,
+    State(shell): State<Shell>,
     Path(command): Path<String>,
     body: Option<Json<Value>>,
 ) -> Response {
     let args = body
         .map(|Json(v)| v)
         .unwrap_or_else(|| Value::Object(Default::default()));
-    run(&app, &command, args)
+    run(&shell, &command, args)
 }
 
-fn run(app: &Shared, command: &str, args: Value) -> Response {
-    let result = match app.lock() {
-        Ok(mut guard) => commands::dispatch(&mut guard, command, args),
-        Err(_) => Err(ApiError::internal("core lock poisoned")),
-    };
+fn run(shell: &Shell, command: &str, args: Value) -> Response {
+    let result = commands::while_running(&shell.imports, command).unwrap_or_else(|| {
+        match shell.app.lock() {
+            Ok(mut guard) => commands::dispatch(&mut guard, command, args),
+            Err(_) => Err(ApiError::internal("core lock poisoned")),
+        }
+    });
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(e) => (status_for(e.code), Json(e)).into_response(),
@@ -96,9 +109,10 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::UnbalancedEntry
         | ErrorCode::BackupPassphrase
         | ErrorCode::BackupTooNew
-        | ErrorCode::BackupInvalid => StatusCode::UNPROCESSABLE_ENTITY,
+        | ErrorCode::BackupInvalid
+        | ErrorCode::ImportParse => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCode::NotFound | ErrorCode::UnknownCommand => StatusCode::NOT_FOUND,
-        ErrorCode::Conflict => StatusCode::CONFLICT,
+        ErrorCode::Conflict | ErrorCode::ImportCancelled => StatusCode::CONFLICT,
         ErrorCode::NotImplemented => StatusCode::NOT_IMPLEMENTED,
         ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
