@@ -1353,7 +1353,9 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
 
 /// How a rule's stored weights become `weights` (an edit replaces the split, DEC-203 Q11 (2)):
 /// a person already there keeps their row, rewritten in place with the new weight and the
-/// rule's currency; a person no longer there is soft-deleted; a new one gets a new row.
+/// rule's currency; a person no longer there is soft-deleted; a new one gets a new row. A person
+/// at 0 bp holds no row (a member at 0 % is stored as absent and reopens at "0"), so re-saving a
+/// rule unchanged after a member joined writes nothing (R1 F31).
 /// Answers the rows to update, the removed ones first so the live-row unique index never sees
 /// two rows for a person, and the rows to insert.
 fn share_writes(
@@ -1366,7 +1368,7 @@ fn share_writes(
     let mut by_person: BTreeMap<(Option<String>, Option<String>), &RuleShareRow> =
         old.iter().map(|s| (person(s), s)).collect();
     let (mut kept, mut added) = (Vec::new(), Vec::new());
-    for (who, bp) in weights {
+    for (who, bp) in weights.into_iter().filter(|(_, bp)| *bp > 0) {
         let key = match who {
             Participant::Member(m) => (Some(m), None),
             Participant::External(p) => (None, Some(p)),

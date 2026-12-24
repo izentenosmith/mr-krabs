@@ -471,8 +471,18 @@ fn ac02_posted_shares_are_exact_for_any_weights_and_amount() {
                 .sum();
             // N-205: what `tx_create` refuses, a post refuses too, writing nothing: a friend
             // whose part rounds to nothing, or a household that keeps no part.
+            // The refusal names the friend's part in the rule's stored split: a member at 0 %
+            // holds no row (F31), so the friend may be part 1 or 2.
+            let stored = env.list_rule(&id)["split"]["parts"].clone();
+            let at = stored
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|q| q["participantId"] == dani.as_str())
+                .unwrap();
+            let friend_field = format!("split.parts.{at}");
             let refusal = if friend_part == 0 {
-                Some(("split.parts.2", "externalZero"))
+                Some((friend_field.as_str(), "externalZero"))
             } else if members_part == 0 {
                 Some(("split", "noHouseholdPart"))
             } else {
@@ -1240,4 +1250,41 @@ fn f13_member_names_are_never_logged() {
     for secret in ["MIEMBRO-UNO", "MIEMBRO-DOS"] {
         assert!(!out.contains(secret), "{secret} logged at info:\n{out}");
     }
+}
+
+/// F31: a member who holds no part of a percent rule (one who joined later) reopens at "0";
+/// re-saving the rule unchanged writes no share row and logs nothing, and the weights read
+/// back the same.
+#[test]
+fn f31_an_unchanged_save_with_a_member_at_zero_writes_nothing() {
+    let mut env = Env::new("f31");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let card = env.mine("Mi cuenta");
+    let rule = env.upsert(bill(
+        &card,
+        Some(percent(vec![
+            valued(m(&me), "80"),
+            valued(friend("Lola"), "20"),
+        ])),
+    ));
+    let (id, lola) = (id_of(&rule), friend_id(&rule));
+    let (rows, logged) = (env.live_rule_shares(&id), env.share_log_rows());
+    let resaved = env.upsert(with_id(
+        bill(
+            &card,
+            Some(percent(vec![
+                valued(m(&me), "80"),
+                valued(m(&partner), "0"),
+                valued(p(&lola), "20"),
+            ])),
+        ),
+        &id,
+    ));
+    assert_eq!(env.live_rule_shares(&id), rows);
+    assert_eq!(
+        env.share_log_rows(),
+        logged,
+        "an unchanged save logged a share write"
+    );
+    assert_eq!(resaved["split"], rule["split"]);
 }
