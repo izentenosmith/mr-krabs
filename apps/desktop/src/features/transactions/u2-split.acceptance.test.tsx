@@ -1484,6 +1484,21 @@ describe("X-214: a cut member name in a split row shows a tooltip; the payer mar
     );
   });
 
+  it("AC5 (DEC-276): a participant row's value field names the person in full; it has no Participa checkbox", async () => {
+    const friend = "Ana Beatriz Fuentes del Campo";
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, "Porcentaje"));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    fireEvent.change(parts(d).getByRole("combobox", { name: "Nombre" }), { target: { value: friend } });
+    const row = await waitFor(() => parts(d).getByRole("group", { name: friend }));
+    expect(within(row).getByRole("textbox", { name: /^Porcentaje de / })).toHaveAccessibleName(`Porcentaje de ${friend}`);
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    fireEvent.click(mode(d, "Montos fijos"));
+    const again = await waitFor(() => parts(d).getByRole("group", { name: friend }));
+    expect(within(again).getByRole("textbox", { name: /^Monto de / })).toHaveAccessibleName(`Monto de ${friend}`);
+  });
+
   it("AC5 edge: a member name that fits shows none", async () => {
     renderPage();
     const d = await sharedExpense();
