@@ -257,6 +257,17 @@ pub fn parse_percent_es_cl(input: &str) -> Result<u32, MoneyError> {
         .ok_or_else(invalid)
 }
 
+/// Writes basis points as the shortest es-CL percentage text [`parse_percent_es_cl`] reads back
+/// to the same value, with no sign: 6000 → `"60"`, 3333 → `"33,33"`, 3350 → `"33,5"`, 5 → `"0,05"`.
+pub fn format_percent_es_cl(bp: u32) -> String {
+    let (whole, hundredths) = (bp / 100, bp % 100);
+    match hundredths {
+        0 => whole.to_string(),
+        h if h % 10 == 0 => format!("{whole},{}", h / 10),
+        h => format!("{whole},{h:02}"),
+    }
+}
+
 /// Parses an amount written in Chilean format into minor units.
 ///
 /// * Thousands separator `.`, decimal separator `,` (`"1.234.567"`, `"12,50"`).
@@ -411,6 +422,16 @@ mod tests {
 
     fn clp(minor: i64) -> Money {
         Money::new(minor, Currency::CLP.code)
+    }
+
+    #[test]
+    fn percent_text_is_the_shortest_es_cl_form() {
+        assert_eq!(format_percent_es_cl(6000), "60");
+        assert_eq!(format_percent_es_cl(3333), "33,33");
+        assert_eq!(format_percent_es_cl(3350), "33,5");
+        assert_eq!(format_percent_es_cl(5), "0,05");
+        assert_eq!(format_percent_es_cl(0), "0");
+        assert_eq!(format_percent_es_cl(10_000), "100");
     }
 
     #[test]
@@ -664,6 +685,12 @@ mod properties {
             prop_assert_eq!(parts.len(), weights.len());
             prop_assert_eq!(parts.iter().map(|m| m.minor).sum::<i64>(), minor);
             prop_assert!(parts.iter().all(|m| m.minor == 0 || (m.minor < 0) == (minor < 0)));
+        }
+
+        /// A rule's `weightText` (DEC-202 Q8, D0 Q-7): every weight's text parses back to it.
+        #[test]
+        fn percent_text_round_trips(bp in 0u32..=1_000_000) {
+            prop_assert_eq!(parse_percent_es_cl(&format_percent_es_cl(bp)), Ok(bp));
         }
 
         /// Even splits differ by at most one minor unit.

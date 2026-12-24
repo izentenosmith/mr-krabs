@@ -287,6 +287,7 @@ impl App {
             deleted: false,
             // An installment purchase never pays a recurring occurrence (M4).
             recurring_rule_id: None,
+            recurring_date: None,
         };
         // In order: the account leg, the price leg, then the interest leg; ids are UUIDv7, so
         // id order tells the price leg from the interest leg (also in the same category).
@@ -380,6 +381,7 @@ impl App {
             )?,
             is_settlement: false,
             reimbursed_participant_id: None,
+            refund_reopens_date: false,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),

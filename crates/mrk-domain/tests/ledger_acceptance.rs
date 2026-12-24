@@ -154,6 +154,25 @@ fn income_expands_to_account_credit_and_classifies_as_income() {
     assert_eq!(classify(&entry.postings()), EntryKind::Income);
 }
 
+/// ADR-0009's note: a refund's legs classify as income; its type is what core adds.
+#[test]
+fn refund_expands_to_money_in_against_its_category() {
+    let refund = |amount| NewTx::Refund {
+        account: "checking".into(),
+        category: "ropa".into(),
+        amount,
+    };
+    let entry = refund(clp(12_000)).expand().unwrap();
+    assert_eq!(entry.tx_type, TxType::Refund);
+    assert_eq!(entry.account_leg, Posting::account("checking", clp(12_000)));
+    assert_eq!(entry.counter_leg, Posting::category("ropa", clp(-12_000)));
+    assert_eq!(entry.validate(&ctx()), Ok(()));
+    assert_eq!(classify(&entry.postings()), EntryKind::Income);
+    for amount in [clp(0), clp(-1)] {
+        assert_eq!(refund(amount).expand(), Err(DomainError::NonPositiveAmount));
+    }
+}
+
 #[test]
 fn transfer_expands_to_two_account_legs_and_is_never_an_expense() {
     let entry = transfer("checking", "savings", clp(100_000))

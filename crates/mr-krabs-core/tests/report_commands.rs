@@ -1,8 +1,8 @@
 //! Acceptance tests for slice R1 (report commands): REQ-22–REQ-26, X-16, X-19 and C0's routed
 //! minors (F1, F28, F31–F33). Every test acts through `commands::dispatch` on an app opened on
-//! a temp file; budget lines go in through `budget_set`. Rows no command can write (a refund,
-//! an orphaned category) and the third category level go in through a second connection, as
-//! `tests/transactions.rs`.
+//! a temp file; budget lines go in through `budget_set`. Refunds, which had no
+//! command yet, rows no command can write (an orphaned category) and the third category level
+//! go in through a second connection, as `tests/transactions.rs`.
 //! One test per brief criterion (`.workflow/brief.md`, Acceptance criteria).
 
 use std::path::PathBuf;
@@ -95,7 +95,7 @@ impl Env {
         );
     }
 
-    /// A refund: money back into `account` from `category` (no command writes one in M2).
+    /// A refund: money back into `account` from `category` (written as rows: no command did in M2).
     fn refund(&mut self, account: &str, category: &str, amount: i64, date: &str) {
         let hlc = self.next_hlc();
         self.exec(&format!(

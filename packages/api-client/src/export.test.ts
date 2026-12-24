@@ -55,7 +55,7 @@ describe("E1 C14: dialog_save_file and tx.exportCsv", () => {
     const openFolder = vi.fn();
     const invoke = vi.fn();
     const options = { defaultPath: "t.csv" };
-    const api = createApi(invoke, openFile, openFolder, saveFile);
+    const api = createApi(invoke, openFile, openFolder, undefined, saveFile);
     await expect(api.dialog.saveFile(options)).resolves.toBe("/Users/x/t.csv");
     expect(saveFile).toHaveBeenCalledWith(options);
     expect(openFile).not.toHaveBeenCalled();

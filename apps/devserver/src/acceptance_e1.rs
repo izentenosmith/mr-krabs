@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use axum::Router;
 use axum::body::Body;
@@ -1173,65 +1173,40 @@ async fn e1_c12_hostile_paths_are_refused_and_nothing_is_written() {
     assert!(!Path::new("relativo.csv").exists());
 }
 
-/// A `tracing` writer into memory.
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
-    type Writer = Captured;
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
+/// The variable that makes C13's test run its logging half (in a child process).
+const C13_CHILD: &str = "MRK_E1_C13_LOG_CHILD";
 
 /// C13: no log line at any level holds the path, a description or an amount; the export's
 /// `info` line says the command, its outcome and the row count.
+///
+/// The devserver runs each command on a blocking thread, and `tracing` caches a callsite's
+/// interest process-wide, so a test's thread-local subscriber misses lines. As B1's
+/// `never_logged_passphrase_paths_or_content`, the test reruns itself in a child process with
+/// a global subscriber at TRACE and checks what the child wrote.
 #[tokio::test]
 async fn e1_c13_nothing_sensitive_is_logged() {
-    let h = Household::new("c13").await;
-    h.expense(
-        &h.checking,
-        &h.food,
-        clp("45.991"),
-        "2026-11-03",
-        "Descripción secreta E1",
-    )
-    .await;
-    let logs = Captured::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(logs.clone())
-        .finish();
-    let path = h.out("registro-secreto.csv");
-    {
-        // With one dispatcher registered, tracing-core computes a callsite's interest from
-        // whichever thread registers it, so tests running in parallel without a subscriber
-        // would hide this test's events. A second live dispatcher makes every callsite ask
-        // all of them, this subscriber included.
-        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _guard = tracing::subscriber::set_default(subscriber);
-        export_ok(&h.app, json!({ "view": "combined" }), &path).await;
-        let _ = export(&h.app, json!({ "view": "combined" }), &h.out("x.txt")).await;
-        let _ = export(
-            &h.app,
-            json!({ "view": "combined" }),
-            &refused_dir().join("e1.csv"),
-        )
-        .await;
-        let _ = export(&h.app, json!({ "view": "combined", "limit": 1 }), &path).await;
+    if let Some(out) = std::env::var_os(C13_CHILD) {
+        return c13_log_scenario(PathBuf::from(out)).await;
     }
-    let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let dir = TempDir::new("e1-c13-parent");
+    let out = dir.0.join("logs.txt");
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "acceptance_e1::e1_c13_nothing_sensitive_is_logged",
+            "--exact",
+            "--test-threads=1",
+        ])
+        .env(C13_CHILD, &out)
+        .output()
+        .unwrap();
+    // Its output stays out of this run's (its own `test result` line would be counted).
+    assert!(
+        child.status.success(),
+        "the logging scenario failed: {}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let text = std::fs::read_to_string(&out).unwrap();
     assert!(
         text.contains("tx_export_csv"),
         "no export log line:\n{text}"
@@ -1245,8 +1220,8 @@ async fn e1_c13_nothing_sensitive_is_logged() {
         "the info line has no row count (expense + opening balance):\n{text}"
     );
     let refused = refused_dir().join("e1.csv");
-    for secret in [
-        path.to_str().unwrap(),
+    let paths = std::fs::read_to_string(out.with_extension("paths")).unwrap();
+    let mut secrets = vec![
         "registro-secreto",
         refused.to_str().unwrap(),
         "x.txt",
@@ -1254,9 +1229,47 @@ async fn e1_c13_nothing_sensitive_is_logged() {
         "45991",
         "45.991",
         "1000000",
-    ] {
+    ];
+    secrets.extend(paths.lines());
+    assert!(paths.lines().count() >= 2, "the child's paths: {paths:?}");
+    for secret in secrets {
         assert!(!text.contains(secret), "{secret:?} was logged:\n{text}");
     }
+}
+
+/// C13's child half: a global subscriber at TRACE into `out`, then one export and three
+/// refusals (a `.txt` path, a folder that refuses writes, a `limit`).
+async fn c13_log_scenario(out: PathBuf) {
+    let file = std::fs::File::create(&out).unwrap();
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(Mutex::new(file))
+        .init();
+    let h = Household::new("c13").await;
+    h.expense(
+        &h.checking,
+        &h.food,
+        clp("45.991"),
+        "2026-11-03",
+        "Descripción secreta E1",
+    )
+    .await;
+    let path = h.out("registro-secreto.csv");
+    let paths = [
+        path.display().to_string(),
+        h.out("x.txt").display().to_string(),
+    ];
+    std::fs::write(out.with_extension("paths"), paths.join("\n")).unwrap();
+    export_ok(&h.app, json!({ "view": "combined" }), &path).await;
+    let _ = export(&h.app, json!({ "view": "combined" }), &h.out("x.txt")).await;
+    let _ = export(
+        &h.app,
+        json!({ "view": "combined" }),
+        &refused_dir().join("e1.csv"),
+    )
+    .await;
+    let _ = export(&h.app, json!({ "view": "combined", "limit": 1 }), &path).await;
 }
 
 /// C14 (shell): the window's capability is exactly core IPC, open and save dialogs.

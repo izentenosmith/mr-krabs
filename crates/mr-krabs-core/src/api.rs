@@ -14,6 +14,9 @@ use mrk_money::{Money, format_es_cl};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod import;
+pub use import::*;
+
 // ───────────────────────────── errors ─────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -38,6 +41,11 @@ pub enum ErrorCode {
     BackupTooNew,
     /// Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7).
     BackupInvalid,
+    /// A file that can't be imported; the reason is in `fields.file`, never in the message
+    /// (DEC-504 Q12).
+    ImportParse,
+    /// The user stopped the import: nothing was written.
+    ImportCancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -807,6 +815,30 @@ pub enum NewTxInput {
     /// `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
     /// `VALIDATION`.
     FxExchange(FxExchangeInput),
+    /// Money back into an account against an expense category (DEC-501 Q1).
+    Refund(RefundInput),
+}
+
+impl std::fmt::Debug for RefundInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RefundInput { .. }")
+    }
+}
+
+/// A refund: it lowers its category's spending. Never shared or attributed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefundInput {
+    pub account_id: String,
+    /// An expense category.
+    pub category_id: String,
+    /// Positive amount as typed.
+    pub amount: MoneyInput,
+    pub date: String,
+    #[specta(optional)]
+    pub description: Option<String>,
+    #[specta(optional)]
+    pub memo: Option<String>,
 }
 
 /// Sets or clears the recurring rule an entry pays (DEC-103 Q7). `recurringLink` omitted or
@@ -943,6 +975,8 @@ pub enum TxKind {
     Income,
     Transfer,
     OpeningBalance,
+    /// Money back against an expense category (DEC-501 Q1).
+    Refund,
 }
 
 /// Status of an account leg (ADR-0009); a reconciled leg can't be edited (`CONFLICT`).
@@ -1049,6 +1083,10 @@ pub struct TxDetailDto {
     /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
     #[specta(optional)]
     pub reimbursed_participant_id: Option<String>,
+    /// Whether saving this expense as a refund makes the date it paid unpaid again (DEC-523);
+    /// `false` when it pays an older date or nothing. Always sent; optional in TS as above.
+    #[specta(optional)]
+    pub refund_reopens_date: bool,
 }
 
 /// `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -2350,6 +2388,7 @@ mod tests {
             split: None,
             is_settlement: false,
             reimbursed_participant_id: None,
+            refund_reopens_date: false,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2375,7 +2414,8 @@ mod tests {
           "attributedMemberId": null,
           "split": null,
           "isSettlement": false,
-          "reimbursedParticipantId": null
+          "reimbursedParticipantId": null,
+          "refundReopensDate": false
         }
         "#);
     }
@@ -3389,6 +3429,7 @@ mod tests {
             split: None,
             is_settlement: false,
             reimbursed_participant_id: None,
+            refund_reopens_date: false,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],

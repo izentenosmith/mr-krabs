@@ -4,11 +4,12 @@ import type { AccountDto, TxDetailDto } from "@mr-krabs/api-client";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
 import { InstallmentSchedule } from "./InstallmentSchedule";
+import { isSettleEntry } from "./settlement";
 import type { CategoryOptions } from "./TxDialog";
 
 /** Whether a saved entry opens read-only (DEC-109): an installment purchase or an FX exchange. */
 export const isReadOnly = (detail: TxDetailDto | undefined) =>
-  !!detail && (detail.installment != null || detail.toAmount != null);
+  !!detail && (detail.installment != null || detail.toAmount != null || isSettleEntry(detail));
 
 /**
  * The read-only summary of an installment purchase or FX exchange (pages/transactions.md
@@ -45,13 +46,21 @@ export function TxSummary({
         [t("tx.form.budgetMode"), t(plan.budgetMode === "per_installment" ? "tx.form.perInstallment" : "tx.form.atPurchase")],
         [t("tx.form.purchaseDate"), names.dayInText(detail.date)],
       ]
-    : [
-        [t("tx.form.from"), accountName(detail.accountId)],
-        [t("tx.form.outAmount"), detail.amount.display],
-        [t("tx.form.to"), accountName(detail.toAccountId)],
-        [t("tx.form.inAmount"), detail.toAmount?.display ?? "—"],
-        [t("tx.form.date"), names.dayInText(detail.date)],
-      ];
+    : detail.toAmount
+      ? [
+          [t("tx.form.from"), accountName(detail.accountId)],
+          [t("tx.form.outAmount"), detail.amount.display],
+          [t("tx.form.to"), accountName(detail.toAccountId)],
+          [t("tx.form.inAmount"), detail.toAmount.display],
+          [t("tx.form.date"), names.dayInText(detail.date)],
+        ]
+      : // A settlement or reimbursement: one currency, one amount.
+        [
+          [t("tx.form.from"), accountName(detail.accountId)],
+          [t("tx.form.to"), accountName(detail.toAccountId)],
+          [t("tx.form.amount"), detail.amount.display],
+          [t("tx.form.date"), names.dayInText(detail.date)],
+        ];
   if (detail.description) rows.push([t("tx.form.description"), detail.description]);
   if (detail.memo) rows.push([t("tx.form.memo"), detail.memo]);
   return (

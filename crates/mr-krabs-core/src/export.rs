@@ -305,6 +305,7 @@ fn kind_word(kind: TxKind) -> &'static str {
         TxKind::Income => "Ingreso",
         TxKind::Transfer => "Transferencia",
         TxKind::OpeningBalance => "Saldo inicial",
+        TxKind::Refund => "Devolución",
     }
 }
 
@@ -539,6 +540,18 @@ mod tests {
                 "{text:?} → {record:?}"
             );
         }
+    }
+
+    /// REQ-503: a refund's Tipo is the word the list shows for it.
+    #[test]
+    fn a_refund_reads_devolucion() {
+        let r = TxRowDto {
+            kind: TxKind::Refund,
+            ..row()
+        };
+        let csv = to_csv(&[r], &CategoryTree::new(&[]), &BTreeMap::new()).unwrap();
+        let (_, record) = csv.split_once("\r\n").unwrap();
+        assert!(record.starts_with("2026-11-03;Devolución;"), "{record:?}");
     }
 
     /// DEC-912 (F11): a text field starting with TAB or CR also reads with a leading `'`.

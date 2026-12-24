@@ -25,7 +25,8 @@ export interface AccountsSidebarProps {
   state: SidebarState;
   showArchived: boolean;
   onToggleArchived: () => void;
-  onCreate: () => void;
+  /** With the button pressed: the page returns focus to it. */
+  onCreate: (opener: HTMLElement) => void;
   onEdit: (id: string) => void;
   onRetry: () => void;
   /** The household's members: with two, a personal row shows its owner's mark (MASTER §5.1). */
@@ -93,7 +94,7 @@ export function AccountsSidebar({
         <h2 id={titleId} className="text-muted-foreground text-xs font-medium">
           {t("accounts.title")}
         </h2>
-        <Button variant="ghost" size="icon" className="size-7" aria-label={t("accounts.new")} onClick={onCreate}>
+        <Button variant="ghost" size="icon" className="size-7" aria-label={t("accounts.new")} data-account-new onClick={(e) => onCreate(e.currentTarget)}>
           <PlusIcon />
         </Button>
       </div>
@@ -116,7 +117,7 @@ export function AccountsSidebar({
             <InboxIcon className="size-4" aria-hidden />
             {t("accounts.empty")}
           </p>
-          <Button variant="outline" size="sm" onClick={onCreate}>
+          <Button variant="outline" size="sm" onClick={(e) => onCreate(e.currentTarget)}>
             {t("accounts.new")}
           </Button>
         </div>
@@ -249,6 +250,7 @@ function AccountRow({
           // the name gets that space.
           className="h-6 w-0 overflow-hidden opacity-0 group-focus-within:w-6 group-focus-within:opacity-100 group-hover:w-6 group-hover:opacity-100 focus-visible:opacity-100"
           aria-label={t("accounts.edit", { name: account.name })}
+          data-account-edit={account.id}
           onClick={() => onEdit(account.id)}
         >
           <PencilIcon />

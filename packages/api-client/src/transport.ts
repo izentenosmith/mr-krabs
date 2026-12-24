@@ -1,3 +1,4 @@
+import type { ImportProgressDto } from "./bindings";
 import { ApiError } from "./errors";
 
 /**
@@ -44,9 +45,75 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
   try {
     return await invoke<T>(command, args);
   } catch (e) {
+    // Tauri quotes the value it refused, which may be a path or a bank's text (DEC-504).
+    if (typeof e === "string" && e.startsWith("invalid args")) {
+      throw new ApiError("VALIDATION", "invalid arguments");
+    }
     throw ApiError.from(e);
   }
 };
+
+/**
+ * Follows the running import: calls back at once with where it is, then as it moves, and with
+ * `null` while nothing is running (before it starts too). It may never call back, when the desktop
+ * app can't listen: don't wait for it. Returns the function that stops following.
+ */
+export type OnImportProgress = (callback: (progress: ImportProgressDto | null) => void) => () => void;
+
+/** Inside the Tauri app: the shell's `import:progress` event; once it listens, it asks where the import is. */
+export const tauriOnImportProgress: OnImportProgress = (callback) => {
+  let stopped = false;
+  let heard = false;
+  let unlisten: (() => void) | undefined;
+  // Tauri's function to stop listening is async, and may fail: nobody could do anything about it.
+  const quietly = (stop: () => unknown) => void (async () => stop())().catch(() => {});
+  const follow = async () => {
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      const stop = await listen<ImportProgressDto | null>("import:progress", (event) => {
+        heard = true;
+        if (!stopped) callback(event.payload);
+      });
+      if (stopped) return quietly(stop);
+      unlisten = () => quietly(stop);
+    } catch {
+      // The import still runs and answers. Nothing is told: without the event, neither is its end.
+      return;
+    }
+    const now = await tauriInvoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
+    // An event heard meanwhile is newer. Outside the catch: an error of the callback is the page's.
+    if (now !== undefined && !stopped && !heard) callback(now);
+  };
+  void follow();
+  return () => {
+    stopped = true;
+    unlisten?.();
+    unlisten = undefined;
+  };
+};
+
+const PROGRESS_POLL_MS = 500;
+
+/** Over HTTP there are no events: it asks `import_progress`, one question at a time. */
+export function createPollImportProgress(invoke: Invoke): OnImportProgress {
+  return (callback) => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      // A question that fails is asked again: the import's own call reports real failures.
+      const progress = await invoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
+      if (stopped) return;
+      // Before the callback: it may stop this, or throw.
+      timer = setTimeout(() => void ask(), PROGRESS_POLL_MS);
+      if (progress !== undefined) callback(progress);
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  };
+}
 
 /** A filter for the shell's file dialog, e.g. `{ name: "CSV", extensions: ["csv", "txt"] }`. */
 export interface FileFilter {

@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use mrk_domain::report::Scope;
 use mrk_domain::{
     EntryKind, JournalEntry, Participant, Posting, Remaining, Share, ShareError, ShownMode, Split,
-    SplitInput, normalize_name, part_hints, payer_of, remaining, shown_mode, split,
-    with_receivable,
+    SplitInput, normalize_name, part_hints, payer_of, remaining, rule_weights, shown_mode, split,
+    weights_input, with_receivable,
 };
-use mrk_money::{Currency, Money, parse_percent_es_cl};
+use mrk_money::{Currency, Money, format_percent_es_cl, parse_percent_es_cl};
 use mrk_store::{AccountRow, EntryShareRow, ParticipantRow};
 
 use crate::api::{
@@ -53,6 +53,14 @@ pub(crate) struct PlannedSplit {
     pub(crate) new_participants: Vec<ParticipantRow>,
     /// The receivable the friends' part posts to, when there is one.
     pub(crate) receivable: Option<Receivable>,
+}
+
+/// A recurring rule's weights in basis points, by person, and the friends typed by name who
+/// are not stored yet (stored with the rule).
+#[derive(Default)]
+pub(crate) struct RuleWeights {
+    pub(crate) weights: Vec<(Participant, u32)>,
+    pub(crate) new_participants: Vec<ParticipantRow>,
 }
 
 pub(crate) struct Receivable {
@@ -288,6 +296,52 @@ impl App {
         Ok((domain, new))
     }
 
+    /// A recurring rule's weights (DEC-202 Q8): the split `input` makes of 10 000 basis points
+    /// when the rule is paid from `account`, checked by the rules a shared expense is checked
+    /// with and refused with the same keys; friends typed by name resolve as for an expense
+    /// (the new ones come back to be stored with the rule). Montos fijos has no weights
+    /// (N-204).
+    pub(crate) fn rule_weights(
+        &self,
+        account: &AccountRow,
+        input: &api::SplitInput,
+    ) -> Result<RuleWeights, ApiError> {
+        if matches!(input.mode, ShareMode::Fixed) {
+            return Err(share_error(ShareError::FixedWeights));
+        }
+        let payer = payer_of(EntryKind::Expense, &paying_scope(account)).map_err(share_error)?;
+        let members: Vec<String> = self.store.members()?.into_iter().map(|m| m.id).collect();
+        let currency = crate::support::currency_code(&account.currency_code)?;
+        // The total only gives `resolve` a currency: equal and percent parts carry no amount.
+        let (domain, new_participants) = self.resolve(input, Money::zero(currency))?;
+        let weights =
+            rule_weights(&payer, &members, &domain).map_err(|e| split_refused(e, &domain))?;
+        let kept = |member: bool| {
+            weights
+                .iter()
+                .any(|(p, bp)| matches!(p, Participant::Member(_)) == member && *bp > 0)
+        };
+        if !kept(true) && kept(false) {
+            return Err(split_error(
+                "noHouseholdPart",
+                "the household keeps no part",
+            ));
+        }
+        Ok(RuleWeights {
+            weights,
+            new_participants,
+        })
+    }
+
+    /// Who pays an expense from `account_id` (its owner, when it is a personal account);
+    /// `None` when it would not be shared: a household or unknown account.
+    pub(crate) fn payer_of_account(&self, account_id: &str) -> Result<Option<String>, ApiError> {
+        Ok(self
+            .store
+            .account(account_id)?
+            .and_then(|a| payer_of(EntryKind::Expense, &paying_scope(&a)).ok()))
+    }
+
     /// The payer's "Por cobrar" in the entry's currency: the live one, else a new one with
     /// the paying account's scope, owner and visibility (DEC-201 Q5).
     fn receivable_for(&self, paying: &AccountRow, owner: &str) -> Result<Receivable, ApiError> {
@@ -484,6 +538,41 @@ impl App {
     }
 }
 
+/// The split an occurrence of a rule with `weights` posts, in the shape `tx_create` takes:
+/// equal parts when the weights are an equal split for `payer`, else the weights as
+/// percentages (DEC-264). Its amounts are then computed as any shared expense's are.
+pub(crate) fn posting_split(
+    payer: Option<&str>,
+    weights: Vec<(Participant, u32)>,
+) -> Result<api::SplitInput, ApiError> {
+    let part = |who: Participant, value: Option<String>| {
+        let (member_id, participant_id) = match who {
+            Participant::Member(m) => (Some(m), None),
+            Participant::External(p) => (None, Some(p)),
+        };
+        api::SharePartInput {
+            member_id,
+            participant_id,
+            new_participant_name: None,
+            value,
+        }
+    };
+    Ok(match weights_input(payer, weights) {
+        SplitInput::Equal(people) => api::SplitInput {
+            mode: ShareMode::Equal,
+            parts: people.into_iter().map(|p| part(p, None)).collect(),
+        },
+        SplitInput::Percent(parts) => api::SplitInput {
+            mode: ShareMode::Percent,
+            parts: parts
+                .into_iter()
+                .map(|(p, bp)| part(p, Some(format_percent_es_cl(bp))))
+                .collect(),
+        },
+        SplitInput::Fixed(_) => return Err(ApiError::internal("a rule's weights are not fixed")),
+    })
+}
+
 /// Stores a new entry's shares.
 pub(crate) fn insert_shares(
     w: &mrk_store::Write<'_>,
@@ -609,6 +698,10 @@ pub(crate) fn share_error(e: ShareError) -> ApiError {
         }
         ShareError::FixedMismatch { .. } => ("over", "the shares add up to more than the amount"),
         ShareError::CurrencyMismatch => ("currencyMismatch", "a share is in another currency"),
+        ShareError::FixedWeights => (
+            "fixedNotAllowed",
+            "a recurring rule is split by percentages, not fixed amounts",
+        ),
         ShareError::SettlementSameMember | ShareError::SettlementNotPersonal => {
             ("invalid", "not a split")
         }

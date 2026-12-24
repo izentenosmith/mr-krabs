@@ -1,5 +1,6 @@
 import {
   createHttpInvoke,
+  createPollImportProgress,
   createPromptOpenFile,
   createPromptOpenFolder,
   createPromptSaveFile,
@@ -8,10 +9,12 @@ import {
   noOpenFolder,
   noSaveFile,
   tauriInvoke,
+  tauriOnImportProgress,
   tauriOpenFile,
   tauriOpenFolder,
   tauriSaveFile,
   type Invoke,
+  type OnImportProgress,
   type OpenFile,
   type OpenFolder,
   type SaveFile,
@@ -92,6 +95,44 @@ import type {
   SettlementInput,
   SplitPreviewDto,
   SplitPreviewInput,
+  IgnoredSuggestionDto,
+  ImportAccountSetInput,
+  ImportBatchDto,
+  ImportCategoryResolveInput,
+  ImportCommitDto,
+  ImportDetectDto,
+  ImportDetectInput,
+  ImportMappingDto,
+  ImportMappingUpdateInput,
+  ImportPreviewDto,
+  ImportPreviewInput,
+  ImportProfileDto,
+  ImportProfileSaveInput,
+  ImportProgressDto,
+  ImportRowDto,
+  ImportRowsChangeDto,
+  ImportRowsQuery,
+  ImportRowsShareInput,
+  ImportRowsUpdateInput,
+  ImportStageInput,
+  ImportUndoDto,
+  ImportUndoInput,
+  ImportUndoPreviewDto,
+  ImportWorkbookDto,
+  ImportWorkbookStageInput,
+  ImportWorkbookUpdateInput,
+  RuleApplyDto,
+  RuleApplyInput,
+  RuleApplyPreviewDto,
+  RuleApplyPreviewInput,
+  RuleDto,
+  RuleInput,
+  RuleMoveInput,
+  RuleProposalDto,
+  RuleProposeInput,
+  RuleSaveDto,
+  SuggestionIgnoreInput,
+  UnknownCategoryDto,
 } from "./types";
 
 export * from "./types";
@@ -105,8 +146,10 @@ export {
   noOpenFile,
   noOpenFolder,
   noSaveFile,
+  tauriOnImportProgress,
   type FileFilter,
   type Invoke,
+  type OnImportProgress,
   type OpenFile,
   type OpenFolder,
   type SaveFile,
@@ -117,6 +160,7 @@ export function createApi(
   invoke: Invoke,
   openFile: OpenFile = noOpenFile,
   openFolder: OpenFolder = noOpenFolder,
+  onImportProgress: OnImportProgress = createPollImportProgress(invoke),
   saveFile: SaveFile = noSaveFile,
 ) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
@@ -248,6 +292,63 @@ export function createApi(
       /** M9 E1 (DEC-902 Q5): the whole list under `input.query`, written to `input.path`. */
       exportCsv: (input: TxExportCsvInput) => invoke<TxExportCsvDto>("tx_export_csv", { input }),
     },
+    /** M5 (REQ-500): each answers NOT_IMPLEMENTED until its slice lands. */
+    import: {
+      detect: (input: ImportDetectInput) => invoke<ImportDetectDto>("import_detect", { input }),
+      preview: (input: ImportPreviewInput) => invoke<ImportPreviewDto>("import_preview", { input }),
+      /** Takes a while for a large file: follow it with `onProgress`, stop it with `cancel`. */
+      stage: (input: ImportStageInput) => invoke<ImportBatchDto>("import_stage", { input }),
+      list: () => invoke<ImportBatchDto[]>("import_list"),
+      get: (id: string) => invoke<ImportBatchDto>("import_get", { id }),
+      setAccount: (input: ImportAccountSetInput) => invoke<ImportBatchDto>("import_account_set", { input }),
+      rows: (query: ImportRowsQuery) => invoke<Page<ImportRowDto>>("import_rows", { query }),
+      updateRows: (input: ImportRowsUpdateInput) => invoke<ImportRowsChangeDto>("import_rows_update", { input }),
+      /** `split: null` stops sharing them. */
+      shareRows: (input: ImportRowsShareInput) => invoke<ImportRowsChangeDto>("import_rows_share", { input }),
+      unknownCategories: (id: string) => invoke<UnknownCategoryDto[]>("import_unknown_categories", { id }),
+      resolveCategory: (input: ImportCategoryResolveInput) =>
+        invoke<ImportRowsChangeDto>("import_category_resolve", { input }),
+      discard: (id: string) => invoke<null>("import_discard", { id }),
+      commit: (id: string) => invoke<ImportCommitDto>("import_commit", { id }),
+      undoPreview: (id: string) => invoke<ImportUndoPreviewDto>("import_undo_preview", { id }),
+      undo: (input: ImportUndoInput) => invoke<ImportUndoDto>("import_undo", { input }),
+      /** `null` when nothing runs. */
+      progress: () => invoke<ImportProgressDto | null>("import_progress"),
+      /** `false` when nothing runs, or it can't be stopped any more. */
+      cancel: () => invoke<boolean>("import_cancel"),
+      onProgress: onImportProgress,
+    },
+    importProfile: {
+      list: () => invoke<ImportProfileDto[]>("import_profile_list"),
+      /** Creates the format when `input.id` is omitted. */
+      save: (input: ImportProfileSaveInput) => invoke<ImportProfileDto>("import_profile_save", { input }),
+      delete: (id: string) => invoke<null>("import_profile_delete", { id }),
+    },
+    importWorkbook: {
+      stage: (input: ImportWorkbookStageInput) => invoke<ImportWorkbookDto>("import_workbook_stage", { input }),
+      get: (id: string) => invoke<ImportWorkbookDto>("import_workbook_get", { id }),
+      update: (input: ImportWorkbookUpdateInput) => invoke<ImportWorkbookDto>("import_workbook_update", { input }),
+    },
+    importMapping: {
+      list: () => invoke<ImportMappingDto[]>("import_mapping_list"),
+      update: (input: ImportMappingUpdateInput) => invoke<ImportMappingDto>("import_mapping_update", { input }),
+      delete: (id: string) => invoke<null>("import_mapping_delete", { id }),
+    },
+    rule: {
+      list: () => invoke<RuleDto[]>("rule_list"),
+      /** Creates the rule when `input.id` is omitted. */
+      save: (input: RuleInput) => invoke<RuleSaveDto>("rule_save", { input }),
+      move: (input: RuleMoveInput) => invoke<RuleDto[]>("rule_move", { input }),
+      delete: (id: string) => invoke<null>("rule_delete", { id }),
+      applyPreview: (input: RuleApplyPreviewInput) => invoke<RuleApplyPreviewDto>("rule_apply_preview", { input }),
+      apply: (input: RuleApplyInput) => invoke<RuleApplyDto>("rule_apply", { input }),
+      propose: (input: RuleProposeInput) => invoke<RuleProposalDto>("rule_propose", { input }),
+    },
+    suggestion: {
+      ignore: (input: SuggestionIgnoreInput) => invoke<null>("suggestion_ignore", { input }),
+      ignoredList: () => invoke<IgnoredSuggestionDto[]>("suggestion_ignored_list"),
+      restore: (id: string) => invoke<null>("suggestion_restore", { id }),
+    },
   };
 }
 
@@ -261,5 +362,5 @@ export const transport = detectTransport();
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
 export const api: Api =
   transport === "tauri"
-    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriSaveFile)
-    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder(), createPromptSaveFile());
+    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriOnImportProgress, tauriSaveFile)
+    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder(), undefined, createPromptSaveFile());
