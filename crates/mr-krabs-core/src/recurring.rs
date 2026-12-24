@@ -1196,21 +1196,24 @@ impl App {
         self.rule_weights(&account, split)
     }
 
-    /// The live entry that paid the rule's latest date, its amount on the rule's account and the
-    /// FR-BU-06 flag (REQ-42).
-    fn last_paid(&self, rule: &Rule) -> Result<Option<PaidOccurrenceDto>, ApiError> {
+    /// The live entry that paid the rule's latest date, and that date. On a tie the newest entry,
+    /// unless only an older one has its date stored.
+    fn latest_payment(&self, rule: &Rule) -> Result<Option<(Date, EntryRow)>, ApiError> {
         let mut latest: Option<(Date, EntryRow)> = None;
         for entry in self.store.entries_paying(&rule.row.id)? {
             let date = rule.paid_date(&entry)?;
-            // The newest entry on a tie, unless only an older one has its date stored.
-            let beats = |(d, e): &(Date, EntryRow)| {
+            if latest.as_ref().is_none_or(|(d, e)| {
                 (date, entry.recurring_date.is_some()) > (*d, e.recurring_date.is_some())
-            };
-            if latest.as_ref().is_none_or(beats) {
+            }) {
                 latest = Some((date, entry));
             }
         }
-        let Some((occurrence, entry)) = latest else {
+        Ok(latest)
+    }
+
+    /// The rule's latest payment, its amount on the rule's account and the FR-BU-06 flag (REQ-42).
+    fn last_paid(&self, rule: &Rule) -> Result<Option<PaidOccurrenceDto>, ApiError> {
+        let Some((occurrence, entry)) = self.latest_payment(rule)? else {
             return Ok(None);
         };
         let legs: Vec<StoredLeg> = self
