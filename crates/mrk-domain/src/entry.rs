@@ -145,23 +145,12 @@ impl NewTx {
                 account,
                 category,
                 amount,
-            }
-            | Self::Refund {
+            } => money_in(TxType::Income, account, category, *amount)?,
+            Self::Refund {
                 account,
                 category,
                 amount,
-            } => {
-                let amount = positive(*amount)?;
-                (
-                    if matches!(self, Self::Refund { .. }) {
-                        TxType::Refund
-                    } else {
-                        TxType::Income
-                    },
-                    Posting::account(account, amount),
-                    Posting::category(category, amount.checked_neg()?),
-                )
-            }
+            } => money_in(TxType::Refund, account, category, *amount)?,
             Self::Transfer { from, to, amount } => {
                 if from == to {
                     return Err(DomainError::SameAccountTransfer);
@@ -195,6 +184,21 @@ impl NewTx {
             counter_leg,
         })
     }
+}
+
+/// The legs of money entering `account` against `category`: an income or a refund.
+fn money_in(
+    tx_type: TxType,
+    account: &str,
+    category: &str,
+    amount: Money,
+) -> Result<(TxType, Posting, Posting), DomainError> {
+    let amount = positive(amount)?;
+    Ok((
+        tx_type,
+        Posting::account(account, amount),
+        Posting::category(category, amount.checked_neg()?),
+    ))
 }
 
 pub(crate) fn positive(amount: Money) -> Result<Money, DomainError> {
