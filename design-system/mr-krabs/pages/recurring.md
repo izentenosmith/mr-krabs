@@ -488,7 +488,7 @@ became actionable is reached the same way, by position, never by jumping to it.)
   their name and `X` (as `pages/transactions.md`);
   Porcentaje rows show the typed text; there is no remainder line and no `split_preview` (a rule
   has no fixed amount). On save Rust validates the weights — percentages that do not sum to
-  100 % are `VALIDATION` on `shares`, shown as the form-level message "Los porcentajes deben
+  100 % are `VALIDATION` on `split`, shown as the form-level message "Los porcentajes deben
   sumar 100 %." Editing a saved rule opens in the mode Rust derives from its weights (C0b's
   `RuleSplitDto.mode`, Q-m3-design-system-4 → A: equal when the weights are an equal split,
   else percent) — the UI never compares weights. In Partes iguales each stored member's
@@ -497,6 +497,15 @@ became actionable is reached the same way, by position, never by jumping to it.)
   `RuleSplitPartDto.weightText`, Q-7 a), sent back as typed and parsed by Rust. Posting an
   occurrence from since-last-run creates a shared entry with those weights; the user edits it
   afterwards like any entry. *(proposed, DEC-203)*
+- **Registrar a shared rule (DEC-263):** the Registrar dialog of an occurrence whose rule has a
+  split (`RecurringRuleDto.split`, from the rules list the page already holds) shows one read-only
+  line under the account line: "Se reparte: " then each part in `split.parts` order, a member with
+  its MemberDot and name, a friend with its name, each followed by `weight.display`, parts joined by
+  " · " (e.g. "Se reparte: ● Ana 50,0 % · ● Pedro 30,0 % · Carla 20,0 %"). Weights only, never
+  amounts (no command previews weights; Rust splits the confirmed amount on save). A cut name
+  truncates with "…" and shows the full name on hover and focus (DEC-247). An unshared rule shows
+  no line. The line is plain text (not focusable, not live); Focus, Scrolling and Late results are
+  the dialog's existing ones (the line follows the rules list's latest answer).
 - **Focus (M3):** *(proposed, DEC-203)* the split editor's Focus rules of `pages/transactions.md` apply inside the
   rule dialog; save and cancel follow the rule dialog's existing rules. A lens switch changes
   nothing here (lens-independent).
@@ -512,3 +521,5 @@ became actionable is reached the same way, by position, never by jumping to it.)
 |---|---|---|
 | weights note | Cada ocurrencia se reparte con estos pesos. | Each occurrence is split with these weights. |
 | weights sum | Los porcentajes deben sumar 100 %. | The percentages must add up to 100 %. |
+| post weights label | Se reparte: | Split: |
+| post weights separator | " · " | " · " |

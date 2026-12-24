@@ -14,9 +14,11 @@ use mrk_domain::recurring::{
     Date, DetectEntry, Expectation, Flag, Freq, Recurrence, RecurrenceError, Suggestion, detect,
     window_end,
 };
-use mrk_domain::{Leg, Posting, StoredLeg, roles};
-use mrk_money::Money;
-use mrk_store::{EntryFilter, EntryRow, RecurringRuleRow, TemplateLegRow, Visibility};
+use mrk_domain::{Leg, Participant, Posting, StoredLeg, is_equal_weights, roles};
+use mrk_money::{Money, format_percent_es_cl};
+use mrk_store::{
+    EntryFilter, EntryRow, RecurringRuleRow, RuleShareRow, TemplateLegRow, Visibility,
+};
 
 use crate::api::{
     AmountExpectationDto, AmountExpectationInput, ApproximateAmountDto, CategoryTxInput,
@@ -24,9 +26,11 @@ use crate::api::{
     OccurrenceRef, PaidOccurrenceDto, PercentDto, RangeAmountDto, RecurrenceDto,
     RecurringDetectQuery, RecurringDismissInput, RecurringKind, RecurringLinkInput,
     RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
-    RecurringTemplateDto, RecurringTemplateInput, TemplateCategoryDto, TemplateCategoryInput,
-    TemplateTransferDto, TemplateTransferInput, TransferInput, TxDetailDto, TxRowDto,
+    RecurringTemplateDto, RecurringTemplateInput, RuleSharePartDto, RuleSplitDto, ShareMode,
+    SplitInput, TemplateCategoryDto, TemplateCategoryInput, TemplateTransferDto,
+    TemplateTransferInput, TransferInput, TxDetailDto, TxRowDto,
 };
+use crate::shares::{RuleWeights, posting_split, split_error};
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
     stored_leg, wire,
@@ -59,6 +63,8 @@ struct Rule {
     source: TemplateLegRow,
     dest: TemplateLegRow,
     expectation: Option<Expectation>,
+    /// The live weights of a shared rule, in the order they were added; empty when unshared.
+    shares: Vec<RuleShareRow>,
 }
 
 impl Rule {
@@ -152,19 +158,53 @@ impl Rule {
         )
     }
 
-    /// The transaction posting `amount` on `date` writes.
-    fn post_input(&self, amount: MoneyInput, date: String) -> Result<NewTxInput, ApiError> {
+    /// The weights of a shared rule, by person.
+    fn weights(&self) -> Result<Vec<(Participant, u32)>, ApiError> {
+        self.shares
+            .iter()
+            .map(|s| {
+                let who = match (&s.member_id, &s.participant_id) {
+                    (Some(m), None) => Participant::Member(m.clone()),
+                    (None, Some(p)) => Participant::External(p.clone()),
+                    _ => return Err(ApiError::internal(format!("malformed weight {}", s.id))),
+                };
+                Ok((who, u32::try_from(s.weight_bp).map_err(ApiError::internal)?))
+            })
+            .collect()
+    }
+
+    /// The transaction posting `amount` on `date` writes: shared by the rule's weights when
+    /// it has them, as equal parts when they are an equal split for `payer` (REQ-216,
+    /// DEC-264).
+    fn post_input(
+        &self,
+        amount: MoneyInput,
+        date: String,
+        payer: Option<&str>,
+    ) -> Result<NewTxInput, ApiError> {
         let description = Some(self.row.description.clone()).filter(|d| !d.is_empty());
-        Ok(tx_input(&self.template()?, amount, date, description))
+        let split = if self.shares.is_empty() {
+            None
+        } else {
+            Some(posting_split(payer, self.weights()?)?)
+        };
+        Ok(tx_input(
+            &self.template()?,
+            amount,
+            date,
+            description,
+            split,
+        ))
     }
 }
 
-/// The transaction a template writes for `amount` on `date`.
+/// The transaction a template writes for `amount` on `date`; `split` shares an expense.
 fn tx_input(
     template: &RecurringTemplateInput,
     amount: MoneyInput,
     date: String,
     description: Option<String>,
+    split: Option<SplitInput>,
 ) -> NewTxInput {
     match template {
         RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => {
@@ -176,7 +216,7 @@ fn tx_input(
                 description,
                 memo: None,
                 recurring_link: None,
-                split: None,
+                split,
                 attributed_member_id: None,
             };
             if matches!(template, RecurringTemplateInput::Income(_)) {
@@ -385,9 +425,6 @@ impl App {
         input: RecurringRuleInput,
     ) -> Result<RecurringRuleDto, ApiError> {
         command("recurring_upsert", || {
-            if input.split.is_some() {
-                return Err(ApiError::not_implemented("recurring_upsert with split"));
-            }
             let existing = match &input.id {
                 Some(id) => Some(self.live_rule(id, "id")?),
                 None => None,
@@ -416,6 +453,18 @@ impl App {
                     ..l
                 })
                 .collect();
+            let RuleWeights {
+                weights,
+                new_participants,
+            } = match &input.split {
+                Some(split) => self.template_weights(&input.template, split)?,
+                None => RuleWeights::default(),
+            };
+            let old = existing
+                .as_ref()
+                .map(|r| r.shares.as_slice())
+                .unwrap_or_default();
+            let (updated, added) = share_writes(&id, &currency, old, weights);
             let vis = self.legs_visibility(&legs)?;
             self.store.write(|w| {
                 if existing.is_some() {
@@ -423,10 +472,19 @@ impl App {
                     for l in &legs {
                         w.update_template_leg(l, vis)?;
                     }
-                    Ok::<_, ApiError>(())
                 } else {
-                    Ok(w.insert_recurring_rule(&row, &legs, vis)?)
+                    w.insert_recurring_rule(&row, &legs, vis)?;
                 }
+                for p in &new_participants {
+                    w.insert_participant(p)?;
+                }
+                for s in &updated {
+                    w.update_rule_share(s, vis)?;
+                }
+                for s in &added {
+                    w.insert_rule_share(s, vis)?;
+                }
+                Ok::<_, ApiError>(())
             })?;
             tracing::debug!(rule = %id, "recurring rule saved");
             let rule = self.live_rule(&id, "id")?;
@@ -445,8 +503,10 @@ impl App {
                 return Ok(());
             }
             let legs = self.store.template_legs(&id)?;
+            let shares = self.store.rule_shares(&id)?;
             let vis = self.legs_visibility(&legs)?;
-            // Entries keep their link; a link to a deleted rule reads as none (DEC-118).
+            // Entries keep their link and their shares; a link to a deleted rule reads as
+            // none (DEC-118). The rule's weights go with it.
             self.store.write(|w| {
                 w.update_recurring_rule(
                     &RecurringRuleRow {
@@ -464,6 +524,15 @@ impl App {
                         vis,
                     )?;
                 }
+                for s in &shares {
+                    w.update_rule_share(
+                        &RuleShareRow {
+                            deleted: true,
+                            ..s.clone()
+                        },
+                        vis,
+                    )?;
+                }
                 Ok::<_, ApiError>(())
             })
         })
@@ -477,7 +546,8 @@ impl App {
                 .date
                 .clone()
                 .unwrap_or_else(|| input.occurrence_date.clone());
-            let tx = rule.post_input(input.amount.clone(), date)?;
+            let payer = self.payer_of_account(rule.account_id())?;
+            let tx = rule.post_input(input.amount.clone(), date, payer.as_deref())?;
             let c = check_input(&tx)?;
             let link = self.advance(&rule)?;
             let id = self.create_entry(&tx, c, Some(link))?;
@@ -796,6 +866,7 @@ impl App {
         };
         Ok(Rule {
             expectation: stored_expectation(&row)?,
+            shares: self.store.rule_shares(&row.id)?,
             row,
             rec,
             next,
@@ -873,7 +944,7 @@ impl App {
             amount: "1".into(),
             currency: currency.clone(),
         };
-        let probe = tx_input(template, one, "2000-01-01".into(), None);
+        let probe = tx_input(template, one, "2000-01-01".into(), None, None);
         let c = check_input(&probe).map_err(under_template)?;
         let postings = c.entry.postings();
         c.entry
@@ -1001,8 +1072,65 @@ impl App {
             currency: rule.currency().to_owned(),
             description: rule.row.description.clone(),
             last_paid: self.last_paid(rule)?,
-            split: None,
+            split: self.rule_split_dto(rule)?,
         })
+    }
+
+    /// A shared rule's weights as read back (DEC-202 Q8): `equal` when they are exactly an
+    /// equal split for the paying account's owner, else `percent`, each with the es-CL text it
+    /// reopens Porcentaje with (D0 Q-7).
+    fn rule_split_dto(&self, rule: &Rule) -> Result<Option<RuleSplitDto>, ApiError> {
+        let rows = &rule.shares;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let names: BTreeMap<String, String> = self
+            .store
+            .participants()?
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect();
+        let weights = rule.weights()?;
+        let payer = self.payer_of_account(rule.account_id())?;
+        let mode = if is_equal_weights(payer.as_deref(), &weights) {
+            ShareMode::Equal
+        } else {
+            ShareMode::Percent
+        };
+        let parts = rows
+            .iter()
+            .zip(&weights)
+            .map(|(r, &(_, bp))| {
+                Ok(RuleSharePartDto {
+                    member_id: r.member_id.clone(),
+                    participant_id: r.participant_id.clone(),
+                    participant_name: r
+                        .participant_id
+                        .as_ref()
+                        .and_then(|p| names.get(p).cloned()),
+                    weight: PercentDto::from_bp(i32::try_from(bp).map_err(ApiError::internal)?),
+                    weight_text: format_percent_es_cl(bp),
+                })
+            })
+            .collect::<Result<_, ApiError>>()?;
+        Ok(Some(RuleSplitDto { mode, parts }))
+    }
+
+    /// The weights a rule's split makes (REQ-216): only an expense rule paid from a personal
+    /// account is shared, as only such an expense is (DEC-200 Q3).
+    fn template_weights(
+        &self,
+        template: &RecurringTemplateInput,
+        split: &SplitInput,
+    ) -> Result<RuleWeights, ApiError> {
+        let RecurringTemplateInput::Expense(t) = template else {
+            return Err(split_error("notAnExpense", "only an expense can be shared"));
+        };
+        let account = self
+            .store
+            .account(&t.account_id)?
+            .ok_or_else(|| ApiError::internal("the template was checked"))?;
+        self.rule_weights(&account, split)
     }
 
     /// The latest live entry paying the rule, its amount on the rule's account and the
@@ -1221,6 +1349,51 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
         window,
         next,
     })
+}
+
+/// How a rule's stored weights become `weights` (an edit replaces the split, DEC-203 Q11 (2)):
+/// a person already there keeps their row, rewritten in place with the new weight and the
+/// rule's currency; a person no longer there is soft-deleted; a new one gets a new row.
+/// Answers the rows to update, the removed ones first so the live-row unique index never sees
+/// two rows for a person, and the rows to insert.
+fn share_writes(
+    rule_id: &str,
+    currency: &str,
+    old: &[RuleShareRow],
+    weights: Vec<(Participant, u32)>,
+) -> (Vec<RuleShareRow>, Vec<RuleShareRow>) {
+    let person = |s: &RuleShareRow| (s.member_id.clone(), s.participant_id.clone());
+    let mut by_person: BTreeMap<(Option<String>, Option<String>), &RuleShareRow> =
+        old.iter().map(|s| (person(s), s)).collect();
+    let (mut kept, mut added) = (Vec::new(), Vec::new());
+    for (who, bp) in weights {
+        let key = match who {
+            Participant::Member(m) => (Some(m), None),
+            Participant::External(p) => (None, Some(p)),
+        };
+        let row = |id: String| RuleShareRow {
+            id,
+            rule_id: rule_id.to_owned(),
+            member_id: key.0.clone(),
+            participant_id: key.1.clone(),
+            weight_bp: i64::from(bp),
+            currency_code: currency.to_owned(),
+            deleted: false,
+        };
+        match by_person.remove(&key) {
+            Some(s) => kept.push(row(s.id.clone())),
+            None => added.push(row(new_id())),
+        }
+    }
+    let mut updated: Vec<RuleShareRow> = by_person
+        .into_values()
+        .map(|s| RuleShareRow {
+            deleted: true,
+            ..s.clone()
+        })
+        .collect();
+    updated.extend(kept);
+    (updated, added)
 }
 
 /// The row a rule is stored as (`auto_post` stays 0, DEC-100).
