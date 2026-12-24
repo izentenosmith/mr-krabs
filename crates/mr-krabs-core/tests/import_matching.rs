@@ -1177,8 +1177,18 @@ fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
     env.set(&other, "txn_date = '2026-11-05'");
     assert_eq!(env.matches()[&last].candidates.len(), 1);
     env.set(&other, "txn_date = '2026-11-10'");
-    // Without the item, the transaction is like any other.
     env.set(&last, "txn_date = '2026-11-10'");
+    // The stored date counts before the guess: it paid October's, whose window ended (DEC-525).
+    let stored = |date: &str| {
+        env.sql(&format!(
+            "UPDATE journal_entry SET recurring_date = '{date}' WHERE id = 'paid'"
+        ));
+        env.matches()[&last].candidates.len()
+    };
+    assert_eq!((stored("2026-10-05"), stored("2026-11-05")), (0, 1));
+    // One that can't be read is guessed, like one that isn't stored.
+    assert_eq!(stored("2026-02-30"), 1);
+    // Without the item, the transaction is like any other.
     env.sql(&format!(
         "UPDATE recurring_rule SET deleted = 1 WHERE id = '{rent}'"
     ));
