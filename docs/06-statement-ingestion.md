@@ -78,11 +78,11 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 ## Owner, sharing and what syncs
 
 - The owner comes from the account. Rows start unshared; selected ones can be shared during the review (DEC-502).
-- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
+- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". One that names a private account starts as "Solo en este Mac", and choosing "Hogar" warns. A "Hogar" profile does not remember the names of an import whose account is not fully shared: they serve that import only. The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
 ## The household workbook (DEC-503)
 
-History lands in the real accounts and their opening balances are adjusted, so today's balance does not change; each is shown before and after. There is a default account, changeable per row, and one budget scope for the whole file, "Hogar" preselected. A month that already has transactions starts unticked; ticked, the duplicate rule applies row by row. Budgets fill empty months only; where one exists both amounts show and the recorded one stays unless the user picks the other. Savings rows become transfers (FR-IM-06); planned savings are listed as not imported. Importing a statement later for a month that came from the workbook shows a warning before Commit.
+History lands in the real accounts and their opening balances are adjusted, so today's balance does not change; each is shown before and after. There is a default account, changeable per row, and one budget scope for the whole file, "Hogar" preselected. A month that already has transactions starts unticked; ticked, the duplicate rule applies row by row. Labels that go to the same category are added up, month by month, and the sum is shown. Budgets fill empty months only; where one exists both amounts show and the recorded one stays unless the user picks the other. Savings rows become transfers (FR-IM-06); planned savings are listed as not imported. Importing a statement later for a month that came from the workbook shows a warning before Commit.
 
 ## Undo (DEC-502)
 

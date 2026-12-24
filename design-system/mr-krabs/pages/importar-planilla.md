@@ -66,9 +66,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   accounts in the base currency, "Por cobrar" excluded. "Presupuestos para" is one scope for the whole file,
   Hogar preset (DEC-503). An empty Año says "Escribe un año."; no account chosen, "Elige una cuenta."; no accounts at all,
   importar.md's "Crea una cuenta para importar.". The account and the budgets' scope can be changed later from the page's
-  "Más acciones" → "Cambiar cuenta o ámbito…", this same dialog without Año, titled "Cuenta y ámbito", with "Guardar". It sends only what changed: the
-  scope with `import_workbook_update`, then the account with `import_account_set`; if the first fails nothing else is sent, and a failure
-  shows in the dialog, which stays open. A changed account prepares the rows again: the choices on this page stay, those made in the
+  "Más acciones" → "Cambiar cuenta o ámbito…", this same dialog without Año, titled "Cuenta y ámbito", with "Guardar". It sends what
+  changed in one `import_workbook_update`; a failure shows in the dialog, which stays open. A changed account prepares the rows again: the choices on this page stay, those made in the
   review are lost, and once the review has been opened the dialog says "La revisión se prepara de nuevo y se pierde lo que elegiste."
   under Cuenta. "Cambiar año…" asks for the
   year and the file (importar.md, "Reading an open review again").
@@ -90,6 +89,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   transfers from the row's account and never expenses. What Va a says is remembered for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
   format named "Planilla del hogar" that Importar lists with the others *(proposed: the workbook is a saved format)*. It starts as "Hogar", or as "Solo en este Mac" when
   Cuenta por defecto is personal (DEC-504 Q11), and its scope is changed there.
+  While it is "Hogar", a label is not remembered when its Cuenta, or the account in its Va a, is not fully shared (`shared_full`): the
+  choice serves this import only (owner, 2026-12-24), and "Solo en esta importación" shows under Va a (`text-xs text-muted-foreground`).
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
 - A fourth Tipo, "No importar", leaves the label out, planned amounts included *(proposed: leave a workbook row out)*.
@@ -120,6 +121,9 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 - "{n} montos llenan meses vacíos.", not shown at zero. Then only the conflicts, both amounts side by side; Mr Krabs' own is chosen until
   the user changes it (DEC-503). Equal amounts are not a conflict.
+- **Labels with the same Va a are added up**, month by month: the sum is the one planned amount of that category, both to fill a month and
+  beside Mr Krabs' own (owner, 2026-12-24). Each such category has a line after the "llenan meses vacíos" one and before the conflicts, with Rust's total: "{categoría}: se suman
+  {filas} ({total} en {n} meses)."
 - With more than one conflict, "Usar en todos:" with "Mr Krabs" and "Planilla" above the table sets every row
   *(proposed: choose one side for all)*.
 - With none: "Ningún presupuesto se repite." With no planned amounts in the file the card is not rendered.
@@ -204,6 +208,8 @@ before Commit (DEC-503).
 | budgets card | Presupuestos | Budgets |
 | budgets filled | {n} montos llenan meses vacíos. | {n} amounts fill empty months. |
 | budgets conflicts | {n} ya tienen un presupuesto: | {n} already have a budget: |
+| budgets added up | {categoría}: se suman {filas} ({total} en {n} meses). | {category}: {rows} are added up ({total} over {n} months). |
+| not remembered | Solo en esta importación | For this import only |
 | budgets none | Ningún presupuesto se repite. | No budget is repeated. |
 | budgets columns | Mes / Categoría / En Mr Krabs / En la planilla / Usar | Month / Category / In Mr Krabs / In the workbook / Use |
 | use | Mr Krabs / Planilla | Mr Krabs / Workbook |
@@ -231,6 +237,7 @@ before Commit (DEC-503).
 | month in use | Ya tienes {n} movimiento en este mes | You already have {n} transaction this month |
 | budgets filled | {n} monto llena un mes vacío. | {n} amount fills an empty month. |
 | budgets conflicts | {n} ya tiene un presupuesto: | {n} already has a budget: |
+| budgets added up | {categoría}: se suman {filas} ({total} en {n} mes). | {category}: {rows} are added up ({total} over {n} month). |
 | months covered | {n} mes | {n} month |
 | commit and imported, each part | {n} movimiento / {m} presupuesto | {n} transaction / {m} budget |
 | imported budgets only | Se importó {m} presupuesto | {m} budget imported |

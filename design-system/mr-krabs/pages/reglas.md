@@ -45,7 +45,8 @@ Reglas de movimientos
   "Desactivada". Conditions are joined by commas and a last "y", results by commas: "Descripción contiene «X», cuenta Visa y monto
   de $5.000 a $20.000 → Hogar, nota «Y», estado Pendiente".
 - **Order** (DEC-508): the user orders one list; for each of category, note and status the first
-  rule that matches and sets it wins. Stages are stored but not shown. A hint above the list says "La primera regla que calza gana." The row menu has
+  rule that matches and sets it wins. Stages are stored but not shown. A hint above the list says "La primera regla que calza gana."
+  A new rule goes first (owner, 2026-12-24); one that is edited keeps its place. The row menu has
   "Subir" and "Bajar", also ⌥↑ and ⌥↓ (as Categorías).
 - **Row menu:** "Editar…", "Subir", "Bajar", "Activar" or "Desactivar", "Aplicar a movimientos…", "Eliminar…".
 - A rule kept from an older version that sets a payee shows "Beneficiario: {nombre} (no se usa)" and keeps it when
@@ -83,9 +84,14 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
   "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos". An expense category also fits money coming in,
   which becomes a refund; a rule with an income category does not match money going out.
 - **Nombre** — optional; empty, Rust names it from its first condition *(proposed: automatic rule name)*.
+- **Place** — for a new rule, the dialog's footer says on its left, always in view, "Quedará primera en la lista: se usa antes que las demás."
+  (`text-xs text-muted-foreground`); "Editar…" has no such line.
 - **Alcance** — "Hogar" syncs, "Solo en este Mac" does not. Preset to "Solo en este Mac" when the rule comes from a row or a
-  transaction of a personal account, or has a condition on one, else "Hogar" (DEC-504 Q11). The line under it: "Hogar: tu
-  pareja también la usa y ve su texto."
+  transaction of a personal or `private` account, or names one in any condition ("es una de" included), else "Hogar" (DEC-504 Q11). The
+  preset follows the conditions until the user touches it. The line under it: "Hogar: tu
+  pareja también la usa y ve su texto." While "Hogar" is chosen and a condition names a `private` account, this warning takes that line's
+  place, also when editing: "Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla."
+  (`TriangleAlert`, `warning`, `role="status"`; several accounts are joined by commas). It does not block (owner, 2026-12-24).
 - `VALIDATION` shows under the condition or field Rust names: "Escribe un texto.", "La expresión no es válida.", "El
   primer monto debe ser menor.", "Está archivada; elige otra opción". No condition: "Agrega al menos una condición."; nothing
   to set: "Elige al menos una cosa que cambiar."
@@ -186,6 +192,8 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | then | Entonces | Then |
 | results | Categoría / Nota / Estado | Category / Note / Status |
 | no change | No cambiar | Don't change |
+| goes first | Quedará primera en la lista: se usa antes que las demás. | It will be first in the list: it is used before the others. |
+| private account | Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla. | This rule names a private account ({account}). With “Household”, your partner will be able to see this rule. |
 | scope | Alcance: Hogar / Solo en este Mac | Scope: Household / Only on this Mac |
 | scope hint | Hogar: tu pareja también la usa y ve su texto. | Household: your partner uses it too and sees its text. |
 | text missing | Escribe un texto. | Enter some text. |

@@ -63,7 +63,7 @@ Importar                                              [Reglas]  [Elegir archivo]
   MASTER "Disabled with a reason").
 - **Formatos guardados** (`Card`; not rendered when empty) *(proposed: saved formats list)*: each saved
   profile with its scope, "Hogar" (`House`) or "Solo en este Mac" (`Laptop`, `muted-foreground`). The
-  row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block, "Guardar" and "Cancelar")
+  row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block and the same warning, about the last account used with it, "Guardar" and "Cancelar")
   and "Eliminar…".
   Deleting asks for confirmation: "Se olvidan sus columnas y sus categorías recordadas. Tus movimientos
   no cambian."
@@ -221,7 +221,9 @@ come first in reading and tab order.
   empty the first time. A card's USD section is its own account and takes its own file.
 - **Guardar este formato** — **Nombre**, required, and **Alcance**: "Hogar" (syncs) or "Solo en este Mac",
   preset to "Solo en este Mac" when Cuenta is personal, else "Hogar" (DEC-504 Q11). The preset follows
-  Cuenta until the user touches it. For a saved format whose fields were changed, two radios: "Actualizar
+  Cuenta until the user touches it. While "Hogar" is chosen and Cuenta is `private`, a line under it warns: "Este formato se usa con
+  una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre, sus columnas y las categorías que recuerda." (`TriangleAlert`, `warning`,
+  `role="status"`). It does not block (owner, 2026-12-24). For a saved format whose fields were changed, two radios: "Actualizar
   «{nombre}»" (preset) or "Guardar como otro".
 - **Vista previa**: "Archivo" shows the first 20 lines as they come, in `font-mono`, with their line numbers;
   the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
@@ -229,7 +231,8 @@ come first in reading and tab order.
   category; a line that fails shows its reason (as Bad rows, below). Cells never wrap; the region scrolls on
   both axes.
 - **Preparar revisión** (primary) calls `import_stage`; the format is saved only once the review is ready, so a cancelled
-  or refused reading leaves no format behind. Enter in a field presses it. A missing field gets "Elige una
+  or refused reading leaves no format behind. "Actualizar «{nombre}»" sends the saved format's id with the changed columns, and a refused
+  reading leaves that format as it was. Enter in a field presses it. A missing field gets "Elige una
   columna." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
 
 ---
@@ -304,7 +307,10 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
   (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…".
 - Choosing one calls `import_category_resolve`: every row with that name takes it and the format remembers it, for the
   sides (charges, credits or both) the name still has in the panel.
-  Its rows show "Archivo" as their source.
+- **Not remembered** when the format is "Hogar" and the account is not fully shared (`shared_full`): the names serve this import only,
+  because a "Hogar" format takes its names to the other Mac (owner, 2026-12-24). The panel then says, under its heading, "Sirven solo para
+  esta importación: el formato es del hogar y la cuenta no se comparte completa."
+- The rows that take a choice show "Archivo" as their source.
 - A name used by rows of both signs says so ("14 cargos y 2 abonos"). An expense category fits all of them: the credits become
   refunds. An income category is set on the credits only; the name stays in the panel with the charges that are left
   *(proposed: income category on credits only)*. The format remembers one
@@ -483,7 +489,8 @@ movimiento nuevo"; they are drawn here to place them.
 - Marked "Con error" until fixed or omitted; Commit waits for them. The row dialog shows, above Qué hacer,
   "Fila {n} del archivo: {motivo}", then the cell as the file has it in `font-mono`, then the field to fix. The
   reason never contains the cell's text.
-- **Monto** takes the amount without a sign, and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
+- **Monto** takes the amount without a sign ("Escribe el monto sin signo." when it has one; the page sends a Cargo with the minus sign
+  Rust expects), and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
   the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
   *(proposed: direction of a corrected amount)*.
 - **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
@@ -658,6 +665,9 @@ Strings already given in both languages above are not repeated.
 | cuota field | Cuota | Installment |
 | no date | Escribe una fecha. | Enter a date. |
 | no amount | Escribe un monto. | Enter an amount. |
+| signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |
+| private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre, sus columnas y las categorías que recuerda. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name, its columns and the categories it remembers. |
+| names not remembered | Sirven solo para esta importación: el formato es del hogar y la cuenta no se comparte completa. | They are used for this import only: the format is the household's and the account isn't fully shared. |
 | no direction | Elige si es cargo o abono. | Choose whether it is a charge or a credit. |
 | account placeholder | Elige… | Choose… |
 | commit nothing | Terminar sin movimientos | Finish with no transactions |
