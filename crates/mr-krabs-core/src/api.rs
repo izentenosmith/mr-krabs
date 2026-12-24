@@ -1083,6 +1083,10 @@ pub struct TxDetailDto {
     /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
     #[specta(optional)]
     pub reimbursed_participant_id: Option<String>,
+    /// Whether saving this expense as a refund makes the date it paid unpaid again (DEC-523);
+    /// `false` when it pays an older date or nothing. Always sent; optional in TS as above.
+    #[specta(optional)]
+    pub refund_reopens_date: bool,
 }
 
 /// `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -2365,6 +2369,7 @@ mod tests {
             split: None,
             is_settlement: false,
             reimbursed_participant_id: None,
+            refund_reopens_date: false,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2390,7 +2395,8 @@ mod tests {
           "attributedMemberId": null,
           "split": null,
           "isSettlement": false,
-          "reimbursedParticipantId": null
+          "reimbursedParticipantId": null,
+          "refundReopensDate": false
         }
         "#);
     }
@@ -3404,6 +3410,7 @@ mod tests {
             split: None,
             is_settlement: false,
             reimbursed_participant_id: None,
+            refund_reopens_date: false,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],

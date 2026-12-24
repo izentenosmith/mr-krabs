@@ -147,7 +147,8 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
   popover/menu `shadow-md`, dialog/sheet `shadow-lg`. Max two floating layers at once.
-- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · toast 100.
+- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · tooltip 60 ·
+  toast 100. A tooltip shows above the dialog it sits in *(approved, DEC-274)*.
 
 ---
 
@@ -231,6 +232,11 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
+- **Focus after the account dialog** *(proposed, X-109)*: a cancel returns to the button that
+  opened it (§7.3 R11 b). After a save, once the list shows the result, focus goes to that
+  account's edit button (R6); after an archive that hides the row, to the next row's, else the
+  previous row's, else the header's "Nueva cuenta" (R11 a). While a save or an archive is in
+  flight, all the dialog's buttons are locked and it cannot close (R4).
 - **Accounts follow the lens** *(proposed, DEC-203)*: the list asks `account_list` for the
   active lens's `view` (Mío: my personal accounts and my "Por cobrar"; Hogar: household accounts;
   Todo: every account on this Mac). With two members, a personal row shows the owner's mark
@@ -253,7 +259,9 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
   column headers, above the first cut name; a row with a single cut name shows that name alone.
-  Escape closes it.
+  Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
+  included) opens no tooltip and closes an open one, so typing is never covered; the names
+  show on hover *(approved, DEC-275)*.
 - **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
   category and account columns truncate first; the description column never goes below 9rem, so
   a few letters and "…" stay visible beside its marks.

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { CheckIcon, CircleAlertIcon, HourglassIcon, UserPlusIcon, XIcon } from "lucide-react";
 import type { MemberDto, ParticipantDto, ShareMode, SplitPreviewDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { controlClass } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberDot } from "@/components/MemberDot";
@@ -164,6 +165,7 @@ export function SplitEditor(props: SplitEditorProps) {
         {rows.map((r) => (
           <div
             key={r.key}
+            {...CUT_ROW}
             ref={(el) => {
               if (el) rowEls.current.set(r.key, el);
               else rowEls.current.delete(r.key);
@@ -178,17 +180,21 @@ export function SplitEditor(props: SplitEditorProps) {
                 {state.mode === "equal" && (
                   <input
                     type="checkbox"
-                    aria-label={t("tx.split.participates")}
+                    aria-label={t("tx.split.participates", { name: nameOf(r) })}
                     checked={r.included}
                     onChange={(e) => update(r.key, { included: e.target.checked })}
                     className="size-4"
                   />
                 )}
                 <MemberDot color={members.find((m) => m.id === r.memberId)?.color ?? null} />
-                <span className="min-w-0 flex-1 truncate">
-                  {memberName(r.memberId)}
+                {/* The payer mark never cuts away with the name (DEC-248). w-0: the name's full width
+                    must not widen the dialog's grid column; flex-1 gives it the row's free space.
+                    This needs a parent of definite width (DialogContent is w-full): in a
+                    content-sized parent the name would collapse to "…". */}
+                <span className="flex w-0 min-w-0 flex-1">
+                  <CutText>{memberName(r.memberId)}</CutText>
                   {!noPreview && r.memberId === payerId && (
-                    <span className="text-muted-foreground ml-1">{t("tx.split.payerSuffix")}</span>
+                    <span className="text-muted-foreground ml-1 shrink-0 whitespace-nowrap">{t("tx.split.payerSuffix")}</span>
                   )}
                 </span>
               </>
@@ -217,7 +223,7 @@ export function SplitEditor(props: SplitEditorProps) {
                   type="text"
                   inputMode="decimal"
                   autoComplete="off"
-                  aria-label={t("tx.split.percent")}
+                  aria-label={t("tx.split.percentOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
                   aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}
@@ -234,7 +240,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 <MoneyInput
                   data-value-input
                   currency={currency}
-                  aria-label={t("tx.split.amount")}
+                  aria-label={t("tx.split.amountOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
                   aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}

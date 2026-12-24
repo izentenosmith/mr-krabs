@@ -119,7 +119,7 @@ nexus if the owner wants it.
   labelled, so no legend and no tooltip (MASTER §8 exemptions).
 - A `<table>` with a visually hidden `<caption>` "Gastos por grupo, {mes}", column headers
   (visually hidden) Grupo · Monto · Porcentaje:
-  - **Grupo:** `<th scope="row">`, `text-sm`, 180px, truncate with the full name in `title`;
+  - **Grupo:** `<th scope="row">`, `text-sm`, 180px, truncate with the full name in DEC-247's tooltip;
     its content is a link (shared drill-down, `month`) whose text is the group name and whose
     accessible name adds ", ver gastos de {mes}" — a stated departure from the shared
     amount-first name, because here the amount has its own cell.

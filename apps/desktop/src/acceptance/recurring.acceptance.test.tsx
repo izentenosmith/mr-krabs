@@ -16,6 +16,7 @@ import {
 import { launchBanner } from "@/features/recurring/bannerState";
 import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -948,6 +949,32 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(within(dialog).getByLabelText("Mínimo").getAttribute("aria-describedby")).toContain(text.closest("[id]")!.id);
   });
 
+  it("X-113: a refused save scrolls the first field with an error into view, message included; focus stays on Guardar", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    const message = "El mínimo es mayor que el máximo; corrige uno de los dos";
+    const shown: { text: string | null; hasInput: boolean }[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push({ text: this.textContent, hasInput: this.contains(within(dialog).getByLabelText("Mínimo")) });
+    });
+    try {
+      const save = within(dialog).getByRole("button", { name: "Guardar" });
+      act(() => save.focus());
+      for (const times of [1, 2]) {
+        // The same refusal twice: the user may have scrolled away between them.
+        api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { "amount.min": "errors.field.rangeOrder" }));
+        fireEvent.click(save);
+        await waitFor(() => expect(shown).toHaveLength(times));
+        expect(shown.at(-1)!.text).toContain(message);
+        expect(shown.at(-1)!.hasInput).toBe(true);
+        expect(save).toHaveFocus();
+      }
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it("D1 F4: in English, a form-level message and a toast read the code's en copy", async () => {
     act(() => chooseLanguage("en")); // a device choice: bootstrap would re-apply the household es-CL
     try {
@@ -1752,5 +1779,74 @@ describe("fix/recurring-focus: F42, Reintentar over kept rows hands focus to the
     await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
     await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
     expect(within(card).getAllByRole("link")[0]).toHaveAccessibleName("Sueldo");
+  });
+});
+
+describe("X-214: cut names in the rules table and Próximos show a tooltip (DEC-247, DEC-259, DEC-273)", () => {
+  const cut = stubCut();
+  const longName = "Arriendo del departamento de la playa en temporada";
+  const longSub = "Gasto fijo · Cuenta corriente · Vivienda";
+  const tip = (name: string | RegExp) => screen.findByRole("tooltip", { name });
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+  it("AC2: a cut rule name and its cut accounts line show on hover; keyboard focus on the row lists both; no native title", async () => {
+    rules = [rule({ name: longName })];
+    cut.add(longName).add(longSub);
+    await page();
+    const button = await within(rulesCard()).findByRole("button", { name: `Editar ${longName}` });
+    const name = leafWith(longName, rulesCard());
+    const sub = leafWith(longSub, rulesCard());
+    expect(button).not.toHaveAttribute("title");
+    expect(sub).not.toHaveAttribute("title");
+    expect(sub.closest("[title]")).toBeNull();
+    fireEvent.mouseOver(name);
+    expect(await tip(longName)).toBeInTheDocument();
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    fireEvent.mouseLeave(name.closest("tr")!);
+    fireEvent.mouseOver(sub);
+    expect(await tip(longSub)).toBeInTheDocument();
+    fireEvent.mouseLeave(sub.closest("tr")!);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => button.focus());
+    const combined = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(combined).toHaveTextContent(longName);
+    expect(combined).toHaveTextContent(longSub);
+  });
+
+  it("AC2 edge: a rule name that fits shows none", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    fireEvent.mouseOver(leafWith("Arriendo", rulesCard()));
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("AC3: a cut Próximos name shows on row hover and when its link takes keyboard focus", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule({ name: longName })));
+    cut.add(longName);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const link = await within(card).findByRole("link", { name: longName });
+    fireEvent.mouseOver(link.closest("li")!);
+    expect(await tip(longName)).toBeInTheDocument();
+    fireEvent.mouseLeave(link.closest("li")!);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => link.focus());
+    expect(await tip(longName)).toBeInTheDocument();
+  });
+
+  it("AC3 edge: a Próximos name that fits shows none", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule()));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const link = await within(card).findByRole("link", { name: "Arriendo" });
+    fireEvent.mouseOver(link);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });
