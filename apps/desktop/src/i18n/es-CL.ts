@@ -708,6 +708,11 @@ export const esCL = {
       refetchFailed: "No pudimos actualizar la lista.",
     },
     editor: {
+      // M3 R1: a rule's split is weights (pages/recurring.md "Split rules").
+      split: {
+        weightsNote: "Cada ocurrencia se reparte con estos pesos.",
+        weightsSum: "Los porcentajes deben sumar 100 %.",
+      },
       newTitle: "Nueva regla",
       editTitle: "Editar regla",
       name: "Nombre",
@@ -750,6 +755,9 @@ export const esCL = {
       done: "Regla eliminada",
     },
     postDialog: {
+      // DEC-263: the weights line of a shared rule: this label, then each part, joined by the separator.
+      weightsLabel: "Se reparte:",
+      weightsSeparator: " · ",
       title: "Registrar {{name}} · {{date}}",
       alreadyRecorded: "¿Ya está registrado?",
       postNew: "Registrar un movimiento nuevo",

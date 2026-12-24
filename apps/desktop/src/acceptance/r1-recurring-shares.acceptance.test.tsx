@@ -312,15 +312,14 @@ describe("AC17: Compartir only where a rule can be shared", () => {
     expect(sentInput().split ?? null).toBeNull();
   });
 
-  it("is absent while the household has one member", async () => {
-    // Contrast: with two members the same bill offers Compartir.
-    await page();
-    expect(shareSwitch(await newBill())).toBeInTheDocument();
-    cleanup();
+  it("with one member shows my row and Agregar a alguien (a friend split, transactions.md)", async () => {
     api.app.bootstrap.mockResolvedValue(boot([ana]));
     await page();
     const dialog = await newBill();
-    expect(shareSwitch(dialog)).not.toBeInTheDocument();
+    turnOnShare(dialog);
+    expect(personRow(dialog, "Ana Prueba")).toBeInTheDocument();
+    expect(within(parts(dialog)).queryByRole("group", { name: "Pedro Prueba" })).not.toBeInTheDocument();
+    expect(within(parts(dialog)).getByRole("button", { name: "Agregar a alguien" })).toBeInTheDocument();
   });
 });
 
@@ -346,6 +345,8 @@ describe("AC18: refusals land where pages/transactions.md puts them", () => {
     api.recurring.upsert.mockRejectedValueOnce(
       new ApiError("VALIDATION", "refused", { split: "errors.field.percentNotHundred" }),
     );
+    // Focus is on Guardar when it is pressed (a keyboard press, or a browser that focuses on click).
+    within(dialog).getByRole("button", { name: "Guardar" }).focus();
     save(dialog);
     await afterTurns(() => within(dialog).getByText("Los porcentajes deben sumar 100 %."));
     expect(within(dialog).getByRole("button", { name: "Guardar" })).toHaveFocus();
@@ -359,7 +360,7 @@ describe("AC20 (DEC-263): Registrar a shared rule shows its weights", () => {
     await afterTurns(() => within(card).getByText("Arriendo · Gasto fijo"));
     fireEvent.click(within(card).getAllByRole("button", { name: "Registrar" })[0]!);
     const dialog = await screen.findByRole("dialog", { name: /Registrar Arriendo/ });
-    const line = within(dialog).getByText(/Se reparte:/);
+    const line = within(dialog).getByText(/Se reparte:/).closest("p")!;
     expect(line).toHaveTextContent("Se reparte:");
     expect(line).toHaveTextContent("Ana Prueba 33,3 %");
     expect(line).toHaveTextContent("Pedro Prueba 66,7 %");

@@ -8,6 +8,8 @@ import type {
   AmountExpectationDto,
   AmountExpectationInput,
   Frequency,
+  MemberDto,
+  ParticipantDto,
   RecurrenceDto,
   RecurringKind,
   RecurringRuleDto,
@@ -15,10 +17,16 @@ import type {
   RecurringSuggestionDto,
 } from "@mr-krabs/api-client";
 
+import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { SplitEditor } from "@/features/transactions/SplitEditor";
+import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
+import type { LivePreview } from "@/features/transactions/useLivePreview";
+import { useSplitField } from "@/features/transactions/useSplitField";
 import type { CategoryOption, CategoryOptions } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
@@ -111,6 +119,12 @@ const FIELD_MAP: Partial<Record<string, RuleField>> = {
   "amount.min": "min",
   "amount.max": "max",
 };
+
+/** A rule never previews its weights (pages/recurring.md "Split rules"). */
+const NO_PREVIEW: LivePreview<never> = { status: "empty" };
+/** A whole-split refusal's message: percentages not adding up have the rule's own copy. */
+const ruleSplitMessage = (reason: string) =>
+  reason === "percentNotHundred" ? "recurring.editor.split.weightsSum" : wholeSplitMessage(reason);
 
 /** The picker a kind shows its category in: expense (bill, subscription) or income. */
 const pickerOf = (kind: RecurringKind) => (kind === "income" ? "income" : kind === "transfer" ? null : "expense");
@@ -257,17 +271,25 @@ export interface RuleEditorProps {
   onCancel: () => void;
   /** Rejects with the core's error; the form shows it. The caller closes on success. */
   onSubmit: (input: RecurringRuleInput) => Promise<void>;
+  /** The household's members and friends, for Compartir (DEC-202 Q8); none hides it. */
+  members?: MemberDto[];
+  participants?: ParticipantDto[];
   /** Edit only: opens the delete confirmation over the editor. */
   onDelete?: (opener: HTMLElement) => void;
   /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
   onCloseAutoFocus?: (event: Event) => void;
 }
 
+const NO_MEMBERS: MemberDto[] = [];
+const NO_PARTICIPANTS: ParticipantDto[] = [];
+
 /** pages/recurring.md "Editor": Nueva regla / Editar regla. Presentational. */
 export function RuleEditor({
   source,
   accounts,
   categories,
+  members = NO_MEMBERS,
+  participants = NO_PARTICIPANTS,
   onCancel,
   onSubmit,
   onDelete,
@@ -320,14 +342,28 @@ export function RuleEditor({
     if (currency) lastCurrency.current = currency;
   }, [currency, setValue]);
 
+  // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
+  const splitField = useSplitField(members, (ms) => ruleSplitState(ms, rule?.split));
+  const { split } = splitField;
+  const paying = transfer ? undefined : accounts.find((a) => a.id === watch("accountId"));
+  const personal = paying?.scope === "personal";
+  const payerId = personal ? (paying?.ownerMemberId ?? null) : null;
+  const shareable = members.length > 0 && (kind === "bill" || kind === "subscription") && personal;
+  const sharing = shareable && split.on;
+
   const [submitting, setSubmitting] = useState(false);
   const busy = submitting || formState.isSubmitting;
   const submit = handleSubmit(async (v) => {
     setSubmitting(true);
+    splitField.clearRefusal();
+    const sent = split;
     try {
-      await onSubmit(toRuleInput(v, accounts, rule?.id));
+      const input = toRuleInput(v, accounts, rule?.id);
+      await onSubmit(sharing ? { ...input, split: toSplitInput(sent, payerId) } : input);
     } catch (raw) {
-      applyServerErrors(raw, setError, FIELD_MAP);
+      if (!(sharing && splitField.refused(raw, sent, payerId, { message: ruleSplitMessage }))) {
+        applyServerErrors(raw, setError, FIELD_MAP);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -389,6 +425,33 @@ export function RuleEditor({
                   </select>
                 </Field>
               </div>
+            )}
+            {shareable && (
+              <>
+                <div className="flex items-center gap-2">
+                  <Switch id="rule-share" checked={split.on} onCheckedChange={splitField.setOn} />
+                  <label htmlFor="rule-share" className="text-sm font-medium">
+                    {t("tx.split.share")}
+                  </label>
+                </div>
+                {split.on && (
+                  <SplitEditor
+                    state={split}
+                    onChange={splitField.change}
+                    members={members}
+                    participants={participants}
+                    payerId={payerId}
+                    currency={currency ?? ""}
+                    noPreview
+                    waitingInstallments={false}
+                    preview={NO_PREVIEW}
+                    stored={splitField.stored}
+                    rowErrors={splitField.rowErrors(payerId)}
+                    focusError={splitField.focusError}
+                    weightsOnly
+                  />
+                )}
+              </>
             )}
             <div className="grid gap-1.5">
               <Field label={t("recurring.editor.description")} error={err("description")}>
@@ -469,6 +532,13 @@ export function RuleEditor({
               )}
             </fieldset>
             <FormError code={formState.errors.root?.server?.type as string | undefined} />
+            {splitField.messages.length > 0 && (
+              <ErrorAlert>
+                {splitField.messages.map((key) => (
+                  <p key={key}>{splitText(t, key)}</p>
+                ))}
+              </ErrorAlert>
+            )}
           </div>
           <DialogFooter>
             {onDelete && (

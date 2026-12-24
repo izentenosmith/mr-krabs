@@ -1,5 +1,13 @@
 import type { TFunction } from "i18next";
-import type { FieldErrors, MemberDto, ShareMode, SplitInput, SplitPreviewPartDto, TxDetailDto } from "@mr-krabs/api-client";
+import type {
+  FieldErrors,
+  MemberDto,
+  RuleSplitDto,
+  ShareMode,
+  SplitInput,
+  SplitPreviewPartDto,
+  TxDetailDto,
+} from "@mr-krabs/api-client";
 
 import { fieldMessage, isStandalone } from "@/lib/api-errors";
 
@@ -164,4 +172,29 @@ export function wholeSplitMessage(reason: string) {
     default:
       return "errors.code.VALIDATION";
   }
+}
+
+/**
+ * A rule's split (pages/recurring.md "Split rules", DEC-202 Q8): off when the rule has none;
+ * else on, in the mode Rust derived from the weights, Porcentaje seeded with each weight's exact
+ * es-CL text (`weightText`, sent back as typed). Partes iguales checks the stored members.
+ */
+export function ruleSplitState(members: MemberDto[], split: RuleSplitDto | null | undefined): SplitState {
+  if (!split) return { on: false, mode: "equal", rows: members.map((m) => memberRow(m)) };
+  const valueOf = (text: string) => (split.mode === "percent" ? text : "");
+  const rows = members.map((m) => {
+    const part = split.parts.find((p) => p.memberId === m.id);
+    return memberRow(m, { included: !!part, value: part ? valueOf(part.weightText) : "" });
+  });
+  for (const p of split.parts) {
+    if (!p.participantId) continue;
+    rows.push({
+      key: `friend-${p.participantId}`,
+      participantId: p.participantId,
+      name: p.participantName ?? "",
+      included: true,
+      value: valueOf(p.weightText),
+    });
+  }
+  return { on: true, mode: split.mode, rows };
 }

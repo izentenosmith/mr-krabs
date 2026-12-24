@@ -87,6 +87,9 @@ export function RecurringPage() {
   const rules = useQuery(rulesQuery);
   const since = useQuery(sinceLastRunQuery);
   const txData = useTxDialogData();
+  // M3: who a rule's occurrences are split between (DEC-202 Q8); none while app_bootstrap waits.
+  const household =
+    txData.household.status === "ready" ? txData.household : { members: undefined, participants: undefined };
 
   const title = useRef<HTMLHeadingElement>(null);
   const newRule = useRef<HTMLButtonElement>(null);
@@ -473,6 +476,8 @@ export function RecurringPage() {
           source={editor.source}
           accounts={txData.accountOptions}
           categories={txData.categories}
+          members={household.members}
+          participants={household.participants}
           onCancel={cancelEditor}
           onCloseAutoFocus={restOn(editor.opener)}
           onSubmit={saveRule}
@@ -499,6 +504,8 @@ export function RecurringPage() {
         <PostDialog
           occurrence={occurrenceDialog.occurrence}
           accountsText={accountsTextOf(occurrenceDialog.occurrence.ruleId)}
+          split={ruleById.get(occurrenceDialog.occurrence.ruleId)?.split}
+          members={household.members}
           candidates={candidatesState}
           onCancel={cancelOccurrence}
           onCloseAutoFocus={restOn(occurrenceDialog.opener)}
