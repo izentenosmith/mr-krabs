@@ -254,8 +254,9 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
   column headers, above the first cut name; a row with a single cut name shows that name alone.
-  Escape closes it. Keyboard focus in a form field of the row (input, select) opens no tooltip,
-  so typing is never covered; the names show on hover *(approved, DEC-275)*.
+  Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
+  included) opens no tooltip and closes an open one, so typing is never covered; the names
+  show on hover *(approved, DEC-275)*.
 - **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
   category and account columns truncate first; the description column never goes below 9rem, so
   a few letters and "…" stay visible beside its marks.

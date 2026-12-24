@@ -50,8 +50,12 @@ export function SpendingByGroup({
                   label={t("dashboard.groupLink", { group: category.name, month: names.inText(month) })}
                   focusable
                 >
-                  {/* Inline-block: a block inside the inline link would leave the link no box to draw its focus ring on. */}
-                  <CutText className="inline-block max-w-full align-top">{category.name}</CutText>
+                  {/* Inline-block: a block inside the inline link would leave the link no box to draw
+                      its focus ring on. An inline-block takes no underline from its link, so it
+                      carries the link's hover/focus underline itself. */}
+                  <CutText className="inline-block max-w-full align-top underline-offset-2 [a:focus-visible>&]:underline [a:hover>&]:underline">
+                    {category.name}
+                  </CutText>
                 </DrillDownLink>
               </th>
               <td className="pr-3">

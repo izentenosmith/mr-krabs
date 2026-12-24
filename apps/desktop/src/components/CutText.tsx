@@ -72,11 +72,11 @@ export function CutText({
     };
     const leave = () => setHint((h) => ({ ...h, hover: false }));
     const focusIn = (e: FocusEvent) => {
-      if (pointerLast) return;
-      // A form field holds the user's typing: it opens no row tooltip, and closes one (DEC-275).
+      // A form field holds the user's typing: it opens no row tooltip, and closes one, whether
+      // reached by keyboard or by a click (DEC-275).
       if ((e.target as Element).matches("input, select, textarea"))
         setHint((h) => ({ ...h, focus: false, list: null }));
-      else setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList() }));
+      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList() }));
     };
     const focusOut = (e: FocusEvent) => {
       if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, list: null }));
