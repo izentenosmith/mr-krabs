@@ -1010,7 +1010,8 @@ export type ImportDetectInput = {
 
 /**
  *  What a correction can drop, listed in this order. The choice and the split always go, and count
- *  as dropped when the row does not end up with them; the same choice of another transaction,
+ *  as dropped when the row does not end up with them, a split the user removed and the row has
+ *  again included; the same choice of another transaction,
  *  recurring item or number of installments is not the same choice. The others stay, and are not
  *  listed, while any of the row's new options can use them and they are still valid. The
  *  description, note, status and cells corrected before always stay.
@@ -1249,8 +1250,9 @@ export type ImportRowDto = {
 	canShare: boolean,
 	/**
 	 *  The split as typed; `null` when it is not shared. A row that pays a shared recurring item
-	 *  starts with that item's (DEC-513). One the user set or removed is kept when the row's choice
-	 *  changes, and is `null` while the row can't use it; only a correction drops it.
+	 *  starts with that item's (DEC-513). One the user set is kept when the row's choice changes,
+	 *  `null` while the row can't use it; one the user removed stays removed. A correction drops
+	 *  both, and so does preparing the review again.
 	 */
 	split: SplitInput | null,
 	/**  The entry a merge or a conversion uses. */
