@@ -64,11 +64,14 @@ interface StoredPart {
   value: string;
 }
 
-/** A stored split, on: members checked when they hold a part, then each friend's row. */
-function storedSplit(members: MemberDto[], mode: ShareMode, parts: StoredPart[]): SplitState {
+/**
+ * A stored split, on: members checked when they hold a part, then each friend's row. A member
+ * holding no part starts with `absent` as their value.
+ */
+function storedSplit(members: MemberDto[], mode: ShareMode, parts: StoredPart[], absent = ""): SplitState {
   const rows = members.map((m) => {
     const part = parts.find((p) => p.memberId === m.id);
-    return memberRow(m, { included: !!part, value: part?.value ?? "" });
+    return memberRow(m, { included: !!part, value: part?.value ?? absent });
   });
   for (const p of parts) {
     if (!p.participantId) continue;
@@ -201,6 +204,9 @@ export function wholeSplitMessage(reason: string) {
  */
 export function ruleSplitState(members: MemberDto[], split: RuleSplitDto | null | undefined): SplitState {
   if (!split) return offSplit(members);
-  const parts = split.parts.map((p) => ({ ...p, value: split.mode === "percent" ? p.weightText : "" }));
-  return storedSplit(members, split.mode, parts);
+  const percent = split.mode === "percent";
+  const parts = split.parts.map((p) => ({ ...p, value: percent ? p.weightText : "" }));
+  // A member the weights leave out (one who joined later) holds 0 %: an unchanged save resends
+  // the same weights rather than a part with no value (R1 F16).
+  return storedSplit(members, split.mode, parts, percent ? "0" : "");
 }

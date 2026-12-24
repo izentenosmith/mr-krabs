@@ -61,7 +61,7 @@ function renderEditor(r: RecurringRuleDto, household: HouseholdState) {
     />,
   );
   const dialog = within(screen.getByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText("Nombre"), { target: { value: "Arriendo depto" } });
+  fireEvent.change(dialog.getByRole("textbox", { name: "Nombre" }), { target: { value: "Arriendo depto" } });
   fireEvent.click(dialog.getByRole("button", { name: "Guardar" }));
   return { dialog, onSubmit };
 }
@@ -120,5 +120,29 @@ describe("members that load after the editor opened", () => {
     fireEvent.click(parts.getByRole("radio", { name: "Porcentaje" }));
     expect(value("Ana Prueba")).toHaveValue("60");
     expect(value("Pedro Prueba")).toHaveValue("40");
+  });
+});
+
+// R1 F16: a member who joined after the rule was saved holds 0 % in Porcentaje, so an unchanged
+// save resends the stored weights instead of a part with no value (refused `valueRequired`).
+describe("a stored percent split that leaves out a household member", () => {
+  it("reopens with that member at 0 and saves the same weights", async () => {
+    const withFriend: RuleSplitDto = {
+      mode: "percent",
+      parts: [
+        { memberId: "m-1", participantId: null, participantName: null, weight: { bp: 8000, display: "80 %" }, weightText: "80" },
+        { memberId: null, participantId: "p-1", participantName: "Javiera Prueba", weight: { bp: 2000, display: "20 %" }, weightText: "20" },
+      ],
+    };
+    const { onSubmit } = renderEditor(rule({ split: withFriend }), { status: "ready", members: [ana, pedro], participants: [] });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0]![0].split).toEqual({
+      mode: "percent",
+      parts: [
+        { memberId: "m-1", value: "80" },
+        { memberId: "m-2", value: "0" },
+        { participantId: "p-1", value: "20" },
+      ],
+    });
   });
 });
