@@ -909,9 +909,79 @@ fn p1c_ac15_an_archived_card_or_section_does_not_hide_the_other() {
     assert_eq!(rows(report["items"].as_array().unwrap()), [visa]);
     assert_eq!(report["excluded"], json!([]));
 
-    let (mut env, card, _) = owing();
+    let (mut env, card, section) = owing();
+    let pages = |env: &mut Env| -> Vec<Value> {
+        env.items(30).iter().map(|i| i["cardId"].clone()).collect()
+    };
+    assert_eq!(pages(&mut env), [json!(card), json!(card), json!(card)]);
     env.ok("account_archive", json!({ "id": card }));
     assert_eq!(rows(&env.items(30)), section_rows);
+    // X-119: an archived card has no page, so its live section's items open the section's own.
+    assert_eq!(pages(&mut env), [json!(section), json!(section)]);
+}
+
+/// X-118 — an archived card takes no payment; unarchived, it does, and it is listed again with
+/// the debt it had. Its archived USD section stays archived (the owner's ruling, 2026-12-23).
+#[test]
+fn x118_an_unarchived_card_is_listed_and_paid_again_and_its_section_stays_archived() {
+    let mut env = Env::new("2026-12-03");
+    let section = env.card("Visa USD", "USD", json!({}));
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+    );
+    spend(&mut env, &card, clp("50.000"), "2026-11-01");
+    spend(&mut env, &section, usd("30"), "2026-11-01");
+    let checking = env.checking.clone();
+    let payment = json!({ "input": { "type": "transfer", "fromAccountId": checking,
+        "toAccountId": card, "amount": clp("50.000"), "date": "2026-12-03" } });
+    env.ok("account_archive", json!({ "id": section }));
+    env.ok("account_archive", json!({ "id": card }));
+    assert_eq!(env.items(30), Vec::<Value>::new());
+    let refused = env.err("tx_create", payment.clone());
+    assert_eq!(refused.code, ErrorCode::Validation);
+    assert_eq!(
+        serde_json::to_value(&refused.fields).unwrap()[0]["code"],
+        "archived"
+    );
+
+    let back = env.ok("account_unarchive", json!({ "id": card }));
+    assert_eq!(back["linkedAccountId"], json!(section));
+    assert_eq!(
+        (back["statementDay"].clone(), back["dueDay"].clone()),
+        (json!(20), json!(5))
+    );
+    let items = env.items(30);
+    assert_eq!(
+        rows(&items),
+        [row("card_due", "2026-12-05", "Visa — pago")]
+    );
+    assert_eq!(items[0]["leftToPay"]["minor"], "50000");
+    let still = env.ok("account_get", json!({ "id": section }));
+    assert_eq!(still["account"]["isArchived"], true);
+    env.ok("tx_create", payment);
+    assert_eq!(env.items(30), Vec::<Value>::new());
+}
+
+/// X-118 — a recurring rule is not paused by the archive: posting is refused while its account
+/// is archived and works again once it is back, with nothing to turn on.
+#[test]
+fn x118_a_rule_posts_again_once_its_account_is_unarchived() {
+    let mut env = Env::new("2026-12-10");
+    let rule = env.rule(rent(&env, "2026-12-05"));
+    let checking = env.checking.clone();
+    let post = json!({ "input": { "ruleId": rule, "occurrenceDate": "2026-12-05",
+                                    "amount": clp("650.000") } });
+    env.ok("account_archive", json!({ "id": checking }));
+    let refused = env.err("recurring_post", post.clone());
+    assert_eq!(refused.code, ErrorCode::Validation);
+    assert_eq!(
+        serde_json::to_value(&refused.fields).unwrap()[0]["code"],
+        "archived"
+    );
+    env.ok("account_unarchive", json!({ "id": checking }));
+    env.ok("recurring_post", post);
 }
 
 // ───────────── P1d: a statement has its own due month in a short month (X-115) ─────────────

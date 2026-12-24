@@ -159,14 +159,22 @@ impl App {
     }
 
     pub fn account_archive(&mut self, id: String) -> Result<AccountDto, ApiError> {
-        command("account_archive", || {
-            let mut row = self.live_account(&id)?;
-            if !row.is_archived {
-                row.is_archived = true;
-                self.store.write(|w| w.update_account(&row))?;
-            }
-            account_dto(&row)
-        })
+        command("account_archive", || self.set_archived(&id, true))
+    }
+
+    /// Brings back this account only: a linked USD section archived on its own stays archived.
+    /// Its days, links and recurring rules were never removed (X-118).
+    pub fn account_unarchive(&mut self, id: String) -> Result<AccountDto, ApiError> {
+        command("account_unarchive", || self.set_archived(&id, false))
+    }
+
+    fn set_archived(&mut self, id: &str, archived: bool) -> Result<AccountDto, ApiError> {
+        let mut row = self.live_account(id)?;
+        if row.is_archived != archived {
+            row.is_archived = archived;
+            self.store.write(|w| w.update_account(&row))?;
+        }
+        account_dto(&row)
     }
 
     pub fn account_get(&self, id: String) -> Result<AccountDetailDto, ApiError> {
