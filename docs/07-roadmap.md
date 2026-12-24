@@ -32,7 +32,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
 | M0 Foundation | ✅ Done |
 | M1 Vertical slice | ✅ Done |
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
-| M3 Household features | ✅ Done; one open defect: "Copiar mes anterior" |
+| M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
 | M5 Import I | In progress: 4 of 15 slices merged; nothing can be imported yet |
 | Reconciliation | Not scheduled |
@@ -115,7 +115,6 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
   - UI: lens switcher, budget per lens and Ajustes "Hogar" (#84, #85); split editor, attribution and member filters (#90); Liquidar cuentas with its payment and reimbursement dialogs (#95); amounts never truncate and cut names show in a tooltip (#93, #96, #108). ✅
   - **Journey (#101):** `apps/devserver/src/journey_m3.rs` (`jrn200_m3_household_month_over_http_on_a_file_db`) runs a two-member November over HTTP on a file-backed database — rent 50/50, a 60/40 bill the partner paid, a fixed split, two 3-way splits with a friend, one attributed and one unshared expense → the partner owes 275.502; spending is 784.828 in Todo, 772.828 in Hogar and 390.665 in Mío; the settlement brings the balance to 0 without changing any spending; the friend's reimbursement closes their share; the same numbers after reopening the file.
 - **Follow-ups (open):**
-  - **Defect:** "Copiar mes anterior" works in no lens. Todo disables it by design; Mío and Hogar send `budget_copy_month` with their `view`, which core still answers with `NOT_IMPLEMENTED` (`crates/mr-krabs-core/src/budgets.rs`; DEC-202 Q7). It worked in M2, before the lenses.
   - A shared expense with no description needs a name in the lists (`fix/ui-blank-shared-description`, in progress).
   - Re-saving a percent rule unchanged after a member joins writes a 0 % share row; needs a design ruling (X-216).
   - No page has an `h1`: the shared header uses `h2` (X-215). At 1024 px, Transacciones is wider than the window (X-217). A failed bootstrap refetch replaces the app with the error screen even when data is cached (X-207).

@@ -140,7 +140,7 @@ M1/DEC-6 from C0's brief.)*
 | | `recurring_since_last_run` | – | `OccurrenceDto[]` |
 | **Budgets** | `budget_matrix` | `{ year, view }` | `BudgetMatrixDto` (rows × months × planned/actual/diff plus a year total, roll-up subtotals, summary rows income/expense/saved/free cash flow) |
 | | `budget_set` | `{ period, category_id, scope, amount }` (empty/zero deletes, also on an archived category; a positive amount needs a live, unarchived one) | `BudgetCellDto \| null` |
-| | `budget_copy_month` | `{ from, to, overwrite?, view? (M3, C0b: the lens's own lines; *approved, DEC-219*) }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; household lines and my personal lines; archived or deleted categories skipped) | lines written (`number`) |
+| | `budget_copy_month` | `{ from, to, overwrite?, view? }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; `view: "personal"` copies only my personal lines and `"household"` only household lines, `"combined"` is `VALIDATION` on `view` (`notAllowed`), omitted copies both, DEC-202 Q7, DEC-219; archived or deleted categories skipped) | lines written (`number`) |
 | **Reports** | `report_month_calendar` | `{ month, view }` | `CalendarDto` (days × categories) |
 | | `report_cash_flow` | `{ from, to, view }` (months; monthly only in M2) | `CashFlowDto` |
 | | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |
