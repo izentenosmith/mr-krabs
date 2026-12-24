@@ -135,9 +135,9 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 ### Categorías recordadas
 
 - Grouped by saved format (`text-xs font-medium text-muted-foreground` caption with its scope): "«{nombre en el archivo}» →
-  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; it lists expense categories only unless the
-  side is "abonos", which takes both kinds; for a savings name, savings and investment accounts, and in a "Hogar" format only fully shared
-  ones, DEC-509) and "Olvidar"
+  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or a workbook name's part of the sheet when the name is in more than one ("«Otros» (Ingresos) → Otros ingresos", DEC-511), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; for a statement's name it lists
+  expense categories only unless the side is "abonos", which takes both kinds; for a workbook's, the same kind as
+  what it goes to now, whatever its part of the sheet: income categories, expense categories, or savings and investment accounts, in a "Hogar" format only fully shared ones, DEC-509) and "Olvidar"
   (row menu, no confirmation: next time the name is asked again). Deleting affects future imports only (DEC-505).
 
 ### Sugerencias ignoradas
