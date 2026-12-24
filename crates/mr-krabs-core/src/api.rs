@@ -14,7 +14,9 @@ use mrk_money::{Money, format_es_cl};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod field_reason;
 mod import;
+pub use field_reason::FieldReason;
 pub use import::*;
 
 // ───────────────────────────── errors ─────────────────────────────
@@ -46,6 +48,11 @@ pub enum ErrorCode {
     ImportParse,
     /// The user stopped the import: nothing was written.
     ImportCancelled,
+}
+
+impl ErrorCode {
+    /// Every code the core can emit; each needs copy under `errors.code` in both catalogues.
+    pub const ALL: &'static [ErrorCode] = &[];
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]

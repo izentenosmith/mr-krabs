@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use mrk_money::{Currency, parse_es_cl};
 use mrk_store::{SeedReport, Store};
 
-pub use api::{ApiError, ErrorCode, HealthDto, MoneyDto, MoneyInput};
+pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
 pub use import_control::{ImportControl, ImportRun};
 
 /// Version of the core, reported to the UI.
