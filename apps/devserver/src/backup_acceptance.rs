@@ -718,6 +718,11 @@ async fn abuse_a_stolen_backup_reveals_nothing_without_the_passphrase() {
     }
 }
 
+/// The synthetic expense the logging scenario adds. Nine digits (X-905): no UUID, HLC or id in a
+/// log line holds them by chance (a 5-digit amount could, about once in 1,000 runs).
+const LOG_AMOUNT: &str = "987.654.321";
+const LOG_DESCRIPTION: &str = "Gasto-registro-B2";
+
 /// Set in the child process [`never_logged_passphrase_paths_or_content`] starts: the file its
 /// global subscriber writes every log line to.
 const LOG_CHILD: &str = "MRK_B1_LOG_CAPTURE";
@@ -767,12 +772,14 @@ async fn never_logged_passphrase_paths_or_content() {
         PASS.to_owned(),
         "wrong passphrase".to_owned(),
         MARKER.to_owned(),
-        "45990".to_owned(),
-        "45.990".to_owned(),
+        LOG_DESCRIPTION.to_owned(),
+        LOG_AMOUNT.to_owned(),
+        LOG_AMOUNT.replace('.', ""),
     ];
     secrets.extend(paths.lines().map(str::to_owned));
     for secret in &secrets {
-        assert!(!logs.contains(secret.as_str()), "{secret:?} logged");
+        let leak = logs.lines().find(|l| l.contains(secret.as_str()));
+        assert!(leak.is_none(), "{secret:?} logged in: {leak:?}");
     }
 }
 
@@ -783,10 +790,14 @@ async fn log_scenario(out: PathBuf) {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
+        // X-905: no timestamps. Their microseconds held a 5-digit amount by chance about once
+        // in 1,000 runs; a line must be able to hold a secret only by leaking it.
+        .without_time()
         .with_writer(Mutex::new(file))
         .init();
 
     let f = fixture("b1-logs").await;
+    expense(&f, LOG_DESCRIPTION, LOG_AMOUNT).await;
     let folder = backups_dir(&f);
     let (file, _) = backup(&f, &folder).await;
     post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
