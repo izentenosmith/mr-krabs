@@ -1,0 +1,665 @@
+//! Matching rules of an import under review (REQ-506, REQ-507, REQ-508), through the domain's
+//! public functions. The same rules over a database are in `mr-krabs-core`'s `import_matching`.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use mrk_domain::CategoryKind;
+use mrk_domain::import_match::{
+    AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchInput, MatchTarget, Pending,
+    Proposal, RecordedCategory, RecordedEntry, RecordedSide, Seen, TakenBy, line_identities,
+    match_lines, seen_before,
+};
+use mrk_domain::recurring::Date;
+use mrk_money::{Currency, Money};
+use proptest::prelude::*;
+
+const CHECKING: &str = "checking";
+const SAVINGS: &str = "savings";
+const CARD: &str = "card";
+const DOLLARS: &str = "dollars";
+const OWED: &str = "owed";
+
+fn day(n: u32) -> Date {
+    Date::new(2026, 11, n).unwrap()
+}
+
+fn clp(minor: i64) -> Money {
+    Money::new(minor, Currency::CLP.code)
+}
+
+fn accounts() -> BTreeMap<String, AccountFacts> {
+    let facts = |is_card, is_app_owned| AccountFacts {
+        is_card,
+        is_app_owned,
+    };
+    BTreeMap::from([
+        (CHECKING.into(), facts(false, false)),
+        (SAVINGS.into(), facts(false, false)),
+        (DOLLARS.into(), facts(false, false)),
+        (CARD.into(), facts(true, false)),
+        (OWED.into(), facts(false, true)),
+    ])
+}
+
+/// A line of `account`'s file; its id is `{account}-{row}`.
+fn line(account: &str, row: i64, date: u32, text: &str, amount: i64) -> Line {
+    Line {
+        row_id: format!("{account}-{row}"),
+        batch_id: format!("{account}-file"),
+        row_no: row,
+        account_id: account.into(),
+        date: day(date),
+        amount: clp(amount),
+        text: text.into(),
+        installment: None,
+        has_category: false,
+        seen: None,
+        held: None,
+    }
+}
+
+fn entry(id: &str, account: &str, date: u32, text: &str, amount: i64) -> RecordedEntry {
+    let kind = if amount < 0 {
+        CategoryKind::Expense
+    } else {
+        CategoryKind::Income
+    };
+    RecordedEntry {
+        id: id.into(),
+        date: day(date),
+        text: text.into(),
+        entry_type: EntryType::Regular,
+        sides: vec![side(account, amount)],
+        categories: vec![RecordedCategory {
+            kind,
+            amount: clp(-amount),
+        }],
+        is_shared: false,
+        is_reconciled: false,
+        pays_recurring: false,
+    }
+}
+
+fn side(account: &str, amount: i64) -> RecordedSide {
+    RecordedSide {
+        account_id: account.into(),
+        amount: clp(amount),
+        is_used: false,
+    }
+}
+
+fn transfer(id: &str, from: &str, to: &str, date: u32, text: &str, amount: i64) -> RecordedEntry {
+    RecordedEntry {
+        sides: vec![side(from, -amount), side(to, amount)],
+        categories: vec![],
+        ..entry(id, from, date, text, -amount)
+    }
+}
+
+fn run(lines: Vec<Line>, entries: Vec<RecordedEntry>) -> BTreeMap<String, LineMatch> {
+    match_lines(&MatchInput {
+        lines,
+        entries,
+        accounts: accounts(),
+    })
+    .into_iter()
+    .map(|m| (m.row_id.clone(), m))
+    .collect()
+}
+
+fn only(l: Line, entries: Vec<RecordedEntry>) -> LineMatch {
+    run(vec![l], entries).into_values().next().expect("a match")
+}
+
+fn merge(id: &str) -> Option<Proposal> {
+    Some(Proposal::Merge {
+        entry_id: id.into(),
+    })
+}
+
+fn choose() -> Option<Proposal> {
+    Some(Proposal::Pending(Pending::ChooseMatch))
+}
+
+fn targets(m: &LineMatch) -> Vec<MatchTarget> {
+    m.candidates.iter().map(|c| c.target.clone()).collect()
+}
+
+fn duplicate(id: &str) -> MatchTarget {
+    MatchTarget::Duplicate {
+        entry_id: id.into(),
+    }
+}
+
+fn staged(id: &str) -> MatchTarget {
+    MatchTarget::StagedRow { row_id: id.into() }
+}
+
+#[test]
+fn ac02_the_score_is_fifty_plus_days_plus_shared_words_and_the_rest_is_no_candidate() {
+    let shop = |date, text| {
+        only(
+            line(CHECKING, 1, 10, "COMPRA ALMACÉN INVENTADO", -5_000),
+            vec![entry("e", CHECKING, date, text, -5_000)],
+        )
+    };
+    for (date, text, score) in [
+        (10, "Almacen inventado", 100),
+        (10, "Otra cosa", 80),
+        (11, "almacén inventado", 90),
+        (9, "Otra cosa", 70),
+        (12, "Inventado", 80),
+        (8, "Otra cosa", 60),
+        // 1 of 3 words: 20 / 3, rounded down.
+        (10, "Almacén Norte Grande", 86),
+        // "de" and "12" are not words, and nothing is shared.
+        (10, "de 12", 80),
+        (10, "", 80),
+        // A word counts once.
+        (10, "Almacén almacén Norte", 90),
+    ] {
+        let m = shop(date, text);
+        assert_eq!(targets(&m), [duplicate("e")], "{date} {text}");
+        assert_eq!(m.candidates[0].score, Some(score), "{date} {text}");
+    }
+    let mut in_dollars = entry("e", CHECKING, 10, "Almacén", -5_000);
+    in_dollars.sides[0].amount = Money::new(-5_000, Currency::USD.code);
+    let mut opening = entry("e", CHECKING, 10, "Almacén", -5_000);
+    opening.entry_type = EntryType::OpeningBalance;
+    let mut adjustment = entry("e", CHECKING, 10, "Almacén", -5_000);
+    adjustment.entry_type = EntryType::Adjustment;
+    for other in [
+        entry("e", CHECKING, 13, "Almacén", -5_000),
+        entry("e", CHECKING, 7, "Almacén", -5_000),
+        entry("e", SAVINGS, 10, "Almacén", -5_000),
+        entry("e", CHECKING, 10, "Almacén", 5_000),
+        entry("e", CHECKING, 10, "Almacén", -5_001),
+        in_dollars,
+        opening,
+        adjustment,
+    ] {
+        let m = only(line(CHECKING, 1, 10, "Almacén", -5_000), vec![other]);
+        assert_eq!(targets(&m), []);
+        assert_eq!(m.proposal, Some(Proposal::Create));
+    }
+}
+
+#[test]
+fn ac03_a_low_score_or_two_candidates_leave_the_choice_to_the_user_best_first() {
+    let coffee = || line(CHECKING, 1, 10, "CAFETERÍA CENTRO", -2_000);
+    let low = only(coffee(), vec![entry("e", CHECKING, 11, "Té", -2_000)]);
+    assert_eq!(
+        (low.candidates[0].score, low.proposal),
+        (Some(70), choose())
+    );
+    let edge = only(coffee(), vec![entry("e", CHECKING, 10, "Té", -2_000)]);
+    assert_eq!(
+        (edge.candidates[0].score, edge.proposal),
+        (Some(80), merge("e"))
+    );
+    let two = only(
+        coffee(),
+        vec![
+            entry("far", CHECKING, 12, "Cafetería centro", -2_000),
+            entry("near", CHECKING, 10, "Cafetería centro", -2_000),
+        ],
+    );
+    assert_eq!(targets(&two), [duplicate("near"), duplicate("far")]);
+    assert_eq!(two.proposal, choose());
+}
+
+#[test]
+fn ac05_identical_lines_of_a_file_have_their_own_identity_whatever_the_order() {
+    let bus = |row| line(CHECKING, row, 10, "BUS FICTICIO", -800);
+    let first = line_identities(&[bus(1), bus(2)]);
+    assert_ne!(first[0], first[1]);
+    // One more in the next file, read in another order: the known two keep theirs.
+    let next = line_identities(&[bus(7), bus(5), bus(6)]);
+    assert_eq!(next[1..], first[..]);
+    assert!(!first.contains(&next[0]));
+    // Case, accents and spaces are not another line; anything else is.
+    let mut same = bus(1);
+    same.text = " Bús  ficticio ".into();
+    assert_eq!(line_identities(&[same])[0], first[0]);
+    let mut other_account = bus(1);
+    other_account.account_id = SAVINGS.into();
+    let mut cuota = bus(1);
+    cuota.installment = Some((1, 3));
+    for other in [
+        other_account,
+        cuota,
+        line(CHECKING, 1, 11, "BUS FICTICIO", -800),
+        line(CHECKING, 1, 10, "BUS FICTICIO", -801),
+        line(CHECKING, 1, 10, "BUS IMAGINARIO", -800),
+    ] {
+        assert_ne!(line_identities(&[other])[0], first[0]);
+    }
+}
+
+#[test]
+fn ac06_only_a_line_whose_result_still_exists_is_skipped() {
+    use EarlierLine::{Gone, Kept, SkippedByApp, SkippedByUser};
+    for (earlier, seen) in [
+        (vec![], None),
+        (vec![Kept], Some(Seen::Imported)),
+        (vec![Gone], None),
+        (vec![SkippedByUser], Some(Seen::Skipped)),
+        (vec![SkippedByApp], None),
+        (vec![Gone, SkippedByUser], Some(Seen::Skipped)),
+        (vec![SkippedByUser, Kept], Some(Seen::Imported)),
+    ] {
+        assert_eq!(seen_before(&earlier), seen);
+    }
+    let seen = |seen| {
+        let l = Line {
+            seen,
+            ..line(CHECKING, 1, 10, "Almacén", -5_000)
+        };
+        only(l, vec![entry("e", CHECKING, 10, "Almacén", -5_000)])
+    };
+    let known = seen(Some(Seen::Imported));
+    assert_eq!(
+        (targets(&known), known.proposal),
+        (vec![], Some(Proposal::Skip))
+    );
+    assert_eq!(seen(Some(Seen::Skipped)).proposal, merge("e"));
+    assert_eq!(seen(None).proposal, merge("e"));
+}
+
+#[test]
+fn ac07_the_only_best_row_takes_the_transaction_and_a_tie_gives_it_to_neither() {
+    let shop = |row, date| line(CHECKING, row, date, "ALMACÉN INVENTADO", -5_000);
+    let recorded = || vec![entry("e", CHECKING, 10, "Almacén inventado", -5_000)];
+    let m = run(vec![shop(1, 11), shop(2, 10)], recorded());
+    assert_eq!(m["checking-2"].proposal, merge("e"));
+    assert_eq!(m["checking-1"].proposal, choose());
+    let taken = TakenBy::Row("checking-2".into());
+    assert_eq!(m["checking-1"].candidates[0].taken, Some(taken));
+    assert_eq!(m["checking-2"].candidates[0].taken, None);
+    let tie = run(vec![shop(1, 10), shop(2, 10)], recorded());
+    for m in tie.values() {
+        assert_eq!(
+            (m.proposal.clone(), m.candidates[0].taken.clone()),
+            (choose(), None)
+        );
+    }
+    // An earlier statement already used it: listed, but not free.
+    let mut used = recorded();
+    used[0].sides[0].is_used = true;
+    let m = only(shop(1, 10), used);
+    assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
+    assert_eq!(m.proposal, choose());
+}
+
+#[test]
+fn ac08_a_recorded_transfer_matches_one_line_per_account_side() {
+    let paid = || transfer("t", CHECKING, CARD, 14, "Pago tarjeta ficticia", 9_000);
+    let from = |row| line(CHECKING, row, 14, "PAGO TARJETA FICTICIA", -9_000);
+    let to = line(CARD, 1, 15, "PAGO RECIBIDO TARJETA FICTICIA", 9_000);
+    let m = run(vec![from(1), to.clone()], vec![paid()]);
+    let recorded = MatchTarget::RecordedTransfer {
+        entry_id: "t".into(),
+    };
+    for m in m.values() {
+        assert_eq!(targets(m), std::slice::from_ref(&recorded));
+        assert_eq!(m.proposal, merge("t"));
+    }
+    let m = run(vec![from(1), from(2), to.clone()], vec![paid()]);
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert_eq!(m["checking-2"].proposal, choose());
+    assert_eq!(m["card-1"].proposal, merge("t"));
+    // Its account side came from an earlier statement: the card's is still free.
+    let mut half = paid();
+    half.sides[0].is_used = true;
+    assert_eq!(only(to, vec![half]).proposal, merge("t"));
+}
+
+#[test]
+fn ac09_the_two_sides_under_review_propose_the_same_transfer() {
+    let m = run(
+        vec![
+            line(CHECKING, 1, 12, "TRASPASO A AHORRO", -7_000),
+            line(SAVINGS, 1, 13, "TRASPASO DESDE CUENTA", 7_000),
+        ],
+        vec![],
+    );
+    for (row, account, other) in [
+        ("checking-1", SAVINGS, "savings-1"),
+        ("savings-1", CHECKING, "checking-1"),
+    ] {
+        assert_eq!(targets(&m[row]), [staged(other)]);
+        assert_eq!(m[row].candidates[0].score, None);
+        let expected = Proposal::Transfer {
+            account_id: account.into(),
+            row_id: other.into(),
+        };
+        assert_eq!(m[row].proposal, Some(expected));
+    }
+}
+
+#[test]
+fn ac10_several_possible_sides_leave_every_one_to_the_user() {
+    let out = |row, date| line(CHECKING, row, date, "TRASPASO", -7_000);
+    let into = line(SAVINGS, 1, 12, "TRASPASO", 7_000);
+    let m = run(vec![out(1, 12), out(2, 13), into], vec![]);
+    assert_eq!(m.len(), 3);
+    for m in m.values() {
+        assert_eq!(m.proposal, choose(), "{}", m.row_id);
+    }
+    assert_eq!(
+        targets(&m["savings-1"]),
+        [staged("checking-1"), staged("checking-2")]
+    );
+    // A saved expense beside the staged row is one more match.
+    let m = run(
+        vec![out(1, 12), line(SAVINGS, 1, 12, "TRASPASO", 7_000)],
+        vec![entry("e", CHECKING, 12, "Traspaso", -7_000)],
+    );
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert_eq!(m["savings-1"].proposal, choose());
+}
+
+#[test]
+fn ac11_converting_a_saved_expense_or_income_is_offered_and_never_preselected() {
+    let convertible = MatchTarget::Convertible {
+        entry_id: "e".into(),
+    };
+    let expense = only(
+        line(SAVINGS, 1, 12, "TRASPASO", 7_000),
+        vec![entry("e", CHECKING, 13, "Traspaso", -7_000)],
+    );
+    let income = only(
+        line(CHECKING, 1, 12, "TRASPASO", -7_000),
+        vec![entry("e", SAVINGS, 11, "Traspaso", 7_000)],
+    );
+    for m in [expense, income] {
+        assert_eq!(targets(&m), std::slice::from_ref(&convertible));
+        assert_eq!((m.candidates[0].score, m.proposal), (None, choose()));
+    }
+    // What can't be converted is not offered (N-523).
+    let mut refund = entry("e", SAVINGS, 12, "Devolución", 7_000);
+    refund.categories[0].kind = CategoryKind::Expense;
+    let base = || entry("e", SAVINGS, 12, "Abono", 7_000);
+    let mut two_categories = base();
+    two_categories.categories = vec![
+        RecordedCategory {
+            kind: CategoryKind::Income,
+            amount: clp(-3_000),
+        },
+        RecordedCategory {
+            kind: CategoryKind::Income,
+            amount: clp(-4_000),
+        },
+    ];
+    for other in [
+        refund,
+        two_categories,
+        RecordedEntry {
+            is_shared: true,
+            ..base()
+        },
+        RecordedEntry {
+            is_reconciled: true,
+            ..base()
+        },
+        RecordedEntry {
+            pays_recurring: true,
+            ..base()
+        },
+        RecordedEntry {
+            entry_type: EntryType::InstallmentPurchase,
+            ..base()
+        },
+    ] {
+        assert_eq!(
+            targets(&only(line(CHECKING, 1, 12, "ABONO", -7_000), vec![other])),
+            []
+        );
+    }
+}
+
+#[test]
+fn ac12_two_currencies_two_days_one_account_or_an_app_account_are_never_paired() {
+    let out = || line(CHECKING, 1, 12, "TRASPASO", -7_000);
+    let mut dollars = line(DOLLARS, 1, 12, "TRASPASO", 7_000);
+    dollars.amount = Money::new(7_000, Currency::USD.code);
+    for other in [
+        dollars,
+        line(SAVINGS, 1, 14, "TRASPASO", 7_000),
+        line(CHECKING, 2, 12, "TRASPASO", 7_000),
+        line(OWED, 1, 12, "TRASPASO", 7_000),
+        line(SAVINGS, 1, 12, "TRASPASO", 7_001),
+        line(SAVINGS, 1, 12, "TRASPASO", -7_000),
+    ] {
+        for m in run(vec![out(), other], vec![]).values() {
+            assert_eq!(
+                (targets(m), m.proposal.clone()),
+                (vec![], Some(Proposal::Create))
+            );
+        }
+    }
+    let far = entry("e", SAVINGS, 14, "Traspaso", 7_000);
+    let kept = entry("e", OWED, 12, "Traspaso", 7_000);
+    for e in [far, kept] {
+        assert_eq!(targets(&only(out(), vec![e])), []);
+    }
+}
+
+#[test]
+fn ac13_omitting_one_side_leaves_the_other_to_the_user() {
+    let mut out = line(CHECKING, 1, 12, "TRASPASO", -7_000);
+    out.held = Some(Held::Nothing);
+    let m = run(vec![out, line(SAVINGS, 1, 12, "TRASPASO", 7_000)], vec![]);
+    assert_eq!(m["checking-1"].proposal, None);
+    assert_eq!(m["savings-1"].proposal, choose());
+    let taken = Some(TakenBy::Row("checking-1".into()));
+    assert_eq!(m["savings-1"].candidates[0].taken, taken);
+}
+
+#[test]
+fn ac15_a_cuota_of_an_unknown_purchase_proposes_it_or_asks() {
+    let cuota = |account, number, of, amount| Line {
+        installment: Some((number, of)),
+        ..line(account, 1, 7, "ZAPATERÍA IMAGINARIA", amount)
+    };
+    let proposal = |l| only(l, vec![]).proposal;
+    let asks = Some(Proposal::Pending(Pending::ChooseInstallment));
+    assert_eq!(
+        proposal(cuota(CARD, 1, 3, -3_000)),
+        Some(Proposal::InstallmentPurchase)
+    );
+    assert_eq!(proposal(cuota(CARD, 2, 3, -3_000)), asks);
+    assert_eq!(proposal(cuota(CARD, 4, 12, -3_000)), asks);
+    // Not on a card: the line is like any other.
+    assert_eq!(
+        proposal(cuota(CHECKING, 4, 12, -3_000)),
+        Some(Proposal::Create)
+    );
+    // Already recorded as a plain expense: that comes first (N-523).
+    let m = only(
+        cuota(CARD, 1, 3, -3_000),
+        vec![entry("e", CARD, 7, "Zapatería", -3_000)],
+    );
+    assert_eq!(m.proposal, merge("e"));
+}
+
+#[test]
+fn ac17_a_card_credit_with_no_match_asks_who_paid_unless_it_has_a_category() {
+    let credit = |account, has_category| Line {
+        has_category,
+        ..line(account, 1, 25, "ABONO RECIBIDO", 9_000)
+    };
+    let asks = Some(Proposal::Pending(Pending::AccountMissing));
+    assert_eq!(only(credit(CARD, false), vec![]).proposal, asks);
+    for l in [
+        credit(CARD, true),
+        credit(CHECKING, false),
+        line(CARD, 1, 25, "COMPRA", -9_000),
+    ] {
+        assert_eq!(only(l, vec![]).proposal, Some(Proposal::Create));
+    }
+}
+
+#[test]
+fn ac21_what_the_user_chose_is_not_proposed_to_another_row() {
+    let shop = |row| line(CHECKING, row, 10, "ALMACÉN INVENTADO", -5_000);
+    let recorded = || vec![entry("e", CHECKING, 10, "Almacén inventado", -5_000)];
+    // Without the choice this is a tie.
+    let mut chosen = shop(1);
+    chosen.held = Some(Held::Entry("e".into()));
+    let m = run(vec![chosen, shop(2)], recorded());
+    assert_eq!(m["checking-1"].proposal, None);
+    assert_eq!(m["checking-2"].proposal, choose());
+    let taken = Some(TakenBy::Row("checking-1".into()));
+    assert_eq!(m["checking-2"].candidates[0].taken, taken);
+    // The user left the transaction for this one alone.
+    let mut other = shop(1);
+    other.held = Some(Held::Nothing);
+    assert_eq!(
+        run(vec![other, shop(2)], recorded())["checking-2"].proposal,
+        merge("e")
+    );
+    // A transfer chosen on one side is proposed on the other, whatever else fits.
+    let mut out = line(CHECKING, 1, 12, "TRASPASO", -7_000);
+    out.held = Some(Held::Row("savings-1".into()));
+    let second = line(CHECKING, 2, 12, "TRASPASO", -7_000);
+    let m = run(
+        vec![out, second, line(SAVINGS, 1, 12, "TRASPASO", 7_000)],
+        vec![],
+    );
+    let expected = Proposal::Transfer {
+        account_id: CHECKING.into(),
+        row_id: "checking-1".into(),
+    };
+    assert_eq!(m["savings-1"].proposal, Some(expected));
+    assert_eq!(m["checking-2"].proposal, choose());
+}
+
+/// Account, day, text, amount, and a number that picks a special case.
+type Seed = (&'static str, u32, &'static str, i64, u8);
+
+/// Few amounts, days, words and accounts, so that most cases have something to match. Plain
+/// values, because the types that hold text have no `Debug`.
+fn any_seeds(size: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Seed>> {
+    let account = prop::sample::select(vec![CHECKING, SAVINGS, CARD]);
+    let amount = prop::sample::select(vec![-100i64, 100, -200, 200]);
+    let text = prop::sample::select(vec!["Almacén", "Almacén norte", "Pago", ""]);
+    prop::collection::vec((account, 8u32..14, text, amount, 0u8..8), size)
+}
+
+fn lines_of(seeds: &[Seed]) -> Vec<Line> {
+    let build = |(row, &(account, date, text, amount, extra)): (i64, &Seed)| {
+        let mut l = line(account, row, date, text, amount);
+        match extra {
+            0 => l.held = Some(Held::Nothing),
+            1 => l.held = Some(Held::Entry("e1".into())),
+            2 => l.seen = Some(Seen::Imported),
+            3 => l.installment = Some((2, 3)),
+            _ => {}
+        }
+        l
+    };
+    (1..).zip(seeds).map(build).collect()
+}
+
+fn entries_of(seeds: &[Seed]) -> Vec<RecordedEntry> {
+    let build = |(i, &(account, date, text, amount, extra)): (i32, &Seed)| {
+        let id = format!("e{i}");
+        if extra < 3 && account != SAVINGS {
+            transfer(&id, account, SAVINGS, date, text, amount.abs())
+        } else {
+            entry(&id, account, date, text, amount)
+        }
+    };
+    (0..).zip(seeds).map(build).collect()
+}
+
+proptest! {
+    #[test]
+    fn ac20_the_order_of_rows_and_entries_changes_nothing(
+        lines in any_seeds(1..14),
+        entries in any_seeds(0..10),
+        seed in any::<u64>(),
+    ) {
+        let (mut lines, mut entries) = (lines_of(&lines), entries_of(&entries));
+        let expected = run(lines.clone(), entries.clone());
+        prop_assert_eq!(expected.len(), lines.len());
+        // A repeatable shuffle.
+        let key = |s: &str| s.bytes().fold(seed, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3).rotate_left(23)
+        });
+        lines.sort_by_key(|l| key(&l.row_id));
+        entries.sort_by_key(|e| key(&e.id));
+        prop_assert_eq!(&run(lines.clone(), entries.clone()), &expected);
+
+        // One row per transaction side, and both sides of a transfer agree.
+        let by_id: BTreeMap<_, _> = lines.iter().map(|l| (l.row_id.clone(), l)).collect();
+        let mut merged = std::collections::BTreeSet::new();
+        for m in expected.values() {
+            let l = by_id[&m.row_id];
+            match &m.proposal {
+                Some(Proposal::Merge { entry_id }) => {
+                    prop_assert!(merged.insert((entry_id.clone(), l.account_id.clone())));
+                    prop_assert!(m.candidates.len() == 1 && m.candidates[0].score >= Some(80));
+                }
+                Some(Proposal::Transfer { account_id, row_id }) => {
+                    prop_assert_eq!(&by_id[row_id].account_id, account_id);
+                    let back = Proposal::Transfer {
+                        account_id: l.account_id.clone(),
+                        row_id: m.row_id.clone(),
+                    };
+                    prop_assert_eq!(expected[row_id].proposal.clone(), Some(back));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Identical lines and entries, and opposite ones on one account: comparing each with each would
+/// be 400 million pairs. Counted against the same number of ordinary ones, not in seconds.
+#[test]
+fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
+    const N: i64 = 20_000;
+    let build = |same: bool| {
+        let lines = (0..N).map(|i| {
+            let amount = if same { 5_000 } else { 5_000 + i };
+            let sign = if i % 2 == 0 { -1 } else { 1 };
+            line(CHECKING, i, 10, "BUS FICTICIO", sign * amount)
+        });
+        let entries = (0..N).map(|i| {
+            let amount = if same { 5_000 } else { 5_000 + i };
+            entry(&format!("e{i:05}"), CHECKING, 10, "Bus ficticio", -amount)
+        });
+        MatchInput {
+            lines: lines.collect(),
+            entries: entries.collect(),
+            accounts: accounts(),
+        }
+    };
+    let time = |input: &MatchInput| {
+        let started = Instant::now();
+        let out = match_lines(input);
+        (started.elapsed(), out)
+    };
+    let (ordinary, _) = time(&build(false));
+    let (hostile, out) = time(&build(true));
+    let most = out.iter().map(|m| m.candidates.len()).max();
+    assert_eq!(most, Some(20));
+    assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+}
+
+#[test]
+fn ac24_debug_output_has_no_text_or_amount() {
+    let m = only(
+        line(CHECKING, 1, 10, "ALMACÉN SECRETO", -987_654),
+        vec![entry("e", CHECKING, 10, "Almacén secreto", -987_654)],
+    );
+    let shown = format!("{m:?}").to_lowercase();
+    assert!(shown.contains("merge"));
+    assert!(
+        !shown.contains("secreto") && !shown.contains("987654"),
+        "{shown}"
+    );
+}
