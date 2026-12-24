@@ -53,7 +53,7 @@ Imported files are untrusted input.
 
 ## Matching
 
-**Duplicates (DEC-501).** A candidate has the same account, currency and signed amount, and a date within 2 days. Its score is 50, plus 30, 20 or 10 for 0, 1 or 2 days apart, plus up to 20 for shared words.
+**Duplicates (DEC-501).** A candidate has the same account, currency and signed amount, and a date within 2 days. Its score is 50, plus 30, 20 or 10 for 0, 1 or 2 days apart, plus up to 20 for shared words. A transaction that paid a recurring item can also match until 2 days after the last allowed day of the date it paid; further than 2 days apart the date gives no points, so the user confirms it *(DEC-525)*.
 
 | Situation | Preselected |
 |---|---|
@@ -83,7 +83,7 @@ In detail:
 | Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
 | Fits an unpaid recurring item | Record it and mark the item paid |
 
-**Which purchase a cuota is of (DEC-523).** One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
+**Which purchase a cuota is of (DEC-523).** A line marked 01/01 is not one: it is an ordinary purchase *(DEC-525)*. One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
 
 **Which recurring item a line pays (DEC-523).** Only a line that is nothing else. It has the item's account, direction and currency, and a date from 2 days before the item's date to 2 days after its window. An item with an exact amount needs that amount; one with a range, a tolerance or no amount needs an accepted amount and a word shared with its name or description. The category is not compared. It is always a proposal the user sees.
 

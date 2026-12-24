@@ -19,6 +19,9 @@ type Sides<'a> = HashMap<(CurrencyCode, i64), BTreeMap<&'a str, Days>>;
 
 pub(super) struct Index<'a> {
     recorded: Sides<'a>,
+    /// Those of `recorded` that a line may be further away from, and until which day by entry.
+    late: Sides<'a>,
+    last_days: Vec<i64>,
     convertible: Sides<'a>,
     staged: Sides<'a>,
     pub(super) line_words: Vec<Vec<String>>,
@@ -32,8 +35,9 @@ impl<'a> Index<'a> {
         accounts: &BTreeMap<String, AccountFacts>,
     ) -> Self {
         let is_usable = |id: &str| accounts.get(id).is_some_and(|a| !a.is_app_owned);
-        let (mut recorded, mut convertible, mut staged) =
-            (Sides::new(), Sides::new(), Sides::new());
+        let (mut recorded, mut late) = (Sides::new(), Sides::new());
+        let (mut convertible, mut staged) = (Sides::new(), Sides::new());
+        let last_days: Vec<i64> = entries.iter().map(|e| e.last_day()).collect();
         let add = |to: &mut Sides<'a>, account: &'a str, amount: Money, date: Date, i| {
             if is_usable(account) {
                 let days = to.entry((amount.currency, amount.minor)).or_default();
@@ -49,6 +53,9 @@ impl<'a> Index<'a> {
         {
             for s in &e.sides {
                 add(&mut recorded, &s.account_id, s.amount, e.date, i);
+                if last_days[i] > e.date.day_number() + DUPLICATE_DAYS {
+                    add(&mut late, &s.account_id, s.amount, e.date, i);
+                }
             }
             if let Some(s) = e.movement_side() {
                 add(&mut convertible, &s.account_id, s.amount, e.date, i);
@@ -59,13 +66,15 @@ impl<'a> Index<'a> {
                 add(&mut staged, &l.account_id, l.amount, l.date, i);
             }
         }
-        for sides in [&mut recorded, &mut convertible, &mut staged] {
+        for sides in [&mut recorded, &mut late, &mut convertible, &mut staged] {
             for days in sides.values_mut().flat_map(BTreeMap::values_mut) {
                 days.sort_unstable();
             }
         }
         Self {
             recorded,
+            late,
+            last_days,
             convertible,
             staged,
             line_words: lines.iter().map(|l| words(&l.text)).collect(),
@@ -75,12 +84,22 @@ impl<'a> Index<'a> {
 
     /// Entries with this very movement on the line's account, with their distance in days.
     pub(super) fn recorded(&self, l: &Line) -> impl Iterator<Item = (i64, usize)> {
-        let days = self
-            .recorded
-            .get(&(l.amount.currency, l.amount.minor))
-            .and_then(|sides| sides.get(l.account_id.as_str()));
-        days.into_iter()
-            .flat_map(|days| near(days, l.date, DUPLICATE_DAYS))
+        let day = l.date.day_number();
+        let near = days_of(&self.recorded, l).map(|days| near(days, l.date, DUPLICATE_DAYS));
+        let late = days_of(&self.late, l).map(|days| {
+            let before = days.partition_point(|(d, _)| *d < day - DUPLICATE_DAYS);
+            let in_time = days[..before]
+                .iter()
+                .rev()
+                .filter(move |(_, e)| self.last_days[*e] >= day);
+            let mut nearest: Vec<_> = in_time
+                .take(MAX_CANDIDATES)
+                .map(|(d, e)| (day - d, *e))
+                .collect();
+            nearest.sort_unstable();
+            nearest
+        });
+        near.into_iter().flatten().chain(late.into_iter().flatten())
     }
 
     pub(super) fn convertible(&self, l: &Line) -> Vec<usize> {
@@ -91,14 +110,14 @@ impl<'a> Index<'a> {
         opposite(&self.staged, l)
     }
 
-    /// 50, plus 30, 20 or 10 by days apart, plus up to 20 for the words of the shorter text that
-    /// the other one has (DEC-501, N-523).
+    /// 50, plus 30, 20 or 10 by days apart (nothing further away), plus up to 20 for the words of
+    /// the shorter text that the other one has (DEC-501, N-523).
     pub(super) fn score(&self, line: usize, entry: usize, days: i64) -> u8 {
         let (a, b) = (&self.line_words[line], &self.entry_words[entry]);
         let words = (20 * shared(a, b))
             .checked_div(a.len().min(b.len()))
             .unwrap_or(0);
-        let near = 30 - 10 * days.clamp(0, DUPLICATE_DAYS);
+        let near = (30 - 10 * days).max(0);
         50 + u8::try_from(near).unwrap_or(0) + u8::try_from(words).unwrap_or(0)
     }
 }
@@ -153,6 +172,12 @@ impl<'a> Payments<'a> {
         let all = self.items.get(l.account_id.as_str());
         all.map_or(&[], Vec::as_slice)
     }
+}
+
+/// The days of this very movement on the line's account.
+fn days_of<'s>(sides: &'s Sides<'_>, l: &Line) -> Option<&'s Days> {
+    let accounts = sides.get(&(l.amount.currency, l.amount.minor))?;
+    accounts.get(l.account_id.as_str())
 }
 
 /// The opposite amount on another account, at most a day apart, nearest first.

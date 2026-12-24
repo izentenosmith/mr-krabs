@@ -8,7 +8,7 @@ use mrk_domain::CategoryKind;
 use mrk_domain::card::CardDays;
 use mrk_domain::import_match::{
     AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchInput, MatchTarget,
-    NotConvertible, Pending, Proposal, RecordedCategory, RecordedCuota, RecordedEntry,
+    NotConvertible, PaidItem, Pending, Proposal, RecordedCategory, RecordedCuota, RecordedEntry,
     RecordedSide, Seen, TakenBy, UnpaidItem, line_identities, match_lines, seen_before,
 };
 use mrk_domain::recurring::{Date, Expectation};
@@ -80,7 +80,15 @@ fn entry(id: &str, account: &str, date: u32, text: &str, amount: i64) -> Recorde
         }],
         is_shared: false,
         is_reconciled: false,
-        pays_recurring: false,
+        paid: None,
+    }
+}
+
+/// The date due in November that a transaction paid.
+fn paid(date: u32, window_days: u32) -> PaidItem {
+    PaidItem {
+        occurrence_date: day(date),
+        window_days,
     }
 }
 
@@ -505,7 +513,7 @@ fn ac11_converting_a_saved_expense_or_income_is_offered_and_never_preselected() 
         ),
         (
             RecordedEntry {
-                pays_recurring: true,
+                paid: Some(paid(10, 0)),
                 ..base()
             },
             NotConvertible::PaysRecurring,
@@ -514,7 +522,7 @@ fn ac11_converting_a_saved_expense_or_income_is_offered_and_never_preselected() 
         (
             RecordedEntry {
                 is_reconciled: true,
-                pays_recurring: true,
+                paid: Some(paid(10, 0)),
                 ..shared
             },
             NotConvertible::Shared,
@@ -921,10 +929,14 @@ fn lines_of(seeds: &[Seed]) -> Vec<Line> {
 fn entries_of(seeds: &[Seed]) -> Vec<RecordedEntry> {
     let build = |(i, &(account, date, text, amount, extra)): (i32, &Seed)| {
         let id = format!("e{i}");
-        if extra < 3 && account != SAVINGS {
+        let e = if extra < 3 && account != SAVINGS {
             transfer(&id, account, SAVINGS, date, text, amount.abs())
         } else {
             entry(&id, account, date, text, amount)
+        };
+        RecordedEntry {
+            paid: (extra % 2 == 0).then(|| paid(date, 4)),
+            ..e
         }
     };
     (0..).zip(seeds).map(build).collect()
@@ -1328,4 +1340,89 @@ fn ac25_a_list_cut_short_has_no_clear_best() {
     assert_eq!(m.proposal, choose());
     // With all of them listed, it is.
     assert_eq!(only(shop(), many.split_off(20)).proposal, merge("b"));
+}
+
+/// DEC-525: one cuota of one is an ordinary purchase.
+#[test]
+fn ac26_a_line_marked_01_01_is_an_ordinary_purchase() {
+    let single = || cuota_line(1, 1, 1, "FARMACIA FICTICIA");
+    assert_eq!(only(single(), vec![]).proposal, create());
+    // It joins a recorded one, also one recorded in a single cuota.
+    let saved = entry("e", CARD, 5, "Farmacia ficticia", -5_000);
+    let in_one = RecordedEntry {
+        entry_type: EntryType::InstallmentPurchase,
+        ..saved.clone()
+    };
+    for e in [saved, in_one] {
+        assert_eq!(only(single(), vec![e]).proposal, merge("e"));
+    }
+    // It is not looked for among the cuotas.
+    let m = run_with(
+        vec![single()],
+        vec![],
+        vec![cuota("x", 1, 1, "Farmacia ficticia")],
+        vec![],
+    );
+    assert_eq!(
+        (targets(&m["card-1"]), &m["card-1"].proposal),
+        (vec![], &create())
+    );
+    // It can pay a recurring item.
+    let gym = UnpaidItem {
+        account_id: CARD.into(),
+        due: day(5),
+        ..item("gym", "Gimnasio", Some(Expectation::Exact(5_000)))
+    };
+    let m = run_with(vec![single()], vec![], vec![], vec![gym]);
+    assert_eq!(m["card-1"].proposal, pays("gym"));
+    // The first of two is still a purchase in cuotas.
+    let first = only(cuota_line(1, 1, 2, "FARMACIA FICTICIA"), vec![]);
+    assert_eq!(first.proposal, Some(Proposal::InstallmentPurchase));
+}
+
+/// DEC-525: a payment recorded in Recurrentes and charged days later is not counted twice.
+#[test]
+fn ac27_a_payment_of_a_recurring_item_can_match_until_2_days_after_its_window() {
+    let on = |row, date| line(CHECKING, row, date, "ARRIENDO", -400_000);
+    // Due on the 5th, with 3 days to pay: until the 10th, whatever day it was recorded.
+    let rent = |date| RecordedEntry {
+        paid: Some(paid(5, 3)),
+        ..entry("rent", CHECKING, date, "Arriendo", -400_000)
+    };
+    for (recorded, date, is_found) in [
+        (3, 1, true),
+        (3, 10, true),
+        (3, 11, false),
+        (5, 2, false),
+        (5, 10, true),
+        // Paid late: the 2 days of any other.
+        (12, 14, true),
+        (12, 15, false),
+    ] {
+        let m = only(on(1, date), vec![rent(recorded)]);
+        let expected = if is_found {
+            vec![duplicate("rent")]
+        } else {
+            vec![]
+        };
+        assert_eq!(targets(&m), expected, "recorded {recorded}, charged {date}");
+    }
+    // Further than 2 days the date gives no points, so the user confirms it.
+    let m = only(on(1, 6), vec![rent(3)]);
+    assert_eq!((m.candidates[0].score, m.proposal), (Some(70), choose()));
+    assert_eq!(only(on(1, 5), vec![rent(3)]).proposal, merge("rent"));
+    // One that paid nothing keeps its 2 days.
+    let other = entry("rent", CHECKING, 3, "Arriendo", -400_000);
+    assert_eq!(only(on(1, 6), vec![other]).proposal, create());
+    // A nearer line takes it.
+    let m = run(vec![on(1, 4), on(2, 8)], vec![rent(3)]);
+    assert_eq!(m["checking-1"].proposal, merge("rent"));
+    assert_eq!(m["checking-2"].proposal, choose());
+    // Nearest first.
+    let earlier = RecordedEntry {
+        id: "earlier".into(),
+        ..rent(2)
+    };
+    let m = only(on(1, 7), vec![earlier, rent(3)]);
+    assert_eq!(targets(&m), [duplicate("rent"), duplicate("earlier")]);
 }

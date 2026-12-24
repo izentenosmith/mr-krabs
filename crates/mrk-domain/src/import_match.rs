@@ -90,7 +90,15 @@ pub struct RecordedEntry {
     pub categories: Vec<RecordedCategory>,
     pub is_shared: bool,
     pub is_reconciled: bool,
-    pub pays_recurring: bool,
+    /// The date of the recurring item that it paid, if it paid one.
+    pub paid: Option<PaidItem>,
+}
+
+/// The date of a recurring item that a recorded entry covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaidItem {
+    pub occurrence_date: Date,
+    pub window_days: u32,
 }
 
 /// `journal_entry.kind`, as far as matching tells them apart.
@@ -696,6 +704,8 @@ impl Review<'_> {
         l.installment.filter(|(number, total)| {
             self.accounts.get(&l.account_id).is_some_and(|a| a.is_card)
                 && l.amount.minor < 0
+                // One of one is an ordinary purchase (DEC-525).
+                && *total > 1
                 && INSTALLMENTS.contains(total)
                 && (1..=*total).contains(number)
         })
@@ -809,6 +819,14 @@ fn sole(found: &[Found]) -> Option<&Found> {
 }
 
 impl RecordedEntry {
+    /// The last day a line may be the payment of a recurring item: 2 days after the last one
+    /// allowed for the date it paid (DEC-525). Its own day when it paid none.
+    fn last_day(&self) -> i64 {
+        let until = |p: PaidItem| p.occurrence_date.day_number() + i64::from(p.window_days);
+        self.paid
+            .map_or(self.date.day_number(), |p| until(p) + ITEM_DAYS)
+    }
+
     /// Between two of the household's accounts: it has one place per side (DEC-519).
     fn is_transfer(&self) -> bool {
         self.categories.is_empty() && self.sides.len() > 1
@@ -853,7 +871,7 @@ impl RecordedEntry {
             Some(NotConvertible::InstallmentPurchase)
         } else if self.is_reconciled {
             Some(NotConvertible::Reconciled)
-        } else if self.pays_recurring {
+        } else if self.paid.is_some() {
             Some(NotConvertible::PaysRecurring)
         } else {
             None
