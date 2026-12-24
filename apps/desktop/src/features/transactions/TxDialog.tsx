@@ -472,7 +472,7 @@ function TxForm({
   const splitField = useSplitField(members, (ms) => initialSplit(ms, initial));
   const { split } = splitField;
   // Once Compartir was on, the switch stays on a type or account that can't share, until the
-  // type or account changes again, so turning it off never removes the focused control.
+  // type changes, or the account does with the refund off, so turning it off never removes the focused control.
   const [shareKept, setShareKept] = useState(false);
   const [typeError, setTypeError] = useState<string | null>(null);
   const [attributionCleared, setAttributionCleared] = useState(false);
