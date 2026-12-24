@@ -2,20 +2,23 @@
 //! keep this handle beside their `Mutex<App>` and answer `import_progress` and `import_cancel`
 //! from it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::api::{ImportProgressDto, ImportStep};
 use crate::{ApiError, ErrorCode};
 
-type Listener = Box<dyn Fn(Option<ImportProgressDto>) + Send + Sync>;
+type Listener = Arc<dyn Fn(Option<ImportProgressDto>) + Send + Sync>;
 
 #[derive(Default)]
 struct Shared {
+    runs: AtomicU64,
     running: Mutex<Option<Running>>,
     listener: Mutex<Option<Listener>>,
 }
 
 struct Running {
+    id: u64,
     progress: ImportProgressDto,
     cancelled: bool,
 }
@@ -31,7 +34,8 @@ impl ImportControl {
     }
 
     /// Asks the running import to stop. `false` when nothing runs or it can't be stopped any
-    /// more; after `true`, the import ends with `IMPORT_CANCELLED` and has written nothing.
+    /// more; after `true`, the import ends with `IMPORT_CANCELLED` and has written nothing: its
+    /// next step says so, [`ImportRun::finish`] included.
     pub fn cancel(&self) -> bool {
         match lock(&self.0.running).as_mut() {
             Some(r) if r.progress.cancellable => {
@@ -45,34 +49,44 @@ impl ImportControl {
     /// Calls `f` on each step, about every hundredth of one, and with `None` at the end.
     /// Replaces the previous listener. `f` runs on the import's thread, so it must be quick.
     pub fn on_progress(&self, f: impl Fn(Option<ImportProgressDto>) + Send + Sync + 'static) {
-        *lock(&self.0.listener) = Some(Box::new(f));
+        *lock(&self.0.listener) = Some(Arc::new(f));
     }
 
-    /// Starts reporting an import, until the returned run is dropped. A cancel asked of an
-    /// earlier one does not reach it.
+    /// Starts reporting an import, until the returned run is dropped. It takes the place of an
+    /// earlier one, whose cancel does not reach it.
     pub fn begin(&self, step: ImportStep, total: Option<u32>) -> ImportRun {
         let progress = at(step, total);
+        let id = self.0.runs.fetch_add(1, Ordering::Relaxed);
         *lock(&self.0.running) = Some(Running {
+            id,
             progress,
             cancelled: false,
         });
         self.tell(Some(progress));
-        ImportRun(self.clone())
+        ImportRun {
+            control: self.clone(),
+            id,
+        }
     }
 
     fn tell(&self, progress: Option<ImportProgressDto>) {
-        if let Some(f) = lock(&self.0.listener).as_ref() {
+        // Called without the lock, so a listener may replace itself.
+        let listener = lock(&self.0.listener).clone();
+        if let Some(f) = listener {
             f(progress);
         }
     }
 }
 
 /// The running import's side of [`ImportControl`].
-pub struct ImportRun(ImportControl);
+pub struct ImportRun {
+    control: ImportControl,
+    id: u64,
+}
 
 impl ImportRun {
     /// Moves to `step`, or fails with `IMPORT_CANCELLED` if it was asked to stop. Once this
-    /// answers `Ok` for `Saving`, a cancel is refused: the two never both succeed.
+    /// answers `Ok` for `Saving`, a cancel is refused from then on: the two never both succeed.
     pub fn step(&self, step: ImportStep, total: Option<u32>) -> Result<(), ApiError> {
         self.update(|p| *p = at(step, total))
     }
@@ -82,11 +96,18 @@ impl ImportRun {
         self.update(|p| p.done = done)
     }
 
+    /// The last check of an import that saves nothing through `Saving`: fails with
+    /// `IMPORT_CANCELLED`, or a cancel is refused from here on.
+    pub fn finish(self) -> Result<(), ApiError> {
+        self.update(|p| p.cancellable = false)
+    }
+
     fn update(&self, change: impl FnOnce(&mut ImportProgressDto)) -> Result<(), ApiError> {
         let (before, now) = {
-            let mut guard = lock(&self.0.0.running);
+            let mut guard = lock(&self.control.0.running);
             let running = guard
                 .as_mut()
+                .filter(|r| r.id == self.id)
                 .ok_or_else(|| ApiError::internal("no import is running"))?;
             if running.cancelled {
                 return Err(ApiError::new(
@@ -96,10 +117,15 @@ impl ImportRun {
             }
             let before = running.progress;
             change(&mut running.progress);
+            // What began to be saved can't be cancelled at a later step.
+            running.progress.cancellable &= before.cancellable;
             (before, running.progress)
         };
-        if before.step != now.step || hundredth(before) != hundredth(now) {
-            self.0.tell(Some(now));
+        if before.step != now.step
+            || before.total != now.total
+            || hundredth(before) != hundredth(now)
+        {
+            self.control.tell(Some(now));
         }
         Ok(())
     }
@@ -107,8 +133,14 @@ impl ImportRun {
 
 impl Drop for ImportRun {
     fn drop(&mut self) {
-        *lock(&self.0.0.running) = None;
-        self.0.tell(None);
+        {
+            let mut running = lock(&self.control.0.running);
+            if running.as_ref().is_none_or(|r| r.id != self.id) {
+                return; // another one took its place
+            }
+            *running = None;
+        }
+        self.control.tell(None);
     }
 }
 
@@ -185,6 +217,71 @@ mod tests {
         assert!(!control.cancel());
         let next = control.begin(ImportStep::Reading, None);
         next.advance(1).unwrap();
+    }
+
+    #[test]
+    fn a_cancel_after_the_last_row_still_ends_the_import_cancelled() {
+        let control = ImportControl::default();
+        let run = control.begin(ImportStep::Reading, Some(1));
+        run.advance(1).unwrap();
+        assert!(control.cancel());
+        assert_eq!(run.finish().unwrap_err().code, ErrorCode::ImportCancelled);
+
+        control.begin(ImportStep::Reading, None).finish().unwrap();
+        assert_eq!(control.progress(), None);
+    }
+
+    #[test]
+    fn nothing_is_cancelled_at_a_step_after_saving() {
+        let control = ImportControl::default();
+        let run = control.begin(ImportStep::Saving, None);
+        run.step(ImportStep::Preparing, None).unwrap();
+        assert!(!control.cancel());
+        run.finish().unwrap();
+    }
+
+    #[test]
+    fn dropping_an_earlier_run_leaves_the_one_that_replaced_it() {
+        let control = ImportControl::default();
+        let mut run = control.begin(ImportStep::Reading, None);
+        run.advance(1).unwrap();
+        run = control.begin(ImportStep::Matching, None);
+        run.advance(1).unwrap();
+        assert_eq!(control.progress().unwrap().step, ImportStep::Matching);
+    }
+
+    #[test]
+    fn the_listener_hears_a_step_at_the_same_hundredth_and_a_total_learned_late() {
+        let control = ImportControl::default();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = heard.clone();
+        control.on_progress(move |p| sink.lock().unwrap().push(p.map(|p| (p.step, p.total))));
+        let run = control.begin(ImportStep::Reading, None);
+        run.step(ImportStep::Reading, Some(0)).unwrap();
+        run.step(ImportStep::Matching, Some(0)).unwrap();
+        drop(run);
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                Some((ImportStep::Reading, None)),
+                Some((ImportStep::Reading, Some(0))),
+                Some((ImportStep::Matching, Some(0))),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_listener_can_replace_itself() {
+        let control = ImportControl::default();
+        let (handle, heard) = (control.clone(), Arc::new(Mutex::new(0)));
+        let sink = heard.clone();
+        control.on_progress(move |_| {
+            let sink = sink.clone();
+            handle.on_progress(move |_| *sink.lock().unwrap() += 1);
+        });
+        drop(control.begin(ImportStep::Reading, None));
+        assert_eq!(*heard.lock().unwrap(), 1);
     }
 
     #[test]

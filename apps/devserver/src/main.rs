@@ -71,7 +71,12 @@ fn is_local_host(host: &str) -> bool {
 }
 
 async fn health(State(shell): State<Shell>) -> Response {
-    run(&shell, "app_health", Value::Object(Default::default()))
+    run(
+        shell,
+        "app_health".into(),
+        Value::Object(Default::default()),
+    )
+    .await
 }
 
 async fn list_commands() -> Json<&'static [&'static str]> {
@@ -86,16 +91,20 @@ async fn invoke(
     let args = body
         .map(|Json(v)| v)
         .unwrap_or_else(|| Value::Object(Default::default()));
-    run(&shell, &command, args)
+    run(shell, command, args).await
 }
 
-fn run(shell: &Shell, command: &str, args: Value) -> Response {
-    let result = commands::while_running(&shell.imports, command).unwrap_or_else(|| {
-        match shell.app.lock() {
-            Ok(mut guard) => commands::dispatch(&mut guard, command, args),
+async fn run(shell: Shell, command: String, args: Value) -> Response {
+    let result = match commands::while_running(&shell.imports, &command) {
+        Some(result) => result,
+        // Waiting for the app must not hold a worker: progress and cancel need one.
+        None => tokio::task::spawn_blocking(move || match shell.app.lock() {
+            Ok(mut guard) => commands::dispatch(&mut guard, &command, args),
             Err(_) => Err(ApiError::internal("core lock poisoned")),
-        }
-    });
+        })
+        .await
+        .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
+    };
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(e) => (status_for(e.code), Json(e)).into_response(),
@@ -390,6 +399,11 @@ mod tests {
 
     #[test]
     fn new_error_codes_map_to_http_statuses() {
+        assert_eq!(
+            status_for(ErrorCode::ImportParse),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(status_for(ErrorCode::ImportCancelled), StatusCode::CONFLICT);
         assert_eq!(status_for(ErrorCode::Conflict), StatusCode::CONFLICT);
         assert_eq!(
             status_for(ErrorCode::NotImplemented),
