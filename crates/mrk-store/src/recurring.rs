@@ -180,7 +180,6 @@ impl Store {
         Ok(rows)
     }
 
-    /// Live entries linked to `rule_id`, newest first (`ix_entry_recurring`).
     /// The live weights of a rule, in the order they were added (ids are UUIDv7).
     pub fn rule_shares(&self, rule_id: &str) -> Result<Vec<RuleShareRow>> {
         let mut stmt = self.conn.prepare(
@@ -203,6 +202,7 @@ impl Store {
         Ok(rows)
     }
 
+    /// Live entries linked to `rule_id`, newest first (`ix_entry_recurring`).
     pub fn entries_paying(&self, rule_id: &str) -> Result<Vec<crate::EntryRow>> {
         crate::entries::entries_paying(&self.conn, rule_id)
     }
