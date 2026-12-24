@@ -72,4 +72,15 @@ describe("E1 C14: dialog_save_file and tx.exportCsv", () => {
     await expect(api.dialog.saveFile({ defaultPath: "transacciones.csv" })).resolves.toBe("/Users/x/transacciones.csv");
     expect(save).toHaveBeenCalledWith({ defaultPath: "transacciones.csv" });
   });
+
+  it("e1_c14 in the browser the default api prompts for a file to save, and openFolder for a folder (F30)", async () => {
+    const prompt = vi.fn((message: string) => (message.includes("CSV") ? " /tmp/t.csv " : " /tmp/respaldos "));
+    vi.stubGlobal("prompt", prompt);
+    const { api, transport } = await import("./index");
+    expect(transport).toBe("http");
+    await expect(api.dialog.saveFile({ defaultPath: "t.csv" })).resolves.toBe("/tmp/t.csv");
+    expect(prompt).toHaveBeenLastCalledWith("Path of the CSV file to write on the dev server's machine");
+    await expect(api.dialog.openFolder()).resolves.toBe("/tmp/respaldos");
+    expect(prompt).toHaveBeenLastCalledWith("Folder on the dev server's machine");
+  });
 });
