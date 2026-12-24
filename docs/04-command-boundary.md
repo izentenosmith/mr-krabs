@@ -117,7 +117,8 @@ M1/DEC-6 from C0's brief.)*
 | | `fx_rate_import_csv` | `{ path, base, quote, overwrite }` (`fecha;valor`, all-or-nothing) | `{ added, replaced, unchanged }` |
 | **Accounts** | `account_list` | `{ view: Scope, include_archived }` | `AccountSummaryDto[]` (with balance) |
 | | `account_get` | `{ id }` | `AccountDetailDto` |
-| | `account_create` / `account_update` / `account_archive` | `AccountInput` | `AccountDto` |
+| | `account_create` / `account_update` | `AccountInput` | `AccountDto` |
+| | `account_archive` / `account_unarchive` | `{ id }` (this account only; a linked USD section keeps its own state) | `AccountDto` |
 | **Categories** | `category_tree` | `{ kind? }` | `CategoryNodeDto[]` |
 | | `category_create` | `CategoryInput { kind, parent_id?, name, icon? }` | `CategoryDto` |
 | | `category_update` / `category_move` / `category_archive` | `{ id, name?, icon? }` / `{ id, parent_id?, index }` / `{ id, archived }` | `CategoryDto` |

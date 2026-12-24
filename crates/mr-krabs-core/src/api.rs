@@ -1638,7 +1638,8 @@ pub struct UpcomingInstallmentDto {
     pub description: String,
     pub account_id: String,
     pub account_name: String,
-    /// The card page it belongs to: the CLP card for a linked USD section (X-102).
+    /// The card page it opens: the CLP card for a linked USD section (X-102), or the section
+    /// itself while that card is archived (X-119).
     pub card_id: String,
     pub number: u8,
     pub installments: u8,
@@ -1655,7 +1656,8 @@ pub struct UpcomingCardDueDto {
     pub date: String,
     pub account_id: String,
     pub account_name: String,
-    /// The card page it belongs to: the CLP card for a linked USD section (X-102).
+    /// The card page it opens: the CLP card for a linked USD section (X-102), or the section
+    /// itself while that card is archived (X-119).
     pub card_id: String,
     /// The cycle's billed amount, as in `CardCycleDto`.
     pub billed: MoneyDto,

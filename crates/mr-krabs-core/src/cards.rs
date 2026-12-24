@@ -514,6 +514,8 @@ impl App {
             let Some(days) = days_of(owner)? else {
                 continue;
             };
+            // An archived card has no page: its live section opens its own (X-119).
+            let page = if owner.is_archived { card } else { owner };
             let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
             let billed = book.billed(card, &cycle, today)?;
             let left = book.left_to_pay(card, &cycle, today)?;
@@ -522,7 +524,7 @@ impl App {
                     date: cycle.due,
                     account_id: card.id.clone(),
                     account_name: card.name.clone(),
-                    card_id: owner.id.clone(),
+                    card_id: page.id.clone(),
                     billed: MoneyDto::from_money(billed),
                     left_to_pay: MoneyDto::from_money(left),
                 });
@@ -552,7 +554,7 @@ impl App {
                         description: description.clone(),
                         account_id: card.id.clone(),
                         account_name: card.name.clone(),
-                        card_id: owner.id.clone(),
+                        card_id: page.id.clone(),
                         number: u8::try_from(i.number).map_err(ApiError::internal)?,
                         installments: u8::try_from(plan.installments)
                             .map_err(ApiError::internal)?,
