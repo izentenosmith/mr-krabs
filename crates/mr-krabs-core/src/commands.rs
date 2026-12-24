@@ -1267,20 +1267,22 @@ mod tests {
     }
 
     /// C0b (X-200 d, DEC-202 Q7, Q-m3-contract-2-1 A): `budget_copy_month` takes a lens.
-    /// Personal and household wait for their slice (NOT_IMPLEMENTED); Todo copies nothing
-    /// (VALIDATION on `view`); an unknown lens or key is VALIDATION; all write nothing.
-    /// Omitted, it copies as today.
+    /// Todo copies nothing (VALIDATION on `view`); an unknown lens or key is VALIDATION; all
+    /// write nothing. Personal and household copy only their own lines; omitted, it copies
+    /// both.
     #[test]
     fn budget_copy_month_takes_a_lens() {
         let mut app = household_app();
         let food = crate::seed::seed_id("expense.food.supermarket");
-        dispatch(
-            &mut app,
-            "budget_set",
-            json!({ "input": { "period": "2026-11", "categoryId": food, "scope": "household",
-                               "amount": "100.000" } }),
-        )
-        .unwrap();
+        for (scope, amount) in [("household", "100.000"), ("personal", "20.000")] {
+            dispatch(
+                &mut app,
+                "budget_set",
+                json!({ "input": { "period": "2026-11", "categoryId": food, "scope": scope,
+                                   "amount": amount } }),
+            )
+            .unwrap();
+        }
         let copy = |view: Value| {
             json!({ "input": { "from": "2026-11", "to": "2026-12",
                                                     "view": view } })
@@ -1288,8 +1290,6 @@ mod tests {
         let before = m3_row_counts(&app);
         let lines_before = counts(&app, &["budget_line"]);
         for (args, code) in [
-            (copy(json!("personal")), ErrorCode::NotImplemented),
-            (copy(json!("household")), ErrorCode::NotImplemented),
             (copy(json!("combined")), ErrorCode::Validation),
             (copy(json!("mine")), ErrorCode::Validation),
             (
@@ -1312,32 +1312,36 @@ mod tests {
         }
         assert_eq!(m3_row_counts(&app), before);
         assert_eq!(counts(&app, &["budget_line"]), lines_before);
+        // Each lens writes its one line, and only once.
+        for view in ["personal", "household"] {
+            for expected in [1, 0] {
+                let n = dispatch(&mut app, "budget_copy_month", copy(json!(view))).unwrap();
+                assert_eq!(n, expected, "{view}");
+            }
+        }
+        // Omitted: both scopes.
         let n = dispatch(
             &mut app,
             "budget_copy_month",
-            json!({ "input": { "from": "2026-11", "to": "2026-12" } }),
+            json!({ "input": { "from": "2026-11", "to": "2027-01" } }),
         )
         .unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n, 2);
     }
 
-    /// REQ-200 (F2): every M3 guard still on an existing command (the budget lens; R1's
-    /// recurring split is built, REQ-216) runs before any lookup or check:
-    /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
-    /// out-of-range horizon, an empty name), before onboarding and after.
+    /// REQ-200 (F2): the budget lens guard (Todo copies no lines) runs before any lookup or
+    /// check: the rest of the call would fail differently (bad months, `overwrite`), before
+    /// onboarding and after.
     #[test]
-    fn m3_guards_on_existing_commands_run_before_any_lookup() {
-        let calls = [(
-            "budget_copy_month",
-            json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
-                                   "view": "personal" } }),
-        )];
+    fn budget_copy_refuses_the_combined_lens_before_any_lookup() {
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
-            for (name, args) in calls.clone() {
-                let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-                assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
-            }
+            let args = json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
+                                          "view": "combined" } });
+            let e = dispatch(&mut app, "budget_copy_month", args).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Validation, "{e}");
+            let fields = e.fields.unwrap();
+            assert_eq!(fields.keys().collect::<Vec<_>>(), ["view"]);
             assert_eq!(m3_row_counts(&app), before);
         }
     }

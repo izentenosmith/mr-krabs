@@ -230,9 +230,8 @@ export type BudgetCopyInput = {
 	to: string,
 	/**
 	 *  The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
-	 *  that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
-	 *  (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
-	 *  and my personal lines), so the M2 page is unchanged until it sends a lens.
+	 *  that lens's lines; `combined` copies none (`VALIDATION` on `view`,
+	 *  Q-m3-contract-2-1). Omitted = household lines and my personal lines.
 	 */
 	view?: View | null,
 	/**
