@@ -2,7 +2,7 @@
 // `api`. Tests act only through what a user sees (labels, roles, text).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type {
   AccountDetailDto,
   AccountDto,
@@ -87,4 +87,20 @@ export function renderApp(
       <App history={history} />
     </QueryClientProvider>,
   );
+}
+
+/**
+ * Waits for `query` to stop throwing, counting the app's event-loop turns instead of
+ * milliseconds. `findBy*` and `waitFor` race the app against a 1 s wall clock, which a stalled
+ * test worker loses although the app is right (X-117); a stalled worker takes no turns.
+ */
+export async function afterTurns<T>(query: () => T, turns = 50): Promise<T> {
+  for (let turn = 0; ; turn++) {
+    try {
+      return query();
+    } catch (error) {
+      if (turn === turns) throw error;
+    }
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  }
 }

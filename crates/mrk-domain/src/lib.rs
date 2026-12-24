@@ -48,6 +48,6 @@ pub use report::{
 };
 pub use share::{
     CurrencyBalance, Net, Participant, Remaining, Settlement, Share, ShareError, SharedEntry,
-    ShownMode, Split, SplitInput, part_hints, payer_of, remaining, settle_up, shown_mode, split,
-    validate_settlement,
+    ShownMode, Split, SplitInput, is_equal_weights, part_hints, payer_of, remaining, rule_weights,
+    settle_up, shown_mode, split, validate_settlement, weights_input,
 };

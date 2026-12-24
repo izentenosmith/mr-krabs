@@ -13,9 +13,13 @@ mod categories;
 pub mod commands;
 mod fx;
 mod household;
+mod import_control;
+mod import_workbook;
+mod imports;
 mod members;
 mod recurring;
 mod reports;
+mod rules;
 pub mod seed;
 mod settle_up;
 mod shares;
@@ -29,6 +33,7 @@ use mrk_money::{Currency, parse_es_cl};
 use mrk_store::{SeedReport, Store};
 
 pub use api::{ApiError, ErrorCode, HealthDto, MoneyDto, MoneyInput};
+pub use import_control::{ImportControl, ImportRun};
 
 /// Version of the core, reported to the UI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -37,6 +42,7 @@ pub struct App {
     store: Store,
     /// A fixed "today" (`YYYY-MM-DD`) for tests and journeys; `None` = the local date.
     today: Option<mrk_domain::recurring::Date>,
+    imports: ImportControl,
 }
 
 impl App {
@@ -55,7 +61,11 @@ impl App {
     fn ready(mut store: Store) -> Result<Self, ApiError> {
         store.migrate().map_err(ApiError::internal)?;
         store.ensure_local_device().map_err(ApiError::internal)?;
-        Ok(Self { store, today: None })
+        Ok(Self {
+            store,
+            today: None,
+            imports: ImportControl::default(),
+        })
     }
 
     /// Fixes the date the app treats as today (`YYYY-MM-DD`), or with `None` returns to the

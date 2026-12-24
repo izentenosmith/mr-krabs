@@ -16,6 +16,7 @@ apps/desktop/src-tauri/gen/
 *.xlsx
 *.xls
 *.csv
+*.txt
 !**/fixtures/synthetic/**
 
 # Secrets — never in this public repo

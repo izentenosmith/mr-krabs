@@ -122,8 +122,9 @@ fn merge_fixture(db: &Db) -> (App, String, String) {
                  ('b2', '2026-12', '{sup}', 'household', 280000, 'CLP', 1, 'dev-a'),
                  ('b3', '2026-11', '{del}', 'household',  40000, 'CLP', 1, 'dev-a');
              INSERT INTO payee (id, name, default_category_id, hlc, hlc_device) VALUES ('py', 'Super', '{sup}', 1, 'dev-a');
-             INSERT INTO payee_rule (id, match_kind, pattern, set_category_id, hlc, hlc_device)
-                 VALUES ('pr', 'contains', 'SUPER', '{sup}', 1, 'dev-a');"
+             INSERT INTO rule (id, name, scope, hlc, hlc_device) VALUES ('ru', 'Super', 'household', 1, 'dev-a');
+             INSERT INTO rule_action (id, rule_id, action, category_id, hlc, hlc_device)
+                 VALUES ('ra', 'ru', 'set_category', '{sup}', 1, 'dev-a');"
         ))
         .unwrap();
     (app, sup, del)
@@ -155,8 +156,8 @@ fn category_merge_logs_every_touched_row_with_the_local_device_and_increasing_hl
         ("category", "organic"),
         ("category", sup.as_str()),
         ("payee", "py"),
-        ("payee_rule", "pr"),
         ("posting", "p2"),
+        ("rule_action", "ra"),
     ]
     .iter()
     .map(|(e, i)| (e.to_string(), i.to_string()))
@@ -355,8 +356,8 @@ fn merge_log_rows_for_moves_reparents_and_payees_carry_one_field() {
         json!({"default_category_id": moved})
     );
     assert_eq!(
-        find(&log, "payee_rule", "pr").fields,
-        json!({"set_category_id": moved})
+        find(&log, "rule_action", "ra").fields,
+        json!({"category_id": moved})
     );
 }
 

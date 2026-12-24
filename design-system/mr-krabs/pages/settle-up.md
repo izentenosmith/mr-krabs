@@ -157,6 +157,7 @@ Liquidar cuentas                                                   [Registrar pa
 | from / to | Desde / Hacia | From / To |
 | amount / date / description | Monto / Fecha / Descripción | Amount / Date / Description |
 | payment default | Pago entre miembros | Payment between members |
+| shared default (a shared entry with a blank description, DEC-261) | Gasto compartido | Shared expense |
 | partial hint | Puedes pagar una parte. Si pagas más de lo que se debe, el saldo se invierte. | You can pay part of it. If you pay more than is owed, the balance flips. |
 | record reimbursement | Registrar reembolso | Record reimbursement |
 | reimbursement title | Registrar reembolso de {participante} | Record reimbursement from {participant} |

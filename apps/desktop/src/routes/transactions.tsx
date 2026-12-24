@@ -16,6 +16,8 @@ export interface TransactionsSearch {
   day?: string;
   month?: string;
   year?: string;
+  /** Opens that entry's dialog over the list (pages/transactions.md "Opening one entry by id"). */
+  entryId?: string;
 }
 
 const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
@@ -33,6 +35,7 @@ export function validateTransactionsSearch(search: Record<string, unknown>): Tra
     day: undefined,
     month: undefined,
     year: undefined,
+    entryId: undefined,
   };
   const accountId = text(search.accountId);
   const categoryId = text(search.categoryId);
@@ -40,6 +43,8 @@ export function validateTransactionsSearch(search: Record<string, unknown>): Tra
   const memberId = text(search.memberId);
   if (memberId) out.memberId = memberId;
   if (categoryId) out.categoryId = categoryId;
+  const entryId = text(search.entryId);
+  if (entryId) out.entryId = entryId;
   // One period: the most specific well-formed one.
   const day = text(search.day);
   const month = text(search.month);
@@ -80,6 +85,8 @@ function TransactionsRoutePage() {
       }
       // "Quitar filtro" clears the drill-down and the member, keeping the account filter.
       onClearDrillDown={() => void navigate({ search: (prev) => ({ accountId: prev.accountId }), replace: true })}
+      entryId={search.entryId}
+      onEntryDone={() => void navigate({ search: (prev) => ({ ...prev, entryId: undefined }), replace: true })}
     />
   );
 }

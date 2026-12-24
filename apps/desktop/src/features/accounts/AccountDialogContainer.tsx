@@ -22,8 +22,8 @@ export function AccountDialogContainer({
 }: {
   editing: Exclude<AccountEditing, null>;
   onClose: () => void;
-  /** After a successful write, before the dialog closes: the page arms its focus (DEC-112). */
-  onSaved?: () => void;
+  /** After a successful write of account `id`, before the dialog closes: the page arms its focus (DEC-112). */
+  onSaved?: (id: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const qc = useQueryClient();
@@ -38,8 +38,8 @@ export function AccountDialogContainer({
   const baseCurrency = bootstrap.data?.household?.baseCurrency;
   const people = usePeople();
 
-  const done = async () => {
-    onSaved?.();
+  const done = async (id: string) => {
+    onSaved?.(id);
     onClose();
     await Promise.all([
       qc.invalidateQueries({ queryKey: accountsKey }),
@@ -48,15 +48,14 @@ export function AccountDialogContainer({
   };
 
   const submit = async (input: AccountInput) => {
-    if (editId) await api.account.update(editId, input);
-    else await api.account.create(input);
-    await done();
+    const saved = editId ? await api.account.update(editId, input) : await api.account.create(input);
+    await done(saved.id);
   };
 
   const archive = async () => {
     if (!editId) return;
     await api.account.archive(editId);
-    await done();
+    await done(editId);
   };
 
   return (

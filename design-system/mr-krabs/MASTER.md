@@ -61,6 +61,7 @@ mode (lowest: warning on white, 5.0:1). Re-check when adding a token.
 |---|---|
 | Expense | `foreground`, leading `−` |
 | Income | `success`, leading `+` |
+| Refund (money back on an expense category, M5) | `foreground`, leading `+`, with a visible "Devolución" — not `success`: it lowers an expense, it is not income (DEC-501; `pages/transactions.md`) |
 | Transfer between own accounts | `muted-foreground`, `⇄` icon, no sign — never styled as spending (FR-TX-02) |
 | Over budget | `destructive` + alert icon + "excedido" text |
 | Out-of-range bill | `warning` + alert icon + "Fuera de rango" |
@@ -146,7 +147,8 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
   popover/menu `shadow-md`, dialog/sheet `shadow-lg`. Max two floating layers at once.
-- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · toast 100.
+- **Z-index:** content 0 · sticky header 10 · sidebar 20 · popover 40 · dialog 50 · tooltip 60 ·
+  toast 100. A tooltip shows above the dialog it sits in *(approved, DEC-274)*.
 
 ---
 
@@ -177,7 +179,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   `outline`/`ghost`.
 - Destructive actions live in menus or dialogs, never next to the primary button.
 - **Grid pages scroll inside their grid (DEC-48).** On grid pages (Presupuesto, Calendario,
-  Categorías) the content is bounded to the window: the page header row stays put (and any
+  Categorías; from M5 also Revisar importación, `pages/importar.md`, DEC-505) the content is bounded to the window: the page header row stays put (and any
   notice above the grid, as `pages/budget.md` says), and the grid's region fills the rest of the
   window's height and scrolls inside itself on both axes, so its sticky header row, first column
   and bottom rows hold and long grids virtualize (§7). The window itself does not scroll on these
@@ -193,7 +195,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 | ⌘1 / ⌘2 / ⌘3 | Lens: Personal / Household / Combined |
 | ⌘F | Focus search (on views that have one) |
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
-| ⌘Z | Undo: runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
+| ⌘Z | Undo: runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. For an import, that action opens its undo preview and undoes nothing by itself (DEC-502 Q4, §7.2). Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
 Focus ring always visible on controls: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
 A page title that takes focus programmatically (`h2 tabIndex=-1`) is not a control and shows
@@ -230,6 +232,11 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
+- **Focus after the account dialog** *(proposed, X-109)*: a cancel returns to the button that
+  opened it (§7.3 R11 b). After a save, once the list shows the result, focus goes to that
+  account's edit button (R6); after an archive that hides the row, to the next row's, else the
+  previous row's, else the header's "Nueva cuenta" (R11 a). While a save or an archive is in
+  flight, all the dialog's buttons are locked and it cannot close (R4).
 - **Accounts follow the lens** *(proposed, DEC-203)*: the list asks `account_list` for the
   active lens's `view` (Mío: my personal accounts and my "Por cobrar"; Hogar: household accounts;
   Todo: every account on this Mac). With two members, a personal row shows the owner's mark
@@ -252,7 +259,9 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
   column headers, above the first cut name; a row with a single cut name shows that name alone.
-  Escape closes it.
+  Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
+  included) opens no tooltip and closes an open one, so typing is never covered; the names
+  show on hover *(approved, DEC-275)*.
 - **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
   category and account columns truncate first; the description column never goes below 9rem, so
   a few letters and "…" stay visible beside its marks.
@@ -300,7 +309,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   household accounts (M2/DEC-30 Q9).
 - **Which pages read it:** Resumen (and its Próximos card), Transacciones, Presupuesto,
   Calendario, Patrimonio and the accounts list above. Categorías, Recurrentes, Tasas de cambio,
-  card pages, Liquidar cuentas and Ajustes are lens-independent and say so in one line of their
+  card pages, Liquidar cuentas, Ajustes and, from M5, Importar and Reglas are lens-independent and say so in one line of their
   spec (**Lens (M3):**); the switcher stays usable there and changes what the next lens page shows.
 - **Not a filter line:** the lens is not URL state and shows no "Filtrado por" line; the pressed
   item is the only indicator, and a page title never repeats it.
@@ -475,8 +484,11 @@ and Dueño shown (M9/DEC-903 Q8).
   sidebar footer's sync-status line, before the language toggle (§5.3), with `aria-label`
   "Ajustes"; while its page is shown it takes §5's active style as far as an icon button can:
   the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav rows).
-  Importar and Reportes join when their milestones land. Items use §5's active style.
+  Reportes joins when its milestone lands. Items use §5's active style.
   *(The three M4 items and the Ajustes button: approved, M4/DEC-115.)*
+- **M5 nav item:** Importar (`FileInput`, `pages/importar.md`) joins the sidebar order after Categorías and
+  before Recurrentes, as §5's sketch has it *(DEC-513)*. Reglas (`pages/reglas.md`) has no
+  item: it opens from Importar and Categorías (DEC-505 Q15).
 - **M3 nav item:** Liquidar cuentas (`HandCoins`, `pages/settle-up.md`) joins the sidebar order
   after Patrimonio and before Tasas de cambio *(proposed, DEC-203)*.
 - **Period stepper** (Presupuesto, Calendario, Resumen): in the page's header row, a
@@ -556,6 +568,9 @@ Lists over 50 rows are virtualized (NFR-05).
 - **Not yet available from an action outside a form** (an in-cell edit, a copy, a keyboard move answering `NOT_IMPLEMENTED`): Sonner default toast (never `toast.error`) with the `Hourglass` icon and "Aún no disponible" + "Esta función llega en una próxima versión."
 - **Cell error popover** (an in-cell edit answering `VALIDATION`): a popover anchored under the cell (`bg-popover`, border, `shadow-md`, `text-xs`) with `CircleAlert` + the field message in `text-destructive`. It never takes focus (the input keeps it). The input has `aria-invalid` and `aria-describedby` pointing at it (as §7.1), so the message is read whenever focus returns to the input; the popover is `role="alert"` only when focus never left the input (Enter commit), so it is announced once either way. It closes when the edit is committed, cancelled, or its text changes.
 - **Undo toast:** Sonner default toast. The text says what happened ("Transacción eliminada"), with one `Deshacer` action and an 8 s duration.
+  After an import (M5) `Deshacer` opens the undo preview (`pages/importar.md`) instead of undoing at once,
+  because undoing one can delete transactions edited since (DEC-502 Q4). The preview stays reachable from
+  Importar once the toast is gone.
 
 ### 7.3 Async results and focus (M4)
 
@@ -572,7 +587,7 @@ these rules apply. A page rule that departs from one says "override of MASTER §
 **Scrolling**
 
 - **R1 — Who scrolls (M2/DEC-48).** The grid pages listed in §5 (Presupuesto, Calendario,
-  Categorías) are bounded to the window and their grid scrolls inside its own region on both
+  Categorías, and from M5 Revisar importación, DEC-505) are bounded to the window and their grid scrolls inside its own region on both
   axes (`GridPage` + `GridRegion`). Every other page scrolls with the window. M4 adds no grid
   page. Each page's **Scrolling** section names which it is.
 - **R2 — A grid card may fit its rows (M2/DEC-54, Categorías).** DEC-54 made Categorías' card fit
