@@ -52,6 +52,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0004_account_system_role",
         include_str!("../migrations/0004_account_system_role.sql"),
     ),
+    (
+        "pending_m5-contract__import",
+        include_str!("../migrations/pending_m5-contract__import.sql"),
+    ),
 ];
 
 #[derive(Debug)]
@@ -671,7 +675,6 @@ mod tests {
             "INSERT INTO account (id,name,kind,currency_code,scope,hlc,hlc_device) VALUES ('x','H','checking','CLP','household',1,'a')",
             "INSERT INTO journal_entry (id,entry_date,hlc,hlc_device) VALUES ('x','2026-13-1',1,'a')",
             "INSERT INTO journal_entry (id,entry_date,kind,hlc,hlc_device) VALUES ('x','2026-11-02','expense',1,'a')",
-            "INSERT INTO payee_rule (id,match_kind,pattern,hlc,hlc_device) VALUES ('x','contains','uber',1,'a')",
             "INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('x','B','pdf','builtin',1,'a')",
             "INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('x','M','csv','mapping',1,'a')",
             "INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('x','W','csv','workbook',1,'a')",

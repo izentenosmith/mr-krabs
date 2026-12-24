@@ -17,13 +17,14 @@ INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,
 INSERT INTO posting (id,entry_id,leg,amount_minor,currency_code,hlc,hlc_device) VALUES ('p3','e','fx',5,'USD',1,'a');
 INSERT INTO reconciliation (id,account_id,statement_date,statement_balance_minor,status,hlc,hlc_device) VALUES ('r','chk','2026-11-30',0,'open',1,'a');
 INSERT INTO import_batch (id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device) VALUES ('b','x.xlsx','00','workbook','staged','2026-11-22',1,'a');
-INSERT INTO rule (id,name,hlc,hlc_device) VALUES ('ru','Uber',1,'a');
+INSERT INTO rule (id,name,scope,hlc,hlc_device) VALUES ('ru','Uber','device',1,'a');
 INSERT INTO import_profile (id,name,format,parser_kind,bank,doc_type,hlc,hlc_device) VALUES ('pb','Banco X tarjeta','pdf','builtin','banco_x','card_statement',1,'a');
 INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('pw','Planilla casa','xlsx','workbook',1,'a');
 INSERT INTO recurring_rule (id,name,kind,rrule,amount_mode,expected_minor,tolerance_pct,currency_code,next_date,hlc,hlc_device) VALUES ('rr','Luz','bill','FREQ=MONTHLY','approximate',30000,'10','CLP','2026-12-05',1,'a');
 INSERT INTO recurring_rule_posting (id,rule_id,leg,account_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('rp1','rr','account','chk',-30000,'CLP',1,'a');
 INSERT INTO recurring_rule_posting (id,rule_id,leg,category_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('rp2','rr','category','food',30000,'CLP',1,'a');
 INSERT INTO recurring_rule_share (id,rule_id,member_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('rs1','rr','m',15000,'CLP',1,'a');
+INSERT INTO import_row (id,batch_id,row_no) VALUES ('w','b',9);
 SELECT 'positive ok: postings=' || (SELECT count(*) FROM posting) || ' categories=' || (SELECT count(*) FROM category);
 SELECT '--- every statement below must FAIL';
 INSERT INTO category (id,parent_id,kind,name,name_key,hlc,hlc_device) VALUES ('x01','food','expense','SUPERMERCADO','supermercado',1,'a');   -- sibling name_key dup
@@ -40,7 +41,7 @@ INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,statu
 INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,reconciliation_id,hlc,hlc_device) VALUES ('x12','e','account','sav',1,'CLP','reconciled','r',1,'a'); -- other account's statement
 INSERT INTO account (id,name,kind,currency_code,scope,visibility,credit_limit_minor,hlc,hlc_device) VALUES ('x13','A','checking','CLP','household','shared_full',100,1,'a'); -- card attr on checking
 INSERT INTO journal_entry (id,entry_date,hlc,hlc_device) VALUES ('x14','2026-13-1',1,'a');                                                                        -- bad date
-INSERT INTO payee_rule (id,match_kind,pattern,hlc,hlc_device) VALUES ('x15','contains','uber',1,'a');                                                             -- sets nothing
+INSERT INTO rule (id,name,scope,hlc,hlc_device) VALUES ('x15','Uber','shared',1,'a');                                                                             -- unknown scope
 INSERT INTO rule_condition (id,rule_id,field,op,hlc,hlc_device) VALUES ('x16','ru','description','contains',1,'a');                                                -- condition w/o value
 INSERT INTO rule_action (id,rule_id,action,hlc,hlc_device) VALUES ('x17','ru','set_category',1,'a');                                                               -- action w/o category
 INSERT INTO account_valuation (account_id,as_of_date,value_minor,currency_code,source,hlc,hlc_device) VALUES ('chk','2026-11-30',1,'USD','manual',1,'a');          -- valuation currency <> account
@@ -54,4 +55,9 @@ INSERT INTO recurring_rule (id,name,kind,rrule,amount_mode,expected_min_minor,ex
 INSERT INTO recurring_rule (id,name,kind,rrule,amount_mode,expected_minor,next_date,hlc,hlc_device) VALUES ('x26','C','bill','R','exact',1,'2026-12-01',1,'a');      -- amount w/o currency
 INSERT INTO recurring_rule_posting (id,rule_id,leg,account_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('x27','rr','account','chk',1,'USD',1,'a');       -- template leg currency <> account
 INSERT INTO recurring_rule_share (id,rule_id,member_id,participant_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('x28','rr',NULL,NULL,1,'CLP',1,'a');    -- share with no holder
+INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,hlc,hlc_device) VALUES ('x29','pw','super','Súper',1,'a');                             -- remembered name without a target
+INSERT INTO import_row (id,batch_id,row_no,decision) VALUES ('x30','b',1,'merge');                                                                                    -- merge without an entry
+INSERT INTO import_row_candidate (row_id,position,kind,score) VALUES ('w',0,'duplicate',80);                                                                          -- candidate without its target
+INSERT INTO import_label (batch_id,name_key,name,kind,category_id) VALUES ('b','fondo','Fondo','savings','food');                                                     -- savings label with a category
+INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op) VALUES ('b',1,1,'posting','p1','updated');                                                          -- an update that names no field
 SELECT '--- end; postings=' || (SELECT count(*) FROM posting) || ' categories=' || (SELECT count(*) FROM category) || ' rule_conditions=' || (SELECT count(*) FROM rule_condition) || ' profiles=' || (SELECT count(*) FROM import_profile) || ' recurring=' || (SELECT count(*) FROM recurring_rule) || ' tmpl_legs=' || (SELECT count(*) FROM recurring_rule_posting);

@@ -175,15 +175,18 @@ impl Store {
 
     /// How many rows a merge would re-point (`apply_category_merge`): postings and recurring
     /// postings (soft-deleted ones too, so a deleted transaction stays restorable), payee
-    /// defaults, payee rules and staged import rows, plus live budget lines and live children.
+    /// defaults, rule actions, remembered import categories and rows of an import under review,
+    /// plus live budget lines and live children. Ignored suggestions and the rest of a workbook
+    /// under review follow a merge but never ask for one.
     /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT (SELECT count(*) FROM posting                WHERE category_id = ?1)
                   + (SELECT count(*) FROM recurring_rule_posting WHERE category_id = ?1)
                   + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
-                  + (SELECT count(*) FROM payee_rule             WHERE set_category_id = ?1)
-                  + (SELECT count(*) FROM import_row             WHERE suggested_category_id = ?1)
+                  + (SELECT count(*) FROM rule_action             WHERE category_id = ?1)
+                  + (SELECT count(*) FROM import_category_mapping WHERE category_id = ?1)
+                  + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id))
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
             [id],
@@ -244,32 +247,62 @@ impl Store {
             ("recurring_rule_posting", "rule_id"),
         ] {
             for (id, private) in rows_referencing(&tx, table, parent, &m.from)? {
-                let visibility = if private {
-                    Visibility::Private
-                } else {
-                    Visibility::Household
-                };
-                set_as(visibility, &tx, table, "category_id", &id, &m.into)?;
+                set_as(
+                    visibility_of(private),
+                    &tx,
+                    table,
+                    "category_id",
+                    &id,
+                    &m.into,
+                )?;
             }
         }
-        for (table, column) in [
-            ("payee", "default_category_id"),
-            ("payee_rule", "set_category_id"),
+        for (id, _) in ids_where(&tx, "payee", "default_category_id", "0", &m.from)? {
+            set(&tx, "payee", "default_category_id", &id, &m.into)?;
+        }
+        // A rule or a file profile kept to this Mac makes its rows private (DEC-504 Q11).
+        for (table, only_here) in [
+            (
+                "rule_action",
+                "(SELECT scope = 'device' FROM rule WHERE id = t.rule_id)",
+            ),
+            (
+                "import_category_mapping",
+                "(SELECT scope = 'device' FROM import_profile WHERE id = t.profile_id)",
+            ),
         ] {
-            let ids: Vec<String> = {
-                let mut stmt = tx.prepare(&format!(
-                    "SELECT id FROM {table} WHERE {column} = ?1 ORDER BY id"
-                ))?;
-                stmt.query_map([&m.from], |r| r.get(0))?
-                    .collect::<std::result::Result<_, _>>()?
-            };
-            for id in ids {
-                set(&tx, table, column, &id, &m.into)?;
+            for (id, private) in ids_where(&tx, table, "category_id", only_here, &m.from)? {
+                set_as(
+                    visibility_of(private),
+                    &tx,
+                    table,
+                    "category_id",
+                    &id,
+                    &m.into,
+                )?;
             }
         }
-        // Staged import rows are local-only and carry no sync columns: not logged.
+        // The tables of an import under review and the ignored suggestions are local-only and
+        // carry no sync columns: not logged.
+        for (table, column) in [
+            ("import_row", "category_id"),
+            ("import_row", "interest_category_id"),
+            ("import_label", "category_id"),
+            ("import_budget_row", "category_id"),
+        ] {
+            tx.execute(
+                &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
+                params![m.from, m.into],
+            )?;
+        }
+        // A text ignored for both categories stays ignored once.
         tx.execute(
-            "UPDATE import_row SET suggested_category_id = ?2 WHERE suggested_category_id = ?1",
+            "DELETE FROM ignored_suggestion WHERE category_id = ?1 AND text_key IN
+                 (SELECT text_key FROM ignored_suggestion WHERE category_id = ?2)",
+            params![m.from, m.into],
+        )?;
+        tx.execute(
+            "UPDATE ignored_suggestion SET category_id = ?2 WHERE category_id = ?1",
             params![m.from, m.into],
         )?;
         self.track(&tx, "category", &m.from, Visibility::Household, |tx| {
@@ -366,6 +399,32 @@ fn category_cols(c: &CategoryRow) -> [crate::write::Col<'_>; 8] {
         ("is_archived", &c.is_archived),
         ("sort_order", &c.sort_order),
     ]
+}
+
+fn visibility_of(private: bool) -> Visibility {
+    if private {
+        Visibility::Private
+    } else {
+        Visibility::Household
+    }
+}
+
+/// Ids of the rows of `table` (as `t`) whose `column` is `category`, each with `private`, an SQL
+/// condition on that row.
+fn ids_where(
+    tx: &Transaction<'_>,
+    table: &str,
+    column: &str,
+    private: &str,
+    category: &str,
+) -> Result<Vec<(String, bool)>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT t.id, {private} FROM {table} t WHERE t.{column} = ?1 ORDER BY t.id"
+    ))?;
+    let rows = stmt
+        .query_map([category], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
 }
 
 /// Rows of `table` whose `category_id` is `category`, each with whether a sibling row (same
