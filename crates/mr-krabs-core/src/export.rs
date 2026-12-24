@@ -325,11 +325,7 @@ fn neutral(text: &str) -> String {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         out.push(c);
-        // A reader splitting on commas starts a cell after each comma (DEC-919, F17) and
-        // each line break (DEC-921), wherever the field's own quotes put them.
-        if [',', '\n', '\r'].contains(&c)
-            && chars.peek().is_some_and(|next| TRIGGERS.contains(next))
-        {
+        if CELL_BREAKS.contains(&c) && chars.peek().is_some_and(|next| TRIGGERS.contains(next)) {
             out.push('\'');
         }
     }
@@ -338,6 +334,10 @@ fn neutral(text: &str) -> String {
 
 /// The characters a spreadsheet reads as the start of a formula (DEC-912).
 const TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+
+/// Where a reader splitting on commas starts a new cell inside a field, wherever the field's
+/// own quotes put them: after a comma (DEC-919, F17) and after a line break (DEC-921).
+const CELL_BREAKS: [char; 3] = [',', '\n', '\r'];
 
 /// RFC 4180: a field holding `;`, `"`, CR or LF is quoted, its quotes doubled; so is a text
 /// field holding `,` (DEC-918), which a reader splitting on commas would otherwise cut into
