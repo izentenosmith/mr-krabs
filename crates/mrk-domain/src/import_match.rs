@@ -787,8 +787,8 @@ fn slot(what: What, l: &Line) -> Slot<'_> {
 }
 
 /// The recorded transaction that is clearly a row's best match, with a higher score than any
-/// other (DEC-524); a taken one is too, and then the row can't win it. What has no score can't be compared, and a list
-/// cut short may lack a better one: then the user chooses.
+/// other (DEC-524); it may be taken, and then the row can't win it. What has no score can't be
+/// compared, and a list cut short may lack a better one: then the user chooses.
 fn best(found: &[Found]) -> Option<usize> {
     let (first, others) = found.split_first()?;
     let is_clear = others
