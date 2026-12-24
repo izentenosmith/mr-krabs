@@ -488,7 +488,7 @@ became actionable is reached the same way, by position, never by jumping to it.)
   their name and `X` (as `pages/transactions.md`);
   Porcentaje rows show the typed text; there is no remainder line and no `split_preview` (a rule
   has no fixed amount). On save Rust validates the weights — percentages that do not sum to
-  100 % are `VALIDATION` on `shares`, shown as the form-level message "Los porcentajes deben
+  100 % are `VALIDATION` on `split`, shown as the form-level message "Los porcentajes deben
   sumar 100 %." Editing a saved rule opens in the mode Rust derives from its weights (C0b's
   `RuleSplitDto.mode`, Q-m3-design-system-4 → A: equal when the weights are an equal split,
   else percent) — the UI never compares weights. In Partes iguales each stored member's
