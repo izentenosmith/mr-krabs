@@ -452,22 +452,58 @@ fn ac02_posted_shares_are_exact_for_any_weights_and_amount() {
             ),
             &id,
         ));
+        // DEC-264: weights that are an equal split post as equal parts.
+        let floor = 10_000 / 3;
+        let equal = [a, b, c].iter().all(|&w| w == floor || w == floor + 1);
         for amount in amounts {
             let total: i64 = amount.replace('.', "").parse().unwrap();
+            let people = if equal {
+                vec![(me.as_str(), 1), (partner.as_str(), 1), (dani.as_str(), 1)]
+            } else {
+                vec![(me.as_str(), a), (partner.as_str(), b), (dani.as_str(), c)]
+            };
+            let want = expected(total, &people);
+            let friend_part = want.iter().find(|(w, _)| w == &dani).map_or(0, |(_, a)| *a);
+            let members_part: i64 = want
+                .iter()
+                .filter(|(w, _)| w != &dani)
+                .map(|(_, a)| a)
+                .sum();
+            // N-205: what `tx_create` refuses, a post refuses too, writing nothing: a friend
+            // whose part rounds to nothing, or a household that keeps no part.
+            let refusal = if friend_part == 0 {
+                Some(("split.parts.2", "externalZero"))
+            } else if members_part == 0 {
+                Some(("split", "noHouseholdPart"))
+            } else {
+                None
+            };
+            if let Some((name, reason)) = refusal {
+                let next = env.list_rule(&id)["nextDate"].clone();
+                let before = env.state();
+                let e = env.err(
+                    "recurring_post",
+                    json!({ "input": { "ruleId": id, "occurrenceDate": next,
+                                       "amount": clp(amount) } }),
+                );
+                field(&e, ErrorCode::Validation, name, reason);
+                assert_eq!(env.state(), before, "a refused post wrote something");
+                env.ok(
+                    "recurring_skip",
+                    json!({ "input": { "ruleId": id, "occurrenceDate": next } }),
+                );
+                continue;
+            }
             let entry = id_of(&env.post_next(&id, amount));
             let got = shares(&env.get(&entry));
             assert_eq!(got.iter().map(|(_, a)| a).sum::<i64>(), total);
-            let mut people = vec![(me.as_str(), a), (partner.as_str(), b), (dani.as_str(), c)];
-            // A member at 0 % holds no share row only if the code drops it; compare
-            // non-zero shares, and the zero ones must be zero if present.
-            let want = expected(total, &people);
+            // A member at 0 % may hold a zero share row or none: compare the non-zero ones.
             let got_nonzero: Vec<_> = got.iter().filter(|(_, a)| *a != 0).cloned().collect();
             let want_nonzero: Vec<_> = want.iter().filter(|(_, a)| *a != 0).cloned().collect();
             assert_eq!(
                 got_nonzero, want_nonzero,
                 "weights {a}/{b}/{c} amount {amount}"
             );
-            people.clear();
         }
     }
     assert_eq!(template_amounts(&env, &id), vec!["-1", "1"]);
@@ -819,7 +855,8 @@ fn ac11_post_is_refused_when_the_account_no_longer_qualifies() {
     let id = id_of(&env.upsert(bill(&card, Some(equal(vec![m(&me), m(&partner)])))));
     env.ok(
         "account_update",
-        json!({ "id": card, "input": { "name": "Mi cuenta", "scope": "household" } }),
+        json!({ "id": card, "input": { "name": "Mi cuenta", "kind": "checking",
+                                        "currency": "CLP", "scope": "household" } }),
     );
     let next = env.list_rule(&id)["nextDate"].clone();
     let before = env.state();

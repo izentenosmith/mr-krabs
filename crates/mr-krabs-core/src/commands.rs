@@ -746,10 +746,10 @@ mod tests {
         }
     }
 
-    /// REQ-200: the M3 fields still stubbed (R1's recurring split, V1's Próximos lenses)
-    /// answer NOT_IMPLEMENTED and write nothing; K1's (REQ-205–209) never do, and refuse
-    /// unknown members without writing; without them M1/M2/M4 behaviour is unchanged, and the
-    /// new output fields read as empty.
+    /// REQ-200: no M3 field on an existing command answers NOT_IMPLEMENTED any more: K1's
+    /// (REQ-205–209) and R1's recurring split (REQ-216) refuse unknown members without
+    /// writing; without them M1/M2/M4 behaviour is unchanged, and the new output fields read
+    /// as empty.
     #[test]
     fn m3_fields_on_existing_commands_answer_not_implemented() {
         let mut app = household_app();
@@ -808,14 +808,8 @@ mod tests {
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-            // R1's recurring split is still a stub; K1's refuse the unknown, non-UUID ids
-            // (`m1`, `nope`) as VALIDATION before any lookup (F32).
-            let want = if name == "recurring_upsert" {
-                ErrorCode::NotImplemented
-            } else {
-                ErrorCode::Validation
-            };
-            assert_eq!(e.code, want, "{name} {args}: {e}");
+            // The unknown, non-UUID ids (`m1`, `nope`) are refused as VALIDATION (F32).
+            assert_eq!(e.code, ErrorCode::Validation, "{name} {args}: {e}");
         }
         assert_eq!(m3_row_counts(&app), before);
 
@@ -1079,29 +1073,17 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// REQ-200 (F2): every M3 guard still on an existing command (R1's and the budget lens)
-    /// runs before any lookup or check:
+    /// REQ-200 (F2): every M3 guard still on an existing command (the budget lens; R1's
+    /// recurring split is built, REQ-216) runs before any lookup or check:
     /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
     /// out-of-range horizon, an empty name), before onboarding and after.
     #[test]
     fn m3_guards_on_existing_commands_run_before_any_lookup() {
-        let split = json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] });
-        let calls = [
-            (
-                "recurring_upsert",
-                json!({ "input": {
-                    "id": "nope", "name": "", "kind": "bill",
-                    "template": { "type": "expense", "accountId": "nope", "categoryId": "nope" },
-                    "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
-                    "startDate": "bad", "split": split
-                } }),
-            ),
-            (
-                "budget_copy_month",
-                json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
+        let calls = [(
+            "budget_copy_month",
+            json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
                                    "view": "personal" } }),
-            ),
-        ];
+        )];
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
             for (name, args) in calls.clone() {
