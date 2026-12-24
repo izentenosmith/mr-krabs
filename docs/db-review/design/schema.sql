@@ -310,6 +310,7 @@ CREATE TABLE journal_entry (
     import_batch_id  TEXT REFERENCES import_batch(id),
     fingerprint      TEXT,
     hlc INTEGER NOT NULL, hlc_device TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1)),
+    recurring_date   TEXT CHECK (recurring_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),  -- the item's date it paid; NULL = not recorded (DEC-525)
     CHECK ((kind = 'installment_purchase') = (installment_plan_id IS NOT NULL))
 ) STRICT;
 CREATE INDEX ix_entry_date        ON journal_entry(entry_date) WHERE deleted = 0;

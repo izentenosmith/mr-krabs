@@ -120,6 +120,10 @@ impl App {
             description: c.description,
             memo: c.memo,
             recurring_rule_id: link.as_ref().map(|l| l.rule.id.clone()),
+            recurring_date: link
+                .as_ref()
+                .and_then(|l| l.pays)
+                .map(|date| date.to_string()),
             payer_member_id: part.payer.clone(),
             attributed_member_id: part.attributed.clone(),
             deleted: false,
@@ -247,6 +251,12 @@ impl App {
                     (Some(rule), Some(write))
                 }
             };
+            // The date it paid stays with an unchanged link. A link made here records none
+            // (DEC-525).
+            let recurring_date = entry
+                .recurring_date
+                .clone()
+                .filter(|_| rule_id == entry.recurring_rule_id);
             if let (Some(rule), None) = (&rule_id, &link) {
                 let old: Vec<_> = legs.iter().map(|l| l.posting.clone()).collect();
                 self.keep_link(rule, &old, &new_postings)?;
@@ -291,6 +301,7 @@ impl App {
                         description: c.description,
                         memo: c.memo,
                         recurring_rule_id: rule_id,
+                        recurring_date,
                         payer_member_id: part.payer.clone(),
                         attributed_member_id: part.attributed.clone(),
                         ..entry.clone()
@@ -475,6 +486,7 @@ impl App {
             deleted: false,
             // An FX exchange pays no recurring rule (R1: no link on its input).
             recurring_rule_id: None,
+            recurring_date: None,
         };
         let rows: Vec<PostingRow> = postings
             .iter()
@@ -1730,6 +1742,7 @@ mod tests {
             attributed_member_id: None,
             deleted: false,
             recurring_rule_id: None,
+            recurring_date: None,
         };
         let before = (
             count(&app, "journal_entry"),
