@@ -28,10 +28,80 @@ flowchart LR
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
    - *Built-in PDF* (`pdf-extract`/`lopdf` text layer): per-bank parsers with golden-file tests. Initial targets are decided by which banks the household uses.
    - *AI* (optional): see below.
-3. **Normalize** — to `ImportRow { date, description, amount: Money, installment: Option<(n, total)>, raw }`; CLP strings like `$1.234.567` or `-1.234.567` parsed exactly in Rust.
-4. **Validate** — sum of movements must match the statement's totals when present (opening/closing balance, *total facturado*); dates within the statement period; currency matches the account (or section, for USD).
-5. **Enrich** — category resolution in a fixed order: (1) a category named in the file, matched by name (FR-IM-07); (2) rules, by stage (FR-TX-10); (3) the local learned categorizer (FR-TX-12), which scores the description's words against the household's past categorizations; (4) the AI suggestion, only if AI is enabled. Each suggestion records its source so the review screen can explain it. **Dedup** against ledger (fingerprint `account | date±2d | amount | normalized description`, plus a match score per candidate, FR-TX-07) and within the batch; **transfer matching** (a −X in checking and +X in a card payment on the same/next day ⇒ suggest transfer instead of expense+income); **installments** (`Cuota 3/12`) linked to an existing plan or create one.
-6. **Stage → Review → Commit** — every row has a decision (accept / skip / merge-with-existing). Commit writes all entries in **one SQL transaction** tagged with `import_batch_id`; `import_revert` soft-deletes them.
+3. **Normalize** — dates, amounts and `Cuota 3/12` parsed exactly in Rust from the cell's text. An XLSX number is taken as text and never goes through float arithmetic (X-501). A cell that fails marks its row as bad and does not stop the file.
+4. **Validate** — the file's closing balance, when it has one, is compared with the account's and shown; it never blocks (DEC-503). Reconciling a statement is a separate, later item (FR-AC-06). For the workbook, each month's rows are compared with its sheet's total.
+5. **Enrich** — in this order:
+   - **Category:** (1) the one named in the file, matched by name (FR-IM-07); (2) rules (FR-TX-10); (3) the local learned categorizer (FR-TX-12), which scores the description's words against the household's past categorizations; (4) an AI suggestion, only when AI is enabled (M6). Each row records its source.
+   - **Matching:** duplicates, transfers and card lines (below).
+6. **Review → Commit** — every row ends with a decision; one that still needs a choice blocks Commit. Commit writes everything in **one SQL transaction** tagged with the batch, or nothing. No journal entry exists before it.
+
+## What files are accepted (DEC-504)
+
+Imported files are untrusted input.
+
+| Rule | Value |
+|---|---|
+| Formats | CSV and XLSX, through one mapping engine with user-made profiles and no bank-specific code (DEC-501). `.xls` is not read. |
+| Limits | 10 MB per file, 100 MB unpacked, 20,000 rows; checked before the content is held in memory |
+| Encoding | UTF-8 first, then Windows-1252, shown in a preview |
+| Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
+| Refused | Damaged, password-protected, or content that does not match the file type |
+| Bad rows | Marked; each is fixed or skipped before Commit |
+| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows' text and keeps what history and undo need |
+| Logs and errors | Never contain the file's content |
+
+## Matching
+
+**Duplicates (DEC-501).** A candidate has the same account, currency and signed amount, and a date within 2 days. Its score is 50, plus 30, 20 or 10 for 0, 1 or 2 days apart, plus up to 20 for shared words.
+
+| Situation | Preselected |
+|---|---|
+| The line was already imported | Skip |
+| One candidate at 80 or more | Merge |
+| Below 80, or several candidates | Nothing: the user chooses before Commit |
+| No candidate | New |
+
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row.
+
+**Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
+
+**Card lines (DEC-502).** Each is a proposal the user confirms:
+
+| Line | Proposal |
+|---|---|
+| Cuota of a recorded purchase | Recognised; writes nothing |
+| Cuota 1 of an unknown purchase | Create the purchase in cuotas |
+| Later cuota of an unknown purchase | The user chooses: create the remaining ones (counted from 1), or "already in the opening balance", which writes nothing |
+| Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
+| Fits an unpaid recurring item | Record it and mark the item paid |
+
+## Owner, sharing and what syncs
+
+- The owner comes from the account. Rows start unshared; selected ones can be shared during the review (DEC-502).
+- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". The record of each import follows its account's privacy. Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
+
+## The household workbook (DEC-503)
+
+History lands in the real accounts and their opening balances are adjusted, so today's balance does not change. A month that already has transactions starts unticked; ticked, the duplicate rule applies row by row. Budgets fill empty months only; where one exists both amounts show and the recorded one stays unless the user picks the other. Savings rows become transfers (FR-IM-06); planned savings are listed as not imported.
+
+## Undo (DEC-502)
+
+All or nothing, after a preview, on the Mac that made the import:
+
+| What | On undo |
+|---|---|
+| Created by the import | Deleted, also when edited since (counted apart) |
+| Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since |
+| Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
+| Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
+| Opening balances and budgets | Restored |
+| Categories, profiles and rules made along the way | Stay |
+
+The same file can be imported again afterwards.
+
+## Time budgets (DEC-505)
+
+Release build, 20,000 transactions already recorded, for 500 / 20,000 rows: read and prepare 1 s / 10 s; open, filter or edit the review 1 s / 1 s; Commit 2 s / 30 s; undo 2 s / 30 s. A progress bar shows meanwhile, and the import can be cancelled until saving starts.
 
 ## Optional AI extractor
 
@@ -82,11 +152,9 @@ pub trait StatementExtractor: Send + Sync {
 - System prompt fixed in code; statement text is passed as data with delimiters; output parsed only as JSON (no tool use, no instructions followed from the document).
 - Large statements are chunked by page; results merged and de-duplicated in Rust.
 
-## Review screen (UI)
-- Table of staged rows: date, description, amount, suggested category (editable), payee, duplicate badge, transfer badge, cuota badge, issues.
-- Header: statement period, totals check ✅/❌, extractor used, "Accept all suggestions", "Commit N rows".
-- Learning: when the user changes a category, offer "Create rule: descriptions containing *X* → *Category*"; the change also trains the local categorizer.
-- Unknown categories: a panel lists category names from the file that match nothing; each is mapped to an existing category or created on the spot. "Commit" stays disabled until all are resolved.
+## Screens
+
+Specified in the design system: [Importar](../design-system/mr-krabs/pages/importar.md) (history, column matching, review, undo), [the workbook](../design-system/mr-krabs/pages/importar-planilla.md) and [Reglas](../design-system/mr-krabs/pages/reglas.md). Rows proposed by AI (`ProposedRow`, M6) join the same review.
 
 ## Test fixtures — public repo rule
 Real statements and the household's real workbook **must never be committed**. Golden-file tests use **synthetic statements** (and a synthetic workbook with the same sheet layout) generated by `tools/fixtures/` that mimic each bank's layout with fake names, RUTs, and amounts. `.gitignore` excludes `*.pdf`, `*.xlsx`, `*.csv` outside `fixtures/synthetic/`.

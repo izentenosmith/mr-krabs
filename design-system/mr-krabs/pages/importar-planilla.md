@@ -1,7 +1,7 @@
 # Page: Importar planilla (the household workbook)
 
 > **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is
-> ruled by DEC-503 Q8 and FR-IM-06; what no ruling settles is marked *(proposed: name)*. Builder: U4.
+> ruled by DEC-503 Q8 and FR-IM-06; what no ruling settles is marked *(proposed)* with a short name. Builder: U4.
 
 Overrides and extends [MASTER.md](../MASTER.md) and [importar.md](importar.md): choosing the file, refusals,
 progress, cancelling, the review, Commit, discard and undo are specified there and only the differences are

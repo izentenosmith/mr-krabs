@@ -1,7 +1,7 @@
 # Page: Reglas (rules, remembered categories, ignored suggestions)
 
 > **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is ruled by
-> DEC-503 Q9, DEC-504 Q11 and DEC-505 Q15; what no ruling settles is marked *(proposed: name)*. Builder: U3,
+> DEC-503 Q9, DEC-504 Q11 and DEC-505 Q15; what no ruling settles is marked *(proposed)* with a short name. Builder: U3,
 > which also owns the rule dialog other screens open and lands before U2 (N-503).
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,

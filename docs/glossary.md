@@ -44,3 +44,11 @@
 | Settlement | Pago entre miembros | A transfer from the debtor member's personal account to the creditor's that lowers the settle-up balance (`kind = settlement`); never an expense (DEC-201 Q4). *(proposed, DEC-203)* |
 | Settle up | Liquidar cuentas | The page and the per-currency running balance of what one member owes the other (DEC-203 Q11). *(proposed, DEC-203)* |
 | Net worth | Patrimonio | Assets − liabilities at a month end (today for the current month), each balance converted at that date; cards include future installments (DEC-103 Q9). |
+| Refund | Devolución | Money that comes back on an expense category. Worked out from the entry, never stored; it lowers what was spent there and is not income (DEC-501, ADR-0009). |
+| Import (batch) | Importación | One file brought in through staging: committed whole and undone whole (DEC-502, DEC-505). |
+| Import profile | Perfil de importación (UI: Formato guardado) | How to read one bank's file: its columns, separator and date format, with the categories remembered for it (DEC-501, DEC-504). |
+| Rule | Regla | Conditions on a transaction's description, amount, account or date that set its category, note or status on import (DEC-503). |
+| Learned suggestion | Sugerencia | A category proposed from the household's own categorized transactions, computed on the device; only what the user ignores is stored (DEC-503). |
+| Match score | Puntaje de coincidencia | 0 to 100: how alike a row and a recorded transaction are, by date and words (DEC-501). |
+| Reconciliation | Conciliación | Marking a statement balance as checked, which locks its transactions (FR-AC-06). Not part of the import (DEC-503). |
+| Household workbook | Planilla del hogar | The spreadsheet the household used before Mr Krabs; its history and planned budgets can be imported (FR-IM-06). |

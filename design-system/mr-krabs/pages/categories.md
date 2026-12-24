@@ -20,7 +20,8 @@ Categorías                                [Gastos | Ingresos]   [+ Nueva catego
 ```
 
 - **Header row:** MASTER §5.4. Controls: the kind `ToggleGroup` "Gastos | Ingresos" (default
-  Gastos); the page's one primary button "Nueva categoría" (`Plus`).
+  Gastos); the outline button "Reglas" / "Rules" (M5, DEC-505 Q15), a link to `/rules`
+  (`pages/reglas.md`); the page's one primary button "Nueva categoría" (`Plus`).
 - One `Card` (border, no shadow) holds the selected kind's tree, max width 720px.
 - **Override of MASTER §5 (DEC-54): the card fits its rows.** Categorías is a grid page
   (DEC-48), but its card is `flex min-h-0 flex-col` without `flex-1`: a short list ends where
@@ -185,7 +186,7 @@ in history and reports. "Desarchivar" restores without a toast.
 The shared treegrid keys (budget.md), with these page-specific departures, stated as overrides:
 - **Enter on a name cell renames** (instead of toggling); toggling is → / ← and the chevron.
 - **⌥↑ / ⌥↓** reorder (above).
-- **⌘Z** keeps its global meaning (MASTER §5: undo the last delete or import); an archive whose
+- **⌘Z** keeps its global meaning (MASTER §5: undo the last delete, or open the last import's undo preview); an archive whose
   toast is still showing counts as that last undoable action. Category deletes cannot be undone.
 - Every row shortcut **ignores key events that come from an input** (the inline rename), so
   text editing keeps the macOS keys. There is no delete shortcut.
@@ -194,3 +195,14 @@ The shared treegrid keys (budget.md), with these page-specific departures, state
 
 - **Lens (M3):** lens-independent — categories are shared by every lens (M2/DEC-30). The tree
   never shows lens-dependent amounts. *(proposed, DEC-203)*
+
+## M5: the way into Reglas (DEC-505 Q15)
+
+- **Focus:** "Reglas" is a tab stop between the kind group and "Nueva categoría". It navigates from content, so focus lands
+  on Reglas' title (MASTER §7.3 R13); Back returns here, to this page's title.
+- **Scrolling:** it is in the header row, which stays put (R1). At 1024×700 the title, the kind group and both buttons fit on
+  one line.
+- **Late results:** nothing is asked (R9 does not apply). An open rename commits by blur when the link is pressed, and its
+  answer follows R7.
+- **States:** always enabled; Reglas shows its own loading, error and not-available states.
+- **Accessibility (axe):** U3 adds the button to this page's axe check (M9/DEC-903 Q8).

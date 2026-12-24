@@ -54,6 +54,7 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 | Salary | `checking +1 000 000` · `cat:Sueldo −1 000 000` | Income (credit to income category). |
 | Move money to emergency fund | `checking −100 000` · `savings +100 000` | **Transfer**: no category leg → never counted as expense (FR-TX-02). Reported as "saved". |
 | Credit card purchase, 6 *cuotas* of 20 000 | `card −120 000` · `cat:Compras casa +120 000` + `installment_plan` (6 rows) | Liability grows by total (as banks do). Budget impact per installment month if `budget_mode = per_installment` (computed in Rust). |
+| Refund of an expense | `checking +12 000` · `cat:Ropa −12 000` | Derived: money in on an expense category. Lowers that category; not income (DEC-501, ADR-0009). |
 | Pay credit card | `checking −300 000` · `card +300 000` | Transfer (FR-TX-05). |
 | Card interest | `card −3 500` · `cat:Intereses +3 500` | Expense. |
 | Shared rent paid by A from personal account, 50/50 | `A.checking −600 000` · `cat:Arriendo +600 000`; `payer=A`, shares: A 300 000, B 300 000 (an entry is shared when it has shares) | Settle-up: B owes A 300 000 (computed in Rust). |
@@ -78,7 +79,7 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
   A category nothing uses can be deleted without a target. Archive sets `is_archived` and keeps history intact.
 - Imports resolve categories by normalized name (case- and accent-insensitive) in Rust; unresolved names stay in staging until the user maps or creates them (FR-IM-07). The normalized name is stored as `category.name_key` by `mrk_domain::normalize_name`. Live siblings can't share a `name_key`, so a name in a file matches exactly one category. `ñ` stays a letter of its own.
 
-Planned schema additions (forward migrations, M4/M5; shapes tested in [`db-review/design/schema-planned.sql`](db-review/design/schema-planned.sql)): `account_valuation` for manual asset values and partner summaries; the staged rules engine (`rule`, `rule_condition`, `rule_action`, replacing `payee_rule`); import staging for match candidates, workbook budget lines and remembered category mappings. Recurring templates are already rows in v2 (`recurring_rule_posting`, `recurring_rule_share`). A template leg's `amount_minor` is ±1, its direction only (DEC-117): the rule's `amount_mode` / `expected_*` columns hold what it expects, and a posted occurrence carries the amount a person confirmed. Deleting a rule leaves the entries that paid it untouched; a link to a deleted rule reads as no link (DEC-118). The local categorizer (FR-TX-12) needs **no table**: its word → category model is derived in Rust from the categorized entries already in the ledger (principle 1), so it is rebuilt on demand, both devices learn from synced history, and there are no counters to conflict.
+Planned schema additions (shapes tested in [`db-review/design/schema-planned.sql`](db-review/design/schema-planned.sql)): `account_valuation` for manual asset values and partner summaries. M5's tables are listed under [Import and rules](#import-and-rules-m5). Recurring templates are already rows in v2 (`recurring_rule_posting`, `recurring_rule_share`). A template leg's `amount_minor` is ±1, its direction only (DEC-117): the rule's `amount_mode` / `expected_*` columns hold what it expects, and a posted occurrence carries the amount a person confirmed. Deleting a rule leaves the entries that paid it untouched; a link to a deleted rule reads as no link (DEC-118). The local categorizer (FR-TX-12) needs **no table**: its word → category model is derived in Rust from the categorized entries already in the ledger (principle 1), so it is rebuilt on demand, both devices learn from synced history, and there are no counters to conflict.
 
 ## Rust domain model (sketch)
 
@@ -248,6 +249,23 @@ already holds these tables; M3 adds one column (`account.system_role`).
   and participant ids, never names. An error message may carry an amount (the remainder of a
   fixed split), so error messages are never logged at `info` or above either (CLAUDE.md and
   docs/02 forbid `info`; this narrows it) *(proposed, DEC-203)*.
+
+## Import and rules (M5)
+
+One migration (C0). "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
+
+| Table | | Holds |
+|---|---|---|
+| `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, whose rows are carried over. A rule has a name, stage, priority, on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
+| `import_profile` | synced by scope | How to read a file: column mapping and the header that recognises it |
+| `import_category_mapping` | synced with its profile | A name in the file → a category, or an account for a workbook savings label |
+| `import_batch` | synced; follows its account's privacy | One import: file name and hash, period, counts, when it was committed and undone |
+| `import_batch_local` | local | What only the importing Mac knows. No row means the import was made elsewhere and cannot be undone here |
+| `import_row`, `import_row_share` | local | The staged rows, each with its decision, and their splits. Commit clears their text and keeps a hash of the line, the decision and the links, which is how a line already imported is recognised |
+| `import_row_candidate` | local | Possible matches with their score |
+| `import_month`, `import_budget_row` | local | The workbook's months and planned amounts |
+| `import_change` | local | What an import changed on data that already existed, old and new value, including legs or links it added there: what undo gives back (DEC-502) |
+| `ignored_suggestion` | local | Suggestions the user does not want again (DEC-503) |
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.

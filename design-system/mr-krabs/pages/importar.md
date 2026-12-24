@@ -1,7 +1,7 @@
 # Page: Importar (history, column matching, review, undo)
 
 > **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is
-> ruled by DEC-501 to DEC-505; what no ruling settles is marked *(proposed: name)*. Builders: U1
+> ruled by DEC-501 to DEC-505; what no ruling settles is marked *(proposed)* with a short name. Builders: U1
 > (Importar, column matching, undo) and U2 (the review). The workbook's own screen is
 > [importar-planilla.md](importar-planilla.md); rules are [reglas.md](reglas.md).
 

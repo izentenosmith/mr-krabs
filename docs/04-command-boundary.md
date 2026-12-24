@@ -55,6 +55,11 @@ Implemented today: `VALIDATION`, `NOT_FOUND`, `UNKNOWN_COMMAND`, `NOT_IMPLEMENTE
 
 Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemented so far (the live list is `COMMANDS` in `crates/mr-krabs-core/src/commands.rs`): `app_health` and `money_parse` (M0), and the 15 M1 commands `app_bootstrap`, `household_create`, `settings_get`, `account_list`, `account_get`, `account_create`, `account_update`, `account_archive`, `category_tree`, `tx_create`, `tx_get`, `tx_list`, `tx_update`, `tx_delete`, `tx_restore`. M2 adds 11 more (DEC-30, DEC-31), all implemented: `category_create`, `category_update`, `category_move`, `category_archive`, `category_delete`, `budget_set`, `budget_copy_month`, `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` takes an optional `categoryId` (the category and its descendants, for drill-down). M4 adds 19 more (REQ-35, DEC-105), all implemented (`no_m4_command_answers_not_implemented` in `commands.rs` checks it; JRN-3, `apps/devserver/src/journey_m4.rs`, proves them end to end): `settings_update`, `card_summary`, `installment_plan_preview`, `recurring_list`, `recurring_upsert`, `recurring_delete`, `recurring_post`, `recurring_skip`, `recurring_link`, `recurring_candidates`, `recurring_since_last_run`, `recurring_detect`, `recurring_dismiss`, `report_upcoming`, `report_net_worth`, `fx_rate_list`, `fx_rate_upsert`, `fx_rate_delete`, `fx_rate_import_csv`. Existing commands take M4's input too: `tx_create` the `installment_purchase` and `fx_exchange` types (create-only, DEC-109: `tx_update` refuses them with `VALIDATION`), `tx_create`/`tx_update` the `recurringLink` patch, `account_create`/`account_update` the card fields. M3 registers 8 commands (REQ-200, C0). K1 builds `member_add`, `member_update`, `split_preview`, `participant_list` and `participant_rename`, and the M3 fields on existing commands: `split` and `attributedMemberId` on `tx_create`/`tx_update` (expenses only: on income or a transfer, or both together, `VALIDATION`), `ownerMemberId` on `account_create`/`account_update`, `memberId` on `tx_list` and `report_spending`, `split` on an installment purchase (members only: a friend's part is `VALIDATION` on `split`, `notWithInstallments`), `myShare` on list rows (the sum of my member shares; null on an unshared row) and `remainderKind` on `split_preview`. `tx_list` lists each view's own accounts' entries plus the shared entries it counts: Mío (personal) every entry with a posting on one of my accounts plus the shared entries I hold a member share of, an entry I paid without holding a share at full amount with `myShare` 0 (DEC-233; reports still count only my share); Household every entry on a household account plus every shared entry, whatever account paid it, as the Household report counts them (DEC-207, F7). Their refusals: a third member, a scope or owner change on an account that pays shared entries, editing a system account, deleting or editing away a reimbursed share, and a duplicate participant name are `CONFLICT`; a colour already held on `member_add` (`member_update` swaps the two colours instead), a fixed split that does not add up, and an unknown member are `VALIDATION`. K2 builds `settle_up_summary`, `settlement_create` and `reimbursement_create` (REQ-210). A settlement is a `settlement` entry between two members' personal accounts, refused on the same fields as a transfer, plus `VALIDATION` with `notPersonal`, `sameMember` or `currencyMismatch`. A reimbursement closes whole open shares of one friend held in one "Por cobrar". On `shareIds` it is `VALIDATION` with `required`, `duplicate`, `invalid` or `mixed`. A share already reimbursed is `CONFLICT`, an unknown participant is `NOT_FOUND`, and a `toAccountId` that is not the receivable owner's live personal account in its currency is `VALIDATION`. Neither is edited: `tx_update` answers `VALIDATION`, so delete it and record it again. Deleting a reimbursement reopens its shares, and `tx_restore` of one is `CONFLICT` (DEC-244). A reimbursement on an archived "Por cobrar" unarchives it in the same write. A deleted settlement is restored only while its accounts still qualify (`VALIDATION` on the field and reason `settlement_create` would give) and the from account is still its payer's (`CONFLICT`). An account with a live settlement leg keeps its scope and owner (`CONFLICT`, DEC-243); rename and archive stay allowed. `recurring_upsert`'s `split` still answers `NOT_IMPLEMENTED`. Reports total the base currency: a posting in another currency is converted once with the latest rate on or before its date, half to even, and counted in `converted`; one with no such rate is left out and counted in `excluded` (DEC-100 Q3, ADR-0014; M2 left them all out). `report_net_worth` converts each account's balance at its point's date and counts accounts (DEC-103 Q9); `card_summary` converts a linked USD section's total at today's rate (DEC-102 Q4); `report_upcoming` keeps each item in its own currency. Everything they show arrives ready from Rust (X-17): percentages as `PercentDto { bp, display }`, chart coordinates as signed `plot` money values (outflows negative). The table below is the full target catalogue; signatures of the implemented commands follow the generated `packages/api-client/src/bindings.ts` where they differ from this sketch.
 
+M5 (Import I, DEC-501–506) registers 35 more as contract stubs (REQ-500, C0 `feat/m5-contract`): the Import and Rules rows of the
+table below. They answer `NOT_IMPLEMENTED` until their slice lands, except `import_progress` and `import_cancel`, which work from the
+start. `tx_create` and `tx_update` take a `refund` type and `TxKind` gains `refund` (F1). `ErrorCode` gains `IMPORT_CANCELLED` and
+uses `IMPORT_PARSE`.
+
 M3 (household features, DEC-200–204) registers 8 more as contract stubs (REQ-200, C0
 `feat/m3-contract`) that answer `NOT_IMPLEMENTED` until their slice lands (K1 members, splits and
 participants; K2 settle-up): `member_add`, `member_update`, `split_preview`, `participant_list`,
@@ -134,8 +139,6 @@ M1/DEC-6 from C0's brief.)*
 | | `recurring_candidates` | `{ rule_id, occurrence_date }` | `TxRowDto[]` (unlinked entries in the window) |
 | | `recurring_detect` / `recurring_dismiss` | `{ from?, to? }` / `{ key }` | `RecurringSuggestionDto[]` / `()` |
 | | `recurring_since_last_run` | – | `OccurrenceDto[]` |
-| **Rules** | `payee_rule_list` / `payee_rule_upsert` / `payee_rule_test` | … | … |
-| | `payee_rule_apply` | `{ rule_id, query: TxQuery }` (bulk edit of existing transactions) | `{ updated }` |
 | **Learning** | `learned_list` / `learned_forget` | … | `LearnedMappingDto[]` (rules, remembered category mappings, categorizer associations) |
 | **Budgets** | `budget_matrix` | `{ year, view }` | `BudgetMatrixDto` (rows × months × planned/actual/diff plus a year total, roll-up subtotals, summary rows income/expense/saved/free cash flow) |
 | | `budget_set` | `{ period, category_id, scope, amount }` (empty/zero deletes, also on an archived category; a positive amount needs a live, unarchived one) | `BudgetCellDto \| null` |
@@ -148,13 +151,23 @@ M1/DEC-6 from C0's brief.)*
 | | `settle_up_summary` (M3) | – | `SettleUpDto { balances[{ currency, debtorMemberId, creditorMemberId, amount }], entries[{ entryId, date, description, currency, kind: shared\|settlement, payerMemberId, amount }], receivables[{ ownerMemberId, participantId, participantName, currency, amount, shares[{ shareId, entryId, date, description, amount }] }] }` (per currency, never converted) |
 | **Settle-up** (M3) | `settlement_create` | `{ input: { fromAccountId, toAccountId, amount, date, description? } }` (two members' personal accounts, one currency, amount > 0; overpay flips the balance) | `TxDetailDto` |
 | | `reimbursement_create` | `{ input: { participantId, shareIds[], toAccountId, date, description? } }` (whole shares of one participant and one currency; `toAccountId` is one of the "Por cobrar" owner's personal accounts in that currency, else `VALIDATION`, *proposed, DEC-203*) | `TxDetailDto` |
-| **Import** | `import_detect` | `{ file_path }` (path from shell dialog) | `DetectDto` (format, bank guess, profiles) |
-| | `import_stage` | `{ file_path, account_id, profile_id?, extractor: "auto"\|"mapping"\|"workbook"\|"builtin"\|"ai", year? }` | `ImportBatchDto` |
-| | `import_unknown_categories` / `import_resolve_category` | `{ batch_id }` / `{ batch_id, name, category_id? \| create: CategoryInput }` | `UnknownCategoryDto[]` |
-| | `import_rows` | `{ batch_id }` | `ImportRowDto[]` |
-| | `import_row_update` | `{ row_id, patch }` | `ImportRowDto` |
-| | `import_commit` / `import_discard` / `import_revert` | `{ batch_id }` | `ImportResultDto` |
-| | `import_profile_list` / `import_profile_save` | … | … |
+| **Import** (M5) | `import_detect` / `import_preview` | the file's path (from the shell dialog); preview also takes a changed mapping | sheets, encoding, separator, header row, suggested mapping, text preview, matching profiles with the account last used |
+| | `import_profile_list` / `import_profile_save` / `import_profile_delete` | – / profile / id | saved formats and their scope |
+| | `import_stage` | path, account, profile | the batch, under review |
+| | `import_list` / `import_get` | – / batch | `ImportBatchDto`: status, counts per filter, Commit count, closing balances and whether they agree, warnings, whether this Mac can undo it |
+| | `import_account_set` | batch, account | the batch, prepared again |
+| | `import_rows` | batch, filter `unresolved`\|`duplicates`\|`transfers`\|`errors`\|`all`, page | rows with category source and rule id, candidates with score, issues (code, field, the failed cell); never the raw row |
+| | `import_rows_update` / `import_rows_share` | one or many row ids and the change / a `SplitInput` or null | rows |
+| | `import_unknown_categories` / `import_category_resolve` | batch / batch, name, category or a new one | names in the file that match nothing |
+| | `import_commit` | batch | `committed`, or `needs_review` with the rows whose recorded data changed; the ledger is then untouched |
+| | `import_discard` | batch | – |
+| | `import_undo_preview` / `import_undo` | batch | counts, blockers with entry id and reason, settlement warning / the batch |
+| | `import_workbook_stage` / `import_workbook_get` / `import_workbook_update` | path, year, default account, budget scope / batch / changes | labels, months, balances before and after, budget conflicts, planned savings |
+| | `import_progress` / `import_cancel` | – | step, done, total, whether it can be cancelled / whether it was. Both answer while an import holds the app |
+| **Rules** (M5) | `rule_list` / `rule_save` / `rule_move` / `rule_delete` | – / rule / id and place / id | rules in order |
+| | `rule_apply_preview` / `rule_apply` | rule / rule and the entry ids listed | what would change / what changed |
+| | `import_mapping_list` / `import_mapping_update` / `import_mapping_delete` | – / id and target / id | remembered categories |
+| | `suggestion_ignore` / `suggestion_ignored_list` / `suggestion_restore` | text and category / – / id | ignored suggestions |
 | **AI** | `ai_status` | – | `{ enabled, provider, model, reachable }` |
 | | `ai_configure` | `{ provider: "ollama"\|"openai_compatible"\|"anthropic", base_url?, model }` (+ key via `secret_set`) | `AiStatusDto` |
 | **Secrets** | `secret_set` / `secret_clear` | `{ name, value }` | `()` — shell stores in Keychain; value never returned |
@@ -173,7 +186,7 @@ M1/DEC-6 from C0's brief.)*
 | Event | Payload | Typical UI reaction |
 |---|---|---|
 | `ledger:changed` | `{ entities: string[], account_ids: string[] }` | invalidate affected queries |
-| `import:progress` | `{ batch_id, stage, pct }` | progress bar |
+| `import:progress` (M5, desktop only) | the step and numbers of `import_progress`, nothing from the file | progress bar; the page also asks `import_progress` |
 | `sync:status` | `SyncStatusDto` | status pill |
 | `sync:peer_discovered` | `PeerDto` | pairing dialog |
 | `sync:conflict` | `{ count }` | badge |
