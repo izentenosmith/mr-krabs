@@ -11,7 +11,9 @@ use std::time::Instant;
 use mr_krabs_core::App;
 use mr_krabs_core::api::ImportSeenBefore;
 use mr_krabs_core::commands::dispatch;
-use mr_krabs_core::import_match::{ImportMatch, MatchTarget, Pending, Proposal, TakenBy};
+use mr_krabs_core::import_match::{
+    ImportMatch, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
+};
 use mr_krabs_core::seed::seed_id;
 use mrk_fixtures::{Case, Expected, ExpectedRow, HouseholdMonth, RecordedKind, month};
 use mrk_store::Store;
@@ -667,6 +669,26 @@ fn a_workbooks_savings_row_is_only_compared_with_what_is_recorded() {
     assert_eq!(env.matches()[&row].proposal, merge("e"));
 }
 
+/// DEC-524: a daily expense of the same amount needs no click.
+#[test]
+fn ac25_the_same_fare_on_consecutive_days_is_matched_day_by_day() {
+    let env = Env::new("ac25-days");
+    for day in 9..=11 {
+        let date = format!("2026-11-{day:02}");
+        env.record(&format!("bus {day}"), "checking", &date, "Bus", -800);
+        env.put("file", "checking", &date, "BUS", -800);
+    }
+    let matches = env.matches();
+    for (row, id) in [
+        ("file:1", "bus 9"),
+        ("file:2", "bus 10"),
+        ("file:3", "bus 11"),
+    ] {
+        assert_eq!(matches[row].proposal, merge(id), "{row}");
+        assert!(matches[row].candidates.len() > 1);
+    }
+}
+
 #[test]
 fn ac24_logs_errors_and_debug_output_have_no_text_or_amount() {
     #[derive(Clone, Default)]
@@ -909,7 +931,7 @@ fn a_purchase_picked_up_midway_is_found_by_the_cards_days() {
 }
 
 #[test]
-fn only_a_plain_expense_or_income_is_offered_to_convert() {
+fn a_saved_expense_is_offered_to_convert_or_says_why_it_cannot_be() {
     let mut env = Env::new("convert");
     env.record_month();
     let rule = env.entries["rent"].clone();
@@ -937,8 +959,32 @@ fn only_a_plain_expense_or_income_is_offered_to_convert() {
         entry_id: "plain".into(),
     };
     assert_eq!(matches["file:1"].candidates[0].target, plain);
-    for row in ["file:2", "file:3", "file:4"] {
-        assert_eq!(matches[row].candidates, [], "{row}");
+    for (row, id, reason) in [
+        ("file:2", "shared", NotConvertible::Shared),
+        ("file:3", "reconciled", NotConvertible::Reconciled),
+        ("file:4", "recurring", NotConvertible::PaysRecurring),
+    ] {
+        let entry_id = id.into();
+        let target = MatchTarget::NotConvertible { entry_id, reason };
+        assert_eq!(matches[row].candidates[0].target, target);
+        assert_eq!(matches[row].proposal, CHOOSE, "{row}");
+    }
+    // A refund, and a purchase in cuotas.
+    let phone = env.purchase("card", "Telefono", 3, (300_000, "CLP"));
+    env.record("refund", "checking", "2026-11-12", "Devolucion", 800_001);
+    env.sql(&format!(
+        "UPDATE posting SET category_id = '{}' WHERE id = 'refund c'",
+        seed_id("expense.food")
+    ));
+    let back = env.put("file", "savings", "2026-11-12", "DEVOLUCION", -800_001);
+    let paid = env.put("file", "savings", "2026-11-05", "TELEFONO", 900_000);
+    let matches = env.matches();
+    for (row, entry_id, reason) in [
+        (&back, "refund".into(), NotConvertible::Refund),
+        (&paid, phone, NotConvertible::InstallmentPurchase),
+    ] {
+        let target = MatchTarget::NotConvertible { entry_id, reason };
+        assert_eq!(matches[row].candidates[0].target, target);
     }
     // What a friend owes is not an account of the household's: no transfer, and no side of one.
     env.sql(&format!(

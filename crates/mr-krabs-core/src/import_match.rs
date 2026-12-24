@@ -27,7 +27,9 @@ use crate::shares::RECEIVABLE;
 use crate::support::currency_code;
 use crate::{ApiError, App};
 
-pub use mrk_domain::import_match::{MatchCandidate, MatchTarget, Pending, Proposal, TakenBy};
+pub use mrk_domain::import_match::{
+    MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
+};
 
 /// The namespace of `import_row.line_key`. Never change it: stored keys would stop matching.
 const LINE_NAMESPACE: Uuid = Uuid::from_u128(0x3b0c_9d52_61fe_4c07_9a1e_54d8_72c6_0be3);

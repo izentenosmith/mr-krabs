@@ -422,9 +422,10 @@ movimiento nuevo"; they are drawn here to place them.
 
 ### Duplicates (DEC-501 Q3)
 
-- Candidates are listed best first with date, description, category, amount and "{puntaje} de 100". One
-  candidate at 80 or more arrives chosen; below 80, or with several, nothing is chosen and the row is
-  unresolved. A line imported before arrives as "Omitir", "Ya importada".
+- Candidates are listed best first with date, description, category, amount and "{puntaje} de 100". A
+  candidate at 80 or more arrives chosen when it and the row are clearly each other's best match, also when
+  either has others; below 80, or on a tie, nothing is chosen and the row is unresolved *(DEC-524)*. A line
+  imported before arrives as "Omitir", "Ya importada".
 - Under "Unir": "Se conserva el movimiento que ya tienes; solo pasa a Liquidado." Its category, text, date and
   split stay, so those fields do not show.
 - Two rows can match one recorded transaction. When only one of them scores best, it takes it; when they tie, neither
