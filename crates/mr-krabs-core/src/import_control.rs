@@ -46,7 +46,8 @@ impl ImportControl {
         }
     }
 
-    /// Calls `f` on each step, about every hundredth of one, and with `None` at the end.
+    /// Calls `f` on each step, about every hundredth of one (every 100 rows when the total is not
+    /// known), when it can no longer be cancelled, and with `None` at the end.
     /// Replaces the previous listener. `f` runs on the import's thread, so it must be quick.
     pub fn on_progress(&self, f: impl Fn(Option<ImportProgressDto>) + Send + Sync + 'static) {
         *lock(&self.0.listener) = Some(Arc::new(f));
@@ -121,6 +122,7 @@ impl ImportRun {
         };
         if before.step != now.step
             || before.total != now.total
+            || before.cancellable != now.cancellable
             || hundredth(before) != hundredth(now)
         {
             self.control.tell(Some(now));
@@ -270,6 +272,50 @@ mod tests {
         }
         assert_eq!(control.progress(), before);
         assert!(control.cancel());
+    }
+
+    #[test]
+    fn the_listener_hears_that_cancel_is_over_and_no_end_of_a_replaced_run() {
+        let (control, heard) = (ImportControl::default(), Arc::new(Mutex::new(Vec::new())));
+        let sink = heard.clone();
+        control.on_progress(move |p| sink.lock().unwrap().push(p.map(|p| p.cancellable)));
+        let old = control.begin(ImportStep::Reading, None);
+        let new = control.begin(ImportStep::Reading, None);
+        drop(old);
+        new.finish().unwrap();
+        new.finish().unwrap();
+        drop(new);
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [Some(true), Some(true), Some(false), None]
+        );
+    }
+
+    #[test]
+    fn a_cancel_and_the_last_check_never_both_succeed() {
+        let control = ImportControl::default();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            let canceller = s.spawn(|| {
+                let round = |_| {
+                    start.wait();
+                    let cancelled = control.cancel();
+                    start.wait();
+                    cancelled
+                };
+                (0..20_000).map(round).collect::<Vec<_>>()
+            });
+            let round = |_| {
+                let run = control.begin(ImportStep::Reading, None);
+                start.wait();
+                let finished = run.finish().is_ok();
+                start.wait();
+                finished
+            };
+            let finished: Vec<_> = (0..20_000).map(round).collect();
+            let cancelled = canceller.join().unwrap();
+            assert!(finished.iter().zip(&cancelled).all(|(f, c)| f != c));
+        });
     }
 
     #[test]
