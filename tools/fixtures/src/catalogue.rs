@@ -3,19 +3,22 @@
 use crate::layouts::{self, STATEMENTS, WORKBOOKS};
 use crate::statement::Table;
 use crate::{
-    Expected, Fixture, Layout, StatementLayout, WorkbookLayout, household, invented, month,
+    Expected, Fixture, Layout, StatementLayout, WorkbookLayout, household, invented, month, spoiled,
 };
 
 /// Small files are built with the catalogue; the large ones only when asked for.
 #[derive(Clone, Debug)]
 pub(crate) enum Content {
     Ready(Vec<u8>),
+    Large { seed: u64, make: fn(u64) -> Vec<u8> },
 }
 
 pub(crate) fn all(seed: u64) -> Vec<Fixture> {
     let mut all = plain_statements(seed);
     all.extend(workbooks(seed));
     all.extend(month(seed).files.into_iter().map(|f| f.fixture));
+    all.extend(spoiled::accepted(seed));
+    all.extend(spoiled::refused(seed));
     all
 }
 

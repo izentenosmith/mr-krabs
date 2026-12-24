@@ -11,6 +11,11 @@ pub(crate) enum Value {
     /// Minor units of the layout's currency.
     Amount(i64),
     Date(Date),
+    /// Only in an XLSX. `saved` is the amount the file keeps as its result.
+    Formula {
+        formula: String,
+        saved: Option<i64>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -127,6 +132,7 @@ fn written(layout: &StatementLayout, value: &Value) -> String {
             layout.thousands,
         ),
         Value::Date(date) => text::date(*date, layout.date),
+        Value::Formula { .. } => panic!("a CSV has no formulas"),
     }
 }
 

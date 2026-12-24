@@ -21,7 +21,7 @@ impl Entry {
     /// `start`, then `spaces` spaces, then `end`, compressed as it is made: the content is never
     /// whole in memory.
     pub(crate) fn padded(name: &str, start: &[u8], spaces: u64, end: &[u8]) -> Self {
-        const BLOCK: [u8; 64 * 1024] = [b' '; 64 * 1024];
+        static BLOCK: [u8; 64 * 1024] = [b' '; 64 * 1024];
         let mut deflater = Deflater::new();
         deflater.push(start);
         let mut left = spaces;

@@ -1,0 +1,50 @@
+---
+source: tools/fixtures/tests/acceptance.rs
+expression: listing
+---
+account-csv | account.csv | 2584 bytes | 904733fb | Account: one signed amount, `;`, UTF-8, lines above the titles
+account-bom-csv | account-bom.csv | 2587 bytes | e7bdb28e | The same statement as `account-csv`, in UTF-8 with BOM
+account-windows-1252-csv | account-windows-1252.csv | 2534 bytes | d3cec965 | The same statement as `account-csv`, in Windows-1252
+account-cargo-abono-csv | account-cargo-abono.csv | 3214 bytes | 16cb098a | Account: cargo and abono columns, `,`, text before date, year first, totals
+account-no-titles-csv | account-no-titles.csv | 2462 bytes | 2f57892a | Account: tab separated, starts at the first movement
+card-csv | card.csv | 2564 bytes | 2aacf743 | Card: charges without a sign, `|`, categories, cuotas as 03/12, totals
+card-long-cuotas-csv | card-long-cuotas.csv | 2609 bytes | 14e0fc94 | Card: `;`, cuotas as "Cuota 3 de 12"
+card-dollars-csv | card-dollars.csv | 2568 bytes | 5df055cb | Card in dollars: cents, decimal point, month first
+account-xlsx | account.xlsx | 3821 bytes | cb1bc02d | The same statement as `account-csv`, with date cells
+account-text-dates-xlsx | account-text-dates.xlsx | 3914 bytes | 7d55529c | The same statement as `account-csv`, with dates as text
+account-1904-xlsx | account-1904.xlsx | 3828 bytes | 0ca65c0b | The same statement as `account-csv`, with dates counted from 1904
+account-cargo-abono-xlsx | account-cargo-abono.xlsx | 3937 bytes | 73988676 | Account: cargo and abono columns, totals
+card-xlsx | card.xlsx | 3787 bytes | ea00f9f5 | Card: charges without a sign, categories, cuotas, totals
+card-dollars-xlsx | card-dollars.xlsx | 3796 bytes | 41722d70 | Card in dollars: number cells with cents
+workbook-sheet-per-month-xlsx | workbook-sheet-per-month.xlsx | 15764 bytes | 567c28c8 | Household workbook: a sheet per month with a column per day, planned amounts in a summary, one label in two parts, one total that doesn't match
+workbook-months-in-columns-xlsx | workbook-months-in-columns.xlsx | 4518 bytes | 423a2eb8 | Household workbook: one sheet, planned and actual columns per month, one label in two parts, one total that doesn't match
+month-checking-csv | month-checking.csv | 684 bytes | bd672858 | The month, account: recorded, ambiguous, recurring and card payment lines, and one side of a transfer
+month-savings-csv | month-savings.csv | 246 bytes | 63dce7db | The month, savings: the other side of the transfer
+month-card-xlsx | month-card.xlsx | 2846 bytes | 1bcc6c9b | The month, card: cuotas, payments and a refund
+month-checking-overlap-csv | month-checking-overlap.csv | 325 bytes | 53d44ee5 | The month, account again: its first lines are already in the other statement
+bad-rows-csv | bad-rows.csv | 591 bytes | 790b93d7 | Card with an impossible and a missing date, a broken and a missing amount, and a cuota that can't be read; the other rows are good
+bad-rows-cargo-abono-csv | bad-rows-cargo-abono.csv | 709 bytes | 3364c403 | Account with a row that has both a cargo and an abono, and one that has neither
+bad-rows-xlsx | bad-rows.xlsx | 2927 bytes | 0aec1dbc | Card with a date and an amount that are words, and a formula with no saved result
+formulas-xlsx | formulas.xlsx | 2917 bytes | 3530d0e6 | Account whose amounts are formulas with their saved result, every other row
+external-link-xlsx | external-link.xlsx | 3697 bytes | e81d715d | Account with an amount taken from another workbook: the saved result counts, and the link is never followed
+formula-text-csv | formula-text.csv | 612 bytes | aeec2fbe | Account with descriptions that begin with =, +, - and @: they are text and stay as they are
+formula-text-xlsx | formula-text.xlsx | 2889 bytes | 36039aae | Account with descriptions that begin with =, +, - and @: they are text and stay as they are
+long-text-csv | long-text.csv | 100577 bytes | 2b6bb967 | Account with one description of 100,000 characters
+mixed-encoding-csv | mixed-encoding.csv | 515 bytes | dcd5dc79 | Account that mixes UTF-8 and Windows-1252: read whole as Windows-1252, with wrong accents to see in the preview
+rows-500-csv | rows-500.csv | 30371 bytes | 9371d033 | Account of 500 movements, for time budgets; `sized` makes the larger ones
+rows-500-xlsx | rows-500.xlsx | 15003 bytes | 3205cab4 | Account of 500 movements, for time budgets; `sized` makes the larger ones
+no-movements-csv | no-movements.csv | 122 bytes | 6dc2bdc2 | Account with its titles and no movements
+over-10mb-csv | over-10mb.csv | 11534336 bytes | 271fa50c | 11 MB, with far fewer than 20,000 rows
+over-20000-rows-csv | over-20000-rows.csv | 1276703 bytes | f89123cd | 20,001 movements, well under 10 MB
+over-100mb-unpacked-xlsx | over-100mb-unpacked.xlsx | 105667 bytes | 4078b051 | A small file that unpacks to 101 MB, and says so
+false-size-xlsx | false-size.xlsx | 105667 bytes | 097af2d2 | A small file that unpacks to 101 MB and declares 4 KB for its sheet
+truncated-xlsx | truncated.xlsx | 1922 bytes | b63d417c | An XLSX cut at two thirds, as a download that stopped
+wrong-checksum-xlsx | wrong-checksum.xlsx | 2883 bytes | 86bb64f1 | An XLSX whose sheet does not match its checksum
+broken-sheet-xlsx | broken-sheet.xlsx | 2707 bytes | 73389101 | A sound archive whose sheet stops half way through its XML
+missing-sheet-xlsx | missing-sheet.xlsx | 2297 bytes | d17e6c4a | A workbook that lists a sheet the archive doesn't have
+doctype-xlsx | doctype.xlsx | 3026 bytes | 54c4b66e | A sheet with a DOCTYPE whose entities expand to a billion characters
+text-named-xlsx | cartola.xlsx | 603 bytes | 8ef0cb41 | A CSV with the name of an XLSX
+xlsx-named-csv | planilla.csv | 2883 bytes | c9558f84 | An XLSX with the name of a CSV
+utf16-csv | utf16.csv | 1190 bytes | 906b5ad0 | A CSV in UTF-16, which is not one of the two encodings
+old-excel-xls | old-excel.xls | 1536 bytes | 5229f67c | An old Excel container, empty inside
+password-xlsx | password.xlsx | 1536 bytes | c8135996 | The container Excel uses for a workbook with a password, empty inside

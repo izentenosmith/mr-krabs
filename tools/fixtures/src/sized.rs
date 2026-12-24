@@ -1,23 +1,60 @@
 //! Files of an exact size, for testing just below and just above a limit.
 
-use crate::StatementFile;
+use crate::archive::{self, Entry};
+use crate::layouts::{ACCOUNT, ACCOUNT_XLSX};
+use crate::statement::Table;
+use crate::xlsx::{self, FIRST_SHEET};
+use crate::{Currency, StatementFile, StatementLayout, movements, statement};
 
-/// A CSV statement of exactly `bytes` bytes and few movements. At least 10,000 bytes.
-pub fn csv_of_bytes(_seed: u64, _bytes: usize) -> Vec<u8> {
-    todo!("G1")
+/// A CSV statement of exactly `bytes` bytes, about 1,000 a movement. At least 10,000 bytes.
+pub fn csv_of_bytes(seed: u64, bytes: usize) -> Vec<u8> {
+    let mut movements = movements(seed, (bytes / 1_000).max(5), Currency::CLP);
+    let missing = bytes
+        .checked_sub(statement(&ACCOUNT, &movements).bytes.len())
+        .expect("at least 10,000 bytes");
+    let count = movements.len();
+    for (index, movement) in movements.iter_mut().enumerate() {
+        let share = missing / count + usize::from(index < missing % count);
+        movement.text.push_str(&"x".repeat(share));
+    }
+    statement(&ACCOUNT, &movements).bytes
 }
 
-/// A CSV statement of exactly `count` movements.
-pub fn csv_of_movements(_seed: u64, _count: usize) -> StatementFile {
-    todo!("G1")
+/// A CSV statement of exactly `count` movements, laid out as `account-csv`.
+pub fn csv_of_movements(seed: u64, count: usize) -> StatementFile {
+    of_movements(seed, count, &ACCOUNT)
 }
 
-/// An XLSX statement of exactly `count` movements.
-pub fn xlsx_of_movements(_seed: u64, _count: usize) -> StatementFile {
-    todo!("G1")
+/// An XLSX statement of exactly `count` movements, laid out as `account-xlsx`.
+pub fn xlsx_of_movements(seed: u64, count: usize) -> StatementFile {
+    of_movements(seed, count, &ACCOUNT_XLSX)
 }
 
-/// A small XLSX whose parts add up to exactly `bytes` bytes once unpacked. At least 10,000 bytes.
-pub fn xlsx_unpacking_to(_seed: u64, _bytes: u64) -> Vec<u8> {
-    todo!("G1")
+fn of_movements(seed: u64, count: usize, layout: &StatementLayout) -> StatementFile {
+    statement(layout, &movements(seed, count, layout.currency))
+}
+
+/// A small XLSX whose parts add up to exactly `bytes` bytes once unpacked: spaces at the end of
+/// its sheet. At least 10,000 bytes.
+pub fn xlsx_unpacking_to(seed: u64, bytes: u64) -> Vec<u8> {
+    archive::write(&entries_unpacking_to(seed, bytes))
+}
+
+pub(crate) fn entries_unpacking_to(seed: u64, bytes: u64) -> Vec<Entry> {
+    const END: &str = "</worksheet>";
+    let layout = &ACCOUNT_XLSX;
+    let table = Table::new(layout, &movements(seed, 5, layout.currency));
+    let parts = table.parts(layout, None);
+    let size: usize = parts.iter().map(|p| p.xml.len()).sum();
+    let spaces = bytes
+        .checked_sub(size as u64)
+        .expect("at least 10,000 bytes");
+    let mut entries = xlsx::entries(&parts);
+    for (part, entry) in parts.iter().zip(&mut entries) {
+        if part.name == FIRST_SHEET {
+            let start = part.xml.strip_suffix(END).expect("a sheet");
+            *entry = Entry::padded(&part.name, start.as_bytes(), spaces, END.as_bytes());
+        }
+    }
+    entries
 }

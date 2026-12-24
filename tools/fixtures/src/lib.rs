@@ -10,12 +10,14 @@ pub mod sized;
 
 mod archive;
 mod catalogue;
+mod compound;
 mod csv;
 mod household;
 mod invented;
 mod layout;
 mod month;
 mod random;
+mod spoiled;
 mod statement;
 mod text;
 mod xlsx;
@@ -71,6 +73,7 @@ impl Fixture {
     pub fn bytes(&self) -> Vec<u8> {
         match &self.content {
             Content::Ready(bytes) => bytes.clone(),
+            Content::Large { seed, make } => make(*seed),
         }
     }
 
