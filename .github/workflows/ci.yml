@@ -91,11 +91,10 @@ jobs:
         run: pnpm build
 
   desktop:
-    # Compiles the Tauri shell on macOS (the target platform). Not on a push to dev: the release
-    # PR dev -> main runs it on the same commit, and free macOS runners are scarce (X-112).
-    # An Intel runner, because GitHub's shortage is of arm64 ones; it checks the Apple silicon
-    # target, so the code compiled is the code the arm64 runner compiled.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/dev'
+    # Compiles the Tauri shell on macOS (the target platform). An Intel runner, because GitHub's
+    # shortage is of arm64 ones (X-112); it checks the Apple silicon target, so the code compiled
+    # is the code the arm64 runner compiled. It also runs on a push to dev: new PRs into dev
+    # start from the build cache saved there, and without one this job takes about 20 minutes.
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
