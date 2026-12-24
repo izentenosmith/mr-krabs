@@ -58,7 +58,7 @@ Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemente
 M5 (Import I, DEC-501–506) adds 36 more, which C0 (`feat/m5-contract`, REQ-500) registers as contract stubs: the Import and Rules rows of the
 table below. They answer `NOT_IMPLEMENTED` until their slice lands, except `import_progress` and `import_cancel`, which work from the
 start. `tx_create` and `tx_update` take a `refund` type and `TxKind` gains `refund` (F1). `ErrorCode` gains `IMPORT_CANCELLED` and
-uses `IMPORT_PARSE`. Over HTTP they are 409 and 422.
+uses `IMPORT_PARSE`. Over HTTP they are 409 and 422. A refused file's `fields` hold `file: errors.import.<reason>`: `tooLarge`, `tooLargeUnpacked`, `tooManyRows`, `damaged`, `password`, `typeMismatch`, `oldExcel`, `noRows`, `cannotOpen`, and for the workbook `sheetsMissing` and `yearEmpty`. A bad row's issue is one of `date_unreadable`, `date_missing`, `amount_unreadable`, `amount_missing`, `both_amounts`, `formula_no_result`, `installment_unreadable`.
 
 M3 (household features, DEC-200–204) registers 8 more as contract stubs (REQ-200, C0
 `feat/m3-contract`) that answer `NOT_IMPLEMENTED` until their slice lands (K1 members, splits and
@@ -153,20 +153,20 @@ M1/DEC-6 from C0's brief.)*
 | **Import** (M5) | `import_detect` / `import_preview` | the file's path (from the shell dialog); preview also takes a changed mapping | sheets, encoding, separator, header row, suggested mapping, text preview, matching profiles with the account last used, the batch already under review for this same file |
 | | `import_profile_list` / `import_profile_save` / `import_profile_delete` | – / profile / id | saved formats and their scope |
 | | `import_stage` | path, account, and a saved profile or the new one to save with the review (mapping, name, scope); when a file is read again, the review it replaces (`replacesBatchId`) | the batch, under review |
-| | `import_list` / `import_get` | – / batch | `ImportBatchDto`: status, counts per filter, Commit counts (transactions, budgets, opening balances), whether it can be committed (`canCommit`), `closing` (date, both balances, whether they agree; null without one), `warnings` (`workbook_months`, `before_opening_balance`, `account_archived`, `opening_balance_changes`, each with its rows, accounts, months or date), whether this Mac can undo it |
+| | `import_list` / `import_get` | – / batch | `ImportBatchDto`: status, counts per filter, `suggestedCount`, Commit counts (transactions, budgets, opening balances), whether it can be committed (`canCommit`), `closing` (date, both balances, whether they agree; null without one), `warnings` (`workbook_months`, `before_opening_balance`, `account_archived`, `opening_balance_changes`, each with its rows, accounts, months or date), whether this Mac can undo it |
 | | `import_account_set` | batch, account | the batch, prepared again |
-| | `import_rows` | batch, filter `unresolved`\|`duplicates`\|`transfers`\|`errors`\|`all`, page | rows with category source and rule id, `pendingReason` (what an unresolved one lacks), candidates with score, issues (code, field, the failed cell); never the raw row |
+| | `import_rows` | batch, filter `unresolved`\|`duplicates`\|`transfers`\|`errors`\|`all`, page | rows with category source and rule id, `pendingReason` (what an unresolved one lacks), candidates with score, `firstDueMonth`, issues (code, field, the failed cell); never the raw row |
 | | `import_rows_update` / `import_rows_share` | row ids, or a whole filter with exceptions; the change / a `SplitInput` or null | the batch, and how many rows `changed` and were `skipped` |
 | | `import_unknown_categories` / `import_category_resolve` | batch / batch, name, an existing category or account, and the side it applies to (`charges`, `credits`, `both`) | names in the file that match nothing, with their charges, credits and suggested kind |
-| | `import_commit` | batch | `committed`, or `needs_review` with the rows whose recorded data changed (maybe none) and whether budgets changed; the ledger is then untouched |
+| | `import_commit` | batch | `committed`, or `needs_review` with the rows whose recorded data changed or that now match a transaction recorded since (maybe none) and whether budgets changed; the ledger is then untouched |
 | | `import_discard` | batch | – |
 | | `import_undo_preview` / `import_undo` | batch / batch and the preview's token | counts (deleted, edited since, merged, opening balances, budgets), `unpaidRecurring` (count and names), `laterMerges` (count and file of each later import), blockers with entry id and reason, settlement warning, a token / `undone`, or `preview_changed` with the new preview and nothing written |
-| | `import_workbook_stage` / `import_workbook_get` / `import_workbook_update` | path, year, default account and, read again, the review it replaces / batch / changes: rows, months, budget scope, budget choices | labels, months, balances before and after, budget conflicts, planned savings |
+| | `import_workbook_stage` / `import_workbook_get` / `import_workbook_update` | path, year, default account, budget scope and, read again, the review it replaces / batch / changes: rows, months, budget scope, budget choices, whether the review was opened (the default account is `import_account_set`'s) | labels, months, balances before and after, budget conflicts, planned savings |
 | | `import_progress` / `import_cancel` | – | step, done, total, `cancellable` / whether it was cancelled. Both answer while an import holds the app |
 | **Rules** (M5) | `rule_list` / `rule_save` / `rule_move` / `rule_delete` | – / rule and, from a review, its batch / id and place / id | rules in order; saving from a review also says how many of its rows changed |
 | | `rule_propose` | a review row or a transaction | the text, category and scope a new rule would start with, and whether a rule already covers it |
-| | `rule_apply_preview` / `rule_apply` | rule / rule, the entry ids listed and the preview's token | what would change, a token / how many `changed` and were `skipped` |
-| | `import_mapping_list` / `import_mapping_update` / `import_mapping_delete` | – / id and target / id | remembered categories |
+| | `rule_apply_preview` / `rule_apply` | rule / rule, the entry ids listed and the preview's token | what would change, a token / how many `changed` and were `skipped`; refused with `CONFLICT` when the rule changed since the preview (X-505) |
+| | `import_mapping_list` / `import_mapping_update` / `import_mapping_delete` | – / id and target / id | remembered categories, each with the side it is for |
 | | `suggestion_ignore` / `suggestion_ignored_list` / `suggestion_restore` | text and category / – / id | ignored suggestions |
 | **AI** | `ai_status` | – | `{ enabled, provider, model, reachable }` |
 | | `ai_configure` | `{ provider: "ollama"\|"openai_compatible"\|"anthropic", base_url?, model }` (+ key via `secret_set`) | `AiStatusDto` |

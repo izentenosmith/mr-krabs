@@ -50,6 +50,8 @@ Reglas de movimientos
 - **Row menu:** "Editar…", "Subir", "Bajar", "Activar" or "Desactivar", "Aplicar a movimientos…", "Eliminar…".
 - A rule kept from an older version that sets a payee shows "Beneficiario: {nombre} (no se usa)" and keeps it when
   edited (N-500).
+- **Editing** a rule never changes a review that is open, also when it was opened from the review's "Regla" link: the toast says "Regla
+  guardada. Se usa desde la próxima importación." The review's row is corrected there.
 - **Eliminar…** asks: "¿Eliminar «{nombre}»?" / "Deja de usarse en las próximas importaciones. Tus movimientos no cambian."
   (DEC-505).
 
@@ -62,7 +64,7 @@ Nueva regla
 Nombre       [Contiene «FARMACIA SUR»    ]
 Cuando se cumple todo esto
  [Descripción ▾] [contiene ▾] [FARMACIA SUR      ]  [×]
- [Monto       ▾] [entre    ▾] [5.000] y [20.000] CLP [×]
+ [Monto       ▾] [entre    ▾] [5.000] y [20.000] [CLP ▾] [×]
  [+ Agregar condición]
 Entonces
  Categoría   [Salud ▾]
@@ -73,7 +75,8 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 ```
 
 - **Condiciones** — at least one; all must hold. Descripción: contiene, empieza con, es, es una de, coincide con (expresión
-  regular). Monto: es, entre; without sign (N-500), with its currency. Cuenta: es, es una de. Fecha: es, entre.
+  regular). Monto: es, entre; without sign (N-500), with a currency `<select>` after the value: the app's currencies, preset to the
+  currency of a Cuenta condition when there is one, else the base currency. Cuenta: es, es una de. Fecha: es, entre.
   Text is compared ignoring case and accents, except "coincide con". "Es una de" takes values separated with Enter as
   removable chips.
 - **Entonces** — at least one of Categoría, Nota and Estado (DEC-503: no payees or tags). Estado: "No cambiar", "Liquidado",
@@ -92,10 +95,11 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 A rule is only made when the user says so (DEC-503). There are two ways in, both opening the dialog filled in with
 "Descripción contiene «{texto}»" and the category chosen; nothing is saved until Guardar.
 
-- **In the review:** the row menu's "Crear regla…" (importar.md). Once saved, the rule is used at once on that review's rows
-  that have no category or only a suggested one, and a toast says "Regla creada. Se usó en {n} filas de esta revisión.", or only "Regla creada." when it was used on none
-  *(proposed: a new rule acts on the open review)*. Rows whose category came from the file, another rule or the user do not
-  change.
+- **In the review:** the row menu's "Crear regla…" (importar.md). Once saved, the rule is used at once on that review's rows,
+  separately for category, note and status (DEC-508): the category on rows that have none or only a suggested one, the note and the
+  status where no rule and no user set one. A toast says "Regla creada. Se usó en {n} filas de esta revisión.", or only "Regla creada." when it was used on none
+  *(proposed: a new rule acts on the open review)*. What came from the file, another rule or the user does not
+  change, and a row counts once.
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
   {categoría}" with "Crear regla" *(proposed: offer a rule after a category change)*. It is not an undo toast, so ⌘Z ignores it.
   It shows only when no rule already gives that category for that text.
@@ -105,21 +109,28 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 
 "Aplicar a movimientos…" opens a `Dialog` (`sm:max-w-2xl`) with `rule_apply_preview`'s list:
 
-- "{n} movimientos cambiarían:" and one row each with a checkbox (all ticked), date, description, amount, and what changes:
+- "{n} movimientos cambiarían:" and one row each with a checkbox (all ticked; the list has only what this rule decides, so what an earlier rule in the
+  order already gives is not in it, DEC-508), date, description, amount, and what changes:
   "Salud → Farmacia". Reconciled transactions are not listed, and "{n} conciliados no se tocan." says so. Nor
   are transfers, exchanges, opening balances and purchases in cuotas (saved ones can't be edited, M4/DEC-109): "{n} compras en
   cuotas no se pueden cambiar." shows when there are any. A rule that sets a note or a status shows "Nota: {antes} → {después}" or
   "Estado: {antes} → {después}".
 - Primary "Aplicar a {n} movimientos", sending the ticked ids, so exactly what was listed changes (REQ-509). Below:
-  "No se puede deshacer de una vez." because no undo covers it.
+  "No se puede deshacer de una vez." because no undo covers it. With none ticked it is `aria-disabled`, described by "Elige al menos un
+  movimiento."
+- On a rule that is off or whose category or account is archived, the menu item is `aria-disabled`, described by "Activa la regla para
+  aplicarla." or "Edítala para aplicarla."
 - The request carries the preview's token, so Rust knows what the list was made from. One changed since then is left alone: the toast reads "Regla aplicada a {n} movimientos. {m} habían cambiado y
-  quedaron igual."
+  quedaron igual." When none was left to change: "No se cambió nada: los movimientos habían cambiado."
+- **The rule itself changed since the preview:** Rust refuses, nothing is written, the list is asked again and the line "La regla cambió;
+  revisa de nuevo." shows above it (`role="alert"`), with focus on the dialog's title. If it was deleted, "Esa regla ya no existe."
 - Nothing to change: "Ningún movimiento cambiaría." and only "Cerrar".
 
 ### Categorías recordadas
 
 - Grouped by saved format (`text-xs font-medium text-muted-foreground` caption with its scope): "«{nombre en el archivo}» →
-  {categoría}", or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", with "Guardar" / "Cancelar") and "Olvidar"
+  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; it lists expense categories only unless the
+  side is "abonos", which takes both kinds) and "Olvidar"
   (row menu, no confirmation: next time the name is asked again). Deleting affects future imports only (DEC-505).
 
 ### Sugerencias ignoradas
@@ -157,7 +168,8 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | sentence text | Descripción {operador} «{texto}» | Description {operator} “{text}” |
 | sentence one of | Descripción es una de «{texto}», «{texto2}» | Description is one of “{text}”, “{text2}” |
 | sentence amount | monto {monto} / monto de {a} a {b} | amount {amount} / amount from {a} to {b} |
-| sentence account | cuenta {cuenta} | account {account} |
+| sentence account | cuenta {cuenta} / cuenta es una de {cuenta}, {cuenta2} | account {account} / account is one of {account}, {account2} |
+| currency name | Moneda del monto | Currency of the amount |
 | sentence date | fecha {fecha} / fecha del {a} al {b} | date {date} / date from {a} to {b} |
 | change mapping title | Cambiar «{nombre}» | Change “{name}” |
 | sentence note | nota «{nota}» | note “{note}” |
@@ -197,6 +209,13 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | applied partly | Regla aplicada a {n} movimientos. {m} habían cambiado y quedaron igual. | Rule applied to {n} transactions. {m} had changed and were left as they were. |
 | apply nothing | Ningún movimiento cambiaría. | No transaction would change. |
 | mapping | «{nombre}» → {destino} | “{name}” → {target} |
+| mapping, one side | «{nombre}» (cargos) → {destino} / «{nombre}» (abonos) → {destino} | “{name}” (charges) → {target} / “{name}” (credits) → {target} |
+| one side in titles and names | {nombre} (cargos) / {nombre} (abonos) | {name} (charges) / {name} (credits) |
+| rule saved | Regla guardada. Se usa desde la próxima importación. | Rule saved. It is used from the next import on. |
+| none ticked | Elige al menos un movimiento. | Choose at least one transaction. |
+| can't apply | Activa la regla para aplicarla. / Edítala para aplicarla. | Turn the rule on to apply it. / Edit it to apply it. |
+| apply all skipped | No se cambió nada: los movimientos habían cambiado. | Nothing was changed: the transactions had changed. |
+| rule changed | La regla cambió; revisa de nuevo. | The rule changed; check again. |
 | change / forget | Cambiar / Olvidar | Change / Forget |
 | ignored | No sugerir {categoría} para «{texto}» | Don't suggest {category} for “{text}” |
 | allow again | Volver a permitir | Allow again |
@@ -230,7 +249,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 
 - The lists are plain lists, not grids: each row's name is a button that opens it, then its menu button. ⌥↑ and ⌥↓ on either
   move the rule; the new position is announced politely.
-- In the dialog, Tab goes name → each condition (field, operator, value, `X`) → "Agregar condición" → results → Alcance →
+- In the dialog, Tab goes name → each condition (field, operator, value, a Monto's currency, `X`) → "Agregar condición" → results → Alcance →
   footer. Enter in a field saves, except in "es una de", where it adds the value.
 
 ## Focus (MASTER §7.3)

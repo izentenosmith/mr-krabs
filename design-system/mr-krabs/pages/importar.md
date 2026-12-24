@@ -63,7 +63,7 @@ Importar                                              [Reglas]  [Elegir archivo]
   MASTER "Disabled with a reason").
 - **Formatos guardados** (`Card`; not rendered when empty) *(proposed: saved formats list)*: each saved
   profile with its scope, "Hogar" (`House`) or "Solo en este Mac" (`Laptop`, `muted-foreground`). The
-  row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block)
+  row menu has "Cambiar nombre o alcance…" (a dialog with the two fields of Asociar columnas' save block, "Guardar" and "Cancelar")
   and "Eliminar…".
   Deleting asks for confirmation: "Se olvidan sus columnas y sus categorías recordadas. Tus movimientos
   no cambian."
@@ -81,12 +81,13 @@ Importar                                              [Reglas]  [Elegir archivo]
 | Several match | Asociar columnas, with "Formato" listing them and the most recently used one chosen |
 | None matches | Asociar columnas with Rust's suggestions |
 | The household workbook | `importar-planilla.md` |
-| The same file is already under review | That review opens, with the notice "Ya tenías este archivo en revisión." *(proposed: same file reopens its review)* |
+| The same file is already under review | That review opens, with a notice above the others: "Ya tenías este archivo en revisión." (`Info`, `muted-foreground`, `role="status"`; gone when the user leaves). A file with several sheets adds "Para leer otra hoja, termina o descarta esta revisión." *(proposed: same file reopens its review)* |
 | The file is refused | Importar stays, with the refusal (below) |
 
 - A file imported before is not refused: its rows arrive as already imported and set to "Omitir"
   (DEC-501 Q3), and after an undo it imports again (DEC-502 Q4). "Ya importada" is only for a line that was
-  recorded, merged or recognised. A line the user omitted that time arrives as the first time, with "Omitida antes"
+  recorded, merged or recognised, and only while its transaction exists: one deleted since, by hand or by undoing another import, arrives
+  as the first time. A line the user omitted that time arrives as the first time, with "Omitida antes"
   on its second line *(proposed: recover an omitted line)*.
 
 ## Reading an open review again
@@ -125,6 +126,10 @@ The text says what is wrong and what to do; it never quotes the file (DEC-504 Q1
 *(proposed: progress block)* One `Card` that takes the place of the region that is waiting: Importar's
 cards while a file is read or an import is undone; Asociar columnas' two columns while the review is prepared; the
 review's table while it is prepared again or saved.
+
+While a review is prepared again or saved, or another import runs, everything in it but navigation and the block's "Cancelar" is
+`aria-disabled`: the primary, "Cambiar", the actions menu, the unknown categories, the filters, the selection bar and the notices'
+buttons. The primary keeps its last text and is described by the step's name, or by "Hay otra importación en curso…" (below).
 
 ```
 Buscando duplicados…
@@ -258,16 +263,19 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
   "Descartar…"), and the primary "Importar {n} en {cuenta}" with Rust's Commit count (DEC-505 Q14): the rows that
   create or change a transaction, merges and conversions included. The toast after Commit says the same number. It names the
   account because the app may have picked it (DEC-508). The button is at most 20rem wide: a longer account name truncates with
-  DEC-247's tooltip, never the count, and the button's accessible name is always the whole text.
+  DEC-247's tooltip, never the count, and the button's accessible name is always the whole text. Before the review has loaded it reads "Importar",
+  described by "Cargando…"; with rows unresolved and none to write yet, "Importar en {cuenta}".
 - **Commit is always in view** and is `aria-disabled` while any row is unresolved, described by the visible
   line "Faltan {n} por resolver." A press on it then sends nothing and moves focus to the first
-  unresolved row (under "Todas" if the filter hides it). With nothing unresolved
+  unresolved row (under "Todas" if the filter hides it). When only an archived account stops it, the press focuses that notice's
+  way out: "Cambiar", or "Ver planilla" in a workbook's review, and "Por resolver" reads "Todo resuelto." alone. With nothing unresolved
   and nothing to write (every row omitted or already recorded) it reads "Terminar sin movimientos"
   *(proposed: finish with nothing to write)*; the toast is then "Importación terminada sin movimientos." and its undo preview
   says "No creó ni cambió movimientos."
 - **Summary line** (`text-sm text-muted-foreground`): file name · account · period. The account line's
   "Cambiar" (ghost, small) opens a dialog with "Cuenta" and the warning "La revisión se prepara de nuevo y se
-  pierde lo que elegiste." (DEC-508). A file name truncates (DEC-247).
+  pierde lo que elegiste." (DEC-508), with "Cancelar" and the primary "Preparar revisión". With the same account chosen it closes
+  and sends nothing. A file name truncates (DEC-247).
 - **Closing balance** (DEC-503 Q7): shown when the file has one, never blocks. Agreeing: "El saldo final
   coincide: {saldo}." (`Check`, `muted-foreground`). Not agreeing: the line above (`TriangleAlert`,
   `warning`). "Quedaría" is the account's balance on the period's last day with this import counted, from
@@ -277,7 +285,8 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
   los incluía, omítelos." (`TriangleAlert`, `warning`), with the button "Ver", which shows "Todas"
   with those rows selected and focus on the first. "Omitir" in the selection bar then skips them together. It never
-  blocks and changes no balance (DEC-508). A
+  blocks and changes no balance (DEC-508). {n} counts, in Rust, only the rows that would create a transaction, so omitting or
+  merging them lowers it and at zero the notice goes. A
   workbook never shows it: its opening balances move to before its first movement.
 - **Account archived meanwhile:** "La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar»." (`role="alert"`);
   the primary is `aria-disabled`, described by it. In a workbook's review it ends "Reactívala o elige otra en «Ver planilla».",
@@ -356,7 +365,7 @@ truncating with the tooltip of DEC-247.
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
 | `skip` | Omitir | "Ya importada" when that is why |
-| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page |
+| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 
 Rows to omit or already recorded are `text-muted-foreground`, words included, so they read as "nothing will
@@ -392,13 +401,14 @@ movimiento nuevo"; they are drawn here to place them.
   new transaction today *(proposed: new rows as Liquidado)*, unless a rule set "Pendiente" (DEC-503 Q9). For money coming in, the picker lists income categories and then expense ones under
   "Devolución de un gasto"; choosing one of those makes the row a refund and says so under the field: "Se
   registra como devolución." (DEC-501 Q1). Money going out lists expense categories only.
-- **Fecha, Monto and Descripción** are the file's. Descripción can be edited in its field, and the title keeps the file's; Fecha and Monto only when that
+- **Fecha, Monto and Descripción** are the file's. Descripción can be edited in its field, and the title keeps the file's; Fecha, Monto and Cuota only when that
   cell failed *(proposed: file values stay read-only)*.
 - "Guardar y ver la siguiente" (outline) opens the next unresolved row after this one, going back to the start at the end;
   it is not shown when no other row is unresolved. "Guardar" is the dialog's primary.
 - **Guardar with something missing** sends nothing, shows the text under the control and focuses it: no option, "Elige qué
   hacer."; "Unir" with no candidate, "Elige con cuál unir."; an empty account, "Elige una cuenta."; no category, "Elige una
-  categoría."; no first month, "Elige el mes de la primera cuota."
+  categoría."; no first month, "Elige el mes de la primera cuota."; no date, "Escribe una fecha."; no amount, "Escribe un monto."; no
+  direction, "Elige si es cargo o abono."
 
 ### Duplicates (DEC-501 Q3)
 
@@ -455,7 +465,9 @@ movimiento nuevo"; they are drawn here to place them.
 - **Several rows** *(proposed: sharing several rows)*: "Partes iguales" and "Porcentaje" only; "Montos fijos" is
   `aria-disabled`, described by "Para varias filas usa partes iguales o porcentaje." The amount column
   shows "—" and the total line reads "Cada movimiento se reparte por separado." `split_preview` is not asked.
-- Only new expenses paid from a personal account can be shared. In a selection the others are left as they
+- Only new expenses paid from a personal account can be shared, purchases in cuotas ("Crear la compra", "Crear las cuotas que faltan")
+  included. Those can be shared between the two members only (docs/04): their editor does not show "Agregar a alguien", nor does the
+  one for several rows when any is a purchase in cuotas. A row shared with someone else that becomes one loses its split. In a selection the others are left as they
   were and the toast counts them: "Compartidos {n}. {m} quedaron igual: solo se comparten gastos nuevos de una cuenta
   personal."
   None shared: "No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal."
@@ -471,6 +483,10 @@ movimiento nuevo"; they are drawn here to place them.
 - Marked "Con error" until fixed or omitted; Commit waits for them. The row dialog shows, above Qué hacer,
   "Fila {n} del archivo: {motivo}", then the cell as the file has it in `font-mono`, then the field to fix. The
   reason never contains the cell's text.
+- **Monto** takes the amount without a sign, and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
+  the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
+  *(proposed: direction of a corrected amount)*.
+- **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
 
 | Reason | es-CL | en |
 |---|---|---|
@@ -496,13 +512,17 @@ category, the source line reads "Elegida por ti" and "Crear regla…" is the way
   `aria-disabled` (R4).
 - **`committed`:** the app goes to Importar, the new row's "Deshacer…" has focus and a toast says "Se importaron {n}
   movimientos" with "Deshacer", which opens the undo preview (MASTER §7.2).
-- **`needs_review`** (recorded data changed since the review was prepared: a candidate edited or deleted, a
+- **`needs_review`** (recorded data changed since the review was prepared: a candidate edited or deleted, a transaction recorded
+  since that matches a row about to be created, by hand or by another import, a
   category or account archived, a cuota or recurring item already paid): nothing was written. The table comes
   back on "Por resolver" with a form-level alert: "Tus datos cambiaron mientras revisabas. {n} filas necesitan
   que elijas de nuevo; no se importó nada."
 - **What changed was a budget** (workbook): the alert reads "Cambiaron presupuestos mientras revisabas; no se importó nada." with
   "Ver planilla", and no row count when no row went back; the filter stays as it was. When rows went back too, both texts show, the
   rows' first.
+- **What changed was only the account, archived:** the alert reads "No se importó nada.", the archived-account notice shows with it
+  and no row count, and the filter stays as it was.
+- Commit writes the review as last saved, whichever window saved it; every window shows that state after its next read.
 - **Any other error:** nothing was written; the form-level alert says so and every choice is kept.
 
 ## Discard
@@ -537,11 +557,13 @@ Las categorías, formatos y reglas creados se quedan.
   "{descripción}, {fecha}: {participante} ya te reembolsó su parte." Below: "Se deshace todo o nada."
   No screen sets or clears a reconciliation yet (DEC-503 Q7), so the text promises no way out. The footer has only "Cerrar".
 - **Deshacer importación** (`destructive`) sends the preview's token. The dialog is locked (R4) until Rust refuses
-  or `import_progress` reports "Deshaciendo…", which starts only after the token was accepted; then it closes and the progress block takes the place of Importar's cards, and from any other page the user
+  or `import_progress` reports "Deshaciendo…", which starts only after the token was accepted, or `import_undo` itself answers first; then it closes and the progress block takes the place of Importar's cards, and from any other page the user
   carries on. Success: the row reads "Deshecha el {fecha}" and a toast says "Importación
   deshecha", with no undo of its own: the file can be imported again.
 - Something changed between the preview and the press: Rust refuses, the preview is asked again and the line
   "Algo cambió; revisa de nuevo." shows above it.
+- **Loading:** "Cargando…" (`aria-busy`) in the body, with only "Cancelar". While an import runs, the toast and ⌘Z open it the same way
+  and the answer arrives when that import ends. **Load error:** `ErrorAlert` with "Reintentar" in the body.
 
 ---
 
@@ -585,6 +607,7 @@ Strings already given in both languages above are not repeated.
 | scope household | Hogar | Household |
 | scope device | Solo en este Mac | Only on this Mac |
 | already in review | Ya tenías este archivo en revisión. | You already had this file under review. |
+| already in review, sheets | Para leer otra hoja, termina o descarta esta revisión. | To read another sheet, finish or discard this review. |
 | step reading | Leyendo el archivo… | Reading the file… |
 | step matching | Buscando duplicados… | Looking for duplicates… |
 | step preparing | Preparando la revisión… | Preparing the review… |
@@ -630,6 +653,13 @@ Strings already given in both languages above are not repeated.
 | no accounts | Crea una cuenta para importar. | Create an account to import. |
 | review title | Revisar importación | Review import |
 | commit | Importar {n} en {cuenta} | Import {n} into {account} |
+| commit loading / none yet | Importar / Importar en {cuenta} | Import / Import into {account} |
+| direction | Cargo / Abono | Charge / Credit |
+| cuota field | Cuota | Installment |
+| no date | Escribe una fecha. | Enter a date. |
+| no amount | Escribe un monto. | Enter an amount. |
+| no direction | Elige si es cargo o abono. | Choose whether it is a charge or a credit. |
+| account placeholder | Elige… | Choose… |
 | commit nothing | Terminar sin movimientos | Finish with no transactions |
 | missing one | Falta {n} por resolver. | {n} left to resolve. |
 | missing other | Faltan {n} por resolver. | {n} left to resolve. |
@@ -712,8 +742,10 @@ Strings already given in both languages above are not repeated.
 | ignore suggestion | No sugerir más esta categoría | Don't suggest this category again |
 | data changed one | Tus datos cambiaron mientras revisabas. {n} fila necesita que elijas de nuevo; no se importó nada. | Your data changed while you were reviewing. {n} row needs a new choice; nothing was imported. |
 | data changed other | Tus datos cambiaron mientras revisabas. {n} filas necesitan que elijas de nuevo; no se importó nada. | Your data changed while you were reviewing. {n} rows need a new choice; nothing was imported. |
+| account changed only | No se importó nada. | Nothing was imported. |
 | commit failed | No se importó nada. Tus elecciones siguen aquí; inténtalo de nuevo. | Nothing was imported. Your choices are still here; try again. |
 | discard | Descartar… | Discard… |
+| discard confirm | Descartar | Discard |
 | discard title | ¿Descartar esta revisión? | Discard this review? |
 | discard body | Se borran las filas y lo que elegiste. Tus movimientos no cambian. Las categorías, formatos y reglas que creaste se quedan. | The rows and your choices are deleted. Your transactions don't change. Categories, formats and rules you created stay. |
 | undo title | Deshacer importación | Undo import |
@@ -729,6 +761,7 @@ Strings already given in both languages above are not repeated.
 | undo changed | Algo cambió; revisa de nuevo. | Something changed; check again. |
 | close | Cerrar | Close |
 | empty | Importa tu primera cartola. Elige un archivo CSV o XLSX de tu banco, o la planilla del hogar. | Import your first statement. Choose a CSV or XLSX file from your bank, or the household workbook. |
+| all resolved, blocked | Todo resuelto. | All resolved. |
 | all resolved | Todo resuelto. Míralo en «Todas» o importa. | All resolved. See it in “All”, or import. |
 | filter empty | No hay filas con este filtro. | No rows match this filter. |
 | review gone | Esa revisión ya no existe. | That review no longer exists. |
@@ -780,6 +813,7 @@ Strings already given in both languages above are not repeated.
 | Key | es-CL | en |
 |---|---|---|
 | unfinished counts | {n} por resolver · {total} fila | {n} to resolve · {total} row |
+| progress count | {hechas} de {total} fila | {done} of {total} row |
 | result counts, each part | {n} nuevo / {n} unido / {n} omitido | {n} new / {n} merged / {n} skipped |
 | imported toast | Se importó {n} movimiento | {n} transaction imported |
 | suggested count | {n} categoría sugerida | {n} suggested category |
@@ -851,7 +885,7 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
 - **Sharing:** cancelled, its opener; if the menu opened it, the row. Saved: the same row (R6).
 - **Commit:** the primary keeps focus, `aria-disabled` + `aria-busy` (R4). `committed`: the new row's "Deshacer…"
   in Importar, once the list shows it (R6; overrides R13, because the row is the result). `needs_review`: the first row that went back;
-  when only budgets changed, the alert's "Ver planilla".
+  when only budgets changed, the alert's "Ver planilla"; when only the account was archived, "Cambiar", or "Ver planilla" in a workbook's.
   Any other error: the primary.
 - "Regla" and the links of a blocked undo navigate: R13, or `transactions.md`'s override for `entryId`.
 - "Cambiar" (account): cancelled, its button; done, the review's title.
@@ -886,7 +920,8 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
   current fields shows (R9). The previous preview stays, `aria-busy`, until then, as the installment preview does (override of R9, for the same reason).
 - **Filter changed twice:** only the last filter's rows show (R9); the table swaps to "Cargando…" (R9).
 - **A page of rows still loading while scrolling:** the rows not yet there keep their height with "Cargando…" in
-  Descripción; focus can't land on them.
+  Descripción; focus can't land on them. When focus must go to one ("Ver", a press on the disabled primary, `needs_review`), the table asks
+  for the pages up to it, `aria-busy`, focus stays where it was, and moves when the row arrives; a key pressed meanwhile cancels the move.
 - **A row saved while another is being saved:** one `import_rows_update` at a time (R5). A row's dialog can open
   meanwhile; its Guardar waits, `aria-disabled`, for the first to end.
 - **Saved for a row the filter no longer shows:** nothing reopens (R7). Counts and the Commit count always come from

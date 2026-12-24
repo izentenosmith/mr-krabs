@@ -26,7 +26,10 @@ Presupuestos para   (•) Hogar  ( ) Personal
                               [Cancelar] [Continuar]
 ```
 
-"Continuar" (primary) calls `import_workbook_stage`, sends the budgets' scope with `import_workbook_update` and opens `/import/{batchId}/workbook`:
+"Continuar" (primary) calls `import_workbook_stage` with the year, the account and the budgets' scope, in one request. The dialog
+closes at once, its fields kept in memory, and the progress block takes Importar's cards. Ready, it opens
+`/import/{batchId}/workbook`. Refused, the dialog comes back with its fields and the message; if the user left meanwhile, it does so
+when they return to Importar, after the toast "Falta un paso para importar {archivo}.". Cancelled, Importar stays.
 
 ```
 Planilla 2026                                             ⋯  [Revisar movimientos]
@@ -63,21 +66,28 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   accounts in the base currency, "Por cobrar" excluded. "Presupuestos para" is one scope for the whole file,
   Hogar preset (DEC-503). An empty Año says "Escribe un año."; no account chosen, "Elige una cuenta."; no accounts at all,
   importar.md's "Crea una cuenta para importar.". The account and the budgets' scope can be changed later from the page's
-  "Más acciones" → "Cambiar cuenta o ámbito…", this same dialog without Año, titled "Cuenta y ámbito", with "Guardar"; "Cambiar año…" asks for the
+  "Más acciones" → "Cambiar cuenta o ámbito…", this same dialog without Año, titled "Cuenta y ámbito", with "Guardar". It sends only what changed: the
+  scope with `import_workbook_update`, then the account with `import_account_set`; if the first fails nothing else is sent, and a failure
+  shows in the dialog, which stays open. A changed account prepares the rows again: the choices on this page stay, those made in the
+  review are lost, and once the review has been opened the dialog says "La revisión se prepara de nuevo y se pierde lo que elegiste."
+  under Cuenta. "Cambiar año…" asks for the
   year and the file (importar.md, "Reading an open review again").
 - **Header row:** title "Planilla {año}", the actions menu (those two and "Descartar…"), and the primary
-  "Revisar movimientos", `aria-disabled` while a row has no target and either has movements in a ticked month or has
-  planned amounts, described by the visible line "Falta {n} fila por asociar.".
+  "Revisar movimientos", `aria-disabled` while a row has no target and either has movements in a ticked month or, unless its
+  Tipo is Ahorro, has planned amounts, described by the visible line "Falta {n} fila por asociar.".
 - Five cards *(proposed: workbook page layout)* in that order. Every change is saved at once with
   `import_workbook_update`; there is no save button. The page opens again as it was left, with a Tipo whose Va a is not chosen yet included. The page can be left and is in "Sin terminar", where
-  "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed.
+  "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed (saved with `import_workbook_update`).
+- **A row without a target closes the review again.** When a change here leaves one that blocks, Rust takes that mark back:
+  "Continuar" and the review's address lead to this page until every row is matched and "Revisar movimientos" is pressed, and
+  `import_commit` is refused meanwhile. The choices made in the review stay.
 
 ### Filas de la planilla
 
 - One row per label of the workbook, unmatched ones first, then the file's order. **Tipo** (Gasto, Ingreso,
   Ahorro) is preset by Rust and can be changed (FR-IM-06). **Va a** is a category of that kind (DEC-55 groups, with
-  "Crear categoría…" as in importar.md) or, for Ahorro, a savings or investment account: those rows become
-  transfers from the row's account and never expenses. What is chosen is remembered for next year's file, in a saved
+  "Crear categoría…" as the list's last option, opening importar.md's dialog with "Tipo" fixed to the row's; created, it is chosen) or, for Ahorro, a savings or investment account: those rows become
+  transfers from the row's account and never expenses. What Va a says is remembered for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
   format named "Planilla del hogar" that Importar lists with the others *(proposed: the workbook is a saved format)*. It starts as "Hogar", or as "Solo en este Mac" when
   Cuenta por defecto is personal (DEC-504 Q11), and its scope is changed there.
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
@@ -108,7 +118,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 ### Presupuestos
 
-- "{n} montos llenan meses vacíos." Then only the conflicts, both amounts side by side; Mr Krabs' own is chosen until
+- "{n} montos llenan meses vacíos.", not shown at zero. Then only the conflicts, both amounts side by side; Mr Krabs' own is chosen until
   the user changes it (DEC-503). Equal amounts are not a conflict.
 - With more than one conflict, "Usar en todos:" with "Mr Krabs" and "Planilla" above the table sets every row
   *(proposed: choose one side for all)*.
@@ -123,7 +133,9 @@ Listed as not imported, with the months it covers and its total from Rust (DEC-5
 importar.md's, with these differences:
 
 - The summary line names the year instead of the period: "Planilla 2026"; its "Cambiar" is "Ver planilla", a link back
-  to this page. Nothing decided in the review is lost by going back unless a change here removes those rows.
+  to this page. Going back loses nothing by itself. A change here affects only the rows of that label or month: unticked, they leave the
+  review; with another Cuenta, their duplicates and transfers are looked for again and those choices are asked again; with another Va a,
+  they take the new category unless the user chose theirs ("Elegida por ti").
 - The table adds the account to Descripción's second line when it is not the default one, and the row dialog has "Cuenta" for a
   new transaction, so one movement can go to another account than its label's (DEC-503). Its duplicates are looked for again.
 - There is no closing balance to compare, and no notice about rows before the opening balance; the opening-balance notice takes its place.
@@ -141,7 +153,7 @@ before Commit (DEC-503).
 ## States (MASTER §7.2)
 
 - **Loading:** "Cargando…" in each card with `aria-busy`; the header shows at once with the primary `aria-disabled`.
-- **Empty:** a workbook with no movements and no planned amounts for the year is refused in the dialog: "La planilla no
+- **Empty:** a workbook with no movements and no planned amounts for the year is refused: the dialog comes back with "La planilla no
   tiene datos para {año}." under Año.
 - **Workbook not as expected** (a missing monthly sheet, a renamed column): the dialog's form-level message "No
   encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar." Nothing is kept.
@@ -238,6 +250,9 @@ before Commit (DEC-503).
 
 - The dialog opens with focus on Año when it is empty, else on Cuenta por defecto. Cancelled: "Elegir archivo" (R11 b),
   and nothing is kept.
+- The dialog back after a refusal: Año when the message is under it, else "Continuar". While the block shows and when cancelled:
+  importar.md's rules.
+- "Crear categoría…" cancelled or created: that row's Va a.
 - Arriving at the page: its title (R13). Arriving at the review from it: the review's title (R13); "Ver planilla" back
   to this page's title (R13).
 - Choosing Tipo, Va a or Cuenta keeps focus on that select. A row that is no longer unmatched keeps its place until

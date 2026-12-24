@@ -42,13 +42,13 @@ Imported files are untrusted input.
 | Rule | Value |
 |---|---|
 | Formats | CSV and XLSX, through one mapping engine with user-made profiles and no bank-specific code (DEC-501). `.xls` is not read. |
-| Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows are counted as they are read |
+| Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows, and the bytes really unpacked, are counted as they are read, so a file that declares a smaller size is still stopped. Memory is never reserved from a size the file declares, and P1 sets a limit on columns and cell length |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
 | Refused | Damaged, password-protected, or content that does not match the file type |
 | Bad rows | Marked; each is fixed or skipped before Commit |
-| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows' and the workbook labels' text and keeps what history and undo need |
-| Logs and errors | Never contain the file's content |
+| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history and undo need |
+| Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
 
 ## Matching
 
@@ -56,12 +56,12 @@ Imported files are untrusted input.
 
 | Situation | Preselected |
 |---|---|
-| The line was already imported | Skip. A line omitted that time comes back as new *(proposed: recover an omitted line)* |
+| The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists, goes through matching as the first time *(proposed: recover an omitted line)* |
 | One candidate at 80 or more | Merge |
 | Below 80, or several candidates | Nothing: the user chooses before Commit |
 | No candidate | New |
 
-A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row.
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. Each recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one goes back to the user and nothing is written.
 
 **Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
 
@@ -78,7 +78,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 ## Owner, sharing and what syncs
 
 - The owner comes from the account. Rows start unshared; selected ones can be shared during the review (DEC-502).
-- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". The record of each import is sent only when every account it wrote to is fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
+- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
 ## The household workbook (DEC-503)
 
@@ -91,6 +91,7 @@ All or nothing, after a preview, on the Mac that made the import:
 | What | On undo |
 |---|---|
 | Created by the import | Deleted, also when edited since (counted apart) |
+| Created by it, and merged since by a later import | Deleted, after a warning that names that import's file |
 | Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since |
 | Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |

@@ -672,7 +672,8 @@ Monto         [     12.000] CLP
   on, it stays rendered until the refund switch or the type changes or the dialog closes, so turning it off as the message asks
   never removes the focused control. When Compartir is **on**, both
   stay as they are, nothing is dropped silently, and Guardar shows under the switch "Una devolución no se comparte; apaga
-  Compartir para guardar." (the form's shape check; Rust refuses it as well).
+  Compartir para guardar." (the form's shape check; Rust refuses it as well). Turning Compartir off then keeps "Atribuir a" hidden, on "Nadie" (override of "Shared and
+  attributed are exclusive" above); it comes back when the refund switch goes off.
 - **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
 - **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
   vuelve a quedar pendiente." shows under the switch before Guardar *(proposed: a refund frees its recurring item)*.
