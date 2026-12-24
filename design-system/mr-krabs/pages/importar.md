@@ -500,15 +500,23 @@ movimiento nuevo"; they are drawn here to place them.
   Rust expects), and beside it a radio group "Cargo" | "Abono" (required). It arrives chosen only when
   the file's column says which it is; with both columns filled, neither is. Categoría's list follows it, and shows once it is chosen
   *(proposed: direction of a corrected amount)*.
-- **After a correction:** When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511).
+- **After a correction:** When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512).
   - The first value saved for a cell that failed is always a change, an empty Cuota included. A save that leaves the three as they were
     is not a correction: the user's choice stands, "Crear un movimiento nuevo" included.
-  - Its split goes with the choice, and the other row of a transfer is released as if this one were omitted. Descripción, Categoría, Nota
-    and Estado stay as the user left them, except a category that no longer fits the direction.
-  - **The user sees any difference:** when the row does not end as the option marked in that save, or still lacks something, the answer
-    names it in `askedAgainRowIds` and the dialog stays open, also after "Guardar y ver la siguiente", with "Con este cambio hay que
-    decidir de nuevo. Revisa qué hacer." (`role="status"`) above Qué hacer, and focus on the option chosen, else the first. So
-    "Crear un movimiento nuevo" on a row that is simply new just closes *(proposed: look again after a correction)*.
+  - **What stays:** Descripción, Categoría, Nota, Estado, Precio al contado, Categoría de intereses, Primera cuota and a workbook row's own Cuenta.
+    A value fits while one of the row's new options uses it and Rust accepts it; one the chosen option doesn't show comes back with an
+    option that does. The other row of a transfer is released as if this one were omitted.
+  - **The user sees any difference.** The answer lists the row in `askedAgain`, and the dialog stays open on it, also after "Guardar y ver la
+    siguiente", when the row still lacks something, when it does not end as marked in that save (the option or what it points to, such as
+    another transaction to join), or when something was lost. Above Qué hacer (`role="status"`) it says:
+    - "Con este cambio hay que decidir de nuevo. Revisa qué hacer." for the first two;
+    - "Con este cambio se perdió: {lista}." when something was lost, after the other text if both apply. {lista} is Rust's `lost`, in its
+      order, joined by commas and a last "y": "cómo se compartía", "la categoría", "el precio al contado", "la categoría de intereses",
+      "la primera cuota", "la cuenta".
+
+    Focus goes to the option chosen, else the first. "Cancelar" then leaves the row as the dialog shows it, because the correction is
+    already saved. So "Crear un movimiento nuevo" on a row that is simply new, with nothing lost, just closes
+    *(proposed: look again after a correction)*.
 - **Cuota** reads "3/12"; left empty, the line is a purchase like any other. A formula with no result opens the field of its column.
 
 | Reason | es-CL | en |
@@ -684,6 +692,8 @@ Strings already given in both languages above are not repeated.
 | no date | Escribe una fecha. | Enter a date. |
 | no amount | Escribe un monto. | Enter an amount. |
 | asked again after a correction | Con este cambio hay que decidir de nuevo. Revisa qué hacer. | With this change you need to decide again. Check what to do. |
+| lost in a correction | Con este cambio se perdió: {lista}. | With this change you lost: {list}. |
+| what was lost | cómo se compartía / la categoría / el precio al contado / la categoría de intereses / la primera cuota / la cuenta | how it was shared / the category / the cash price / the interest category / the first installment / the account |
 | signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |
 | private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name and columns. |
 | format remembers names | Este formato recuerda {n} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas. | This format remembers {n} names from your files. With “Household”, your partner will be able to see them, along with its name and columns. |
