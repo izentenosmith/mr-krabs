@@ -24,7 +24,7 @@ Reglas de movimientos
 │ 1  Supermercados                                          [House] Hogar       ⋯  │
 │    Descripción contiene «SUPERMERCADO» → Supermercado                            │
 │ 2  Arriendo                                    [Laptop] Solo en este Mac      ⋯  │
-│    Descripción contiene «ARRIENDO» y monto entre $400.000 y $600.000 → Arriendo  │
+│    Descripción contiene «ARRIENDO» y monto de $400.000 a $600.000 → Arriendo     │
 │ 3  Farmacia    Desactivada                                [House] Hogar       ⋯  │
 └──────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -42,7 +42,8 @@ Reglas de movimientos
 
 - One row per rule: its position, its name, its scope ("Hogar" with `House`, "Solo en este Mac" with `Laptop`), and
   below a sentence with its conditions and what it sets. A rule turned off is `text-muted-foreground` and says
-  "Desactivada".
+  "Desactivada". Conditions are joined by commas and a last "y", results by commas: "Descripción contiene «X», cuenta Visa y monto
+  de $5.000 a $20.000 → Hogar, nota «Y», estado Pendiente".
 - **Order** (pending Q-m5-design-system-2): the user orders one list; for each of category, note and status the first
   rule that matches and sets it wins. A hint above the list says "La primera regla que calza gana." The row menu has
   "Subir" and "Bajar", also ⌥↑ and ⌥↓ (as Categorías).
@@ -92,7 +93,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 "Descripción contiene «{texto}»" and the category chosen; nothing is saved until Guardar.
 
 - **In the review:** the row menu's "Crear regla…" (importar.md). Once saved, the rule is used at once on that review's rows
-  that have no category or only a suggested one, and a toast says "Regla creada. Se usó en {n} filas de esta revisión."
+  that have no category or only a suggested one, and a toast says "Regla creada. Se usó en {n} filas de esta revisión.", or only "Regla creada." when it was used on none
   *(proposed: a new rule acts on the open review)*. Rows whose category came from the file, another rule or the user do not
   change.
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
@@ -118,7 +119,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 ### Categorías recordadas
 
 - Grouped by saved format (`text-xs font-medium text-muted-foreground` caption with its scope): "«{nombre en el archivo}» →
-  {categoría}", or the savings account for the workbook. "Cambiar" (a searchable `Select` in a small dialog) and "Olvidar"
+  {categoría}", or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", with "Guardar" / "Cancelar") and "Olvidar"
   (row menu, no confirmation: next time the name is asked again). Deleting affects future imports only (DEC-505).
 
 ### Sugerencias ignoradas
@@ -152,7 +153,13 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | menu | Editar… / Subir / Bajar / Activar / Desactivar / Aplicar a movimientos… / Eliminar… | Edit… / Move up / Move down / Turn on / Turn off / Apply to transactions… / Delete… |
 | moved | {nombre}: posición {n} de {m} | {name}: position {n} of {m} |
 | old payee | Beneficiario: {nombre} (no se usa) | Payee: {name} (not used) |
-| sentence join | {condición} y {condición2} → {resultado} | {condition} and {condition2} → {result} |
+| sentence join | {condición}, {condición2} y {condición3} → {resultado}, {resultado2} | {condition}, {condition2} and {condition3} → {result}, {result2} |
+| sentence text | Descripción {operador} «{texto}» | Description {operator} “{text}” |
+| sentence one of | Descripción es una de «{texto}», «{texto2}» | Description is one of “{text}”, “{text2}” |
+| sentence amount | monto {monto} / monto de {a} a {b} | amount {amount} / amount from {a} to {b} |
+| sentence account | cuenta {cuenta} | account {account} |
+| sentence date | fecha {fecha} / fecha del {a} al {b} | date {date} / date from {a} to {b} |
+| change mapping title | Cambiar «{nombre}» | Change “{name}” |
 | sentence note | nota «{nota}» | note “{note}” |
 | sentence status | estado {estado} | status {status} |
 | delete title | ¿Eliminar «{nombre}»? | Delete “{name}”? |
@@ -205,7 +212,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | apply installments | {n} compras en cuotas no se pueden cambiar. | {n} purchases in installments can't be changed. |
 | apply note / status | Nota: {antes} → {después} / Estado: {antes} → {después} | Note: {before} → {after} / Status: {before} → {after} |
 | close | Cerrar | Close |
-| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} | More actions for {name} / Remove {value} / Allow {category} again for {text} |
+| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} / Cambiar la categoría de {nombre} | More actions for {name} / Remove {value} / Allow {category} again for {text} / Change the category of {name} |
 
 ### Copy: singular forms (n = 1)
 
@@ -234,7 +241,8 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 - **Rule dialog** opens on the first condition's value. "Agregar condición": the new row's field select. `X`: the next
   condition's field, else the previous, else "Agregar condición" (R11 a).
 - Cancelled: its opener (R11 b); from the toast in Transacciones, where focus was. Saved here: the rule's name button, by id
-  (R6). Saved from the review: the row it came from.
+  (R6). Saved from the review: the row it came from; from the toast in Transacciones, where focus was.
+- **"Cambiar" in Categorías recordadas:** cancelled or saved, that row's "Cambiar" (R11 b, R6).
 - **Subir / Bajar:** the menu closes and focus stays with the rule (R6). At either end the item is `aria-disabled`.
 - **Eliminar, Olvidar, Volver a permitir:** the next row, else the previous, else "Nueva regla" when shown, else the page title
   (R6, R11). Eliminar cancelled: the row's menu button.

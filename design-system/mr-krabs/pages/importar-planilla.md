@@ -26,7 +26,7 @@ Presupuestos para   (•) Hogar  ( ) Personal
                               [Cancelar] [Continuar]
 ```
 
-"Continuar" (primary) calls `import_workbook_stage` and opens `/import/{batchId}/workbook`:
+"Continuar" (primary) calls `import_workbook_stage`, sends the budgets' scope with `import_workbook_update` and opens `/import/{batchId}/workbook`:
 
 ```
 Planilla 2026                                             ⋯  [Revisar movimientos]
@@ -45,6 +45,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 ┌ Saldos ──────────────────────────────────────────────────────────────────────┐
 │ Cuenta              Saldo inicial antes   Saldo inicial después   Saldo hoy  │
 │ Cuenta corriente               $500.000              $1.840.000   $1.250.000 │
+│                              1 nov 2026              1 ene 2026              │
 │ El saldo de hoy no cambia: se ajusta el saldo inicial.                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ Presupuestos ─────────────────────────────────────── Hogar ──────────────────┐
@@ -62,8 +63,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   accounts in the base currency, "Por cobrar" excluded. "Presupuestos para" is one scope for the whole file,
   Hogar preset (DEC-503). An empty Año says "Escribe un año."; no account chosen, "Elige una cuenta."; no accounts at all,
   importar.md's "Crea una cuenta para importar.". The account and the budgets' scope can be changed later from the page's
-  "Más acciones" → "Cambiar cuenta o ámbito…"; "Cambiar año…" asks for the file again (importar.md, "Reading an open review
-  again").
+  "Más acciones" → "Cambiar cuenta o ámbito…", this same dialog without Año, titled "Cuenta y ámbito", with "Guardar"; "Cambiar año…" asks for the
+  year and the file (importar.md, "Reading an open review again").
 - **Header row:** title "Planilla {año}", the actions menu (those two and "Descartar…"), and the primary
   "Revisar movimientos", `aria-disabled` while a row has no target and either has movements in a ticked month or has
   planned amounts, described by the visible line "Falta {n} fila por asociar.".
@@ -77,7 +78,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   Ahorro) is preset by Rust and can be changed (FR-IM-06). **Va a** is a category of that kind (DEC-55 groups, with
   "Crear categoría…" as in importar.md) or, for Ahorro, a savings or investment account: those rows become
   transfers from the row's account and never expenses. What is chosen is remembered for next year's file, in a saved
-  format named "Planilla del hogar" that Importar lists with the others. It starts as "Hogar", or as "Solo en este Mac" when
+  format named "Planilla del hogar" that Importar lists with the others *(proposed: the workbook is a saved format)*. It starts as "Hogar", or as "Solo en este Mac" when
   Cuenta por defecto is personal (DEC-504 Q11), and its scope is changed there.
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
@@ -125,8 +126,9 @@ importar.md's, with these differences:
   to this page. Nothing decided in the review is lost by going back unless a change here removes those rows.
 - The table adds the account to Descripción's second line when it is not the default one, and the row dialog has "Cuenta" for a
   new transaction, so one movement can go to another account than its label's (DEC-503). Its duplicates are looked for again.
-- There is no closing balance to compare; the opening-balance notice takes its place.
-- The primary reads "Importar {n} movimientos y {m} presupuestos", or without the part that is zero.
+- There is no closing balance to compare, and no notice about rows before the opening balance; the opening-balance notice takes its place.
+- The primary reads "Importar {n} movimientos y {m} presupuestos", or without the part that is zero. The toast does the same: "Se
+  importaron {n} movimientos y {m} presupuestos" or "Se importaron {m} presupuestos".
 - In Importar's history the counts add "{n} presupuestos"; the period is the year.
 - **Undo** (importar.md's preview) adds the lines "{n} saldos iniciales vuelven a como estaban, salvo los que cambiaste después."
   and "{n} presupuestos
@@ -198,6 +200,9 @@ before Commit (DEC-503).
 | months covered | {n} meses | {n} months |
 | commit both | Importar {n} movimientos y {m} presupuestos | Import {n} transactions and {m} budgets |
 | commit budgets only | Importar {m} presupuestos | Import {m} budgets |
+| imported both | Se importaron {n} movimientos y {m} presupuestos | {n} transactions and {m} budgets imported |
+| imported budgets only | Se importaron {m} presupuestos | {m} budgets imported |
+| setup title | Cuenta y ámbito | Account and scope |
 | history budgets | {n} presupuestos | {n} budgets |
 | undo balances | {n} saldos iniciales vuelven a como estaban, salvo los que cambiaste después. | {n} opening balances go back to how they were, except those you changed later. |
 | undo budgets | {n} presupuestos vuelven a como estaban, salvo los que cambiaste después. | {n} budgets go back to how they were, except those you changed later. |
@@ -213,7 +218,8 @@ before Commit (DEC-503).
 | budgets filled | {n} monto llena un mes vacío. | {n} amount fills an empty month. |
 | budgets conflicts | {n} ya tiene un presupuesto: | {n} already has a budget: |
 | months covered | {n} mes | {n} month |
-| commit, each part | {n} movimiento / {m} presupuesto | {n} transaction / {m} budget |
+| commit and imported, each part | {n} movimiento / {m} presupuesto | {n} transaction / {m} budget |
+| imported budgets only | Se importó {m} presupuesto | {m} budget imported |
 | history budgets | {n} presupuesto | {n} budget |
 | undo balances | {n} saldo inicial vuelve a como estaba, salvo que lo cambiaras después. | {n} opening balance goes back to how it was, unless you changed it later. |
 | undo budgets | {n} presupuesto vuelve a como estaba, salvo que lo cambiaras después. | {n} budget goes back to how it was, unless you changed it later. |
@@ -238,7 +244,8 @@ before Commit (DEC-503).
 - "Revisar movimientos" is `aria-disabled` while rows are missing; pressing it then moves focus to the Va a
   of the first unmatched row that blocks.
 - A card that goes away after a refetch while it had focus: the page title (R11 d).
-- "Cambiar cuenta o ámbito…" and "Cambiar año…" cancelled: the actions menu button (R11 b); saved: the page title.
+- "Cambiar cuenta o ámbito…" opens on Cuenta por defecto. It and "Cambiar año…" cancelled: the actions menu button (R11 b);
+  saved: the page title.
 
 ## Scrolling
 

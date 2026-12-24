@@ -24,7 +24,7 @@ flowchart LR
 ### Stages
 1. **Detect** — by extension and magic bytes; a CSV or XLSX is then recognised by its header against the saved profiles, never by bank (DEC-501). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
 2. **Extract**
-   - *Mapping* (CSV/XLSX via `csv`, `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category), date format (`dd/mm/yyyy`), thousands separator (`.`), decimal separator (`,`), skip rows. Works for any transaction table, not only bank exports.
+   - *Mapping* (CSV/XLSX via `csv`, `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
    - *Built-in PDF* (`pdf-extract`/`lopdf` text layer): per-bank parsers with golden-file tests. Initial targets are decided by which banks the household uses.
    - *AI* (optional): see below.
@@ -42,7 +42,7 @@ Imported files are untrusted input.
 | Rule | Value |
 |---|---|
 | Formats | CSV and XLSX, through one mapping engine with user-made profiles and no bank-specific code (DEC-501). `.xls` is not read. |
-| Limits | 10 MB per file, 100 MB unpacked, 20,000 rows; checked before the content is held in memory |
+| Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows are counted as they are read |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
 | Refused | Damaged, password-protected, or content that does not match the file type |
@@ -56,7 +56,7 @@ Imported files are untrusted input.
 
 | Situation | Preselected |
 |---|---|
-| The line was already imported | Skip |
+| The line was already imported | Skip. A line omitted that time comes back as new *(proposed: recover an omitted line)* |
 | One candidate at 80 or more | Merge |
 | Below 80, or several candidates | Nothing: the user chooses before Commit |
 | No candidate | New |
@@ -78,7 +78,7 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 ## Owner, sharing and what syncs
 
 - The owner comes from the account. Rows start unshared; selected ones can be shared during the review (DEC-502).
-- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". The record of each import follows its account's privacy. Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
+- Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". The record of each import is sent only when every account it wrote to is fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
 ## The household workbook (DEC-503)
 
@@ -95,6 +95,7 @@ All or nothing, after a preview, on the Mac that made the import:
 | Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
 | Opening balances and budgets | Go back, unless they changed since |
+| A recurring item it marked paid | Unpaid again, unless it was paid or skipped later |
 | Categories, profiles and rules made along the way | Stay |
 
 The same file can be imported again afterwards.
@@ -144,7 +145,7 @@ pub trait StatementExtractor: Send + Sync {
 ```
 
 - Amounts are **strings** — parsed by Rust; the model never does arithmetic that we trust.
-- Rust then runs the same **Validate** step: if extracted movements don't reconcile with the statement totals, the batch is flagged and every row is marked `issues: ["totals_mismatch"]`.
+- Rust then checks the totals, which is stricter than the **Validate** step of a CSV or XLSX (ADR-0006): if extracted movements don't reconcile with the statement totals, the batch is flagged and every row is marked `issues: ["totals_mismatch"]`.
 - Each row stores `confidence` and the batch stores `extractor = 'ai'` and `ai_provider` for auditability.
 - The AI **never** writes to the ledger and never sees the existing ledger (no category history is sent unless the user enables "send category list for suggestions", which sends only category names).
 

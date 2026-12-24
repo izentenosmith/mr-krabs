@@ -252,24 +252,24 @@ already holds these tables; M3 adds one column (`account.system_role`).
 
 ## Import and rules (M5)
 
-One migration (C0). "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
+One migration, C0's; until it lands, `payee_rule` and the first import tables are what exists. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
 
 | Table | | Holds |
 |---|---|---|
-| `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, whose rows are carried over. A rule has a name, stage, priority, on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
+| `rule`, `rule_condition`, `rule_action` | synced by scope | Replace `payee_rule`, whose rows are carried over. A rule has a name, stage and priority (how they order rules is pending Q-m5-design-system-2), on/off and a scope: `household` ("Hogar") or `device` ("Solo en este Mac"). Conditions all have to hold; amounts compare without sign. A payee carried from `payee_rule` stays stored and is not run (DEC-503) |
 | `import_profile` | synced by scope | How to read a file: column mapping and the header that recognises it |
 | `import_category_mapping` | synced with its profile | A name in the file → a category, or an account for a workbook savings label |
-| `import_batch` | synced; follows its account's privacy | One import: file name and hash, period, counts, when it was committed and undone (new, merged, skipped and budgets) |
+| `import_batch` | synced from Commit on, by the accounts it wrote to ([docs/05](05-sync.md#visibility-filtering)) | One import: file name and hash, period, counts (new, merged, skipped and budgets), when it was committed and undone. Under review or discarded, it is not in the change log |
 | `import_batch_local` | local | What only the importing Mac knows: the workbook's year and budget scope, and the HLC at Commit; a transaction stamped after it was edited since. No row means the import was made elsewhere and cannot be undone here |
-| `import_row`, `import_row_share` | local | The staged rows, each with its decision, and their splits. Commit clears their text and keeps a hash of the line, the decision and the links, which is how a line already imported is recognised |
+| `import_row`, `import_row_share` | local | The staged rows, each with its decision, and their splits. Commit clears their text and keeps a hash of the line, the decision and the links, which is how a line already imported is recognised. A line that was omitted does not count as imported |
 | `import_row_candidate` | local | Possible matches with their score and kind: duplicate, recorded transfer, convertible transaction, staged row, installment, recurring item |
 | `import_month`, `import_budget_row` | local | The workbook's months and planned amounts; planned savings are kept apart and never imported |
-| `import_change` | local | What an import changed on data that already existed: one row per field with its old and new value (`op` = `updated`), or per leg or link it added there (`created`). Rows of one `unit` go back together or not at all, last unit first, and only if every value is still the one the import left (DEC-502) |
+| `import_change` | local | What an import changed outside its own transactions: one row per field with its old and new value (`op` = `updated`), or per row it added there, such as a leg or a missing opening balance (`created`). Rows of one `unit` go back together or not at all, last unit first, and only if every value is still the one the import left (DEC-502) |
 | `ignored_suggestion` | local | Suggestions the user does not want again (DEC-503) |
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.
-- Entries by `entry_date` for period scans; `fingerprint` for dedup; `import_batch_id` for undo.
+- Entries by `entry_date` for period scans; `fingerprint` for identical text (duplicates are matched by DEC-501's rule, not by it); `import_batch_id` for undo.
 - `change_log(device_id, hlc)` for "send me everything after X from device D".
 - Expected scale: ~5 000 entries/year/household → 100k postings over 10 years; full scans in Rust are well under 100 ms.
 

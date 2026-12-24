@@ -675,7 +675,7 @@ Monto         [     12.000] CLP
   Compartir para guardar." (the form's shape check; Rust refuses it as well).
 - **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
 - **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
-  vuelve a quedar pendiente." shows under the switch before Guardar.
+  vuelve a quedar pendiente." shows under the switch before Guardar *(proposed: a refund frees its recurring item)*.
 - **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
   form, as every hidden field (M4 above).
 - **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared
