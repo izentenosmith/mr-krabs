@@ -1226,14 +1226,15 @@ async fn e1_c13_nothing_sensitive_is_logged() {
         refused.to_str().unwrap(),
         "x.txt",
         "Descripción secreta E1",
-        "45991",
-        "45.991",
+        "7316249",
+        "7.316.249",
         "1000000",
     ];
     secrets.extend(paths.lines());
     assert!(paths.lines().count() >= 2, "the child's paths: {paths:?}");
     for secret in secrets {
-        assert!(!text.contains(secret), "{secret:?} was logged:\n{text}");
+        let hits: Vec<&str> = text.lines().filter(|l| l.contains(secret)).collect();
+        assert!(hits.is_empty(), "{secret:?} was logged: {hits:#?}");
     }
 }
 
@@ -1244,13 +1245,14 @@ async fn c13_log_scenario(out: PathBuf) {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
+        .without_time()
         .with_writer(Mutex::new(file))
         .init();
     let h = Household::new("c13").await;
     h.expense(
         &h.checking,
         &h.food,
-        clp("45.991"),
+        clp("7.316.249"),
         "2026-11-03",
         "Descripción secreta E1",
     )
@@ -1289,6 +1291,55 @@ fn e1_c14_the_shell_grants_dialog_save_and_nothing_else_new() {
         permissions,
         ["core:default", "dialog:allow-open", "dialog:allow-save"]
     );
+}
+
+/// JRN-900 (DEC-904; B1 and E1, owned by E1 as the slice merged last): over HTTP on a
+/// file-backed DB, a household's month → a backup with a passphrase → a change → a restore →
+/// the data is back and the pre-restore copy exists → the export is the golden file.
+#[tokio::test]
+async fn jrn900_backup_restore_then_export_matches_the_golden_file() {
+    let h = Household::new("jrn900").await;
+    h.month().await;
+    let all = json!({ "view": "combined" });
+    let before = list_all(&h.app, &all).await;
+    let folder = h.out("respaldos");
+    std::fs::create_dir_all(&folder).unwrap();
+    let passphrase = "frase de prueba jrn900";
+    let made = post(
+        &h.app,
+        "backup_create",
+        json!({ "input": { "folder": folder.display().to_string(), "passphrase": passphrase } }),
+    )
+    .await;
+    let file = folder.join(str_of(&made, "fileName"));
+
+    h.expense(
+        &h.checking,
+        &h.food,
+        clp("3.000"),
+        "2026-11-15",
+        "Después del respaldo",
+    )
+    .await;
+    assert_ne!(list_all(&h.app, &all).await, before);
+    // The changed data exports something else: the golden file below proves the restore.
+    let changed = h.out("antes-de-restaurar.csv");
+    export_ok(&h.app, all.clone(), &changed).await;
+    assert_ne!(std::fs::read_to_string(&changed).unwrap(), GOLDEN_ALL);
+
+    let restored = post(
+        &h.app,
+        "backup_restore",
+        json!({ "input": { "path": file.display().to_string(), "passphrase": passphrase } }),
+    )
+    .await;
+    assert_eq!(list_all(&h.app, &all).await, before, "the data is back");
+    let pre = str_of(&restored, "preRestoreFileName");
+    assert!(h.dir.join(pre).is_file(), "no pre-restore copy {pre:?}");
+
+    let path = h.out("despues-de-restaurar.csv");
+    assert_eq!(export_ok(&h.app, all, &path).await, 5);
+    assert_golden(&path, GOLDEN_ALL);
 }
 
 /// Journey (REQ-906 step 1): a household's month, filtered by account, exported over HTTP
