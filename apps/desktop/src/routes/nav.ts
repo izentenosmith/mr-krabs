@@ -3,6 +3,7 @@ import {
   CalendarDays,
   Coins,
   FolderTree,
+  HandCoins,
   Landmark,
   LayoutDashboard,
   Repeat,
@@ -32,5 +33,6 @@ export const navItems: NavItem[] = [
   { to: "/categories", labelKey: "shell.categories", icon: FolderTree },
   { to: "/recurring", labelKey: "shell.recurring", icon: Repeat },
   { to: "/net-worth", labelKey: "shell.netWorth", icon: Landmark },
+  { to: "/settle-up", labelKey: "shell.settleUp", icon: HandCoins },
   { to: "/rates", labelKey: "shell.rates", icon: Coins },
 ];

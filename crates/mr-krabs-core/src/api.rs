@@ -14,6 +14,9 @@ use mrk_money::{Money, format_es_cl};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod import;
+pub use import::*;
+
 // ───────────────────────────── errors ─────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -31,6 +34,18 @@ pub enum ErrorCode {
     /// The change collides with existing state (e.g. editing a reconciled leg).
     Conflict,
     Internal,
+    /// A backup did not decrypt: a wrong passphrase or a damaged file, indistinguishable by
+    /// design (DEC-903 Q7).
+    BackupPassphrase,
+    /// A backup from a newer app: a newer format or schema (DEC-903 Q7).
+    BackupTooNew,
+    /// Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7).
+    BackupInvalid,
+    /// A file that can't be imported; the reason is in `fields.file`, never in the message
+    /// (DEC-504 Q12).
+    ImportParse,
+    /// The user stopped the import: nothing was written.
+    ImportCancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -800,6 +815,30 @@ pub enum NewTxInput {
     /// `tx_create` builds it; `tx_update` refuses it, and any edit of a saved one, with
     /// `VALIDATION`.
     FxExchange(FxExchangeInput),
+    /// Money back into an account against an expense category (DEC-501 Q1).
+    Refund(RefundInput),
+}
+
+impl std::fmt::Debug for RefundInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RefundInput { .. }")
+    }
+}
+
+/// A refund: it lowers its category's spending. Never shared or attributed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefundInput {
+    pub account_id: String,
+    /// An expense category.
+    pub category_id: String,
+    /// Positive amount as typed.
+    pub amount: MoneyInput,
+    pub date: String,
+    #[specta(optional)]
+    pub description: Option<String>,
+    #[specta(optional)]
+    pub memo: Option<String>,
 }
 
 /// Sets or clears the recurring rule an entry pays (DEC-103 Q7). `recurringLink` omitted or
@@ -936,6 +975,8 @@ pub enum TxKind {
     Income,
     Transfer,
     OpeningBalance,
+    /// Money back against an expense category (DEC-501 Q1).
+    Refund,
 }
 
 /// Status of an account leg (ADR-0009); a reconciled leg can't be edited (`CONFLICT`).
@@ -2044,6 +2085,57 @@ pub struct ReimbursementInput {
     pub date: String,
     #[specta(optional)]
     pub description: Option<String>,
+}
+
+// ───────────────────────────── M9: backup and restore ─────────────────────────────
+
+/// `backup_create`: the folder the user picked and the passphrase typed twice (DEC-902 Q4,
+/// DEC-907). `Debug` shows neither: they are never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCreateInput {
+    pub folder: String,
+    pub passphrase: String,
+}
+
+impl std::fmt::Debug for BackupCreateInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupCreateInput { .. }")
+    }
+}
+
+/// A backup written into the folder: its file name only, never the folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    pub file_name: String,
+    pub schema_version: u32,
+    pub app_version: String,
+}
+
+/// `backup_restore`: the backup file the user picked and its passphrase. `Debug` shows
+/// neither.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreInput {
+    pub path: String,
+    pub passphrase: String,
+}
+
+impl std::fmt::Debug for BackupRestoreInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupRestoreInput { .. }")
+    }
+}
+
+/// A finished restore: the schema the backup had, the schema now, and the name of the copy of
+/// the replaced data kept in the app's folder (DEC-903 Q7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreDto {
+    pub backup_schema_version: u32,
+    pub schema_version: u32,
+    pub pre_restore_file_name: String,
 }
 
 #[cfg(test)]

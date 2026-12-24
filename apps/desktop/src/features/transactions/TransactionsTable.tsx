@@ -2,12 +2,14 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { useTranslation } from "react-i18next";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ArrowLeftRight, Check, CircleCheck, Clock, Users } from "lucide-react";
+import { ArrowLeftRight, Check, CircleCheck, Clock, HandCoins, Users } from "lucide-react";
 import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-client";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
+
+import { isSettleEntry, reimbursedParticipantId, settleDescription } from "./settlement";
 
 export interface TransactionsTableProps {
   rows: TxRowDto[];
@@ -19,6 +21,8 @@ export interface TransactionsTableProps {
   members?: MemberDto[];
   /** Mío: a shared row adds "mi parte {display}" under its full amount (DEC-207). */
   showMyShare?: boolean;
+  /** A friend's name by id, for a reimbursement row without a description (DEC-242). */
+  participantName?: (id: string) => string | undefined;
 }
 
 const NO_MEMBERS: MemberDto[] = [];
@@ -26,6 +30,8 @@ const NO_MEMBERS: MemberDto[] = [];
 const MembersContext = createContext<MemberDto[]>(NO_MEMBERS);
 
 const ShowMyShare = createContext(false);
+/** Names a friend by id, for a reimbursement Rust sent without a description (DEC-242). */
+const ParticipantName = createContext<(id: string) => string | undefined>(() => undefined);
 
 const ROW_HEIGHT = 36; // MASTER §4: table rows 36px.
 
@@ -48,10 +54,12 @@ function CategoryCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
   if (row.kind === "opening_balance") return <>{t("tx.openingBalance")}</>;
   if (row.kind === "transfer") {
+    // A settlement or a friend's reimbursement: HandCoins instead of ⇄ (transactions.md, DEC-242).
+    const Icon = isSettleEntry(row) ? HandCoins : ArrowLeftRight;
     return (
       // A flex box that can shrink below its content, so a long counterpart ends in "…" (X-213).
       <span className="text-muted-foreground flex min-w-0 items-center gap-1">
-        <ArrowLeftRight aria-hidden className="size-3.5" />
+        <Icon aria-hidden className="size-3.5" />
         <span className="sr-only">{t("tx.transferTo")}</span>
         <CutText label={t("tx.col.category")}>{row.counterAccountName ?? ""}</CutText>
       </span>
@@ -100,6 +108,8 @@ const AMOUNT_TONE: Record<TxKind, string> = {
   income: "text-success",
   transfer: "text-muted-foreground",
   opening_balance: "text-foreground",
+  // It lowers an expense, so it is not income's green (DEC-501 Q1).
+  refund: "text-foreground",
 };
 
 /**
@@ -140,11 +150,16 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
   const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
   const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
+  // A settlement or reimbursement Rust sent without a description reads its UI default (DEC-242, Q-4).
+  const nameOf = useContext(ParticipantName);
+  const friend = reimbursedParticipantId(row);
+  const participant = row.description === "" && friend ? nameOf(friend) : undefined;
+  const description = settleDescription(t, row.description, { settlement: row.isSettlement, participant });
   // Only the description gives way: it truncates with its full text as a tooltip, and the marks
   // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (
     <span className="flex min-w-0 items-center">
-      <CutText label={t("tx.col.description")}>{row.description}</CutText>
+      <CutText label={t("tx.col.description")}>{description}</CutText>
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
@@ -209,6 +224,8 @@ const GRID =
 /** The amount cell's horizontal padding (`px-2`), in px. */
 const AMOUNT_CELL_PADDING = 16;
 
+const noName = () => undefined;
+
 /** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
 export function TransactionsTable({
   rows,
@@ -218,6 +235,7 @@ export function TransactionsTable({
   onOpen,
   members = NO_MEMBERS,
   showMyShare = false,
+  participantName = noName,
 }: TransactionsTableProps) {
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
   const modelRows = table.getRowModel().rows;
@@ -283,6 +301,7 @@ export function TransactionsTable({
   return (
     <MembersContext.Provider value={members}>
     <ShowMyShare.Provider value={showMyShare}>
+    <ParticipantName.Provider value={participantName}>
     <div className="bg-card rounded-lg border">
       <table
         role="table"
@@ -363,6 +382,7 @@ export function TransactionsTable({
         </tbody>
       </table>
     </div>
+    </ParticipantName.Provider>
     </ShowMyShare.Provider>
     </MembersContext.Provider>
   );

@@ -14,6 +14,8 @@ import { newRowKey, orderedRows, partMessage, partOf, splitText, type SplitRow, 
 import type { LivePreview } from "./useLivePreview";
 
 const MODES: ShareMode[] = ["equal", "percent", "fixed"];
+/** A recurring rule's modes: weights only, never fixed amounts (pages/recurring.md "Split rules"). */
+const WEIGHT_MODES: ShareMode[] = ["equal", "percent"];
 /** Up to this many rows the region has no scroll of its own (transactions.md Scrolling). */
 const ROWS_BEFORE_SCROLL = 6;
 
@@ -40,6 +42,11 @@ export interface SplitEditorProps {
   rowErrors?: Record<string, string>;
   /** Bumped by a refused save: focus goes to the first refused row's input (transactions.md Focus). */
   focusError?: number;
+  /**
+   * A recurring rule's weights (pages/recurring.md "Split rules"): Partes iguales and Porcentaje
+   * only, no amount column and no remainder line — the weights note instead.
+   */
+  weightsOnly?: boolean;
 }
 
 /**
@@ -48,8 +55,19 @@ export interface SplitEditorProps {
  * are Rust's `display` strings; R1's rule editor mounts it too (DEC-202 Q8).
  */
 export function SplitEditor(props: SplitEditorProps) {
-  const { state, onChange, members, participants, payerId, currency, noPreview, stored, rowErrors = {}, focusError } =
-    props;
+  const {
+    state,
+    onChange,
+    members,
+    participants,
+    payerId,
+    currency,
+    noPreview,
+    stored,
+    rowErrors = {},
+    focusError,
+    weightsOnly = false,
+  } = props;
   const { t } = useTranslation();
   const rows = orderedRows(state.rows, payerId);
   const rowEls = useRef(new Map<string, HTMLDivElement>());
@@ -135,7 +153,7 @@ export function SplitEditor(props: SplitEditorProps) {
         onValueChange={(v) => setMode(v as ShareMode)}
         className="w-full"
       >
-        {MODES.map((m) => (
+        {(weightsOnly ? WEIGHT_MODES : MODES).map((m) => (
           <ToggleGroupItem key={m} value={m} className="flex-1">
             {t(`tx.split.${m}`)}
           </ToggleGroupItem>
@@ -224,7 +242,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 />
               </div>
             )}
-            <span className="w-24 shrink-0 text-right tabular-nums">{amountOf(r)}</span>
+            {!weightsOnly && <span className="w-24 shrink-0 text-right tabular-nums">{amountOf(r)}</span>}
             {!r.memberId && (
               <Button
                 type="button"
@@ -253,7 +271,11 @@ export function SplitEditor(props: SplitEditorProps) {
         {t("tx.split.add")}
       </Button>
 
-      {!noPreview && <RemainderLine {...props} />}
+      {weightsOnly ? (
+        <p className="text-muted-foreground text-sm">{t("recurring.editor.split.weightsNote")}</p>
+      ) : (
+        !noPreview && <RemainderLine {...props} />
+      )}
     </div>
   );
 }
