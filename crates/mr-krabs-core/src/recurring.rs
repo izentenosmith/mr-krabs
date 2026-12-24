@@ -28,7 +28,7 @@ use crate::api::{
     RecurringPostInput, RecurringRuleDto, RecurringRuleInput, RecurringSuggestionDto,
     RecurringTemplateDto, RecurringTemplateInput, RuleSharePartDto, RuleSplitDto, ShareMode,
     SplitInput, TemplateCategoryDto, TemplateCategoryInput, TemplateTransferDto,
-    TemplateTransferInput, TransferInput, TxDetailDto, TxRowDto,
+    TemplateTransferInput, TransferInput, TxDetailDto, TxKind, TxRowDto,
 };
 use crate::shares::{RuleWeights, posting_split, split_error};
 use crate::support::{
@@ -994,7 +994,8 @@ impl App {
             && signature_of(&postings) == rule.signature())
     }
 
-    /// A live, unlinked, regular two-leg expense or income, as detection reads it.
+    /// A live, unlinked, regular two-leg expense or income, as detection reads it. A refund is
+    /// neither: money back every month is not a bill (N-522).
     fn detectable(
         &self,
         entry: &EntryRow,
@@ -1009,6 +1010,9 @@ impl App {
             (Leg::Category(cat), Leg::Account(acc)) => (acc, (cat, &a.posting.amount)),
             _ => return Ok(None),
         };
+        if self.kind_of(entry, legs)? == TxKind::Refund {
+            return Ok(None);
+        }
         let Some(amount) = category.1.minor.checked_abs() else {
             return Ok(None);
         };
