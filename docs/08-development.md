@@ -60,7 +60,7 @@ pnpm lint && pnpm typecheck && pnpm test
 
 ## When CI's `desktop` job gets no runner
 
-`desktop` compiles the Tauri shell on a free GitHub macOS runner. When none is free, GitHub cancels the job after 15 minutes with **0 steps** run and the annotation "The job was not acquired by Runner of type hosted". That says nothing about the code; `desktop-linux` still compiled the shell, except for its macOS-only dependencies. Re-run it once (`gh run rerun <run-id> --failed`); if it is cancelled again, ask the owner.
+`desktop` compiles the Tauri shell for Apple silicon on a free GitHub Intel macOS runner (the arm64 ones are the scarce ones). When none is free, GitHub cancels the job after 15 minutes with **0 steps** run and the annotation "The job was not acquired by Runner of type hosted". That says nothing about the code; `desktop-linux` still compiled the shell, except for its macOS-only dependencies. Re-run it once (`gh run rerun <run-id> --failed`); if it is cancelled again, ask the owner.
 
 The same check runs on any Mac with the native prerequisites above, from the root of a clean checkout of the PR's head:
 
