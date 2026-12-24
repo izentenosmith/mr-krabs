@@ -564,7 +564,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     items: [
       { type: "occurrence", ...occ(rule(), "2026-11-05", { overdue: true }) },
       { type: "occurrence", ...occ(salary, "2026-12-20", { windowEnd: "2026-12-25" }) },
-      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$500.000"), leftToPay: money("$412.300") },
+      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$500.000"), leftToPay: money("$412.300"), overdue: false },
       {
         type: "installment",
         date: "2026-12-15",
@@ -606,6 +606,21 @@ describe("Resumen 'Próximos' (AC10)", () => {
     const row = (await within(card).findByRole("link", { name: "Visa Banco — pago" })).closest("li")!;
     expect(within(row).getByText("$412.300")).toBeInTheDocument();
     expect(within(card).queryByText("$500.000")).not.toBeInTheDocument();
+  });
+
+  it("X-116: a card's overdue debt is its own row, marked Atrasado, beside its next payment", async () => {
+    const dto = upcoming(0);
+    const next = dto.items.find((i) => i.type === "card_due")!;
+    dto.items = [{ ...next, date: "2026-11-15", billed: money("$90.000"), leftToPay: money("$80.000"), overdue: true }, next];
+    api.report.upcoming.mockResolvedValue(dto);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const rows = (await within(card).findAllByRole("link", { name: "Visa Banco — pago" })).map((l) => l.closest("li")!);
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).getByText("Atrasado")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("$80.000")).toBeInTheDocument();
+    expect(within(rows[1]!).queryByText("Atrasado")).not.toBeInTheDocument();
+    expect(within(rows[1]!).getByText("$412.300")).toBeInTheDocument();
   });
 
   it("not available (P1 not merged): the Hourglass block in the card; empty: its line", async () => {

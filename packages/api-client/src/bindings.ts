@@ -2516,8 +2516,12 @@ export type UnpaidRecurringDto = {
 	names: string[],
 };
 
-/**  A card's next due date, what it bills and what is left to pay of it. */
+/**
+ *  A card's payment: the next one due, or what is overdue. A card can have one of each; their
+ *  `leftToPay` add up to everything unpaid of the statements up to the next one (X-116).
+ */
 export type UpcomingCardDueDto = {
+	/**  The statement's due date; for an overdue payment, the oldest unpaid statement's. */
 	date: string,
 	accountId: string,
 	accountName: string,
@@ -2526,14 +2530,15 @@ export type UpcomingCardDueDto = {
 	 *  itself while that card is archived (X-119).
 	 */
 	cardId: string,
-	/**  The cycle's billed amount, as in `CardCycleDto`. */
+	/**  What the statement due on `date` bills, as in `CardCycleDto`. */
 	billed: MoneyDto,
 	/**
-	 *  The item's amount: everything unpaid on the card's statements up to and including this
-	 *  one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
-	 *  unpaid. Listed only while it is above 0.
+	 *  The item's amount after the payments up to today, always above 0. Next payment: what is
+	 *  left of that statement alone. Overdue: what is left of every statement past its due date.
 	 */
 	leftToPay: MoneyDto,
+	/**  Its due date has passed. Listed whatever the horizon. */
+	overdue: boolean,
 };
 
 /**

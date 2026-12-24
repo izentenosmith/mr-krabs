@@ -1649,22 +1649,25 @@ pub struct UpcomingInstallmentDto {
     pub payment_listed: bool,
 }
 
-/// A card's next due date, what it bills and what is left to pay of it.
+/// A card's payment: the next one due, or what is overdue. A card can have one of each; their
+/// `leftToPay` add up to everything unpaid of the statements up to the next one (X-116).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingCardDueDto {
+    /// The statement's due date; for an overdue payment, the oldest unpaid statement's.
     pub date: String,
     pub account_id: String,
     pub account_name: String,
     /// The card page it opens: the CLP card for a linked USD section (X-102), or the section
     /// itself while that card is archived (X-119).
     pub card_id: String,
-    /// The cycle's billed amount, as in `CardCycleDto`.
+    /// What the statement due on `date` bills, as in `CardCycleDto`.
     pub billed: MoneyDto,
-    /// The item's amount: everything unpaid on the card's statements up to and including this
-    /// one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
-    /// unpaid. Listed only while it is above 0.
+    /// The item's amount after the payments up to today, always above 0. Next payment: what is
+    /// left of that statement alone. Overdue: what is left of every statement past its due date.
     pub left_to_pay: MoneyDto,
+    /// Its due date has passed. Listed whatever the horizon.
+    pub overdue: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -3626,6 +3629,7 @@ mod tests {
                     card_id: "card".into(),
                     billed: money("350000", "$350.000"),
                     left_to_pay: money("300000", "$300.000"),
+                    overdue: false,
                 }),
             ],
             excluded: vec![ExcludedDto {
@@ -3649,7 +3653,7 @@ mod tests {
                 {
                     "type": "card_due", "date": "2026-12-05", "accountId": "card",
                     "accountName": "Visa", "cardId": "card", "billed": m("350000", "$350.000"),
-                    "leftToPay": m("300000", "$300.000")
+                    "leftToPay": m("300000", "$300.000"), "overdue": false
                 }
             ],
             "excluded": [{ "currency": "USD", "count": 1 }],
