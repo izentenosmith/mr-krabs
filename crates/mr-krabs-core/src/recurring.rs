@@ -865,17 +865,20 @@ impl App {
             .collect()
     }
 
-    /// What every live entry linked to a live rule paid, by entry.
-    pub(crate) fn paid_items(&self) -> Result<HashMap<String, PaidItem>, ApiError> {
+    /// The date of every live entry linked to a live rule and what it paid, by entry. One whose
+    /// date can't be read is left out.
+    pub(crate) fn paid_items(&self) -> Result<HashMap<String, (Date, PaidItem)>, ApiError> {
         let mut paid = HashMap::new();
         for rule in self.live_rules()? {
             for entry in self.store.entries_paying(&rule.row.id)? {
-                let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
+                let Ok(date) = entry.entry_date.parse() else {
+                    continue;
+                };
                 let item = PaidItem {
                     occurrence_date: rule.occurrence_paid_on(date),
                     window_days: rule.window(),
                 };
-                paid.insert(entry.id, item);
+                paid.insert(entry.id, (date, item));
             }
         }
         Ok(paid)

@@ -64,19 +64,29 @@ impl App {
             .collect();
         let earlier = self.earlier_results(&keys)?;
         // The transactions that lines already imported stand for, a workbook's included: they are
-        // not free for the next identical line.
-        let mut accounted = HashSet::new();
+        // not free for the next identical line of the same review.
+        let mut accounted: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
         for (line, key) in lines.iter_mut().zip(&keys) {
             let Some(all) = earlier.get(key) else {
                 continue;
             };
             let results: Vec<EarlierLine> = all.iter().map(earlier_result).collect();
             line.seen = seen_before(&results);
+            // The user brought it back: it doesn't stand for that transaction any more.
+            if line.held.is_some() {
+                continue;
+            }
             let kept = all
                 .iter()
                 .filter(|row| earlier_result(row) == EarlierLine::Kept);
             let entries = kept.filter_map(|row| row.live_entry_id.clone());
-            accounted.extend(entries.map(|entry| (entry, line.account_id.clone())));
+            for entry in entries {
+                let side = (entry, line.account_id.clone());
+                accounted
+                    .entry(side)
+                    .or_default()
+                    .insert(line.batch_id.clone());
+            }
         }
         let of_row: HashMap<String, (String, Option<Seen>)> = lines
             .iter()
@@ -232,13 +242,13 @@ impl App {
     }
 
     /// The live entries dated around the lines, and the earlier ones that paid a recurring item
-    /// whose window was still open around them (DEC-525). `used` are the sides, by
-    /// entry and account, that lines under review already account for.
+    /// whose window was still open around them (DEC-525). `used_in` are the reviews whose lines
+    /// already account for a side, by entry and account.
     fn entries_around(
         &self,
         lines: &[Line],
         accounts: &BTreeMap<String, AccountFacts>,
-        mut used: HashSet<(String, String)>,
+        mut used_in: HashMap<(String, String), BTreeSet<String>>,
     ) -> Result<Vec<RecordedEntry>, ApiError> {
         let dates = lines.iter().map(|l| l.date);
         let (Some(first), Some(last)) = (dates.clone().min(), dates.max()) else {
@@ -248,14 +258,17 @@ impl App {
         let from = from_date.to_string();
         let to = last.add_days(DAYS_AROUND).unwrap_or(last).to_string();
         let mut paid = self.paid_items()?;
-        let is_open = |p: &PaidItem| {
-            window_end(p.occurrence_date, p.window_days).is_none_or(|end| end >= from_date)
+        let is_still_open = |date: Date, p: &PaidItem| {
+            let end = window_end(p.occurrence_date, p.window_days);
+            date < from_date && end.is_none_or(|end| end >= from_date)
         };
-        let still_open = paid.iter().filter(|(_, p)| is_open(p));
-        let still_open: Vec<String> = still_open.map(|(id, _)| id.clone()).collect();
+        let earlier: Vec<String> = paid
+            .iter()
+            .filter(|(_, (date, p))| is_still_open(*date, p))
+            .map(|(id, _)| id.clone())
+            .collect();
         let mut postings = self.store.postings_between(&from, &to)?;
-        let earlier = self.store.postings_of_entries(&still_open)?;
-        postings.extend(earlier.into_iter().filter(|p| p.entry_date < from));
+        postings.extend(self.store.postings_of_entries(&earlier)?);
         let mut legs: BTreeMap<String, Vec<DatedPosting>> = BTreeMap::new();
         for p in postings {
             legs.entry(p.posting.entry_id.clone()).or_default().push(p);
@@ -267,8 +280,12 @@ impl App {
             .into_iter()
             .map(|s| s.entry_id)
             .collect();
-        let earlier = self.store.used_sides(&ids)?.into_iter();
-        used.extend(earlier.map(|u| (u.entry_id, u.account_id)));
+        let used: HashSet<(String, String)> = self
+            .store
+            .used_sides(&ids)?
+            .into_iter()
+            .map(|u| (u.entry_id, u.account_id))
+            .collect();
         let kinds: HashMap<String, mrk_domain::CategoryKind> = self
             .store
             .category_rows()?
@@ -287,7 +304,7 @@ impl App {
                 categories: Vec::new(),
                 is_shared: shared.contains(&e.id),
                 is_reconciled: false,
-                paid: paid.remove(&e.id),
+                paid: paid.remove(&e.id).map(|(_, item)| item),
                 text: e.description,
                 id: e.id,
             };
@@ -295,8 +312,10 @@ impl App {
                 let amount = Money::new(p.amount_minor, currency_code(&p.currency_code)?);
                 entry.is_reconciled |= p.status.as_deref() == Some("reconciled");
                 if let Some(account_id) = p.account_id.filter(|a| !is_app_owned(a)) {
+                    let side = (entry.id.clone(), account_id.clone());
                     entry.sides.push(RecordedSide {
-                        is_used: used.contains(&(entry.id.clone(), account_id.clone())),
+                        is_used: used.contains(&side),
+                        used_in: used_in.remove(&side).unwrap_or_default(),
                         account_id,
                         amount,
                     });

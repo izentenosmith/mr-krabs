@@ -795,6 +795,33 @@ fn a_line_repeated_after_a_workbook_is_not_merged_into_the_first_one() {
     assert_eq!(matches[&second].proposal, CHOOSE);
     let taken = Some(TakenBy::EarlierImport);
     assert_eq!(matches[&second].candidates[0].taken, taken);
+    // Another review isn't concerned: a workbook's transaction is free for a bank's line.
+    let bank = env.put("bank", "checking", "2026-11-10", "COMPRA BUS", -5_000);
+    assert_eq!(env.matches()[&bank].proposal, merge("e"));
+    // Brought back, the first one doesn't stand for the transaction any more.
+    env.set(&first, "decision = 'create', decided_by = 'user'");
+    assert_eq!(env.matches()[&second].proposal, merge("e"));
+}
+
+/// The review stores what this proposed; asking again must not take it for the user's choice.
+#[test]
+fn a_decision_the_app_stored_is_proposed_again() {
+    let env = Env::new("auto");
+    env.record("e", "checking", "2026-11-10", "Bus", -5_000);
+    let best = env.put("file", "checking", "2026-11-10", "BUS", -5_000);
+    let other = env.put("file", "checking", "2026-11-11", "BUS", -5_000);
+    let before = env.matches();
+    assert_eq!(before[&best].proposal, merge("e"));
+    env.set(
+        &best,
+        "decision = 'merge', decided_by = 'auto', matched_entry_id = 'e'",
+    );
+    env.set(&other, "decision = 'create', decided_by = 'auto'");
+    let after = env.matches();
+    for row in [&best, &other] {
+        assert_eq!(after[row].proposal, before[row].proposal);
+        assert_eq!(after[row].candidates, before[row].candidates);
+    }
 }
 
 #[test]
@@ -1097,8 +1124,10 @@ fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
     );
     env.record("paid", "checking", "2026-11-03", "Arriendo", -400_000);
     env.record("other", "checking", "2026-11-03", "Mueble", -90_000);
+    // An old payment with a date that can't be read doesn't stop the rest.
+    env.record("broken", "checking", "2019-02-30", "Arriendo", -400_000);
     env.sql(&format!(
-        "UPDATE journal_entry SET recurring_rule_id = '{rent}' WHERE id = 'paid'"
+        "UPDATE journal_entry SET recurring_rule_id = '{rent}' WHERE id IN ('paid', 'broken')"
     ));
     let last = env.put("file", "checking", "2026-11-10", "CARGO 1", -400_000);
     let other = env.put("file", "checking", "2026-11-10", "MUEBLE", -90_000);
@@ -1257,6 +1286,27 @@ fn time_of_matching_against_20_000_transactions() {
                  'e' || i FROM n; \
              COMMIT;"
         ));
+        // Ten years of payments of the recurring items.
+        env.sql(&format!(
+            "BEGIN; \
+             INSERT INTO journal_entry (id,entry_date,kind,description,recurring_rule_id,hlc,\
+                 hlc_device) SELECT 'm' || r.id || k.i, \
+                 date('2017-01-01', '+' || k.i || ' months', '+' || (k.i % 28) || ' days'), \
+                 'regular', r.name, r.id, 1, 'a' FROM recurring_rule r JOIN n k ON k.i < 120; \
+             INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,\
+                 hlc,hlc_device) SELECT 'a' || id, id, 'account', '{checking}', \
+                 -1000 - rowid % 1000, 'CLP', 'cleared', 1, 'a' FROM journal_entry \
+                 WHERE recurring_rule_id IS NOT NULL; \
+             INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,\
+                 hlc_device) SELECT 'c' || entry_id, entry_id, 'category', '{food}', \
+                 -amount_minor, 'CLP', 1, 'a' FROM posting \
+                 WHERE id LIKE 'am%' AND account_id IS NOT NULL; \
+             COMMIT;"
+        ));
+        // And a line as old as the first of them.
+        if is_dearest {
+            env.set("r3", "txn_date = '2017-01-05'");
+        }
         // Half of the ledger came from earlier imports, one line in five of them in this file.
         env.sql(
             "UPDATE import_row SET matched_entry_id = NULL, decision = 'skip' \
