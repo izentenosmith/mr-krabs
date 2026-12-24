@@ -1095,21 +1095,17 @@ impl App {
             .into_iter()
             .map(|p| (p.id, p.name))
             .collect();
-        let bps = rows
-            .iter()
-            .map(|r| u32::try_from(r.weight_bp))
-            .collect::<Result<Vec<u32>, _>>()
-            .map_err(ApiError::internal)?;
+        let weights = rule.weights()?;
         let payer = self.payer_of_account(rule.account_id())?;
-        let mode = if is_equal_weights(payer.as_deref(), &rule.weights()?) {
+        let mode = if is_equal_weights(payer.as_deref(), &weights) {
             ShareMode::Equal
         } else {
             ShareMode::Percent
         };
         let parts = rows
             .iter()
-            .zip(bps)
-            .map(|(r, bp)| {
+            .zip(&weights)
+            .map(|(r, &(_, bp))| {
                 Ok(RuleSharePartDto {
                     member_id: r.member_id.clone(),
                     participant_id: r.participant_id.clone(),
