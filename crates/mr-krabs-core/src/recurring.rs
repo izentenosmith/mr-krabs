@@ -8,9 +8,9 @@
 //! `recurring_rule_id`; nothing is matched automatically. A link to a deleted rule reads as
 //! no link (DEC-118).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use mrk_domain::import_match::UnpaidItem;
+use mrk_domain::import_match::{PaidItem, UnpaidItem};
 use mrk_domain::recurring::{
     Date, DetectEntry, Expectation, Flag, Freq, Recurrence, RecurrenceError, Suggestion, detect,
     window_end,
@@ -75,6 +75,12 @@ impl Rule {
 
     fn window(&self) -> u32 {
         u32::try_from(self.row.window_days).unwrap_or(0)
+    }
+
+    /// The occurrence that an entry of this date paid, as far as the dates tell.
+    fn occurrence_paid_on(&self, date: Date) -> Date {
+        let occurrence = self.rec.occurrence_of(self.next, self.window(), date);
+        occurrence.unwrap_or(date)
     }
 
     /// The account the rule posts from or to and is seen from: an expense's or a transfer's
@@ -859,6 +865,22 @@ impl App {
             .collect()
     }
 
+    /// What every live entry linked to a live rule paid, by entry.
+    pub(crate) fn paid_items(&self) -> Result<HashMap<String, PaidItem>, ApiError> {
+        let mut paid = HashMap::new();
+        for rule in self.live_rules()? {
+            for entry in self.store.entries_paying(&rule.row.id)? {
+                let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
+                let item = PaidItem {
+                    occurrence_date: rule.occurrence_paid_on(date),
+                    window_days: rule.window(),
+                };
+                paid.insert(entry.id, item);
+            }
+        }
+        Ok(paid)
+    }
+
     fn live_rules(&self) -> Result<Vec<Rule>, ApiError> {
         self.store
             .recurring_rules()?
@@ -1182,10 +1204,7 @@ impl App {
             paid.currency,
         );
         let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
-        let occurrence = rule
-            .rec
-            .occurrence_of(rule.next, rule.window(), date)
-            .unwrap_or(date);
+        let occurrence = rule.occurrence_paid_on(date);
         let flag = rule.expectation.map(|e| {
             if paid.currency.to_string() == rule.currency() && e.flag(paid.minor) == Flag::InRange {
                 OccurrenceFlag::InRange

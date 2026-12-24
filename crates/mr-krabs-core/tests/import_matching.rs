@@ -1081,6 +1081,60 @@ fn an_income_pays_an_income_and_a_transfer_item_is_not_proposed() {
     }
 }
 
+/// DEC-525: rent recorded in Recurrentes on the 3rd and charged on the 10th, with the statement
+/// starting after it was recorded.
+#[test]
+fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
+    let mut env = Env::new("ac27");
+    let rent = env.ok(
+        "recurring_upsert",
+        json!({ "name": "Arriendo", "kind": "bill", "windowDays": 3,
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+            "template": { "type": "expense", "accountId": env.accounts["checking"],
+                "categoryId": seed_id("expense.fixed.housing") },
+            "startDate": "2026-12-05",
+            "amount": { "mode": "exact", "amount": { "amount": "400000", "currency": "CLP" } } }),
+    );
+    env.record("paid", "checking", "2026-11-03", "Arriendo", -400_000);
+    env.record("other", "checking", "2026-11-03", "Mueble", -90_000);
+    env.sql(&format!(
+        "UPDATE journal_entry SET recurring_rule_id = '{rent}' WHERE id = 'paid'"
+    ));
+    let last = env.put("file", "checking", "2026-11-10", "CARGO 1", -400_000);
+    let other = env.put("file", "checking", "2026-11-10", "MUEBLE", -90_000);
+    let matches = env.matches();
+    let target = MatchTarget::Duplicate {
+        entry_id: "paid".into(),
+    };
+    assert_eq!(matches[&last].candidates[0].target, target);
+    assert_eq!(matches[&last].proposal, CHOOSE);
+    assert_eq!(matches[&other].proposal, create());
+    // A day later it is another movement.
+    env.set(&last, "txn_date = '2026-11-11'");
+    assert_eq!(env.matches()[&last].candidates, []);
+    // Without the item, the transaction is like any other.
+    env.set(&last, "txn_date = '2026-11-10'");
+    env.sql(&format!(
+        "UPDATE recurring_rule SET deleted = 1 WHERE id = '{rent}'"
+    ));
+    assert_eq!(env.matches()[&last].proposal, create());
+}
+
+/// DEC-525: one cuota of one.
+#[test]
+fn ac26_a_card_line_marked_01_01_is_an_ordinary_purchase() {
+    let env = Env::new("ac26-one");
+    env.record("saved", "card", "2026-11-12", "Farmacia", -9_000);
+    let one = "installment_no = 1, installment_total = 1";
+    let joins = env.put("file", "card", "2026-11-12", "FARMACIA", -9_000);
+    let new = env.put("file", "card", "2026-11-12", "LIBRERIA", -7_000);
+    env.set(&joins, one);
+    env.set(&new, one);
+    let matches = env.matches();
+    assert_eq!(matches[&joins].proposal, merge("saved"));
+    assert_eq!(matches[&new].proposal, create());
+}
+
 #[test]
 fn a_card_credit_has_a_category_only_if_it_is_more_than_a_guess() {
     let env = Env::new("category");

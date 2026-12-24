@@ -5,17 +5,17 @@
 //! Call it inside the `write` that uses its answer. What it needs from that caller:
 //! - A row's category from the file, a rule or the user is set before.
 //! - Commit sets `matched_entry_id` on every row that wrote or joined a transaction and
-//!   `installment_id` on a recognised cuota, and keeps `account_id` and `decision`; without them a line is not
-//!   recognised the next time (X-518).
+//!   `installment_id` on a recognised cuota, and keeps `account_id` and `decision`; without them
+//!   a line is not recognised the next time (X-518).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_domain::import_match::{
-    AccountFacts, EarlierLine, EntryType, Held, Line, MatchInput, RecordedCategory, RecordedCuota,
-    RecordedEntry, RecordedSide, Seen, line_identities, match_lines, seen_before,
+    AccountFacts, EarlierLine, EntryType, Held, Line, MatchInput, PaidItem, RecordedCategory,
+    RecordedCuota, RecordedEntry, RecordedSide, Seen, line_identities, match_lines, seen_before,
 };
 use mrk_domain::normalize_name;
-use mrk_domain::recurring::Date;
+use mrk_domain::recurring::{Date, window_end};
 use mrk_money::Money;
 use mrk_store::{DatedPosting, EarlierLineRow, LabelRow, StagedLineRow};
 use uuid::Uuid;
@@ -231,8 +231,9 @@ impl App {
         Ok(out)
     }
 
-    /// The live entries dated around the lines. `used` are the sides, by entry and account, that
-    /// lines under review already account for.
+    /// The live entries dated around the lines, and the earlier ones that paid a recurring item
+    /// whose window was still open around them (DEC-525). `used` are the sides, by
+    /// entry and account, that lines under review already account for.
     fn entries_around(
         &self,
         lines: &[Line],
@@ -243,10 +244,20 @@ impl App {
         let (Some(first), Some(last)) = (dates.clone().min(), dates.max()) else {
             return Ok(Vec::new());
         };
-        let from = first.add_days(-DAYS_AROUND).unwrap_or(first).to_string();
+        let from_date = first.add_days(-DAYS_AROUND).unwrap_or(first);
+        let from = from_date.to_string();
         let to = last.add_days(DAYS_AROUND).unwrap_or(last).to_string();
+        let mut paid = self.paid_items()?;
+        let is_open = |p: &PaidItem| {
+            window_end(p.occurrence_date, p.window_days).is_none_or(|end| end >= from_date)
+        };
+        let still_open = paid.iter().filter(|(_, p)| is_open(p));
+        let still_open: Vec<String> = still_open.map(|(id, _)| id.clone()).collect();
+        let mut postings = self.store.postings_between(&from, &to)?;
+        let earlier = self.store.postings_of_entries(&still_open)?;
+        postings.extend(earlier.into_iter().filter(|p| p.entry_date < from));
         let mut legs: BTreeMap<String, Vec<DatedPosting>> = BTreeMap::new();
-        for p in self.store.postings_between(&from, &to)? {
+        for p in postings {
             legs.entry(p.posting.entry_id.clone()).or_default().push(p);
         }
         let ids: Vec<String> = legs.keys().cloned().collect();
@@ -258,12 +269,6 @@ impl App {
             .collect();
         let earlier = self.store.used_sides(&ids)?.into_iter();
         used.extend(earlier.map(|u| (u.entry_id, u.account_id)));
-        let rules: HashSet<String> = self
-            .store
-            .recurring_rules()?
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
         let kinds: HashMap<String, mrk_domain::CategoryKind> = self
             .store
             .category_rows()?
@@ -282,7 +287,7 @@ impl App {
                 categories: Vec::new(),
                 is_shared: shared.contains(&e.id),
                 is_reconciled: false,
-                pays_recurring: e.recurring_rule_id.is_some_and(|id| rules.contains(&id)),
+                paid: paid.remove(&e.id),
                 text: e.description,
                 id: e.id,
             };
