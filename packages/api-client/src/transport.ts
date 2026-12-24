@@ -65,6 +65,8 @@ export const tauriOnImportProgress: OnImportProgress = (callback) => {
   let stopped = false;
   let heard = false;
   let unlisten: (() => void) | undefined;
+  // Tauri's function to stop listening is async, and may fail: nobody could do anything about it.
+  const quietly = (stop: () => unknown) => void (async () => stop())().catch(() => {});
   const follow = async () => {
     try {
       const { listen } = await import("@tauri-apps/api/event");
@@ -72,10 +74,11 @@ export const tauriOnImportProgress: OnImportProgress = (callback) => {
         heard = true;
         if (!stopped) callback(event.payload);
       });
-      if (stopped) return stop();
-      unlisten = stop;
+      if (stopped) return quietly(stop);
+      unlisten = () => quietly(stop);
     } catch {
-      // Without the event the import still runs and answers; only its progress stands still.
+      // The import still runs and answers. Nothing is told: without the event, neither is its end.
+      return;
     }
     const now = await tauriInvoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
     // An event heard meanwhile is newer. Outside the catch: an error of the callback is the page's.

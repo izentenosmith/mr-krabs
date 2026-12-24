@@ -143,11 +143,14 @@ async function unhandledIn(f: () => Promise<void>): Promise<unknown[]> {
   const others = process.listeners("unhandledRejection");
   process.removeAllListeners("unhandledRejection");
   process.on("unhandledRejection", (e) => seen.push(e));
-  await f();
-  vi.useRealTimers();
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  process.removeAllListeners("unhandledRejection");
-  for (const l of others) process.on("unhandledRejection", l);
+  try {
+    await f();
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  } finally {
+    process.removeAllListeners("unhandledRejection");
+    for (const l of others) process.on("unhandledRejection", l);
+  }
   return seen;
 }
 
@@ -161,13 +164,12 @@ describe("import.onProgress (M5, N-502)", () => {
   });
 
   /** The desktop client over a fake shell: `push` is its event, `answer` its reply. */
-  async function desktop(listen?: () => Promise<never>) {
+  async function desktop(event?: object) {
     let handler: (e: { payload: unknown }) => void = () => {};
     let answer: (v: unknown) => void = () => {};
-    const invoke = vi.fn(() => new Promise((resolve) => (answer = resolve)));
-    vi.doMock("@tauri-apps/api/event", () => ({
-      listen: listen ?? (async (_: string, h: typeof handler) => ((handler = h), () => {})),
-    }));
+    const invoke = vi.fn(() => new Promise<unknown>((resolve) => (answer = resolve)));
+    const listen = async (_: string, h: typeof handler) => ((handler = h), () => {});
+    vi.doMock("@tauri-apps/api/event", () => event ?? { listen });
     vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
     vi.stubGlobal("__TAURI_INTERNALS__", {});
     vi.resetModules();
@@ -197,26 +199,76 @@ describe("import.onProgress (M5, N-502)", () => {
     expect(later).toEqual([]);
   });
 
-  it("in the desktop app it asks once even when the event can't be listened to", async () => {
-    const { api, invoke, answer } = await desktop(() => Promise.reject(new Error("x")));
+  it("in the desktop app it asks only once it listens, and only once", async () => {
+    let ready: (stop: () => void) => void = () => {};
+    const { api, invoke, answer } = await desktop({
+      listen: () => new Promise((resolve) => (ready = resolve)),
+    });
     const seen: unknown[] = [];
     api.import.onProgress((p) => seen.push(p));
+    await settle();
+    expect(invoke).not.toHaveBeenCalled();
+    ready(() => {});
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
     answer(progress);
     await settle();
     expect(seen).toEqual([progress]);
+    expect(invoke).toHaveBeenCalledOnce();
   });
 
-  it("in the desktop app an error of the callback is not swallowed", async () => {
-    const { api, invoke, answer } = await desktop();
+  it("in the desktop app nothing is told without the event: its end would never come", async () => {
+    const failures = [
+      { listen: () => Promise.reject(new Error("x")) },
+      // The module itself is broken.
+      { get listen(): never { throw new Error("x"); } },
+    ];
+    for (const event of failures) {
+      const { api, invoke } = await desktop(event);
+      invoke.mockResolvedValue(progress);
+      const seen: unknown[] = [];
+      const errors = await unhandledIn(async () => {
+        api.import.onProgress((p) => seen.push(p));
+        await settle();
+      });
+      expect([seen, errors]).toEqual([[], []]);
+    }
+  });
+
+  it("in the desktop app a listener that can't be removed is not an error of the page", async () => {
+    const unlisten = () => Promise.reject(new Error("x"));
+    let ready: (stop: () => void) => void = () => {};
+    const slow = await desktop({ listen: () => new Promise((resolve) => (ready = resolve)) });
+    const early = await unhandledIn(async () => {
+      slow.api.import.onProgress(() => {})();
+      await settle();
+      ready(unlisten);
+      await settle();
+    });
+    const quick = await desktop({ listen: async () => unlisten });
+    const late = await unhandledIn(async () => {
+      const stop = quick.api.import.onProgress(() => {});
+      await vi.waitFor(() => expect(quick.invoke).toHaveBeenCalled());
+      stop();
+      await settle();
+    });
+    expect([early, late]).toEqual([[], []]);
+  });
+
+  it("in the desktop app an error of the callback is not swallowed, and following goes on", async () => {
+    const { api, invoke, push, answer } = await desktop();
+    const seen: unknown[] = [];
     const errors = await unhandledIn(async () => {
-      api.import.onProgress(() => {
-        throw new Error("page");
+      api.import.onProgress((p) => {
+        seen.push(p);
+        if (seen.length === 1) throw new Error("page");
       });
       await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
       answer(progress);
+      await settle();
+      push(null);
     });
     expect(errors).toEqual([new Error("page")]);
+    expect(seen).toEqual([progress, null]);
   });
 
   const progress = { step: "reading", done: 1, total: null, cancellable: true };
