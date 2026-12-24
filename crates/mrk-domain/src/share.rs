@@ -127,6 +127,8 @@ pub enum ShareError {
     SettlementSameMember,
     #[error("a settlement needs two personal accounts")]
     SettlementNotPersonal,
+    #[error("a recurring rule is split by weights, not fixed amounts")]
+    FixedWeights,
     #[error(transparent)]
     Money(#[from] MoneyError),
 }
@@ -201,6 +203,63 @@ pub fn split(
 
 /// 100 % in basis points.
 const FULL_BP: i64 = 10_000;
+
+/// A recurring rule's weights (DEC-202 Q8): 10 000 basis points split the way `input` splits an
+/// expense — Partes iguales with `allocate`, the payer first (3 334 / 3 333 / 3 333), Porcentaje
+/// as typed — so they always sum to exactly 10 000 (DEC-234). Every rule of [`split`] applies;
+/// Montos fijos has no weights (a rule's amount varies, N-204).
+pub fn rule_weights(
+    payer: &str,
+    members: &[String],
+    input: &SplitInput,
+) -> Result<Vec<(Participant, u32)>, ShareError> {
+    if matches!(input, SplitInput::Fixed(_)) {
+        return Err(ShareError::FixedWeights);
+    }
+    // Basis points carried as minor units only to reuse `split`'s allocation; no money here.
+    let points = Money::new(FULL_BP, mrk_money::Currency::CLP.code);
+    split(points, payer, members, input)?
+        .shares
+        .into_iter()
+        .map(|s| {
+            let bp = u32::try_from(s.amount.minor).map_err(|_| ShareError::NotPositive)?;
+            Ok((s.participant, bp))
+        })
+        .collect()
+}
+
+/// Weights that are exactly what Partes iguales makes of 10 000 basis points when `payer` pays:
+/// `allocate` over equal weights, the payer first (3 334 / 3 333 / 3 333 with the payer's extra
+/// point). Such a rule reads back as Partes iguales and posts as one (DEC-264); the same points
+/// with the extra on someone else are a typed Porcentaje. With no payer (the account no longer
+/// has an owner) nothing is equal.
+pub fn is_equal_weights(payer: Option<&str>, weights: &[(Participant, u32)]) -> bool {
+    let Some(payer) = payer else {
+        return false;
+    };
+    if weights.is_empty() {
+        return false;
+    }
+    let people: Vec<&Participant> = weights.iter().map(|(p, _)| p).collect();
+    let points = Money::new(FULL_BP, mrk_money::Currency::CLP.code);
+    allocate_payer_first(points, payer, &people, &vec![1; people.len()]).is_ok_and(|equal| {
+        equal
+            .iter()
+            .zip(weights)
+            .all(|(e, (_, w))| e.minor == i64::from(*w))
+    })
+}
+
+/// The split an occurrence of a rule posts over its confirmed amount (DEC-202 Q8, DEC-264):
+/// equal parts when the weights are an equal split for `payer`, else the weights as
+/// percentages.
+pub fn weights_input(payer: Option<&str>, weights: Vec<(Participant, u32)>) -> SplitInput {
+    if is_equal_weights(payer, &weights) {
+        SplitInput::Equal(weights.into_iter().map(|(p, _)| p).collect())
+    } else {
+        SplitInput::Percent(weights)
+    }
+}
 
 impl SplitInput {
     /// The people of the split, in the order they were given.
@@ -643,6 +702,110 @@ mod tests {
             .collect()
     }
 
+    fn ext(id: &str) -> Participant {
+        Participant::External(id.to_owned())
+    }
+
+    fn two() -> Vec<String> {
+        vec!["me".to_owned(), "b".to_owned()]
+    }
+
+    /// DEC-202 Q8, DEC-234: Partes iguales becomes 10 000 bp, the payer's extra point first.
+    #[test]
+    fn rule_weights_of_an_equal_split_sum_to_10000_payer_first() {
+        let input = SplitInput::Equal(vec![member("me"), member("b"), ext("f")]);
+        assert_eq!(
+            rule_weights("b", &two(), &input).unwrap(),
+            vec![
+                (member("me"), 3_333),
+                (member("b"), 3_334),
+                (ext("f"), 3_333)
+            ]
+        );
+    }
+
+    #[test]
+    fn rule_weights_of_a_percent_split_are_the_typed_points() {
+        let input = SplitInput::Percent(vec![
+            (member("me"), 5_000),
+            (member("b"), 3_000),
+            (ext("f"), 2_000),
+        ]);
+        assert_eq!(
+            rule_weights("me", &two(), &input).unwrap(),
+            vec![
+                (member("me"), 5_000),
+                (member("b"), 3_000),
+                (ext("f"), 2_000)
+            ]
+        );
+    }
+
+    #[test]
+    fn rule_weights_refuse_fixed_amounts_and_every_split_rule() {
+        let fixed = SplitInput::Fixed(vec![(member("me"), clp(1)), (member("b"), clp(1))]);
+        assert_eq!(
+            rule_weights("me", &two(), &fixed),
+            Err(ShareError::FixedWeights)
+        );
+        let short = SplitInput::Percent(vec![(member("me"), 5_000), (member("b"), 4_999)]);
+        assert_eq!(
+            rule_weights("me", &two(), &short),
+            Err(ShareError::PercentNotHundred { sum_bp: 9_999 })
+        );
+        let zero = SplitInput::Percent(vec![(member("me"), 10_000), (ext("f"), 0)]);
+        assert_eq!(
+            rule_weights("me", &two(), &zero),
+            Err(ShareError::ExternalZero("f".to_owned()))
+        );
+        let alone = SplitInput::Equal(vec![member("me")]);
+        assert_eq!(
+            rule_weights("me", &two(), &alone),
+            Err(ShareError::NoSecondPerson)
+        );
+    }
+
+    /// DEC-264: equal is what Partes iguales stores, the payer's extra point included.
+    #[test]
+    fn equal_weights_give_the_extra_point_to_the_payer() {
+        let three = |a, b, c| vec![(member("me"), a), (member("b"), b), (ext("f"), c)];
+        assert!(is_equal_weights(Some("me"), &three(3_334, 3_333, 3_333)));
+        assert!(is_equal_weights(Some("b"), &three(3_333, 3_334, 3_333)));
+        // The same points with the extra elsewhere are a typed Porcentaje.
+        assert!(!is_equal_weights(Some("me"), &three(3_333, 3_333, 3_334)));
+        assert!(!is_equal_weights(Some("me"), &three(3_333, 3_334, 3_333)));
+        assert!(!is_equal_weights(None, &three(3_334, 3_333, 3_333)));
+        let two_way = |a, b| vec![(member("me"), a), (member("b"), b)];
+        assert!(is_equal_weights(Some("me"), &two_way(5_000, 5_000)));
+        assert!(!is_equal_weights(Some("me"), &two_way(6_000, 4_000)));
+        assert!(!is_equal_weights(Some("me"), &two_way(5_000, 4_999)));
+        assert!(!is_equal_weights(Some("me"), &[]));
+    }
+
+    /// DEC-264: equal weights post equal parts; others post their percentages.
+    #[test]
+    fn weights_input_posts_equal_weights_as_equal_parts() {
+        let equal = vec![
+            (member("me"), 3_334),
+            (member("b"), 3_333),
+            (ext("f"), 3_333),
+        ];
+        let posted = split(
+            clp(1_000_000),
+            "me",
+            &two(),
+            &weights_input(Some("me"), equal),
+        )
+        .unwrap();
+        let amounts: Vec<i64> = posted.shares.iter().map(|s| s.amount.minor).collect();
+        assert_eq!(amounts, vec![333_334, 333_333, 333_333]);
+        let uneven = vec![(member("me"), 6_000), (member("b"), 4_000)];
+        assert_eq!(
+            weights_input(Some("me"), uneven.clone()),
+            SplitInput::Percent(uneven)
+        );
+    }
+
     /// F51 (DEC-234): an equal split's extra basis point goes where its extra peso goes, to
     /// the payer, wherever the payer is listed.
     #[test]
@@ -905,6 +1068,45 @@ mod tests {
     }
 
     proptest! {
+        /// REQ-216: an occurrence of a 3-way rule splits any confirmed amount exactly — equal
+        /// parts within one unit of each other, else by the weights with `allocate`.
+        #[test]
+        fn a_rule_posts_exact_shares_for_any_amount(
+            total in 1i64..1_000_000_000_000,
+            a in 0u32..=10_000,
+            b_frac in 0u32..=10_000,
+            equal in any::<bool>(),
+        ) {
+            let b = (10_000 - a) * b_frac / 10_000;
+            let f = 10_000 - a - b;
+            prop_assume!(f > 0);
+            let input = if equal {
+                SplitInput::Equal(vec![member("me"), member("b"), ext("f")])
+            } else {
+                SplitInput::Percent(vec![(member("me"), a), (member("b"), b), (ext("f"), f)])
+            };
+            let Ok(weights) = rule_weights("me", &two(), &input) else {
+                return Ok(());
+            };
+            prop_assert_eq!(weights.iter().map(|(_, w)| i64::from(*w)).sum::<i64>(), 10_000);
+            let posted = split(clp(total), "me", &two(), &weights_input(Some("me"), weights.clone()));
+            let Ok(posted) = posted else {
+                // A friend's part of a tiny amount may round to zero: refused, never wrong.
+                return Ok(());
+            };
+            let amounts: Vec<i64> = posted.shares.iter().map(|s| s.amount.minor).collect();
+            prop_assert_eq!(amounts.iter().sum::<i64>(), total);
+            if equal {
+                let (max, min) = (amounts.iter().max().unwrap(), amounts.iter().min().unwrap());
+                prop_assert!(max - min <= 1);
+            } else {
+                let points: Vec<u64> = weights.iter().map(|(_, w)| u64::from(*w)).collect();
+                let want: Vec<i64> =
+                    clp(total).allocate(&points).unwrap().iter().map(|m| m.minor).collect();
+                prop_assert_eq!(amounts, want);
+            }
+        }
+
         /// F12: the percent hint is within one minor unit of what completing the split gives
         /// the rest, whoever pays.
         #[test]
