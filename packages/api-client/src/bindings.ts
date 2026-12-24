@@ -1004,9 +1004,11 @@ export type ImportDetectInput = {
 };
 
 /**
- *  What a correction can drop. The choice and the split always go, and count as dropped when the
- *  row does not end up with them; the others stay while they still fit. The description, note and
- *  status always stay.
+ *  What a correction can drop, listed in this order. The choice and the split always go, and count
+ *  as dropped when the row does not end up with them; the same choice of another transaction,
+ *  recurring item or number of installments is not the same choice. The others stay, and are not
+ *  listed, while any of the row's new options can use them and they are still valid. The
+ *  description, note, status and cells corrected before always stay.
  */
 export type ImportDroppedField = "choice" | "split" | 
 /**  The row's own account, in a workbook. */

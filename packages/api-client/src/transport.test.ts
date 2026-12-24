@@ -201,11 +201,11 @@ describe("import.onProgress (M5, N-502)", () => {
 
   it("in the desktop app it asks only once it listens, and only once", async () => {
     let ready: (stop: () => void) => void = () => {};
-    const { api, invoke, answer } = await desktop({
-      listen: () => new Promise((resolve) => (ready = resolve)),
-    });
+    const listen = vi.fn(() => new Promise((resolve) => (ready = resolve)));
+    const { api, invoke, answer } = await desktop({ listen });
     const seen: unknown[] = [];
     api.import.onProgress((p) => seen.push(p));
+    await vi.waitFor(() => expect(listen).toHaveBeenCalled());
     await settle();
     expect(invoke).not.toHaveBeenCalled();
     ready(() => {});
@@ -217,17 +217,18 @@ describe("import.onProgress (M5, N-502)", () => {
   });
 
   it("in the desktop app nothing is told without the event: its end would never come", async () => {
-    const failures = [
-      { listen: () => Promise.reject(new Error("x")) },
-      // The module itself is broken.
-      { get listen(): never { throw new Error("x"); } },
-    ];
-    for (const event of failures) {
+    const tried = vi.fn(() => {
+      throw new Error("x");
+    });
+    // The second is a module that is broken itself.
+    for (const event of [{ listen: async () => tried() }, { get listen() { return tried(); } }]) {
+      tried.mockClear();
       const { api, invoke } = await desktop(event);
       invoke.mockResolvedValue(progress);
       const seen: unknown[] = [];
       const errors = await unhandledIn(async () => {
         api.import.onProgress((p) => seen.push(p));
+        await vi.waitFor(() => expect(tried).toHaveBeenCalled());
         await settle();
       });
       expect([seen, errors]).toEqual([[], []]);
@@ -235,14 +236,16 @@ describe("import.onProgress (M5, N-502)", () => {
   });
 
   it("in the desktop app a listener that can't be removed is not an error of the page", async () => {
-    const unlisten = () => Promise.reject(new Error("x"));
+    const unlisten = vi.fn(() => Promise.reject(new Error("x")));
     let ready: (stop: () => void) => void = () => {};
-    const slow = await desktop({ listen: () => new Promise((resolve) => (ready = resolve)) });
+    const listen = vi.fn(() => new Promise((resolve) => (ready = resolve)));
+    const slow = await desktop({ listen });
     const early = await unhandledIn(async () => {
-      slow.api.import.onProgress(() => {})();
-      await settle();
+      const stop = slow.api.import.onProgress(() => {});
+      await vi.waitFor(() => expect(listen).toHaveBeenCalled());
+      stop();
       ready(unlisten);
-      await settle();
+      await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
     });
     const quick = await desktop({ listen: async () => unlisten });
     const late = await unhandledIn(async () => {

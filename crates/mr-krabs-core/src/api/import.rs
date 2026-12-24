@@ -823,9 +823,11 @@ pub struct ImportAskedAgainDto {
     pub dropped: Vec<ImportDroppedField>,
 }
 
-/// What a correction can drop. The choice and the split always go, and count as dropped when the
-/// row does not end up with them; the others stay while they still fit. The description, note and
-/// status always stay.
+/// What a correction can drop, listed in this order. The choice and the split always go, and count
+/// as dropped when the row does not end up with them; the same choice of another transaction,
+/// recurring item or number of installments is not the same choice. The others stay, and are not
+/// listed, while any of the row's new options can use them and they are still valid. The
+/// description, note, status and cells corrected before always stay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportDroppedField {
@@ -1544,7 +1546,7 @@ mod tests {
             for field in body.split([',', '{', '}', '(', ')', ';', '\n']) {
                 let (name, ty) = field.split_once(": ").unwrap_or(("", field));
                 let name = name.trim().trim_start_matches("pub ");
-                let money = ["MoneyDto", "MoneyInput", "SplitInput"]
+                let money = ["MoneyDto", "MoneyInput", "SplitInput", "SharePartInput"]
                     .iter()
                     .any(|t| ty.contains(t));
                 let safe = [

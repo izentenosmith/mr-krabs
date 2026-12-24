@@ -480,6 +480,8 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('g2','ib2',30,'budget','2026-12','income','Súper',1000,'CLP')",
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('m5','pr2','bono','Bono','expense','food',1,'a')",
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('m6','pr2','bono','Bono','income','fun',1,'a')",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('g3','ib2',31,'savings','2026-12','savings','Fondo',1000,'CLP')",
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,account_id,hlc,hlc_device) VALUES ('m7','pr2','fondo','Fondo','savings','sav',1,'a')",
         // every other decision, pending reason, candidate, condition and action
         "INSERT INTO import_row (id,batch_id,row_no,decision,matched_entry_id) VALUES ('w4','ib2',14,'convert','e1')",
         "INSERT INTO import_row (id,batch_id,row_no,decision,transfer_account_id,paired_row_id) VALUES ('w5','ib2',15,'transfer','sav','w1')",

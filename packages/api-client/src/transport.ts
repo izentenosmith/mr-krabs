@@ -55,8 +55,8 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
 
 /**
  * Follows the running import: calls back at once with where it is, then as it moves, and with
- * `null` while nothing is running (before it starts too). Returns the function that stops
- * following.
+ * `null` while nothing is running (before it starts too). It may never call back, when the desktop
+ * app can't listen: don't wait for it. Returns the function that stops following.
  */
 export type OnImportProgress = (callback: (progress: ImportProgressDto | null) => void) => () => void;
 

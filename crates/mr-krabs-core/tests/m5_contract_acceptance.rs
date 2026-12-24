@@ -805,9 +805,11 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "opening",
             ];
             let name_of = field.split([':', '?']).next().unwrap();
-            let counts = (name_of.ends_with("count")
-                || ["ImportProgressDto", "InstallmentRefDto"].contains(&name.as_str()))
-                && !["account", "discount"].iter().any(|w| name_of.ends_with(w));
+            let counts = name_of.ends_with("count")
+                && !["account", "discount"].iter().any(|w| name_of.ends_with(w))
+                // Rows and installments.
+                || name_of == "total"
+                    && ["ImportProgressDto", "InstallmentRefDto"].contains(&name.as_str());
             assert!(
                 counts || name_of.ends_with("column") || !money.iter().any(|m| field.contains(m)),
                 "{name}: {field}"

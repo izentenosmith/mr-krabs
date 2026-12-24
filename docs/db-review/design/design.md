@@ -234,7 +234,7 @@ A category deleted by merge records its target: `CHECK (merged_into_id IS NULL O
 - `import_row` gains `source_category` (the file's text), `suggestion_source` (`file`, `rule`, `categorizer` or `ai`, per docs/06 Enrich) and `transfer_account_id` (workbook savings rows become transfers).
 - `import_row_candidate (row_id, entry_id, score)` holds one row per duplicate candidate.
 - `import_budget_row` stages the workbook's planned values.
-- `import_category_mapping (profile_id, source_name_key, applies_to, sheet_part → category_id or account_id)` stores remembered mappings. It is replicated with its profile, and is unique per name, side and part among live rows. A workbook's name has its part of the sheet and applies to both sides.
+- `import_category_mapping (profile_id, source_name_key, applies_to, sheet_part → category_id or account_id)` stores remembered mappings. It is replicated with its profile, and is unique per profile, name, side and part among live rows. A workbook's name has its part of the sheet and applies to both sides.
 - `import_label (batch_id, name_key, sheet_part → kind, category_id or savings_account_id)` holds what each label of a workbook is. A label is its name and its part of the sheet; staged rows and budget rows carry both.
 - `import_batch.extractor` gains `workbook` (a table rebuild).
 
