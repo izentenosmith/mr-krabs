@@ -53,6 +53,16 @@ pub(crate) struct Checked {
     pub(crate) memo: String,
 }
 
+/// A new entry ready to write: only [`App::prepare_entry`] makes one, so it has passed every
+/// check.
+pub(crate) struct PreparedTx {
+    row: EntryRow,
+    legs: Vec<PostingRow>,
+    vis: Visibility,
+    link: Option<RuleWrite>,
+    part: HouseholdPart,
+}
+
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
@@ -82,6 +92,23 @@ impl App {
         c: Checked,
         link: Option<RuleWrite>,
     ) -> Result<String, ApiError> {
+        let tx = self.prepare_entry(input, c, link)?;
+        self.store.write(|w| {
+            self.write_tx(w, &tx)?;
+            self.ensure_balances(true)
+        })?;
+        tracing::debug!(entry = %tx.row.id, "transaction created");
+        Ok(tx.row.id)
+    }
+
+    /// A checked new entry, resolved against the live accounts and categories: every refusal
+    /// comes from here, before anything is written.
+    pub(crate) fn prepare_entry(
+        &self,
+        input: &NewTxInput,
+        c: Checked,
+        link: Option<RuleWrite>,
+    ) -> Result<PreparedTx, ApiError> {
         let part = self.checked_part(input, &c.entry)?;
         let row = EntryRow {
             id: new_id(),
@@ -94,9 +121,7 @@ impl App {
             attributed_member_id: part.attributed.clone(),
             deleted: false,
         };
-        self.insert_tx(Some(input), &row, &c.entry, link.as_ref(), &part)?;
-        tracing::debug!(entry = %row.id, "transaction created");
-        Ok(row.id)
+        self.prepare_tx(Some(input), row, &c.entry, link, part)
     }
 
     pub fn tx_get(&self, id: String) -> Result<TxDetailDto, ApiError> {
@@ -675,37 +700,48 @@ impl App {
         })
     }
 
-    /// Validates `entry` against the live accounts and categories it posts to and writes it,
-    /// with both postings, in one transaction. A refused entry writes nothing.
-    fn insert_tx(
+    /// Validates `entry` against the live accounts and categories it posts to.
+    fn prepare_tx(
         &self,
         input: Option<&NewTxInput>,
-        row: &EntryRow,
+        row: EntryRow,
         entry: &JournalEntry,
-        link: Option<&RuleWrite>,
-        part: &HouseholdPart,
-    ) -> Result<(), ApiError> {
+        link: Option<RuleWrite>,
+        part: HouseholdPart,
+    ) -> Result<PreparedTx, ApiError> {
         entry
             .validate(&self.ledger_context(&entry.postings())?)
             .map_err(|e| tx_error(input, e))?;
         self.check_category(entry, true)?;
         let postings = part.postings(entry)?;
-        let rows: Vec<PostingRow> = postings
-            .iter()
-            .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
-            .collect();
-        let vis = self.visibility(&postings)?;
-        self.store.write(|w| {
-            self.write_part(w, part)?;
-            w.insert_entry(row, &rows, vis)?;
-            if let Some(s) = &part.split {
-                insert_shares(w, &row.id, &s.shares, vis)?;
-            }
-            if let Some(l) = link {
-                w.update_recurring_rule(&l.rule, l.vis)?;
-            }
-            self.ensure_balances(input.is_some())
+        Ok(PreparedTx {
+            legs: postings
+                .iter()
+                .map(|p| posting_row(new_id(), &row.id, p, LegStatus::Cleared))
+                .collect(),
+            vis: self.visibility(&postings)?,
+            row,
+            link,
+            part,
         })
+    }
+
+    /// Writes a prepared entry inside a write already open, so several commit or roll back
+    /// together. The caller ends its write with [`App::ensure_balances`], once for all of them.
+    pub(crate) fn write_tx(
+        &self,
+        w: &mrk_store::Write<'_>,
+        tx: &PreparedTx,
+    ) -> Result<(), ApiError> {
+        self.write_part(w, &tx.part)?;
+        w.insert_entry(&tx.row, &tx.legs, tx.vis)?;
+        if let Some(s) = &tx.part.split {
+            insert_shares(w, &tx.row.id, &s.shares, tx.vis)?;
+        }
+        if let Some(l) = &tx.link {
+            w.update_recurring_rule(&l.rule, l.vis)?;
+        }
+        Ok(())
     }
 
     /// Validates a new entry and resolves its household part (split, attribution).
@@ -1629,11 +1665,8 @@ mod tests {
             .unwrap()
     }
 
-    /// UNBALANCED_ENTRY can't be reached through `dispatch` (a two-leg input expands
-    /// balanced), so it is proven here, at the write path every transaction goes through
-    /// (Q-transactions-3).
-    #[test]
-    fn an_unbalanced_entry_is_refused_at_the_write_path_and_writes_nothing() {
+    /// An onboarded app and its one checking account.
+    fn with_account() -> (App, String) {
         let mut app = App::open_in_memory().unwrap();
         app.household_create(HouseholdInput {
             name: "Casa".into(),
@@ -1660,6 +1693,15 @@ mod tests {
             })
             .unwrap()
             .id;
+        (app, account)
+    }
+
+    /// UNBALANCED_ENTRY can't be reached through `dispatch` (a two-leg input expands
+    /// balanced), so it is proven here, at the write path every transaction goes through
+    /// (Q-transactions-3).
+    #[test]
+    fn an_unbalanced_entry_is_refused_at_the_write_path_and_writes_nothing() {
+        let (app, account) = with_account();
         let clp = |minor| Money::new(minor, Currency::CLP.code);
         let unbalanced = JournalEntry {
             tx_type: TxType::Expense,
@@ -1683,8 +1725,9 @@ mod tests {
             count(&app, "change_log"),
         );
         let e = app
-            .insert_tx(None, &row, &unbalanced, None, &HouseholdPart::default())
-            .unwrap_err();
+            .prepare_tx(None, row, &unbalanced, None, HouseholdPart::default())
+            .err()
+            .unwrap();
         assert_eq!(e.code, ErrorCode::UnbalancedEntry, "{e}");
         assert_eq!(
             (
@@ -1694,5 +1737,49 @@ mod tests {
             ),
             before
         );
+    }
+
+    /// AC13: import commits a refund with the other rows of its statement or not at all.
+    #[test]
+    fn a_refund_and_an_expense_commit_or_roll_back_in_one_write() {
+        let (app, account) = with_account();
+        let prepared = |kind: &str, amount: &str| {
+            let input: NewTxInput = serde_json::from_value(serde_json::json!({
+                "type": kind, "accountId": account,
+                "categoryId": crate::seed::seed_id("expense.food"),
+                "amount": { "amount": amount, "currency": "CLP" }, "date": "2026-12-20"
+            }))
+            .unwrap();
+            app.prepare_entry(&input, check_input(&input).unwrap(), None)
+                .unwrap()
+        };
+        let txs = [prepared("refund", "4.000"), prepared("expense", "10.000")];
+        let write_both = |then: Result<(), ApiError>| {
+            app.store.write(|w| {
+                for tx in &txs {
+                    app.write_tx(w, tx)?;
+                }
+                app.ensure_balances(true)?;
+                then
+            })
+        };
+        let before = count(&app, "change_log");
+
+        write_both(Err(ApiError::internal("a later row failed"))).unwrap_err();
+        assert_eq!(
+            [
+                count(&app, "journal_entry"),
+                count(&app, "posting"),
+                count(&app, "change_log")
+            ],
+            [0, 0, before]
+        );
+
+        write_both(Ok(())).unwrap();
+        let kinds = txs
+            .each_ref()
+            .map(|tx| app.detail(&tx.row.id).unwrap().kind);
+        assert_eq!(kinds, [TxKind::Refund, TxKind::Expense]);
+        assert_eq!(count(&app, "posting"), 4);
     }
 }
