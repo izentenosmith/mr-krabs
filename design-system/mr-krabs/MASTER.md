@@ -224,8 +224,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   (`/cards/{accountId}`), `text-foreground`, underline on hover and focus, with §5's active style
   on the row while that page is shown. A card's USD section (its own USD `credit_card` account,
   the two linked by `linkedAccountId`, DEC-102 Q4) keeps its own row, right under its card; its
-  link opens **the CLP card's page** (`/cards/{clpAccountId}`), where the section is shown. While that card is
-  archived it has no page, so the row opens the section's own (X-119). A
+  link opens **the CLP card's page** (`/cards/{clpAccountId}`), where the section is shown.
+  While that card is archived it has no page, so the row opens the section's own (X-119). A
   USD card linked to no CLP card is a card of its own and opens its own page. Other account rows
   are unchanged (they have no page in M4). While the CLP card's page is shown only the CLP row
   takes the active style and `aria-current="page"`; the USD row stays plain. *(approved, M4/DEC-115)*

@@ -941,8 +941,10 @@ fn x118_an_unarchived_card_is_listed_and_paid_again_and_its_section_stays_archiv
     assert_eq!(env.items(30), Vec::<Value>::new());
     let refused = env.err("tx_create", payment.clone());
     assert_eq!(refused.code, ErrorCode::Validation);
-    let fields = refused.fields.unwrap();
-    assert!(fields.values().any(|key| key == "archived"), "{fields:?}");
+    assert_eq!(
+        refused.fields.unwrap()["toAccountId"],
+        "errors.field.archived"
+    );
 
     let back = env.ok("account_unarchive", json!({ "id": card }));
     assert_eq!(back["linkedAccountId"], json!(section));
@@ -951,10 +953,7 @@ fn x118_an_unarchived_card_is_listed_and_paid_again_and_its_section_stays_archiv
         (json!(20), json!(5))
     );
     let items = env.items(30);
-    assert_eq!(
-        rows(&items),
-        [row("card_due", "2026-12-05", "Visa — pago")]
-    );
+    assert_eq!(rows(&items), [row("card_due", "2026-12-05", "Visa — pago")]);
     assert_eq!(items[0]["leftToPay"]["minor"], "50000");
     let still = env.ok("account_get", json!({ "id": section }));
     assert_eq!(still["account"]["isArchived"], true);
@@ -974,8 +973,10 @@ fn x118_a_rule_posts_again_once_its_account_is_unarchived() {
     env.ok("account_archive", json!({ "id": checking }));
     let refused = env.err("recurring_post", post.clone());
     assert_eq!(refused.code, ErrorCode::Validation);
-    let fields = refused.fields.unwrap();
-    assert!(fields.values().any(|key| key == "archived"), "{fields:?}");
+    assert_eq!(
+        refused.fields.unwrap()["accountId"],
+        "errors.field.archived"
+    );
     env.ok("account_unarchive", json!({ "id": checking }));
     env.ok("recurring_post", post);
 }
