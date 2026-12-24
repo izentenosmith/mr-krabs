@@ -54,8 +54,8 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ),
     ("0005_import", include_str!("../migrations/0005_import.sql")),
     (
-        "NNNN_entry_recurring_date",
-        include_str!("../migrations/NNNN_entry_recurring_date.sql"),
+        "0006_entry_recurring_date",
+        include_str!("../migrations/0006_entry_recurring_date.sql"),
     ),
 ];
 
