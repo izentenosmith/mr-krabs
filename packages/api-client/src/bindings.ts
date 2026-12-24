@@ -1249,7 +1249,8 @@ export type ImportRowDto = {
 	canShare: boolean,
 	/**
 	 *  The split as typed; `null` when it is not shared. A row that pays a shared recurring item
-	 *  starts with that item's (DEC-513).
+	 *  starts with that item's (DEC-513). One the user set or removed is kept when the row's choice
+	 *  changes, and is `null` while the row can't use it; only a correction drops it.
 	 */
 	split: SplitInput | null,
 	/**  The entry a merge or a conversion uses. */

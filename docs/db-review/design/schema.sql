@@ -578,6 +578,7 @@ CREATE TABLE import_row (
     installment_id       TEXT REFERENCES installment(id),
     recurring_rule_id    TEXT REFERENCES recurring_rule(id),  -- the item this line pays
     share_mode           TEXT CHECK (share_mode IN ('equal','percent','fixed')),
+    is_share_edited      INTEGER NOT NULL DEFAULT 0 CHECK (is_share_edited IN (0,1)),  -- the user set or removed the split
     issues_json          TEXT NOT NULL DEFAULT '[]',
     CHECK (pending_reason IS NULL OR decision = 'pending'),
     CHECK (decision NOT IN ('merge','convert') OR matched_entry_id IS NOT NULL),

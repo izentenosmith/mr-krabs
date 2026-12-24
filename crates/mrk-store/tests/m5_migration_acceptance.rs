@@ -502,9 +502,20 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO rule_action (id,rule_id,action,text_value,hlc,hlc_device) VALUES ('a5','ru','set_memo','nota',1,'a')",
         "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('g1','ib2',1,'budget','2026-12','expense','Comida',1000,'CLP')",
         "INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('s1','super','SUPER','food')",
+        // the user's split, kept on a row that can't use it, and one the user removed
+        "UPDATE import_row SET share_mode = 'percent', is_share_edited = 1 WHERE id = 'w1'",
+        "UPDATE import_row SET is_share_edited = 1 WHERE id = 'w6'",
     ] {
         run(sql).unwrap_or_else(|e| panic!("refused: {sql}: {e}"));
     }
+    // No other row, migrated or new, has a split of the user's.
+    assert_eq!(
+        lines(
+            &s,
+            "SELECT id FROM import_row WHERE is_share_edited = 1 ORDER BY id"
+        ),
+        ["w1", "w6"]
+    );
     // One name in two parts: each row and planned amount finds the label of its own part.
     assert_eq!(
         lines(
@@ -573,6 +584,8 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "UPDATE import_row SET decided_by = 'other' WHERE id = 'w1'",
         "UPDATE import_row SET status = 'reconciled' WHERE id = 'w1'",
         "UPDATE import_row SET share_mode = 'other' WHERE id = 'w1'",
+        "UPDATE import_row SET is_share_edited = 2 WHERE id = 'w1'",
+        "UPDATE import_row SET is_share_edited = NULL WHERE id = 'w1'",
         "UPDATE rule SET stage = 'other' WHERE id = 'ru'",
         "UPDATE rule SET origin = 'other' WHERE id = 'ru'",
         "UPDATE rule SET is_enabled = 2 WHERE id = 'ru'",

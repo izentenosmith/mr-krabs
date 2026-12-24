@@ -627,7 +627,8 @@ pub struct ImportRowDto {
     /// A new expense from a personal account (DEC-502 Q5).
     pub can_share: bool,
     /// The split as typed; `null` when it is not shared. A row that pays a shared recurring item
-    /// starts with that item's (DEC-513).
+    /// starts with that item's (DEC-513). One the user set or removed is kept when the row's choice
+    /// changes, and is `null` while the row can't use it; only a correction drops it.
     pub split: Option<SplitInput>,
     /// The entry a merge or a conversion uses.
     pub matched_entry_id: Option<String>,
