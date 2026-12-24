@@ -100,8 +100,10 @@ pub enum InstallmentStyle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterLine {
+    /// Words, none of them a date or an amount.
     Text(&'static [&'static str]),
-    /// This label in the text column, and the sums in the amount columns.
+    /// This label in the text column, and the sums in the amount columns; a cargo or abono
+    /// column with nothing to add up stays empty.
     Totals(&'static str),
 }
 

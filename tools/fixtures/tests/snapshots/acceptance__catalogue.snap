@@ -19,7 +19,7 @@ card-dollars-xlsx | card-dollars.xlsx | 3796 bytes | 41722d70 | Card in dollars:
 workbook-sheet-per-month-xlsx | workbook-sheet-per-month.xlsx | 15764 bytes | 567c28c8 | Household workbook: a sheet per month with a column per day, planned amounts in a summary, one label in two parts, one total that doesn't match
 workbook-months-in-columns-xlsx | workbook-months-in-columns.xlsx | 4518 bytes | 423a2eb8 | Household workbook: one sheet, planned and actual columns per month, one label in two parts, one total that doesn't match
 month-checking-csv | month-checking.csv | 684 bytes | 01d4f5c8 | The month, account: recorded, ambiguous, recurring and card payment lines, and one side of a transfer
-month-savings-csv | month-savings.csv | 246 bytes | 63dce7db | The month, savings: the other side of the transfer
+month-savings-csv | month-savings.csv | 245 bytes | 91e2a7a8 | The month, savings: the other side of the transfer
 month-card-xlsx | month-card.xlsx | 2867 bytes | 55927d07 | The month, card: cuotas, payments and a refund
 month-checking-overlap-csv | month-checking-overlap.csv | 370 bytes | 47c47651 | The month, account again: its first lines are already in the other statement
 bad-rows-csv | bad-rows.csv | 591 bytes | 790b93d7 | Card with an impossible and a missing date, a broken and a missing amount, and a cuota that can't be read; the other rows are good

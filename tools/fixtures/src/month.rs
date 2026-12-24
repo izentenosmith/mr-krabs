@@ -10,8 +10,17 @@ use crate::{Currency, Date, Fixture, Installment, Movement, StatementLayout, lay
 #[derive(Clone, Debug)]
 pub struct HouseholdMonth {
     pub files: Vec<MonthFile>,
+    pub card: CardDays,
     /// What the test should record before importing.
     pub recorded: Vec<Recorded>,
+}
+
+/// The days to give the card, so that its cuotas are due when their lines say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardDays {
+    pub statement_day: i8,
+    /// After the statement day, so in the same month.
+    pub due_day: i8,
 }
 
 #[derive(Clone, Debug)]
@@ -218,7 +227,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
     let sofa = -amounts.next();
     let six = RecordedKind::Purchase {
         installments: 6,
-        first_due: Date::constant(2026, 10, 5),
+        first_due: Date::constant(2026, 10, 25),
     };
     let bought = Date::constant(2026, 9, 20);
     record(
@@ -363,6 +372,10 @@ pub fn month(seed: u64) -> HouseholdMonth {
     ];
     HouseholdMonth {
         files: files(planned),
+        card: CardDays {
+            statement_day: 10,
+            due_day: 25,
+        },
         recorded,
     }
 }

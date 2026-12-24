@@ -47,7 +47,7 @@ Imported files are untrusted input.
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
 | Refused | Damaged, password-protected, or content that does not match the file type |
 | Bad rows | Marked; each is fixed or skipped before Commit |
-| Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their date issue. They are visible, don't hold up Commit, and the user can bring one back. A last movement whose date can't be read arrives skipped too. A file with closing lines and no movements is refused as having no rows (DEC-519) |
+| Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. A last movement whose date can't be read arrives skipped too. A file with closing lines and no movements is refused as having no rows (DEC-519) |
 | What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history and undo need |
 | Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
 

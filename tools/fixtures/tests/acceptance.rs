@@ -170,6 +170,11 @@ fn ac04_layouts_cover_the_variations() {
             seen_through(layout, &movements),
             "{name}"
         );
+        assert_reads_back(layout, &file.bytes, &file.rows);
+        let closing = &file.rows[movements.len()..];
+        assert_eq!(closing.len(), layout.below.len(), "{name}");
+        assert!(closing.iter().all(|r| r.is_skipped), "{name}");
+        assert_eq!(movement_rows(&file.rows).count(), movements.len(), "{name}");
         // The footer's totals are there to be mistaken for a movement.
         let lines = lines(layout, &file.bytes);
         for (line, footer) in lines[lines.len() - layout.below.len()..]
@@ -477,6 +482,7 @@ fn ac09_workbook_with_months_in_columns() {
 #[test]
 fn ac10_the_month_holds_every_matching_case() {
     let month = month(SEED);
+    let month_card = month.card;
     let days = |a: Date, b: Date| (a - b).get_days().abs();
     let recorded = |id: &str| {
         let found = month.recorded.iter().find(|r| r.id == id);
@@ -576,7 +582,7 @@ fn ac10_the_month_holds_every_matching_case() {
                 Some(Case::Refund) => {
                     assert!(amount > 0, "{label}");
                     // DEC-501: money in on an expense category; here, the one of its charge.
-                    assert!(row.category.is_some(), "{label}");
+                    assert_eq!(row.category.as_deref(), Some("Educación"), "{label}");
                     let charge = rows.iter().any(|r| {
                         r.amount_minor == Some(-amount)
                             && r.date < row.date
@@ -609,8 +615,14 @@ fn ac10_the_month_holds_every_matching_case() {
                     // The app refuses a cuota due before the purchase, and one is due each month.
                     assert!(purchase.date <= first_due, "{label}");
                     let month = |d: Date| i32::from(d.year()) * 12 + i32::from(d.month());
+                    // The card's statement that holds a date is due in this month.
+                    assert!(month_card.statement_day < month_card.due_day);
+                    let billed = |d: Date| month(d) + i32::from(d.day() > month_card.statement_day);
+                    assert_eq!(first_due.day(), month_card.due_day, "{label}");
+                    assert_eq!(billed(purchase.date), month(first_due), "{label}");
                     let due = month(first_due) + i32::from(number) - 1;
                     assert_eq!(month(date), due, "{label}: not the month it is due");
+                    assert_eq!(billed(date), due, "{label}: not the statement it is in");
                     assert_eq!(purchase.account, *account, "{label}");
                     assert_eq!(purchase.amount_minor, amount * i64::from(of), "{label}");
                     assert!(number <= of, "{label}");
@@ -1034,23 +1046,30 @@ fn ac17_everything_is_visibly_invented() {
     }
     assert!(shaped > 0, "no RUT-shaped text to check");
 
-    // The lines around the movements too: each names something invented or is one of these.
-    let plain = ["Totales", "Total a pagar"];
+    // Each cell around the movements too: it says it is invented or is one of these.
+    let plain = [
+        "Totales",
+        "Total a pagar",
+        "Titular",
+        "Cuenta corriente 000-000-1",
+        "RUT 12.345.678-0",
+        "XXXX-0000",
+    ];
     for (name, layout) in STATEMENTS {
-        let below = layout.below.iter().map(|line| match line {
-            FooterLine::Text(words) => words.join(" "),
-            FooterLine::Totals(label) => (*label).to_owned(),
+        let below = layout.below.iter().flat_map(|line| match line {
+            FooterLine::Text(words) => words.to_vec(),
+            FooterLine::Totals(label) => vec![*label],
         });
         let others = layout.columns.iter().filter_map(|c| match c.holds {
-            Holds::Other(text) => Some(text.to_owned()),
+            Holds::Other(text) => Some(text),
             _ => None,
         });
-        let above = layout.above.iter().map(|words| words.join(" "));
+        let above = layout.above.iter().flat_map(|words| words.to_vec());
         for line in above.chain(below).chain(others) {
             let text = line.to_lowercase();
             let is_marked = marks.iter().any(|m| text.contains(m));
             assert!(
-                line.is_empty() || is_marked || plain.contains(&line.as_str()),
+                line.is_empty() || is_marked || plain.contains(&line),
                 "{name}: {line}"
             );
         }
@@ -1231,6 +1250,34 @@ fn ac21_closing_lines_arrive_skipped() {
             ("Totales".into(), false, vec![DateMissing, BothAmounts]),
             (note.into(), false, vec![DateMissing, AmountMissing]),
         ]
+    );
+
+    // A column with nothing to add up is left empty, so its total is one readable amount.
+    let sum = |file: &Fixture| -> i64 {
+        let amounts = movement_rows(expected_rows(file)).filter_map(|r| r.amount_minor);
+        amounts.sum()
+    };
+    let savings = fixture("month-savings-csv");
+    let total = expected_rows(&savings).iter().find(|r| r.is_skipped);
+    let total = total.unwrap();
+    assert_eq!(total.amount_minor, Some(sum(&savings)));
+    assert_eq!(total.issues, [DateMissing]);
+
+    // An empty word is an empty cell, and a blank line is not a row.
+    let layout = StatementLayout {
+        below: &[
+            FooterLine::Text(&["", "Saldo ficticio", "", "x"]),
+            FooterLine::Text(&[""]),
+        ],
+        ..*statement_layout(&fixture("card-csv"))
+    };
+    let file = statement(&layout, &movements(SEED, 5, layout.currency));
+    let closing: Vec<_> = file.rows[5..].iter().collect();
+    assert_eq!(closing.len(), 1);
+    assert_eq!(closing[0].text, "Saldo ficticio");
+    assert_eq!(
+        closing[0].issues,
+        [DateMissing, AmountMissing, InstallmentUnreadable]
     );
 
     // A real last movement whose date can't be read is skipped too.

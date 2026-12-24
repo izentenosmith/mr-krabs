@@ -31,7 +31,10 @@ impl Table {
         let has = |wanted: Holds| layout.columns.iter().any(|c| c.holds == wanted);
         let words = |line: &[&str]| -> Vec<Value> {
             line.iter()
-                .map(|word| Value::Text((*word).into()))
+                .map(|word| match *word {
+                    "" => Value::Empty,
+                    word => Value::Text(word.into()),
+                })
                 .collect()
         };
         let mut lines: Vec<Vec<Value>> = layout.above.iter().map(|line| words(line)).collect();
@@ -65,8 +68,12 @@ impl Table {
                 FooterLine::Text(line) => words(line),
                 FooterLine::Totals(label) => totals(layout, label, movements),
             });
-            let row = u32::try_from(lines.len()).expect("a row number");
-            rows.push(closing_row(layout, row, lines.last().expect("the line")));
+            let line = lines.last().expect("the line");
+            // A blank line is not a row.
+            if line.iter().any(|value| !matches!(value, Value::Empty)) {
+                let row = u32::try_from(lines.len()).expect("a row number");
+                rows.push(closing_row(layout, row, line));
+            }
         }
         Self { lines, rows }
     }
@@ -231,11 +238,19 @@ fn value(layout: &StatementLayout, holds: Holds, movement: &Movement) -> Value {
 
 fn totals(layout: &StatementLayout, label: &str, movements: &[Movement]) -> Vec<Value> {
     let amounts = || movements.iter().map(|m| m.amount_minor);
+    // A 0 beside the other column's sum could be read as a second amount.
+    let column_total = |sum: i64| {
+        if sum == 0 {
+            Value::Empty
+        } else {
+            Value::Amount(sum)
+        }
+    };
     let cells = layout.columns.iter().map(|column| match column.holds {
         Holds::Text => Value::Text(label.into()),
         Holds::Amount(sign) => Value::Amount(signed(sign, amounts().sum())),
-        Holds::Charge => Value::Amount(-amounts().filter(|a| *a < 0).sum::<i64>()),
-        Holds::Credit => Value::Amount(amounts().filter(|a| *a >= 0).sum()),
+        Holds::Charge => column_total(-amounts().filter(|a| *a < 0).sum::<i64>()),
+        Holds::Credit => column_total(amounts().filter(|a| *a >= 0).sum()),
         _ => Value::Empty,
     });
     cells.collect()
