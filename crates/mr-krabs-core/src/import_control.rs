@@ -74,12 +74,12 @@ impl ImportRun {
     /// Moves to `step`, or fails with `IMPORT_CANCELLED` if it was asked to stop. Once this
     /// answers `Ok` for `Saving`, a cancel is refused: the two never both succeed.
     pub fn step(&self, step: ImportStep, total: Option<u32>) -> Result<(), ApiError> {
-        self.update(|p| *p = at(step, total)).map(|_| ())
+        self.update(|p| *p = at(step, total))
     }
 
     /// Reports `done` of the step's total, or fails with `IMPORT_CANCELLED`.
     pub fn advance(&self, done: u32) -> Result<(), ApiError> {
-        self.update(|p| p.done = done).map(|_| ())
+        self.update(|p| p.done = done)
     }
 
     fn update(&self, change: impl FnOnce(&mut ImportProgressDto)) -> Result<(), ApiError> {
