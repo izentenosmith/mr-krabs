@@ -220,10 +220,10 @@ describe("AC15 (UI tracer): Compartir in the rule editor, weights only", () => {
     expect(within(region).queryByText("—")).not.toBeInTheDocument();
 
     fireEvent.click(within(region).getByRole("radio", { name: "Porcentaje" }));
-    fireEvent.change(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: "Porcentaje" }), {
+    fireEvent.change(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: /^Porcentaje de / }), {
       target: { value: "60" },
     });
-    fireEvent.change(within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: "Porcentaje" }), {
+    fireEvent.change(within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: /^Porcentaje de / }), {
       target: { value: "40" },
     });
     save(dialog);
@@ -260,8 +260,8 @@ describe("AC16: a saved split round-trips through the editor", () => {
     const dialog = await openEditor("Arriendo");
     expect(shareSwitch(dialog)).toHaveAttribute("aria-checked", "true");
     expect(within(parts(dialog)).getByRole("radio", { name: "Porcentaje" })).toHaveAttribute("aria-checked", "true");
-    expect(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: "Porcentaje" })).toHaveValue("33,33");
-    expect(within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: "Porcentaje" })).toHaveValue("66,67");
+    expect(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: /^Porcentaje de / })).toHaveValue("33,33");
+    expect(within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: /^Porcentaje de / })).toHaveValue("66,67");
     save(dialog);
     await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
     expect(sentInput().split).toEqual({
@@ -277,8 +277,8 @@ describe("AC16: a saved split round-trips through the editor", () => {
     await page();
     const dialog = await openEditor("Agua");
     expect(within(parts(dialog)).getByRole("radio", { name: "Partes iguales" })).toHaveAttribute("aria-checked", "true");
-    expect(within(personRow(dialog, "Ana Prueba")).getByRole("checkbox", { name: "Participa" })).toBeChecked();
-    expect(within(personRow(dialog, "Pedro Prueba")).getByRole("checkbox", { name: "Participa" })).toBeChecked();
+    expect(within(personRow(dialog, "Ana Prueba")).getByRole("checkbox", { name: /^Participa: / })).toBeChecked();
+    expect(within(personRow(dialog, "Pedro Prueba")).getByRole("checkbox", { name: /^Participa: / })).toBeChecked();
     expect(within(parts(dialog)).getByRole("combobox", { name: "Nombre" })).toHaveValue("Javiera Prueba");
     save(dialog);
     await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
@@ -342,10 +342,10 @@ describe("AC18: refusals land where pages/transactions.md puts them", () => {
       new ApiError("VALIDATION", "refused", { "split.parts.1": "errors.field.invalidPercent" }),
     );
     save(dialog);
-    const input = within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: "Porcentaje" });
+    const input = within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: /^Porcentaje de / });
     await waitFor(() => expect(input).toHaveFocus());
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: "Porcentaje" })).not.toHaveAttribute(
+    expect(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: /^Porcentaje de / })).not.toHaveAttribute(
       "aria-invalid",
     );
   });
@@ -420,10 +420,10 @@ describe("Journey: create a shared rule and reopen it", () => {
     const dialog = await newBill();
     turnOnShare(dialog);
     fireEvent.click(within(parts(dialog)).getByRole("radio", { name: "Porcentaje" }));
-    fireEvent.change(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: "Porcentaje" }), {
+    fireEvent.change(within(personRow(dialog, "Ana Prueba")).getByRole("textbox", { name: /^Porcentaje de / }), {
       target: { value: "33,33" },
     });
-    fireEvent.change(within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: "Porcentaje" }), {
+    fireEvent.change(within(personRow(dialog, "Pedro Prueba")).getByRole("textbox", { name: /^Porcentaje de / }), {
       target: { value: "66,67" },
     });
     save(dialog);
@@ -437,7 +437,7 @@ describe("Journey: create a shared rule and reopen it", () => {
       ],
     });
     const reopened = await openEditor("Gas");
-    expect(within(personRow(reopened, "Pedro Prueba")).getByRole("textbox", { name: "Porcentaje" })).toHaveValue("66,67");
+    expect(within(personRow(reopened, "Pedro Prueba")).getByRole("textbox", { name: /^Porcentaje de / })).toHaveValue("66,67");
     fireEvent.click(within(reopened).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
