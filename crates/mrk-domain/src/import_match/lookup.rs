@@ -50,7 +50,7 @@ impl<'a> Index<'a> {
             for s in &e.sides {
                 add(&mut recorded, &s.account_id, s.amount, e.date, i);
             }
-            if let Some(s) = e.convertible_side() {
+            if let Some(s) = e.movement_side() {
                 add(&mut convertible, &s.account_id, s.amount, e.date, i);
             }
         }

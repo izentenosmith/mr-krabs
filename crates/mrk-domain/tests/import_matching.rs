@@ -7,9 +7,9 @@ use std::time::Instant;
 use mrk_domain::CategoryKind;
 use mrk_domain::card::CardDays;
 use mrk_domain::import_match::{
-    AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchInput, MatchTarget, Pending,
-    Proposal, RecordedCategory, RecordedCuota, RecordedEntry, RecordedSide, Seen, TakenBy,
-    UnpaidItem, line_identities, match_lines, seen_before,
+    AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchInput, MatchTarget,
+    NotConvertible, Pending, Proposal, RecordedCategory, RecordedCuota, RecordedEntry,
+    RecordedSide, Seen, TakenBy, UnpaidItem, line_identities, match_lines, seen_before,
 };
 use mrk_domain::recurring::{Date, Expectation};
 use mrk_money::{Currency, Money};
@@ -254,7 +254,7 @@ fn ac02_the_score_is_fifty_plus_days_plus_shared_words_and_the_rest_is_no_candid
 }
 
 #[test]
-fn ac03_a_low_score_or_two_candidates_leave_the_choice_to_the_user_best_first() {
+fn ac03_a_low_score_or_a_tie_leaves_the_choice_to_the_user_best_first() {
     let coffee = || line(CHECKING, 1, 10, "CAFETERÍA CENTRO", -2_000);
     let low = only(coffee(), vec![entry("e", CHECKING, 11, "Té", -2_000)]);
     assert_eq!(
@@ -282,8 +282,18 @@ fn ac03_a_low_score_or_two_candidates_leave_the_choice_to_the_user_best_first() 
             entry("near", CHECKING, 10, "Cafetería centro", -2_000),
         ],
     );
+    // The best one by far, and nobody else wants it (DEC-524).
     assert_eq!(targets(&two), [duplicate("near"), duplicate("far")]);
-    assert_eq!(two.proposal, choose());
+    assert_eq!(two.proposal, merge("near"));
+    let tie = only(
+        coffee(),
+        vec![
+            entry("before", CHECKING, 9, "Cafetería centro", -2_000),
+            entry("after", CHECKING, 11, "Cafetería centro", -2_000),
+        ],
+    );
+    assert_eq!(targets(&tie).len(), 2);
+    assert_eq!(tie.proposal, choose());
 }
 
 #[test]
@@ -462,46 +472,70 @@ fn ac11_converting_a_saved_expense_or_income_is_offered_and_never_preselected() 
         assert_eq!(targets(&m), std::slice::from_ref(&convertible));
         assert_eq!((m.candidates[0].score, m.proposal), (None, choose()));
     }
-    // What can't be converted is not offered (N-523).
+    // What can't be converted is shown with its reason, and the line is never new (DEC-524).
     let mut refund = entry("e", SAVINGS, 12, "Devolución", 7_000);
     refund.categories[0].kind = CategoryKind::Expense;
     let base = || entry("e", SAVINGS, 12, "Abono", 7_000);
-    let mut two_categories = base();
-    two_categories.categories = vec![
-        RecordedCategory {
-            kind: CategoryKind::Income,
-            amount: clp(-3_000),
-        },
-        RecordedCategory {
-            kind: CategoryKind::Income,
-            amount: clp(-4_000),
-        },
-    ];
-    for other in [
-        refund,
-        two_categories,
-        RecordedEntry {
-            is_shared: true,
-            ..base()
-        },
-        RecordedEntry {
-            is_reconciled: true,
-            ..base()
-        },
-        RecordedEntry {
-            pays_recurring: true,
-            ..base()
-        },
-        RecordedEntry {
-            entry_type: EntryType::InstallmentPurchase,
-            ..base()
-        },
+    let shared = RecordedEntry {
+        is_shared: true,
+        ..base()
+    };
+    // A friend owes all of it: no category is left.
+    let owed = RecordedEntry {
+        categories: vec![],
+        ..shared.clone()
+    };
+    for (other, reason) in [
+        (refund, NotConvertible::Refund),
+        (shared.clone(), NotConvertible::Shared),
+        (owed, NotConvertible::Shared),
+        (
+            RecordedEntry {
+                entry_type: EntryType::InstallmentPurchase,
+                ..base()
+            },
+            NotConvertible::InstallmentPurchase,
+        ),
+        (
+            RecordedEntry {
+                is_reconciled: true,
+                ..base()
+            },
+            NotConvertible::Reconciled,
+        ),
+        (
+            RecordedEntry {
+                pays_recurring: true,
+                ..base()
+            },
+            NotConvertible::PaysRecurring,
+        ),
+        // Several: always the same one is told.
+        (
+            RecordedEntry {
+                is_reconciled: true,
+                pays_recurring: true,
+                ..shared
+            },
+            NotConvertible::Shared,
+        ),
     ] {
-        assert_eq!(
-            targets(&only(line(CHECKING, 1, 12, "ABONO", -7_000), vec![other])),
-            []
-        );
+        let m = only(line(CHECKING, 1, 12, "ABONO", -7_000), vec![other]);
+        let target = MatchTarget::NotConvertible {
+            entry_id: "e".into(),
+            reason,
+        };
+        assert_eq!(targets(&m), [target]);
+        assert_eq!((m.candidates[0].score, m.proposal), (None, choose()));
     }
+    // A friend paying back is no expense or income: it is not offered.
+    let settled = RecordedEntry {
+        entry_type: EntryType::Settlement,
+        categories: vec![],
+        ..base()
+    };
+    let m = only(line(CHECKING, 1, 12, "ABONO", -7_000), vec![settled]);
+    assert_eq!((targets(&m), m.proposal), (vec![], create()));
     // Neither is an income taken back.
     let mut taken_back = entry("e", CHECKING, 12, "Abono", -7_000);
     taken_back.categories[0].kind = CategoryKind::Income;
@@ -953,7 +987,16 @@ proptest! {
             match &m.proposal {
                 Some(Proposal::Merge { entry_id }) => {
                     prop_assert!(merged.insert((entry_id.clone(), l.account_id.clone())));
-                    prop_assert!(m.candidates.len() == 1 && m.candidates[0].score >= Some(80));
+                    // The first one, and by more than any other (DEC-524).
+                    let first = &m.candidates[0];
+                    let is_it = match &first.target {
+                        MatchTarget::Duplicate { entry_id: id }
+                        | MatchTarget::RecordedTransfer { entry_id: id } => id == entry_id,
+                        _ => false,
+                    };
+                    prop_assert!(is_it && first.taken.is_none() && first.score >= Some(80));
+                    let mut others = m.candidates[1..].iter();
+                    prop_assert!(others.all(|c| c.score.is_some() && c.score < first.score));
                 }
                 Some(Proposal::Transfer { account_id, row_id }) => {
                     prop_assert_eq!(&by_id[row_id].account_id, account_id);
@@ -1210,4 +1253,79 @@ fn f10_a_savings_row_is_only_compared_with_what_is_recorded() {
     let m = run(vec![saved(), traspaso(SAVINGS, 1, 12, 7_000)], vec![]);
     assert_eq!(targets(&m["savings-1"]), [staged("checking-1")]);
     assert_eq!(m["savings-1"].proposal, choose());
+}
+
+/// DEC-524: a line and a transaction that are each other's best match, whatever else fits.
+#[test]
+fn ac25_equal_purchases_on_consecutive_days_each_take_their_own() {
+    let bus = |row, date| line(CHECKING, row, date, "BUS FICTICIO", -800);
+    let saved = |id: &str, date| entry(id, CHECKING, date, "Bus ficticio", -800);
+    let recorded = || vec![saved("mon", 9), saved("tue", 10), saved("wed", 11)];
+    let m = run(vec![bus(1, 9), bus(2, 10), bus(3, 11)], recorded());
+    for (row, id) in [
+        ("checking-1", "mon"),
+        ("checking-2", "tue"),
+        ("checking-3", "wed"),
+    ] {
+        assert_eq!(m[row].proposal, merge(id), "{row}");
+        assert_eq!(m[row].candidates[0].target, duplicate(id));
+    }
+    // The others are listed with who has them.
+    let taken = m["checking-1"].candidates[1].taken.clone();
+    assert_eq!(taken, Some(TakenBy::Row("checking-2".into())));
+    // Best for the line, but another line is better for it: the line waits.
+    let m = run(vec![bus(1, 10), bus(2, 11)], vec![saved("tue", 10)]);
+    assert_eq!(m["checking-1"].proposal, merge("tue"));
+    assert_eq!(m["checking-2"].proposal, choose());
+    // Best for the transaction, but the line has a better one: nobody has the second.
+    let m = run(
+        vec![bus(1, 10), bus(2, 12)],
+        vec![saved("tue", 10), saved("sun", 8)],
+    );
+    assert_eq!(m["checking-1"].proposal, merge("tue"));
+    let second = &m["checking-1"].candidates[1];
+    assert_eq!((&second.target, &second.taken), (&duplicate("sun"), &None));
+    // So a line that fits it less is not told that it is taken.
+    let other = line(CHECKING, 2, 7, "OTRO", -800);
+    let m = run(
+        vec![bus(1, 10), other],
+        vec![saved("tue", 10), saved("sun", 8)],
+    );
+    assert_eq!(m["checking-1"].proposal, merge("tue"));
+    assert_eq!(targets(&m["checking-2"]), [duplicate("sun")]);
+    assert_eq!(m["checking-2"].candidates[0].taken, None);
+    // Two lines or two transactions that are the same: a tie.
+    let m = run(vec![bus(1, 10), bus(2, 10)], recorded());
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert_eq!(m["checking-2"].proposal, choose());
+    let twice = vec![saved("a", 10), saved("b", 10)];
+    assert_eq!(only(bus(1, 10), twice).proposal, choose());
+    // The best of several, but under 80.
+    let weak = |id: &str, date| entry(id, CHECKING, date, "Té", -800);
+    let m = only(bus(1, 10), vec![weak("a", 11), weak("b", 12)]);
+    assert_eq!(m.proposal, choose());
+    // The best one is an earlier statement's: the next one is not clearly it.
+    let mut used = recorded();
+    used[1].sides[0].is_used = true;
+    assert_eq!(only(bus(1, 10), used).proposal, choose());
+    // A staged row or a conversion has no score to be better than.
+    let mut lines = vec![traspaso(CHECKING, 1, 12, -7_000)];
+    lines.push(traspaso(SAVINGS, 1, 12, 7_000));
+    let m = run(lines, vec![entry("e", CHECKING, 12, "Traspaso", -7_000)]);
+    assert_eq!(m["checking-1"].proposal, choose());
+}
+
+/// More equal transactions than a row lists: the best may be one it doesn't.
+#[test]
+fn ac25_a_list_cut_short_has_no_clear_best() {
+    let mut many: Vec<_> = (0..25)
+        .map(|i| entry(&format!("a{i:02}"), CHECKING, 11, "Otro", -800))
+        .collect();
+    many.push(entry("b", CHECKING, 10, "Almacén", -800));
+    let shop = || line(CHECKING, 1, 10, "ALMACÉN", -800);
+    let m = only(shop(), many.clone());
+    assert_eq!(m.candidates[0].target, duplicate("b"));
+    assert_eq!(m.proposal, choose());
+    // With all of them listed, it is.
+    assert_eq!(only(shop(), many.split_off(20)).proposal, merge("b"));
 }

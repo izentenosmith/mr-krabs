@@ -22,7 +22,7 @@ const DUPLICATE_DAYS: i64 = 2;
 const TRANSFER_DAYS: i64 = 1;
 /// Days before a recurring item's date, and after its window, that a payment may fall (DEC-523).
 const ITEM_DAYS: i64 = 2;
-/// From this score, the only candidate is preselected (DEC-501).
+/// From this score, a candidate can be preselected (DEC-501).
 const MERGE_SCORE: u8 = 80;
 /// Candidates a row keeps, so that a file of identical lines stays cheap. With more than one the
 /// user chooses anyway.
@@ -204,6 +204,11 @@ pub enum MatchTarget {
     Convertible {
         entry_id: String,
     },
+    /// One that would be, but can't be converted as it is (DEC-524).
+    NotConvertible {
+        entry_id: String,
+        reason: NotConvertible,
+    },
     /// The other side of a transfer, under review.
     StagedRow {
         row_id: String,
@@ -215,6 +220,17 @@ pub enum MatchTarget {
         rule_id: String,
         occurrence_date: Date,
     },
+}
+
+/// Why a saved expense or income can't become a transfer; with several reasons, the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotConvertible {
+    Shared,
+    /// Money back in an expense category (DEC-501).
+    Refund,
+    InstallmentPurchase,
+    Reconciled,
+    PaysRecurring,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -601,20 +617,16 @@ impl Review<'_> {
     /// A recorded transfer this line joins already says what its other side is, so a staged row
     /// that can join it there is not one more match. One the user paired with this line stays.
     fn drop_explained_sides(&self, i: usize, all: &mut Vec<Found>, winners: &Winners<'_>) {
-        let joined: Vec<usize> = all
-            .iter()
-            .filter_map(|f| match f.what {
-                What::Recorded(e) if self.takes(i, f.what, winners) => Some(e),
-                _ => None,
-            })
-            .filter(|e| self.entries[*e].is_transfer())
-            .collect();
+        let scored = all.partition_point(|f| f.score.is_some());
+        let joined = best(&all[..scored])
+            .filter(|e| self.takes(i, What::Recorded(*e), winners))
+            .filter(|e| self.entries[*e].is_transfer());
         let is_explained = |s: usize| {
             let other = self.lines[s];
-            joined.iter().any(|e| {
-                let mut sides = self.entries[*e].sides.iter();
+            joined.is_some_and(|e| {
+                let mut sides = self.entries[e].sides.iter();
                 sides.any(|side| side.account_id == other.account_id)
-                    && self.recorded_taken(other, *e).is_none()
+                    && self.recorded_taken(other, e).is_none()
             })
         };
         all.retain(|f| match f.what {
@@ -637,6 +649,15 @@ impl Review<'_> {
             return self.transfer(s);
         }
         let takes = |what| self.takes(i, what, winners);
+        // Each other's best match (DEC-524).
+        if let Some(e) = best(&found[i])
+            && found[i][0].score >= Some(MERGE_SCORE)
+            && takes(What::Recorded(e))
+        {
+            return Proposal::Merge {
+                entry_id: self.entries[e].id.clone(),
+            };
+        }
         match (sole(&found[i]), found[i].first().map(|f| f.what)) {
             (_, None) => self.propose_unmatched(l),
             (_, Some(What::Cuota(_))) => match self.recognised(i, &found[i]).map(|f| f.what) {
@@ -649,11 +670,6 @@ impl Review<'_> {
             (_, Some(What::Item(r))) if found[i].len() == 1 => Proposal::Create {
                 recurring_rule_id: takes(What::Item(r)).then(|| self.items[r].rule_id.clone()),
             },
-            (Some(f), Some(What::Recorded(e))) if f.score >= Some(MERGE_SCORE) && takes(f.what) => {
-                Proposal::Merge {
-                    entry_id: self.entries[e].id.clone(),
-                }
-            }
             (Some(_), Some(What::Staged(s)))
                 if self.lines[s].held.is_none()
                     && sole(&found[s]).is_some_and(|f| f.what == What::Staged(i)) =>
@@ -714,8 +730,14 @@ impl Review<'_> {
             What::Recorded(e) => MatchTarget::Duplicate {
                 entry_id: entry_id(e),
             },
-            What::Convertible(e) => MatchTarget::Convertible {
-                entry_id: entry_id(e),
+            What::Convertible(e) => match self.entries[e].not_convertible() {
+                Some(reason) => MatchTarget::NotConvertible {
+                    entry_id: entry_id(e),
+                    reason,
+                },
+                None => MatchTarget::Convertible {
+                    entry_id: entry_id(e),
+                },
             },
             What::Staged(s) => MatchTarget::StagedRow {
                 row_id: self.lines[s].row_id.clone(),
@@ -731,16 +753,16 @@ impl Review<'_> {
         // Another row is proposed to join it, be it or pay it.
         let lost = || {
             let winner = (*winners.get(&slot(f.what, l))?)?;
-            let has_it = matches!(
-                proposals[winner],
-                Some(
-                    Proposal::Merge { .. }
-                        | Proposal::InstallmentKnown { .. }
-                        | Proposal::Create {
-                            recurring_rule_id: Some(_)
-                        }
-                )
-            );
+            let has_it = match proposals[winner].as_ref()? {
+                // It may be the best one for several, and joins only one.
+                Proposal::Merge { entry_id } => match f.what {
+                    What::Recorded(e) => self.entries[e].id == *entry_id,
+                    _ => false,
+                },
+                Proposal::InstallmentKnown { .. } => true,
+                Proposal::Create { recurring_rule_id } => recurring_rule_id.is_some(),
+                _ => false,
+            };
             (winner != i && has_it).then(|| TakenBy::Row(self.lines[winner].row_id.clone()))
         };
         MatchCandidate {
@@ -764,8 +786,21 @@ fn slot(what: What, l: &Line) -> Slot<'_> {
     (what, &l.batch_id, &l.account_id)
 }
 
-/// The candidate that can be preselected: the only one there is. With several, taken ones
-/// included, the user chooses (DEC-501; N-523 keeps this rule here).
+/// The recorded transaction that is clearly a row's best match, with a higher score than any
+/// other (DEC-524); a taken one is too, and then the row can't win it. What has no score can't be compared, and a list
+/// cut short may lack a better one: then the user chooses.
+fn best(found: &[Found]) -> Option<usize> {
+    let (first, others) = found.split_first()?;
+    let is_clear = others
+        .iter()
+        .all(|f| f.score.is_some() && f.score < first.score);
+    match first.what {
+        What::Recorded(e) if is_clear && found.len() < MAX_CANDIDATES => Some(e),
+        _ => None,
+    }
+}
+
+/// The only match there is, as a staged row has to be (DEC-504).
 fn sole(found: &[Found]) -> Option<&Found> {
     match found {
         [f] if f.taken.is_none() => Some(f),
@@ -786,20 +821,42 @@ impl RecordedEntry {
         )
     }
 
-    /// A plain expense or income: the account side it would keep as a transfer (N-523). Money
-    /// back in an expense category is a refund, not an income (DEC-501).
-    fn convertible_side(&self) -> Option<&RecordedSide> {
-        let ([side], [category]) = (self.sides.as_slice(), self.categories.as_slice()) else {
+    /// An expense or income, shared or bought in cuotas too: the account side that would be one
+    /// side of a transfer (N-523, DEC-524).
+    fn movement_side(&self) -> Option<&RecordedSide> {
+        let [side] = self.sides.as_slice() else {
             return None;
         };
-        let is_plain = self.entry_type == EntryType::Regular
-            && !self.is_shared
-            && !self.is_reconciled
-            && !self.pays_recurring;
-        let fits = match category.kind {
-            CategoryKind::Expense => side.amount.minor < 0,
-            CategoryKind::Income => side.amount.minor > 0,
+        let is_expense_or_income = match self.entry_type {
+            // What a friend owes of a shared one is not in a category.
+            EntryType::Regular => self.categories.len() == 1 || self.is_shared,
+            EntryType::InstallmentPurchase => true,
+            _ => false,
         };
-        (is_plain && fits).then_some(side)
+        // An income taken back is neither.
+        let is_income = |c: &RecordedCategory| c.kind == CategoryKind::Income;
+        let is_taken_back = side.amount.minor < 0 && self.categories.iter().any(is_income);
+        (is_expense_or_income && !is_taken_back).then_some(side)
+    }
+
+    /// Why it can't be converted, if it can't.
+    fn not_convertible(&self) -> Option<NotConvertible> {
+        let is_back = |s: &RecordedSide| {
+            let is_expense = |c: &RecordedCategory| c.kind == CategoryKind::Expense;
+            s.amount.minor > 0 && self.categories.iter().any(is_expense)
+        };
+        if self.is_shared {
+            Some(NotConvertible::Shared)
+        } else if self.sides.iter().any(is_back) {
+            Some(NotConvertible::Refund)
+        } else if self.entry_type == EntryType::InstallmentPurchase {
+            Some(NotConvertible::InstallmentPurchase)
+        } else if self.is_reconciled {
+            Some(NotConvertible::Reconciled)
+        } else if self.pays_recurring {
+            Some(NotConvertible::PaysRecurring)
+        } else {
+            None
+        }
     }
 }
