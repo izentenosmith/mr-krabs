@@ -1240,6 +1240,11 @@ export type ImportRowsChangeDto = {
 	batch: ImportBatchDto,
 	changed: number,
 	skipped: number,
+	/**
+	 *  Changed rows whose choice was not taken: once corrected they match something, so they ask
+	 *  again (N-514).
+	 */
+	askedAgainRowIds: string[],
 };
 
 /**  A review's rows, in the file's order. */

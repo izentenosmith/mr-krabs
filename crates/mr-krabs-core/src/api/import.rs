@@ -752,6 +752,9 @@ pub struct ImportRowsChangeDto {
     pub batch: ImportBatchDto,
     pub changed: u32,
     pub skipped: u32,
+    /// Changed rows whose choice was not taken: once corrected they match something, so they ask
+    /// again (N-514).
+    pub asked_again_row_ids: Vec<String>,
 }
 
 /// A category name in the file that means nothing yet, for the sides that still need one.
