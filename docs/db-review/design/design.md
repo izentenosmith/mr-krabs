@@ -234,7 +234,8 @@ A category deleted by merge records its target: `CHECK (merged_into_id IS NULL O
 - `import_row` gains `source_category` (the file's text), `suggestion_source` (`file`, `rule`, `categorizer` or `ai`, per docs/06 Enrich) and `transfer_account_id` (workbook savings rows become transfers).
 - `import_row_candidate (row_id, entry_id, score)` holds one row per duplicate candidate.
 - `import_budget_row` stages the workbook's planned values.
-- `import_category_mapping (profile_id, source_name_key → category_id)` stores remembered mappings. It is replicated with its profile, and is unique per profile among live rows.
+- `import_category_mapping (profile_id, source_name_key, applies_to, sheet_part → category_id or account_id)` stores remembered mappings. It is replicated with its profile, and is unique per name, side and part among live rows. A workbook's name has its part of the sheet and applies to both sides.
+- `import_label (batch_id, name_key, sheet_part → kind, category_id or savings_account_id)` holds what each label of a workbook is. A label is its name and its part of the sheet; staged rows and budget rows carry both.
 - `import_batch.extractor` gains `workbook` (a table rebuild).
 
 ### D-21 — Recurring amounts
@@ -310,7 +311,8 @@ Unchanged relationships are as recovered in [../analysis/tables.md](../analysis/
 | account_valuation | (account_id, as_of_date) → value_minor, source; account_id → currency_code | (account_id, as_of_date) | 2NF, deliberate | currency carried for the composite FK |
 | rule / rule_condition / rule_action | id → all | id | BCNF | the value columns are a typed arc, guarded by a `CHECK` |
 | import_row_candidate | (row_id, entry_id) → score | (row_id, entry_id) | BCNF | |
-| import_category_mapping | (profile_id, source_name_key) → category_id | id; (profile_id, source_name_key)* | BCNF | |
+| import_category_mapping | (profile_id, source_name_key, applies_to, sheet_part) → category_id, account_id | id; (profile_id, source_name_key, applies_to, sheet_part)* | BCNF | one target, guarded by a `CHECK` |
+| import_label | (batch_id, name_key, sheet_part) → name, kind, target | (batch_id, name_key, sheet_part) | BCNF | |
 
 \* among live rows (partial unique index).
 
@@ -359,6 +361,8 @@ Bold rules are **not** held by the schema.
 | import_row.source_category / suggestion_source / transfer_account_id | TEXT | yes | File's category text; where the suggestion came from; savings-row transfer target |
 | import_row_candidate.score | TEXT | no | Decimal 0..1 match score (FR-TX-07) |
 | import_category_mapping.source_name_key | TEXT | no | `normalize(file text)` remembered per profile |
+| import_category_mapping.sheet_part | TEXT | yes | Part of the workbook's sheet: `income`, `expense` or `savings`; empty for a statement |
+| import_label.sheet_part, import_budget_row.sheet_part | TEXT | no | Part of the sheet the label is in, whatever type the user picks |
 | recurring_rule.amount_mode / expected_minor / tolerance_pct | — | yes | What the user typed (FR-BU-06) |
 
 ## 10. Audit traceability

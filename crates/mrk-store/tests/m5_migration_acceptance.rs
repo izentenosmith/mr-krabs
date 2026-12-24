@@ -476,7 +476,7 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_month (batch_id,period,is_included) VALUES ('ib2','2026-12',0)",
         // one name in two parts of the sheet: each has its own label, rows and remembered target
         "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','super','income','Súper','income')",
-        "INSERT INTO import_row (id,batch_id,row_no,sheet_part) VALUES ('w11','ib2',30,'income')",
+        "INSERT INTO import_row (id,batch_id,row_no,sheet_part,source_category) VALUES ('w11','ib2',30,'income','Súper'), ('w12','ib2',31,'expense','Súper')",
         "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('g2','ib2',30,'budget','2026-12','income','Súper',1000,'CLP')",
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('m5','pr2','bono','Bono','expense','food',1,'a')",
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('m6','pr2','bono','Bono','income','fun',1,'a')",
@@ -498,11 +498,23 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO rule_action (id,rule_id,action,payee_id,hlc,hlc_device) VALUES ('a3','ru','set_payee','py',1,'a')",
         "INSERT INTO rule_action (id,rule_id,action,tag_id,hlc,hlc_device) VALUES ('a4','ru','add_tag','tg',1,'a')",
         "INSERT INTO rule_action (id,rule_id,action,text_value,hlc,hlc_device) VALUES ('a5','ru','set_memo','nota',1,'a')",
-        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('g1','ib2',1,'budget','2026-12','Comida',1000,'CLP')",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('g1','ib2',1,'budget','2026-12','expense','Comida',1000,'CLP')",
         "INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('s1','super','SUPER','food')",
     ] {
         run(sql).unwrap_or_else(|e| panic!("refused: {sql}: {e}"));
     }
+    // One name in two parts: each row and planned amount finds the label of its own part.
+    assert_eq!(
+        lines(
+            &s,
+            "SELECT r.id || '|' || l.kind FROM import_label l JOIN
+                 (SELECT id, batch_id, source_category, sheet_part FROM import_row
+                  UNION ALL SELECT id, batch_id, source_category, sheet_part FROM import_budget_row) r
+                 ON r.batch_id = l.batch_id AND r.sheet_part = l.sheet_part AND r.source_category = l.name
+             WHERE l.name_key = 'super' ORDER BY 1"
+        ),
+        ["g2|income", "w11|income", "w12|expense"]
+    );
     for sql in [
         // scope
         "INSERT INTO rule (id,name,scope,hlc,hlc_device) VALUES ('x','Super','shared',1,'a')",
@@ -526,6 +538,9 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('ib2','otro','expense','Otro','savings','food')",
         "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,savings_account_id) VALUES ('ib2','otro','expense','Otro','expense','sav')",
         "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','super','expense','SUPER','expense')",
+        // a planned amount with no part, or a remembered name with a part and one side
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('x','ib2',2,'budget','2026-12','Comida',1,'CLP')",
+        "UPDATE import_category_mapping SET applies_to = 'charges' WHERE id = 'm5'",
         // a part the sheet does not have, or a remembered name twice in one part
         "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','otro','other','Otro','expense')",
         "INSERT INTO import_label (batch_id,name_key,name,kind) VALUES ('ib2','otro','Otro','expense')",
@@ -575,11 +590,11 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "UPDATE import_batch_local SET is_prepared = 2 WHERE batch_id = 'ib2'",
         "UPDATE import_batch_local SET has_choices = 2 WHERE batch_id = 'ib2'",
         "UPDATE import_budget_row SET kind = 'other' WHERE id = 'g1'",
-        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('x','ib2',1,'budget','2026-12','Comida',1,'CLP')",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('x','ib2',1,'budget','2026-12','expense','Comida',1,'CLP')",
         "UPDATE import_budget_row SET period = '2026-12-01' WHERE id = 'g1'",
         "UPDATE import_budget_row SET decision = 'other' WHERE id = 'g1'",
         "UPDATE import_month SET is_included = 2 WHERE batch_id = 'ib2'",
-        "UPDATE import_row_candidate SET kind = 'other' WHERE position = 0",
+        "INSERT INTO import_row_candidate (row_id,position,kind) VALUES ('w1',9,'other')",
         "UPDATE rule_condition SET field = 'other' WHERE id = 'c1'",
         "UPDATE rule_condition SET currency_code = NULL WHERE id = 'c2'",
         "UPDATE rule_action SET action = 'other' WHERE id = 'a1'",
@@ -590,8 +605,8 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         // the rest
         "INSERT INTO import_batch_local (batch_id,budget_scope) VALUES ('ib1','shared')",
         "INSERT INTO import_month (batch_id,period,is_included) VALUES ('ib2','2026-12-01',1)",
-        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('x','ib2',2,'budget','2026-12','Comida',-1,'CLP')",
-        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code,decision) VALUES ('x','ib2',2,'savings','2026-12','Ahorro',1,'CLP','accept')",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('x','ib2',2,'budget','2026-12','expense','Comida',-1,'CLP')",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code,decision) VALUES ('x','ib2',2,'savings','2026-12','expense','Ahorro',1,'CLP','accept')",
         "INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('x','super','Super','food')",
     ] {
         assert!(run(sql).is_err(), "accepted: {sql}");

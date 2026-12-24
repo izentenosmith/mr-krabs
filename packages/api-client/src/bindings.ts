@@ -821,6 +821,14 @@ export type ImportAccountSetInput = {
 	accountId: string,
 };
 
+/**  A corrected row starts again as if the file had said so all along (DEC-511, DEC-512). */
+export type ImportAskedAgainDto = {
+	/**  The row as it is now; it may no longer fit the filter in use. */
+	row: ImportRowDto,
+	/**  What the user had entered, earlier or in the same save, that no longer holds. */
+	dropped: ImportDroppedField[],
+};
+
 export type ImportBalanceDto = {
 	accountId: string,
 	/**  `null` when the account has no opening balance. */
@@ -925,6 +933,7 @@ export type ImportCandidateKind = "duplicate" | "recorded_transfer" |
 /**  A row under review that is the other side of a transfer. */
 "staged_row" | "installment" | "recurring";
 
+/**  A statement's category name; a workbook's label goes through [`ImportWorkbookUpdateInput`]. */
 export type ImportCategoryResolveInput = {
 	batchId: string,
 	name: string,
@@ -993,6 +1002,15 @@ export type ImportDetectDto = {
 export type ImportDetectInput = {
 	path: string,
 };
+
+/**
+ *  What a correction can drop. The choice and the split always go, and count as dropped when the
+ *  row does not end up with them; the others stay while they still fit. The description, note and
+ *  status always stay.
+ */
+export type ImportDroppedField = "choice" | "split" | 
+/**  The row's own account, in a workbook. */
+"account" | "category" | "cash_price" | "interest_category" | "first_due_month";
 
 /**  The field a failed cell was for. */
 export type ImportField = "date" | "description" | "amount" | "installment";
@@ -1271,11 +1289,10 @@ export type ImportRowsChangeDto = {
 	changed: number,
 	skipped: number,
 	/**
-	 *  Rows that need a decision after the change. A corrected date, amount or installment starts
-	 *  its row again and drops any choice, one sent with it included (DEC-511); a row that is then
-	 *  simply new is not here.
+	 *  Rows to look at again after a corrected date, amount or installment: they need a decision,
+	 *  came out as something other than what was marked, or lost something the user had entered.
 	 */
-	askedAgainRowIds: string[],
+	askedAgain: ImportAskedAgainDto[],
 };
 
 /**  A review's rows, in the file's order. */
@@ -2459,7 +2476,10 @@ export type UndoBlockerDto = {
 	participantName: string | null,
 };
 
-/**  A category name in the file that means nothing yet, for the sides that still need one. */
+/**
+ *  A category name in a statement that means nothing yet, for the sides that still need one. A
+ *  workbook's labels are in [`ImportWorkbookDto`].
+ */
 export type UnknownCategoryDto = {
 	name: string,
 	chargeCount: number,

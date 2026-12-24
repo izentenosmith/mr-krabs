@@ -411,6 +411,19 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
     ] {
         refused(name, nested(name, pointer));
     }
+    // A label is its name and its part of the sheet (DEC-511).
+    for part in [None, Some(Value::Null), Some(json!("other"))] {
+        let (_, mut args) = stub_calls()
+            .into_iter()
+            .find(|(n, _)| *n == "import_workbook_update")
+            .unwrap();
+        let label = args.pointer_mut("/input/labels/0").unwrap();
+        match part {
+            Some(part) => label["part"] = part,
+            None => drop(label.as_object_mut().unwrap().remove("part")),
+        }
+        refused("import_workbook_update", args);
+    }
     // A patch leaves out what it doesn't change; `null` is not a way to clear.
     for (name, pointer, key) in [
         ("import_profile_save", "/input", "mapping"),
@@ -516,8 +529,8 @@ fn merge_fixture(db: &Db) -> (App, String, String) {
              VALUES ('b','pd','x.csv','00','mapping','staged','2026-12-01',0,'');
          INSERT INTO import_row (id,batch_id,row_no,category_id,interest_category_id) VALUES ('r','b',1,'{from}','{from}');
          INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('b','super','expense','Súper','expense','{from}');
-         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,category_id,amount_minor,currency_code)
-             VALUES ('g','b',1,'budget','2026-12','Súper','{from}',1000,'CLP');
+         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,category_id,amount_minor,currency_code)
+             VALUES ('g','b',1,'budget','2026-12','expense','Súper','{from}',1000,'CLP');
          INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES
              ('s1','super','SUPER','{from}'), ('s2','super','SUPER','{into}'), ('s3','pan','PAN','{from}');"
     ))
@@ -529,6 +542,21 @@ fn merge_fixture(db: &Db) -> (App, String, String) {
 fn merging_a_category_moves_every_m5_reference_and_logs_the_replicated_ones() {
     let db = Db::new("merge");
     let (mut app, from, into) = merge_fixture(&db);
+    // What an import that is over names is moved too.
+    db.run(&format!(
+        "INSERT INTO import_batch (id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device) VALUES ('c1','c1','c1','mapping','committed','2026-12-01',0,'');
+             INSERT INTO import_row (id,batch_id,row_no,category_id,interest_category_id) VALUES ('rc1','c1',1,'{from}','{from}');
+             INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('c1','super','expense','Súper','expense','{from}');
+             INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,category_id,amount_minor,currency_code) VALUES ('gc1','c1',1,'budget','2026-12','expense','{from}',1000,'CLP');
+             INSERT INTO import_batch (id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device) VALUES ('c2','c2','c2','mapping','discarded','2026-12-01',0,'');
+             INSERT INTO import_row (id,batch_id,row_no,category_id,interest_category_id) VALUES ('rc2','c2',1,'{from}','{from}');
+             INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('c2','super','expense','Súper','expense','{from}');
+             INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,category_id,amount_minor,currency_code) VALUES ('gc2','c2',1,'budget','2026-12','expense','{from}',1000,'CLP');
+             INSERT INTO import_batch (id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device) VALUES ('c3','c3','c3','mapping','reverted','2026-12-01',0,'');
+             INSERT INTO import_row (id,batch_id,row_no,category_id,interest_category_id) VALUES ('rc3','c3',1,'{from}','{from}');
+             INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('c3','super','expense','Súper','expense','{from}');
+             INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,category_id,amount_minor,currency_code) VALUES ('gc3','c3',1,'budget','2026-12','expense','{from}',1000,'CLP');"
+    ));
     let seq = db.lines("SELECT CAST(ifnull(max(seq), 0) AS TEXT) FROM change_log")[0].clone();
     app.category_delete(&from, Some(&into)).unwrap();
 
@@ -538,7 +566,7 @@ fn merging_a_category_moves_every_m5_reference_and_logs_the_replicated_ones() {
              UNION ALL SELECT category_id FROM import_row UNION ALL SELECT interest_category_id FROM import_row
              UNION ALL SELECT category_id FROM import_budget_row UNION ALL SELECT category_id FROM import_label"
         ),
-        vec![into.clone(); 10]
+        vec![into.clone(); 22]
     );
     assert_eq!(
         db.lines("SELECT text_key || '|' || category_id FROM ignored_suggestion ORDER BY text_key"),
@@ -568,8 +596,8 @@ fn merging_a_category_leaves_the_rows_of_every_other_one() {
     db.run(&format!(
         "INSERT INTO import_row (id,batch_id,row_no,category_id,interest_category_id) VALUES ('ox','b',2,'{other}','{other}'), ('on','b',3,NULL,NULL);
          INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('b','ox','expense','Ox','expense','{other}');
-         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,category_id,amount_minor,currency_code)
-             VALUES ('ox','b',2,'budget','2026-12','{other}',1000,'CLP');
+         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,category_id,amount_minor,currency_code)
+             VALUES ('ox','b',2,'budget','2026-12','expense','{other}',1000,'CLP');
          INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('ox','super','SUPER','{other}');
          INSERT INTO rule_action (id,rule_id,action,category_id,hlc,hlc_device) VALUES ('ox','rh','set_category','{other}',1,'a');
          INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,category_id,hlc,hlc_device)
@@ -602,13 +630,13 @@ fn deleting_a_category_resets_the_workbook_choices_that_named_it() {
          INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES
              ('b','otra','expense','Otra','expense','{other}'), ('c','cine','expense','Cine','expense','{cinema}'),
              ('d','cine','expense','Cine','expense','{cinema}'), ('e','cine','expense','Cine','expense','{cinema}');
-         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,category_id,amount_minor,currency_code,decision) VALUES
-             ('i','b',2,'budget','2026-12','{other}',1000,'CLP','accept'), ('j','b',3,'budget','2026-12','{cinema}',1000,'CLP','skip'),
-             ('k','d',1,'budget','2026-12','{cinema}',1000,'CLP','accept'), ('l','e',1,'budget','2026-12','{cinema}',1000,'CLP','accept');
+         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,category_id,amount_minor,currency_code,decision) VALUES
+             ('i','b',2,'budget','2026-12','expense','{other}',1000,'CLP','accept'), ('j','b',3,'budget','2026-12','expense','{cinema}',1000,'CLP','skip'),
+             ('k','d',1,'budget','2026-12','expense','{cinema}',1000,'CLP','accept'), ('l','e',1,'budget','2026-12','expense','{cinema}',1000,'CLP','accept');
          INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('t','cine','CINE','{other}');
          INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('b','cine','expense','Cine','expense','{cinema}');
-         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,category_id,amount_minor,currency_code,decision) VALUES
-             ('g','b',1,'budget','2026-12','{cinema}',1000,'CLP','accept'), ('h','c',1,'budget','2026-12','{cinema}',1000,'CLP','accept');
+         INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,category_id,amount_minor,currency_code,decision) VALUES
+             ('g','b',1,'budget','2026-12','expense','{cinema}',1000,'CLP','accept'), ('h','c',1,'budget','2026-12','expense','{cinema}',1000,'CLP','accept');
          INSERT INTO ignored_suggestion (id,text_key,text_shown,category_id) VALUES ('s','cine','CINE','{cinema}');
          INSERT INTO rule (id,name,scope,hlc,hlc_device,deleted) VALUES ('r','R','device',1,'a',1);
          INSERT INTO rule_action (id,rule_id,action,category_id,hlc,hlc_device,deleted) VALUES ('a','r','set_category','{cinema}',1,'a',1);
@@ -772,9 +800,13 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "file:",
                 "app:",
                 "rowstotal",
+                "total",
+                "today",
+                "opening",
             ];
             let name_of = field.split([':', '?']).next().unwrap();
-            let counts = name_of.ends_with("count")
+            let counts = (name_of.ends_with("count")
+                || ["ImportProgressDto", "InstallmentRefDto"].contains(&name.as_str()))
                 && !["account", "discount"].iter().any(|w| name_of.ends_with(w));
             assert!(
                 counts || name_of.ends_with("column") || !money.iter().any(|m| field.contains(m)),
@@ -816,7 +848,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         (
             "ImportLabelDto",
             vec![
-                "part: ImportSheetPart",
+                "part: ImportSheetPart,",
                 "budgetCount: number",
                 "isMissing: boolean",
                 "isRemembered: boolean",
@@ -860,7 +892,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "batch: ImportBatchDto",
                 "changed: number",
                 "skipped: number",
-                "askedAgainRowIds: string[]",
+                "askedAgain: ImportAskedAgainDto[]",
             ],
         ),
         (
@@ -887,11 +919,27 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
             "ImportMappingDto",
             vec!["appliesTo: ", "part: ImportSheetPart | null"],
         ),
-        ("ImportLabelInput", vec!["part: ImportSheetPart"]),
-        ("ImportPlannedSavingsDto", vec!["part: ImportSheetPart"]),
+        ("ImportLabelInput", vec!["part: ImportSheetPart,"]),
+        (
+            "ImportAskedAgainDto",
+            vec!["row: ImportRowDto,", "dropped: ImportDroppedField[],"],
+        ),
+        (
+            "ImportDroppedField",
+            vec![
+                "\"choice\"",
+                "\"split\"",
+                "\"account\"",
+                "\"category\"",
+                "\"cash_price\"",
+                "\"interest_category\"",
+                "\"first_due_month\"",
+            ],
+        ),
+        ("ImportPlannedSavingsDto", vec!["part: ImportSheetPart,"]),
         (
             "ImportLabelRefDto",
-            vec!["name: string", "part: ImportSheetPart"],
+            vec!["name: string", "part: ImportSheetPart,"],
         ),
         (
             "ImportSheetPart",
@@ -1010,10 +1058,8 @@ fn the_desktop_shell_runs_m5_commands_off_the_main_thread_and_emits_progress() {
         let body = body.split("\n}").next().unwrap();
         assert!(!body.contains("Core"), "{name} waits for the app: {body}");
         let method = name.strip_prefix("import_").unwrap();
-        assert!(
-            body.contains(&format!("imports.{method}()")),
-            "{name}: {body}"
-        );
+        let (_, body) = body.split_once("{\n").unwrap();
+        assert_eq!(body.trim(), format!("imports.{method}()"), "{name}");
     }
     assert!(
         shell.contains(".emit(\"import:progress\", progress)"),

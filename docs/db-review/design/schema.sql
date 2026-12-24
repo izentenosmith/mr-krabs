@@ -275,6 +275,7 @@ CREATE INDEX ix_import_batch_profile ON import_batch(profile_id);
 
 -- What a name in a bank's file or a workbook means, remembered with its profile (FR-IM-07, FR-IM-08), which
 -- also decides whether it is shared. 'both' never lives beside 'charges' or 'credits' (Rust checks it).
+-- The id comes from profile, name key, side and part, so two devices write the same row.
 CREATE TABLE import_category_mapping (
     id               TEXT PRIMARY KEY,
     profile_id       TEXT NOT NULL REFERENCES import_profile(id),
@@ -285,7 +286,8 @@ CREATE TABLE import_category_mapping (
     category_id      TEXT REFERENCES category(id),
     account_id       TEXT REFERENCES account(id),   -- a workbook's savings label
     hlc INTEGER NOT NULL, hlc_device TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1)),
-    CHECK ((category_id IS NULL) <> (account_id IS NULL))
+    CHECK ((category_id IS NULL) <> (account_id IS NULL)),
+    CHECK (sheet_part IS NULL OR applies_to = 'both')
 ) STRICT;
 CREATE UNIQUE INDEX ux_import_category_mapping ON import_category_mapping(profile_id, source_name_key, applies_to, ifnull(sheet_part, '')) WHERE deleted = 0;
 CREATE INDEX ix_import_category_mapping_category ON import_category_mapping(category_id);
@@ -677,7 +679,7 @@ CREATE TABLE import_budget_row (
     kind            TEXT NOT NULL CHECK (kind IN ('budget','savings')),
     period          TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
     source_category TEXT,                           -- cleared at Commit, like the text in import_row
-    sheet_part      TEXT CHECK (sheet_part IN ('income','expense','savings')),
+    sheet_part      TEXT NOT NULL CHECK (sheet_part IN ('income','expense','savings')),
     category_id     TEXT REFERENCES category(id),
     amount_minor    INTEGER NOT NULL CHECK (amount_minor >= 0),
     currency_code   TEXT NOT NULL REFERENCES currency(code),

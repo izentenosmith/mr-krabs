@@ -808,13 +808,39 @@ pub struct ImportRowsChangeDto {
     pub batch: ImportBatchDto,
     pub changed: u32,
     pub skipped: u32,
-    /// Rows that need a decision after the change. A corrected date, amount or installment starts
-    /// its row again and drops any choice, one sent with it included (DEC-511); a row that is then
-    /// simply new is not here.
-    pub asked_again_row_ids: Vec<String>,
+    /// Rows to look at again after a corrected date, amount or installment: they need a decision,
+    /// came out as something other than what was marked, or lost something the user had entered.
+    pub asked_again: Vec<ImportAskedAgainDto>,
 }
 
-/// A category name in the file that means nothing yet, for the sides that still need one.
+/// A corrected row starts again as if the file had said so all along (DEC-511, DEC-512).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportAskedAgainDto {
+    /// The row as it is now; it may no longer fit the filter in use.
+    pub row: ImportRowDto,
+    /// What the user had entered, earlier or in the same save, that no longer holds.
+    pub dropped: Vec<ImportDroppedField>,
+}
+
+/// What a correction can drop. The choice and the split always go, and count as dropped when the
+/// row does not end up with them; the others stay while they still fit. The description, note and
+/// status always stay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportDroppedField {
+    Choice,
+    Split,
+    /// The row's own account, in a workbook.
+    Account,
+    Category,
+    CashPrice,
+    InterestCategory,
+    FirstDueMonth,
+}
+
+/// A category name in a statement that means nothing yet, for the sides that still need one. A
+/// workbook's labels are in [`ImportWorkbookDto`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UnknownCategoryDto {
@@ -849,6 +875,7 @@ pub enum ImportTarget {
     Account { account_id: String },
 }
 
+/// A statement's category name; a workbook's label goes through [`ImportWorkbookUpdateInput`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportCategoryResolveInput {
@@ -1494,25 +1521,30 @@ mod tests {
         }
     }
 
-    /// Every type that can hold a file's text or an amount prints through `redacted!`, one added
-    /// later too: a text field of a type that derives `Debug` is an id, a date or a token.
-    #[test]
-    fn no_type_with_text_or_money_derives_debug() {
-        let source = include_str!("import.rs");
-        let source = source.split("#[cfg(test)]").next().unwrap();
+    /// How many types of `source` derive `Debug`, and their fields that can hold text or money.
+    /// A text field is safe by its name (an id, a date, a token); money never is.
+    fn printed(source: &str) -> (usize, Vec<String>) {
         let (mut seen, mut bad) = (0, Vec::new());
-        for item in source.split("\n#[derive(").skip(1) {
+        for item in source.split("#[derive(").skip(1) {
             let (derives, body) = item.split_once(")]").unwrap();
             if !derives.contains("Debug") {
                 continue;
             }
-            let body = body.split("\n}").next().unwrap();
             seen += 1;
-            for line in body.lines().map(str::trim).filter(|l| !l.starts_with("//")) {
-                let Some((name, ty)) = line.trim_start_matches("pub ").split_once(": ") else {
-                    continue;
-                };
-                let text = ["String", "MoneyDto", "MoneyInput", "SplitInput"]
+            let body: Vec<_> = body
+                .split("\n}")
+                .next()
+                .unwrap()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.starts_with("//") && !l.starts_with("#["))
+                .collect();
+            let owner = body.iter().find(|l| l.starts_with("pub ")).unwrap();
+            let body = body.join("\n");
+            for field in body.split([',', '{', '}', '(', ')', ';', '\n']) {
+                let (name, ty) = field.split_once(": ").unwrap_or(("", field));
+                let name = name.trim().trim_start_matches("pub ");
+                let money = ["MoneyDto", "MoneyInput", "SplitInput"]
                     .iter()
                     .any(|t| ty.contains(t));
                 let safe = [
@@ -1521,14 +1553,32 @@ mod tests {
                 ]
                 .iter()
                 .any(|n| name == *n || name.ends_with(&format!("_{n}")));
-                if text && !safe {
-                    let owner = body.lines().find(|l| l.starts_with("pub ")).unwrap();
+                if money || ty.contains("String") && !safe {
                     bad.push(format!("{owner} {name}"));
                 }
             }
         }
+        (seen, bad)
+    }
+
+    /// Every type that can hold a file's text or an amount prints through `redacted!`, one added
+    /// later too.
+    #[test]
+    fn no_type_with_text_or_money_derives_debug() {
+        let source = include_str!("import.rs");
+        let (seen, bad) = printed(source.split("#[cfg(test)]").next().unwrap());
         assert_eq!(bad, Vec::<String>::new());
         assert!(seen > 40, "{seen} types read");
+        for leak in [
+            "pub enum X {\n    Row { row_id: String, text: String },\n}",
+            "pub enum X {\n    Text(String),\n}",
+            "pub struct X(pub String);\n",
+            "pub struct X {\n    pub from: MoneyDto,\n}",
+            "pub struct X {\n    pub month: Option<MoneyInput>,\n}",
+        ] {
+            let (_, bad) = printed(&format!("#[derive(Clone, Debug)]\n{leak}"));
+            assert_eq!(bad.len(), 1, "{leak}");
+        }
         let refund = json!({ "accountId": "a", "categoryId": "c", "date": "2026-12-01",
             "amount": { "amount": "SECRETO", "currency": "CLP" }, "description": "SECRETO", "memo": "SECRETO" });
         assert_eq!(
