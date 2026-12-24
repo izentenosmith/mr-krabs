@@ -479,6 +479,16 @@ fn check_and_migrate(candidate: &Path, header: &Header) -> Result<u32, ApiError>
     {
         return Err(invalid("the backup database holds triggers or views"));
     }
+    // DEC-925: the shape is the one the migrations build at its version, so the migrations
+    // below only ever run on a schema they were written for (X-904).
+    if !store
+        .schema_matches_migrations()
+        .map_err(|_| invalid("the backup database cannot be read"))?
+    {
+        return Err(invalid(
+            "the backup database does not match this app's schema",
+        ));
+    }
     store
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;

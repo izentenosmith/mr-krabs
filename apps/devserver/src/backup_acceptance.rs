@@ -718,6 +718,11 @@ async fn abuse_a_stolen_backup_reveals_nothing_without_the_passphrase() {
     }
 }
 
+/// The synthetic expense the logging scenario adds. Nine digits (X-905): no UUID, HLC or id in a
+/// log line holds them by chance (a 5-digit amount could, about once in 1,000 runs).
+const LOG_AMOUNT: &str = "987.654.321";
+const LOG_DESCRIPTION: &str = "Gasto-registro-B2";
+
 /// Set in the child process [`never_logged_passphrase_paths_or_content`] starts: the file its
 /// global subscriber writes every log line to.
 const LOG_CHILD: &str = "MRK_B1_LOG_CAPTURE";
@@ -767,12 +772,14 @@ async fn never_logged_passphrase_paths_or_content() {
         PASS.to_owned(),
         "wrong passphrase".to_owned(),
         MARKER.to_owned(),
-        "45990".to_owned(),
-        "45.990".to_owned(),
+        LOG_DESCRIPTION.to_owned(),
+        LOG_AMOUNT.to_owned(),
+        LOG_AMOUNT.replace('.', ""),
     ];
     secrets.extend(paths.lines().map(str::to_owned));
     for secret in &secrets {
-        assert!(!logs.contains(secret.as_str()), "{secret:?} logged");
+        let leak = logs.lines().find(|l| l.contains(secret.as_str()));
+        assert!(leak.is_none(), "{secret:?} logged in: {leak:?}");
     }
 }
 
@@ -783,10 +790,14 @@ async fn log_scenario(out: PathBuf) {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
+        // X-905: no timestamps. Their microseconds held a 5-digit amount by chance about once
+        // in 1,000 runs; a line must be able to hold a secret only by leaking it.
+        .without_time()
         .with_writer(Mutex::new(file))
         .init();
 
     let f = fixture("b1-logs").await;
+    expense(&f, LOG_DESCRIPTION, LOG_AMOUNT).await;
     let folder = backups_dir(&f);
     let (file, _) = backup(&f, &folder).await;
     post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
@@ -819,4 +830,240 @@ fn capability_is_unchanged_by_backup() {
         caps["permissions"],
         json!(["core:default", "dialog:allow-open"])
     );
+}
+
+// ──────────────── M9 B2: the schema must be the app's (DEC-925, X-904) ────────────────
+
+/// A table name and a row value a forged backup carries, which no refusal may echo.
+const FORGED_TABLE: &str = "zz_forged_secret";
+const FORGED_VALUE: &str = "Valor-forjado-B2";
+
+/// A fixture, its backups folder, a header at the latest schema, and the decrypted SQLite
+/// file of a genuine backup at `<dir>/genuine.sqlite`, for schema edits to start from.
+async fn genuine_copy(name: &str) -> (Fixture, PathBuf, Value, PathBuf) {
+    let f = fixture(name).await;
+    let folder = backups_dir(&f);
+    let health = post(&f.app, "app_health", json!({})).await;
+    let header = json!({
+        "format": 1,
+        "schemaVersion": latest_schema(&health),
+        "appVersion": health["version"].clone(),
+    });
+    let (file, _) = backup(&f, &folder).await;
+    let src = f.dir.0.join("genuine.sqlite");
+    std::fs::write(
+        &src,
+        age_decrypt(split(&std::fs::read(&file).unwrap()).1, PASS),
+    )
+    .unwrap();
+    (f, folder, header, src)
+}
+
+/// Each `(name, edit)` applied to a copy of `src`, forged as a backup with `header`, must be
+/// refused as BACKUP_INVALID with the live file untouched.
+async fn refused_shapes(
+    f: &Fixture,
+    folder: &FsPath,
+    header: &Value,
+    src: &FsPath,
+    edits: &[(&str, &str)],
+) {
+    for (name, edit) in edits {
+        let forged = forge(folder, name, header, &edited_copy(src, &f.dir.0, edit));
+        refused_restore(f, &forged, PASS, "BACKUP_INVALID").await;
+    }
+}
+
+/// Tracer bullet (X-904): a backup whose database has one extra table, with a row, is not the
+/// app's database → BACKUP_INVALID, live file untouched.
+#[tokio::test]
+async fn b2_restore_refuses_an_extra_table() {
+    let (f, folder, header, src) = genuine_copy("b2-extra-table").await;
+    let edit = format!(
+        "CREATE TABLE {FORGED_TABLE} (id TEXT PRIMARY KEY, v TEXT) STRICT; \
+         INSERT INTO {FORGED_TABLE} VALUES ('1', '{FORGED_VALUE}');"
+    );
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[("extra-table.mrkbackup", &edit)],
+    )
+    .await;
+}
+
+/// An extra column on an app table → BACKUP_INVALID.
+#[tokio::test]
+async fn b2_restore_refuses_an_extra_column() {
+    let (f, folder, header, src) = genuine_copy("b2-extra-column").await;
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[(
+            "extra-column.mrkbackup",
+            "ALTER TABLE member ADD COLUMN nickname TEXT;",
+        )],
+    )
+    .await;
+}
+
+/// An app table missing a column the migrations create → BACKUP_INVALID.
+#[tokio::test]
+async fn b2_restore_refuses_a_missing_column() {
+    let (f, folder, header, src) = genuine_copy("b2-missing-column").await;
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[(
+            "missing-column.mrkbackup",
+            "ALTER TABLE member DROP COLUMN color;",
+        )],
+    )
+    .await;
+}
+
+/// A column with another type, and a table whose CHECK was dropped holding a row the app's
+/// CHECK forbids (`integrity_check` only sees the copy's own constraints) → BACKUP_INVALID.
+#[tokio::test]
+async fn b2_restore_refuses_a_changed_type_or_a_dropped_check() {
+    let (f, folder, header, src) = genuine_copy("b2-changed").await;
+    let rewrite = |from: &str, to: &str, table: &str| {
+        format!(
+            "PRAGMA writable_schema = ON; \
+             UPDATE sqlite_master SET sql = replace(sql, '{from}', '{to}') WHERE name = '{table}'; \
+             PRAGMA writable_schema = OFF;"
+        )
+    };
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[(
+            "changed-type.mrkbackup",
+            &rewrite("color        TEXT", "color        ANY", "member"),
+        )],
+    )
+    .await;
+
+    // The CHECK goes first, then (on a fresh connection, under the rewritten schema) the row.
+    let unchecked = f.dir.0.join("unchecked.sqlite");
+    std::fs::write(
+        &unchecked,
+        edited_copy(
+            &src,
+            &f.dir.0,
+            &rewrite("CHECK (length(trim(name)) > 0)", "", "tag"),
+        ),
+    )
+    .unwrap();
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &unchecked,
+        &[(
+            "dropped-check.mrkbackup",
+            "INSERT INTO tag (id, name, hlc, hlc_device) VALUES ('0190f000-0000-7000-8000-0000000000aa', '   ', 1, 'x');",
+        )],
+    )
+    .await;
+}
+
+/// A missing app table, a missing app index and an extra index → BACKUP_INVALID.
+#[tokio::test]
+async fn b2_restore_refuses_a_missing_table_or_a_missing_or_extra_index() {
+    let (f, folder, header, src) = genuine_copy("b2-missing").await;
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[
+            ("missing-table.mrkbackup", "DROP TABLE sync_conflict;"),
+            ("missing-index.mrkbackup", "DROP INDEX ix_member_household;"),
+            (
+                "extra-index.mrkbackup",
+                "CREATE INDEX zz_ix_member_color ON member(color);",
+            ),
+        ],
+    )
+    .await;
+}
+
+/// An N-1 backup whose shape is not what migrations 1..N-1 build (an extra table) is checked
+/// at its own version → BACKUP_INVALID, live untouched.
+#[tokio::test]
+async fn b2_restore_refuses_an_off_schema_previous_version_backup() {
+    let f = fixture("b2-prev").await;
+    let folder = backups_dir(&f);
+    let prev = f.dir.0.join("prev.sqlite");
+    previous_schema_db(&prev);
+    rusqlite::Connection::open(&prev)
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TABLE {FORGED_TABLE} (id TEXT PRIMARY KEY, v TEXT) STRICT;"
+        ))
+        .unwrap();
+    let file = forge(
+        &folder,
+        "prev-extra.mrkbackup",
+        &json!({ "format": 1, "schemaVersion": previous_schema(), "appVersion": "0.1.0" }),
+        &std::fs::read(&prev).unwrap(),
+    );
+    refused_restore(&f, &file, PASS, "BACKUP_INVALID").await;
+}
+
+/// Abuse case: the schema refusal names no path, no table, column or index, and no row content.
+#[tokio::test]
+async fn b2_abuse_a_schema_refusal_names_nothing_from_the_file() {
+    let (f, folder, header, src) = genuine_copy("b2-abuse").await;
+    let edit = format!(
+        "CREATE TABLE {FORGED_TABLE} (id TEXT PRIMARY KEY, v TEXT) STRICT; \
+         INSERT INTO {FORGED_TABLE} VALUES ('1', '{FORGED_VALUE}'); \
+         ALTER TABLE member ADD COLUMN nickname TEXT;"
+    );
+    let forged = forge(
+        &folder,
+        "abuse.mrkbackup",
+        &header,
+        &edited_copy(&src, &f.dir.0, &edit),
+    );
+    let body = refused(
+        &f.app,
+        "backup_restore",
+        restore_args(&forged, PASS),
+        "BACKUP_INVALID",
+    )
+    .await;
+    let text = body.to_string();
+    for leaked in [
+        FORGED_TABLE,
+        FORGED_VALUE,
+        "member",
+        "nickname",
+        "abuse.mrkbackup",
+    ] {
+        assert!(!text.contains(leaked), "{leaked:?} in the refusal: {text}");
+    }
+}
+
+/// N-904: planner statistics (`sqlite_stat1`) in a backup are a table the app never writes:
+/// it never runs ANALYZE → BACKUP_INVALID, live untouched.
+#[tokio::test]
+async fn b2_restore_refuses_planner_statistics() {
+    let (f, folder, header, src) = genuine_copy("b2-stat").await;
+    refused_shapes(
+        &f,
+        &folder,
+        &header,
+        &src,
+        &[("stat.mrkbackup", "ANALYZE;")],
+    )
+    .await;
 }
