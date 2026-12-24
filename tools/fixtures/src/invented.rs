@@ -1,4 +1,5 @@
-//! Every shop, person and bank in the files. Each name says that it is invented.
+//! The movements of most files. Every shop and person in them says that it is invented, as do the
+//! names in `month`, `layouts` and `spoiled`: a test checks them all.
 
 use jiff::ToSpan;
 

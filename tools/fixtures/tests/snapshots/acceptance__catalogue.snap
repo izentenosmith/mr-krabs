@@ -18,10 +18,10 @@ card-xlsx | card.xlsx | 3787 bytes | ea00f9f5 | Card: charges without a sign, ca
 card-dollars-xlsx | card-dollars.xlsx | 3796 bytes | 41722d70 | Card in dollars: number cells with cents
 workbook-sheet-per-month-xlsx | workbook-sheet-per-month.xlsx | 15764 bytes | 567c28c8 | Household workbook: a sheet per month with a column per day, planned amounts in a summary, one label in two parts, one total that doesn't match
 workbook-months-in-columns-xlsx | workbook-months-in-columns.xlsx | 4518 bytes | 423a2eb8 | Household workbook: one sheet, planned and actual columns per month, one label in two parts, one total that doesn't match
-month-checking-csv | month-checking.csv | 684 bytes | bd672858 | The month, account: recorded, ambiguous, recurring and card payment lines, and one side of a transfer
+month-checking-csv | month-checking.csv | 684 bytes | 01d4f5c8 | The month, account: recorded, ambiguous, recurring and card payment lines, and one side of a transfer
 month-savings-csv | month-savings.csv | 246 bytes | 63dce7db | The month, savings: the other side of the transfer
-month-card-xlsx | month-card.xlsx | 2846 bytes | 1bcc6c9b | The month, card: cuotas, payments and a refund
-month-checking-overlap-csv | month-checking-overlap.csv | 325 bytes | 53d44ee5 | The month, account again: its first lines are already in the other statement
+month-card-xlsx | month-card.xlsx | 2867 bytes | 55927d07 | The month, card: cuotas, payments and a refund
+month-checking-overlap-csv | month-checking-overlap.csv | 370 bytes | 47c47651 | The month, account again: its first lines are already in the other statement
 bad-rows-csv | bad-rows.csv | 591 bytes | 790b93d7 | Card with an impossible and a missing date, a broken and a missing amount, and a cuota that can't be read; the other rows are good
 bad-rows-cargo-abono-csv | bad-rows-cargo-abono.csv | 709 bytes | 3364c403 | Account with a row that has both a cargo and an abono, and one that has neither
 bad-rows-xlsx | bad-rows.xlsx | 2927 bytes | 0aec1dbc | Card with a date and an amount that are words, and a formula with no saved result
@@ -39,8 +39,8 @@ rows-500-xlsx | rows-500.xlsx | 15003 bytes | 3205cab4 | Account of 500 movement
 no-movements-csv | no-movements.csv | 122 bytes | 6dc2bdc2 | Account with its titles and no movements
 over-10mb-csv | over-10mb.csv | 11534336 bytes | 271fa50c | 11 MB, with far fewer than 20,000 rows
 over-20000-rows-csv | over-20000-rows.csv | 1276703 bytes | f89123cd | 20,001 movements, well under 10 MB
-over-100mb-unpacked-xlsx | over-100mb-unpacked.xlsx | 105667 bytes | 4078b051 | A small file that unpacks to 101 MB, and says so
-false-size-xlsx | false-size.xlsx | 105667 bytes | 097af2d2 | A small file that unpacks to 101 MB and declares 4 KB for its sheet
+over-100mb-unpacked-xlsx | over-100mb-unpacked.xlsx | 105672 bytes | a4129b53 | A small file that unpacks to 101 MB, and says so
+false-size-xlsx | false-size.xlsx | 105672 bytes | e2c25ce0 | A small file that unpacks to 101 MB and declares 4 KB for its sheet
 truncated-xlsx | truncated.xlsx | 1922 bytes | b63d417c | An XLSX cut at two thirds, as a download that stopped
 wrong-checksum-xlsx | wrong-checksum.xlsx | 2883 bytes | 86bb64f1 | An XLSX whose sheet does not match its checksum
 broken-sheet-xlsx | broken-sheet.xlsx | 2707 bytes | 73389101 | A sound archive whose sheet stops half way through its XML

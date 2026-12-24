@@ -11,7 +11,11 @@ fn shipping_sections(manifest: &str) -> Vec<String> {
             section = header.trim_end_matches(']').to_owned();
         }
         let is_named = line.contains("mrk-fixtures") && !line.starts_with('#');
-        let is_shipped = section.contains("dependencies") && !section.contains("dev-dependencies");
+        // Under another name in the workspace's list, a member would not name it.
+        let is_shipped = match section.as_str() {
+            "workspace.dependencies" => !line.starts_with("mrk-fixtures"),
+            other => other.contains("dependencies") && !other.contains("dev-dependencies"),
+        };
         if is_named && is_shipped {
             found.push(section.clone());
         }
@@ -33,6 +37,7 @@ fn no_member_depends_on_it_outside_dev_dependencies() {
         .step_by(2)
         .collect();
     assert!(members.contains(&"tools/fixtures") && members.contains(&"apps/desktop/src-tauri"));
+    assert_eq!(shipping_sections(&workspace), [""; 0], "the workspace");
     for member in members {
         let manifest = std::fs::read_to_string(root.join(member).join("Cargo.toml")).unwrap();
         assert_eq!(shipping_sections(&manifest), [""; 0], "{member}");
@@ -46,10 +51,13 @@ fn the_check_sees_every_way_to_depend_on_it() {
         "[dependencies.mrk-fixtures]\npath = \"x\"",
         "[build-dependencies]\nmrk-fixtures = { path = \"x\" }",
         "[target.'cfg(unix)'.dependencies]\nfiles = { package = \"mrk-fixtures\" }",
+        "[workspace.dependencies]\nfiles = { package = \"mrk-fixtures\", path = \"x\" }",
     ];
     for manifest in shipped {
         assert_eq!(shipping_sections(manifest).len(), 1, "{manifest}");
     }
     let dev = "[dependencies]\nserde = \"1\"\n[dev-dependencies]\nmrk-fixtures.workspace = true";
     assert!(shipping_sections(dev).is_empty());
+    let listed = "[workspace.dependencies]\nmrk-fixtures = { path = \"tools/fixtures\" }";
+    assert!(shipping_sections(listed).is_empty());
 }

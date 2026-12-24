@@ -553,6 +553,7 @@ fn ac10_the_month_holds_every_matching_case() {
                 }
                 Some(Case::CardPayment { recorded: None }) => {
                     assert!(amount > 0 && other_sides.is_empty(), "{label}");
+                    assert_eq!(row.category, None, "{label}");
                     seen.insert("card payment, not recorded");
                 }
                 Some(Case::CardPayment { recorded: Some(id) }) => {
@@ -561,13 +562,18 @@ fn ac10_the_month_holds_every_matching_case() {
                     assert_eq!(transfer.amount_minor, -amount, "{label}");
                     assert_eq!(transfer.currency, row.currency, "{label}");
                     assert!(days(transfer.date, date) <= 2, "{label}");
+                    assert_eq!(row.category, None, "{label}");
                     seen.insert("card payment, recorded");
                 }
                 Some(Case::Refund) => {
                     assert!(amount > 0, "{label}");
-                    let charge = rows
-                        .iter()
-                        .any(|r| r.amount_minor == Some(-amount) && r.date < row.date);
+                    // DEC-501: money in on an expense category; here, the one of its charge.
+                    assert!(row.category.is_some(), "{label}");
+                    let charge = rows.iter().any(|r| {
+                        r.amount_minor == Some(-amount)
+                            && r.date < row.date
+                            && r.category == row.category
+                    });
                     assert!(charge, "{label}: no earlier charge");
                     seen.insert("refund");
                 }
@@ -584,10 +590,22 @@ fn ac10_the_month_holds_every_matching_case() {
                 Some(Case::RecordedInstallment { recorded: id }) => {
                     let purchase = recorded(id);
                     let Installment { number, of } = row.installment.unwrap();
-                    assert_eq!(purchase.kind, RecordedKind::Purchase { installments: of });
+                    let RecordedKind::Purchase {
+                        installments,
+                        first_due,
+                    } = purchase.kind
+                    else {
+                        panic!("{label}: {:?}", purchase.kind);
+                    };
+                    assert_eq!(installments, of, "{label}");
+                    // The app refuses a cuota due before the purchase, and one is due each month.
+                    assert!(purchase.date <= first_due, "{label}");
+                    let month = |d: Date| i32::from(d.year()) * 12 + i32::from(d.month());
+                    let due = month(first_due) + i32::from(number) - 1;
+                    assert_eq!(month(date), due, "{label}: not the month it is due");
                     assert_eq!(purchase.account, *account, "{label}");
                     assert_eq!(purchase.amount_minor, amount * i64::from(of), "{label}");
-                    assert!(purchase.date <= date && number <= of, "{label}");
+                    assert!(number <= of, "{label}");
                     seen.insert("recorded cuota");
                 }
                 Some(Case::Recurring { recorded: id }) => {
@@ -601,8 +619,17 @@ fn ac10_the_month_holds_every_matching_case() {
                     let earlier = file(name);
                     assert!(earlier < index && month.files[earlier].account == *account);
                     let line = row_of(name, *n);
-                    let said = |r: &ExpectedRow| (r.date, r.text.clone(), r.amount_minor);
+                    let said = |r: &ExpectedRow| {
+                        let balance = r.balance_minor;
+                        (r.date, r.text.clone(), r.amount_minor, balance)
+                    };
                     assert_eq!(said(line), said(row), "{label}");
+                    // Every line from the overlap's first day on is in both files.
+                    let first = expected_rows(&month.files[earlier].fixture).iter();
+                    let shared = first.filter(|r| r.date >= rows[0].date).count();
+                    let again =
+                        |r: &&ExpectedRow| matches!(r.case, Some(Case::AlreadyImported { .. }));
+                    assert_eq!(rows.iter().filter(again).count(), shared, "{label}");
                     seen.insert("already imported");
                 }
             }
@@ -658,6 +685,13 @@ fn ac11_sized_files_are_exact() {
     let small = sized::xlsx_unpacking_to(SEED, 1_000_000);
     let sheet = open(&small).sheet_names()[0].clone();
     assert!(!sheet_rows(&small, &sheet).is_empty());
+    // The padding is among the rows, so a reader can't stop before it.
+    let parts = parts(&small);
+    let (_, xml) = parts
+        .iter()
+        .find(|(part, _)| part.starts_with("xl/worksheets/"))
+        .unwrap();
+    assert!(xml.find("</sheetData>").unwrap() > 900_000);
 }
 
 // AC12 — bad rows are named with their issue, and the good ones are still there.
@@ -871,6 +905,15 @@ fn ac16_damaged_and_mistyped_files() {
         let name: Vec<u8> = stream.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert!(password.windows(name.len()).any(|w| w == name), "{stream}");
     }
+    // Both containers open for a reader that follows their sectors and directory.
+    let reader = std::io::Cursor::new(password);
+    let read = calamine::Xlsx::new(reader).map(|_| ());
+    assert!(
+        matches!(read, Err(calamine::XlsxError::Password)),
+        "{read:?}"
+    );
+    let read = calamine::Xls::new(std::io::Cursor::new(old)).map(|_| ());
+    assert!(!matches!(read, Err(calamine::XlsError::Cfb(_))), "{read:?}");
 
     // Two encodings in one file: read whole as Windows-1252, wrong accents and all (N-518).
     let mixed = fixture("mixed-encoding-csv");
@@ -977,6 +1020,28 @@ fn ac17_everything_is_visibly_invented() {
         }
     }
     assert!(shaped > 0, "no RUT-shaped text to check");
+
+    // The lines around the movements too: each names something invented or is one of these.
+    let plain = ["Totales", "Total a pagar"];
+    for (name, layout) in STATEMENTS {
+        let below = layout.below.iter().map(|line| match line {
+            FooterLine::Text(words) => words.join(" "),
+            FooterLine::Totals(label) => (*label).to_owned(),
+        });
+        let others = layout.columns.iter().filter_map(|c| match c.holds {
+            Holds::Other(text) => Some(text.to_owned()),
+            _ => None,
+        });
+        let above = layout.above.iter().map(|words| words.join(" "));
+        for line in above.chain(below).chain(others) {
+            let text = line.to_lowercase();
+            let is_marked = marks.iter().any(|m| text.contains(m));
+            assert!(
+                line.is_empty() || is_marked || plain.contains(&line.as_str()),
+                "{name}: {line}"
+            );
+        }
+    }
 }
 
 fn repo_root() -> PathBuf {

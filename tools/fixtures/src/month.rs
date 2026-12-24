@@ -41,6 +41,8 @@ pub enum RecordedKind {
     },
     Purchase {
         installments: u8,
+        /// The day the first cuota is due; the others follow monthly.
+        first_due: Date,
     },
     /// A recurring item due on `date`, not paid yet.
     UnpaidRecurring,
@@ -66,7 +68,7 @@ pub enum Case {
     CardPayment {
         recorded: Option<&'static str>,
     },
-    /// Money back for an earlier charge of the same file.
+    /// Money back for an earlier charge of the same file, in the same expense category.
     Refund,
     /// Cuota 1 of a purchase that is not recorded.
     FirstInstallment,
@@ -92,6 +94,7 @@ struct Planned {
     text: &'static str,
     amount_minor: i64,
     installment: Option<Installment>,
+    category: Option<&'static str>,
     case: Link,
 }
 
@@ -109,6 +112,8 @@ enum Link {
         key: &'static str,
     },
 }
+
+const OPENING: i64 = 500_000;
 
 const CHECKING: &str = "month-checking-csv";
 const SAVINGS: &str = "month-savings-csv";
@@ -139,12 +144,12 @@ pub fn month(seed: u64) -> HouseholdMonth {
         used: HashSet::new(),
     };
     let mut recorded = Vec::new();
-    let mut record = |id, account, kind, day, text: &str, amount_minor| {
+    let mut record = |id, account, kind, date, text: &str, amount_minor| {
         recorded.push(Recorded {
             id,
             account,
             kind,
-            date: november(day),
+            date,
             text: text.into(),
             amount_minor,
             currency: Currency::CLP,
@@ -156,6 +161,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
         text,
         amount_minor,
         installment: None,
+        category: None,
         case: Link::None,
     };
     let cuota = |number, of| Some(Installment { number, of });
@@ -166,7 +172,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
         "groceries",
         "checking",
         RecordedKind::Movement,
-        5,
+        november(5),
         "Almacén inventado",
         groceries,
     );
@@ -176,7 +182,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
         "coffee-1",
         "checking",
         RecordedKind::Movement,
-        9,
+        november(9),
         "Café ficticio",
         coffee,
     );
@@ -184,7 +190,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
         "coffee-2",
         "checking",
         RecordedKind::Movement,
-        11,
+        november(11),
         "Café ficticio",
         coffee,
     );
@@ -195,7 +201,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
         "card-payment",
         "checking",
         to_card,
-        14,
+        november(14),
         "Pago tarjeta ficticia",
         -payment,
     );
@@ -204,18 +210,29 @@ pub fn month(seed: u64) -> HouseholdMonth {
         "rent",
         "checking",
         RecordedKind::UnpaidRecurring,
-        3,
+        november(3),
         "Arriendo inventado",
         rent,
     );
-    // Six cuotas of the same amount.
+    // Six cuotas of the same amount: the second is due in November.
     let sofa = -amounts.next();
-    let six = RecordedKind::Purchase { installments: 6 };
-    record("sofa", "card", six, 1, "Sofá mueblería inventada", sofa * 6);
+    let six = RecordedKind::Purchase {
+        installments: 6,
+        first_due: Date::constant(2026, 10, 5),
+    };
+    let bought = Date::constant(2026, 9, 20);
+    record(
+        "sofa",
+        "card",
+        six,
+        bought,
+        "Sofá mueblería inventada",
+        sofa * 6,
+    );
 
     let saved = amounts.next();
     let book = amounts.next();
-    let mut checking = vec![
+    let checking = vec![
         line("salary", 1, "SUELDO EMPRESA FICTICIA LTDA", 1_950_000),
         Planned {
             case: Link::Known(Case::Recurring { recorded: "rent" }),
@@ -253,6 +270,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
             -amounts.next(),
         ),
         line("pharmacy", 21, "FARMACIA INVENTADA", -amounts.next()),
+        line("cinema", 23, "CINE IMAGINARIO", -amounts.next()),
         line("bakery", 24, "PANADERÍA IMAGINARIA", -amounts.next()),
     ];
     // The next statement starts before the first one ends.
@@ -268,11 +286,15 @@ pub fn month(seed: u64) -> HouseholdMonth {
     };
     let overlap = vec![
         again("pharmacy"),
+        again("cinema"),
         again("bakery"),
         line("water", 26, "CUENTA AGUA IMAGINARIA", -amounts.next()),
         line("hardware", 28, "FERRETERÍA IMAGINARIA", -amounts.next()),
     ];
-    checking.push(line("cinema", 23, "CINE IMAGINARIO", -amounts.next()));
+
+    // Its first line has the balance it has in the first statement.
+    let before = checking.iter().take_while(|p| p.key != "pharmacy");
+    let overlap_opening = OPENING + before.map(|p| p.amount_minor).sum::<i64>();
 
     let savings = vec![
         line("interest", 2, "INTERESES BANCO FICTICIO", amounts.next()),
@@ -302,7 +324,10 @@ pub fn month(seed: u64) -> HouseholdMonth {
             case: Link::Known(Case::LaterInstallment),
             ..line("fridge", 8, "ELECTRODOMÉSTICOS FICTICIOS", -amounts.next())
         },
-        line("book", 9, "LIBRERÍA PÁGINAS FICTICIAS", -book),
+        Planned {
+            category: Some("Educación"),
+            ..line("book", 9, "LIBRERÍA PÁGINAS FICTICIAS", -book)
+        },
         Planned {
             case: Link::Known(Case::CardPayment {
                 recorded: Some("card-payment"),
@@ -310,6 +335,7 @@ pub fn month(seed: u64) -> HouseholdMonth {
             ..line("payment", 15, "PAGO RECIBIDO TARJETA FICTICIA", payment)
         },
         Planned {
+            category: Some("Educación"),
             case: Link::Known(Case::Refund),
             ..line(
                 "book-back",
@@ -330,10 +356,10 @@ pub fn month(seed: u64) -> HouseholdMonth {
     ];
 
     let planned = [
-        (CHECKING, "checking", checking),
-        (SAVINGS, "savings", savings),
-        (CARD, "card", card),
-        (OVERLAP, "checking", overlap),
+        (CHECKING, "checking", OPENING, checking),
+        (SAVINGS, "savings", OPENING, savings),
+        (CARD, "card", OPENING, card),
+        (OVERLAP, "checking", overlap_opening, overlap),
     ];
     HouseholdMonth {
         files: files(planned),
@@ -345,30 +371,28 @@ fn november(day: i8) -> Date {
     Date::constant(2026, 11, day)
 }
 
-fn files(mut planned: [(&'static str, &'static str, Vec<Planned>); 4]) -> Vec<MonthFile> {
-    for (_, _, lines) in &mut planned {
-        lines.sort_by_key(|p| p.day);
-    }
+/// Each file's name, account, opening balance and lines in order of date.
+fn files(planned: [(&'static str, &'static str, i64, Vec<Planned>); 4]) -> Vec<MonthFile> {
     let mut tables: Vec<(&'static StatementLayout, Table)> = planned
         .iter()
-        .map(|(name, _, lines)| {
+        .map(|(name, _, opening, lines)| {
             let layout = match *name {
                 SAVINGS => &layouts::ACCOUNT_CARGO_ABONO,
                 CARD => &layouts::CARD_XLSX,
                 _ => &layouts::ACCOUNT,
             };
-            (layout, Table::new(layout, &movements(lines)))
+            (layout, Table::new(layout, &movements(*opening, lines)))
         })
         .collect();
     let row_of = |file: &str, key: &str, tables: &[(&'static StatementLayout, Table)]| {
         let index = planned.iter().position(|(name, ..)| *name == file);
         let index = index.expect("a file of the month");
-        let line = planned[index].2.iter().position(|p| p.key == key);
+        let line = planned[index].3.iter().position(|p| p.key == key);
         tables[index].1.rows[line.expect("a line of the file")].row
     };
     let cases: Vec<Vec<Option<Case>>> = planned
         .iter()
-        .map(|(_, _, lines)| {
+        .map(|(.., lines)| {
             let case = |line: &Planned| match line.case.clone() {
                 Link::None => None,
                 Link::Known(case) => Some(case),
@@ -385,7 +409,8 @@ fn files(mut planned: [(&'static str, &'static str, Vec<Planned>); 4]) -> Vec<Mo
         })
         .collect();
     let mut files = Vec::new();
-    for (((name, account, _), (layout, table)), cases) in planned.iter().zip(&mut tables).zip(cases)
+    for (((name, account, ..), (layout, table)), cases) in
+        planned.iter().zip(&mut tables).zip(cases)
     {
         for (row, case) in table.rows.iter_mut().zip(cases) {
             row.case = case;
@@ -398,8 +423,8 @@ fn files(mut planned: [(&'static str, &'static str, Vec<Planned>); 4]) -> Vec<Mo
     files
 }
 
-fn movements(lines: &[Planned]) -> Vec<Movement> {
-    let mut balance = 500_000;
+fn movements(opening: i64, lines: &[Planned]) -> Vec<Movement> {
+    let mut balance = opening;
     let movement = |line: &Planned| {
         balance += line.amount_minor;
         Movement {
@@ -408,7 +433,7 @@ fn movements(lines: &[Planned]) -> Vec<Movement> {
             amount_minor: line.amount_minor,
             balance_minor: balance,
             installment: line.installment,
-            category: None,
+            category: line.category.map(Into::into),
         }
     };
     lines.iter().map(movement).collect()

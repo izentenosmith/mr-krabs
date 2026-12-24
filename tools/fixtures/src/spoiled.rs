@@ -509,7 +509,7 @@ fn wrong_checksum(parts: &[Part]) -> Vec<u8> {
     archive::write(&entries)
 }
 
-/// Nine entities, each ten of the one before, used in the first text of the sheet.
+/// Nine entities, each ten of the one before, used in a text after the last row.
 fn with_entities(xml: &str) -> String {
     let mut doctype = String::from("<!DOCTYPE worksheet [<!ENTITY e0 \"x\">");
     for level in 1..=9 {

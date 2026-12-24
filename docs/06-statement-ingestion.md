@@ -164,7 +164,7 @@ Real statements and the household's real workbook **must never be committed**. `
 
 Tests use synthetic files from the `mrk-fixtures` crate in `tools/fixtures/`. It is only ever a dev-dependency, and its files are generated when a test runs, not committed.
 
-- `catalogue(seed)` lists every named file: statements, a workbook in two layouts, one month with a line for each matching rule, and files that are damaged, hostile or over a limit. Each comes with its layout and what a reader should find in it, or why it should be refused. The same seed always gives the same bytes.
+- `catalogue(seed)` lists every named file: statements, a workbook in two layouts, one month with a line for each matching rule, and files that are damaged, hostile or over a limit. Each says what a reader should find in it, with its layout, or why it should be refused; most refused files have no layout, because they are refused before one is needed. The same seed always gives the same bytes.
 - `month(seed)` is that month with the transactions a test should record first. `sized` makes files of an exact number of bytes, movements or unpacked bytes, to test just below and just above a limit.
 - A new bank or workbook layout is a value in `src/layouts.rs`, not code. Every shop, person and bank name says that it is invented, and every RUT has a wrong check digit; tests check both.
 - `cargo run -p mrk-fixtures -- target/scratch/fixtures` writes the files into a folder, to try the app by hand.

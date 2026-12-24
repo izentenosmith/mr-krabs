@@ -34,14 +34,14 @@ fn of_movements(seed: u64, count: usize, layout: &StatementLayout) -> StatementF
     statement(layout, &movements(seed, count, layout.currency))
 }
 
-/// A small XLSX whose parts add up to exactly `bytes` bytes once unpacked: spaces at the end of
-/// its sheet. At least 10,000 bytes.
+/// A small XLSX whose parts add up to exactly `bytes` bytes once unpacked: spaces after
+/// the last row of its sheet. At least 10,000 bytes.
 pub fn xlsx_unpacking_to(seed: u64, bytes: u64) -> Vec<u8> {
     archive::write(&entries_unpacking_to(seed, bytes))
 }
 
 pub(crate) fn entries_unpacking_to(seed: u64, bytes: u64) -> Vec<Entry> {
-    const END: &str = "</worksheet>";
+    const END: &str = "</sheetData>";
     let layout = &ACCOUNT_XLSX;
     let table = Table::new(layout, &movements(seed, 5, layout.currency));
     let parts = table.parts(layout, None);
@@ -52,8 +52,8 @@ pub(crate) fn entries_unpacking_to(seed: u64, bytes: u64) -> Vec<Entry> {
     let mut entries = xlsx::entries(&parts);
     for (part, entry) in parts.iter().zip(&mut entries) {
         if part.name == FIRST_SHEET {
-            let start = part.xml.strip_suffix(END).expect("a sheet");
-            *entry = Entry::padded(&part.name, start.as_bytes(), spaces, END.as_bytes());
+            let (rows, rest) = part.xml.split_at(part.xml.find(END).expect("a sheet"));
+            *entry = Entry::padded(&part.name, rows.as_bytes(), spaces, rest.as_bytes());
         }
     }
     entries
