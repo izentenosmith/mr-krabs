@@ -106,7 +106,7 @@ gantt
   - `installment_plan` refuses a last cuota in 9999-12 (X-108); the sidebar account editor's Guardar drops focus to the body (X-109).
   - Tracked minors: #60 the write-nothing helper should count the recurring and share tables; #62 F1 (since last run has no cap), F3 (detection's rule cover matches by name only), F6 (no reconciliation lock on `recurring_link`); #64 F32, F35, F39; #65 F42–F45, F47, F50, F54; #66 F55, F57, F61, F62, F70, F71; #67 F72, F73, F75, F76, F78, F80, F74-c, F74-e, F90, F69; #68 the scroll-in focus retry and the kept-row spacer test; #70 F18, F20–F23; #73 F4 (no cap on the net-worth and cash-flow month range), F13, F29, F30.
   - `report_upcoming` keeps each item in its own currency and counts other currencies in `excluded`, never `converted`: by design (Q-fx-reports-3).
-  - Before M7: natural-key rows (`fx_rate`, `budget_line`) need a merge rule (X-104).
+  - M7 builds the merge rule for natural-key rows (`fx_rate`, `budget_line`): `docs/05-sync.md` rule 12 (X-104). Still to decide there: budget lines that meet through a category merge.
 
 ### M5 · Import I
 - CSV/XLSX mapping profiles (with optional category column), staging tables, review UI, dedup with match scores, transfer matching, batch revert.
