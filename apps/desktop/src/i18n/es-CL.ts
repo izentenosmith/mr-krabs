@@ -514,7 +514,6 @@ export const esCL = {
       equal: "Partes iguales",
       percent: "Porcentaje",
       fixed: "Montos fijos",
-      amount: "Monto",
       paidBy: "Pagó {{name}}",
       payerSuffix: "(pagó)",
       // Accessible names: each control names its person in full, whatever the row cuts (DEC-276).

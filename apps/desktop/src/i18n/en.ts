@@ -510,7 +510,6 @@ export const en: Messages<typeof esCL> = {
       equal: "Equal parts",
       percent: "Percentage",
       fixed: "Fixed amounts",
-      amount: "Amount",
       paidBy: "Paid by {{name}}",
       payerSuffix: "(paid)",
       // Accessible names: each control names its person in full, whatever the row cuts (DEC-276).

@@ -356,7 +356,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     whatever the row cuts: the checkbox "Participa: {nombre}", the value field "Porcentaje de
     {nombre}" or "Monto de {nombre}" (en "Takes part: {name}", "{name}'s percentage", "{name}'s
     amount"). These are accessible names only; focus on them opens no tooltip (DEC-275).
-  - **Partes iguales:** each **member** row has a checkbox "Participa" (checked by default); a
+  - **Partes iguales:** each **member** row has a checkbox "Participa" (named in full, DEC-276; checked by default); a
     participant row has none: a person added takes an equal piece, and its `X` takes them out.
     The amount column shows Rust's part (`parts[].amount.display`) for checked member rows and
     every participant row, "—" for an unchecked member. Checked member rows and every participant
@@ -546,7 +546,9 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 | mode fixed | Montos fijos | Fixed amounts |
 | paid by | Pagó {nombre} | Paid by {name} |
 | payer suffix | (pagó) | (paid) |
-| participates | Participa | Included |
+| participates (accessible name, DEC-276) | Participa: {nombre} | Takes part: {name} |
+| percentOf (accessible name, DEC-276) | Porcentaje de {nombre} | {name}'s percentage |
+| amountOf (accessible name, DEC-276) | Monto de {nombre} | {name}'s amount |
 | receivable hint | Por cobrar | To collect |
 | add someone | Agregar a alguien | Add someone |
 | participant name | Nombre | Name |
