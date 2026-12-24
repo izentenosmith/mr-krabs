@@ -210,6 +210,7 @@ export function NetWorthPage() {
           }}
           onSubmit={createAccount}
           onArchive={async () => undefined}
+          onUnarchive={async () => undefined}
           people={people}
         />
       )}

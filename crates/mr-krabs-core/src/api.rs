@@ -521,9 +521,8 @@ pub struct BudgetCopyInput {
     pub from: String,
     pub to: String,
     /// The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
-    /// that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
-    /// (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
-    /// and my personal lines), so the M2 page is unchanged until it sends a lens.
+    /// that lens's lines; `combined` copies none (`VALIDATION` on `view`,
+    /// Q-m3-contract-2-1). Omitted = household lines and my personal lines.
     #[specta(optional)]
     pub view: Option<View>,
     /// Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
@@ -1131,6 +1130,25 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
+// ───────────────────────────── M9: CSV export ─────────────────────────────
+
+/// `tx_export_csv` (DEC-902 Q5): every `tx_list` row for `query` (the page's lens and
+/// filters; no `cursor` or `limit`), written as an es-CL spreadsheet CSV to `path`, the file
+/// the shell's save dialog returned. The path is untrusted input and is never logged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TxExportCsvInput {
+    pub query: TxQuery,
+    pub path: String,
+}
+
+/// What `tx_export_csv` wrote: the number of data lines (rows), header excluded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TxExportCsvDto {
+    pub rows: u32,
+}
+
 // ───────────────────────────── M4: settings ─────────────────────────────
 
 /// `settings_update` (docs/04 `SettingsPatch`): an omitted field is left unchanged. Unknown
@@ -1645,7 +1663,8 @@ pub struct UpcomingInstallmentDto {
     pub description: String,
     pub account_id: String,
     pub account_name: String,
-    /// The card page it belongs to: the CLP card for a linked USD section (X-102).
+    /// The card page it opens: the CLP card for a linked USD section (X-102), or the section
+    /// itself while that card is archived (X-119).
     pub card_id: String,
     pub number: u8,
     pub installments: u8,
@@ -1655,21 +1674,25 @@ pub struct UpcomingInstallmentDto {
     pub payment_listed: bool,
 }
 
-/// A card's next due date, what it bills and what is left to pay of it.
+/// A card's payment: the next one due, or what is overdue. A card can have one of each; their
+/// `leftToPay` add up to everything unpaid of the statements up to the next one (X-116).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingCardDueDto {
+    /// The statement's due date; for an overdue payment, the oldest unpaid statement's.
     pub date: String,
     pub account_id: String,
     pub account_name: String,
-    /// The card page it belongs to: the CLP card for a linked USD section (X-102).
+    /// The card page it opens: the CLP card for a linked USD section (X-102), or the section
+    /// itself while that card is archived (X-119).
     pub card_id: String,
-    /// The cycle's billed amount, as in `CardCycleDto`.
+    /// What the statement due on `date` bills, as in `CardCycleDto`.
     pub billed: MoneyDto,
-    /// The item's amount: everything unpaid on the card's statements up to and including this
-    /// one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
-    /// unpaid. Listed only while it is above 0.
+    /// The item's amount after the payments up to today, always above 0. Next payment: what is
+    /// left of that statement alone. Overdue: what is left of every statement past its due date.
     pub left_to_pay: MoneyDto,
+    /// Its due date has passed. Listed whatever the horizon.
+    pub overdue: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -3631,6 +3654,7 @@ mod tests {
                     card_id: "card".into(),
                     billed: money("350000", "$350.000"),
                     left_to_pay: money("300000", "$300.000"),
+                    overdue: false,
                 }),
             ],
             excluded: vec![ExcludedDto {
@@ -3654,7 +3678,7 @@ mod tests {
                 {
                     "type": "card_due", "date": "2026-12-05", "accountId": "card",
                     "accountName": "Visa", "cardId": "card", "billed": m("350000", "$350.000"),
-                    "leftToPay": m("300000", "$300.000")
+                    "leftToPay": m("300000", "$300.000"), "overdue": false
                 }
             ],
             "excluded": [{ "currency": "USD", "count": 1 }],

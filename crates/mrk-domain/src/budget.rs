@@ -70,20 +70,25 @@ pub fn plan_set(live: Option<&BudgetLineRow>, amount: Option<Money>) -> BudgetCh
 /// The lines of the source month that `me` copies into the target month: household lines and
 /// `me`'s own personal lines (DEC-30 Q9: personal means mine; another member's plan is theirs),
 /// whose slot (category, scope, member) is empty in `target` and whose category is still
-/// `budgetable` (live and not archived in effect — the rule `budget_set` applies). Never an
-/// existing target line.
+/// `budgetable` (live and not archived in effect — the rule `budget_set` applies). With a
+/// `scope`, only that scope's lines: a lens copies its own (DEC-202 Q7). Never an existing
+/// target line.
 pub fn plan_copy<'a>(
     source: &'a [BudgetLineRow],
     target: &[BudgetLineRow],
     me: &str,
+    scope: Option<&str>,
     budgetable: impl Fn(&str) -> bool,
 ) -> Vec<&'a BudgetLineRow> {
     let slot = |l: &BudgetLineRow| (l.category_id.clone(), l.scope.clone(), l.member_id.clone());
     let filled: std::collections::BTreeSet<_> = target.iter().map(slot).collect();
     let mine = |l: &BudgetLineRow| l.scope != "personal" || l.member_id.as_deref() == Some(me);
+    let in_scope = |l: &BudgetLineRow| scope.is_none_or(|s| l.scope == s);
     source
         .iter()
-        .filter(|l| mine(l) && budgetable(&l.category_id) && !filled.contains(&slot(l)))
+        .filter(|l| {
+            in_scope(l) && mine(l) && budgetable(&l.category_id) && !filled.contains(&slot(l))
+        })
         .collect()
 }
 
@@ -184,11 +189,16 @@ mod tests {
             line("e", "gas", "personal", Some("other"), 5),
         ];
         let target = vec![line("t", "food", "household", None, 9)];
-        let ids: Vec<&str> = plan_copy(&source, &target, "me", |c| c != "old")
-            .iter()
-            .map(|l| l.id.as_str())
-            .collect();
-        assert_eq!(ids, ["b", "c"]);
+        let ids = |scope: Option<&str>| -> Vec<&str> {
+            plan_copy(&source, &target, "me", scope, |c| c != "old")
+                .iter()
+                .map(|l| l.id.as_str())
+                .collect()
+        };
+        assert_eq!(ids(None), ["b", "c"]);
+        // A lens copies its own lines only (DEC-202 Q7); another member's are never mine.
+        assert_eq!(ids(Some("personal")), ["b"]);
+        assert_eq!(ids(Some("household")), ["c"]);
     }
 
     proptest! {
@@ -206,7 +216,7 @@ mod tests {
                 }).collect()
             };
             let (source, target) = (lines(&src, "s"), lines(&dst, "t"));
-            let copied = plan_copy(&source, &target, "me", |c| c != "c0");
+            let copied = plan_copy(&source, &target, "me", None, |c| c != "c0");
             for l in &copied {
                 let key = (l.category_id[1..].parse::<u8>().unwrap(), l.scope == "personal");
                 prop_assert!(!dst.contains_key(&key));

@@ -31,6 +31,7 @@ export const IDENTICAL_ALLOWED: Readonly<Record<string, string>> = {
   "accounts.card.notSet": TEMPLATE,
   "accounts.kind.cuenta_vista":
     "A Chilean account product with no exact English name, kept like UF (owner en copy review).",
+  "tx.export.filterName": "CSV is a file format's name, the same in every language.",
   "tx.fxAmounts": TEMPLATE,
   "tx.split.total": SAME_WORD,
   "tx.split.totalSeparator": TEMPLATE,

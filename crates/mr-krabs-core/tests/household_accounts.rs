@@ -432,6 +432,32 @@ fn c08_archive_hides_the_account_unless_include_archived_and_rearchiving_logs_no
     assert_eq!(env.log_len(), logged);
 }
 
+/// X-118: unarchiving brings the account back as it was, with one logged change; an account that
+/// is not archived is left alone.
+#[test]
+fn x118_unarchive_brings_the_account_back_and_logs_one_change() {
+    let mut env = Env::new("x118");
+    env.onboard();
+    let id = env.create_account(checking(None))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before = env.summary(&id).unwrap();
+    env.ok("account_archive", json!({ "id": id }));
+    let logged = env.log_len();
+    let back = env.ok("account_unarchive", json!({ "id": id }));
+    assert_eq!(back["isArchived"], false);
+    assert_eq!(env.log_len(), logged + 1);
+    assert!(
+        env.list("combined", false)
+            .iter()
+            .any(|s| s["account"]["id"] == id)
+    );
+    assert_eq!(env.summary(&id).unwrap(), before);
+    env.ok("account_unarchive", json!({ "id": id }));
+    assert_eq!(env.log_len(), logged + 1);
+}
+
 #[test]
 fn c09_account_list_filters_by_view_shows_zero_seed_balances_and_is_ordered() {
     let mut env = Env::new("c09");
@@ -863,6 +889,7 @@ fn c20_edge_account_commands_refuse_non_uuid_ids_and_unknown_ids() {
                 json!({ "id": id, "input": checking(None) }),
             ),
             ("account_archive", json!({ "id": id })),
+            ("account_unarchive", json!({ "id": id })),
         ]
     };
     for (name, args) in calls("not-a-uuid") {
@@ -954,6 +981,7 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
             json!({ "id": account, "input": checking(None) }),
         ),
         ("account_archive", json!({ "id": account })),
+        ("account_unarchive", json!({ "id": account })),
         ("account_create", json!({ "input": checking(None) })),
         ("category_tree", json!({ "query": {} })),
     ];

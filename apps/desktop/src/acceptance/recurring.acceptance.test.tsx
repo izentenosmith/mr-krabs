@@ -22,7 +22,8 @@ import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
-  account: { list: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn() },
+  card: { summary: vi.fn() },
   category: { tree: vi.fn() },
   report: { cashFlow: vi.fn(), spending: vi.fn(), upcoming: vi.fn() },
   recurring: {
@@ -564,7 +565,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     items: [
       { type: "occurrence", ...occ(rule(), "2026-11-05", { overdue: true }) },
       { type: "occurrence", ...occ(salary, "2026-12-20", { windowEnd: "2026-12-25" }) },
-      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$500.000"), leftToPay: money("$412.300") },
+      { type: "card_due", date: "2026-12-15", accountId: "card-1", accountName: "Visa Banco", cardId: "card-1", billed: money("$500.000"), leftToPay: money("$412.300"), overdue: false },
       {
         type: "installment",
         date: "2026-12-15",
@@ -606,6 +607,69 @@ describe("Resumen 'Próximos' (AC10)", () => {
     const row = (await within(card).findByRole("link", { name: "Visa Banco — pago" })).closest("li")!;
     expect(within(row).getByText("$412.300")).toBeInTheDocument();
     expect(within(card).queryByText("$500.000")).not.toBeInTheDocument();
+  });
+
+  it("X-116: a card's overdue debt is its own row, marked Atrasado, beside its next payment", async () => {
+    const dto = upcoming(0);
+    const next = dto.items.find((i) => i.type === "card_due")!;
+    dto.items = [{ ...next, date: "2026-11-15", billed: money("$90.000"), leftToPay: money("$80.000"), overdue: true }, next];
+    api.report.upcoming.mockResolvedValue(dto);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const rows = (await within(card).findAllByRole("link", { name: "Visa Banco — pago" })).map((l) => l.closest("li")!);
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).getByText("Atrasado")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("$80.000")).toBeInTheDocument();
+    expect(within(rows[1]!).queryByText("Atrasado")).not.toBeInTheDocument();
+    expect(within(rows[1]!).getByText("$412.300")).toBeInTheDocument();
+  });
+
+  it("a card's payment and its installments link to the card's page by cardId; rules and Ver recurrentes to Recurrentes", async () => {
+    const dto = upcoming(0);
+    // A linked USD section's items open its CLP card's page: the UI follows `cardId`, not `accountId`.
+    dto.items = dto.items.map((i) => (i.type === "occurrence" ? i : { ...i, accountId: "usd-1", cardId: "card-1" }));
+    api.report.upcoming.mockResolvedValue(dto);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const href = async (name: string) => (await within(card).findByRole("link", { name })).getAttribute("href");
+    expect(await href("Visa Banco — pago")).toMatch(/\/cards\/card-1$/);
+    expect(await href("Refrigerador 3 de 6")).toMatch(/\/cards\/card-1$/);
+    expect(await href("Arriendo")).toMatch(/\/recurring$/);
+    expect(await href("Sueldo")).toMatch(/\/recurring$/);
+    expect(await href("Ver recurrentes")).toMatch(/\/recurring$/);
+  });
+
+  it.each(["Visa Banco — pago", "Refrigerador 3 de 6"])("%s lands focus on the card page's title (R13)", async (name) => {
+    const visa = account("card-1", "Visa Banco", "credit_card", "-$500.000");
+    api.account.list.mockResolvedValue([checking, visa]);
+    api.account.get.mockResolvedValue({ account: visa.account, balance: visa.balance, openingBalance: null });
+    api.card.summary.mockRejectedValue(NA());
+    api.report.upcoming.mockResolvedValue(upcoming(0));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    fireEvent.click(await within(card).findByRole("link", { name }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Visa Banco" })).toHaveFocus());
+  });
+
+  it("an installment inside a listed card payment says so under its name, its amount muted", async () => {
+    api.report.upcoming.mockResolvedValue(upcoming(0));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const row = (await within(card).findByRole("link", { name: "Refrigerador 3 de 6" })).closest("li")!;
+    expect(within(row).getByText("Incluida en el pago de Visa Banco.")).toHaveClass("text-xs", "text-muted-foreground");
+    expect(within(row).getByText("$104.500")).toHaveClass("text-muted-foreground");
+    expect(within(card).getAllByText(/Incluida en el pago/)).toHaveLength(1);
+    expect(within(card).getByText("$412.300")).not.toHaveClass("text-muted-foreground");
+  });
+
+  it("an installment whose card payment is not listed has no note and a normal amount", async () => {
+    const dto = upcoming(0);
+    dto.items = dto.items.flatMap((i) => (i.type === "installment" ? [{ ...i, paymentListed: false }] : []));
+    api.report.upcoming.mockResolvedValue(dto);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    expect(await within(card).findByText("$104.500")).not.toHaveClass("text-muted-foreground");
+    expect(within(card).queryByText(/Incluida en el pago/)).not.toBeInTheDocument();
   });
 
   it("not available (P1 not merged): the Hourglass block in the card; empty: its line", async () => {

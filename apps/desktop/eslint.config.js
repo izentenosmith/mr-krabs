@@ -24,6 +24,8 @@ export default tseslint.config(
             exclude: ["i18n(ext)?", "t", "require", "addEventListener", "removeEventListener", "includes", "indexOf", "endsWith", "startsWith",
               "register", "setValue", "getValues", "clearErrors", "setError", "watch", "trigger", "resetField", "setFocus"],
           },
+          // Router paths (`to: "/cards/$accountId"`), not copy; constants stay exempt as by default.
+          "object-properties": { exclude: ["to", "[A-Z_-]+"] },
           "jsx-attributes": {
             include: ["aria-label", "aria-description", "aria-roledescription", "aria-placeholder", "aria-valuetext", "title", "placeholder", "alt", "label"],
           },

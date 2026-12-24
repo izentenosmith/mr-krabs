@@ -290,3 +290,36 @@ describe.each([
     expect(deltaE(hex(t, name), hex(t, other))).toBeGreaterThanOrEqual(8);
   });
 });
+
+/** MASTER §2 "Contrast": text passes AA on every fill it can sit on, hover and selection included. */
+const texts = [
+  "foreground",
+  "muted-foreground",
+  "primary",
+  "success",
+  "destructive",
+  "warning",
+  "scope-personal",
+  "scope-household",
+];
+const fills = [...surfaces, "muted", "accent"];
+
+describe.each([
+  ["light", light],
+  ["dark", dark],
+])("text contrast (%s)", (_mode, t) => {
+  it.each(texts.flatMap((name) => fills.map((fill) => [name, fill])))("%s on %s is at least 4.5:1", (name, fill) => {
+    expect(contrast(hex(t, name), hex(t, fill))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(["primary", "secondary", "accent", "success", "destructive", "warning"])(
+    "text on a %s fill is at least 4.5:1",
+    (fill) => {
+      expect(contrast(hex(t, `${fill}-foreground`), hex(t, fill))).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  it.each(fills)("brand on %s is at least 3:1", (fill) => {
+    expect(contrast(hex(t, "brand"), hex(t, fill))).toBeGreaterThanOrEqual(3);
+  });
+});

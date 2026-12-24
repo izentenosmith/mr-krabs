@@ -17,6 +17,7 @@ import { Loading } from "@/features/recurring/Section";
 import { amountText } from "@/features/recurring/text";
 import { isNotImplemented } from "@/lib/api-errors";
 import { requestTitleFocusOnArrival } from "@/lib/page-focus";
+import { cn } from "@/lib/utils";
 
 /** pages/dashboard.md "Próximos": always from today, 30 days (proposed), at most 8 rows. */
 export const UPCOMING_DAYS = 30;
@@ -121,7 +122,15 @@ export function UpcomingCard() {
                     : t("upcoming.installment", { purchase: item.description, k: item.number, n: item.installments });
               const amount =
                 item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
-              const overdue = item.type === "occurrence" && item.overdue;
+              const overdue = item.type !== "installment" && item.overdue;
+              // Part of a card payment that is also listed: said and muted, so it is not read as
+              // a second debt.
+              const inPayment = item.type === "installment" && item.paymentListed;
+              // Rules open Recurrentes; a card's items open the card page Rust chose (`cardId`).
+              const target =
+                item.type === "occurrence"
+                  ? ({ to: RECURRING_PATH } as const)
+                  : ({ to: "/cards/$accountId", params: { accountId: item.cardId } } as const);
               return (
                 <li key={key} {...CUT_ROW} className="flex h-9 items-center gap-3">
                   <span className="text-warning inline-flex w-20 shrink-0 items-center gap-1">
@@ -133,19 +142,26 @@ export function UpcomingCard() {
                     )}
                   </span>
                   <span className="w-24 shrink-0 whitespace-nowrap">{dateText(item)}</span>
-                  {/* Rules link to Recurrentes; a card's items will link to its page (pages/cards.md,
-                      U1) — until that route exists they link to Recurrentes too. */}
-                  <Link
-                    to={RECURRING_PATH}
-                    data-upcoming={key}
-                    data-index={index}
-                    onClick={(e) => requestTitleFocusOnArrival(e)}
-                    className="min-w-0 flex-1 rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  >
-                    <CutText className="block">{name}</CutText>
-                  </Link>
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      {...target}
+                      data-upcoming={key}
+                      data-index={index}
+                      onClick={(e) => requestTitleFocusOnArrival(e)}
+                      className="block rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      <CutText className="block">{name}</CutText>
+                    </Link>
+                    {inPayment && (
+                      <CutText className="text-muted-foreground block text-xs">
+                        {t("upcoming.inCardPayment", { card: item.accountName })}
+                      </CutText>
+                    )}
+                  </div>
                   <KindLabel kind={kind} label={t(`upcoming.kind.${kind}`)} className="w-28 shrink-0" />
-                  <span className="w-36 shrink-0 text-right whitespace-nowrap tabular-nums">{amount}</span>
+                  <span className={cn("w-36 shrink-0 text-right whitespace-nowrap tabular-nums", inPayment && "text-muted-foreground")}>
+                    {amount}
+                  </span>
                 </li>
               );
             })}
