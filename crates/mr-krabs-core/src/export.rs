@@ -59,21 +59,13 @@ impl App {
         core: &Mutex<App>,
         input: TxExportCsvInput,
     ) -> Result<TxExportCsvDto, ApiError> {
-        Self::export_shared(core, input, write_replacing)
-    }
-
-    fn export_shared(
-        core: &Mutex<App>,
-        input: TxExportCsvInput,
-        write: impl FnOnce(&Path, &[u8]) -> Result<(), ApiError>,
-    ) -> Result<TxExportCsvDto, ApiError> {
         command("tx_export_csv", || {
             // The guard is a temporary of this statement: the lock is released before the write.
             let file = core
                 .lock()
                 .map_err(|_| ApiError::internal("core lock poisoned"))?
                 .export_file(input)?;
-            file.write(write)
+            file.write(write_replacing)
         })
     }
 
@@ -139,6 +131,8 @@ fn checked_path(path: &str) -> Result<&Path, ApiError> {
 /// leaves `path` as it was and no partial file behind. Any IO failure is `unwritable`; the
 /// message carries the error kind only, never the path.
 fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    #[cfg(test)]
+    tests::WHILE_WRITING.with_borrow_mut(|look| look.as_mut().map(|look| look()));
     replace_with(path, |f| f.write_all(bytes))
 }
 
@@ -389,11 +383,17 @@ fn overflow() -> ApiError {
 mod tests {
     use super::*;
 
-    /// F19: a shell sharing the core behind a lock writes the file after releasing it, so
-    /// another command does not wait on the write.
+    thread_local! {
+        /// What a test does while `write_replacing` writes, on the exporting thread (F25).
+        pub(super) static WHILE_WRITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// F19, F25: the desktop shell's export writes the file after releasing the core's lock,
+    /// so another command does not wait on the write.
     #[test]
     fn the_shared_export_writes_with_the_core_unlocked() {
-        let core = Mutex::new(App::open_in_memory().unwrap());
+        let core = std::sync::Arc::new(Mutex::new(App::open_in_memory().unwrap()));
         {
             let mut app = core.lock().unwrap();
             crate::commands::dispatch(
@@ -411,15 +411,20 @@ mod tests {
             query: serde_json::from_value(serde_json::json!({ "view": "combined" })).unwrap(),
             path: path.to_str().unwrap().to_owned(),
         };
-        let mut unlocked = false;
-        let out = App::export_shared(&core, input, |p, bytes| {
-            unlocked = core.try_lock().is_ok();
-            write_replacing(p, bytes)
-        })
-        .unwrap();
-        assert!(unlocked, "the core was locked while the file was written");
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (looked_at, saw) = (std::sync::Arc::clone(&core), std::sync::Arc::clone(&seen));
+        WHILE_WRITING.set(Some(Box::new(move || {
+            saw.lock().unwrap().push(looked_at.try_lock().is_ok());
+        })));
+        let out = App::tx_export_csv_shared(&core, input);
+        WHILE_WRITING.set(None);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [true],
+            "the core was locked during the write"
+        );
+        assert_eq!(out.unwrap().rows, 0);
         assert!(path.is_file());
-        assert_eq!(out.rows, 0);
         fs::remove_dir_all(&dir).unwrap();
     }
 
