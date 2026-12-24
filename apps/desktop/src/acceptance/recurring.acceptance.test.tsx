@@ -16,6 +16,7 @@ import {
 import { launchBanner } from "@/features/recurring/bannerState";
 import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -656,8 +657,9 @@ describe("Iteration 2 remediation (ledger slices)", () => {
         "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
       ),
     ).toBeInTheDocument();
-    // The group fell back to a new entry (the candidate is gone), and the answer's message stays.
-    expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument();
+    // The group falls back to a new entry once the refetch drops the candidate (it answers after
+    // the message), and the answer's message stays.
+    expect(await within(dialog).findByRole("button", { name: "Registrar" })).toBeInTheDocument();
     expect(within(dialog).queryByText("Ese movimiento ya no está disponible.")).not.toBeInTheDocument();
   });
 
@@ -1777,5 +1779,74 @@ describe("fix/recurring-focus: F42, Reintentar over kept rows hands focus to the
     await waitFor(() => expect(within(card).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
     await waitFor(() => expect(within(card).getByRole("link", { name: "Sueldo" })).toHaveFocus());
     expect(within(card).getAllByRole("link")[0]).toHaveAccessibleName("Sueldo");
+  });
+});
+
+describe("X-214: cut names in the rules table and Próximos show a tooltip (DEC-247, DEC-259, DEC-273)", () => {
+  const cut = stubCut();
+  const longName = "Arriendo del departamento de la playa en temporada";
+  const longSub = "Gasto fijo · Cuenta corriente · Vivienda";
+  const tip = (name: string | RegExp) => screen.findByRole("tooltip", { name });
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+  it("AC2: a cut rule name and its cut accounts line show on hover; keyboard focus on the row lists both; no native title", async () => {
+    rules = [rule({ name: longName })];
+    cut.add(longName).add(longSub);
+    await page();
+    const button = await within(rulesCard()).findByRole("button", { name: `Editar ${longName}` });
+    const name = leafWith(longName, rulesCard());
+    const sub = leafWith(longSub, rulesCard());
+    expect(button).not.toHaveAttribute("title");
+    expect(sub).not.toHaveAttribute("title");
+    expect(sub.closest("[title]")).toBeNull();
+    fireEvent.mouseOver(name);
+    expect(await tip(longName)).toBeInTheDocument();
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    fireEvent.mouseLeave(name.closest("tr")!);
+    fireEvent.mouseOver(sub);
+    expect(await tip(longSub)).toBeInTheDocument();
+    fireEvent.mouseLeave(sub.closest("tr")!);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => button.focus());
+    const combined = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(combined).toHaveTextContent(longName);
+    expect(combined).toHaveTextContent(longSub);
+  });
+
+  it("AC2 edge: a rule name that fits shows none", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    fireEvent.mouseOver(leafWith("Arriendo", rulesCard()));
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("AC3: a cut Próximos name shows on row hover and when its link takes keyboard focus", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule({ name: longName })));
+    cut.add(longName);
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const link = await within(card).findByRole("link", { name: longName });
+    fireEvent.mouseOver(link.closest("li")!);
+    expect(await tip(longName)).toBeInTheDocument();
+    fireEvent.mouseLeave(link.closest("li")!);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => link.focus());
+    expect(await tip(longName)).toBeInTheDocument();
+  });
+
+  it("AC3 edge: a Próximos name that fits shows none", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule()));
+    renderApp("/");
+    const card = await screen.findByRole("region", { name: "Próximos" });
+    const link = await within(card).findByRole("link", { name: "Arriendo" });
+    fireEvent.mouseOver(link);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });

@@ -29,7 +29,7 @@ const isCut = (el: Element) => el.scrollWidth > el.clientWidth;
  *   on the row counts (DEC-256);
  * - keyboard focus anywhere in its row shows one tooltip above the first cut name, listing every
  *   cut name in the row, each labelled by its column (`label`) when it has one; a single cut name
- *   shows alone (DEC-259);
+ *   shows alone (DEC-259); focus in a form field of the row (input, select) shows none (DEC-275);
  * - Escape closes it, wherever focus is.
  * Its row is the nearest ancestor spread with `CUT_ROW`.
  */
@@ -65,9 +65,18 @@ export function CutText({
     const alone = () => row.querySelectorAll("[data-cut-text]").length === 1;
     const over = (e: Event) =>
       setHint((h) => ({ ...h, hover: alone() || el.contains(e.target as Node), cut: cut() }));
+    // The row's own mouseenter follows the mouseover of the name under the pointer: in a row with
+    // several names it must not undo that hover (N-209).
+    const enter = () => {
+      if (alone()) setHint((h) => ({ ...h, hover: true, cut: cut() }));
+    };
     const leave = () => setHint((h) => ({ ...h, hover: false }));
-    const focusIn = () => {
-      if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList() }));
+    const focusIn = (e: FocusEvent) => {
+      // A form field holds the user's typing: it opens no row tooltip, and closes one, whether
+      // reached by keyboard or by a click (DEC-275).
+      if ((e.target as Element).matches("input, select, textarea"))
+        setHint((h) => ({ ...h, focus: false, list: null }));
+      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList() }));
     };
     const focusOut = (e: FocusEvent) => {
       if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, list: null }));
@@ -76,14 +85,14 @@ export function CutText({
       if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false, list: null }));
     };
     row.addEventListener("mouseover", over);
-    row.addEventListener("mouseenter", over);
+    row.addEventListener("mouseenter", enter);
     row.addEventListener("mouseleave", leave);
     row.addEventListener("focusin", focusIn);
     row.addEventListener("focusout", focusOut);
     document.addEventListener("keydown", key);
     return () => {
       row.removeEventListener("mouseover", over);
-      row.removeEventListener("mouseenter", over);
+      row.removeEventListener("mouseenter", enter);
       row.removeEventListener("mouseleave", leave);
       row.removeEventListener("focusin", focusIn);
       row.removeEventListener("focusout", focusOut);

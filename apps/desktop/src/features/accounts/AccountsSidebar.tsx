@@ -149,12 +149,12 @@ export function AccountsSidebar({
 
 /**
  * The card page a credit card's row opens (cards.md Layout): its own, or for a linked USD
- * section its CLP card's. `undefined` for an account that is not a card.
+ * section its CLP card's, unless that card is archived and has no page (X-119). `undefined` for an account that is not a card.
  */
 function cardPageOf(id: string, accounts: AccountSummaryDto[]) {
   const account = accounts.find((s) => s.account.id === id)?.account;
   if (account?.kind !== "credit_card") return undefined;
-  return accounts.find((s) => s.account.linkedAccountId === id)?.account.id ?? id;
+  return accounts.find((s) => s.account.linkedAccountId === id && !s.account.isArchived)?.account.id ?? id;
 }
 
 function AccountGroup({

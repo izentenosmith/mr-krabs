@@ -16,6 +16,7 @@ import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { renderApp, withHousehold } from "./harness";
 
@@ -479,5 +480,40 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "1", metaKey: true });
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+  });
+});
+
+describe("X-214: a cut group name in Gastos por grupo shows a tooltip (DEC-247, DEC-273)", () => {
+  const cut = stubCut();
+  const long = "Mantención y reparaciones del hogar y jardín";
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+  const withLong = (): BreakdownDto => {
+    const s = spendingFor();
+    return { ...s, rows: s.rows.map((r) => (r.category.id === "Hogar" ? { ...r, category: { ...r.category, name: long } } : r)) };
+  };
+
+  it("AC1: on row hover and when its link takes keyboard focus; the row header carries no title", async () => {
+    api.report.spending.mockResolvedValue(withLong());
+    cut.add(long);
+    renderApp("/");
+    const link = await screen.findByRole("link", { name: `${long}, ver gastos de noviembre 2026` });
+    const row = link.closest("tr")!;
+    expect(row.querySelector("[title]")).toBeNull();
+    fireEvent.mouseOver(leafWith(long, row));
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+    fireEvent.mouseLeave(row);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => link.focus());
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("AC1 edge: a group name that fits shows none", async () => {
+    renderApp("/");
+    const link = await screen.findByRole("link", { name: "Hogar, ver gastos de noviembre 2026" });
+    fireEvent.mouseOver(link);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });

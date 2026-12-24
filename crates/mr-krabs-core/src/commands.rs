@@ -19,7 +19,14 @@ use crate::api::{
     RecurringPostInput, RecurringRuleInput, ReimbursementInput, SettingsUpdateInput,
     SettlementInput, SpendingQuery, SplitPreviewInput, TxQuery, UpcomingQuery,
 };
-use crate::{ApiError, App, ErrorCode};
+use crate::api::{
+    ImportAccountSetInput, ImportCategoryResolveInput, ImportDetectInput, ImportMappingUpdateInput,
+    ImportPreviewInput, ImportProfileSaveInput, ImportRowsQuery, ImportRowsShareInput,
+    ImportRowsUpdateInput, ImportStageInput, ImportUndoInput, ImportWorkbookStageInput,
+    ImportWorkbookUpdateInput, RuleApplyInput, RuleApplyPreviewInput, RuleInput, RuleMoveInput,
+    RuleProposeInput, SuggestionIgnoreInput,
+};
+use crate::{ApiError, App, ErrorCode, ImportControl};
 
 /// Every command available to the UI, in catalogue order.
 pub const COMMANDS: &[&str] = &[
@@ -84,6 +91,43 @@ pub const COMMANDS: &[&str] = &[
     // M9 (REQ-903–905)
     "backup_create",
     "backup_restore",
+    // M5 (REQ-500): NOT_IMPLEMENTED until each slice lands, except the last two.
+    "import_detect",
+    "import_preview",
+    "import_profile_list",
+    "import_profile_save",
+    "import_profile_delete",
+    "import_stage",
+    "import_workbook_stage",
+    "import_list",
+    "import_get",
+    "import_account_set",
+    "import_rows",
+    "import_rows_update",
+    "import_rows_share",
+    "import_unknown_categories",
+    "import_category_resolve",
+    "import_discard",
+    "import_commit",
+    "import_undo_preview",
+    "import_undo",
+    "import_workbook_get",
+    "import_workbook_update",
+    "import_mapping_list",
+    "import_mapping_update",
+    "import_mapping_delete",
+    "rule_list",
+    "rule_save",
+    "rule_move",
+    "rule_delete",
+    "rule_apply_preview",
+    "rule_apply",
+    "rule_propose",
+    "suggestion_ignore",
+    "suggestion_ignored_list",
+    "suggestion_restore",
+    "import_progress",
+    "import_cancel",
 ];
 
 #[derive(serde::Deserialize)]
@@ -322,15 +366,150 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             let a: Input<BackupRestoreInput> = from_args(args)?;
             to_value(app.backup_restore(a.input)?)
         }
-        other => Err(ApiError::new(
-            ErrorCode::UnknownCommand,
-            format!("unknown command {other:?}"),
-        )),
+        "import_detect" => {
+            let a: Input<ImportDetectInput> = from_args(args)?;
+            to_value(app.import_detect(a.input)?)
+        }
+        "import_preview" => {
+            let a: Input<ImportPreviewInput> = from_args(args)?;
+            to_value(app.import_preview(a.input)?)
+        }
+        "import_profile_list" => to_value(app.import_profile_list()?),
+        "import_profile_save" => {
+            let a: Input<ImportProfileSaveInput> = from_args(args)?;
+            to_value(app.import_profile_save(a.input)?)
+        }
+        "import_profile_delete" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_profile_delete(a.id)?)
+        }
+        "import_stage" => {
+            let a: Input<ImportStageInput> = from_args(args)?;
+            to_value(app.import_stage(a.input)?)
+        }
+        "import_workbook_stage" => {
+            let a: Input<ImportWorkbookStageInput> = from_args(args)?;
+            to_value(app.import_workbook_stage(a.input)?)
+        }
+        "import_list" => to_value(app.import_list()?),
+        "import_get" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_get(a.id)?)
+        }
+        "import_account_set" => {
+            let a: Input<ImportAccountSetInput> = from_args(args)?;
+            to_value(app.import_account_set(a.input)?)
+        }
+        "import_rows" => {
+            let a: Query<ImportRowsQuery> = from_args(args)?;
+            to_value(app.import_rows(a.query)?)
+        }
+        "import_rows_update" => {
+            let a: Input<ImportRowsUpdateInput> = from_args(args)?;
+            to_value(app.import_rows_update(a.input)?)
+        }
+        "import_rows_share" => {
+            let a: Input<ImportRowsShareInput> = from_args(args)?;
+            to_value(app.import_rows_share(a.input)?)
+        }
+        "import_unknown_categories" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_unknown_categories(a.id)?)
+        }
+        "import_category_resolve" => {
+            let a: Input<ImportCategoryResolveInput> = from_args(args)?;
+            to_value(app.import_category_resolve(a.input)?)
+        }
+        "import_discard" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_discard(a.id)?)
+        }
+        "import_commit" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_commit(a.id)?)
+        }
+        "import_undo_preview" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_undo_preview(a.id)?)
+        }
+        "import_undo" => {
+            let a: Input<ImportUndoInput> = from_args(args)?;
+            to_value(app.import_undo(a.input)?)
+        }
+        "import_workbook_get" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_workbook_get(a.id)?)
+        }
+        "import_workbook_update" => {
+            let a: Input<ImportWorkbookUpdateInput> = from_args(args)?;
+            to_value(app.import_workbook_update(a.input)?)
+        }
+        "import_mapping_list" => to_value(app.import_mapping_list()?),
+        "import_mapping_update" => {
+            let a: Input<ImportMappingUpdateInput> = from_args(args)?;
+            to_value(app.import_mapping_update(a.input)?)
+        }
+        "import_mapping_delete" => {
+            let a: Id = from_args(args)?;
+            to_value(app.import_mapping_delete(a.id)?)
+        }
+        "rule_list" => to_value(app.rule_list()?),
+        "rule_save" => {
+            let a: Input<RuleInput> = from_args(args)?;
+            to_value(app.rule_save(a.input)?)
+        }
+        "rule_move" => {
+            let a: Input<RuleMoveInput> = from_args(args)?;
+            to_value(app.rule_move(a.input)?)
+        }
+        "rule_delete" => {
+            let a: Id = from_args(args)?;
+            to_value(app.rule_delete(a.id)?)
+        }
+        "rule_apply_preview" => {
+            let a: Input<RuleApplyPreviewInput> = from_args(args)?;
+            to_value(app.rule_apply_preview(a.input)?)
+        }
+        "rule_apply" => {
+            let a: Input<RuleApplyInput> = from_args(args)?;
+            to_value(app.rule_apply(a.input)?)
+        }
+        "rule_propose" => {
+            let a: Input<RuleProposeInput> = from_args(args)?;
+            to_value(app.rule_propose(a.input)?)
+        }
+        "suggestion_ignore" => {
+            let a: Input<SuggestionIgnoreInput> = from_args(args)?;
+            to_value(app.suggestion_ignore(a.input)?)
+        }
+        "suggestion_ignored_list" => to_value(app.suggestion_ignored_list()?),
+        "suggestion_restore" => {
+            let a: Id = from_args(args)?;
+            to_value(app.suggestion_restore(a.id)?)
+        }
+        other => while_running(&app.import_control(), other).unwrap_or_else(|| {
+            Err(ApiError::new(
+                ErrorCode::UnknownCommand,
+                format!("unknown command {other:?}"),
+            ))
+        }),
     }
 }
 
+/// The commands that answer while an import holds the app (N-502): a shell asks here before it
+/// waits for the app. `None` for every other command.
+pub fn while_running(imports: &ImportControl, name: &str) -> Option<Result<Value, ApiError>> {
+    match name {
+        "import_progress" => Some(to_value(imports.progress())),
+        "import_cancel" => Some(to_value(imports.cancel())),
+        _ => None,
+    }
+}
+
+/// The reason is left out: serde quotes what was sent, which may be a path or a bank's text
+/// (DEC-504).
 fn from_args<T: DeserializeOwned>(args: Value) -> Result<T, ApiError> {
-    serde_json::from_value(args).map_err(ApiError::validation)
+    serde_json::from_value(args).map_err(|_| ApiError::validation("invalid arguments"))
 }
 
 fn to_value<T: Serialize>(v: T) -> Result<Value, ApiError> {
@@ -622,6 +801,47 @@ mod tests {
         ]
     }
 
+    /// The M5 commands and the key of their argument, `""` for none. Their documented arguments
+    /// are in `tests/m5_contract_acceptance.rs`.
+    const M5_KEYS: [(&str, &str); 36] = [
+        ("import_detect", "input"),
+        ("import_preview", "input"),
+        ("import_profile_list", ""),
+        ("import_profile_save", "input"),
+        ("import_profile_delete", "id"),
+        ("import_stage", "input"),
+        ("import_workbook_stage", "input"),
+        ("import_list", ""),
+        ("import_get", "id"),
+        ("import_account_set", "input"),
+        ("import_rows", "query"),
+        ("import_rows_update", "input"),
+        ("import_rows_share", "input"),
+        ("import_unknown_categories", "id"),
+        ("import_category_resolve", "input"),
+        ("import_discard", "id"),
+        ("import_commit", "id"),
+        ("import_undo_preview", "id"),
+        ("import_undo", "input"),
+        ("import_workbook_get", "id"),
+        ("import_workbook_update", "input"),
+        ("import_mapping_list", ""),
+        ("import_mapping_update", "input"),
+        ("import_mapping_delete", "id"),
+        ("rule_list", ""),
+        ("rule_save", "input"),
+        ("rule_move", "input"),
+        ("rule_delete", "id"),
+        ("rule_apply_preview", "input"),
+        ("rule_apply", "input"),
+        ("rule_propose", "input"),
+        ("suggestion_ignore", "input"),
+        ("suggestion_ignored_list", ""),
+        ("suggestion_restore", "id"),
+        ("import_progress", ""),
+        ("import_cancel", ""),
+    ];
+
     /// The M3 commands that take no arguments.
     const M3_NO_ARGS: [&str; 2] = ["participant_list", "settle_up_summary"];
 
@@ -753,12 +973,12 @@ mod tests {
         }
     }
 
-    /// REQ-200: the M3 fields still stubbed (R1's recurring split, V1's Próximos lenses)
-    /// answer NOT_IMPLEMENTED and write nothing; K1's (REQ-205–209) never do, and refuse
-    /// unknown members without writing; without them M1/M2/M4 behaviour is unchanged, and the
-    /// new output fields read as empty.
+    /// REQ-200: no M3 field on an existing command answers NOT_IMPLEMENTED any more: K1's
+    /// (REQ-205–209) and R1's recurring split (REQ-216) refuse unknown members without
+    /// writing; without them M1/M2/M4 behaviour is unchanged, and the new output fields read
+    /// as empty.
     #[test]
-    fn m3_fields_on_existing_commands_answer_not_implemented() {
+    fn m3_fields_on_existing_commands_refuse_unknown_members_without_writing() {
         let mut app = household_app();
         let account = checking_account(&mut app);
         let food = crate::seed::seed_id("expense.food.supermarket");
@@ -784,9 +1004,20 @@ mod tests {
         let mut owned = json!({ "name": "Mía", "kind": "checking", "currency": "CLP",
                                 "scope": "personal" });
         owned["ownerMemberId"] = json!("m1");
+        // The rule pays from an account a member owns, so its refusal is the unknown members',
+        // not the household account's (R1 F30).
+        let me = dispatch(&mut app, "app_bootstrap", json!({})).unwrap()["me"]["id"].clone();
+        let mine = dispatch(
+            &mut app,
+            "account_create",
+            json!({ "input": { "name": "Mía", "kind": "checking", "currency": "CLP",
+                               "scope": "personal", "ownerMemberId": me } }),
+        )
+        .unwrap()["id"]
+            .clone();
         let rule = json!({
             "name": "Luz", "kind": "bill",
-            "template": { "type": "expense", "accountId": account, "categoryId": food },
+            "template": { "type": "expense", "accountId": mine, "categoryId": food },
             "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
             "startDate": "2027-01-05", "split": split
         });
@@ -797,7 +1028,7 @@ mod tests {
             ("tx_create", json!({ "input": shared_income })),
             ("tx_update", json!({ "id": id, "input": shared })),
             ("tx_update", json!({ "id": id, "input": attributed })),
-            // Before any lookup: an unknown entry is still NOT_IMPLEMENTED.
+            // An unknown entry is refused before any lookup.
             ("tx_update", json!({ "id": "nope", "input": shared })),
             ("account_create", json!({ "input": owned })),
             ("account_update", json!({ "id": account, "input": owned })),
@@ -815,14 +1046,18 @@ mod tests {
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-            // R1's recurring split is still a stub; K1's refuse the unknown, non-UUID ids
-            // (`m1`, `nope`) as VALIDATION before any lookup (F32).
-            let want = if name == "recurring_upsert" {
-                ErrorCode::NotImplemented
-            } else {
-                ErrorCode::Validation
-            };
-            assert_eq!(e.code, want, "{name} {args}: {e}");
+            // The unknown, non-UUID ids (`m1`, `nope`) are refused as VALIDATION (F32).
+            assert_eq!(e.code, ErrorCode::Validation, "{name} {args}: {e}");
+            if name == "recurring_upsert" {
+                // The rule's refusal names the unknown member's part (R1 F12, F30).
+                let fields = e.fields.as_ref();
+                assert!(
+                    fields.is_some_and(|f| f.iter().any(|(k, v)| {
+                        k.starts_with("split.parts.") && v == "errors.field.unknownMember"
+                    })),
+                    "{name}: {fields:?}"
+                );
+            }
         }
         assert_eq!(m3_row_counts(&app), before);
 
@@ -1086,29 +1321,17 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// REQ-200 (F2): every M3 guard still on an existing command (R1's and the budget lens)
-    /// runs before any lookup or check:
+    /// REQ-200 (F2): every M3 guard still on an existing command (the budget lens; R1's
+    /// recurring split is built, REQ-216) runs before any lookup or check:
     /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
     /// out-of-range horizon, an empty name), before onboarding and after.
     #[test]
     fn m3_guards_on_existing_commands_run_before_any_lookup() {
-        let split = json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] });
-        let calls = [
-            (
-                "recurring_upsert",
-                json!({ "input": {
-                    "id": "nope", "name": "", "kind": "bill",
-                    "template": { "type": "expense", "accountId": "nope", "categoryId": "nope" },
-                    "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
-                    "startDate": "bad", "split": split
-                } }),
-            ),
-            (
-                "budget_copy_month",
-                json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
+        let calls = [(
+            "budget_copy_month",
+            json!({ "input": { "from": "bad", "to": "2026-13", "overwrite": true,
                                    "view": "personal" } }),
-            ),
-        ];
+        )];
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
             for (name, args) in calls.clone() {
@@ -1284,14 +1507,15 @@ mod tests {
     }
 
     #[test]
-    fn catalogue_lists_every_m1_m2_m3_and_m4_command() {
+    fn catalogue_lists_every_command() {
         let mut expected: Vec<&str> = vec!["app_health", "money_parse"];
         expected.extend(m1_stub_calls().iter().map(|(n, _)| *n));
         expected.extend(m2_calls().iter().map(|(n, _)| *n));
         expected.extend(m4_calls().iter().map(|(n, _)| *n));
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 2 + 1);
+        expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
+        assert_eq!(COMMANDS.len(), 47 + 8 + 2 + 36 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1575,7 +1799,11 @@ mod tests {
             .chain(m4_calls())
             .chain(m3_calls())
             .chain(m9_calls())
-            .chain([("money_parse", json!({ "input": {} }))]);
+            .chain([("money_parse", json!({ "input": {} }))])
+            .chain(M5_KEYS.map(|(name, key)| match key {
+                "" => (name, json!({})),
+                _ => (name, json!({ key: {} })),
+            }));
         for (name, args) in calls {
             let signature = source
                 .split(&format!("fn {name}("))
@@ -1585,7 +1813,7 @@ mod tests {
             let mut params: Vec<&str> = signature
                 .split(',')
                 .filter_map(|p| p.split_once(':').map(|(name, _)| name.trim()))
-                .filter(|p| *p != "core")
+                .filter(|p| !["core", "imports"].contains(p))
                 .collect();
             params.sort_unstable();
             let mut keys: Vec<&str> = args
@@ -1680,7 +1908,46 @@ mod tests {
             .register::<crate::api::BackupCreateInput>()
             .register::<crate::api::BackupDto>()
             .register::<crate::api::BackupRestoreInput>()
-            .register::<crate::api::RestoreDto>();
+            .register::<crate::api::RestoreDto>()
+            // M5 (REQ-500)
+            .register::<IgnoredSuggestionDto>()
+            .register::<ImportAccountSetInput>()
+            .register::<ImportBatchDto>()
+            .register::<ImportCategoryResolveInput>()
+            .register::<ImportCommitDto>()
+            .register::<ImportDetectDto>()
+            .register::<ImportDetectInput>()
+            .register::<ImportMappingDto>()
+            .register::<ImportMappingUpdateInput>()
+            .register::<ImportPreviewDto>()
+            .register::<ImportPreviewInput>()
+            .register::<ImportProfileDto>()
+            .register::<ImportProfileSaveInput>()
+            .register::<ImportProgressDto>()
+            .register::<Page<ImportRowDto>>()
+            .register::<ImportRowsChangeDto>()
+            .register::<ImportRowsQuery>()
+            .register::<ImportRowsShareInput>()
+            .register::<ImportRowsUpdateInput>()
+            .register::<ImportStageInput>()
+            .register::<ImportUndoDto>()
+            .register::<ImportUndoInput>()
+            .register::<ImportUndoPreviewDto>()
+            .register::<ImportWorkbookDto>()
+            .register::<ImportWorkbookStageInput>()
+            .register::<ImportWorkbookUpdateInput>()
+            .register::<RuleApplyDto>()
+            .register::<RuleApplyInput>()
+            .register::<RuleApplyPreviewDto>()
+            .register::<RuleApplyPreviewInput>()
+            .register::<RuleDto>()
+            .register::<RuleInput>()
+            .register::<RuleMoveInput>()
+            .register::<RuleProposalDto>()
+            .register::<RuleProposeInput>()
+            .register::<RuleSaveDto>()
+            .register::<SuggestionIgnoreInput>()
+            .register::<UnknownCategoryDto>();
         let generated = specta_typescript::Typescript::default()
             .header(
                 "// Generated from crates/mr-krabs-core/src/api.rs by the `bindings_are_fresh` test.\n\

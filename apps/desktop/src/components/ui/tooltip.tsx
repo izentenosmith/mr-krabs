@@ -19,7 +19,7 @@ function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimiti
   return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
 }
 
-// MASTER §8 / DEC-247: `bg-popover`, border, `shadow-md`, `text-xs`; a popover's z-index (40).
+// MASTER §8 / DEC-247: `bg-popover`, border, `shadow-md`, `text-xs`; the tooltip layer, above dialogs (60, DEC-274).
 function TooltipContent({ className, sideOffset = 4, ...props }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
   return (
     <TooltipPrimitive.Portal>
@@ -27,7 +27,7 @@ function TooltipContent({ className, sideOffset = 4, ...props }: React.Component
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          "bg-popover text-popover-foreground z-40 w-max max-w-xs rounded-md border px-2 py-1 text-xs shadow-md",
+          "bg-popover text-popover-foreground z-60 w-max max-w-xs rounded-md border px-2 py-1 text-xs shadow-md",
           className,
         )}
         {...props}

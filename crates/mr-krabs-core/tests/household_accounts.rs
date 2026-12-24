@@ -1014,6 +1014,13 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
             "recurring_since_last_run",
             "participant_list",
             "settle_up_summary",
+            "import_profile_list",
+            "import_list",
+            "import_mapping_list",
+            "rule_list",
+            "suggestion_ignored_list",
+            "import_progress",
+            "import_cancel",
         ]
         .contains(name)
         {
