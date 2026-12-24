@@ -67,9 +67,9 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 In detail:
 
 - Shared words give 20 × the words in common ÷ the words of the shorter text, rounded down. A word has 3 characters or more and at least one letter.
-- A skipped line stays in the review as "Ya importada", and the user can bring it back.
-- When two rows want the same transaction, the one that scores best takes it, and on a tie neither does. The others are left to the user with that candidate marked as taken, never as new. A candidate that is taken still counts when a row has several.
-- A row keeps its 20 best candidates.
+- A skipped line stays in the review as "Ya importada", and the user can bring it back. The transaction it stands for is taken, also when a workbook wrote it: one more identical line is left to the user.
+- When two rows want the same transaction, the one that scores best takes it, and on a tie neither does. The others are left to the user with that candidate marked as taken, never as new. A candidate that is taken still counts when a row has several. What the user chose for a row is taken in every open review.
+- A row keeps at most 20 candidates.
 
 **Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
 
@@ -83,13 +83,13 @@ In detail:
 | Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
 | Fits an unpaid recurring item | Record it and mark the item paid |
 
-**Which purchase a cuota is of (DEC-523).** One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user.
+**Which purchase a cuota is of (DEC-523).** One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
 
 **Which recurring item a line pays (DEC-523).** Only a line that is nothing else. It has the item's account, direction and currency, and a date from 2 days before the item's date to 2 days after its window. An item with an exact amount needs that amount; one with a range, a tolerance or no amount needs an accepted amount and a word shared with its name or description. The category is not compared. It is always a proposal the user sees.
 
 - Only the item's oldest unpaid date counts.
 - One line per item: the closest to its date takes it, and on a tie none does. The others are new and pay nothing.
-- When several items fit, the user chooses.
+- When several items fit, the user chooses, and until then the line takes none of them from another.
 - An item that is a transfer is not proposed: the line follows the rules for transfers.
 - Linking by hand in Recurrentes keeps its own rule.
 

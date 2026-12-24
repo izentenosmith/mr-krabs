@@ -307,7 +307,8 @@ fn ac05_identical_lines_of_a_file_have_their_own_identity_whatever_the_order() {
     // Files that overlap: each numbers its own.
     let mut other_file = bus(3);
     other_file.batch_id = "another file".into();
-    assert_eq!(line_identities(&[bus(1), other_file])[1], first[0]);
+    let both = line_identities(&[bus(1), other_file]);
+    assert_eq!((&both[0], &both[1]), (&first[0], &first[0]));
     for other in [
         other_account,
         in_dollars,
