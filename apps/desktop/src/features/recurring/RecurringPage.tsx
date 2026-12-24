@@ -87,6 +87,8 @@ export function RecurringPage() {
   const rules = useQuery(rulesQuery);
   const since = useQuery(sinceLastRunQuery);
   const txData = useTxDialogData();
+  // M3: the members Registrar names a shared rule's weights with (DEC-263); none while app_bootstrap waits.
+  const members = txData.household.status === "ready" ? txData.household.members : undefined;
 
   const title = useRef<HTMLHeadingElement>(null);
   const newRule = useRef<HTMLButtonElement>(null);
@@ -473,6 +475,7 @@ export function RecurringPage() {
           source={editor.source}
           accounts={txData.accountOptions}
           categories={txData.categories}
+          household={txData.household}
           onCancel={cancelEditor}
           onCloseAutoFocus={restOn(editor.opener)}
           onSubmit={saveRule}
@@ -499,6 +502,8 @@ export function RecurringPage() {
         <PostDialog
           occurrence={occurrenceDialog.occurrence}
           accountsText={accountsTextOf(occurrenceDialog.occurrence.ruleId)}
+          split={ruleById.get(occurrenceDialog.occurrence.ruleId)?.split}
+          members={members}
           candidates={candidatesState}
           onCancel={cancelOccurrence}
           onCloseAutoFocus={restOn(occurrenceDialog.opener)}

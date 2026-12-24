@@ -27,7 +27,7 @@ pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
-pub use recurring::{RecurringRuleRow, TemplateLegRow};
+pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
 pub use shares::ParticipantRow;
 pub use write::Write;
