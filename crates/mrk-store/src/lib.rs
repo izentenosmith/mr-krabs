@@ -52,10 +52,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0004_account_system_role",
         include_str!("../migrations/0004_account_system_role.sql"),
     ),
-    (
-        "pending_m5-contract__import",
-        include_str!("../migrations/pending_m5-contract__import.sql"),
-    ),
+    ("0005_import", include_str!("../migrations/0005_import.sql")),
 ];
 
 #[derive(Debug)]
