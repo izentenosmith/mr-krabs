@@ -15,11 +15,14 @@ pub enum TxType {
     Expense,
     Income,
     Transfer,
+    /// Money back against an expense category (ADR-0009): its legs classify as income, and
+    /// only the category's kind, which core knows, tells them apart.
+    Refund,
     OpeningBalance,
 }
 
-/// A transaction as the user enters it. Amounts of expense, income and transfer are positive;
-/// an opening balance may be negative (a card's debt) but not zero.
+/// A transaction as the user enters it. Amounts of expense, income, transfer and refund are
+/// positive; an opening balance may be negative (a card's debt) but not zero.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewTx {
     Expense {
@@ -35,6 +38,12 @@ pub enum NewTx {
     Transfer {
         from: String,
         to: String,
+        amount: Money,
+    },
+    /// Money back into `account` from an expense `category` (DEC-501).
+    Refund {
+        account: String,
+        category: String,
         amount: Money,
     },
     /// FR-AC-03. `date` is the entry date core stores (a real `YYYY-MM-DD` date, checked on
@@ -136,10 +145,19 @@ impl NewTx {
                 account,
                 category,
                 amount,
+            }
+            | Self::Refund {
+                account,
+                category,
+                amount,
             } => {
                 let amount = positive(*amount)?;
                 (
-                    TxType::Income,
+                    if matches!(self, Self::Refund { .. }) {
+                        TxType::Refund
+                    } else {
+                        TxType::Income
+                    },
                     Posting::account(account, amount),
                     Posting::category(category, amount.checked_neg()?),
                 )
@@ -201,7 +219,7 @@ impl TxType {
     fn expected_kind(self) -> EntryKind {
         match self {
             Self::Expense => EntryKind::Expense,
-            Self::Income => EntryKind::Income,
+            Self::Income | Self::Refund => EntryKind::Income,
             Self::Transfer | Self::OpeningBalance => EntryKind::Transfer,
         }
     }
@@ -213,8 +231,10 @@ impl JournalEntry {
     fn legs_fit_type(&self) -> bool {
         let counter_fits = matches!(
             (self.tx_type, &self.counter_leg.leg),
-            (TxType::Expense | TxType::Income, Leg::Category(_))
-                | (TxType::Transfer, Leg::Account(_))
+            (
+                TxType::Expense | TxType::Income | TxType::Refund,
+                Leg::Category(_)
+            ) | (TxType::Transfer, Leg::Account(_))
                 | (TxType::OpeningBalance, Leg::FxTrading)
         );
         // A transfer's account leg is the one money leaves; `roles` relies on it.
