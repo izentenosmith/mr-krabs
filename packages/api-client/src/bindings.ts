@@ -893,7 +893,7 @@ export type ImportBudgetInput = {
 /**  Planned amounts of several labels that go to one category. */
 export type ImportBudgetSumDto = {
 	categoryId: string,
-	labelNames: string[],
+	labels: ImportLabelRefDto[],
 	monthCount: number,
 	total: MoneyDto,
 };
@@ -979,7 +979,7 @@ export type ImportDetectDto = {
 	format: ImportFormat,
 	/**  XLSX sheets in the file's order; empty for a CSV. */
 	sheets: string[],
-	/**  Rust's suggestion, with the columns it could not tell left out; `null` for a workbook. */
+	/**  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook. */
 	mapping: ColumnMappingDraft | null,
 	preview: ImportPreviewDto,
 	/**  The saved formats that fit, the last one used first. */
@@ -1007,7 +1007,10 @@ export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unrea
 export type ImportIssueDto = {
 	code: ImportIssueCode,
 	field: ImportField,
-	/**  Only the cell that failed, as the file has it; `null` when it is empty. */
+	/**
+	 *  Only the cell that failed, as the file has it; `null` when it is empty. `both_amounts` is
+	 *  two issues, one for each cell.
+	 */
 	cell: string | null,
 	/**
 	 *  For an amount: whether its column holds charges (`true`) or credits; `null` when the
@@ -1023,6 +1026,7 @@ export type ImportKind = "statement" | "workbook";
 
 export type ImportLabelDto = {
 	name: string,
+	part: ImportSheetPart,
 	kind: ImportLabelKind,
 	categoryId: string | null,
 	savingsAccountId: string | null,
@@ -1040,6 +1044,7 @@ export type ImportLabelDto = {
 /**  One label as the page now shows it: a target left out is one not chosen yet. */
 export type ImportLabelInput = {
 	name: string,
+	part: ImportSheetPart,
 	kind: ImportLabelKind,
 	categoryId?: string | null,
 	savingsAccountId?: string | null,
@@ -1050,12 +1055,20 @@ export type ImportLabelKind = "expense" | "income" | "savings" |
 /**  Not imported, planned amounts included. */
 "skip";
 
+/**  Names a label of the workbook. */
+export type ImportLabelRefDto = {
+	name: string,
+	part: ImportSheetPart,
+};
+
 /**  What a saved format remembers a name in its files means. */
 export type ImportMappingDto = {
 	id: string,
 	profileId: string,
 	name: string,
 	appliesTo: ImportSides,
+	/**  A workbook's label; `null` for a statement's category. */
+	part: ImportSheetPart | null,
 	target: ImportTarget,
 };
 
@@ -1087,6 +1100,7 @@ export type ImportPendingReason = "category_missing" | "choose_match" | "account
 
 export type ImportPlannedSavingsDto = {
 	name: string,
+	part: ImportSheetPart,
 	monthCount: number,
 	total: MoneyDto,
 };
@@ -1132,7 +1146,7 @@ export type ImportPreviewRowDto = {
  */
 export type ImportProfileChoice = { type: "saved"; id: string; 
 /**  Replaces the format's columns; omitted = as saved. */
-mapping?: ColumnMapping | null } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping };
+mapping?: ColumnMapping } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping };
 
 export type ImportProfileDto = {
 	id: string,
@@ -1150,7 +1164,7 @@ export type ImportProfileSaveInput = {
 	id?: string | null,
 	name: string,
 	scope: ShareScope,
-	mapping?: ColumnMapping | null,
+	mapping?: ColumnMapping,
 };
 
 /**  Where the running import is: a step and numbers, nothing from its file (N-502, N-506). */
@@ -1257,8 +1271,9 @@ export type ImportRowsChangeDto = {
 	changed: number,
 	skipped: number,
 	/**
-	 *  Changed rows whose choice was not taken: once corrected they match something, so they ask
-	 *  again (N-514).
+	 *  Rows that need a decision after the change. A corrected date, amount or installment starts
+	 *  its row again and drops any choice, one sent with it included (DEC-511); a row that is then
+	 *  simply new is not here.
 	 */
 	askedAgainRowIds: string[],
 };
@@ -1291,6 +1306,12 @@ export type ImportRowsUpdateInput = {
 export type ImportSeenBefore = 
 /**  Recorded, merged or recognised. */
 "imported" | "skipped";
+
+/**
+ *  The part of the workbook's sheet a label is in. With its name, it tells labels apart
+ *  (DEC-511); it never changes, whatever kind the user picks.
+ */
+export type ImportSheetPart = "income" | "expense" | "savings";
 
 /**  The rows a file's category name is resolved for. */
 export type ImportSides = "charges" | "credits" | "both";
@@ -1393,13 +1414,13 @@ export type ImportWorkbookStageInput = {
 /**  Omitted fields, labels, months and budgets are left as they are. */
 export type ImportWorkbookUpdateInput = {
 	batchId: string,
-	accountId?: string | null,
-	budgetScope?: BudgetScope | null,
+	accountId?: string,
+	budgetScope?: BudgetScope,
 	/**  `true` once the user goes on to the review. */
-	isPrepared?: boolean | null,
-	labels?: ImportLabelInput[] | null,
-	months?: ImportMonthInput[] | null,
-	budgets?: ImportBudgetInput[] | null,
+	isPrepared?: boolean,
+	labels?: ImportLabelInput[],
+	months?: ImportMonthInput[],
+	budgets?: ImportBudgetInput[],
 };
 
 /**  One installment of a schedule. */

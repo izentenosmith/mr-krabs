@@ -62,6 +62,11 @@ redacted!(
     RuleProposalDto,
     ImportMappingDto,
     IgnoredSuggestionDto,
+    ImportClosingDto,
+    ImportMonthDto,
+    ImportBalanceDto,
+    UnpaidRecurringDto,
+    ImportLabelRefDto,
 );
 
 /// A field that may be left out but not sent as `null`.
@@ -224,7 +229,7 @@ pub struct ImportDetectDto {
     pub format: ImportFormat,
     /// XLSX sheets in the file's order; empty for a CSV.
     pub sheets: Vec<String>,
-    /// Rust's suggestion, with the columns it could not tell left out; `null` for a workbook.
+    /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook.
     pub mapping: Option<ColumnMappingDraft>,
     pub preview: ImportPreviewDto,
     /// The saved formats that fit, the last one used first.
@@ -305,7 +310,8 @@ pub enum ImportField {
 pub struct ImportIssueDto {
     pub code: ImportIssueCode,
     pub field: ImportField,
-    /// Only the cell that failed, as the file has it; `null` when it is empty.
+    /// Only the cell that failed, as the file has it; `null` when it is empty. `both_amounts` is
+    /// two issues, one for each cell.
     pub cell: Option<String>,
     /// For an amount: whether its column holds charges (`true`) or credits; `null` when the
     /// file doesn't say.
@@ -337,7 +343,8 @@ pub struct ImportProfileSaveInput {
     pub id: Option<String>,
     pub name: String,
     pub scope: ShareScope,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = ColumnMapping)]
     pub mapping: Option<ColumnMapping>,
 }
 
@@ -354,7 +361,8 @@ pub enum ImportProfileChoice {
     Saved {
         id: String,
         /// Replaces the format's columns; omitted = as saved.
-        #[specta(optional)]
+        #[serde(default, deserialize_with = "present")]
+        #[specta(optional, type = ColumnMapping)]
         mapping: Option<ColumnMapping>,
     },
     New {
@@ -464,7 +472,7 @@ pub struct ImportBatchDto {
 }
 
 /// The file's closing balance beside the app's that day, this import counted (DEC-503 Q7).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportClosingDto {
     /// The period's last day.
@@ -800,8 +808,9 @@ pub struct ImportRowsChangeDto {
     pub batch: ImportBatchDto,
     pub changed: u32,
     pub skipped: u32,
-    /// Changed rows whose choice was not taken: once corrected they match something, so they ask
-    /// again (N-514).
+    /// Rows that need a decision after the change. A corrected date, amount or installment starts
+    /// its row again and drops any choice, one sent with it included (DEC-511); a row that is then
+    /// simply new is not here.
     pub asked_again_row_ids: Vec<String>,
 }
 
@@ -870,7 +879,7 @@ pub enum ImportCommitDto {
 }
 
 /// Recurring items that go back to unpaid.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UnpaidRecurringDto {
     pub count: u32,
@@ -971,6 +980,24 @@ pub struct ImportWorkbookDto {
     pub savings: Vec<ImportPlannedSavingsDto>,
 }
 
+/// The part of the workbook's sheet a label is in. With its name, it tells labels apart
+/// (DEC-511); it never changes, whatever kind the user picks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportSheetPart {
+    Income,
+    Expense,
+    Savings,
+}
+
+/// Names a label of the workbook.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportLabelRefDto {
+    pub name: String,
+    pub part: ImportSheetPart,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportLabelKind {
@@ -985,6 +1012,7 @@ pub enum ImportLabelKind {
 #[serde(rename_all = "camelCase")]
 pub struct ImportLabelDto {
     pub name: String,
+    pub part: ImportSheetPart,
     pub kind: ImportLabelKind,
     pub category_id: Option<String>,
     pub savings_account_id: Option<String>,
@@ -999,7 +1027,7 @@ pub struct ImportLabelDto {
     pub is_remembered: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportMonthDto {
     pub period: String,
@@ -1014,7 +1042,7 @@ pub struct ImportMonthDto {
     pub agrees: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportBalanceDto {
     pub account_id: String,
@@ -1032,7 +1060,7 @@ pub struct ImportBalanceDto {
 #[serde(rename_all = "camelCase")]
 pub struct ImportBudgetSumDto {
     pub category_id: String,
-    pub label_names: Vec<String>,
+    pub labels: Vec<ImportLabelRefDto>,
     pub month_count: u32,
     pub total: MoneyDto,
 }
@@ -1055,6 +1083,7 @@ pub struct ImportBudgetConflictDto {
 #[serde(rename_all = "camelCase")]
 pub struct ImportPlannedSavingsDto {
     pub name: String,
+    pub part: ImportSheetPart,
     pub month_count: u32,
     pub total: MoneyDto,
 }
@@ -1064,18 +1093,24 @@ pub struct ImportPlannedSavingsDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportWorkbookUpdateInput {
     pub batch_id: String,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = String)]
     pub account_id: Option<String>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = BudgetScope)]
     pub budget_scope: Option<BudgetScope>,
     /// `true` once the user goes on to the review.
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = bool)]
     pub is_prepared: Option<bool>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = Vec<ImportLabelInput>)]
     pub labels: Option<Vec<ImportLabelInput>>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = Vec<ImportMonthInput>)]
     pub months: Option<Vec<ImportMonthInput>>,
-    #[specta(optional)]
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = Vec<ImportBudgetInput>)]
     pub budgets: Option<Vec<ImportBudgetInput>>,
 }
 
@@ -1084,6 +1119,7 @@ pub struct ImportWorkbookUpdateInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportLabelInput {
     pub name: String,
+    pub part: ImportSheetPart,
     pub kind: ImportLabelKind,
     #[specta(optional)]
     pub category_id: Option<String>,
@@ -1340,6 +1376,8 @@ pub struct ImportMappingDto {
     pub profile_id: String,
     pub name: String,
     pub applies_to: ImportSides,
+    /// A workbook's label; `null` for a statement's category.
+    pub part: Option<ImportSheetPart>,
     pub target: ImportTarget,
 }
 
@@ -1411,7 +1449,7 @@ mod tests {
         let new = json!({ "type": "new", "name": s, "scope": "device", "mapping": mapping });
         let rows = json!({ "type": "ids", "ids": ["r"] });
         let patch = json!({ "description": s, "memo": s, "amount": s, "installment": s });
-        let label = json!({ "name": s, "kind": "skip" });
+        let label = json!({ "name": s, "part": "expense", "kind": "skip" });
         let split = json!({ "mode": "equal", "parts": [{ "newParticipantName": s }] });
         let condition = json!({ "type": "description", "op": "is", "text": s });
         let action = json!({ "type": "memo", "text": s });
@@ -1454,6 +1492,49 @@ mod tests {
         for text in shown {
             assert!(text.ends_with(" { .. }") && !text.contains(s), "{text}");
         }
+    }
+
+    /// Every type that can hold a file's text or an amount prints through `redacted!`, one added
+    /// later too: a text field of a type that derives `Debug` is an id, a date or a token.
+    #[test]
+    fn no_type_with_text_or_money_derives_debug() {
+        let source = include_str!("import.rs");
+        let source = source.split("#[cfg(test)]").next().unwrap();
+        let (mut seen, mut bad) = (0, Vec::new());
+        for item in source.split("\n#[derive(").skip(1) {
+            let (derives, body) = item.split_once(")]").unwrap();
+            if !derives.contains("Debug") {
+                continue;
+            }
+            let body = body.split("\n}").next().unwrap();
+            seen += 1;
+            for line in body.lines().map(str::trim).filter(|l| !l.starts_with("//")) {
+                let Some((name, ty)) = line.trim_start_matches("pub ").split_once(": ") else {
+                    continue;
+                };
+                let text = ["String", "MoneyDto", "MoneyInput", "SplitInput"]
+                    .iter()
+                    .any(|t| ty.contains(t));
+                let safe = [
+                    "id", "ids", "token", "date", "from", "to", "period", "months", "month",
+                    "cursor",
+                ]
+                .iter()
+                .any(|n| name == *n || name.ends_with(&format!("_{n}")));
+                if text && !safe {
+                    let owner = body.lines().find(|l| l.starts_with("pub ")).unwrap();
+                    bad.push(format!("{owner} {name}"));
+                }
+            }
+        }
+        assert_eq!(bad, Vec::<String>::new());
+        assert!(seen > 40, "{seen} types read");
+        let refund = json!({ "accountId": "a", "categoryId": "c", "date": "2026-12-01",
+            "amount": { "amount": "SECRETO", "currency": "CLP" }, "description": "SECRETO", "memo": "SECRETO" });
+        assert_eq!(
+            debug::<crate::api::RefundInput>(refund),
+            "RefundInput { .. }"
+        );
     }
 
     /// N-512: the page shows the file's lines while its columns are being chosen, and nothing is

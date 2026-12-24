@@ -433,13 +433,12 @@ fn import_change_stores_a_conversion_a_paid_item_and_an_opening_balance() {
             |r| r.get(3),
         )
         .unwrap();
-    assert!(
-        plan.starts_with("SEARCH import_change USING INDEX"),
-        "{plan}"
-    );
+    assert!(plan.ends_with("(entity=? AND entity_id=?)"), "{plan}");
     for sql in [
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json,new_json) VALUES ('ib1',20,5,'posting','x','created','leg',NULL,NULL)",
-        "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op) VALUES ('ib1',21,5,'posting','x','updated')",
+        "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,old_json,new_json) VALUES ('ib1',21,5,'posting','x','updated','1','2')",
+        "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,old_json) VALUES ('ib1',26,5,'posting','x','created','1')",
+        "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,new_json) VALUES ('ib1',27,5,'posting','x','created','1')",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json) VALUES ('ib1',22,5,'posting','x','updated','leg','null')",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,new_json) VALUES ('ib1',25,5,'posting','x','updated','leg','null')",
         "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op) VALUES ('ib1',23,5,'posting','x','removed')",
@@ -467,14 +466,20 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,category_id,hlc,hlc_device) VALUES ('m3','pr2','varios','Varios','charges','food',1,'a')",
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,category_id,hlc,hlc_device) VALUES ('m4','pr2','varios','Varios','credits','fun',1,'a')",
         "INSERT INTO import_batch_local (batch_id,workbook_year,budget_scope) VALUES ('ib2',2026,'household')",
-        "INSERT INTO import_label (batch_id,name_key,name,kind,category_id) VALUES ('ib2','super','Súper','expense','food')",
-        "INSERT INTO import_label (batch_id,name_key,name,kind) VALUES ('ib2','fondo','Fondo','savings')",
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('ib2','super','expense','Súper','expense','food')",
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','fondo','savings','Fondo','savings')",
         "INSERT INTO import_row (id,batch_id,row_no,decision,matched_entry_id) VALUES ('w1','ib2',11,'merge','e1')",
         "INSERT INTO import_row (id,batch_id,row_no,decision,installment_id) VALUES ('w2','ib2',12,'installment_known','in1')",
         "INSERT INTO import_row (id,batch_id,row_no,decision,first_due_month) VALUES ('w3','ib2',13,'installment_purchase','2027-01')",
         "INSERT INTO import_row_share (row_id,position,new_participant_name,value) VALUES ('w1',0,'Ana','50')",
         "INSERT INTO import_row_candidate (row_id,position,kind,entry_id,score) VALUES ('w1',0,'duplicate','e1',80)",
         "INSERT INTO import_month (batch_id,period,is_included) VALUES ('ib2','2026-12',0)",
+        // one name in two parts of the sheet: each has its own label, rows and remembered target
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','super','income','Súper','income')",
+        "INSERT INTO import_row (id,batch_id,row_no,sheet_part) VALUES ('w11','ib2',30,'income')",
+        "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,sheet_part,source_category,amount_minor,currency_code) VALUES ('g2','ib2',30,'budget','2026-12','income','Súper',1000,'CLP')",
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('m5','pr2','bono','Bono','expense','food',1,'a')",
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('m6','pr2','bono','Bono','income','fun',1,'a')",
         // every other decision, pending reason, candidate, condition and action
         "INSERT INTO import_row (id,batch_id,row_no,decision,matched_entry_id) VALUES ('w4','ib2',14,'convert','e1')",
         "INSERT INTO import_row (id,batch_id,row_no,decision,transfer_account_id,paired_row_id) VALUES ('w5','ib2',15,'transfer','sav','w1')",
@@ -517,10 +522,17 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,category_id,hlc,hlc_device) VALUES ('x','pr2','varios','VARIOS','charges','fun',1,'a')",
         "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,category_id,hlc,hlc_device) VALUES ('x','pr2','otro','Otro','refunds','fun',1,'a')",
         // a label of no known kind, with the other kind's target, or twice
-        "INSERT INTO import_label (batch_id,name_key,name,kind) VALUES ('ib2','otro','Otro','budget')",
-        "INSERT INTO import_label (batch_id,name_key,name,kind,category_id) VALUES ('ib2','otro','Otro','savings','food')",
-        "INSERT INTO import_label (batch_id,name_key,name,kind,savings_account_id) VALUES ('ib2','otro','Otro','expense','sav')",
-        "INSERT INTO import_label (batch_id,name_key,name,kind) VALUES ('ib2','super','SUPER','expense')",
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','otro','expense','Otro','budget')",
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id) VALUES ('ib2','otro','expense','Otro','savings','food')",
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,savings_account_id) VALUES ('ib2','otro','expense','Otro','expense','sav')",
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','super','expense','SUPER','expense')",
+        // a part the sheet does not have, or a remembered name twice in one part
+        "INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) VALUES ('ib2','otro','other','Otro','expense')",
+        "INSERT INTO import_label (batch_id,name_key,name,kind) VALUES ('ib2','otro','Otro','expense')",
+        "UPDATE import_row SET sheet_part = 'other' WHERE id = 'w11'",
+        "UPDATE import_budget_row SET sheet_part = 'other' WHERE id = 'g2'",
+        "UPDATE import_category_mapping SET sheet_part = 'other' WHERE id = 'm5'",
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device) VALUES ('x','pr2','bono','BONO','income','food',1,'a')",
         // staged rows whose decision names nothing
         "INSERT INTO import_row (id,batch_id,row_no,decision) VALUES ('x','ib2',21,'merge')",
         "INSERT INTO import_row (id,batch_id,row_no,decision) VALUES ('x','ib2',21,'convert')",
@@ -532,9 +544,9 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "INSERT INTO import_row_share (row_id,position) VALUES ('w1',1)",
         "INSERT INTO import_row_share (row_id,position,member_id,new_participant_name) VALUES ('w1',1,'m','Ana')",
         // a candidate without its target, with another kind's, or off the scale
-        "INSERT INTO import_row_candidate (row_id,position,kind,score) VALUES ('w1',1,'duplicate',80)",
-        "INSERT INTO import_row_candidate (row_id,position,kind,entry_id) VALUES ('w1',1,'installment','e1')",
-        "INSERT INTO import_row_candidate (row_id,position,kind,entry_id,score) VALUES ('w1',1,'duplicate','e1',101)",
+        "INSERT INTO import_row_candidate (row_id,position,kind,score) VALUES ('w1',9,'duplicate',80)",
+        "INSERT INTO import_row_candidate (row_id,position,kind,entry_id) VALUES ('w1',9,'installment','e1')",
+        "INSERT INTO import_row_candidate (row_id,position,kind,entry_id,score) VALUES ('w1',9,'duplicate','e1',101)",
         "INSERT INTO import_row_candidate (row_id,position,kind) VALUES ('w1',9,'staged_row')",
         "INSERT INTO import_row_candidate (row_id,position,kind) VALUES ('w1',9,'recurring')",
         // a value outside its list, and a reason to wait on a row that is decided
@@ -564,6 +576,17 @@ fn each_new_constraint_refuses_the_row_it_is_for() {
         "UPDATE import_batch_local SET has_choices = 2 WHERE batch_id = 'ib2'",
         "UPDATE import_budget_row SET kind = 'other' WHERE id = 'g1'",
         "INSERT INTO import_budget_row (id,batch_id,row_no,kind,period,source_category,amount_minor,currency_code) VALUES ('x','ib2',1,'budget','2026-12','Comida',1,'CLP')",
+        "UPDATE import_budget_row SET period = '2026-12-01' WHERE id = 'g1'",
+        "UPDATE import_budget_row SET decision = 'other' WHERE id = 'g1'",
+        "UPDATE import_month SET is_included = 2 WHERE batch_id = 'ib2'",
+        "UPDATE import_row_candidate SET kind = 'other' WHERE position = 0",
+        "UPDATE rule_condition SET field = 'other' WHERE id = 'c1'",
+        "UPDATE rule_condition SET currency_code = NULL WHERE id = 'c2'",
+        "UPDATE rule_action SET action = 'other' WHERE id = 'a1'",
+        "UPDATE rule SET deleted = 2 WHERE id = 'ru'",
+        "UPDATE rule_condition SET deleted = 2 WHERE id = 'c1'",
+        "UPDATE rule_action SET deleted = 2 WHERE id = 'a1'",
+        "UPDATE import_category_mapping SET deleted = 2 WHERE id = 'm1'",
         // the rest
         "INSERT INTO import_batch_local (batch_id,budget_scope) VALUES ('ib1','shared')",
         "INSERT INTO import_month (batch_id,period,is_included) VALUES ('ib2','2026-12-01',1)",

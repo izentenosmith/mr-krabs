@@ -281,12 +281,13 @@ CREATE TABLE import_category_mapping (
     source_name_key  TEXT NOT NULL,                 -- normalize(file text), same function as category.name_key
     source_name      TEXT NOT NULL,
     applies_to       TEXT NOT NULL DEFAULT 'both' CHECK (applies_to IN ('charges','credits','both')),
+    sheet_part       TEXT CHECK (sheet_part IN ('income','expense','savings')),  -- a workbook's (DEC-511)
     category_id      TEXT REFERENCES category(id),
     account_id       TEXT REFERENCES account(id),   -- a workbook's savings label
     hlc INTEGER NOT NULL, hlc_device TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1)),
     CHECK ((category_id IS NULL) <> (account_id IS NULL))
 ) STRICT;
-CREATE UNIQUE INDEX ux_import_category_mapping ON import_category_mapping(profile_id, source_name_key, applies_to) WHERE deleted = 0;
+CREATE UNIQUE INDEX ux_import_category_mapping ON import_category_mapping(profile_id, source_name_key, applies_to, ifnull(sheet_part, '')) WHERE deleted = 0;
 CREATE INDEX ix_import_category_mapping_category ON import_category_mapping(category_id);
 CREATE INDEX ix_import_category_mapping_account  ON import_category_mapping(account_id);
 
@@ -545,6 +546,7 @@ CREATE TABLE import_row (
     raw_json             TEXT,
     line_key             TEXT,                       -- hash of the line: recognises it when imported again
     source_category      TEXT,                       -- category text in the file
+    sheet_part           TEXT CHECK (sheet_part IN ('income','expense','savings')),  -- a workbook's; with source_category, its label
     txn_date             TEXT,
     description          TEXT,                       -- the file's
     edited_description   TEXT,
@@ -639,16 +641,18 @@ CREATE INDEX ix_import_row_candidate_staged      ON import_row_candidate(staged_
 CREATE INDEX ix_import_row_candidate_installment ON import_row_candidate(installment_id);
 CREATE INDEX ix_import_row_candidate_recurring   ON import_row_candidate(recurring_rule_id);
 
--- What each label of a workbook is. A target stays NULL until it is chosen.
+-- What each label of a workbook is: its name and the part of the sheet it is in (DEC-511). The part is the
+-- sheet's, kind is what the user picks. A target stays NULL until it is chosen.
 CREATE TABLE import_label (
     batch_id           TEXT NOT NULL REFERENCES import_batch(id),
     name_key           TEXT NOT NULL,
+    sheet_part         TEXT NOT NULL CHECK (sheet_part IN ('income','expense','savings')),
     name               TEXT NOT NULL,
     kind               TEXT NOT NULL CHECK (kind IN ('expense','income','savings','skip')),
     category_id        TEXT REFERENCES category(id),
     savings_account_id TEXT REFERENCES account(id),
     account_id         TEXT REFERENCES account(id),  -- NULL = the batch's
-    PRIMARY KEY (batch_id, name_key),
+    PRIMARY KEY (batch_id, name_key, sheet_part),
     CHECK (category_id IS NULL OR kind IN ('expense','income')),
     CHECK (savings_account_id IS NULL OR kind = 'savings')
 ) STRICT, WITHOUT ROWID;
@@ -673,6 +677,7 @@ CREATE TABLE import_budget_row (
     kind            TEXT NOT NULL CHECK (kind IN ('budget','savings')),
     period          TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
     source_category TEXT,                           -- cleared at Commit, like the text in import_row
+    sheet_part      TEXT CHECK (sheet_part IN ('income','expense','savings')),
     category_id     TEXT REFERENCES category(id),
     amount_minor    INTEGER NOT NULL CHECK (amount_minor >= 0),
     currency_code   TEXT NOT NULL REFERENCES currency(code),

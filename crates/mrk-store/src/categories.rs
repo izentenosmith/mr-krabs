@@ -175,7 +175,7 @@ impl Store {
 
     /// How many rows a merge would re-point (`apply_category_merge`): postings and recurring
     /// postings (soft-deleted ones too, so a deleted transaction stays restorable), payee
-    /// defaults and rows of an import under review, plus live rule actions, remembered import
+    /// defaults and rows of any import, plus live rule actions, remembered import
     /// categories, budget lines and children. Ignored suggestions and the rest of a workbook
     /// under review follow a merge but never ask for one (`delete_category` resets them).
     /// Zero means the category can be deleted without a merge target.
