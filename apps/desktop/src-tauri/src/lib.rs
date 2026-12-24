@@ -701,10 +701,10 @@ pub fn run() {
             let core = App::open(&mr_krabs_core::default_db_file(&data_dir))?;
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "mr krabs started");
             let imports = core.import_control();
-            let window = app.handle().clone();
+            let handle = app.handle().clone();
             imports.on_progress(move |progress| {
                 // A missed step doesn't matter: the next one, or `import_progress`, tells.
-                let _ = window.emit("import:progress", progress);
+                let _ = handle.emit("import:progress", progress);
             });
             app.manage(imports);
             app.manage(Mutex::new(core));
