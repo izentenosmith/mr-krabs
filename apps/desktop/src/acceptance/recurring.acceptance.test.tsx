@@ -948,6 +948,32 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(within(dialog).getByLabelText("Mínimo").getAttribute("aria-describedby")).toContain(text.closest("[id]")!.id);
   });
 
+  it("X-113: a refused save scrolls the first field with an error into view, message included; focus stays on Guardar", async () => {
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    const message = "El mínimo es mayor que el máximo; corrige uno de los dos";
+    const shown: { text: string | null; hasInput: boolean }[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push({ text: this.textContent, hasInput: this.contains(within(dialog).getByLabelText("Mínimo")) });
+    });
+    try {
+      const save = within(dialog).getByRole("button", { name: "Guardar" });
+      act(() => save.focus());
+      for (const times of [1, 2]) {
+        // The same refusal twice: the user may have scrolled away between them.
+        api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { "amount.min": "errors.field.rangeOrder" }));
+        fireEvent.click(save);
+        await waitFor(() => expect(shown).toHaveLength(times));
+        expect(shown.at(-1)!.text).toContain(message);
+        expect(shown.at(-1)!.hasInput).toBe(true);
+        expect(save).toHaveFocus();
+      }
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it("D1 F4: in English, a form-level message and a toast read the code's en copy", async () => {
     act(() => chooseLanguage("en")); // a device choice: bootstrap would re-apply the household es-CL
     try {
