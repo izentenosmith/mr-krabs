@@ -8,6 +8,7 @@
 pub mod layouts;
 pub mod sized;
 
+mod archive;
 mod catalogue;
 mod csv;
 mod invented;
@@ -16,6 +17,7 @@ mod month;
 mod random;
 mod statement;
 mod text;
+mod xlsx;
 
 use std::io;
 use std::path::{Path, PathBuf};

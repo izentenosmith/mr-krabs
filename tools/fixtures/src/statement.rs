@@ -1,6 +1,7 @@
 //! A statement as a table of cells, so that a damaged one can change a cell before it is written.
 
 use crate::layout::*;
+use crate::xlsx::{self, Options, Part, Sheet};
 use crate::{Date, ExpectedRow, Movement, StatementFile, csv, text};
 
 #[derive(Clone, Debug)]
@@ -66,8 +67,37 @@ impl Table {
                 separator,
                 encoding,
             } => csv::write(&self.records(layout), separator, encoding),
-            Format::Xlsx { .. } => todo!("G1"),
+            Format::Xlsx { .. } => xlsx::zip(&self.parts(layout, None)),
         }
+    }
+
+    /// The files inside the XLSX. `external_link` is the workbook that formulas call `[1]`.
+    pub(crate) fn parts(
+        &self,
+        layout: &StatementLayout,
+        external_link: Option<&'static str>,
+    ) -> Vec<Part> {
+        let Format::Xlsx { sheet, dates } = layout.format else {
+            panic!("a layout for XLSX");
+        };
+        let mut lines = self.lines.clone();
+        if dates == DateCells::Text {
+            for value in lines.iter_mut().flatten() {
+                if let Value::Date(date) = value {
+                    *value = Value::Text(text::date(*date, layout.date));
+                }
+            }
+        }
+        let options = Options {
+            decimals: layout.currency.minor_units,
+            dates_from_1904: dates == DateCells::From1904,
+            external_link,
+        };
+        let sheet = Sheet {
+            name: sheet,
+            lines: &lines,
+        };
+        xlsx::parts(&[sheet], options)
     }
 
     pub(crate) fn records(&self, layout: &StatementLayout) -> Vec<Vec<String>> {

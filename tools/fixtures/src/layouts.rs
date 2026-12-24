@@ -12,6 +12,12 @@ pub static STATEMENTS: &[(&str, &StatementLayout)] = &[
     ("card-csv", &CARD),
     ("card-long-cuotas-csv", &CARD_LONG_CUOTAS),
     ("card-dollars-csv", &CARD_DOLLARS),
+    ("account-xlsx", &ACCOUNT_XLSX),
+    ("account-text-dates-xlsx", &ACCOUNT_TEXT_DATES),
+    ("account-1904-xlsx", &ACCOUNT_1904),
+    ("account-cargo-abono-xlsx", &ACCOUNT_CARGO_ABONO_XLSX),
+    ("card-xlsx", &CARD_XLSX),
+    ("card-dollars-xlsx", &CARD_DOLLARS_XLSX),
 ];
 pub static WORKBOOKS: &[(&str, &WorkbookLayout)] = &[];
 
@@ -126,6 +132,43 @@ pub(crate) static CARD_DOLLARS: StatementLayout = StatementLayout {
     ..CARD
 };
 
+const fn xlsx(dates: DateCells) -> Format {
+    Format::Xlsx {
+        sheet: "Movimientos",
+        dates,
+    }
+}
+
+pub(crate) static ACCOUNT_XLSX: StatementLayout = StatementLayout {
+    format: xlsx(DateCells::From1900),
+    ..ACCOUNT
+};
+
+pub(crate) static ACCOUNT_TEXT_DATES: StatementLayout = StatementLayout {
+    format: xlsx(DateCells::Text),
+    ..ACCOUNT
+};
+
+pub(crate) static ACCOUNT_1904: StatementLayout = StatementLayout {
+    format: xlsx(DateCells::From1904),
+    ..ACCOUNT
+};
+
+pub(crate) static ACCOUNT_CARGO_ABONO_XLSX: StatementLayout = StatementLayout {
+    format: xlsx(DateCells::From1900),
+    ..ACCOUNT_CARGO_ABONO
+};
+
+pub(crate) static CARD_XLSX: StatementLayout = StatementLayout {
+    format: xlsx(DateCells::From1900),
+    ..CARD
+};
+
+pub(crate) static CARD_DOLLARS_XLSX: StatementLayout = StatementLayout {
+    format: xlsx(DateCells::From1900),
+    ..CARD_DOLLARS
+};
+
 pub(crate) fn purpose(name: &str) -> &'static str {
     match name {
         "account-csv" => "Account: one signed amount, `;`, UTF-8, lines above the titles",
@@ -138,6 +181,12 @@ pub(crate) fn purpose(name: &str) -> &'static str {
         "card-csv" => "Card: charges without a sign, `|`, categories, cuotas as 03/12, totals",
         "card-long-cuotas-csv" => "Card: `;`, cuotas as \"Cuota 3 de 12\"",
         "card-dollars-csv" => "Card in dollars: cents, decimal point, month first",
+        "account-xlsx" => "The same statement as `account-csv`, with date cells",
+        "account-text-dates-xlsx" => "The same statement as `account-csv`, with dates as text",
+        "account-1904-xlsx" => "The same statement as `account-csv`, with dates counted from 1904",
+        "account-cargo-abono-xlsx" => "Account: cargo and abono columns, totals",
+        "card-xlsx" => "Card: charges without a sign, categories, cuotas, totals",
+        "card-dollars-xlsx" => "Card in dollars: number cells with cents",
         _ => panic!("say what {name} is for"),
     }
 }
