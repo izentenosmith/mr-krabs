@@ -287,3 +287,22 @@ test_a_release_bundle_needs_its_expected_version() {
   q "$f" '.jobs.version.steps[] | select(.id == "check") | .run' | grep -qF 'echo "version=$version" >>"$GITHUB_OUTPUT"' ||
     fail "the check step writes version= to GITHUB_OUTPUT"
 }
+
+# Criterion (F9, F36, F37): the release docs name every secret release.yml reads, put them in
+# the `release` environment, and tell the owner to turn administrator bypass off, to keep
+# approvals human, and to give the App Store Connect key the Developer role only.
+test_release_docs_name_the_owner_setup() {
+  d="$REPO_ROOT/docs/08-development.md"
+  OUT="$(cat "$d")"
+  names="$(grep -oE 'secrets\.[A-Z0-9_]+' "$WF/release.yml" | sort -u | sed 's/secrets\.//')"
+  [ "$(printf '%s\n' "$names" | grep -c .)" = 6 ] || fail "expected the six signing secrets, got [$names]"
+  while read -r s; do
+    assert_out_has "\`$s\`"
+  done <<<"$names"
+  assert_out_has "New environment \`release\`"
+  assert_out_has "never as repository secrets"
+  assert_out_has "Allow administrators to bypass configured protection rules:** unticked"
+  assert_out_has "an agent session never approves a \`release\` deployment"
+  assert_out_has "with the **Developer** role"
+  assert_out_has "tags matching \`v*\`"
+}
