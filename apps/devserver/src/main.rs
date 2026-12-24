@@ -163,6 +163,8 @@ mod journey_m2;
 mod journey_m4;
 #[cfg(test)]
 mod journey_support;
+#[cfg(test)]
+mod m5_contract_acceptance;
 
 #[cfg(test)]
 mod tests {
