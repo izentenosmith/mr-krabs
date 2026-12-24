@@ -20,6 +20,7 @@ import type {
 
 import App from "@/App";
 import i18n from "@/i18n";
+import { leafWith, stubCut } from "@/test/cutText";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -1019,5 +1020,37 @@ describe("U1 card page — iteration 2 remediation", () => {
     await pause(50);
     expect(screen.queryByText("Algo salió mal. Intenta de nuevo.")).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
+  });
+});
+
+describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC-273)", () => {
+  const cut = stubCut();
+  const long = "Visa Prueba Banco Internacional Platinum Viajes";
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+  it("AC4: on hover and on keyboard focus of the title", async () => {
+    const named = { ...card, name: long };
+    api.account.list.mockResolvedValue([named, checking].map(summaryOf));
+    api.account.get.mockResolvedValue(detailOf(named));
+    cut.add(long);
+    renderAt("/cards/k1");
+    const heading = await screen.findByRole("heading", { level: 2, name: long });
+    expect(heading.querySelector("[title]")).toBeNull();
+    fireEvent.mouseOver(leafWith(long, heading));
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+    fireEvent.mouseLeave(heading);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => heading.focus());
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("AC4 edge: a title that fits shows none", async () => {
+    renderAt("/cards/k1");
+    const heading = await title();
+    fireEvent.mouseOver(heading);
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });

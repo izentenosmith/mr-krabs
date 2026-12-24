@@ -26,6 +26,7 @@ import type {
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -1439,5 +1440,37 @@ describe("U2 remediation", () => {
     fireEvent.change(name, { target: { value: "Tomás Prueba" } });
     fireEvent.keyDown(name, { key: "Enter" });
     expect(dotOf(await parts(d).findByRole("group", { name: /Tomás Prueba/ }))).toBeNull();
+  });
+});
+
+describe("X-214: a cut member name in a split row shows a tooltip; the payer mark never cuts (DEC-247, DEC-248, DEC-273)", () => {
+  const cut = stubCut();
+  const long = "Ana María Prueba de los Ángeles Fernández";
+
+  it("AC5: on row hover and when the row's checkbox takes keyboard focus; (pagó) sits outside the cut name", async () => {
+    api.app.bootstrap.mockResolvedValue(boot([{ ...ana, displayName: long }, pedro]));
+    cut.add(long);
+    renderPage();
+    const d = await sharedExpense();
+    const row = parts(d).getByRole("group", { name: long });
+    const name = leafWith(long, row);
+    expect(within(row).getByText("(pagó)")).toBeInTheDocument();
+    expect(name).not.toHaveTextContent("(pagó)");
+    fireEvent.mouseOver(name);
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+    fireEvent.mouseLeave(row);
+    await pause(20);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => within(row).getByRole("checkbox", { name: "Participa" }).focus());
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("AC5 edge: a member name that fits shows none", async () => {
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.mouseOver(person(d, "Pedro Prueba").getByText("Pedro Prueba"));
+    await pause(20);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });
