@@ -1,0 +1,277 @@
+//! What the matching rules look things up in: every list is indexed once, so a row never reads
+//! all the others.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use mrk_money::{CurrencyCode, Money};
+
+use super::{
+    AccountFacts, DUPLICATE_DAYS, Held, Line, MAX_CANDIDATES, RecordedCuota, RecordedEntry, Seen,
+    Slot, TRANSFER_DAYS, UnpaidItem, What, slot,
+};
+use crate::category::normalize_name;
+use crate::recurring::Date;
+
+/// `(day, position)`, sorted: near dates are found without reading the rest.
+type Days = Vec<(i64, usize)>;
+/// By amount and then account, so that the line's own account is passed over at once.
+type Sides<'a> = HashMap<(CurrencyCode, i64), BTreeMap<&'a str, Days>>;
+
+pub(super) struct Index<'a> {
+    recorded: Sides<'a>,
+    convertible: Sides<'a>,
+    staged: Sides<'a>,
+    pub(super) line_words: Vec<Vec<String>>,
+    entry_words: Vec<Vec<String>>,
+}
+
+impl<'a> Index<'a> {
+    pub(super) fn new(
+        lines: &[&'a Line],
+        entries: &[&'a RecordedEntry],
+        accounts: &BTreeMap<String, AccountFacts>,
+    ) -> Self {
+        let is_usable = |id: &str| accounts.get(id).is_some_and(|a| !a.is_app_owned);
+        let (mut recorded, mut convertible, mut staged) =
+            (Sides::new(), Sides::new(), Sides::new());
+        let add = |to: &mut Sides<'a>, account: &'a str, amount: Money, date: Date, i| {
+            if is_usable(account) {
+                let days = to.entry((amount.currency, amount.minor)).or_default();
+                days.entry(account)
+                    .or_default()
+                    .push((date.day_number(), i));
+            }
+        };
+        for (i, e) in entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_a_movement())
+        {
+            for s in &e.sides {
+                add(&mut recorded, &s.account_id, s.amount, e.date, i);
+            }
+            if let Some(s) = e.convertible_side() {
+                add(&mut convertible, &s.account_id, s.amount, e.date, i);
+            }
+        }
+        for (i, l) in lines.iter().enumerate() {
+            if l.seen != Some(Seen::Imported) {
+                add(&mut staged, &l.account_id, l.amount, l.date, i);
+            }
+        }
+        for sides in [&mut recorded, &mut convertible, &mut staged] {
+            for days in sides.values_mut().flat_map(BTreeMap::values_mut) {
+                days.sort_unstable();
+            }
+        }
+        Self {
+            recorded,
+            convertible,
+            staged,
+            line_words: lines.iter().map(|l| words(&l.text)).collect(),
+            entry_words: entries.iter().map(|e| words(&e.text)).collect(),
+        }
+    }
+
+    /// Entries with this very movement on the line's account, with their distance in days.
+    pub(super) fn recorded(&self, l: &Line) -> impl Iterator<Item = (i64, usize)> {
+        let days = self
+            .recorded
+            .get(&(l.amount.currency, l.amount.minor))
+            .and_then(|sides| sides.get(l.account_id.as_str()));
+        days.into_iter()
+            .flat_map(|days| near(days, l.date, DUPLICATE_DAYS))
+    }
+
+    pub(super) fn convertible(&self, l: &Line) -> Vec<usize> {
+        opposite(&self.convertible, l)
+    }
+
+    pub(super) fn staged(&self, l: &Line) -> Vec<usize> {
+        opposite(&self.staged, l)
+    }
+
+    /// 50, plus 30, 20 or 10 by days apart, plus up to 20 for the words of the shorter text that
+    /// the other one has (DEC-501, N-523).
+    pub(super) fn score(&self, line: usize, entry: usize, days: i64) -> u8 {
+        let (a, b) = (&self.line_words[line], &self.entry_words[entry]);
+        let words = (20 * shared(a, b))
+            .checked_div(a.len().min(b.len()))
+            .unwrap_or(0);
+        let near = 30 - 10 * days.clamp(0, DUPLICATE_DAYS);
+        50 + u8::try_from(near).unwrap_or(0) + u8::try_from(words).unwrap_or(0)
+    }
+}
+
+/// Cuotas by account, amount and how many are left after them.
+type CuotasLeft<'a> = HashMap<(&'a str, CurrencyCode, i64, u8), Vec<usize>>;
+
+/// What a line may pay.
+pub(super) struct Payments<'a> {
+    cuotas: CuotasLeft<'a>,
+    items: HashMap<&'a str, Vec<usize>>,
+    pub(super) cuota_words: Vec<Vec<String>>,
+    pub(super) item_words: Vec<Vec<String>>,
+}
+
+impl<'a> Payments<'a> {
+    pub(super) fn new(cuotas: &[&'a RecordedCuota], items: &[&'a UnpaidItem]) -> Self {
+        let mut payments = Self {
+            cuotas: HashMap::new(),
+            items: HashMap::new(),
+            cuota_words: cuotas.iter().map(|c| words(&c.text)).collect(),
+            item_words: items.iter().map(|r| words(&r.text)).collect(),
+        };
+        for (i, c) in cuotas.iter().enumerate() {
+            let Some(left) = c.total.checked_sub(c.number) else {
+                continue;
+            };
+            let key = (
+                c.account_id.as_str(),
+                c.amount.currency,
+                c.amount.minor,
+                left,
+            );
+            payments.cuotas.entry(key).or_default().push(i);
+        }
+        for (i, r) in items.iter().enumerate() {
+            payments.items.entry(&r.account_id).or_default().push(i);
+        }
+        payments
+    }
+
+    pub(super) fn cuotas<'b>(&'b self, l: &'b Line, left: u8) -> &'b [usize] {
+        let charge = l.amount.minor.checked_neg();
+        let all = charge.and_then(|minor| {
+            let key = (l.account_id.as_str(), l.amount.currency, minor, left);
+            self.cuotas.get(&key)
+        });
+        all.map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn items<'b>(&'b self, l: &'b Line) -> &'b [usize] {
+        let all = self.items.get(l.account_id.as_str());
+        all.map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The opposite amount on another account, at most a day apart, nearest first.
+fn opposite(sides: &Sides<'_>, l: &Line) -> Vec<usize> {
+    let amount = l.amount.minor.checked_neg().filter(|minor| *minor != 0);
+    let mut all: Vec<(i64, usize)> = amount
+        .and_then(|minor| sides.get(&(l.amount.currency, minor)))
+        .into_iter()
+        .flatten()
+        .filter(|(account, _)| **account != l.account_id)
+        .flat_map(|(_, days)| near(days, l.date, TRANSFER_DAYS))
+        .collect();
+    all.sort_unstable();
+    all.truncate(MAX_CANDIDATES);
+    all.into_iter().map(|(_, i)| i).collect()
+}
+
+/// At most `within` days from `date`, by distance, date and position. A day gives no more than a
+/// row can keep.
+fn near(days: &Days, date: Date, within: i64) -> impl Iterator<Item = (i64, usize)> {
+    let date = date.day_number();
+    let offsets = (0..=within).flat_map(|d| if d == 0 { vec![0] } else { vec![-d, d] });
+    offsets.flat_map(move |offset| {
+        let day = date + offset;
+        let from = days.partition_point(|(d, _)| *d < day);
+        days[from..]
+            .iter()
+            .take(MAX_CANDIDATES)
+            .take_while(move |(d, _)| *d == day)
+            .map(move |(_, i)| (offset.abs(), *i))
+    })
+}
+
+/// The different words of a text, sorted: at least three characters and one letter each.
+fn words(text: &str) -> Vec<String> {
+    let text = normalize_name(text);
+    let words: BTreeSet<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3 && w.chars().any(char::is_alphabetic))
+        .collect();
+    words.into_iter().map(str::to_owned).collect()
+}
+
+/// How many words two texts have in common.
+pub(super) fn shared(a: &[String], b: &[String]) -> usize {
+    a.iter().filter(|w| b.binary_search(w).is_ok()).count()
+}
+
+/// What the user's choices hold. Two holders are enough to name one that is not the asking row.
+pub(super) struct Choices<'a> {
+    sides: HashMap<Slot<'a>, Vec<&'a str>>,
+    conversions: HashMap<usize, Vec<&'a str>>,
+    rows: HashMap<&'a str, Vec<&'a str>>,
+    /// By cuota or rule, and review.
+    installments: HashMap<(&'a str, &'a str), Vec<&'a str>>,
+    rules: HashMap<(&'a str, &'a str), Vec<&'a str>>,
+}
+
+impl<'a> Choices<'a> {
+    pub(super) fn new(lines: &[&'a Line], entries: &[&'a RecordedEntry]) -> Self {
+        let mut choices = Self {
+            sides: HashMap::new(),
+            conversions: HashMap::new(),
+            rows: HashMap::new(),
+            installments: HashMap::new(),
+            rules: HashMap::new(),
+        };
+        for l in lines {
+            let holders = match &l.held {
+                Some(Held::Entry(id)) => {
+                    let Ok(e) = entries.binary_search_by(|e| e.id.as_str().cmp(id)) else {
+                        continue;
+                    };
+                    let joins = entries[e]
+                        .sides
+                        .iter()
+                        .any(|s| s.account_id == l.account_id);
+                    if joins {
+                        choices.sides.entry(slot(What::Recorded(e), l)).or_default()
+                    } else {
+                        choices.conversions.entry(e).or_default()
+                    }
+                }
+                Some(Held::Row(row)) => choices.rows.entry(row).or_default(),
+                Some(Held::Installment(id)) => {
+                    choices.installments.entry((id, &l.batch_id)).or_default()
+                }
+                Some(Held::Recurring(id)) => choices.rules.entry((id, &l.batch_id)).or_default(),
+                Some(Held::Nothing) | None => continue,
+            };
+            if holders.len() < 2 {
+                holders.push(&l.row_id);
+            }
+        }
+        choices
+    }
+
+    pub(super) fn side(&self, e: usize, l: &Line) -> Option<String> {
+        another(self.sides.get(&slot(What::Recorded(e), l)), l)
+    }
+
+    pub(super) fn conversion(&self, e: usize, l: &Line) -> Option<String> {
+        another(self.conversions.get(&e), l)
+    }
+
+    pub(super) fn row(&self, row_id: &str, l: &Line) -> Option<String> {
+        another(self.rows.get(row_id), l)
+    }
+
+    pub(super) fn installment(&self, id: &str, l: &Line) -> Option<String> {
+        another(self.installments.get(&(id, l.batch_id.as_str())), l)
+    }
+
+    pub(super) fn rule(&self, id: &str, l: &Line) -> Option<String> {
+        another(self.rules.get(&(id, l.batch_id.as_str())), l)
+    }
+}
+
+fn another(holders: Option<&Vec<&str>>, l: &Line) -> Option<String> {
+    let mut holders = holders?.iter().filter(|row| **row != l.row_id);
+    holders.next().map(|row| (*row).to_owned())
+}
