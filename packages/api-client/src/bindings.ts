@@ -827,6 +827,11 @@ export type ImportAskedAgainDto = {
 	row: ImportRowDto,
 	/**  What the user had entered, earlier or in the same save, that no longer holds. */
 	dropped: ImportDroppedField[],
+	/**
+	 *  The amount or the number of installments changed and a cash price typed in an earlier save
+	 *  stays: the user checks it again (DEC-513). `false` when this save sent one.
+	 */
+	checkCashPrice: boolean,
 };
 
 export type ImportBalanceDto = {
@@ -1228,6 +1233,7 @@ export type ImportRowDto = {
 	firstDueMonth: string | null,
 	/**  The card has no statement or due day, so the user says the first month. */
 	needsFirstDueMonth: boolean,
+	/**  As typed; until then, the installments added up. */
 	cashPrice: MoneyDto | null,
 	/**  The installments add up to more than the cash price. */
 	hasInterest: boolean,
@@ -1241,7 +1247,10 @@ export type ImportRowDto = {
 	seenBefore: ImportSeenBefore | null,
 	/**  A new expense from a personal account (DEC-502 Q5). */
 	canShare: boolean,
-	/**  The split as typed; `null` when it is not shared. */
+	/**
+	 *  The split as typed; `null` when it is not shared. A row that pays a shared recurring item
+	 *  starts with that item's (DEC-513).
+	 */
 	split: SplitInput | null,
 	/**  The entry a merge or a conversion uses. */
 	matchedEntryId: string | null,
@@ -1292,7 +1301,8 @@ export type ImportRowsChangeDto = {
 	skipped: number,
 	/**
 	 *  Rows to look at again after a corrected date, amount or installment: they need a decision,
-	 *  came out as something other than what was marked, or lost something the user had entered.
+	 *  came out as something other than what was marked, lost something the user had entered, or
+	 *  keep a cash price to check.
 	 */
 	askedAgain: ImportAskedAgainDto[],
 };

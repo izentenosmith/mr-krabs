@@ -612,6 +612,7 @@ pub struct ImportRowDto {
     pub first_due_month: Option<String>,
     /// The card has no statement or due day, so the user says the first month.
     pub needs_first_due_month: bool,
+    /// As typed; until then, the installments added up.
     pub cash_price: Option<MoneyDto>,
     /// The installments add up to more than the cash price.
     pub has_interest: bool,
@@ -625,7 +626,8 @@ pub struct ImportRowDto {
     pub seen_before: Option<ImportSeenBefore>,
     /// A new expense from a personal account (DEC-502 Q5).
     pub can_share: bool,
-    /// The split as typed; `null` when it is not shared.
+    /// The split as typed; `null` when it is not shared. A row that pays a shared recurring item
+    /// starts with that item's (DEC-513).
     pub split: Option<SplitInput>,
     /// The entry a merge or a conversion uses.
     pub matched_entry_id: Option<String>,
@@ -809,7 +811,8 @@ pub struct ImportRowsChangeDto {
     pub changed: u32,
     pub skipped: u32,
     /// Rows to look at again after a corrected date, amount or installment: they need a decision,
-    /// came out as something other than what was marked, or lost something the user had entered.
+    /// came out as something other than what was marked, lost something the user had entered, or
+    /// keep a cash price to check.
     pub asked_again: Vec<ImportAskedAgainDto>,
 }
 
@@ -821,6 +824,9 @@ pub struct ImportAskedAgainDto {
     pub row: ImportRowDto,
     /// What the user had entered, earlier or in the same save, that no longer holds.
     pub dropped: Vec<ImportDroppedField>,
+    /// The amount or the number of installments changed and a cash price typed in an earlier save
+    /// stays: the user checks it again (DEC-513). `false` when this save sent one.
+    pub check_cash_price: bool,
 }
 
 /// What a correction can drop, listed in this order. The choice and the split always go, and count

@@ -563,7 +563,7 @@ CREATE TABLE import_row (
     installment_no       INTEGER,
     installment_total    INTEGER,
     first_due_month      TEXT CHECK (first_due_month GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
-    cash_price_minor     INTEGER,
+    cash_price_minor     INTEGER,                   -- only what the user typed
     interest_category_id TEXT REFERENCES category(id),
     suggested_payee_id   TEXT REFERENCES payee(id),
     confidence           TEXT,

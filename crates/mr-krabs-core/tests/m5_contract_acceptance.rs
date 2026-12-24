@@ -924,7 +924,11 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         ("ImportLabelInput", vec!["part: ImportSheetPart,"]),
         (
             "ImportAskedAgainDto",
-            vec!["row: ImportRowDto,", "dropped: ImportDroppedField[],"],
+            vec![
+                "row: ImportRowDto,",
+                "dropped: ImportDroppedField[],",
+                "checkCashPrice: boolean,",
+            ],
         ),
         (
             "ImportDroppedField",
