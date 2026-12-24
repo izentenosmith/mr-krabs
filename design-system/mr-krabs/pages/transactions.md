@@ -682,7 +682,7 @@ Monto         [     12.000] CLP
 - **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
   form, as every hidden field (M4 above).
 - **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared
-  expense has to stop being shared first. A reconciled one is refused as any other.
+  expense stops being shared and becomes a refund in one save, once Compartir is off (DEC-524). A reconciled one is refused as any other.
 - A refund is not linked to the purchase it returns (DEC-501).
 
 ## List rows
@@ -731,7 +731,8 @@ Monto         [     12.000] CLP
 ## Late results
 
 - Save in flight: R4, R5. A category tree that arrives late never changes the switch (R9). An entry shared in another window
-  while this dialog is open: Rust's `VALIDATION` shows as the form-level message.
+  while this dialog is open: the refund is saved and that sharing is lost, as saving an expense without one does (DEC-524). If a
+  friend already paid their part back, Rust's `CONFLICT` shows as the form-level message and nothing changes.
 
 ## Accessibility (axe)
 

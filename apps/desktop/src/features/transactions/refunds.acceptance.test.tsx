@@ -369,6 +369,28 @@ describe("M5 F1 refunds — the dialog", () => {
     expect(sent).not.toHaveProperty("attributedMemberId");
   });
 
+  it("AC10 a stored shared expense, Compartir turned off, is unshared and made a refund by one save", async () => {
+    const half = (m: MemberDto) => ({
+      id: `s-${m.id}`,
+      memberId: m.id,
+      participantId: null,
+      participantName: null,
+      amount: money("$6.000"),
+      settledEntryId: null,
+    });
+    const d = await openEdit(detail({ split: { mode: "equal", shares: [half(ana), half(pedro)] } }));
+    toggle(refundSwitch(d));
+    save(d);
+    expect(await d.findByText(NO_SHARE)).toBeInTheDocument();
+    expect(api.tx.update).not.toHaveBeenCalled();
+    toggle(shareSwitch(d));
+    save(d);
+    await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
+    const [id, sent] = api.tx.update.mock.calls[0]!;
+    expect([id, sent.type]).toEqual(["e1", "refund"]);
+    expect(sent).not.toHaveProperty("split");
+  });
+
   it("AC23 nobody paid a refund: the Pagó line is hidden and keeps its height", async () => {
     renderPage();
     const d = await newExpense();

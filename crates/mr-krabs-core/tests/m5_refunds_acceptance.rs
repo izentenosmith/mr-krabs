@@ -71,6 +71,13 @@ impl Env {
             .unwrap()
     }
 
+    fn one(&self, sql: &str) -> String {
+        self.raw()
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+
     /// Everything a transaction command could have written.
     fn state(&self) -> String {
         let raw = self.raw();
@@ -605,6 +612,49 @@ fn ac9_a_refund_stops_paying_a_bill_and_reopens_only_its_latest_date() {
     );
     env.update(&fresh, refund(&checking, "12.000"));
     assert_eq!(next(&mut env), "2027-02-05");
+}
+
+/// AC10 (DEC-524 point 3): one save unshares an expense and makes it a refund, unless a friend
+/// already paid their part back.
+#[test]
+fn ac10_a_shared_expense_becomes_a_refund_in_one_save_unless_a_friend_paid_back() {
+    let mut env = Env::new("ac10");
+    let (_, reimbursement) = settled(&mut env);
+    let paid_back = env.one(&format!(
+        "SELECT entry_id FROM entry_share WHERE deleted = 0 AND settled_entry_id = '{reimbursement}'"
+    ));
+    let mine = text(&env.get(&paid_back)["accountId"]);
+    let friend = env.one("SELECT id FROM external_participant");
+    let me = text(&env.ok("app_bootstrap", json!({}))["me"]["id"]);
+    let before_sharing = env.balance(&mine);
+    let split =
+        json!({ "mode": "equal", "parts": [{ "memberId": me }, { "participantId": friend }] });
+    let shared = env.create(with(&expense(&mine, "8.000"), "split", split));
+    assert_ne!(shared["split"], Value::Null);
+    let shared = text(&shared["id"]);
+    let shares =
+        format!("SELECT count(*) FROM entry_share WHERE deleted = 0 AND entry_id = '{shared}'");
+    // Account, "Por cobrar", category: the middle one goes.
+    let kept = env.legs(&shared);
+    assert_eq!((kept.len(), env.int(&shares)), (3, 2));
+
+    let d = env.update(&shared, refund(&mine, "8.000"));
+    assert_eq!((&d["kind"], &d["split"]), (&json!("refund"), &Value::Null));
+    assert_eq!(env.int(&shares), 0, "the friend owes nothing for it");
+    let legs = env.legs(&shared);
+    assert_eq!(
+        legs.iter().map(|l| (&l.0, l.4)).collect::<Vec<_>>(),
+        [(&kept[0].0, 8_000), (&kept[2].0, -8_000)]
+    );
+    assert_eq!(env.balance(&mine), before_sharing + 8_000);
+
+    let before = env.state();
+    let e = env.err(
+        "tx_update",
+        json!({ "id": paid_back, "input": refund(&mine, "10.000") }),
+    );
+    assert_eq!(e.code, ErrorCode::Conflict, "{e}");
+    assert_eq!(env.state(), before);
 }
 
 /// AC11.
