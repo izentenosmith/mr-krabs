@@ -238,9 +238,9 @@ pub struct DueInstallment {
 /// What `cycle` asks for (DEC-102 Q4): its non-installment charges plus the installments due
 /// in its due date's month, less what the payments up to its statement date (up to `as_of`
 /// while it is open) leave for it. Older unpaid debt is not part of it, and a payment made
-/// after the statement date does not change it: see [`left_to_pay`] and [`overdue`]. Positive = owed. A closed
-/// cycle is never below 0, as what is left over belongs to the next one; the open cycle is
-/// negative when the card holds a credit.
+/// after the statement date does not change it: see [`left_to_pay`] and [`overdue`]. Positive =
+/// owed. A closed cycle is never below 0, as what is left over belongs to the next one; the open
+/// cycle is negative when the card holds a credit.
 pub fn billed(
     cycle: &Cycle,
     legs: &[CardLeg],
