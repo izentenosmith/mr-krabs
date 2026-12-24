@@ -470,7 +470,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
 }
 
 #[test]
-fn a_refund_is_not_implemented_before_any_lookup_and_cannot_be_shared() {
+fn a_refund_cannot_be_shared_or_attributed_on_the_wire() {
     let db = Db::new("refund");
     let mut app = db.onboarded();
     let refund = json!({
@@ -483,8 +483,6 @@ fn a_refund_is_not_implemented_before_any_lookup_and_cannot_be_shared() {
         ("tx_create", json!({ "input": refund })),
         ("tx_update", json!({ "id": "nope", "input": refund })),
     ] {
-        let r = dispatch(&mut app, name, args.clone());
-        assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
         for (key, value) in [
             ("split", json!({ "mode": "equal", "parts": [] })),
             ("attributedMemberId", json!("m")),
@@ -495,14 +493,6 @@ fn a_refund_is_not_implemented_before_any_lookup_and_cannot_be_shared() {
             assert_eq!(code(&r), Some(ErrorCode::Validation), "{name} {key}: {r:?}");
         }
     }
-    // An expense with the same unknown account is still looked up.
-    let mut expense = refund.clone();
-    expense["type"] = json!("expense");
-    let r = dispatch(&mut app, "tx_create", json!({ "input": expense }));
-    assert!(
-        r.is_err() && code(&r) != Some(ErrorCode::NotImplemented),
-        "{r:?}"
-    );
     assert_eq!(db.contents(), before);
 }
 

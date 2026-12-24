@@ -160,6 +160,9 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   return (
     <span className="flex min-w-0 items-center">
       <CutText label={t("tx.col.description")}>{description}</CutText>
+      {row.kind === "refund" && (
+        <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.refund.mark")}</span>
+      )}
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}

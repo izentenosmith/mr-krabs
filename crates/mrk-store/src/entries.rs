@@ -16,6 +16,8 @@ pub struct EntryRow {
     pub memo: String,
     /// The recurring rule this entry pays (DEC-103 Q7).
     pub recurring_rule_id: Option<String>,
+    /// The rule's date this entry paid (DEC-525). `None` with a link: not recorded.
+    pub recurring_date: Option<String>,
     /// Who paid a shared expense: the paying account's owner (DEC-200 Q3).
     pub payer_member_id: Option<String>,
     /// Whose expense an unshared expense is (DEC-201 Q6).
@@ -70,7 +72,8 @@ pub struct ScopeFilter {
 }
 
 const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, \
-                          e.recurring_rule_id, e.payer_member_id, e.attributed_member_id";
+                          e.recurring_rule_id, e.payer_member_id, e.attributed_member_id, \
+                          e.recurring_date";
 
 fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
     Ok(EntryRow {
@@ -83,6 +86,7 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
         recurring_rule_id: r.get(6)?,
         payer_member_id: r.get(7)?,
         attributed_member_id: r.get(8)?,
+        recurring_date: r.get(9)?,
     })
 }
 
@@ -346,7 +350,7 @@ impl Write<'_> {
     }
 }
 
-pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 9] {
+pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 10] {
     [
         ("id", &e.id),
         ("entry_date", &e.entry_date),
@@ -357,6 +361,7 @@ pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 9] {
         ("recurring_rule_id", &e.recurring_rule_id),
         ("payer_member_id", &e.payer_member_id),
         ("attributed_member_id", &e.attributed_member_id),
+        ("recurring_date", &e.recurring_date),
     ]
 }
 

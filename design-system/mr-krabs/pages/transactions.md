@@ -669,7 +669,7 @@ Monto         [     12.000] CLP
     Te devolvieron dinero de un gasto: baja lo gastado en esa categoría.
 ```
 
-- **"Es una devolución"** is a `Switch` under Monto, on **Gasto** only, off by default *(DEC-513)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
+- **"Es una devolución"** is a `Switch` under Monto, in Monto's column beside Fecha (N-522), on **Gasto** only, off by default *(DEC-513)*. A refund uses an expense category and an amount typed without a sign, so everything else in Gasto stays as it is.
   The line under it (`text-xs text-muted-foreground`, its `aria-describedby`) shows while it is on.
 - With it on, the title reads "Nueva devolución", or "Editar devolución", and Guardar sends the `refund` type.
 - **It cannot be shared or attributed** (DEC-501; DEC-201 Q6). Turning it on hides "Atribuir a" and clears it, with "Al
@@ -681,16 +681,19 @@ Monto         [     12.000] CLP
   attributed are exclusive" above); it comes back when the refund switch goes off.
 - **"Pagó {nombre}"** does not show on a refund: nobody paid. Its line keeps its height, so the switch below never moves.
 - **An expense that paid a recurring item** (M4) stops paying it when it becomes a refund: "Al marcarla como devolución, {recurrente}
-  vuelve a quedar pendiente." shows under the switch before Guardar *(DEC-513)*.
+  vuelve a quedar pendiente." shows under the switch before Guardar, when it paid the date just before the item's next one
+  *(DEC-513, DEC-523)*. For an older date it only stops paying: "Al marcarla como devolución, deja de pagar {recurrente}."
+  While the item's name isn't loaded, {recurrente} reads "un pago recurrente". Deleting an entry or clearing its link moves no
+  date (M4/DEC-118).
 - **Changing type:** to Ingreso, Transferencia, En cuotas or Cambio de moneda the switch hides and keeps its value in the
   form, as every hidden field (M4 above).
 - **Editing:** a refund opens on Gasto with the switch on. An expense can become a refund and the other way round; a shared
-  expense has to stop being shared first. A reconciled one is refused as any other.
+  expense stops being shared and becomes a refund in one save, once Compartir is off (DEC-524). A reconciled one is refused as any other.
 - A refund is not linked to the purchase it returns (DEC-501).
 
 ## List rows
 
-- As an expense row, on every list built on `TxRowDto` (Transacciones, card pages): the category, then after the description
+- As an expense row, on every list built on `TxRowDto` (today only Transacciones): the category, then after the description
   a `text-xs text-muted-foreground` "Devolución", which never truncates (as DEC-248's marks). The amount is `+` in
   `foreground` (MASTER §2), never `success`.
 - Reports do not change: a refund still lowers its category, and one larger than the spending still reads "crédito".
@@ -699,7 +702,6 @@ Monto         [     12.000] CLP
 
 ## States (MASTER §7.2)
 
-- `NOT_IMPLEMENTED` until F1 lands: the dialog's form-level message, its values kept.
 - `VALIDATION` under the field Rust names; an income category sent by an old form reads "Elige una categoría de gasto."
 - Loading, load error and empty are the dialog's and the list's own.
 
@@ -714,6 +716,8 @@ Monto         [     12.000] CLP
 | refund marker | Devolución | Refund |
 | refund clears attribution | Al marcarla como devolución, se quita la atribución. | Marking it as a refund removes the attribution. |
 | refund frees recurring | Al marcarla como devolución, {recurrente} vuelve a quedar pendiente. | Marking it as a refund makes {recurring} unpaid again. |
+| refund stops paying recurring | Al marcarla como devolución, deja de pagar {recurrente}. | Marking it as a refund means it no longer pays {recurring}. |
+| refund recurring unnamed | un pago recurrente | a recurring payment |
 | refund cannot share | Una devolución no se comparte; apaga Compartir para guardar. | A refund can't be shared; turn Share off to save. |
 | refund category | Elige una categoría de gasto. | Choose an expense category. |
 
@@ -733,7 +737,8 @@ Monto         [     12.000] CLP
 ## Late results
 
 - Save in flight: R4, R5. A category tree that arrives late never changes the switch (R9). An entry shared in another window
-  while this dialog is open: Rust's `VALIDATION` shows as the form-level message.
+  while this dialog is open: the refund is saved and that sharing is lost, as saving an expense without one does (DEC-524). If a
+  friend already paid their part back, Rust's `CONFLICT` shows as the form-level message and nothing changes.
 
 ## Accessibility (axe)
 

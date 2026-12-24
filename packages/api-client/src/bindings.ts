@@ -2391,6 +2391,11 @@ export type TxDetailDto = {
 	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
 	 */
 	reimbursedParticipantId?: string | null,
+	/**
+	 *  Whether saving this expense as a refund makes the date it paid unpaid again (DEC-523);
+	 *  `false` when it pays an older date or nothing. Always sent; optional in TS as above.
+	 */
+	refundReopensDate?: boolean,
 };
 
 /**
