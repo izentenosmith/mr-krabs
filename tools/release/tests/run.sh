@@ -1,0 +1,59 @@
+#!/bin/bash
+# Runs every test_* function of tools/release/tests/*.test.sh (or of the files given),
+# each in its own subshell, and prints passed / failed / skipped counts.
+# Usage: tools/release/tests/run.sh [file.test.sh ...]
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+[ $# -gt 0 ] || set -- "$here"/*.test.sh
+
+passed=0 failed=0
+failures=""
+for file in "$@"; do
+  # A file that does not parse would only define the functions before the error.
+  if ! bash -n "$file" 2>/dev/null; then
+    failed=$((failed + 1))
+    failures="$failures $(basename "$file")"
+    echo "FAIL $(basename "$file"): does not parse"
+    bash -n "$file" 2>&1 | sed 's/^/    /'
+    continue
+  fi
+  # The file's test functions, however declared: source it (with lib.sh) in a subshell and
+  # list the test_* functions it defines that lib.sh does not.
+  tests="$(
+    # shellcheck source=/dev/null
+    . "$here/lib.sh" >/dev/null 2>&1
+    before="$(declare -F | awk '{ print $3 }')"
+    # shellcheck source=/dev/null
+    . "$file" >/dev/null 2>&1
+    declare -F | awk '{ print $3 }' | grep '^test_' | grep -vxF "$before"
+  )"
+  if [ -z "$tests" ]; then
+    failed=$((failed + 1))
+    failures="$failures $(basename "$file")"
+    echo "FAIL $(basename "$file"): no test_* functions"
+    continue
+  fi
+  for t in $tests; do
+    name="$(basename "$file")::$t"
+    err="$(mktemp "${TMPDIR:-/tmp}/mrk-release-test-err.XXXXXX")"
+    if (
+      # shellcheck source=/dev/null
+      . "$here/lib.sh"
+      # shellcheck source=/dev/null
+      . "$file"
+      "$t"
+    ) 2>"$err"; then
+      passed=$((passed + 1))
+      echo "ok   $name"
+    else
+      failed=$((failed + 1))
+      failures="$failures $name"
+      echo "FAIL $name"
+      cat "$err"
+    fi
+    rm -f "$err"
+  done
+done
+
+echo "release tooling tests: $passed passed / $failed failed / 0 skipped"
+[ "$failed" = 0 ] || { echo "failed:$failures"; exit 1; }

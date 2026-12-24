@@ -85,3 +85,33 @@ The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`); the container s
 ## Logs (desktop app)
 
 The Tauri shell writes a daily-rotated `mrkrabs.*.log` (14 files kept) to the app log directory, `~/Library/Logs/cl.mrkrabs.app/` on macOS. `RUST_LOG` overrides the default `info` level. There is no remote sink.
+
+## Cutting a release (macOS)
+
+Releases are universal `.dmg` files in a **draft** GitHub Release, built by `.github/workflows/release.yml` from a version tag ([ADR-0018](adr/0018-release-signing.md), DEC-902 Q6). Nothing is published until the owner publishes the draft. There is no updater.
+
+1. Bump the version to `X.Y.Z` in all three places: `[workspace.package]` in `Cargo.toml`, `apps/desktop/package.json` and `apps/desktop/src-tauri/tauri.conf.json`. Then open a PR into `dev`. It runs `package.yml`, which builds, inspects and launch-checks an ad-hoc `.dmg` and uploads it as an artifact.
+2. Merge `dev` into `main` (owner approval). For an owner check before that, tag a pre-release on `dev` instead: `vX.Y.Z-rc.N`.
+3. Tag and push: `git tag vX.Y.Z origin/main && git push origin vX.Y.Z`.
+4. The workflow first runs `tools/release/check-version.sh --on-branch`. The tag must equal the three versions, and its commit must be on `main` (`-rc` tags: on `dev`). It then builds, inspects (`tools/release/inspect-bundle.sh`) and launch-checks (`tools/release/launch-check.sh`) the ad-hoc `.dmg`. After that, the `sign` job waits for the owner's approval, the `verify` job inspects and launch-checks the `.dmg` that will ship, and the workflow creates the draft (a pre-release for `-rc`; its notes state the signing mode). If a release for the tag already exists, delete it before re-running.
+5. Download the `.dmg` from the draft and install it on a Mac. Open it with right-click → Open, or System Settings → Privacy & Security → Open Anyway, unless it is Developer ID signed. Run the owner checklist, then publish the draft.
+
+**Signing (DEC-916).** Builds never see a secret: they are always ad-hoc (`bundle.macOS.signingIdentity: "-"`). For a pushed `v*` tag, release.yml's `sign` job runs in the protected GitHub environment `release`. When **all six** of its secrets are set, it Developer ID signs, notarizes and staples the app and the `.dmg`. It never runs the app. The launch check happens afterwards, in the `verify` job, which holds no secrets. The secrets are `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` (App Store Connect key id) and `APPLE_API_KEY_P8` (the key's contents). Create the App Store Connect API key with the **Developer** role, the least that notarization needs, and use it for nothing else. With none set it passes the ad-hoc `.dmg` through, and a partial set fails, naming what is missing. Every release waits for the environment's reviewer (the owner). The sign job records the `.dmg`'s SHA-256; the `verify` job and `draft-release` refuse any other file. One-time setup on GitHub, done before the first `v*` tag is pushed (a job that names a missing environment creates it with no protection rules):
+
+- **Settings → Environments → New environment `release`**:
+  - **Deployment branches and tags:** "Selected branches and tags", with a single tag rule `v*`.
+  - **Required reviewers:** the owner.
+  - **Allow administrators to bypass configured protection rules:** unticked (it is ticked by default), so the approval also applies to the owner.
+  - **Environment secrets:** the six above. Put them here, never as repository secrets.
+- **Settings → Rules → Rulesets → New tag ruleset**:
+  - Target: tags matching `v*`.
+  - Enforcement: Active.
+  - Rules: restrict creations, updates and deletions.
+  - Bypass list: the narrowest entry the picker offers that covers the owner (on a personal repository this is usually the "Repository admin" role).
+- **Check:** there are no repository-level `APPLE_*` secrets (Settings → Secrets and variables → Actions → Repository secrets). A job in the environment would read them too, and so would every other workflow.
+- **Before adding the Developer ID secrets (owner check #3):** confirm on a `macos-latest` run that Spotlight does not index `$RUNNER_TEMP` or the image `hdiutil` mounts while it builds the `.dmg` (`mdutil -s`). A Spotlight or QuickLook plug-in inside the app could otherwise be loaded next to the unlocked keychain (ledger F50).
+- **Approvals stay human.** A deployment can also be approved through the API with the owner's token. Agent sessions use that token to push, so an agent session never approves a `release` deployment. The owner approves it on the run's page after checking the tag and the commit.
+
+**Checks in CI.** The app inside the `.dmg` must be `arm64` + `x86_64`, at the tagged version, with identifier `cl.mrkrabs.app` and the expected signature. Launched with `HOME` in a temp dir, it must create `mrkrabs.sqlite` at the current schema (the number of `MIGRATIONS` entries) and log `mr krabs started`. Otherwise the run fails with `launch check: NOT VERIFIED — <reason>`. The scripts' own tests run natively on a Mac: `bash tools/release/tests/run.sh`.
+
+**Undo.** Delete a bad draft, and delete the run's artifacts too (the run page → Artifacts): a public repository's artifacts can be downloaded by any signed-in user. The signed `.dmg` artifact expires after one day; the ad-hoc ones after 14. For a published release, unpublish or delete it and remove the tag: `git push origin :refs/tags/vX.Y.Z`.

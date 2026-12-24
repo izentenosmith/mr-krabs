@@ -1,0 +1,254 @@
+# Release (DEC-902 Q6, DEC-901 Q2 as amended by DEC-916): a tag vX.Y.Z on main (or
+# vX.Y.Z-rc.N on dev) whose version equals the workspace Cargo.toml, apps/desktop/package.json
+# and tauri.conf.json builds the universal .dmg with no secrets (macos-bundle.yml); the `sign`
+# job, in the protected `release` environment (tag-only, required reviewer, owner-configured),
+# Developer ID signs and notarizes it when all six signing secrets exist, and never runs it;
+# the `verify` job, with no environment and no secrets, inspects and launch-checks the result;
+# the .dmg goes into a DRAFT GitHub Release (a pre-release for -rc) that the owner publishes.
+# No updater.
+# A dispatch is a dry run on any ref: it builds and checks the bundle ad-hoc, nothing else.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # origin/main and origin/dev for the branch rule
+      - name: Version check (tag = the three version fields, on its branch)
+        id: check
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$(tools/release/check-version.sh --on-branch "$GITHUB_REF_NAME")"
+          else
+            version="$(tools/release/check-version.sh "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)")"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Version $version"
+
+  bundle:
+    needs: version
+    uses: ./.github/workflows/macos-bundle.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  # The only job that can read the signing secrets (DEC-916): it runs in the `release`
+  # environment, for a pushed v* tag only, with SHA-pinned actions/* and Apple's tools — no
+  # pnpm, cargo or Tauri — and never executes the built app (F32): it only signs, notarizes,
+  # staples and packages it. Without secrets it passes the ad-hoc .dmg through.
+  sign:
+    needs: [version, bundle]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: release
+    outputs:
+      artifact: ${{ steps.out.outputs.artifact }}
+      mode: ${{ steps.mode.outputs.mode }}
+      sha256: ${{ steps.out.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Signing mode
+        id: mode
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          mode="$(tools/release/signing-mode.sh "$GITHUB_REF")" || exit 1
+          echo "mode=$mode" >>"$GITHUB_OUTPUT"
+          echo "Signing mode: $mode"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.mode.outputs.mode == 'developer-id'
+        with:
+          name: ${{ needs.bundle.outputs.app-artifact }}
+          path: ${{ runner.temp }}/in
+
+      - name: Import the certificate into a temporary keychain
+        if: steps.mode.outputs.mode == 'developer-id'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          umask 077
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass="$(uuidgen)"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: App Store Connect key
+        if: steps.mode.outputs.mode == 'developer-id'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$APPLE_API_KEY_P8" >"$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Sign, notarize and staple the app
+        if: steps.mode.outputs.mode == 'developer-id'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          ditto -x -k "$RUNNER_TEMP/in/app.zip" "$RUNNER_TEMP/app"
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' -type d | head -1)"
+          [ -n "$app" ] || { echo "::error::no .app in the bundle artifact"; exit 1; }
+          codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/AuthKey.p8" \
+            --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 30m
+          xcrun stapler staple "$app"
+          echo "APP=$app" >>"$GITHUB_ENV"
+
+      - name: Build, sign, notarize and staple the .dmg
+        if: steps.mode.outputs.mode == 'developer-id'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          dmg="$RUNNER_TEMP/out/Mr Krabs_${VERSION}_universal.dmg"
+          tools/release/make-dmg.sh "$APP" "$dmg"
+          codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+          xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/AuthKey.p8" \
+            --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 30m
+          xcrun stapler staple "$dmg"
+          echo "DMG=$dmg" >>"$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.mode.outputs.mode == 'developer-id'
+        with:
+          name: mr-krabs-${{ env.VERSION }}-universal-dmg-signed
+          path: ${{ env.DMG }}
+          if-no-files-found: error
+          retention-days: 1 # draft-release reads it in this run; it is not kept around (F47)
+
+      # In ad-hoc mode the bundle's .dmg ships: fetch it only to record its digest (F46).
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.mode.outputs.mode == 'adhoc'
+        with:
+          name: ${{ needs.bundle.outputs.artifact }}
+          path: ${{ runner.temp }}/adhoc
+
+      - name: Release artifact
+        id: out
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          ADHOC: ${{ needs.bundle.outputs.artifact }}
+        run: |
+          if [ "$MODE" = developer-id ]; then
+            dmg="$DMG"
+            echo "artifact=mr-krabs-$VERSION-universal-dmg-signed" >>"$GITHUB_OUTPUT"
+            echo "Signing mode: Developer ID (notarized, stapled)" >>"$GITHUB_STEP_SUMMARY"
+          else
+            shopt -s nullglob
+            dmgs=("$RUNNER_TEMP"/adhoc/*.dmg)
+            [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one ad-hoc .dmg, found ${#dmgs[@]}"; exit 1; }
+            dmg="${dmgs[0]}"
+            echo "artifact=$ADHOC" >>"$GITHUB_OUTPUT"
+            echo "Signing mode: ad-hoc (no signing secrets in the release environment)" >>"$GITHUB_STEP_SUMMARY"
+          fi
+          # The digest later jobs must find: this job never runs the app (F46).
+          echo "sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+
+      - name: Remove the signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/cert.p12"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+
+  # Inspects and launch-checks the artifact the sign job chose (F32, F33): no environment and
+  # no secrets, so the app it starts reaches no signing material. Whatever it leaves behind
+  # cannot change what is drafted unnoticed: draft-release checks the sign job's digest (F46).
+  verify:
+    needs: [version, sign]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/dist
+      - name: Inspect the release .dmg
+        env:
+          MODE: ${{ needs.sign.outputs.mode }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          dmgs=("$RUNNER_TEMP"/dist/*.dmg)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one .dmg, found ${#dmgs[@]}"; exit 1; }
+          got="$(shasum -a 256 "${dmgs[0]}" | cut -d' ' -f1)"
+          [ "$got" = "$SHA256" ] || { echo "::error::digest mismatch: not the .dmg the sign job recorded"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/launch"
+          INSPECT_COPY_TO="$RUNNER_TEMP/launch" tools/release/inspect-bundle.sh "${dmgs[0]}" "$VERSION" "$MODE" |
+            tee "$RUNNER_TEMP/inspect.txt"
+          { echo "### Release .dmg ($MODE)"; echo '```'; cat "$RUNNER_TEMP/inspect.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Launch check (temp HOME)
+        run: |
+          set -o pipefail
+          app="$(find "$RUNNER_TEMP/launch" -maxdepth 1 -name '*.app' -type d | head -1)"
+          tools/release/launch-check.sh "$app" "$(tools/release/expected-schema.sh)" |
+            tee "$RUNNER_TEMP/launch.txt"
+          grep '^launch check:' "$RUNNER_TEMP/launch.txt" >>"$GITHUB_STEP_SUMMARY"
+
+  draft-release:
+    needs: [version, sign, verify]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: dist
+      - name: Draft release with the .dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          MODE: ${{ needs.sign.outputs.mode }}
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: tools/release/draft-release.sh "$TAG" "$VERSION" "$GITHUB_SHA" dist "$MODE" "$SHA256"
