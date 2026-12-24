@@ -575,6 +575,7 @@ function TxForm({
       if (
         error.code === "CONFLICT" &&
         initial?.split &&
+        !refund && // refused for the paid-back share, whatever the account
         // A reconciled entry's CONFLICT is its lock, not a reimbursed share (X-6 F1).
         initial.status !== "reconciled" &&
         accounts.find((a) => a.id === initial.accountId)?.ownerMemberId !== source?.ownerMemberId
@@ -628,7 +629,7 @@ function TxForm({
   );
   const accountField = (label: string) => (
     <Field key="account" label={label} error={err("accountId")}>
-      <select {...register("accountId", { onChange: () => setShareKept(split.on) })} className={controlClass}>
+      <select {...register("accountId", { onChange: () => setShareKept(split.on || (refund && shareKept)) })} className={controlClass}>
         <option value="">{t("tx.form.choose")}</option>
         <AccountOptions accounts={accounts} />
       </select>
@@ -670,6 +671,7 @@ function TxForm({
           id="tx-refund"
           checked={refund}
           onCheckedChange={toggleRefund}
+          aria-invalid={refundUnshareable || undefined}
           aria-describedby={refundDescribedBy.join(" ") || undefined}
         />
         <label htmlFor="tx-refund" className="text-sm font-medium">

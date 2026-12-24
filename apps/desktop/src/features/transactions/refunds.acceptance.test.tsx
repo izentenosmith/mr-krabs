@@ -3,7 +3,7 @@
 // "M5: refunds", approved DEC-513; the switch's place, N-522). Through `TransactionsPage` only;
 // `@mr-krabs/api-client` is mocked at its public `api`.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError } from "@mr-krabs/api-client";
 import type {
@@ -162,6 +162,16 @@ function detail(extra: Partial<TxDetailDto> = {}): TxDetailDto {
   };
 }
 
+const half = (m: MemberDto) => ({
+  id: `s-${m.id}`,
+  memberId: m.id,
+  participantId: null,
+  participantName: null,
+  amount: money("$6.000"),
+  settledEntryId: null,
+});
+const evenSplit: TxDetailDto["split"] = { mode: "equal", shares: [half(ana), half(pedro)] };
+
 // ---------- harness ----------
 
 function client() {
@@ -201,7 +211,10 @@ beforeEach(() => {
   api.settings.get.mockResolvedValue({ baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" });
   api.split.preview.mockResolvedValue(evenTwo);
   api.participant.list.mockResolvedValue([javiera]);
-  api.recurring.list.mockResolvedValue([{ id: "r1", name: "Arriendo" }]);
+  api.recurring.list.mockResolvedValue([
+    { id: "r0", name: "Internet" },
+    { id: "r1", name: "Arriendo" },
+  ]);
   api.tx.list.mockResolvedValue({ items: [row("e1")], nextCursor: null } satisfies Page<TxRowDto>);
   api.tx.create.mockResolvedValue(detail({ id: "n1" }));
   api.tx.update.mockResolvedValue(detail());
@@ -370,25 +383,59 @@ describe("M5 F1 refunds — the dialog", () => {
   });
 
   it("AC10 a stored shared expense, Compartir turned off, is unshared and made a refund by one save", async () => {
-    const half = (m: MemberDto) => ({
-      id: `s-${m.id}`,
-      memberId: m.id,
-      participantId: null,
-      participantName: null,
-      amount: money("$6.000"),
-      settledEntryId: null,
-    });
-    const d = await openEdit(detail({ split: { mode: "equal", shares: [half(ana), half(pedro)] } }));
+    const d = await openEdit(detail({ split: evenSplit }));
     toggle(refundSwitch(d));
     save(d);
     expect(await d.findByText(NO_SHARE)).toBeInTheDocument();
     expect(api.tx.update).not.toHaveBeenCalled();
     toggle(shareSwitch(d));
+    expect(shareSwitch(d)).toHaveFocus();
     save(d);
     await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
     const [id, sent] = api.tx.update.mock.calls[0]!;
     expect([id, sent.type]).toEqual(["e1", "refund"]);
     expect(sent).not.toHaveProperty("split");
+  });
+
+  it("AC10 refused because a friend paid back, with another Cuenta chosen: the form's CONFLICT, not the owner move's", async () => {
+    api.tx.update.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    const d = await openEdit(detail({ split: evenSplit }));
+    toggle(refundSwitch(d));
+    toggle(shareSwitch(d));
+    fill(d, "Cuenta", "pp");
+    save(d);
+    expect(await d.findByText("Esto entra en conflicto con datos existentes.")).toBeInTheDocument();
+    expect(d.queryByText(/No se puede cambiar de dueño/)).toBeNull();
+  });
+
+  it("AC22 Compartir, once on, stays through a change of Cuenta", async () => {
+    renderPage();
+    const d = await newExpense();
+    toggle(shareSwitch(d));
+    toggle(refundSwitch(d));
+    toggle(shareSwitch(d));
+    fill(d, "Cuenta", "pp");
+    expect(shareSwitch(d)).not.toBeChecked();
+  });
+
+  it("AC22 the sharing refusal marks the switch invalid, and goes with the refund or the type", async () => {
+    renderPage();
+    const d = await newExpense();
+    toggle(shareSwitch(d));
+    toggle(refundSwitch(d));
+    expect(refundSwitch(d)).not.toHaveAttribute("aria-invalid");
+    save(d);
+    await d.findByText(NO_SHARE);
+    expect(refundSwitch(d)).toHaveAttribute("aria-invalid", "true");
+    toggle(refundSwitch(d));
+    toggle(refundSwitch(d));
+    expect(d.queryByText(NO_SHARE)).toBeNull();
+    save(d);
+    await d.findByText(NO_SHARE);
+    fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
+    fireEvent.click(d.getByRole("radio", { name: "Gasto" }));
+    expect(refundSwitch(d)).toBeChecked();
+    expect(d.queryByText(NO_SHARE)).toBeNull();
   });
 
   it("AC23 nobody paid a refund: the Pagó line is hidden and keeps its height", async () => {
@@ -471,6 +518,7 @@ describe("M5 F1 refunds — the dialog", () => {
       expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const el = refundSwitch(d);
     expect(el.tagName).toBe("BUTTON"); // Space is the browser's own click
+    expect(el.tabIndex).toBe(0);
     for (const on of [true, false]) {
       toggle(el);
       expect(el.getAttribute("aria-checked")).toBe(String(on));
@@ -543,5 +591,17 @@ describe("M5 F1 refunds — the list", () => {
     fireEvent.click(d.getByRole("switch", { name: "It is a refund" }));
     fireEvent.click(d.getByRole("button", { name: "Save" }));
     expect(await d.findByText("A refund can't be shared; turn Share off to save.")).toBeInTheDocument();
+  });
+
+  it("AC29 what happens to the bill, in English, named or not", async () => {
+    await englishHousehold();
+    let d = await openEdit(detail({ recurringRuleId: "r1", refundReopensDate: true }));
+    fireEvent.click(d.getByRole("switch", { name: "It is a refund" }));
+    expect(await d.findByText("Marking it as a refund makes Arriendo unpaid again.")).toBeInTheDocument();
+    cleanup();
+    api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    d = await openEdit(detail({ recurringRuleId: "r1", refundReopensDate: false }));
+    fireEvent.click(d.getByRole("switch", { name: "It is a refund" }));
+    expect(d.getByText("Marking it as a refund means it no longer pays a recurring payment.")).toBeInTheDocument();
   });
 });
