@@ -1,8 +1,7 @@
 //! M9 E1: CSV export of the transactions list (DEC-902 Q5, REQ-906): every `tx_list` row for
 //! the page's lens and filters, as an es-CL spreadsheet reads it. The columns are DEC-911's;
-//! text columns, member names included, are neutralised against formula injection (DEC-912,
-//! DEC-917); words are fixed es-CL
-//! (Q-csv-export-1 → A). The path is untrusted input: it is checked, never logged and never
+//! text columns, member names included, are neutralised against formula injection in any
+//! reader splitting on `,`, `;` or TAB (DEC-923); words are fixed es-CL (Q-csv-export-1 → A). The path is untrusted input: it is checked, never logged and never
 //! put in a message.
 
 use std::collections::BTreeMap;
