@@ -1186,8 +1186,11 @@ fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
         env.matches()[&last].candidates.len()
     };
     assert_eq!((stored("2026-10-05"), stored("2026-11-05")), (0, 1));
-    // One that can't be read is guessed, like one that isn't stored.
-    assert_eq!(stored("2026-02-30"), 1);
+    // One that can't be read stops nothing: the transaction's own date stands for it, so until
+    // the 8th.
+    assert_eq!(stored("2026-02-30"), 0);
+    env.set(&last, "txn_date = '2026-11-08'");
+    assert_eq!(env.matches()[&last].candidates.len(), 1);
     // Without the item, the transaction is like any other.
     env.sql(&format!(
         "UPDATE recurring_rule SET deleted = 1 WHERE id = '{rent}'"
