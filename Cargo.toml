@@ -40,8 +40,6 @@ mrk-import = { path = "crates/mrk-import" }
 mrk-ai = { path = "crates/mrk-ai" }
 mrk-sync = { path = "crates/mrk-sync" }
 mr-krabs-core = { path = "crates/mr-krabs-core" }
-# Synthetic statements for tests: only ever a dev-dependency.
-mrk-fixtures = { path = "tools/fixtures" }
 
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

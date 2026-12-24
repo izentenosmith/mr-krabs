@@ -8,8 +8,14 @@
 pub mod layouts;
 pub mod sized;
 
+mod catalogue;
+mod csv;
+mod invented;
 mod layout;
 mod month;
+mod random;
+mod statement;
+mod text;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,26 +26,33 @@ pub use mrk_money::Currency;
 pub use layout::*;
 pub use month::*;
 
+use catalogue::Content;
+
 /// One generated file, and what a reader is expected to make of it. Its bytes are only built by
 /// [`Fixture::bytes`], so listing the catalogue does not build the large files.
 #[derive(Clone, Debug)]
 pub struct Fixture {
     pub name: &'static str,
     /// As the user would choose it; its extension can disagree with the content.
-    pub file_name: &'static str,
+    pub file_name: String,
     pub purpose: &'static str,
     pub layout: Layout,
     pub expected: Expected,
+    content: Content,
 }
 
 impl Fixture {
     pub fn bytes(&self) -> Vec<u8> {
-        todo!("G1")
+        match &self.content {
+            Content::Ready(bytes) => bytes.clone(),
+        }
     }
 
     /// Writes the file into `dir`, which must exist, and returns its path.
-    pub fn write_to(&self, _dir: &Path) -> io::Result<PathBuf> {
-        todo!("G1")
+    pub fn write_to(&self, dir: &Path) -> io::Result<PathBuf> {
+        let path = dir.join(&self.file_name);
+        std::fs::write(&path, self.bytes())?;
+        Ok(path)
     }
 }
 
@@ -134,19 +147,19 @@ pub struct StatementFile {
 }
 
 /// Every named file, in a fixed order.
-pub fn catalogue(_seed: u64) -> Vec<Fixture> {
-    todo!("G1")
+pub fn catalogue(seed: u64) -> Vec<Fixture> {
+    catalogue::all(seed)
 }
 
 /// `count` ordinary movements, oldest first: charges and credits, some in cuotas, some with a
 /// category, with accents and `€`, separators, quotes and line breaks among their texts.
-pub fn movements(_seed: u64, _count: usize, _currency: Currency) -> Vec<Movement> {
-    todo!("G1")
+pub fn movements(seed: u64, count: usize, currency: Currency) -> Vec<Movement> {
+    invented::movements(seed, count, currency)
 }
 
 /// Writes `movements` in `layout`.
-pub fn statement(_layout: &StatementLayout, _movements: &[Movement]) -> StatementFile {
-    todo!("G1")
+pub fn statement(layout: &StatementLayout, movements: &[Movement]) -> StatementFile {
+    statement::file(layout, movements)
 }
 
 /// Writes `content` as an XLSX workbook in `layout`. A total listed in `wrong_totals` is written

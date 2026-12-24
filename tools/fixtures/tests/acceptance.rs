@@ -18,10 +18,6 @@ const MIB: u64 = 1024 * 1024;
 /// Too large to unpack in memory here; covered by `ac15`.
 const BOMBS: [&str; 2] = ["over-100mb-unpacked-xlsx", "false-size-xlsx"];
 
-fn is_xlsx(layout: &StatementLayout) -> bool {
-    matches!(layout.format, Format::Xlsx { .. })
-}
-
 fn encoding(layout: &StatementLayout) -> Option<Encoding> {
     match layout.format {
         Format::Csv { encoding, .. } => Some(encoding),
@@ -302,6 +298,9 @@ fn ac07_a_layout_defined_outside_the_crate_works() {
     assert_eq!(first[2], Cell::Text("Central".into()));
 }
 
+/// Takes a part, a label (or `None` for the part's total row) and the row's amount cells.
+type EachRow<'a> = &'a mut dyn FnMut(Part, Option<&'static str>, &[Cell]);
+
 /// Reads a workbook by its documented layout: actual and planned amounts, and the totals of
 /// actual amounts that don't match.
 fn read_workbook(layout: &WorkbookLayout, bytes: &[u8]) -> WorkbookContent {
@@ -313,8 +312,7 @@ fn read_workbook(layout: &WorkbookLayout, bytes: &[u8]) -> WorkbookContent {
             other => panic!("not an amount: {other:?}"),
         }
     };
-    // Calls `each(part, label or None for the total, cells)` for every row of every part.
-    let walk = |sheet: &str, each: &mut dyn FnMut(Part, Option<&'static str>, &[Cell])| {
+    let walk = |sheet: &str, each: EachRow| {
         let rows = sheet_rows(bytes, sheet);
         let mut next = rows.iter();
         for part in layout.parts {
