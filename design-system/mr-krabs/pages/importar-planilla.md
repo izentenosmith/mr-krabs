@@ -69,7 +69,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   "Revisar movimientos", `aria-disabled` while a row has no target and either has movements in a ticked month or has
   planned amounts, described by the visible line "Falta {n} fila por asociar.".
 - Five cards *(proposed: workbook page layout)* in that order. Every change is saved at once with
-  `import_workbook_update`; there is no save button. The page can be left and is in "Sin terminar", where
+  `import_workbook_update`; there is no save button. The page opens again as it was left, with a Tipo whose Va a is not chosen yet included. The page can be left and is in "Sin terminar", where
   "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed.
 
 ### Filas de la planilla

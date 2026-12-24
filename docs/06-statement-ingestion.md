@@ -47,7 +47,7 @@ Imported files are untrusted input.
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
 | Refused | Damaged, password-protected, or content that does not match the file type |
 | Bad rows | Marked; each is fixed or skipped before Commit |
-| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows' text and keeps what history and undo need |
+| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows' and the workbook labels' text and keeps what history and undo need |
 | Logs and errors | Never contain the file's content |
 
 ## Matching

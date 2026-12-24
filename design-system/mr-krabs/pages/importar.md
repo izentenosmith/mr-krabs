@@ -279,6 +279,8 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Account archived meanwhile:** "La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar»." (`role="alert"`);
   the primary is `aria-disabled`, described by it. In a workbook's review it ends "Reactívala o elige otra en «Ver planilla».",
   one per account. A reactivated account clears it on the next read, every choice intact.
+- The last three and the workbook's opening balances are Rust's `warnings`, with the rows, accounts, months or date each is about;
+  the closing balance is its own field.
 - Each notice is one line, wrapping to two when narrow. All that apply always show; none is folded.
 
 ## Unknown categories
@@ -288,11 +290,13 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
   first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
   (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…".
-- Choosing one calls `import_category_resolve`: every row with that name takes it and the format remembers it.
+- Choosing one calls `import_category_resolve`: every row with that name takes it and the format remembers it, for the
+  sides (charges, credits or both) the name still has in the panel.
   Its rows show "Archivo" as their source.
 - A name used by rows of both signs says so ("14 cargos y 2 abonos"). An expense category fits all of them: the credits become
   refunds. An income category is set on the credits only; the name stays in the panel with the charges that are left
-  *(proposed: income category on credits only)*. A name that ends with two categories is not remembered: the next file asks again.
+  *(proposed: income category on credits only)*. The format remembers one
+  category per side, so the next file asks only about a side it has not seen.
 - "Crear categoría…" opens Categorías' "Nueva categoría" dialog with Nombre filled in and "Tipo" as a choice
   (Gasto | Ingreso), preset by Rust from the sign most of its rows have *(proposed: create an unknown category
   from the review)*.
@@ -349,7 +353,7 @@ truncating with the tooltip of DEC-247.
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
 | `skip` | Omitir | "Ya importada" when that is why |
-| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota" |
+| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 
 Rows to omit or already recorded are `text-muted-foreground`, words included, so they read as "nothing will
@@ -523,7 +527,7 @@ Las categorías, formatos y reglas creados se quedan.
 ```
 
 - More lines, each only when it applies: "{n} recurrentes vuelven a quedar pendientes: {nombres}." · "{n} movimientos también están
-  unidos a otra importación ({archivo}); se eliminan igual." (`TriangleAlert`, `warning`) · the workbook's.
+  unidos a otra importación ({archivo}); se eliminan igual." (`TriangleAlert`, `warning`; one line per later import) · the workbook's.
 - A line whose count is zero is not shown. The settlement warning uses `TriangleAlert` in `warning`.
 - **Blocked:** the title stays, the body says "No se puede deshacer todavía:" and lists each reason with a
   link to its transaction (`/transactions?entryId=`): "{descripción}, {fecha}: está conciliado." or
