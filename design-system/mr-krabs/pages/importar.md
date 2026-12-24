@@ -318,7 +318,7 @@ Qué hacer
 Categoría  [Salud ▾]
 Nota       [            ]
 Estado     [Liquidado ▾]
-              [Cancelar] [Guardar] [Guardar y ver la siguiente]
+              [Cancelar] [Guardar y ver la siguiente] [Guardar]
 ```
 
 - **Qué hacer** is a radio group; Rust says which options the row has and which one is chosen. Nothing here
