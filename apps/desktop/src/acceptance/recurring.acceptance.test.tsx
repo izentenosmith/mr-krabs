@@ -656,8 +656,9 @@ describe("Iteration 2 remediation (ledger slices)", () => {
         "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
       ),
     ).toBeInTheDocument();
-    // The group fell back to a new entry (the candidate is gone), and the answer's message stays.
-    expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument();
+    // The group falls back to a new entry once the refetch drops the candidate (it answers after
+    // the message), and the answer's message stays.
+    expect(await within(dialog).findByRole("button", { name: "Registrar" })).toBeInTheDocument();
     expect(within(dialog).queryByText("Ese movimiento ya no está disponible.")).not.toBeInTheDocument();
   });
 
