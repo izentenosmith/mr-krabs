@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { BreakdownDto, MemberDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { DrillDownLink } from "@/components/report/DrillDownLink";
 import { ReportAmount, isNegative } from "@/components/report/ReportAmount";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
@@ -42,14 +43,19 @@ export function SpendingByGroup({
         {groups.map(({ category, amount, share }) => {
           const credit = isNegative(amount);
           return (
-            <tr key={category.id} className="h-9">
-              <th scope="row" className="w-[180px] max-w-[180px] truncate pr-3 text-left font-normal" title={category.name}>
+            <tr key={category.id} {...CUT_ROW} className="h-9">
+              <th scope="row" className="w-[180px] max-w-[180px] overflow-hidden pr-3 text-left font-normal">
                 <DrillDownLink
                   search={{ categoryId: category.id, month, ...(member ? { memberId: member.id } : {}) }}
                   label={t("dashboard.groupLink", { group: category.name, month: names.inText(month) })}
                   focusable
                 >
-                  {category.name}
+                  {/* Inline-block: a block inside the inline link would leave the link no box to draw
+                      its focus ring on. An inline-block takes no underline from its link, so it
+                      carries the link's hover/focus underline itself. */}
+                  <CutText className="inline-block max-w-full align-top underline-offset-2 [a:focus-visible>&]:underline [a:hover>&]:underline">
+                    {category.name}
+                  </CutText>
                 </DrillDownLink>
               </th>
               <td className="pr-3">

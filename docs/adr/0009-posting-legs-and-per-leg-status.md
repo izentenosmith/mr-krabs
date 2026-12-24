@@ -13,6 +13,12 @@ Schema v1 let a posting target either an account or a category. That left no pla
 - `status` (`pending`, `cleared`, `reconciled`) and `reconciliation_id` exist on **account legs only**. A composite FK makes a leg reconcile against a statement of its own account. An entry's status, and the FR-AC-06 lock, are derived from its legs.
 - `journal_entry.kind` records intent only. Expense, income and transfer are derived from the legs by `classify()`.
 
+## Note: refunds (2026-12-23, DEC-501)
+- A **refund** is also derived, never stored: one account leg with money coming in, against an expense category. `classify()` keeps
+  its three kinds; the core tells a refund from an income by its category's kind (a category never changes kind).
+- It needs no column and no migration. It is not linked to the purchase it returns, and it cannot be shared.
+- An entry with both an income and an expense category leg is still not one of these kinds; no command may write one (X-500).
+
 ## Alternatives
 - **System "FX trading" accounts per currency** (GnuCash). Rejected: they appear in account lists, balances and net worth, and would need hiding everywhere.
 - **Status on the entry.** Rejected: it can't express a transfer that is half reconciled.

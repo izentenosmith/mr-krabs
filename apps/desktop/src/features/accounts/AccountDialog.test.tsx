@@ -59,6 +59,66 @@ describe("AccountDialog", () => {
     await waitFor(() => expect(save).not.toHaveAttribute("aria-busy"));
   });
 
+  it("X-109: an archive in flight keeps focus on Archivar, locks every button and keeps the dialog open", async () => {
+    const summary = account("a-1", "Cuenta Prueba", "checking", "$0");
+    const onOpenChange = vi.fn();
+    let finish!: () => void;
+    const onArchive = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const onSubmit = vi.fn();
+    render(
+      <AccountDialog
+        state={{ mode: "edit", status: "ready", detail: detail(summary, null) }}
+        onOpenChange={onOpenChange}
+        onSubmit={onSubmit}
+        onArchive={onArchive}
+        people={people}
+      />,
+    );
+    const button = (name: string) => screen.getByRole("button", { name });
+    button("Archivar").focus();
+    fireEvent.click(button("Archivar"));
+    await waitFor(() => expect(button("Archivar")).toHaveAttribute("aria-busy", "true"));
+    expect(button("Archivar")).toHaveFocus();
+    for (const name of ["Archivar", "Cancelar", "Guardar"]) {
+      expect(button(name)).toHaveAttribute("aria-disabled", "true");
+      expect(button(name)).not.toBeDisabled(); // a natively disabled button drops focus (R4)
+      fireEvent.click(button(name));
+    }
+    fireEvent.submit(button("Guardar").closest("form")!); // Enter in a field
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(onArchive).toHaveBeenCalledTimes(1));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(button("Archivar")).not.toHaveAttribute("aria-busy"));
+  });
+
+  it("X-109: a save in flight locks Cancelar and Archivar without the native disabled", async () => {
+    const summary = account("a-1", "Cuenta Prueba", "checking", "$0");
+    let finish!: () => void;
+    const onArchive = vi.fn();
+    render(
+      <AccountDialog
+        state={{ mode: "edit", status: "ready", detail: detail(summary, null) }}
+        onOpenChange={vi.fn()}
+        onSubmit={() => new Promise<void>((r) => (finish = r))}
+        onArchive={onArchive}
+        people={people}
+      />,
+    );
+    const button = (name: string) => screen.getByRole("button", { name });
+    fireEvent.click(button("Guardar"));
+    await waitFor(() => expect(button("Guardar")).toHaveAttribute("aria-busy", "true"));
+    for (const name of ["Archivar", "Cancelar"]) {
+      expect(button(name)).toHaveAttribute("aria-disabled", "true");
+      expect(button(name)).not.toBeDisabled();
+    }
+    fireEvent.click(button("Archivar"));
+    expect(onArchive).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(button("Guardar")).not.toHaveAttribute("aria-busy"));
+  });
+
   it("a form-level answer shows outside the scrolling fields, next to the footer", async () => {
     const { ApiError } = await import("@mr-krabs/api-client");
     const summary = account("a-1", "Cuenta Prueba", "checking", "$0");

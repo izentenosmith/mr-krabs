@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
+import { toast } from "sonner";
 import {
   api,
+  ApiError,
   type NewTxInput,
   type TxDetailDto,
   type TxRowDto,
@@ -13,6 +15,7 @@ import { MemberOptions } from "@/components/form/MemberOptions";
 import { LoadError } from "@/components/LoadError";
 import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
+import { rulesQuery } from "@/features/recurring/queries";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -22,6 +25,7 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { categoryName } from "./categoryOptions";
 import { DrillDownLine } from "./DrillDownLine";
 import { refreshAfterTxWrite, txListKey } from "./refresh";
+import { useParticipantNames } from "./settlement";
 import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
@@ -53,6 +57,10 @@ export interface TransactionsPageProps {
   onMemberIdChange?: (memberId: string | undefined, options?: { replace?: boolean }) => void;
   /** Removes the drill-down from the URL, keeping the account filter (DEC-61). */
   onClearDrillDown?: () => void;
+  /** `?entryId=`: open that entry's dialog over the list (the link from Liquidar cuentas, M3 U3). */
+  entryId?: string;
+  /** Removes `entryId` from the URL, replacing history (R12). */
+  onEntryDone?: () => void;
 }
 
 const NO_FILTER: TxFilter = {};
@@ -60,8 +68,13 @@ const NO_FILTER: TxFilter = {};
 const PAGE_SIZE = 100; // design Q8
 const NO_ROWS: TxRowDto[] = [];
 
-/** The open dialog; `key` identifies one opening so late answers can't touch a newer one. */
-type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto }) & { key: number };
+/**
+ * The open dialog; `key` identifies one opening so late answers can't touch a newer one. `byId`:
+ * opened from `?entryId=`, its detail still loading while `detail` is undefined.
+ */
+type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
+  key: number;
+};
 
 export function TransactionsPage({
   accountId,
@@ -71,6 +84,8 @@ export function TransactionsPage({
   onAccountIdChange,
   onMemberIdChange,
   onClearDrillDown,
+  entryId,
+  onEntryDone,
 }: TransactionsPageProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
@@ -103,7 +118,10 @@ export function TransactionsPage({
   // A row the lens lists may sit partly on an account outside it (a transfer between my
   // personal account and a household one): its edit also offers the row's own accounts, so
   // they show and go back unchanged (F13). New entries keep the lens's accounts.
-  const edited = dialog?.mode === "edit" ? dialog.detail : null;
+  const edited = dialog?.mode === "edit" ? (dialog.detail ?? null) : null;
+  // Named in the dialog when this expense becomes a refund; a failure leaves it unnamed (DEC-523).
+  const paidRuleId = edited?.recurringRuleId;
+  const rules = useQuery({ ...rulesQuery, enabled: !!paidRuleId });
   const dialogAccounts = useMemo(() => {
     if (!edited) return accountOptions;
     const own = [edited.accountId, edited.toAccountId];
@@ -119,6 +137,7 @@ export function TransactionsPage({
   });
   // Stable across renders that don't change the pages, so the table keeps its row model (F31).
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [list.data]);
+  const participantName = useParticipantNames(rows);
   // Q12: the core answers NOT_IMPLEMENTED until the transactions slice lands.
   const notAvailable = list.isError && isNotImplemented(list.error);
 
@@ -186,10 +205,47 @@ export function TransactionsPage({
     return !!el;
   });
   const focusNuevo = () => (nuevo.current?.disabled ? title.current : nuevo.current)?.focus();
-  const close = (key: number) => {
-    if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
+  /** `wrote`: a save or delete armed `focusAfter`, which moves focus once the list refetches (R6). */
+  const close = (key: number, wrote = false) => {
+    if (dialog?.key === key && dialog.mode === "edit" && dialog.byId) {
+      // Opened by a link on another page: that opener is gone, so a cancel goes to Nuevo (R11 c),
+      // and the param goes, replacing history (R12).
+      onEntryDone?.();
+      if (!wrote) setTimeout(() => focusNuevo(), 0);
+    } else if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
     setDialog((d) => (d?.key === key ? null : d));
   };
+
+  // `?entryId=`: the dialog opens at once and its detail fills it (transactions.md "Opening one
+  // entry by id"). An answer is dropped (R9) once this link is over: the dialog closed (which
+  // removes the param), another dialog opened, or the page left.
+  useEffect(() => {
+    if (!entryId) return;
+    let live = true;
+    focusAfter.opened();
+    const key = ++lastOpen.current;
+    setDialog({ mode: "edit", byId: true, key });
+    void (async () => {
+      try {
+        const [detail] = await Promise.all([
+          queryClient.fetchQuery({ queryKey: ["tx", "detail", entryId], queryFn: () => api.tx.get(entryId) }),
+          queryClient.ensureQueryData(treeQuery("expense")).catch(() => undefined),
+          queryClient.ensureQueryData(treeQuery("income")).catch(() => undefined),
+        ]);
+        if (live && key === lastOpen.current) setDialog({ mode: "edit", byId: true, detail, key });
+      } catch (raw) {
+        if (!live || key !== lastOpen.current) return;
+        setDialog((d) => (d?.key === key ? null : d));
+        onEntryDone?.();
+        if (ApiError.from(raw).code === "NOT_FOUND") toast.error(t("settleUp.entryNotFound"));
+        else toastError(raw);
+        setTimeout(() => focusNuevo(), 0);
+      }
+    })();
+    return () => void (live = false);
+    // Once per link: the param is removed when this dialog closes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId]);
 
   const openCreate = () => {
     focusAfter.opened();
@@ -224,9 +280,9 @@ export function TransactionsPage({
   const save = async (target: OpenDialog, input: NewTxInput) => {
     // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
     const saved =
-      target.mode === "edit" ? await api.tx.update(target.detail.id, input) : await api.tx.create(input);
+      target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input) : await api.tx.create(input);
     focusAfter.arm(saved.id, focusNuevo);
-    close(target.key);
+    close(target.key, true);
     void refresh();
   };
 
@@ -235,7 +291,7 @@ export function TransactionsPage({
       detail.id,
       () => {
         focusAfter.arm(detail.id, focusNuevo);
-        close(key);
+        close(key, true);
       },
       !!detail.split,
     );
@@ -324,6 +380,7 @@ export function TransactionsPage({
           onOpen={(row) => void open(row)}
           members={members}
           showMyShare={view === "personal"}
+          participantName={participantName}
         />
       )}
       {dialog && (
@@ -333,14 +390,16 @@ export function TransactionsPage({
           onOpenChange={(isOpen) => !isOpen && close(dialog.key)}
           mode={dialog.mode}
           initial={dialog.mode === "edit" ? dialog.detail : undefined}
+          focusTitle={dialog.mode === "edit" && dialog.byId}
           accounts={dialogAccounts}
           categories={categories}
           budgetMode={budgetMode}
           household={household}
+          recurringName={rules.data?.find((r) => r.id === paidRuleId)?.name}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
-          onDelete={dialog.mode === "edit" ? () => remove(dialog.key, dialog.detail) : undefined}
+          onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
         />
       )}
     </section>

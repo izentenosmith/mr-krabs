@@ -1,6 +1,7 @@
 import { useState, type ComponentPropsWithoutRef } from "react";
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -46,12 +47,11 @@ export function SearchSelect({
           type="button"
           role="combobox"
           aria-expanded={open}
+          {...CUT_ROW}
           className={cn(controlClass, "flex items-center justify-between gap-2 text-left", className)}
           {...trigger}
         >
-          <span className={cn("truncate", !selected && "text-muted-foreground")}>
-            {selected?.label ?? placeholder}
-          </span>
+          <CutText className={cn(!selected && "text-muted-foreground")}>{selected?.label ?? placeholder}</CutText>
           <ChevronsUpDownIcon aria-hidden className="size-4 shrink-0 opacity-50" />
         </button>
       </PopoverTrigger>

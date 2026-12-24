@@ -27,7 +27,7 @@ pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
-pub use recurring::{RecurringRuleRow, TemplateLegRow};
+pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
 pub use shares::ParticipantRow;
 pub use write::Write;
@@ -51,6 +51,11 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0004_account_system_role",
         include_str!("../migrations/0004_account_system_role.sql"),
+    ),
+    ("0005_import", include_str!("../migrations/0005_import.sql")),
+    (
+        "0006_entry_recurring_date",
+        include_str!("../migrations/0006_entry_recurring_date.sql"),
     ),
 ];
 
@@ -671,7 +676,6 @@ mod tests {
             "INSERT INTO account (id,name,kind,currency_code,scope,hlc,hlc_device) VALUES ('x','H','checking','CLP','household',1,'a')",
             "INSERT INTO journal_entry (id,entry_date,hlc,hlc_device) VALUES ('x','2026-13-1',1,'a')",
             "INSERT INTO journal_entry (id,entry_date,kind,hlc,hlc_device) VALUES ('x','2026-11-02','expense',1,'a')",
-            "INSERT INTO payee_rule (id,match_kind,pattern,hlc,hlc_device) VALUES ('x','contains','uber',1,'a')",
             "INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('x','B','pdf','builtin',1,'a')",
             "INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('x','M','csv','mapping',1,'a')",
             "INSERT INTO import_profile (id,name,format,parser_kind,hlc,hlc_device) VALUES ('x','W','csv','workbook',1,'a')",

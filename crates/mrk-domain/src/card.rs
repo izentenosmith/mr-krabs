@@ -421,14 +421,17 @@ pub fn installment_plan(
     let mut month = first;
     let mut schedule = Vec::with_capacity(amounts.len());
     for (number, amount) in (1..=n).zip(amounts) {
+        // Only an installment needs a month: the one after the last may not exist (X-108).
+        if number > 1 {
+            month = month
+                .checked_next()
+                .ok_or_else(|| CardError::InvalidMonth(first_due_month.into()))?;
+        }
         schedule.push(ScheduledInstallment {
             number,
             due_month: month.to_string(),
             amount,
         });
-        month = month
-            .checked_next()
-            .ok_or_else(|| CardError::InvalidMonth(first_due_month.into()))?;
     }
     Ok(InstallmentPlan {
         total,
@@ -520,6 +523,21 @@ mod tests {
             same_month.next_due_cycle("2026-12-16").unwrap().due,
             "2027-01-15"
         );
+    }
+
+    #[test]
+    fn a_plan_may_end_in_the_last_month_a_date_can_have() {
+        // X-108: the month after the last installment is never needed.
+        let plan = installment_plan(clp(300), 3, clp(100), "9999-10").unwrap();
+        let months: Vec<&str> = plan.schedule.iter().map(|s| s.due_month.as_str()).collect();
+        assert_eq!(months, ["9999-10", "9999-11", "9999-12"]);
+        let one = installment_plan(clp(100), 1, clp(100), "9999-12").unwrap();
+        assert_eq!(one.schedule[0].due_month, "9999-12");
+        // An installment past it is still refused.
+        assert!(matches!(
+            installment_plan(clp(300), 3, clp(100), "9999-11"),
+            Err(CardError::InvalidMonth(_))
+        ));
     }
 
     #[test]

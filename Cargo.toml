@@ -10,6 +10,7 @@ members = [
     "crates/mr-krabs-core",
     "apps/devserver",
     "apps/desktop/src-tauri",
+    "tools/fixtures",
 ]
 # `cargo build/test` without -p skips the Tauri shell (needs macOS/WebView toolchain).
 default-members = [
@@ -21,6 +22,7 @@ default-members = [
     "crates/mrk-sync",
     "crates/mr-krabs-core",
     "apps/devserver",
+    "tools/fixtures",
 ]
 
 [workspace.package]
@@ -66,6 +68,11 @@ specta-typescript = "=0.0.15"
 proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
+# mrk-fixtures only. The first two write XLSX files; the last two read them back independently.
+miniz_oxide = "0.9.1"
+crc32fast = "1.5"
+calamine = "0.40"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

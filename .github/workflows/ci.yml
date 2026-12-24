@@ -91,8 +91,30 @@ jobs:
         run: pnpm build
 
   desktop:
-    # Compiles the Tauri shell on macOS (the target platform).
-    runs-on: macos-latest
+    # Compiles the Tauri shell on macOS (the target platform). An Intel runner, because GitHub's
+    # shortage is of arm64 ones (X-112); it checks the Apple silicon target, so the code compiled
+    # is the code the arm64 runner compiled. It also runs on a push to dev: new PRs into dev
+    # start from the build cache saved there, and without one this job takes about 20 minutes.
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build UI
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Check Tauri shell
+        run: cargo check --locked -p mr-krabs-desktop --target aarch64-apple-darwin
+
+  desktop-linux:
+    # The same check where a runner is always free (X-112). It cannot see a failure in the
+    # macOS-only dependencies, so it adds to `desktop` and does not replace it.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -101,6 +123,8 @@ jobs:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: System libraries (WebKitGTK)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
       - name: Build UI
         run: pnpm install --frozen-lockfile && pnpm build
       - name: Check Tauri shell

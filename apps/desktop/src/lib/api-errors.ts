@@ -76,6 +76,25 @@ function hasFieldCopy(key: string) {
 }
 
 /**
+ * The form field a wire path names: an exact path first; a dotted path (`description.length`)
+ * falls back to its first segment, so the message still lands under its field (#31 F48).
+ */
+function formFieldOf<F extends string>(path: string, fieldMap: Partial<Record<string, F>>): F | undefined {
+  return fieldMap[path] ?? fieldMap[path.split(".")[0] ?? ""];
+}
+
+/**
+ * The first form field, in the form's `order`, that a rejected command's `VALIDATION` names:
+ * where focus goes after a failed save (settle-up.md Focus).
+ */
+export function firstServerField<F extends string>(raw: unknown, fieldMap: Partial<Record<string, F>>, order: readonly F[]): F | undefined {
+  const error = ApiError.from(raw);
+  if (error.code !== "VALIDATION") return undefined;
+  const named = new Set(Object.keys(error.fields ?? {}).map((p) => formFieldOf(p, fieldMap)));
+  return order.find((f) => named.has(f));
+}
+
+/**
  * Puts a rejected command's error on the form: `fields` (wire path → i18n key) under the
  * matching form fields; the form-level error (the code as its type) when a field can't be
  * shown or none was named, and for a code other than VALIDATION whose field has no copy. A
@@ -91,9 +110,7 @@ export function applyServerErrors<T extends FieldValues>(
   const unmapped: string[] = [];
   let generic = false;
   for (const [path, key] of Object.entries(error.fields ?? {})) {
-    // An exact wire path first; a dotted path (`description.length`) falls back to its first
-    // segment, so the message still lands under its field (#31 F48).
-    const field = fieldMap[path] ?? fieldMap[path.split(".")[0] ?? ""];
+    const field = formFieldOf(path, fieldMap);
     if (field && key) {
       setError(field, { type: "server", message: key });
       if (!hasFieldCopy(key)) generic = true;

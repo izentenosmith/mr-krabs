@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Clock } from "lucide-react";
 import { api, type UpcomingItemDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -119,7 +120,7 @@ export function UpcomingCard() {
                 item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
               const overdue = item.type === "occurrence" && item.overdue;
               return (
-                <li key={key} className="flex h-9 items-center gap-3">
+                <li key={key} {...CUT_ROW} className="flex h-9 items-center gap-3">
                   <span className="text-warning inline-flex w-20 shrink-0 items-center gap-1">
                     {overdue && (
                       <>
@@ -136,9 +137,9 @@ export function UpcomingCard() {
                     data-upcoming={key}
                     data-index={index}
                     onClick={(e) => requestTitleFocusOnArrival(e)}
-                    className="min-w-0 flex-1 truncate rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="min-w-0 flex-1 rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   >
-                    {name}
+                    <CutText className="block">{name}</CutText>
                   </Link>
                   <KindLabel kind={kind} label={t(`upcoming.kind.${kind}`)} className="w-28 shrink-0" />
                   <span className="w-36 shrink-0 text-right whitespace-nowrap tabular-nums">{amount}</span>

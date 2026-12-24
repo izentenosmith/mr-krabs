@@ -1756,6 +1756,33 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     expect(document.activeElement).toBe(before);
   });
 
+  it("X-114: a rename result landing as a refetch hides the row moves no focus when the row returns", async () => {
+    const x = deferred();
+    api.category.update.mockImplementationOnce(() => x.promise);
+    const qc = testQueryClient();
+    renderApp("/categories", qc);
+    await grid();
+    const row = rowOf("Transporte");
+    fireEvent.keyDown(rename("Transporte", "Viajes"), { key: "Enter" });
+    await waitFor(() => expect(api.category.update).toHaveBeenCalledTimes(1));
+    const fetches = api.category.tree.mock.calls.length;
+    // Rust answers in the commit that takes the row away, before the page's effects have run.
+    const removed = new MutationObserver(() => {
+      if (!row.isConnected) x.resolve({});
+    });
+    removed.observe(document.body, { childList: true, subtree: true });
+    try {
+      act(() => void qc.setQueryData(["categories", "tree", "all"], fixture({ transporte: true })));
+      await waitFor(() => expect(api.category.tree.mock.calls.length).toBeGreaterThan(fetches));
+      await waitFor(() => expect(rowOf("Transporte")).toBeInTheDocument());
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      await act(async () => {});
+      expect(document.body).toHaveFocus();
+    } finally {
+      removed.disconnect();
+    }
+  });
+
   it("F19: switching apps keeps a failed rename open whichever order the engine reports the window's focus loss and the blur", async () => {
     api.category.update.mockRejectedValue(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
     renderApp("/categories");

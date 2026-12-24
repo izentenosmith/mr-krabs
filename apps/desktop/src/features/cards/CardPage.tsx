@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { api, ApiError, type CardPlanDto, type NewTxInput, type TxDetailDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -163,8 +164,8 @@ export function CardPage({ accountId }: { accountId: string }) {
     <section className="flex flex-col gap-6">
       <header className="flex min-h-11 flex-wrap items-center gap-3">
         <div className="flex min-w-0 flex-col">
-          <h2 ref={title} tabIndex={-1} className="truncate text-xl font-semibold focus-visible:outline-hidden">
-            {account?.name ?? t("accounts.card.section")}
+          <h2 ref={title} tabIndex={-1} {...CUT_ROW} className="text-xl font-semibold focus-visible:outline-hidden">
+            <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
           </h2>
           {account && (account.institution || account.numberMask) && (
             <p className="text-muted-foreground text-sm">

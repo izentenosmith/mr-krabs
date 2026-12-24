@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { CheckIcon, CircleAlertIcon, HourglassIcon, UserPlusIcon, XIcon } from "lucide-react";
 import type { MemberDto, ParticipantDto, ShareMode, SplitPreviewDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { controlClass } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberDot } from "@/components/MemberDot";
@@ -14,6 +15,8 @@ import { newRowKey, orderedRows, partMessage, partOf, splitText, type SplitRow, 
 import type { LivePreview } from "./useLivePreview";
 
 const MODES: ShareMode[] = ["equal", "percent", "fixed"];
+/** A recurring rule's modes: weights only, never fixed amounts (pages/recurring.md "Split rules"). */
+const WEIGHT_MODES: ShareMode[] = ["equal", "percent"];
 /** Up to this many rows the region has no scroll of its own (transactions.md Scrolling). */
 const ROWS_BEFORE_SCROLL = 6;
 
@@ -40,6 +43,11 @@ export interface SplitEditorProps {
   rowErrors?: Record<string, string>;
   /** Bumped by a refused save: focus goes to the first refused row's input (transactions.md Focus). */
   focusError?: number;
+  /**
+   * A recurring rule's weights (pages/recurring.md "Split rules"): Partes iguales and Porcentaje
+   * only, no amount column and no remainder line — the weights note instead.
+   */
+  weightsOnly?: boolean;
 }
 
 /**
@@ -48,8 +56,19 @@ export interface SplitEditorProps {
  * are Rust's `display` strings; R1's rule editor mounts it too (DEC-202 Q8).
  */
 export function SplitEditor(props: SplitEditorProps) {
-  const { state, onChange, members, participants, payerId, currency, noPreview, stored, rowErrors = {}, focusError } =
-    props;
+  const {
+    state,
+    onChange,
+    members,
+    participants,
+    payerId,
+    currency,
+    noPreview,
+    stored,
+    rowErrors = {},
+    focusError,
+    weightsOnly = false,
+  } = props;
   const { t } = useTranslation();
   const rows = orderedRows(state.rows, payerId);
   const rowEls = useRef(new Map<string, HTMLDivElement>());
@@ -135,7 +154,7 @@ export function SplitEditor(props: SplitEditorProps) {
         onValueChange={(v) => setMode(v as ShareMode)}
         className="w-full"
       >
-        {MODES.map((m) => (
+        {(weightsOnly ? WEIGHT_MODES : MODES).map((m) => (
           <ToggleGroupItem key={m} value={m} className="flex-1">
             {t(`tx.split.${m}`)}
           </ToggleGroupItem>
@@ -146,6 +165,7 @@ export function SplitEditor(props: SplitEditorProps) {
         {rows.map((r) => (
           <div
             key={r.key}
+            {...CUT_ROW}
             ref={(el) => {
               if (el) rowEls.current.set(r.key, el);
               else rowEls.current.delete(r.key);
@@ -160,17 +180,21 @@ export function SplitEditor(props: SplitEditorProps) {
                 {state.mode === "equal" && (
                   <input
                     type="checkbox"
-                    aria-label={t("tx.split.participates")}
+                    aria-label={t("tx.split.participates", { name: nameOf(r) })}
                     checked={r.included}
                     onChange={(e) => update(r.key, { included: e.target.checked })}
                     className="size-4"
                   />
                 )}
                 <MemberDot color={members.find((m) => m.id === r.memberId)?.color ?? null} />
-                <span className="min-w-0 flex-1 truncate">
-                  {memberName(r.memberId)}
+                {/* The payer mark never cuts away with the name (DEC-248). w-0: the name's full width
+                    must not widen the dialog's grid column; flex-1 gives it the row's free space.
+                    This needs a parent of definite width (DialogContent is w-full): in a
+                    content-sized parent the name would collapse to "…". */}
+                <span className="flex w-0 min-w-0 flex-1">
+                  <CutText>{memberName(r.memberId)}</CutText>
                   {!noPreview && r.memberId === payerId && (
-                    <span className="text-muted-foreground ml-1">{t("tx.split.payerSuffix")}</span>
+                    <span className="text-muted-foreground ml-1 shrink-0 whitespace-nowrap">{t("tx.split.payerSuffix")}</span>
                   )}
                 </span>
               </>
@@ -199,7 +223,7 @@ export function SplitEditor(props: SplitEditorProps) {
                   type="text"
                   inputMode="decimal"
                   autoComplete="off"
-                  aria-label={t("tx.split.percent")}
+                  aria-label={t("tx.split.percentOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
                   aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}
@@ -216,7 +240,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 <MoneyInput
                   data-value-input
                   currency={currency}
-                  aria-label={t("tx.split.amount")}
+                  aria-label={t("tx.split.amountOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
                   aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}
@@ -224,7 +248,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 />
               </div>
             )}
-            <span className="w-24 shrink-0 text-right tabular-nums">{amountOf(r)}</span>
+            {!weightsOnly && <span className="w-24 shrink-0 text-right tabular-nums">{amountOf(r)}</span>}
             {!r.memberId && (
               <Button
                 type="button"
@@ -253,7 +277,11 @@ export function SplitEditor(props: SplitEditorProps) {
         {t("tx.split.add")}
       </Button>
 
-      {!noPreview && <RemainderLine {...props} />}
+      {weightsOnly ? (
+        <p className="text-muted-foreground text-sm">{t("recurring.editor.split.weightsNote")}</p>
+      ) : (
+        !noPreview && <RemainderLine {...props} />
+      )}
     </div>
   );
 }

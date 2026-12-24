@@ -79,13 +79,15 @@ export function CategoriesPage() {
   // What is open now, read when an await resolves: a late result acts only on its own rename
   // (ledger F35) and focuses only on the kind it was made for (ledger F41).
   const renamingNow = useRef(renaming);
-  renamingNow.current = renaming;
   const kindNow = useRef(kind);
   kindNow.current = kind;
   const dialogNow = useRef(dialog);
   dialogNow.current = dialog;
   const renameAttempt = useRef(0);
   const rows = useMemo(() => visibleRows(nodes, kind, { showArchived, collapsed }), [nodes, kind, showArchived, collapsed]);
+  // A rename whose row is not shown is no longer open, already in the render that hides the row:
+  // a result landing before the effect below ends it must not ask for focus (X-114).
+  renamingNow.current = renaming && rows.some((r) => r.node.id === renaming.id) ? renaming : null;
   // A refetch failing keeps the cached tree (ledger F14, F43).
   const notAvailable = tree.isError && !tree.data && isNotImplemented(tree.error);
   const onFocused = useCallback(() => setFocusRequest(null), []);
