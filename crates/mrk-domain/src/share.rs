@@ -827,6 +827,13 @@ mod tests {
             Some("me"),
             &six([1_667, 1_667, 1_667, 1_667, 1_667, 1_665])
         ));
+        // Every weight at base or base + 1, but too many extra points (R1 F32).
+        let three = vec![
+            (member("me"), 3_334),
+            (member("b"), 3_334),
+            (ext("f"), 3_334),
+        ];
+        assert!(!is_equal_weights(Some("me"), &three));
     }
 
     /// DEC-264: equal weights post equal parts; others post their percentages.
