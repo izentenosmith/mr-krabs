@@ -314,20 +314,19 @@ fn status_word(status: LegStatus) -> &'static str {
     }
 }
 
-/// DEC-912: a text field a spreadsheet would read as a formula gets a leading `'`; DEC-917
-/// extends it to the member names, DEC-919 and DEC-921 to a trigger right after a comma or a
-/// line break.
+/// DEC-923 (one rule for DEC-912, DEC-917, DEC-919 and DEC-921): wherever a reader might
+/// start a cell inside a text field, a formula character there gets a `'`. A cell starts at
+/// the field's start and after any separator a reader splits on, past the quotes and spaces
+/// it would skip.
 fn neutral(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 1);
-    if text.starts_with(TRIGGERS) {
-        out.push('\'');
-    }
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        if CELL_BREAKS.contains(&c) && chars.peek().is_some_and(|next| TRIGGERS.contains(next)) {
+    let mut cell_start = true;
+    for c in text.chars() {
+        if cell_start && TRIGGERS.contains(&c) {
             out.push('\'');
         }
+        out.push(c);
+        cell_start = CELL_BREAKS.contains(&c) || (cell_start && SKIPPED.contains(&c));
     }
     out
 }
@@ -335,9 +334,12 @@ fn neutral(text: &str) -> String {
 /// The characters a spreadsheet reads as the start of a formula (DEC-912).
 const TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
-/// Where a reader splitting on commas starts a new cell inside a field, wherever the field's
-/// own quotes put them: after a comma (DEC-919, F17) and after a line break (DEC-921).
-const CELL_BREAKS: [char; 3] = [',', '\n', '\r'];
+/// The separators a reader of this file might split on, whatever the field's own quotes say:
+/// comma, semicolon, TAB and line breaks (DEC-923).
+const CELL_BREAKS: [char; 5] = [',', ';', '\t', '\n', '\r'];
+
+/// What a reader skips at a cell's start before its content: a quote, a space (DEC-923).
+const SKIPPED: [char; 2] = ['"', ' '];
 
 /// RFC 4180: a field holding `;`, `"`, CR or LF is quoted, its quotes doubled; so is a text
 /// field holding `,` (DEC-918), which a reader splitting on commas would otherwise cut into
@@ -474,21 +476,30 @@ mod tests {
         assert!(line.contains(";-12,50;USD;"), "{line}");
     }
 
-    /// DEC-919 (F17), DEC-921: every trigger right after a comma or a line break in a text
-    /// field gets a `'`, so a reader splitting on commas starts no cell with a formula;
-    /// DEC-912's lead `'` stays.
+    /// DEC-923 (F17, F23, F24): wherever a reader splitting on `,`, `;`, TAB or a line break
+    /// could start a cell inside a text field (its start, or after a separator, past any `"`
+    /// and spaces), a formula character there gets a `'`; benign text is left as it is.
     #[test]
-    fn a_trigger_after_a_comma_is_neutralised() {
+    fn a_trigger_where_any_reader_starts_a_cell_is_neutralised() {
         for (text, field) in [
             ("Almuerzo,=1+1", "\"Almuerzo,'=1+1\""),
             ("=a,+b,-c,@d", "\"'=a,'+b,'-c,'@d\""),
             ("a,\tb", "\"a,'\tb\""),
             ("a,\rb", "\"a,'\rb\""),
-            ("1,5 kilos, a $2.000", "\"1,5 kilos, a $2.000\""),
             ("nota\n=1+1", "\"nota\n'=1+1\""),
             ("nota\r\n@x", "\"nota\r\n'@x\""),
             ("nota\r-x", "\"nota\r'-x\""),
+            ("Almuerzo,\"=1+1", "\"Almuerzo,\"\"'=1+1\""),
+            ("nota\n \"=1+1", "\"nota\n \"\"'=1+1\""),
+            ("x, +1", "\"x, '+1\""),
+            ("Feria\t=1+1", "Feria\t'=1+1"),
+            ("a;-1", "\"a;'-1\""),
+            (" =1", " '=1"),
+            ("\"=1", "\"\"\"'=1\""),
+            ("1,5 kilos, a $2.000", "\"1,5 kilos, a $2.000\""),
             ("línea 1\nlínea 2", "\"línea 1\nlínea 2\""),
+            ("pan; leche", "\"pan; leche\""),
+            ("'=ya es texto", "'=ya es texto"),
         ] {
             let r = TxRowDto {
                 description: text.into(),

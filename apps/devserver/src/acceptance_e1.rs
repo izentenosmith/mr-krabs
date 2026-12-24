@@ -78,28 +78,26 @@ const GOLDEN_PERSONAL: &str = concat!(
 /// The characters a spreadsheet reads as the start of a formula (DEC-912).
 const TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
-/// DEC-912, DEC-919 and DEC-921 as the test's oracle: a text field starting with a trigger
-/// gets a leading `'`, and so does every trigger that follows a comma or a line break.
+/// DEC-912 as the test's oracle, for names with no separator inside (C02–C04): a name
+/// starting with a trigger gets a leading `'`.
 fn neutral(text: &str) -> String {
-    let mut out = text.to_owned();
-    for before in [',', '\n', '\r'] {
-        for t in TRIGGERS {
-            out = out.replace(&format!("{before}{t}"), &format!("{before}'{t}"));
-        }
-    }
+    assert!(
+        !text.contains([',', ';', '\t', '\n', '\r']),
+        "the oracle is for plain names: {text:?}"
+    );
     if text.starts_with(TRIGGERS) {
-        format!("'{out}")
+        format!("'{text}")
     } else {
-        out
+        text.to_owned()
     }
 }
 
-/// The cells a reader splitting on commas sees in `text`, but the file's own record starts: it
-/// honours a `"` only at the start of a cell and ends a record at a line break, so a cell
-/// starts after a comma or a line break inside a text field (F17, DEC-921).
-fn cells_a_comma_reader_sees(text: &str) -> Vec<String> {
+/// Every cell a lenient reader splitting on `sep` sees in `text`: it honours a `"` only at
+/// the start of a cell (`""` inside is one quote, text after the closing quote is kept), and
+/// ends a record at a line break (DEC-923).
+fn cells(text: &str, sep: char) -> Vec<String> {
     let mut cells = Vec::new();
-    let (mut cell, mut quoted, mut at_start, mut after_comma) = (String::new(), false, true, false);
+    let (mut cell, mut quoted, mut at_start) = (String::new(), false, true);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if quoted {
@@ -114,28 +112,40 @@ fn cells_a_comma_reader_sees(text: &str) -> Vec<String> {
             continue;
         }
         if at_start && c == '"' {
-            quoted = true;
-            at_start = false;
+            (quoted, at_start) = (true, false);
             continue;
         }
-        if c == ',' || c == '\n' {
-            if after_comma {
-                cells.push(std::mem::take(&mut cell));
-            }
-            cell.clear();
-            // A record of the file itself starts with its date; any other start is a cell
-            // the comma reader cut out of a field.
-            let next_is_date = c == '\n' && chars.clone().take(4).all(|d| d.is_ascii_digit());
-            (at_start, after_comma) = (true, !next_is_date);
+        if c == sep || c == '\n' || c == '\r' {
+            cells.push(std::mem::take(&mut cell));
+            at_start = true;
             continue;
         }
         at_start = false;
         cell.push(c);
     }
-    if after_comma {
-        cells.push(cell);
-    }
+    cells.push(cell);
     cells
+}
+
+/// DEC-923: in no reader splitting on `,`, `;` or TAB does a cell, its leading spaces
+/// trimmed, start with a formula character, unless the whole cell is a plain number.
+fn assert_no_formula_cell(raw: &str) {
+    let number = |c: &str| {
+        let digits = c.strip_prefix(['-', '+']).unwrap_or(c);
+        !digits.is_empty()
+            && digits
+                .chars()
+                .all(|d| d.is_ascii_digit() || d == ',' || d == '.')
+    };
+    for sep in [',', ';', '\t'] {
+        for cell in cells(raw, sep) {
+            let cell = cell.trim_start_matches(' ');
+            assert!(
+                !cell.starts_with(TRIGGERS) || number(cell),
+                "a reader splitting on {sep:?} gets the cell {cell:?}"
+            );
+        }
+    }
 }
 
 /// The file compared byte for byte with a golden constant (shown as text when they differ).
@@ -942,20 +952,27 @@ async fn e1_c07_cuotas_and_fx_rows() {
 #[tokio::test]
 async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
     let h = Household::new("c08").await;
-    let descriptions = [
-        "pan; leche",
-        "dijo \"hola\"",
-        "línea 1\nlínea 2",
-        "fila 1\r\nfila 2",
-        "plano e1",
-        "=1+1",
-        "+56 9 1234",
-        "-guion",
-        "@arroba",
-        "Almuerzo,=1+1",
-        "nota\n=1+1",
-        "otra\r\n@x",
+    // (description, what reads back) — DEC-912, DEC-918 and DEC-923.
+    let cases = [
+        ("pan; leche", "pan; leche"),
+        ("dijo \"hola\"", "dijo \"hola\""),
+        ("línea 1\nlínea 2", "línea 1\nlínea 2"),
+        ("fila 1\r\nfila 2", "fila 1\r\nfila 2"),
+        ("plano e1", "plano e1"),
+        ("=1+1", "'=1+1"),
+        ("+56 9 1234", "'+56 9 1234"),
+        ("-guion", "'-guion"),
+        ("@arroba", "'@arroba"),
+        ("Almuerzo,=1+1", "Almuerzo,'=1+1"),
+        ("nota\n=1+1", "nota\n'=1+1"),
+        ("otra\r\n@x", "otra\r\n'@x"),
+        ("Almuerzo,\"=1+1", "Almuerzo,\"'=1+1"),
+        ("cita\n\"@x", "cita\n\"'@x"),
+        ("Feria\t=1+1", "Feria\t'=1+1"),
+        ("vuelto; -500", "vuelto; '-500"),
+        ("x, +1", "x, '+1"),
     ];
+    let descriptions = cases.map(|(d, _)| d);
     for (n, d) in descriptions.iter().enumerate() {
         h.expense(
             &h.checking,
@@ -970,25 +987,20 @@ async fn e1_c08_quoting_round_trips_and_plain_fields_are_bare() {
     export_ok(&h.app, json!({ "view": "combined" }), &path).await;
     let csv = read(&path);
     let got: BTreeSet<&str> = csv.column("Descripción").into_iter().collect();
-    for d in descriptions {
+    for (d, back) in cases {
         assert!(
-            got.contains(neutral(d).as_str()),
-            "{d:?} not round-tripped: {got:?}"
+            got.contains(back),
+            "{d:?} did not read back as {back:?}: {got:?}"
         );
     }
     let raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
     assert!(raw.contains(";plano e1;"), "a plain field is quoted");
     assert!(raw.contains(";\"pan; leche\";"));
     assert!(raw.contains(";\"dijo \"\"hola\"\"\";"));
-    // DEC-918 quotes a text field with a comma; DEC-919 neutralises a trigger after the comma,
-    // so a reader splitting on commas finds no cell that starts a formula (F17).
+    // DEC-918 quotes a text field with a comma; DEC-923 neutralises every place a reader
+    // splitting on `,`, `;` or TAB could start a cell inside a text field (F17, F23, F24).
     assert!(raw.contains(";\"Almuerzo,'=1+1\";"), "{raw}");
-    for cell in cells_a_comma_reader_sees(&raw) {
-        assert!(
-            !cell.starts_with(TRIGGERS),
-            "a comma reader gets the cell {cell:?}"
-        );
-    }
+    assert_no_formula_cell(&raw);
     for d in ["'=1+1", "'+56 9 1234", "'-guion", "'@arroba"] {
         assert!(raw.contains(&format!(";{d};")), "{d:?} not neutralised");
     }
