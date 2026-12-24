@@ -102,7 +102,10 @@ impl App {
     }
 
     /// A checked new entry, resolved against the live accounts and categories: every refusal
-    /// comes from here, before anything is written.
+    /// but a balance out of range comes from here, before anything is written. It reads the
+    /// rule's next date and the owner's "Por cobrar" as they are now, so entries that pay the
+    /// same rule or need the same new "Por cobrar" can't be prepared together: each needs the
+    /// one before it written.
     pub(crate) fn prepare_entry(
         &self,
         input: &NewTxInput,
@@ -218,7 +221,11 @@ impl App {
             let c = check_input(&input)?;
             let ctx = self.ledger_context(&c.entry.postings())?;
             let plan = plan_update(&legs, &c.tx, &ctx).map_err(|e| tx_error(Some(&input), e))?;
-            if !plan.counter_leg.changes.is_empty() {
+            // An income and a refund have the same legs: only the category's kind tells them
+            // apart, so it is checked again when the edit turns one into the other.
+            let kind = self.kind_of(&entry, &legs)?;
+            let to_refund = matches!(input, NewTxInput::Refund(_));
+            if !plan.counter_leg.changes.is_empty() || (kind == TxKind::Refund) != to_refund {
                 // An entry already in a category archived since keeps it (REQ-18): only a
                 // new target must be unarchived.
                 let retargeted = plan.counter_leg.changes.contains(&LegField::Target);
@@ -231,10 +238,7 @@ impl App {
             let new_postings = plan.entry.postings();
             let (rule_id, link) = match recurring_link(&input).map(|l| l.rule_id.clone()) {
                 // A refund pays nothing; the date an expense paid may come back (DEC-523).
-                None if matches!(input, NewTxInput::Refund(_)) => {
-                    let kind = self.kind_of(&entry, &legs)?;
-                    (None, self.reopen_write(&entry, kind)?)
-                }
+                None if to_refund => (None, self.reopen_write(&entry, kind)?),
                 None => (current, None),
                 Some(None) => (None, None),
                 Some(Some(rule)) if current.as_deref() == Some(&rule) => (current, None),

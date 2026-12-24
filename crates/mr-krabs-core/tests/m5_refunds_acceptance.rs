@@ -516,11 +516,21 @@ fn ac7_an_expense_income_or_transfer_becomes_a_refund_and_a_refund_an_expense() 
     });
     for from in [income, transfer] {
         let id = env.create_id(from.clone());
+        let ids = |env: &Env| {
+            let mut ids: Vec<String> = env.legs(&id).into_iter().map(|l| l.0).collect();
+            ids.sort();
+            ids
+        };
+        let kept = ids(&env);
         let d = env.update(&id, refund(&checking, "4.000"));
+        assert_eq!(ids(&env), kept, "{from}");
         assert_eq!(d["kind"], "refund", "{from}");
         assert_eq!(d["toAccountId"], Value::Null, "{from}");
         assert_eq!(env.balance(&checking), 4_000, "{from}");
         assert_eq!(env.balance(&savings), 0, "{from}");
+        assert_eq!(env.update(&id, from.clone())["kind"], from["type"]);
+        assert_eq!(ids(&env), kept, "{from}");
+        assert_eq!(env.balance(&checking), 4_000, "{from}");
         env.ok("tx_delete", json!({ "id": id }));
     }
 }
@@ -614,6 +624,63 @@ fn ac9_a_refund_stops_paying_a_bill_and_reopens_only_its_latest_date() {
     assert_eq!(next(&mut env), "2027-02-05");
 }
 
+/// AC9: two payments dated after the same date; only the later one paid it.
+#[test]
+fn ac9_an_older_payment_dated_near_the_latest_date_does_not_reopen_it() {
+    let mut env = Env::new("ac9-near");
+    let checking = env.checking.clone();
+    let rule = monthly(&mut env, "expense", &checking, &clothes());
+    post(&mut env, &rule, "2026-10-05", "2026-10-05");
+    let november = post(&mut env, &rule, "2026-11-05", "2026-12-06");
+    let december = post(&mut env, &rule, "2026-12-05", "2026-12-10");
+    for (id, reopens) in [(&november, false), (&december, true)] {
+        assert_eq!(env.get(id)["refundReopensDate"], reopens, "{id}");
+    }
+    env.update(&november, refund(&checking, "12.000"));
+    assert_eq!(next_date(&mut env), "2027-01-05");
+}
+
+/// AC9: the item's moved date is logged as private as the item.
+#[test]
+fn ac9_a_private_item_reopens_privately() {
+    let mut env = Env::new("ac9-private");
+    let me = text(&env.ok("app_bootstrap", json!({}))["me"]["id"]);
+    let private = env.account(json!({
+        "name": "Privada", "scope": "personal", "ownerMemberId": me, "visibility": "private"
+    }));
+    let rule = monthly(&mut env, "expense", &private, &clothes());
+    let october = post(&mut env, &rule, "2026-10-05", "2026-10-05");
+    env.update(&october, refund(&private, "12.000"));
+    assert_eq!(next_date(&mut env), "2026-10-05");
+    assert_eq!(
+        env.one("SELECT group_concat(DISTINCT visibility) FROM change_log WHERE entity = 'recurring_rule'"),
+        "private"
+    );
+}
+
+/// A monthly item from 2026-10-05 of no fixed amount, as `recurring_upsert` takes it.
+fn item(kind: &str, account: &str, category: &str) -> Value {
+    json!({
+        "name": "Mensual", "kind": if kind == "income" { "income" } else { "bill" },
+        "template": { "type": kind, "accountId": account, "categoryId": category },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-10-05", "amount": null
+    })
+}
+fn monthly(env: &mut Env, kind: &str, account: &str, category: &str) -> String {
+    let input = item(kind, account, category);
+    text(&env.ok("recurring_upsert", json!({ "input": input }))["id"])
+}
+fn post(env: &mut Env, rule: &str, occurrence: &str, date: &str) -> String {
+    let input = json!({
+        "ruleId": rule, "occurrenceDate": occurrence, "date": date, "amount": clp("12.000")
+    });
+    text(&env.ok("recurring_post", json!({ "input": input }))["id"])
+}
+fn next_date(env: &mut Env) -> String {
+    text(&env.ok("recurring_list", json!({}))[0]["nextDate"])
+}
+
 /// AC10 (DEC-524 point 3): one save unshares an expense and makes it a refund, unless a friend
 /// already paid their part back.
 #[test]
@@ -647,6 +714,26 @@ fn ac10_a_shared_expense_becomes_a_refund_in_one_save_unless_a_friend_paid_back(
         [(&kept[0].0, 8_000), (&kept[2].0, -8_000)]
     );
     assert_eq!(env.balance(&mine), before_sharing + 8_000);
+
+    // Shared between the two members: no "Por cobrar" leg, only shares.
+    let members = env.ok("app_bootstrap", json!({}))["members"].clone();
+    let parts: Vec<Value> = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| json!({ "memberId": m["id"] }))
+        .collect();
+    let ours = env.create_id(with(
+        &expense(&mine, "6.000"),
+        "split",
+        json!({ "mode": "equal", "parts": parts }),
+    ));
+    let shares =
+        format!("SELECT count(*) FROM entry_share WHERE deleted = 0 AND entry_id = '{ours}'");
+    assert_eq!(env.int(&shares), 2);
+    let d = env.update(&ours, refund(&mine, "6.000"));
+    assert_eq!((&d["kind"], &d["split"]), (&json!("refund"), &Value::Null));
+    assert_eq!(env.int(&shares), 0);
 
     let before = env.state();
     let e = env.err(
@@ -682,26 +769,28 @@ fn ac12_detection_ignores_refunds_and_still_finds_bills() {
     let mut env = Env::new("ac12");
     let checking = env.checking.clone();
     for month in ["2026-09", "2026-10", "2026-11"] {
-        for (kind, description) in [("refund", "Reembolso isapre"), ("expense", "Plan isapre")] {
-            let mut tx = category_tx(
-                kind,
-                &checking,
-                &clothes(),
-                "20.000",
-                &format!("{month}-05"),
-            );
+        for (kind, category, description) in [
+            ("refund", clothes(), "Reembolso isapre"),
+            ("expense", clothes(), "Plan isapre"),
+            ("income", salary(), "Sueldo prueba"),
+        ] {
+            let mut tx = category_tx(kind, &checking, &category, "20.000", &format!("{month}-05"));
             tx["description"] = json!(description);
             env.create(tx);
         }
     }
     let found = env.ok("recurring_detect", json!({ "query": {} }));
-    let found: Vec<_> = found
+    let mut found: Vec<_> = found
         .as_array()
         .unwrap()
         .iter()
         .map(|s| (text(&s["description"]).to_lowercase(), s["count"].clone()))
         .collect();
-    assert_eq!(found, vec![("plan isapre".to_owned(), json!(3))]);
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        found,
+        ["plan isapre", "sueldo prueba"].map(|d| (d.to_owned(), json!(3)))
+    );
 }
 
 // ───────────────────────────── Refusals ─────────────────────────────
@@ -767,6 +856,29 @@ fn ac15_a_refund_takes_a_live_expense_category() {
     let d = env.update(&id, text_only);
     assert_eq!(d["description"], "Bencina devuelta");
     assert_eq!(d["kind"], "refund");
+}
+
+/// AC15 on an edit that changes nothing but the type: an income and a refund have the same legs,
+/// so only the category's kind tells them apart.
+#[test]
+fn ac15_an_edit_of_only_the_type_still_needs_the_right_category() {
+    let mut env = Env::new("ac15-type");
+    let checking = env.checking.clone();
+    let rule = monthly(&mut env, "income", &checking, &salary());
+    let pay = post(&mut env, &rule, "2026-10-05", "2026-10-05");
+    let returned = env.create_id(refund(&checking, "12.000"));
+    let before = env.state();
+    for (id, kind, category) in [(&pay, "refund", salary()), (&returned, "income", clothes())] {
+        let date = text(&env.get(id)["date"]);
+        let input = category_tx(kind, &checking, &category, "12.000", &date);
+        let e = env.err("tx_update", json!({ "id": id, "input": input }));
+        assert_eq!(e.code, ErrorCode::Validation, "{kind}: {e}");
+        assert_eq!(
+            reason(&e, "categoryId").as_deref(),
+            Some("errors.field.wrongKind")
+        );
+    }
+    assert_eq!(env.state(), before);
 }
 
 /// AC16.
