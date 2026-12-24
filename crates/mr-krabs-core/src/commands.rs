@@ -751,7 +751,7 @@ mod tests {
     /// writing; without them M1/M2/M4 behaviour is unchanged, and the new output fields read
     /// as empty.
     #[test]
-    fn m3_fields_on_existing_commands_answer_not_implemented() {
+    fn m3_fields_on_existing_commands_refuse_unknown_members_without_writing() {
         let mut app = household_app();
         let account = checking_account(&mut app);
         let food = crate::seed::seed_id("expense.food.supermarket");
@@ -810,6 +810,19 @@ mod tests {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
             // The unknown, non-UUID ids (`m1`, `nope`) are refused as VALIDATION (F32).
             assert_eq!(e.code, ErrorCode::Validation, "{name} {args}: {e}");
+            if name == "recurring_upsert" {
+                // The rule's refusal is its split's (R1 F12), not some other field's.
+                let fields = e
+                    .fields
+                    .as_ref()
+                    .map(|f| f.keys().cloned().collect::<Vec<_>>());
+                assert!(
+                    fields
+                        .as_ref()
+                        .is_some_and(|f| f.iter().any(|k| k.starts_with("split"))),
+                    "{name}: {fields:?}"
+                );
+            }
         }
         assert_eq!(m3_row_counts(&app), before);
 
