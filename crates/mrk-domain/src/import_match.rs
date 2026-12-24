@@ -4,7 +4,7 @@
 //!
 //! Types that hold a file's text or an amount have no `Debug`: neither may reach a log (DEC-504).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use mrk_money::{CurrencyCode, Money};
 
@@ -117,9 +117,11 @@ pub enum EntryType {
 pub struct RecordedSide {
     pub account_id: String,
     pub amount: Money,
-    /// Another line already accounts for it: one of an earlier statement, or one under review
-    /// that was already imported.
+    /// A line of an earlier statement already accounts for it.
     pub is_used: bool,
+    /// The reviews with a line that was already imported and stands for it: for their other lines
+    /// it is used too.
+    pub used_in: BTreeSet<String>,
 }
 
 /// A category leg.
@@ -379,8 +381,11 @@ impl Review<'_> {
     fn matches(&self) -> Vec<LineMatch> {
         let mut found: Vec<Vec<Found>> = (0..self.lines.len()).map(|i| self.find(i)).collect();
         let winners = self.winners(&found);
+        let explained: Vec<Vec<usize>> = (0..self.lines.len())
+            .map(|i| self.explained_sides(i, &found, &winners))
+            .collect();
         for (i, all) in found.iter_mut().enumerate() {
-            self.drop_explained_sides(i, all, &winners);
+            all.retain(|f| !matches!(f.what, What::Staged(s) if explained[i].contains(&s)));
             all.truncate(MAX_CANDIDATES);
             // Only a line that is nothing else can pay an item (N-508).
             let l = self.lines[i];
@@ -410,16 +415,24 @@ impl Review<'_> {
     }
 
     /// Everything line `i` may already be, best first: a cuota and nothing else, or recorded, then
-    /// staged, then to convert.
+    /// staged, then to convert. A row that the user paired with it is always there.
     fn find(&self, i: usize) -> Vec<Found> {
         let l = self.lines[i];
         let has_file = |a: &AccountFacts| !a.is_app_owned;
         if l.is_skipped() || !self.accounts.get(&l.account_id).is_some_and(has_file) {
             return Vec::new();
         }
+        let staged = |s: usize| Found {
+            what: What::Staged(s),
+            score: None,
+            taken: self.staged_taken(l, s),
+        };
+        let sides = self.index.staged(l);
+        let paired = sides.iter().filter(|s| self.holds(**s, l));
+        let paired = paired.map(|s| staged(*s));
         let cuotas = self.find_cuotas(i);
         if !cuotas.is_empty() {
-            return cuotas;
+            return cuotas.into_iter().chain(paired).collect();
         }
         let mut recorded: Vec<(i64, Found)> = self
             .index
@@ -432,23 +445,21 @@ impl Review<'_> {
                 };
                 (days, found)
             })
+            // More than 2 days away it could only be the late charge of a payment still open.
+            .filter(|(days, f)| *days <= DUPLICATE_DAYS || f.taken != Some(TakenBy::EarlierImport))
             .collect();
         // Both lists come by distance, date and id, and the sort keeps that order.
         recorded.sort_by_key(|(days, f)| (std::cmp::Reverse(f.score), *days));
         let recorded = recorded.into_iter().map(|(_, f)| f).take(MAX_CANDIDATES);
         if l.is_savings {
-            return recorded.collect();
+            return recorded.chain(paired).collect();
         }
-        let staged = self.index.staged(l).into_iter().map(|s| Found {
-            what: What::Staged(s),
-            score: None,
-            taken: self.staged_taken(l, s),
-        });
         let convertible = self.index.convertible(l).into_iter().map(|e| Found {
             what: What::Convertible(e),
             score: None,
             taken: self.choices.conversion(e, l).map(TakenBy::Row),
         });
+        let staged = sides.iter().map(|s| staged(*s));
         recorded.chain(staged).chain(convertible).collect()
     }
 
@@ -563,7 +574,9 @@ impl Review<'_> {
     }
 
     fn recorded_taken(&self, l: &Line, e: usize) -> Option<TakenBy> {
-        let used = |s: &RecordedSide| s.is_used && s.account_id == l.account_id;
+        let used = |s: &RecordedSide| {
+            s.account_id == l.account_id && (s.is_used || s.used_in.contains(&l.batch_id))
+        };
         if self.entries[e].sides.iter().any(used) {
             return Some(TakenBy::EarlierImport);
         }
@@ -586,7 +599,7 @@ impl Review<'_> {
         let mut best: HashMap<Slot<'_>, (i64, Option<usize>)> = HashMap::new();
         for (i, all) in found.iter().enumerate() {
             let l = self.lines[i];
-            if l.held.is_some() {
+            if l.held.is_some() || self.paired(l, all).next().is_some() {
                 continue;
             }
             for (what, rank) in self.wanted(i, all) {
@@ -622,25 +635,27 @@ impl Review<'_> {
         winners.get(&slot(what, self.lines[i])) == Some(&Some(i))
     }
 
-    /// A recorded transfer this line joins already says what its other side is, so a staged row
-    /// that can join it there is not one more match. One the user paired with this line stays.
-    fn drop_explained_sides(&self, i: usize, all: &mut Vec<Found>, winners: &Winners<'_>) {
-        let scored = all.partition_point(|f| f.score.is_some());
-        let joined = best(&all[..scored])
-            .filter(|e| self.takes(i, What::Recorded(*e), winners))
-            .filter(|e| self.entries[*e].is_transfer());
-        let is_explained = |s: usize| {
-            let other = self.lines[s];
-            joined.is_some_and(|e| {
-                let mut sides = self.entries[e].sides.iter();
-                sides.any(|side| side.account_id == other.account_id)
-                    && self.recorded_taken(other, e).is_none()
-            })
-        };
-        all.retain(|f| match f.what {
-            What::Staged(s) => self.holds(s, self.lines[i]) || !is_explained(s),
-            _ => true,
+    /// The staged rows that are not one more match for line `i`: it joins a recorded transfer
+    /// that already says what its other side is, and each of them can join it there. With a list
+    /// cut short, or a row that the user paired with this one, all stay.
+    fn explained_sides(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Vec<usize> {
+        let (scored, sides) = found[i].split_at(found[i].partition_point(|f| f.score.is_some()));
+        let staged = sides.iter().filter_map(|f| match f.what {
+            What::Staged(s) => Some(s),
+            _ => None,
         });
+        let is_whole = staged.clone().count() < MAX_CANDIDATES;
+        let transfer = self
+            .joined(i, scored, winners)
+            .filter(|e| is_whole && self.entries[*e].is_transfer());
+        let Some(e) = transfer else {
+            return Vec::new();
+        };
+        let can_join = |s: usize| {
+            let mut theirs = found[s].iter();
+            theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none())
+        };
+        staged.filter(|s| can_join(*s)).collect()
     }
 
     fn propose(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
@@ -648,20 +663,14 @@ impl Review<'_> {
         if l.is_skipped() {
             return Proposal::Skip;
         }
-        // The user already said on the other side that the two are one transfer.
-        let mut chosen = found[i].iter().filter_map(|f| match f.what {
-            What::Staged(s) if self.holds(s, l) && f.taken.is_none() => Some(s),
-            _ => None,
-        });
-        if let (Some(s), None) = (chosen.next(), chosen.next()) {
-            return self.transfer(s);
+        let mut paired = self.paired(l, &found[i]);
+        match (paired.next(), paired.next()) {
+            (Some(s), None) => return self.transfer(s),
+            (Some(_), Some(_)) => return CHOOSE,
+            _ => {}
         }
         let takes = |what| self.takes(i, what, winners);
-        // Each other's best match (DEC-524).
-        if let Some(e) = best(&found[i])
-            && found[i][0].score >= Some(MERGE_SCORE)
-            && takes(What::Recorded(e))
-        {
+        if let Some(e) = self.joined(i, &found[i], winners) {
             return Proposal::Merge {
                 entry_id: self.entries[e].id.clone(),
             };
@@ -686,6 +695,21 @@ impl Review<'_> {
             }
             _ => CHOOSE,
         }
+    }
+
+    /// The recorded transaction line `i` merges into: each other's best match (DEC-524).
+    fn joined(&self, i: usize, found: &[Found], winners: &Winners<'_>) -> Option<usize> {
+        let e = best(found)?;
+        let is_enough = found[0].score >= Some(MERGE_SCORE);
+        (is_enough && self.takes(i, What::Recorded(e), winners)).then_some(e)
+    }
+
+    /// The rows that the user already said, on the other side, are one transfer with this line.
+    fn paired<'f>(&'f self, l: &'f Line, found: &'f [Found]) -> impl Iterator<Item = usize> + 'f {
+        found.iter().filter_map(|f| match f.what {
+            What::Staged(s) if self.holds(s, l) && f.taken.is_none() => Some(s),
+            _ => None,
+        })
     }
 
     fn holds(&self, s: usize, l: &Line) -> bool {

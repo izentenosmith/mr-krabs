@@ -23,6 +23,8 @@ pub(super) struct Index<'a> {
     late: Sides<'a>,
     /// Until which day, by entry.
     last_days: Vec<i64>,
+    /// The most days any of them stays open.
+    longest: i64,
     convertible: Sides<'a>,
     staged: Sides<'a>,
     pub(super) line_words: Vec<Vec<String>>,
@@ -39,6 +41,8 @@ impl<'a> Index<'a> {
         let (mut recorded, mut late) = (Sides::new(), Sides::new());
         let (mut convertible, mut staged) = (Sides::new(), Sides::new());
         let last_days: Vec<i64> = entries.iter().map(|e| e.last_day()).collect();
+        let open = |i: usize, e: &RecordedEntry| last_days[i] - e.date.day_number();
+        let longest = (0..).zip(entries).map(|(i, e)| open(i, e)).max();
         let add = |to: &mut Sides<'a>, account: &'a str, amount: Money, date: Date, i| {
             if is_usable(account) {
                 let days = to.entry((amount.currency, amount.minor)).or_default();
@@ -54,7 +58,7 @@ impl<'a> Index<'a> {
         {
             for s in &e.sides {
                 add(&mut recorded, &s.account_id, s.amount, e.date, i);
-                if last_days[i] > e.date.day_number() + DUPLICATE_DAYS {
+                if open(i, e) > DUPLICATE_DAYS {
                     add(&mut late, &s.account_id, s.amount, e.date, i);
                 }
             }
@@ -75,6 +79,7 @@ impl<'a> Index<'a> {
         Self {
             recorded,
             late,
+            longest: longest.unwrap_or(0),
             last_days,
             convertible,
             staged,
@@ -92,6 +97,7 @@ impl<'a> Index<'a> {
             let in_time = days[..before]
                 .iter()
                 .rev()
+                .take_while(move |(d, _)| *d >= day - self.longest)
                 .filter(move |(_, e)| self.last_days[*e] >= day);
             let mut nearest: Vec<_> = in_time
                 .take(MAX_CANDIDATES)

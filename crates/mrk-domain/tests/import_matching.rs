@@ -1,15 +1,16 @@
 //! Matching rules of an import under review (REQ-506, REQ-507, REQ-508), through the domain's
 //! public functions. The same rules over a database are in `mr-krabs-core`'s `import_matching`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use mrk_domain::CategoryKind;
 use mrk_domain::card::CardDays;
 use mrk_domain::import_match::{
-    AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchInput, MatchTarget,
-    NotConvertible, PaidItem, Pending, Proposal, RecordedCategory, RecordedCuota, RecordedEntry,
-    RecordedSide, Seen, TakenBy, UnpaidItem, line_identities, match_lines, seen_before,
+    AccountFacts, EarlierLine, EntryType, Held, Line, LineMatch, MatchCandidate, MatchInput,
+    MatchTarget, NotConvertible, PaidItem, Pending, Proposal, RecordedCategory, RecordedCuota,
+    RecordedEntry, RecordedSide, Seen, TakenBy, UnpaidItem, line_identities, match_lines,
+    seen_before,
 };
 use mrk_domain::recurring::{Date, Expectation};
 use mrk_money::{Currency, Money};
@@ -97,6 +98,7 @@ fn side(account: &str, amount: i64) -> RecordedSide {
         account_id: account.into(),
         amount: clp(amount),
         is_used: false,
+        used_in: BTreeSet::new(),
     }
 }
 
@@ -536,6 +538,11 @@ fn ac11_converting_a_saved_expense_or_income_is_offered_and_never_preselected() 
         assert_eq!(targets(&m), [target]);
         assert_eq!((m.candidates[0].score, m.proposal), (None, choose()));
     }
+    // One with several categories, which the app can't record, is not one either.
+    let mut split = base();
+    split.categories = vec![split.categories[0].clone(), split.categories[0].clone()];
+    let m = only(line(CHECKING, 1, 12, "ABONO", -7_000), vec![split]);
+    assert_eq!(targets(&m), []);
     // A friend paying back is no expense or income: it is not offered.
     let settled = RecordedEntry {
         entry_type: EntryType::Settlement,
@@ -906,7 +913,7 @@ fn any_seeds(size: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Seed>> {
     let account = prop::sample::select(vec![CHECKING, SAVINGS, CARD]);
     let amount = prop::sample::select(vec![-100i64, 100, -200, 200]);
     let text = prop::sample::select(vec!["Almacén", "Almacén norte", "Pago", ""]);
-    prop::collection::vec((account, 8u32..14, text, amount, 0u8..10), size)
+    prop::collection::vec((account, 8u32..14, text, amount, 0u8..14), size)
 }
 
 fn lines_of(seeds: &[Seed]) -> Vec<Line> {
@@ -919,11 +926,24 @@ fn lines_of(seeds: &[Seed]) -> Vec<Line> {
             3 | 4 => l.installment = Some((2, 3)),
             5 => l.held = Some(Held::Installment("p0 2/3".into())),
             6 => l.held = Some(Held::Recurring("r0".into())),
+            // Another review of the same account.
+            8..=10 => l.batch_id += " again",
+            11 => l.is_savings = true,
             _ => {}
         }
         l
     };
-    (1..).zip(seeds).map(build).collect()
+    let mut lines: Vec<Line> = (1..).zip(seeds).map(build).collect();
+    // The user paired some with a line that can be their other side.
+    for (i, seed) in seeds.iter().enumerate().filter(|(_, seed)| seed.4 > 11) {
+        let side = lines.iter().find(|o| {
+            o.account_id != seed.0
+                && o.amount == clp(-seed.3)
+                && o.date.days_until(day(seed.1)).abs() < 2
+        });
+        lines[i].held = side.map(|o| Held::Row(o.row_id.clone()));
+    }
+    lines
 }
 
 fn entries_of(seeds: &[Seed]) -> Vec<RecordedEntry> {
@@ -934,10 +954,12 @@ fn entries_of(seeds: &[Seed]) -> Vec<RecordedEntry> {
         } else {
             entry(&id, account, date, text, amount)
         };
-        RecordedEntry {
+        let mut e = RecordedEntry {
             paid: (extra % 2 == 0).then(|| paid(date, 4)),
             ..e
-        }
+        };
+        e.sides[0].is_used = extra == 9;
+        e
     };
     (0..).zip(seeds).map(build).collect()
 }
@@ -993,12 +1015,48 @@ proptest! {
 
         // One row per transaction side, cuota and item, and both sides of a transfer agree.
         let by_id: BTreeMap<_, _> = lines.iter().map(|l| (l.row_id.clone(), l)).collect();
-        let mut merged = std::collections::BTreeSet::new();
+        let mut merged = BTreeSet::new();
+        let is_paired = |id: &str| lines.iter().any(|l| l.held == Some(Held::Row(id.into())));
         for m in expected.values() {
             let l = by_id[&m.row_id];
+            // What the user chose is nobody else's.
+            for held in lines.iter().filter_map(|o| Some((o, o.held.as_ref()?))) {
+                let is_again = match (held.1, &m.proposal) {
+                    (Held::Entry(id), Some(Proposal::Merge { entry_id })) => {
+                        id == entry_id && held.0.account_id == l.account_id
+                    }
+                    (Held::Row(id), Some(Proposal::Transfer { row_id, .. })) => id == row_id,
+                    (Held::Installment(id), Some(Proposal::InstallmentKnown { installment_id })) => {
+                        id == installment_id
+                    }
+                    (Held::Recurring(id), Some(Proposal::Create { recurring_rule_id: Some(rule) })) => {
+                        id == rule
+                    }
+                    _ => false,
+                };
+                prop_assert!(!is_again);
+            }
+            // A row that the user paired from the other side is that transfer. Two choices
+            // that contradict each other are left to them.
+            let mut holders = lines.iter().filter(|o| o.held == Some(Held::Row(l.row_id.clone())));
+            if let (Some(o), None, None, None) = (holders.next(), holders.next(), &l.held, l.seen) {
+                if !is_paired(&o.row_id) {
+prop_assert_eq!(&m.proposal, &transfer_with(&o.account_id, &o.row_id));
+            }
+}
             match &m.proposal {
+                // Never new while it may be something else.
+                Some(
+                    Proposal::Create { recurring_rule_id: None } | Proposal::InstallmentPurchase,
+                ) => {
+                    let is_item = |c: &MatchCandidate| {
+                        matches!(c.target, MatchTarget::Recurring { .. })
+                    };
+                    prop_assert!(m.candidates.iter().all(is_item));
+                }
                 Some(Proposal::Merge { entry_id }) => {
-                    prop_assert!(merged.insert((entry_id.clone(), l.account_id.clone())));
+                    let place = (entry_id.clone(), l.account_id.clone(), l.batch_id.clone());
+                    prop_assert!(merged.insert(place));
                     // The first one, and by more than any other (DEC-524).
                     let first = &m.candidates[0];
                     let is_it = match &first.target {
@@ -1009,6 +1067,18 @@ proptest! {
                     prop_assert!(is_it && first.taken.is_none() && first.score >= Some(80));
                     let mut others = m.candidates[1..].iter();
                     prop_assert!(others.all(|c| c.score.is_some() && c.score < first.score));
+                    // And nobody else of its review scores as much for it.
+                    let is_rival = |o: &&LineMatch| {
+                        let other = by_id[&o.row_id];
+                        o.row_id != m.row_id
+                            && (&other.batch_id, &other.account_id) == (&l.batch_id, &l.account_id)
+                            && other.held.is_none()
+                            && !is_paired(&o.row_id)
+                    };
+                    for rival in expected.values().filter(is_rival) {
+                        let mut same = rival.candidates.iter().filter(|c| c.target == first.target);
+                        prop_assert!(same.all(|c| c.score < first.score));
+                    }
                 }
                 Some(Proposal::Transfer { account_id, row_id }) => {
                     prop_assert_eq!(&by_id[row_id].account_id, account_id);
@@ -1016,13 +1086,15 @@ proptest! {
                         account_id: l.account_id.clone(),
                         row_id: m.row_id.clone(),
                     };
-                    prop_assert_eq!(expected[row_id].proposal.clone(), Some(back));
+                    let is_theirs = by_id[row_id].held == Some(Held::Row(m.row_id.clone()));
+                    prop_assert!(is_theirs || expected[row_id].proposal == Some(back));
                 }
                 Some(
                     Proposal::InstallmentKnown { installment_id: id }
                     | Proposal::Create { recurring_rule_id: Some(id) },
                 ) => {
-                    prop_assert!(merged.insert((id.clone(), String::new())));
+                    let place = (id.clone(), String::new(), l.batch_id.clone());
+                    prop_assert!(merged.insert(place));
                     let taken = m.candidates.iter().any(|c| c.taken.is_some());
                     prop_assert!(!taken || m.candidates.len() > 1);
                 }
@@ -1425,4 +1497,231 @@ fn ac27_a_payment_of_a_recurring_item_can_match_until_2_days_after_its_window() 
     };
     let m = only(on(1, 7), vec![earlier, rent(3)]);
     assert_eq!(targets(&m), [duplicate("rent"), duplicate("earlier")]);
+}
+
+#[test]
+fn f24_f25_a_staged_side_is_explained_only_by_a_transfer_that_both_can_join() {
+    let sides = |out, back| {
+        vec![
+            traspaso(CHECKING, 1, out, -7_000),
+            traspaso(SAVINGS, 1, back, 7_000),
+        ]
+    };
+    let saved = |date, text| transfer("t", CHECKING, SAVINGS, date, text, 7_000);
+    let is_listed = |m: &LineMatch, id: &str| targets(m).contains(&staged(id));
+    // Too weak to merge, two days away or as a late payment: both sides still see each other.
+    let late = RecordedEntry {
+        paid: Some(paid(1, 10)),
+        ..saved(1, "Ahorro")
+    };
+    for t in [saved(6, "Ahorro"), late] {
+        let m = run(sides(8, 8), vec![t]);
+        assert!(is_listed(&m["checking-1"], "savings-1"));
+        assert!(is_listed(&m["savings-1"], "checking-1"));
+        assert_eq!(m["checking-1"].proposal, choose());
+    }
+    // The other side is 3 days from the transfer: it can't be explained by it.
+    let m = run(sides(12, 13), vec![saved(10, "Traspaso")]);
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert!(is_listed(&m["checking-1"], "savings-1"));
+    // Near enough for both, each joins its side.
+    let m = run(sides(11, 12), vec![saved(10, "Traspaso")]);
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+    assert_eq!(m["savings-1"].proposal, merge("t"));
+}
+
+#[test]
+fn f26_a_list_of_staged_rows_cut_short_hides_none() {
+    let mut lines: Vec<_> = (1..=21).map(|n| traspaso(SAVINGS, n, 10, 7_000)).collect();
+    lines.push(traspaso(CHECKING, 1, 10, -7_000));
+    let t = transfer("t", CHECKING, SAVINGS, 10, "Traspaso", 7_000);
+    let m = run(lines, vec![t]);
+    assert_eq!(m["checking-1"].proposal, choose());
+}
+
+#[test]
+fn f27_f28_a_row_the_user_paired_is_that_transfer_whatever_else_it_fits() {
+    let holds = |l: Line, row: &str| Line {
+        held: Some(Held::Row(row.into())),
+        ..l
+    };
+    // A workbook's savings row.
+    let label = Line {
+        is_savings: true,
+        ..traspaso(CHECKING, 1, 8, -7_000)
+    };
+    let back = holds(traspaso(SAVINGS, 1, 8, 7_000), "checking-1");
+    let m = run(vec![label, back], vec![]);
+    assert_eq!(
+        m["checking-1"].proposal,
+        transfer_with(SAVINGS, "savings-1")
+    );
+    assert_eq!(targets(&m["checking-1"]), [staged("savings-1")]);
+    // A line with the numbers of a recorded cuota.
+    let pay = |row| holds(line(CHECKING, row, 5, "PAGO", 5_000), "card-1");
+    let sofa = || vec![cuota("sofa", 2, 6, "Sofá")];
+    let l = || cuota_line(1, 2, 6, "SOFÁ");
+    let m = run_with(vec![l(), pay(1)], vec![], sofa(), vec![]);
+    assert_eq!(m["card-1"].proposal, transfer_with(CHECKING, "checking-1"));
+    // Paired with two rows, it is the user's to decide.
+    let m = run_with(vec![l(), pay(1), pay(2)], vec![], sofa(), vec![]);
+    assert_eq!(m["card-1"].proposal, choose());
+    // It leaves the recorded transaction to the next line.
+    let bus = |row, date| line(CHECKING, row, date, "BUS", -5_000);
+    let back = holds(line(SAVINGS, 1, 9, "ABONO", 5_000), "checking-1");
+    let m = run(
+        vec![bus(1, 10), bus(2, 11), back],
+        vec![entry("e", CHECKING, 10, "Bus", -5_000)],
+    );
+    assert_eq!(
+        m["checking-1"].proposal,
+        transfer_with(SAVINGS, "savings-1")
+    );
+    assert_eq!(m["checking-2"].proposal, merge("e"));
+}
+
+#[test]
+fn f30_a_payment_an_earlier_statement_used_is_not_a_late_match() {
+    let gym = || UnpaidItem {
+        window_days: 5,
+        ..item("gym", "Gimnasio", Some(Expectation::Exact(9_000)))
+    };
+    let last_week = |is_used| {
+        let mut e = entry("e", CHECKING, 3, "Gimnasio", -9_000);
+        e.paid = Some(paid(3, 5));
+        e.sides[0].is_used = is_used;
+        e
+    };
+    let run = |date, e| {
+        let l = line(CHECKING, 1, date, "GIMNASIO", -9_000);
+        run_with(vec![l], vec![e], vec![], vec![gym()])["checking-1"].clone()
+    };
+    assert_eq!(run(10, last_week(true)).proposal, pays("gym"));
+    // Not used yet, it may be this line's.
+    assert_eq!(run(10, last_week(false)).proposal, choose());
+    // Within 2 days it is a duplicate like any other, also when used.
+    assert_eq!(run(5, last_week(true)).proposal, choose());
+}
+
+#[test]
+fn f32_a_transaction_used_in_a_review_is_free_in_the_others() {
+    let mut e = entry("e", CHECKING, 10, "Bus", -800);
+    e.sides[0].used_in = BTreeSet::from(["checking-file".into()]);
+    let here = line(CHECKING, 1, 10, "BUS", -800);
+    let there = Line {
+        batch_id: "other".into(),
+        ..line(CHECKING, 2, 10, "BUS", -800)
+    };
+    let m = run(vec![here, there], vec![e]);
+    assert_eq!(
+        m["checking-1"].candidates[0].taken,
+        Some(TakenBy::EarlierImport)
+    );
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert_eq!(m["checking-2"].proposal, merge("e"));
+}
+
+/// F41: rules that no test missed when they were taken out.
+#[test]
+fn f41_a_cuota_or_card_credit_never_pays_an_item() {
+    let of = |amount: i64| UnpaidItem {
+        account_id: CARD.into(),
+        is_income: amount > 0,
+        due: day(5),
+        ..item("x", "Sofá", Some(Expectation::Exact(5_000)))
+    };
+    let run = |l: Line| {
+        let items = vec![of(l.amount.minor)];
+        run_with(vec![l], vec![], vec![], items)["card-1"]
+            .proposal
+            .clone()
+    };
+    let asks = |what| Some(Proposal::Pending(what));
+    assert_eq!(
+        run(cuota_line(1, 4, 12, "SOFÁ")),
+        asks(Pending::ChooseInstallment)
+    );
+    assert_eq!(
+        run(cuota_line(1, 1, 3, "SOFÁ")),
+        Some(Proposal::InstallmentPurchase)
+    );
+    assert_eq!(
+        run(line(CARD, 1, 5, "SOFÁ", 5_000)),
+        asks(Pending::AccountMissing)
+    );
+}
+
+#[test]
+fn f41_a_recurring_transfer_charged_late_is_found_on_both_sides() {
+    let t = RecordedEntry {
+        paid: Some(paid(5, 3)),
+        ..transfer("t", CHECKING, CARD, 3, "Pago tarjeta", 7_000)
+    };
+    let found = MatchTarget::RecordedTransfer {
+        entry_id: "t".into(),
+    };
+    for l in [
+        traspaso(CARD, 1, 9, 7_000),
+        traspaso(CHECKING, 1, 9, -7_000),
+    ] {
+        let m = only(l, vec![t.clone()]);
+        assert_eq!((targets(&m), m.proposal), (vec![found.clone()], choose()));
+    }
+}
+
+#[test]
+fn f41_two_cuotas_that_share_a_word_are_left_to_the_user() {
+    let twins = vec![cuota("a", 2, 6, "Sofá"), cuota("b", 2, 6, "Sofá")];
+    let m = run_with(vec![cuota_line(1, 2, 6, "SOFÁ")], vec![], twins, vec![]);
+    assert_eq!(m["card-1"].proposal, choose());
+}
+
+#[test]
+fn f41_a_row_held_by_the_user_says_by_which() {
+    let mut out = traspaso(CHECKING, 1, 12, -7_000);
+    out.held = Some(Held::Row("savings-1".into()));
+    let lines = vec![
+        out,
+        traspaso(CHECKING, 2, 12, -7_000),
+        traspaso(SAVINGS, 1, 12, 7_000),
+    ];
+    let m = run(lines, vec![]);
+    let holder = Some(TakenBy::Row("checking-1".into()));
+    assert_eq!(m["checking-2"].candidates[0].taken, holder);
+}
+
+#[test]
+fn f41_automatic_proposals_stay_in_their_review() {
+    let again = Line {
+        batch_id: "again".into(),
+        ..line(CHECKING, 2, 10, "BUS", -800)
+    };
+    let lines = vec![line(CHECKING, 1, 10, "BUS", -800), again];
+    let m = run(lines, vec![entry("e", CHECKING, 10, "Bus", -800)]);
+    assert_eq!(m["checking-1"].proposal, merge("e"));
+    assert_eq!(m["checking-2"].proposal, merge("e"));
+}
+
+#[test]
+fn f41_seventy_nine_is_not_enough() {
+    // 1 day apart: 50 + 20, plus 20 for each word in common out of 11, 5 of them.
+    let words = "uno dos tres cuatro cinco";
+    let of = |rest: &str| format!("{words} {rest}");
+    let l = line(CHECKING, 1, 10, &of("aaa bbb ccc ddd eee fff"), -800);
+    let e = entry("e", CHECKING, 11, &of("ggg hhh iii jjj kkk lll"), -800);
+    let m = only(l, vec![e]);
+    assert_eq!((m.candidates[0].score, m.proposal), (Some(79), choose()));
+}
+
+#[test]
+fn f41_a_line_that_lost_the_transfer_still_lists_its_other_side() {
+    let t = transfer("t", CHECKING, SAVINGS, 10, "Traspaso", 7_000);
+    let lines = vec![
+        traspaso(CHECKING, 1, 10, -7_000),
+        traspaso(CHECKING, 2, 11, -7_000),
+        traspaso(SAVINGS, 1, 10, 7_000),
+    ];
+    let m = run(lines, vec![t]);
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+    assert!(targets(&m["checking-2"]).contains(&staged("savings-1")));
 }
