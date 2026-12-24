@@ -18,6 +18,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { launchBanner } from "@/features/recurring/bannerState";
+import { leafWith, stubCut } from "@/test/cutText";
 import { expectNoAxeViolations } from "@/test/axe";
 
 import { account, afterTurns, renderApp } from "./harness";
@@ -320,6 +321,16 @@ describe("AC17: Compartir only where a rule can be shared", () => {
     expect(personRow(dialog, "Ana Prueba")).toBeInTheDocument();
     expect(within(parts(dialog)).queryByRole("group", { name: "Pedro Prueba" })).not.toBeInTheDocument();
     expect(within(parts(dialog)).getByRole("button", { name: "Agregar a alguien" })).toBeInTheDocument();
+    // R1 F20: and it saves me plus the friend.
+    fireEvent.click(within(parts(dialog)).getByRole("button", { name: "Agregar a alguien" }));
+    const name = await afterTurns(() => within(parts(dialog)).getByRole("combobox", { name: "Nombre" }));
+    fireEvent.change(name, { target: { value: "Carla Prueba" } });
+    save(dialog);
+    await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
+    expect(sentInput().split).toEqual({
+      mode: "equal",
+      parts: [{ memberId: "m-1" }, { newParticipantName: "Carla Prueba" }],
+    });
   });
 });
 
@@ -375,6 +386,24 @@ describe("AC20 (DEC-263): Registrar a shared rule shows its weights", () => {
   });
 });
 
+describe("AC20 (DEC-247): friends, member dots and cut names on the weights line", () => {
+  const cut = stubCut();
+
+  it("names a friend, marks members with their dot, and shows a cut name in a tooltip", async () => {
+    cut.add("Javiera Prueba");
+    await page();
+    const card = screen.getByRole("region", { name: "Desde la última vez" });
+    const water = (await afterTurns(() => within(card).getByText("Agua · Gasto fijo"))).closest("li")!;
+    fireEvent.click(within(water).getByRole("button", { name: "Registrar" }));
+    const dialog = await screen.findByRole("dialog", { name: /Registrar Agua/ });
+    const line = within(dialog).getByText(/Se reparte:/).closest("p")!;
+    expect(line).toHaveTextContent("Javiera Prueba 33,3 %");
+    expect(line.querySelectorAll("span[aria-hidden].rounded-full")).toHaveLength(2);
+    fireEvent.mouseOver(leafWith("Javiera Prueba", line));
+    expect(await screen.findByRole("tooltip", { name: "Javiera Prueba" })).toBeInTheDocument();
+  });
+});
+
 describe("AC21: axe with Compartir on, in both modes", () => {
   it("has no violations in Partes iguales and in Porcentaje", async () => {
     await page();
@@ -399,6 +428,14 @@ describe("Journey: create a shared rule and reopen it", () => {
     });
     save(dialog);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // R1 F5: what was sent, not only what the fake answers.
+    expect(sentInput().split).toEqual({
+      mode: "percent",
+      parts: [
+        { memberId: "m-1", value: "33,33" },
+        { memberId: "m-2", value: "66,67" },
+      ],
+    });
     const reopened = await openEditor("Gas");
     expect(within(personRow(reopened, "Pedro Prueba")).getByRole("textbox", { name: "Porcentaje" })).toHaveValue("66,67");
     fireEvent.click(within(reopened).getByRole("button", { name: "Cancelar" }));
