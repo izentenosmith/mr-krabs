@@ -228,26 +228,32 @@ pub fn rule_weights(
         .collect()
 }
 
-/// Weights that are exactly what Partes iguales makes of 10 000 basis points when `payer` pays:
-/// `allocate` over equal weights, the payer first (3 334 / 3 333 / 3 333 with the payer's extra
+/// Weights that are what Partes iguales makes of 10 000 basis points when `payer` pays, in any
+/// order: each person holds ⌊10 000 / n⌋ or one point more, the extra points number the
+/// remainder, and the payer holds one of them (3 334 / 3 333 / 3 333 with the payer's extra
 /// point). Such a rule reads back as Partes iguales and posts as one (DEC-264); the same points
-/// with the extra on someone else are a typed Porcentaje. With no payer (the account no longer
-/// has an owner) nothing is equal.
+/// with the payer's extra on someone else are a typed Porcentaje. The order rows are stored in
+/// never matters (R1 F7). With no payer (the account no longer has an owner) nothing is equal.
 pub fn is_equal_weights(payer: Option<&str>, weights: &[(Participant, u32)]) -> bool {
     let Some(payer) = payer else {
         return false;
     };
-    if weights.is_empty() {
+    let Ok(n) = i64::try_from(weights.len()) else {
+        return false;
+    };
+    if n == 0 {
         return false;
     }
-    let people: Vec<&Participant> = weights.iter().map(|(p, _)| p).collect();
-    let points = Money::new(FULL_BP, mrk_money::Currency::CLP.code);
-    allocate_payer_first(points, payer, &people, &vec![1; people.len()]).is_ok_and(|equal| {
-        equal
-            .iter()
-            .zip(weights)
-            .all(|(e, (_, w))| e.minor == i64::from(*w))
-    })
+    let (base, extra) = (FULL_BP / n, FULL_BP % n);
+    let holds_extra = |w: u32| i64::from(w) == base + 1;
+    let all_even = weights
+        .iter()
+        .all(|(_, w)| i64::from(*w) == base || holds_extra(*w));
+    let extras = weights.iter().filter(|(_, w)| holds_extra(*w)).count();
+    let payer_extra = weights
+        .iter()
+        .any(|(p, w)| matches!(p, Participant::Member(id) if id == payer) && holds_extra(*w));
+    all_even && i64::try_from(extras).is_ok_and(|e| e == extra) && (extra == 0 || payer_extra)
 }
 
 /// The split an occurrence of a rule posts over its confirmed amount (DEC-202 Q8, DEC-264):
@@ -782,6 +788,47 @@ mod tests {
         assert!(!is_equal_weights(Some("me"), &[]));
     }
 
+    /// R1 F7: with several extra points (n = 6), any order of the same people is equal, as long
+    /// as the payer holds one; rows stored in another order than they were split in read back
+    /// the same.
+    #[test]
+    fn equal_weights_do_not_depend_on_the_stored_order() {
+        let six = |ws: [u32; 6]| {
+            ["me", "b", "f1", "f2", "f3", "f4"]
+                .iter()
+                .zip(ws)
+                .map(|(id, w)| {
+                    let who = if id.starts_with('f') {
+                        ext(id)
+                    } else {
+                        member(id)
+                    };
+                    (who, w)
+                })
+                .collect::<Vec<_>>()
+        };
+        // As Partes iguales splits [me, b, f1..f4]: me, b, f1, f2 hold 1 667.
+        assert!(is_equal_weights(
+            Some("me"),
+            &six([1_667, 1_667, 1_667, 1_667, 1_666, 1_666])
+        ));
+        // The same split read back in another order ([me, f1..f4, b]).
+        let mut stored = six([1_667, 1_667, 1_667, 1_667, 1_666, 1_666]);
+        let b = stored.remove(1);
+        stored.push(b);
+        assert!(is_equal_weights(Some("me"), &stored));
+        // The payer without an extra point is a typed Porcentaje.
+        assert!(!is_equal_weights(
+            Some("me"),
+            &six([1_666, 1_667, 1_667, 1_667, 1_667, 1_666])
+        ));
+        // One extra point too many is not even.
+        assert!(!is_equal_weights(
+            Some("me"),
+            &six([1_667, 1_667, 1_667, 1_667, 1_667, 1_665])
+        ));
+    }
+
     /// DEC-264: equal weights post equal parts; others post their percentages.
     #[test]
     fn weights_input_posts_equal_weights_as_equal_parts() {
@@ -1085,20 +1132,26 @@ mod tests {
             } else {
                 SplitInput::Percent(vec![(member("me"), a), (member("b"), b), (ext("f"), f)])
             };
-            let Ok(weights) = rule_weights("me", &two(), &input) else {
-                return Ok(());
-            };
+            // The generated weights are always valid: a refusal here is a bug (R1 F4).
+            let weights = rule_weights("me", &two(), &input);
+            prop_assert!(weights.is_ok(), "rule_weights refused {:?}: {:?}", input, weights);
+            let weights = weights.unwrap();
             prop_assert_eq!(weights.iter().map(|(_, w)| i64::from(*w)).sum::<i64>(), 10_000);
             let posted = split(clp(total), "me", &two(), &weights_input(Some("me"), weights.clone()));
-            let Ok(posted) = posted else {
-                // A friend's part of a tiny amount may round to zero: refused, never wrong.
-                return Ok(());
+            let posted = match posted {
+                Ok(posted) => posted,
+                // A friend's part of a tiny amount may round to zero: refused, never wrong
+                // (N-205). Any other refusal is a bug.
+                Err(ShareError::ExternalZero(_)) => return Ok(()),
+                Err(e) => return Err(TestCaseError::fail(format!("refused: {e:?}"))),
             };
             let amounts: Vec<i64> = posted.shares.iter().map(|s| s.amount.minor).collect();
             prop_assert_eq!(amounts.iter().sum::<i64>(), total);
             if equal {
                 let (max, min) = (amounts.iter().max().unwrap(), amounts.iter().min().unwrap());
                 prop_assert!(max - min <= 1);
+                // The payer ("me", first) holds the extra unit when there is one.
+                prop_assert_eq!(amounts[0], *max);
             } else {
                 let points: Vec<u64> = weights.iter().map(|(_, w)| u64::from(*w)).collect();
                 let want: Vec<i64> =

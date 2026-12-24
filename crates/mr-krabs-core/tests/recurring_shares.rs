@@ -1024,3 +1024,36 @@ fn ac14_recurring_upsert_with_split_is_implemented() {
         Err(e) => panic!("recurring_upsert with split failed: {e} {:?}", e.fields),
     }
 }
+
+/// F7: an equal rule reads back `equal` whatever order its rows were stored in: six people,
+/// a member dropped and added back (stored last, split second).
+#[test]
+fn f7_an_equal_rule_stays_equal_after_a_member_is_dropped_and_added_back() {
+    let mut env = Env::new("f7");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let card = env.mine("Mi cuenta");
+    let names = ["Fa", "Fb", "Fc", "Fd"];
+    let mut parts = vec![m(&me), m(&partner)];
+    parts.extend(names.iter().map(|n| friend(n)));
+    let rule = env.upsert(bill(&card, Some(equal(parts))));
+    let id = id_of(&rule);
+    assert_eq!(rule["split"]["mode"], "equal", "{rule}");
+    let friends: Vec<String> = rule["split"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["participantId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(friends.len(), 4);
+    let without: Vec<Value> = std::iter::once(m(&me))
+        .chain(friends.iter().map(|f| p(f)))
+        .collect();
+    env.upsert(with_id(bill(&card, Some(equal(without))), &id));
+    let back: Vec<Value> = [m(&me), m(&partner)]
+        .into_iter()
+        .chain(friends.iter().map(|f| p(f)))
+        .collect();
+    let listed = env.upsert(with_id(bill(&card, Some(equal(back))), &id));
+    assert_eq!(listed["split"]["mode"], "equal", "{listed}");
+    assert_eq!(env.list_rule(&id)["split"]["mode"], "equal");
+}
