@@ -1382,8 +1382,8 @@ fn replace_shares(
     Ok(())
 }
 
-/// `tx_create` and `tx_update` route the M4 types to their own paths before checking.
-const UNCHECKED_M4: &str = "an M4 transaction type reached check_input";
+/// `tx_create` and `tx_update` route these types to their own paths before checking.
+const OWN_PATH: &str = "a transaction type with its own path reached check_input";
 
 /// Checks the header and amount, then expands the input into its legs.
 pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
@@ -1393,7 +1393,7 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
         NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
-            return Err(ApiError::internal(UNCHECKED_M4));
+            return Err(ApiError::internal(OWN_PATH));
         }
     };
     let mut f = Fields::default();
@@ -1424,7 +1424,7 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             amount,
         },
         NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
-            return Err(ApiError::internal(UNCHECKED_M4));
+            return Err(ApiError::internal(OWN_PATH));
         }
     };
     Ok(Checked {
