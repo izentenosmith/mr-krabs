@@ -1462,9 +1462,26 @@ describe("X-214: a cut member name in a split row shows a tooltip; the payer mar
     await pause(20);
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Tab" });
-    act(() => within(row).getByRole("checkbox", { name: "Participa" }).focus());
+    act(() => within(row).getByRole("checkbox", { name: `Participa: ${long}` }).focus());
     await pause(20);
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("AC5 (DEC-276, N-210): the row's checkbox and value field name the member in full", async () => {
+    api.app.bootstrap.mockResolvedValue(boot([{ ...ana, displayName: long }, pedro]));
+    cut.add(long);
+    renderPage();
+    const d = await sharedExpense();
+    const row = parts(d).getByRole("group", { name: long });
+    expect(within(row).getByRole("checkbox")).toHaveAccessibleName(`Participa: ${long}`);
+    fireEvent.click(mode(d, "Porcentaje"));
+    expect(await within(parts(d).getByRole("group", { name: long })).findByRole("textbox")).toHaveAccessibleName(
+      `Porcentaje de ${long}`,
+    );
+    fireEvent.click(mode(d, "Montos fijos"));
+    expect(await within(parts(d).getByRole("group", { name: long })).findByRole("textbox")).toHaveAccessibleName(
+      `Monto de ${long}`,
+    );
   });
 
   it("AC5 edge: a member name that fits shows none", async () => {
