@@ -156,7 +156,10 @@ impl Env {
     }
     /// Posts the rule's next occurrence with `amount` (es-CL text, CLP); answers the entry.
     fn post_next(&mut self, rule: &str, amount: &str) -> Value {
-        let next = self.list_rule(rule)["nextDate"].as_str().unwrap().to_owned();
+        let next = self.list_rule(rule)["nextDate"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         self.ok(
             "recurring_post",
             json!({ "input": { "ruleId": rule, "occurrenceDate": next, "amount": clp(amount) } }),
@@ -409,7 +412,16 @@ fn ac02_posted_shares_are_exact_for_any_weights_and_amount() {
         (1234, 5678, 3088),
         (6667, 1, 3332),
     ];
-    let amounts = ["1", "2", "3", "7", "999", "100.001", "1.000.000", "123.456.789"];
+    let amounts = [
+        "1",
+        "2",
+        "3",
+        "7",
+        "999",
+        "100.001",
+        "1.000.000",
+        "123.456.789",
+    ];
     let first = env.upsert(bill(
         &card,
         Some(percent(vec![
@@ -451,7 +463,10 @@ fn ac02_posted_shares_are_exact_for_any_weights_and_amount() {
             let want = expected(total, &people);
             let got_nonzero: Vec<_> = got.iter().filter(|(_, a)| *a != 0).cloned().collect();
             let want_nonzero: Vec<_> = want.iter().filter(|(_, a)| *a != 0).cloned().collect();
-            assert_eq!(got_nonzero, want_nonzero, "weights {a}/{b}/{c} amount {amount}");
+            assert_eq!(
+                got_nonzero, want_nonzero,
+                "weights {a}/{b}/{c} amount {amount}"
+            );
             people.clear();
         }
     }
@@ -478,10 +493,7 @@ fn ac03_an_equal_rule_stores_payer_first_weights_and_posts_equal_parts() {
         .into_iter()
         .map(|(w, b, _)| (w, b))
         .collect();
-    assert_eq!(
-        bp,
-        pairs(&[(&me, 3333), (&partner, 3334), (&eli, 3333)])
-    );
+    assert_eq!(bp, pairs(&[(&me, 3333), (&partner, 3334), (&eli, 3333)]));
     let entry = id_of(&env.post_next(&id, "1.000.000"));
     let detail = env.get(&entry);
     assert_eq!(
@@ -558,7 +570,11 @@ fn ac05_an_edit_replaces_the_split() {
     // Unchanged re-save: no recurring_rule_share change-log row.
     let before = env.share_log_rows();
     env.upsert(with_id(bill(&card, Some(three)), &id));
-    assert_eq!(env.share_log_rows(), before, "an unchanged split was re-logged");
+    assert_eq!(
+        env.share_log_rows(),
+        before,
+        "an unchanged split was re-logged"
+    );
 
     // Drop the friend, change the weights: two live rows, updated in place.
     let kept_ids = env.texts(&format!(
@@ -568,7 +584,10 @@ fn ac05_an_edit_replaces_the_split() {
     env.upsert(with_id(
         bill(
             &card,
-            Some(percent(vec![valued(m(&me), "60"), valued(m(&partner), "40")])),
+            Some(percent(vec![
+                valued(m(&me), "60"),
+                valued(m(&partner), "40"),
+            ])),
         ),
         &id,
     ));
@@ -661,14 +680,23 @@ fn ac07_share_writes_are_change_logged_at_the_rules_visibility() {
     env.upsert(with_id(
         bill(
             &open,
-            Some(percent(vec![valued(m(&me), "80"), valued(m(&partner), "20")])),
+            Some(percent(vec![
+                valued(m(&me), "80"),
+                valued(m(&partner), "20"),
+            ])),
         ),
         &shown,
     ));
-    assert!(env.share_log_rows() >= before + 2, "weight updates not logged");
+    assert!(
+        env.share_log_rows() >= before + 2,
+        "weight updates not logged"
+    );
     let before = env.share_log_rows();
     env.upsert(with_id(bill(&open, None), &shown));
-    assert!(env.share_log_rows() >= before + 2, "share deletes not logged");
+    assert!(
+        env.share_log_rows() >= before + 2,
+        "share deletes not logged"
+    );
 }
 
 /// AC8: a split on an income or transfer rule, or on a household account, is refused.
@@ -788,10 +816,7 @@ fn ac11_post_is_refused_when_the_account_no_longer_qualifies() {
     let mut env = Env::new("ac11");
     let (me, partner) = (env.me.clone(), env.partner.clone());
     let card = env.mine("Mi cuenta");
-    let id = id_of(&env.upsert(bill(
-        &card,
-        Some(equal(vec![m(&me), m(&partner)])),
-    )));
+    let id = id_of(&env.upsert(bill(&card, Some(equal(vec![m(&me), m(&partner)])))));
     env.ok(
         "account_update",
         json!({ "id": card, "input": { "name": "Mi cuenta", "scope": "household" } }),
@@ -814,10 +839,7 @@ fn ac12_link_edit_and_delete_leave_posted_entries_alone() {
     let mut env = Env::new("ac12");
     let (me, partner) = (env.me.clone(), env.partner.clone());
     let card = env.mine("Mi cuenta");
-    let id = id_of(&env.upsert(bill(
-        &card,
-        Some(equal(vec![m(&me), m(&partner)])),
-    )));
+    let id = id_of(&env.upsert(bill(&card, Some(equal(vec![m(&me), m(&partner)])))));
 
     // Link: an existing 60/40 entry stays 60/40.
     let typed = json!({
@@ -842,7 +864,10 @@ fn ac12_link_edit_and_delete_leave_posted_entries_alone() {
     env.upsert(with_id(
         bill(
             &card,
-            Some(percent(vec![valued(m(&me), "90"), valued(m(&partner), "10")])),
+            Some(percent(vec![
+                valued(m(&me), "90"),
+                valued(m(&partner), "10"),
+            ])),
         ),
         &id,
     ));
