@@ -237,6 +237,80 @@ impl Env {
         id
     }
 
+    /// One line more in `batch`, on `account`, in pesos. Returns its id.
+    fn put(&self, batch: &str, account: &str, date: &str, text: &str, minor: i64) -> String {
+        let account = &self.accounts[account];
+        let count =
+            format!("SELECT CAST(count(*) AS TEXT) FROM import_row WHERE batch_id='{batch}'");
+        let no = self.text(&count).parse::<i64>().unwrap() + 1;
+        self.sql(&format!(
+            "INSERT OR IGNORE INTO import_batch (id,account_id,file_name,file_sha256,extractor,\
+             status,created_at,hlc,hlc_device) VALUES ('{batch}','{account}','x','{batch}',\
+             'mapping','staged','2026-12-01',0,''); \
+             INSERT OR IGNORE INTO import_batch_local (batch_id) VALUES ('{batch}'); \
+             INSERT INTO import_row (id,batch_id,row_no,txn_date,description,amount_minor,\
+             currency_code) VALUES ('{batch}:{no}','{batch}',{no},'{date}','{text}',{minor},'CLP');"
+        ));
+        format!("{batch}:{no}")
+    }
+
+    fn set(&self, row: &str, what: &str) {
+        self.sql(&format!("UPDATE import_row SET {what} WHERE id = '{row}'"));
+    }
+
+    fn set_status(&self, batch: &str, status: &str) {
+        self.sql(&format!(
+            "UPDATE import_batch SET status = '{status}' WHERE id = '{batch}'"
+        ));
+    }
+
+    /// Records a plain expense or income in pesos.
+    fn record(&self, id: &str, account: &str, date: &str, text: &str, minor: i64) {
+        let account = &self.accounts[account];
+        let category = seed_id(if minor < 0 {
+            "expense.food"
+        } else {
+            "income.salary"
+        });
+        self.sql(&format!(
+            "INSERT INTO journal_entry (id,entry_date,kind,description,hlc,hlc_device) \
+             VALUES ('{id}','{date}','regular','{text}',1,'a'); \
+             INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,\
+             hlc,hlc_device) VALUES ('{id} a','{id}','account','{account}',{minor},'CLP',\
+             'cleared',1,'a'); \
+             INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,\
+             hlc_device) VALUES ('{id} c','{id}','category','{category}',-({minor}),'CLP',1,'a');"
+        ));
+    }
+
+    /// Records a purchase of `each` in `total` cuotas on a card, the first due in November.
+    /// Returns its transaction.
+    fn purchase(&mut self, account: &str, text: &str, total: i64, each: (i64, &str)) -> String {
+        let (each, currency) = each;
+        let money = |minor: i64| {
+            let amount = match currency {
+                "USD" => format!("{},00", minor / 100),
+                _ => minor.to_string(),
+            };
+            json!({ "amount": amount, "currency": currency })
+        };
+        let input = json!({ "type": "installment_purchase", "accountId": self.accounts[account],
+            "categoryId": seed_id("expense.food"), "price": money(each * total),
+            "installments": total, "installmentAmount": money(each),
+            "firstDueMonth": "2026-11", "date": "2026-11-05", "description": text });
+        self.ok("tx_create", input);
+        self.text(&format!(
+            "SELECT id FROM journal_entry WHERE description = '{text}'"
+        ))
+    }
+
+    fn cuota_id(&self, entry: &str, number: u8) -> String {
+        self.text(&format!(
+            "SELECT i.id FROM installment i JOIN journal_entry e \
+             ON e.installment_plan_id = i.plan_id WHERE i.number = {number} AND e.id = '{entry}'"
+        ))
+    }
+
     fn matches(&self) -> BTreeMap<String, ImportMatch> {
         let all = self.app.import_match().unwrap();
         all.into_iter().map(|m| (m.row_id.clone(), m)).collect()
@@ -260,6 +334,10 @@ fn create() -> Option<Proposal> {
     Some(Proposal::Create {
         recurring_rule_id: None,
     })
+}
+
+fn known(installment_id: String) -> Option<Proposal> {
+    Some(Proposal::InstallmentKnown { installment_id })
 }
 
 const CHOOSE: Option<Proposal> = Some(Proposal::Pending(Pending::ChooseMatch));
@@ -346,14 +424,7 @@ fn every_line_of_the_month_gets_the_proposal_of_its_case() {
                 Some(Proposal::Pending(Pending::AccountMissing))
             }
             Some(Case::RecordedInstallment { recorded }) => {
-                let second = env.text(&format!(
-                    "SELECT i.id FROM installment i JOIN journal_entry e \
-                     ON e.installment_plan_id = i.plan_id WHERE i.number = 2 AND e.id = '{}'",
-                    env.entries[recorded]
-                ));
-                Some(Proposal::InstallmentKnown {
-                    installment_id: second,
-                })
+                known(env.cuota_id(&env.entries[recorded], 2))
             }
             Some(Case::Recurring { recorded }) => Some(Proposal::Create {
                 recurring_rule_id: Some(env.entries[recorded].clone()),
@@ -586,6 +657,7 @@ fn ac24_logs_errors_and_debug_output_have_no_text_or_amount() {
     let mut env = Env::new("ac24");
     env.record_month();
     env.stage(CHECKING);
+    let first = env.matches().into_keys().next().unwrap();
     let buf = Buf::default();
     let writer = buf.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -594,7 +666,12 @@ fn ac24_logs_errors_and_debug_output_have_no_text_or_amount() {
         .finish();
     let (matches, error) = tracing::subscriber::with_default(subscriber, || {
         let matches = env.app.import_match().unwrap();
-        env.sql("UPDATE import_row SET txn_date = 'SECRETO' WHERE txn_date IS NOT NULL");
+        env.set(&first, "txn_date = 'SECRETO'");
+        assert_eq!(env.app.import_match().unwrap().len(), matches.len() - 1);
+        env.sql(
+            "INSERT INTO entry_kind (code, sort_order) VALUES ('strange', 99); \
+             UPDATE journal_entry SET kind = 'strange' WHERE kind = 'regular'",
+        );
         (matches, env.app.import_match().unwrap_err())
     });
     let logged = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
@@ -607,6 +684,369 @@ fn ac24_logs_errors_and_debug_output_have_no_text_or_amount() {
         let digits = shown.split(|c: char| !c.is_ascii_alphanumeric());
         assert!(!digits.into_iter().any(|word| word == amount), "{}", r.row);
     }
+}
+
+#[test]
+fn a_transaction_a_day_or_two_outside_the_files_dates_is_found() {
+    let env = Env::new("around");
+    env.put("file", "checking", "2026-11-10", "ALMACEN", -5_000);
+    env.put("file", "checking", "2026-11-11", "FARMACIA", -6_000);
+    env.record("before", "checking", "2026-11-08", "Almacen", -5_000);
+    env.record("after", "checking", "2026-11-13", "Farmacia", -6_000);
+    let matches = env.matches();
+    assert_eq!(matches["file:1"].proposal, merge("before"));
+    assert_eq!(matches["file:2"].proposal, merge("after"));
+}
+
+#[test]
+fn a_rows_own_account_counts_before_its_files_and_only_what_was_imported_is_used() {
+    let env = Env::new("own-account");
+    env.record("e", "checking", "2026-11-10", "Almacen", -5_000);
+    let row = env.put("first", "savings", "2026-11-10", "ALMACEN", -5_000);
+    assert_eq!(env.matches()[&row].proposal, create());
+    let checking = &env.accounts["checking"];
+    env.set(&row, &format!("account_id = '{checking}'"));
+    assert_eq!(env.matches()[&row].proposal, merge("e"));
+    env.set(
+        &row,
+        "decision = 'merge', decided_by = 'auto', matched_entry_id = 'e'",
+    );
+    env.set_status("first", "committed");
+    let next = env.put("next", "checking", "2026-11-10", "ALMACEN SUR", -5_000);
+    let m = &env.matches()[&next];
+    assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
+    assert_eq!(m.proposal, CHOOSE);
+    // Undone, or omitted, it uses nothing.
+    env.set_status("first", "reverted");
+    assert_eq!(env.matches()[&next].proposal, merge("e"));
+    env.set_status("first", "committed");
+    env.set(&row, "decision = 'skip'");
+    assert_eq!(env.matches()[&next].proposal, merge("e"));
+}
+
+/// F2: a workbook's transaction is free for a bank's line, but not once its own line is there.
+#[test]
+fn a_line_repeated_after_a_workbook_is_not_merged_into_the_first_one() {
+    let env = Env::new("repeated");
+    env.record("e", "checking", "2026-11-10", "Bus", -5_000);
+    let row = env.put("book", "checking", "2026-11-10", "BUS", -5_000);
+    env.sql("UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1");
+    let key = env.matches()[&row].line_key.clone();
+    env.set(
+        &row,
+        &format!(
+            "line_key = '{key}', decision = 'create', decided_by = 'user', \
+                  matched_entry_id = 'e'"
+        ),
+    );
+    env.set_status("book", "committed");
+    let first = env.put("next", "checking", "2026-11-10", "BUS", -5_000);
+    let second = env.put("next", "checking", "2026-11-10", "BUS", -5_000);
+    let matches = env.matches();
+    assert_eq!(matches[&first].proposal, Some(Proposal::Skip));
+    assert_eq!(matches[&second].proposal, CHOOSE);
+    let taken = Some(TakenBy::EarlierImport);
+    assert_eq!(matches[&second].candidates[0].taken, taken);
+}
+
+#[test]
+fn a_cuota_or_opening_balance_line_is_skipped_while_its_result_exists() {
+    let mut env = Env::new("kept");
+    let sofa = env.purchase("card", "Sofa", 3, (5_000, "CLP"));
+    let cuota = env.cuota_id(&sofa, 1);
+    let line = |env: &Env, batch: &str, text: &str, of: u8| {
+        let row = env.put(batch, "card", "2026-11-05", text, -5_000);
+        env.set(
+            &row,
+            &format!("installment_no = 1, installment_total = {of}"),
+        );
+        row
+    };
+    let known_row = line(&env, "first", "SOFA", 3);
+    let opening_row = line(&env, "first", "TELE", 6);
+    let matches = env.matches();
+    assert_eq!(matches[&known_row].proposal, known(cuota.clone()));
+    for (row, decision) in [
+        (
+            &known_row,
+            format!("'installment_known', installment_id = '{cuota}'"),
+        ),
+        (&opening_row, "'in_opening_balance'".into()),
+    ] {
+        let key = &matches[row].line_key;
+        env.set(
+            row,
+            &format!("line_key = '{key}', decided_by = 'user', decision = {decision}"),
+        );
+    }
+    env.set_status("first", "committed");
+    let again = [
+        line(&env, "again", "SOFA", 3),
+        line(&env, "again", "TELE", 6),
+    ];
+    let matches = env.matches();
+    for row in &again {
+        assert_eq!(matches[row].proposal, Some(Proposal::Skip));
+    }
+    // Without its purchase, the cuota is unknown again.
+    env.sql(&format!(
+        "UPDATE journal_entry SET deleted = 1 WHERE id = '{sofa}'; \
+         UPDATE installment_plan SET deleted = 1; UPDATE installment SET deleted = 1;"
+    ));
+    assert_eq!(
+        env.matches()[&again[0]].proposal,
+        Some(Proposal::InstallmentPurchase)
+    );
+}
+
+/// F3: the line that created a purchase stands for its first cuota, picked up midway or not.
+#[test]
+fn another_shops_cuota_is_not_taken_for_one_an_import_created() {
+    let mut env = Env::new("created");
+    let shoes = env.purchase("card", "Zapatos", 3, (5_000, "CLP"));
+    let fridge = env.purchase("card", "Refrigerador", 3, (8_000, "CLP"));
+    let line = |env: &Env, batch: &str, text: &str, minor, no: u8, of: u8| {
+        let row = env.put(batch, "card", "2026-11-05", text, minor);
+        env.set(
+            &row,
+            &format!("installment_no = {no}, installment_total = {of}"),
+        );
+        row
+    };
+    let created = [
+        (
+            line(&env, "first", "ZAPATOS", -5_000, 1, 3),
+            "purchase",
+            &shoes,
+        ),
+        (
+            line(&env, "first", "REFRIGERADOR", -8_000, 4, 6),
+            "rest",
+            &fridge,
+        ),
+    ];
+    for (row, kind, entry) in &created {
+        env.set(
+            row,
+            &format!(
+                "decision = 'installment_{kind}', decided_by = 'user', \
+                      matched_entry_id = '{entry}'"
+            ),
+        );
+    }
+    env.set_status("first", "committed");
+    let other = line(&env, "next", "COMERCIO", -5_000, 1, 3);
+    let midway = line(&env, "next", "REFRIGERADOR SUR", -8_000, 4, 6);
+    let second = line(&env, "next", "ZAPATOS", -5_000, 2, 3);
+    let matches = env.matches();
+    for row in [&other, &midway] {
+        assert_eq!(matches[row].proposal, CHOOSE);
+        let taken = &matches[row].candidates[0].taken;
+        assert_eq!(*taken, Some(TakenBy::EarlierImport));
+    }
+    assert_eq!(matches[&second].proposal, known(env.cuota_id(&shoes, 2)));
+    // An import undone, or a line omitted, holds no cuota.
+    let first = known(env.cuota_id(&shoes, 1));
+    env.set_status("first", "reverted");
+    assert_eq!(env.matches()[&other].proposal, first);
+    env.set_status("first", "committed");
+    let cuota = env.cuota_id(&shoes, 1);
+    env.set(
+        &created[0].0,
+        &format!("decision = 'skip', installment_id = '{cuota}'"),
+    );
+    assert_eq!(env.matches()[&other].proposal, first);
+}
+
+/// Without a shared word, only the due month tells: it comes from the card's days, and a section
+/// in another currency goes by those of its card.
+#[test]
+fn a_purchase_picked_up_midway_is_found_by_the_cards_days() {
+    let mut env = Env::new("card-days");
+    let input = json!({ "name": "section", "kind": "credit_card", "currency": "USD" });
+    let section = env.ok("account_create", input);
+    let card = env.accounts["card"].clone();
+    env.sql(&format!(
+        "UPDATE account SET statement_day = 10, due_day = 25, linked_account_id = '{section}' \
+         WHERE id = '{card}'"
+    ));
+    env.accounts.insert("section", section);
+    for (account, currency) in [("card", "CLP"), ("section", "USD")] {
+        let entry = env.purchase(account, &format!("Compra {account}"), 3, (5_000, currency));
+        let row = env.put(account, account, "2026-11-05", "COMERCIO", -5_000);
+        let set =
+            format!("installment_no = 4, installment_total = 6, currency_code = '{currency}'");
+        env.set(&row, &set);
+        let first = known(env.cuota_id(&entry, 1));
+        assert_eq!(env.matches()[&row].proposal, first, "{account}");
+    }
+}
+
+#[test]
+fn only_a_plain_expense_or_income_is_offered_to_convert() {
+    let mut env = Env::new("convert");
+    env.record_month();
+    let rule = env.entries["rent"].clone();
+    let member = env.text("SELECT id FROM member LIMIT 1");
+    let checking = env.accounts["checking"].clone();
+    for (i, id) in ["plain", "shared", "reconciled", "recurring"]
+        .iter()
+        .enumerate()
+    {
+        let minor = 700_001 + i64::try_from(i).unwrap();
+        env.record(id, "checking", "2026-11-12", "Traspaso", -minor);
+        env.put("file", "savings", "2026-11-12", "TRASPASO", minor);
+    }
+    env.sql(&format!(
+        "INSERT INTO entry_share (id,entry_id,member_id,amount_minor,currency_code,hlc,hlc_device) \
+             VALUES ('s','shared','{member}',1,'CLP',1,'a'); \
+         INSERT INTO reconciliation (id,account_id,statement_date,statement_balance_minor,status,\
+             hlc,hlc_device) VALUES ('r','{checking}','2026-11-30',0,'open',1,'a'); \
+         UPDATE posting SET status = 'reconciled', reconciliation_id = 'r' \
+             WHERE id = 'reconciled a'; \
+         UPDATE journal_entry SET recurring_rule_id = '{rule}' WHERE id = 'recurring';"
+    ));
+    let matches = env.matches();
+    let plain = MatchTarget::Convertible {
+        entry_id: "plain".into(),
+    };
+    assert_eq!(matches["file:1"].candidates[0].target, plain);
+    for row in ["file:2", "file:3", "file:4"] {
+        assert_eq!(matches[row].candidates, [], "{row}");
+    }
+    // What a friend owes is not an account of the household's: no transfer, and no side of one.
+    env.sql(&format!(
+        "INSERT INTO account (id,name,kind,currency_code,scope,owner_member_id,visibility,\
+             system_role,hlc,hlc_device) SELECT 'owed','Por cobrar',kind,currency_code,scope,\
+             owner_member_id,visibility,'receivable',1,'a' FROM account WHERE id = '{checking}'; \
+         UPDATE posting SET leg = 'account', account_id = 'owed', category_id = NULL, \
+             status = 'cleared' WHERE id = 'plain c';"
+    ));
+    let row = env.put("own", "checking", "2026-11-12", "TRASPASO", -700_001);
+    let m = &env.matches()[&row];
+    let entry_id = "plain".into();
+    assert_eq!(m.candidates[0].target, MatchTarget::Duplicate { entry_id });
+}
+
+#[test]
+fn what_the_user_chose_for_a_row_is_read_back() {
+    let env = Env::new("choices");
+    let savings = env.accounts["savings"].clone();
+    env.record("bus", "checking", "2026-11-12", "Bus", -800);
+    env.record("gift", "checking", "2026-11-12", "Regalo", -900);
+    for (account, text, minor, decision) in [
+        ("checking", "BUS", -800, "'merge', matched_entry_id = 'bus'"),
+        (
+            "savings",
+            "REGALO",
+            900,
+            "'convert', matched_entry_id = 'gift'",
+        ),
+    ] {
+        let chosen = env.put(account, account, "2026-11-12", text, minor);
+        let other = env.put(account, account, "2026-11-12", text, minor);
+        env.set(
+            &chosen,
+            &format!("decided_by = 'user', decision = {decision}"),
+        );
+        let matches = env.matches();
+        assert_eq!(matches[&chosen].proposal, None);
+        let taken = Some(TakenBy::Row(chosen));
+        assert_eq!(matches[&other].candidates[0].taken, taken);
+        assert_eq!(matches[&other].proposal, CHOOSE);
+    }
+    let out = env.put("checking", "checking", "2026-11-20", "TRASPASO", -1_000);
+    let into = env.put("savings", "savings", "2026-11-20", "TRASPASO", 1_000);
+    env.set(
+        &out,
+        &format!(
+            "decided_by = 'user', decision = 'transfer', paired_row_id = '{into}', \
+                  transfer_account_id = '{savings}'"
+        ),
+    );
+    let transfer = Proposal::Transfer {
+        account_id: env.accounts["checking"].clone(),
+        row_id: out,
+    };
+    assert_eq!(env.matches()[&into].proposal, Some(transfer));
+}
+
+#[test]
+fn an_income_pays_an_income_and_a_transfer_item_is_not_proposed() {
+    let mut env = Env::new("items");
+    let (checking, savings) = (
+        env.accounts["checking"].clone(),
+        env.accounts["savings"].clone(),
+    );
+    let day = json!({ "freq": "monthly", "interval": 1, "monthDay": 10 });
+    let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
+    let salary = env.ok(
+        "recurring_upsert",
+        json!({ "name": "Sueldo", "kind": "income", "recurrence": day, "windowDays": 5,
+            "template": { "type": "income", "accountId": checking,
+                "categoryId": seed_id("income.salary") }, "startDate": "2026-11-10",
+            "amount": { "mode": "range", "min": clp("900000"), "max": clp("990000") } }),
+    );
+    env.ok(
+        "recurring_upsert",
+        json!({ "name": "Ahorro", "kind": "transfer", "recurrence": day,
+            "template": { "type": "transfer", "fromAccountId": checking, "toAccountId": savings },
+            "startDate": "2026-11-10",
+            "amount": { "mode": "exact", "amount": clp("50000") } }),
+    );
+    // Five days to pay, and two more.
+    let paid = env.put("file", "checking", "2026-11-17", "SUELDO", 950_000);
+    let moved = env.put("file", "checking", "2026-11-10", "AHORRO", -50_000);
+    let back = env.put("file", "checking", "2026-11-10", "AHORRO", 50_000);
+    let matches = env.matches();
+    let pays = Some(Proposal::Create {
+        recurring_rule_id: Some(salary),
+    });
+    assert_eq!(matches[&paid].proposal, pays);
+    for row in [&moved, &back] {
+        assert_eq!(matches[row].proposal, create());
+        assert_eq!(matches[row].candidates, []);
+    }
+}
+
+#[test]
+fn a_card_credit_has_a_category_only_if_it_is_more_than_a_guess() {
+    let env = Env::new("category");
+    let row = env.put("file", "card", "2026-11-12", "ABONO", 9_000);
+    let food = seed_id("expense.food");
+    let asks = Some(Proposal::Pending(Pending::AccountMissing));
+    for (set, expected) in [
+        ("source_category = NULL".to_owned(), asks.clone()),
+        ("source_category = ' '".to_owned(), asks.clone()),
+        ("source_category = 'Abonos'".to_owned(), create()),
+        (
+            format!(
+                "source_category = NULL, category_id = '{food}', category_source = 'suggested'"
+            ),
+            asks,
+        ),
+        ("category_source = 'rule'".to_owned(), create()),
+    ] {
+        env.set(&row, &set);
+        assert_eq!(env.matches()[&row].proposal, expected, "{set}");
+    }
+}
+
+#[test]
+fn a_row_that_cannot_be_read_or_has_no_live_account_is_left_out_alone() {
+    let env = Env::new("left-out");
+    let bad = env.put("file", "checking", "2026-02-30", "UNO", -1_000);
+    let good = env.put("file", "checking", "2026-11-12", "DOS", -2_000);
+    env.put("closed", "savings", "2026-11-12", "TRES", -3_000);
+    env.put("dropped", "checking", "2026-11-12", "CUATRO", -4_000);
+    env.sql(&format!(
+        "UPDATE account SET deleted = 1 WHERE id = '{}'; \
+         UPDATE import_batch SET deleted = 1 WHERE id = 'dropped'",
+        env.accounts["savings"]
+    ));
+    let matches = env.matches();
+    assert!(!matches.contains_key(&bad));
+    assert_eq!(matches.into_keys().collect::<Vec<_>>(), [good]);
 }
 
 /// DEC-505: the whole preparation has 10 s for 20,000 rows and 1 s for 500, with 20,000

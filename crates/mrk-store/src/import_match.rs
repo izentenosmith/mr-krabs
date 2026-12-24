@@ -1,7 +1,7 @@
 //! What matching an import reads besides the ledger (docs/06 "Matching"): the rows under review,
 //! and what earlier imports did. Read only; `mrk-domain` compares.
 //!
-//! [`StagedLineRow`] has no `Debug`: it holds the text of a file (DEC-504).
+//! [`StagedLineRow`] and [`LabelRow`] have no `Debug`: they hold the text of a file (DEC-504).
 
 use crate::{Result, Store};
 
@@ -34,7 +34,7 @@ pub struct StagedLineRow {
 }
 
 /// What a workbook's label means, as far as matching needs it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct LabelRow {
     pub batch_id: String,
     pub name_key: String,
@@ -49,8 +49,8 @@ pub struct EarlierLineRow {
     pub line_key: String,
     pub decision: String,
     pub decided_by: Option<String>,
-    /// The transaction it wrote or joined is live.
-    pub has_live_entry: bool,
+    /// The transaction it wrote or joined, while it is live.
+    pub live_entry_id: Option<String>,
     /// The cuota it was recognised as is live, with its purchase.
     pub has_live_installment: bool,
 }
@@ -139,8 +139,8 @@ impl Store {
     pub fn earlier_lines(&self, line_keys: &[String]) -> Result<Vec<EarlierLineRow>> {
         self.rows_by_ids(
             "SELECT r.line_key, r.decision, r.decided_by, \
-                    EXISTS (SELECT 1 FROM journal_entry e \
-                            WHERE e.id = r.matched_entry_id AND e.deleted = 0), \
+                    (SELECT e.id FROM journal_entry e \
+                     WHERE e.id = r.matched_entry_id AND e.deleted = 0), \
                     EXISTS (SELECT 1 FROM installment i \
                             JOIN installment_plan p ON p.id = i.plan_id AND p.deleted = 0 \
                             JOIN journal_entry e ON e.installment_plan_id = p.id AND e.deleted = 0 \
@@ -154,21 +154,31 @@ impl Store {
                     line_key: r.get(0)?,
                     decision: r.get(1)?,
                     decided_by: r.get(2)?,
-                    has_live_entry: r.get(3)?,
+                    live_entry_id: r.get(3)?,
                     has_live_installment: r.get(4)?,
                 })
             },
         )
     }
 
-    /// Which of these cuotas a line of a committed statement was recognised as
-    /// (`ix_import_row_installment`).
+    /// Which of these cuotas a line of a committed statement accounts for: it was recognised as
+    /// the cuota (`ix_import_row_installment`), or it created the purchase, whose cuotas count
+    /// from that line's (docs/06; `ix_import_row_matched`).
     pub fn used_installments(&self, installment_ids: &[String]) -> Result<Vec<String>> {
         self.rows_by_ids(
-            "SELECT DISTINCT r.installment_id \
+            "SELECT r.installment_id \
              FROM import_row r JOIN import_batch b ON b.id = r.batch_id \
-             WHERE r.installment_id IN ({ids}) AND b.status = 'committed' AND b.deleted = 0 \
-             ORDER BY r.installment_id",
+             WHERE r.installment_id IN ({ids}) AND r.decision = 'installment_known' \
+               AND b.status = 'committed' AND b.deleted = 0 \
+             UNION \
+             SELECT i.id FROM installment i \
+             JOIN journal_entry e ON e.installment_plan_id = i.plan_id AND e.deleted = 0 \
+             JOIN import_row r ON r.matched_entry_id = e.id \
+               AND r.decision IN ('installment_purchase', 'installment_rest') \
+             JOIN import_batch b ON b.id = r.batch_id \
+             WHERE i.id IN ({ids}) AND i.number = 1 \
+               AND b.status = 'committed' AND b.deleted = 0 \
+             ORDER BY 1",
             installment_ids,
             |r| r.get(0),
         )

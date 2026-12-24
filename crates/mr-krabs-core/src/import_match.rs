@@ -5,7 +5,7 @@
 //! Call it inside the `write` that uses its answer. What it needs from that caller:
 //! - A row's category from the file, a rule or the user is set before.
 //! - Commit sets `matched_entry_id` on every row that wrote or joined a transaction and
-//!   `installment_id` on a recognised cuota, and keeps `account_id`; without them a line is not
+//!   `installment_id` on a recognised cuota, and keeps `account_id` and `decision`; without them a line is not
 //!   recognised the next time (X-518).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -51,26 +51,38 @@ pub struct ImportMatch {
 
 impl App {
     /// Every readable row of every open review, by batch and row number. Rows of other reviews
-    /// are there because a transfer changes both of its sides. A row without a date, an amount or
-    /// an account is left out.
+    /// are there because a transfer changes both of its sides. A row without a date that can be
+    /// read, an amount or a live account is left out.
     pub fn import_match(&self) -> Result<Vec<ImportMatch>, ApiError> {
-        let mut lines = self.lines_under_review()?;
+        let accounts = self.match_accounts()?;
+        let mut lines = self.lines_under_review(&accounts)?;
         let keys: Vec<String> = line_identities(&lines)
             .iter()
             .map(|identity| Uuid::new_v5(&LINE_NAMESPACE, identity.as_bytes()).to_string())
             .collect();
         let earlier = self.earlier_results(&keys)?;
+        // The transactions that lines already imported stand for, a workbook's included: they are
+        // not free for the next identical line.
+        let mut accounted = HashSet::new();
         for (line, key) in lines.iter_mut().zip(&keys) {
-            line.seen = earlier.get(key).and_then(|all| seen_before(all));
+            let Some(all) = earlier.get(key) else {
+                continue;
+            };
+            let results: Vec<EarlierLine> = all.iter().map(earlier_result).collect();
+            line.seen = seen_before(&results);
+            let kept = all
+                .iter()
+                .filter(|row| earlier_result(row) == EarlierLine::Kept);
+            let entries = kept.filter_map(|row| row.live_entry_id.clone());
+            accounted.extend(entries.map(|entry| (entry, line.account_id.clone())));
         }
         let of_row: HashMap<String, (String, Option<Seen>)> = lines
             .iter()
             .zip(keys)
             .map(|(l, key)| (l.row_id.clone(), (key, l.seen)))
             .collect();
-        let accounts = self.match_accounts()?;
         let input = MatchInput {
-            entries: self.entries_around(&lines, &accounts)?,
+            entries: self.entries_around(&lines, &accounts, accounted)?,
             cuotas: self.cuotas_on_cards_of(&lines)?,
             items: self.unpaid_items()?,
             accounts,
@@ -160,7 +172,10 @@ impl App {
             .collect()
     }
 
-    fn lines_under_review(&self) -> Result<Vec<Line>, ApiError> {
+    fn lines_under_review(
+        &self,
+        accounts: &BTreeMap<String, AccountFacts>,
+    ) -> Result<Vec<Line>, ApiError> {
         let labels: HashMap<(String, String, String), LabelRow> = self
             .store
             .staged_labels()?
@@ -187,8 +202,13 @@ impl App {
                 .clone()
                 .or_else(|| label.and_then(|l| l.account_id.clone()))
                 .or_else(|| row.batch_account_id.clone());
-            if let Some(account) = account {
-                lines.push(line(row, account)?);
+            let Some(account) = account.filter(|a| accounts.contains_key(a)) else {
+                continue;
+            };
+            // One date that can't be read doesn't stop the other rows. It is not repeated: it may
+            // come from the file.
+            if let Ok(date) = row.txn_date.parse() {
+                lines.push(line(row, account, date)?);
             }
         }
         Ok(lines)
@@ -197,20 +217,21 @@ impl App {
     fn earlier_results(
         &self,
         keys: &[String],
-    ) -> Result<HashMap<String, Vec<EarlierLine>>, ApiError> {
-        let mut out: HashMap<String, Vec<EarlierLine>> = HashMap::new();
+    ) -> Result<HashMap<String, Vec<EarlierLineRow>>, ApiError> {
+        let mut out: HashMap<String, Vec<EarlierLineRow>> = HashMap::new();
         for row in self.store.earlier_lines(keys)? {
-            let result = earlier_result(&row);
-            out.entry(row.line_key).or_default().push(result);
+            out.entry(row.line_key.clone()).or_default().push(row);
         }
         Ok(out)
     }
 
-    /// The live entries dated around the lines.
+    /// The live entries dated around the lines. `used` are the sides, by entry and account, that
+    /// lines under review already account for.
     fn entries_around(
         &self,
         lines: &[Line],
         accounts: &BTreeMap<String, AccountFacts>,
+        mut used: HashSet<(String, String)>,
     ) -> Result<Vec<RecordedEntry>, ApiError> {
         let dates = lines.iter().map(|l| l.date);
         let (Some(first), Some(last)) = (dates.clone().min(), dates.max()) else {
@@ -229,12 +250,8 @@ impl App {
             .into_iter()
             .map(|s| s.entry_id)
             .collect();
-        let used: HashSet<(String, String)> = self
-            .store
-            .used_sides(&ids)?
-            .into_iter()
-            .map(|u| (u.entry_id, u.account_id))
-            .collect();
+        let earlier = self.store.used_sides(&ids)?.into_iter();
+        used.extend(earlier.map(|u| (u.entry_id, u.account_id)));
         let rules: HashSet<String> = self
             .store
             .recurring_rules()?
@@ -286,7 +303,7 @@ impl App {
     }
 }
 
-fn line(row: StagedLineRow, account_id: String) -> Result<Line, ApiError> {
+fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiError> {
     let is_decided = row.decided_by.as_deref() == Some("user");
     let held = is_decided.then(|| match row.decision.as_str() {
         "merge" | "convert" => row.matched_entry_id.map_or(Held::Nothing, Held::Entry),
@@ -297,14 +314,14 @@ fn line(row: StagedLineRow, account_id: String) -> Result<Line, ApiError> {
     });
     let small = |n: i64| u8::try_from(n).ok();
     Ok(Line {
-        date: date(&row.txn_date)?,
+        date,
         amount: Money::new(row.amount_minor, currency_code(&row.currency_code)?),
         installment: row
             .installment_no
             .and_then(small)
             .zip(row.installment_total.and_then(small)),
         // The file's name may still have to be matched, but it is there. A suggestion is a guess.
-        has_category: row.source_category.is_some()
+        has_category: row.source_category.is_some_and(|c| !c.trim().is_empty())
             || (row.category_id.is_some() && row.category_source.as_deref() != Some("suggested")),
         row_id: row.id,
         batch_id: row.batch_id,
@@ -323,7 +340,7 @@ fn earlier_result(row: &EarlierLineRow) -> EarlierLine {
         // The user said it was already counted; nothing was written that could go.
         "in_opening_balance" => true,
         "installment_known" => row.has_live_installment,
-        _ => row.has_live_entry,
+        _ => row.live_entry_id.is_some(),
     };
     if is_live {
         EarlierLine::Kept
@@ -344,7 +361,7 @@ fn entry_type(kind: &str) -> Result<EntryType, ApiError> {
     })
 }
 
-/// A stored date. The error doesn't repeat it: it may come from a file.
+/// A stored date. The error doesn't repeat it.
 fn date(text: &str) -> Result<Date, ApiError> {
     text.parse()
         .map_err(|_| ApiError::internal("a stored date is not a civil date"))
