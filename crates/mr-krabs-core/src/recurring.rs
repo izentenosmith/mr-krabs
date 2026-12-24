@@ -79,16 +79,20 @@ impl Rule {
     }
 
     /// The date `entry`, linked to this rule, paid: the stored one (DEC-525), else the
-    /// occurrence nearest to its own date.
+    /// occurrence nearest to its own date, but never one still pending: a later entry paid late.
     fn paid_date(&self, entry: &EntryRow) -> Result<Date, ApiError> {
         if let Some(stored) = &entry.recurring_date {
             return stored.parse().map_err(ApiError::internal);
         }
         let date: Date = entry.entry_date.parse().map_err(ApiError::internal)?;
-        Ok(self
+        let nearest = self
             .rec
             .occurrence_of(self.next, self.window(), date)
-            .unwrap_or(date))
+            .unwrap_or(date);
+        Ok(self
+            .rec
+            .step(self.next, -1)
+            .map_or(nearest, |previous| nearest.min(previous)))
     }
 
     /// The account the rule posts from or to and is seen from: an expense's or a transfer's
@@ -838,14 +842,14 @@ impl App {
 
     /// What an expense that becomes a refund writes to the rule it paid: its next date moved
     /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
-    /// An entry with no stored date (DEC-525) counts when it is the newest one, no other is known
-    /// to have paid that date, and its own date falls there or later (later is a late payment).
+    /// Nothing either while another live entry is known to have paid that date. Among entries with
+    /// no stored date (DEC-525) only the newest counts.
     pub(crate) fn reopen_write(
         &self,
         entry: &EntryRow,
         kind: TxKind,
     ) -> Result<Option<RuleWrite>, ApiError> {
-        if kind != TxKind::Expense {
+        if kind != TxKind::Expense || entry.deleted {
             return Ok(None);
         }
         let Some(rule_id) = self.live_link(entry)? else {
@@ -855,17 +859,17 @@ impl App {
         let Some(previous) = rule.rec.step(rule.next, -1) else {
             return Ok(None);
         };
-        let paid = rule.paid_date(entry)?;
-        let paid_previous = if entry.recurring_date.is_some() {
-            paid == previous
-        } else {
-            let paying = self.store.entries_paying(&rule_id)?;
-            let known = Some(previous.to_string());
-            paid >= previous
-                && paying.first().is_some_and(|newest| newest.id == entry.id)
-                && paying.iter().all(|e| e.recurring_date != known)
-        };
-        if !paid_previous {
+        if rule.paid_date(entry)? != previous {
+            return Ok(None);
+        }
+        let mut others = self.store.entries_paying(&rule_id)?;
+        others.retain(|e| e.id != entry.id);
+        let known = Some(previous.to_string());
+        let newer = |e: &EntryRow| (&e.entry_date, &e.id) > (&entry.entry_date, &entry.id);
+        if others.iter().any(|e| match &e.recurring_date {
+            Some(_) => e.recurring_date == known,
+            None => entry.recurring_date.is_none() && newer(e),
+        }) {
             return Ok(None);
         }
         Ok(Some(RuleWrite {

@@ -796,14 +796,90 @@ fn ac9_an_older_payment_is_still_worked_out_from_its_own_date() {
     env.update(&november, refund(&checking, "12.000"));
     assert_eq!(next_date(&mut env), "2026-11-05");
 
-    // November paid late, by its own date nearest December; December's payment is recorded.
-    let late = post(&mut env, &rule, "2026-11-05", "2026-12-20");
+    // November paid late, by its own date nearest January; December's payment is recorded.
+    let late = post(&mut env, &rule, "2026-11-05", "2026-12-22");
     env.exec(unrecorded);
     let december = post(&mut env, &rule, "2026-12-05", "2026-12-05");
     assert_eq!(last(&mut env)["entryId"], json!(december));
     assert_eq!(env.get(&late)["refundReopensDate"], false);
     env.update(&late, refund(&checking, "12.000"));
     assert_eq!(next_date(&mut env), "2027-01-05");
+}
+
+/// DEC-525: among payments with no stored date the newest by its own date counts, and a skipped
+/// date was paid by none.
+#[test]
+fn ac9_of_two_older_payments_the_newest_counts() {
+    let mut env = Env::new("ac9-two-older");
+    let checking = env.checking.clone();
+    let rule = monthly(&mut env, "expense", &checking, &clothes());
+    let october = post(&mut env, &rule, "2026-10-05", "2026-10-05");
+    env.exec("UPDATE journal_entry SET recurring_date = NULL");
+    env.ok(
+        "recurring_skip",
+        json!({ "input": { "ruleId": rule, "occurrenceDate": "2026-11-05" } }),
+    );
+    assert_eq!(env.get(&october)["refundReopensDate"], false);
+    let december = post(&mut env, &rule, "2026-12-05", "2026-12-05");
+    let newer = env.create_id(category_tx(
+        "expense",
+        &checking,
+        &clothes(),
+        "12.000",
+        "2026-12-18",
+    ));
+    env.exec(&format!(
+        "UPDATE journal_entry SET recurring_date = NULL, recurring_rule_id = '{rule}' \
+         WHERE id IN ('{december}', '{newer}')"
+    ));
+    let paid = env.ok("recurring_list", json!({}))[0]["lastPaid"].clone();
+    assert_eq!(
+        (&paid["entryId"], &paid["date"]),
+        (&json!(newer), &json!("2026-12-05"))
+    );
+    for (id, reopens) in [(&december, false), (&newer, true)] {
+        assert_eq!(env.get(id)["refundReopensDate"], reopens, "{id}");
+    }
+}
+
+/// DEC-525: a payment linked while editing, with no stored date, brings its date back although an
+/// older date was paid later.
+#[test]
+fn ac9_a_later_payment_of_an_older_date_does_not_hide_the_latest() {
+    let mut env = Env::new("ac9-hidden");
+    let checking = env.checking.clone();
+    let rule = monthly(&mut env, "expense", &checking, &clothes());
+    post(&mut env, &rule, "2026-10-05", "2026-10-05");
+    post(&mut env, &rule, "2026-11-05", "2026-12-08");
+    let tx = category_tx("expense", &checking, &clothes(), "12.000", "2026-12-05");
+    let december = env.create_id(tx.clone());
+    env.update(
+        &december,
+        with(&tx, "recurringLink", json!({ "ruleId": rule })),
+    );
+    assert_eq!(next_date(&mut env), "2027-01-05");
+    assert_eq!(env.get(&december)["refundReopensDate"], true);
+    env.update(&december, refund(&checking, "12.000"));
+    assert_eq!(next_date(&mut env), "2026-12-05");
+}
+
+/// AC9: a date comes back only when nothing pays it any more, and never for a deleted entry.
+#[test]
+fn ac9_a_date_another_entry_still_pays_does_not_come_back() {
+    let mut env = Env::new("ac9-twice");
+    let checking = env.checking.clone();
+    let rule = monthly(&mut env, "expense", &checking, &clothes());
+    let first = post(&mut env, &rule, "2026-10-05", "2026-10-05");
+    env.ok("tx_delete", json!({ "id": first }));
+    assert_eq!(env.get(&first)["refundReopensDate"], false);
+    // October pending again, paid again, and its first payment restored.
+    env.exec("UPDATE recurring_rule SET next_date = '2026-10-05'");
+    let second = post(&mut env, &rule, "2026-10-05", "2026-10-06");
+    env.ok("tx_restore", json!({ "id": first }));
+    env.update(&second, refund(&checking, "12.000"));
+    assert_eq!(next_date(&mut env), "2026-11-05");
+    env.update(&first, refund(&checking, "12.000"));
+    assert_eq!(next_date(&mut env), "2026-10-05");
 }
 
 /// DEC-525: a backup brings the paid date back.
