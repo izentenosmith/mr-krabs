@@ -108,6 +108,8 @@ const AMOUNT_TONE: Record<TxKind, string> = {
   income: "text-success",
   transfer: "text-muted-foreground",
   opening_balance: "text-foreground",
+  // It lowers an expense, so it is not income's green (DEC-501 Q1).
+  refund: "text-foreground",
 };
 
 /**

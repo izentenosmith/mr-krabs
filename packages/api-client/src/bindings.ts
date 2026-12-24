@@ -94,6 +94,9 @@ export type AccountSystemRole =
 /**  "Por cobrar": what friends owe, one per owner and currency. */
 "receivable";
 
+/**  Where the amounts are. Columns count from 0. */
+export type AmountColumns = { type: "debit_credit"; debitColumn: number; creditColumn: number } | { type: "single"; column: number; charges: ChargeSign };
+
 export type AmountExpectationDto = {
 	mode: "exact",
 } & ExactAmountDto | {
@@ -494,6 +497,11 @@ export type CategoryArchiveInput = {
 	archived: boolean,
 };
 
+export type CategoryChangeDto = {
+	beforeId: string | null,
+	afterId: string,
+};
+
 /**
  *  `category_delete`: without `mergeIntoId` the category must be unused (else
  *  `VALIDATION`); with it, its entries, budget lines and sub-categories move there first. A
@@ -561,6 +569,8 @@ export type CategoryNodeDto = {
 	children: CategoryNodeDto[],
 };
 
+export type CategorySource = "file" | "rule" | "suggested" | "user";
+
 /**  `category_tree` filter: one kind's tree, or both. */
 export type CategoryTreeQuery = {
 	kind?: CategoryKind | null,
@@ -600,6 +610,54 @@ export type CategoryUpdateInput = {
 	icon?: string | null,
 };
 
+/**  How charges are written in a single amount column. */
+export type ChargeSign = "negative" | "positive";
+
+/**  How a statement is read. Columns count from 0; `null` = the file does not bring it. */
+export type ColumnMapping = {
+	format: ImportFormat,
+	/**  XLSX only. */
+	sheet: string | null,
+	/**  CSV only. */
+	encoding: TextEncoding | null,
+	/**  CSV only. */
+	delimiter: Delimiter | null,
+	/**  1-based line of the titles; what is above is ignored. 0 = the file has none. */
+	headerRow: number,
+	dateColumn: number,
+	dateFormat: DateFormat,
+	descriptionColumn: number,
+	amount: AmountColumns,
+	decimalSeparator: DecimalSeparator,
+	categoryColumn: number | null,
+	installmentColumn: number | null,
+	balanceColumn: number | null,
+};
+
+/**
+ *  A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
+ *  `import_detect` suggests one and only `import_preview` takes one.
+ */
+export type ColumnMappingDraft = {
+	format: ImportFormat,
+	/**  XLSX only. */
+	sheet: string | null,
+	/**  CSV only. */
+	encoding: TextEncoding | null,
+	/**  CSV only. */
+	delimiter: Delimiter | null,
+	/**  1-based line of the titles; what is above is ignored. 0 = the file has none. */
+	headerRow: number,
+	dateColumn?: number | null,
+	dateFormat: DateFormat,
+	descriptionColumn?: number | null,
+	amount?: AmountColumns | null,
+	decimalSeparator: DecimalSeparator,
+	categoryColumn: number | null,
+	installmentColumn: number | null,
+	balanceColumn: number | null,
+};
+
 /**
  *  Postings converted into the base currency with the latest rate on or before their date
  *  (DEC-100 Q3), counted by their own currency.
@@ -608,6 +666,12 @@ export type ConvertedDto = {
 	currency: string,
 	count: number,
 };
+
+export type DateFormat = "dd/mm/yyyy" | "mm/dd/yyyy" | "yyyy-mm-dd";
+
+export type DecimalSeparator = "," | ".";
+
+export type Delimiter = "," | ";" | "\t" | "|";
 
 export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" | 
 /**  The command is registered but its slice has not landed yet (a contract stub). */
@@ -626,7 +690,14 @@ export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" |
 /**  A backup from a newer app: a newer format or schema (DEC-903 Q7). */
 "BACKUP_TOO_NEW" | 
 /**  Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7). */
-"BACKUP_INVALID";
+"BACKUP_INVALID" | 
+/**
+ *  A file that can't be imported; the reason is in `fields.file`, never in the message
+ *  (DEC-504 Q12).
+ */
+"IMPORT_PARSE" | 
+/**  The user stopped the import: nothing was written. */
+"IMPORT_CANCELLED";
 
 export type ExactAmountDto = {
 	amount: MoneyDto,
@@ -738,6 +809,652 @@ export type HouseholdInput = {
 	locale?: Locale | null,
 };
 
+export type IgnoredSuggestionDto = {
+	id: string,
+	text: string,
+	categoryId: string,
+};
+
+/**  Changes a review's account: its rows are prepared again and the choices are lost. */
+export type ImportAccountSetInput = {
+	batchId: string,
+	accountId: string,
+};
+
+/**  A corrected row starts again as if the file had said so all along (DEC-511, DEC-512). */
+export type ImportAskedAgainDto = {
+	/**  The row as it is now; it may no longer fit the filter in use. */
+	row: ImportRowDto,
+	/**  What the user had entered, earlier or in the same save, that no longer holds. */
+	dropped: ImportDroppedField[],
+	/**
+	 *  The amount or the number of installments changed and a cash price typed in an earlier save
+	 *  stays: the user checks it again (DEC-513). `false` when this save sent one.
+	 */
+	checkCashPrice: boolean,
+};
+
+export type ImportBalanceDto = {
+	accountId: string,
+	/**  `null` when the account has no opening balance. */
+	openingBefore: MoneyDto | null,
+	openingBeforeDate: string | null,
+	openingAfter: MoneyDto,
+	openingAfterDate: string,
+	/**  The same before and after. */
+	today: MoneyDto,
+};
+
+/**  An import: a review, or a committed or undone one. */
+export type ImportBatchDto = {
+	id: string,
+	kind: ImportKind,
+	status: ImportStatus,
+	fileName: string,
+	/**  The statement's account, or the workbook's default one. */
+	accountId: string | null,
+	profileId: string | null,
+	/**  The workbook's year. */
+	year: number | null,
+	periodStart: string | null,
+	periodEnd: string | null,
+	createdAt: string,
+	committedAt: string | null,
+	revertedAt: string | null,
+	/**  Whether this Mac made it, so it is undone here (DEC-504 Q11). */
+	canUndo: boolean,
+	/**  The workbook's page was left for the review. */
+	isPrepared: boolean,
+	/**  The user chose or edited something in the review, which preparing it again would lose. */
+	hasChoices: boolean,
+	counts: ImportCountsDto,
+	/**  Rows whose category is a learned suggestion (DEC-508). */
+	suggestedCount: number,
+	/**  Every row is resolved. The three counts of what Commit writes may still be zero. */
+	canCommit: boolean,
+	/**  Transactions Commit creates or changes, merges and conversions included. */
+	transactionCount: number,
+	budgetCount: number,
+	openingBalanceCount: number,
+	/**  What a committed import did. */
+	createdCount: number,
+	mergedCount: number,
+	skippedCount: number,
+	/**  `null` when the file has no closing balance; always `null` in `import_list`. */
+	closing: ImportClosingDto | null,
+	/**  Always empty in `import_list`. */
+	warnings: ImportWarningDto[],
+};
+
+/**  A month and category with one budget in the app and another in the file. */
+export type ImportBudgetConflictDto = {
+	/**  Stands for every row added up in `file`. */
+	rowId: string,
+	period: string,
+	categoryId: string,
+	app: MoneyDto,
+	/**  The sum of the labels that go to this category. */
+	file: MoneyDto,
+	useFile: boolean,
+};
+
+export type ImportBudgetInput = {
+	rowId: string,
+	useFile: boolean,
+};
+
+/**  Planned amounts of several labels that go to one category. */
+export type ImportBudgetSumDto = {
+	categoryId: string,
+	labels: ImportLabelRefDto[],
+	monthCount: number,
+	total: MoneyDto,
+};
+
+/**  Something a row may already be. Only its kind's id is set. */
+export type ImportCandidateDto = {
+	kind: ImportCandidateKind,
+	entryId: string | null,
+	rowId: string | null,
+	installmentId: string | null,
+	recurringRuleId: string | null,
+	/**  Out of 100; `null` where none is worked out. */
+	score: number | null,
+	date: string,
+	description: string,
+	accountId: string | null,
+	categoryId: string | null,
+	amount: MoneyDto | null,
+	installment: InstallmentRefDto | null,
+	/**  The other review's file, for a row that is not in this one. */
+	fileName: string | null,
+	/**  The date of the row of this review that already uses it. */
+	takenByDate: string | null,
+};
+
+export type ImportCandidateKind = "duplicate" | "recorded_transfer" | 
+/**  A recorded expense or income that is the other side of a transfer. */
+"convertible" | 
+/**  A row under review that is the other side of a transfer. */
+"staged_row" | "installment" | "recurring";
+
+/**  A statement's category name; a workbook's label goes through [`ImportWorkbookUpdateInput`]. */
+export type ImportCategoryResolveInput = {
+	batchId: string,
+	name: string,
+	appliesTo: ImportSides,
+	target: ImportTarget,
+};
+
+/**  The file's closing balance beside the app's that day, this import counted (DEC-503 Q7). */
+export type ImportClosingDto = {
+	/**  The period's last day. */
+	date: string,
+	file: MoneyDto,
+	app: MoneyDto,
+	agrees: boolean,
+};
+
+export type ImportCommitDto = { type: "committed"; batch: ImportBatchDto } | 
+/**  Recorded data changed since the review was prepared: nothing was written. */
+{ type: "needs_review"; 
+/**  Rows that went back to unresolved; may be empty. */
+rowIds: string[]; budgetsChanged: boolean };
+
+/**  Rows under each filter; one row can be in several. */
+export type ImportCountsDto = {
+	unresolved: number,
+	duplicates: number,
+	transfers: number,
+	errors: number,
+	all: number,
+};
+
+/**  What Commit does with a row. */
+export type ImportDecision = 
+/**  The user has to choose. */
+"pending" | "create" | "skip" | "merge" | 
+/**  A recorded expense or income becomes a transfer. */
+"convert" | "transfer" | 
+/**  An installment of a recorded purchase: nothing is written. */
+"installment_known" | "installment_purchase" | 
+/**  The installments that are left of an unknown purchase. */
+"installment_rest" | 
+/**  Nothing is written. */
+"in_opening_balance";
+
+/**
+ *  What Rust makes of a file before anything is kept. A refused file is `IMPORT_PARSE`, with
+ *  its reason in `fields` as `file: errors.import.<reason>`.
+ */
+export type ImportDetectDto = {
+	fileName: string,
+	kind: ImportKind,
+	format: ImportFormat,
+	/**  XLSX sheets in the file's order; empty for a CSV. */
+	sheets: string[],
+	/**  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook. */
+	mapping: ColumnMappingDraft | null,
+	preview: ImportPreviewDto,
+	/**  The saved formats that fit, the last one used first. */
+	profiles: ImportProfileDto[],
+	/**  The year a workbook is about, when the file says so. */
+	year: number | null,
+	/**  The review this same file already has open. */
+	openBatchId: string | null,
+};
+
+export type ImportDetectInput = {
+	path: string,
+};
+
+/**
+ *  What a correction can drop, listed in this order. The choice and the split always go, and count
+ *  as dropped when the row does not end up with them, a split the user removed and the row has
+ *  again included; the same choice of another transaction,
+ *  recurring item or number of installments is not the same choice. The others stay, and are not
+ *  listed, while any of the row's new options can use them and they are still valid. The
+ *  description, note, status and cells corrected before always stay.
+ */
+export type ImportDroppedField = "choice" | "split" | 
+/**  The row's own account, in a workbook. */
+"account" | "category" | "cash_price" | "interest_category" | "first_due_month";
+
+/**  The field a failed cell was for. */
+export type ImportField = "date" | "description" | "amount" | "installment";
+
+export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
+
+export type ImportFormat = "csv" | "xlsx";
+
+/**  Why a cell could not be read (DEC-504 Q12). */
+export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable";
+
+export type ImportIssueDto = {
+	code: ImportIssueCode,
+	field: ImportField,
+	/**
+	 *  Only the cell that failed, as the file has it; `null` when it is empty. `both_amounts` is
+	 *  two issues, one for each cell.
+	 */
+	cell: string | null,
+	/**
+	 *  For an amount: whether its column holds charges (`true`) or credits; `null` when the
+	 *  file doesn't say.
+	 */
+	isCharge: boolean | null,
+	/**  The user already corrected it: it no longer holds the row back and stays editable. */
+	isCorrected: boolean,
+};
+
+/**  One account's statement, or the household's workbook of a whole year. */
+export type ImportKind = "statement" | "workbook";
+
+export type ImportLabelDto = {
+	name: string,
+	part: ImportSheetPart,
+	kind: ImportLabelKind,
+	categoryId: string | null,
+	savingsAccountId: string | null,
+	/**  `null` = the default account. */
+	accountId: string | null,
+	rowCount: number,
+	/**  Its planned amounts. */
+	budgetCount: number,
+	/**  It still needs a target: the review waits for it. */
+	isMissing: boolean,
+	/**  Its target is remembered with the format, not only for this import. */
+	isRemembered: boolean,
+};
+
+/**  One label as the page now shows it: a target left out is one not chosen yet. */
+export type ImportLabelInput = {
+	name: string,
+	part: ImportSheetPart,
+	kind: ImportLabelKind,
+	categoryId?: string | null,
+	savingsAccountId?: string | null,
+	accountId?: string | null,
+};
+
+export type ImportLabelKind = "expense" | "income" | "savings" | 
+/**  Not imported, planned amounts included. */
+"skip";
+
+/**  Names a label of the workbook. */
+export type ImportLabelRefDto = {
+	name: string,
+	part: ImportSheetPart,
+};
+
+/**  What a saved format remembers a name in its files means. */
+export type ImportMappingDto = {
+	id: string,
+	profileId: string,
+	name: string,
+	appliesTo: ImportSides,
+	/**  A workbook's label; `null` for a statement's category. */
+	part: ImportSheetPart | null,
+	target: ImportTarget,
+};
+
+export type ImportMappingUpdateInput = {
+	id: string,
+	target: ImportTarget,
+};
+
+export type ImportMonthDto = {
+	period: string,
+	isIncluded: boolean,
+	/**  0 = the file has no movements in it. */
+	rowCount: number,
+	/**  Transactions already recorded in it. */
+	existingCount: number,
+	rowsTotal: MoneyDto,
+	/**  The total the sheet states; `null` when it has none. */
+	sheetTotal: MoneyDto | null,
+	agrees: boolean,
+};
+
+export type ImportMonthInput = {
+	period: string,
+	isIncluded: boolean,
+};
+
+/**  What an unresolved row lacks. A row with a failed cell says so in `issues`. */
+export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing";
+
+export type ImportPlannedSavingsDto = {
+	name: string,
+	part: ImportSheetPart,
+	monthCount: number,
+	total: MoneyDto,
+};
+
+/**  The first lines of a file, as they come and as they are read. */
+export type ImportPreviewDto = {
+	/**  The title of each column; `null` where it has none. */
+	columns: (string | null)[],
+	lines: ImportPreviewLineDto[],
+	/**  Empty while the mapping lacks its date, description or amounts. */
+	rows: ImportPreviewRowDto[],
+};
+
+/**
+ *  `import_preview`: the file read again with a changed mapping. Without all of its date,
+ *  description and amounts it answers the lines with no `rows`.
+ */
+export type ImportPreviewInput = {
+	path: string,
+	mapping: ColumnMappingDraft,
+	/**  Gives the amounts their currency; omitted = the household's. */
+	accountId?: string | null,
+};
+
+export type ImportPreviewLineDto = {
+	line: number,
+	cells: string[],
+};
+
+export type ImportPreviewRowDto = {
+	line: number,
+	date: string | null,
+	description: string,
+	/**  Signed: a charge is negative. */
+	amount: MoneyDto | null,
+	category: string | null,
+	issues: ImportIssueDto[],
+};
+
+/**
+ *  The format a file is read with. A new one, or a change to a saved one, is kept only once the
+ *  review is ready.
+ */
+export type ImportProfileChoice = { type: "saved"; id: string; 
+/**  Replaces the format's columns; omitted = as saved. */
+mapping?: ColumnMapping } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping };
+
+export type ImportProfileDto = {
+	id: string,
+	name: string,
+	scope: ShareScope,
+	kind: ImportKind,
+	/**  `null` for the workbook, whose layout is fixed. */
+	mapping: ColumnMapping | null,
+	/**  The live account it was last used with (DEC-508); `null` when there is none. */
+	lastAccountId: string | null,
+};
+
+/**  Creates a format, or edits one when `id` is given; an omitted `mapping` is left as it is. */
+export type ImportProfileSaveInput = {
+	id?: string | null,
+	name: string,
+	scope: ShareScope,
+	mapping?: ColumnMapping,
+};
+
+/**  Where the running import is: a step and numbers, nothing from its file (N-502, N-506). */
+export type ImportProgressDto = {
+	step: ImportStep,
+	done: number,
+	/**  `null` while it is not known. */
+	total: number | null,
+	cancellable: boolean,
+};
+
+/**  What the user decided for a row; must be one of its `options`. */
+export type ImportRowChoice = { type: "create"; 
+/**  Also marks this recurring item as paid. */
+recurringRuleId?: string | null } | { type: "skip" } | 
+/**  Back to what Rust proposed first ("No omitir"). */
+{ type: "restore" } | { type: "merge"; entryId: string } | { type: "convert"; entryId: string } | { type: "transfer"; accountId: string; 
+/**  The other side, when it is a row under review. */
+rowId?: string | null } | { type: "installment_known"; installmentId: string } | { type: "installment_purchase" } | { type: "installment_rest" } | { type: "in_opening_balance" };
+
+export type ImportRowDto = {
+	id: string,
+	/**  The line of the file. */
+	line: number,
+	date: string | null,
+	/**  The file's text. */
+	fileDescription: string,
+	/**  What is recorded: the file's text unless the user edited it. */
+	description: string,
+	/**  Signed: a charge is negative. */
+	amount: MoneyDto | null,
+	accountId: string | null,
+	categoryId: string | null,
+	categorySource: CategorySource | null,
+	/**  The rule that gave the category. */
+	ruleId: string | null,
+	memo: string,
+	status: LegStatus,
+	installment: InstallmentRefDto | null,
+	/**  `YYYY-MM`. */
+	firstDueMonth: string | null,
+	/**  The card has no statement or due day, so the user says the first month. */
+	needsFirstDueMonth: boolean,
+	/**  As typed; until then, the installments added up. */
+	cashPrice: MoneyDto | null,
+	/**  The installments add up to more than the cash price. */
+	hasInterest: boolean,
+	interestCategoryId: string | null,
+	decision: ImportDecision,
+	pendingReason: ImportPendingReason | null,
+	/**  What the user may choose for this row, in order. */
+	options: ImportDecision[],
+	/**  Money coming in with an expense category (DEC-501 Q1). */
+	isRefund: boolean,
+	seenBefore: ImportSeenBefore | null,
+	/**  A new expense from a personal account (DEC-502 Q5). */
+	canShare: boolean,
+	/**
+	 *  The split as typed; `null` when it is not shared. A row that pays a shared recurring item
+	 *  starts with that item's (DEC-513). One the user set is kept when the row's choice changes,
+	 *  `null` while the row can't use it; one the user removed stays removed. A correction drops
+	 *  both, and so does preparing the review again.
+	 */
+	split: SplitInput | null,
+	/**  The entry a merge or a conversion uses. */
+	matchedEntryId: string | null,
+	installmentId: string | null,
+	/**  The recurring item this row pays. */
+	recurringRuleId: string | null,
+	transferAccountId: string | null,
+	/**  The other side of a transfer, a row of this or another review. */
+	pairedRowId: string | null,
+	/**  Best first. */
+	candidates: ImportCandidateDto[],
+	issues: ImportIssueDto[],
+};
+
+/**
+ *  Omitted fields are left as they are; `null` is refused. Empty text clears `memo` and
+ *  `cashPrice`.
+ */
+export type ImportRowPatch = {
+	choice?: ImportRowChoice,
+	categoryId?: string,
+	/**  Empty = the file's text. */
+	description?: string,
+	memo?: string,
+	status?: RuleStatus,
+	/**  Another account for this row alone (a workbook's). */
+	accountId?: string,
+	/**  Only for a cell that could not be read. */
+	date?: string,
+	/**  Only for a cell that could not be read; es-CL text, a charge with a minus sign. */
+	amount?: string,
+	/**  Only for a cell that could not be read; as in "3/12", empty = not an installment. */
+	installment?: string,
+	/**  `YYYY-MM`. */
+	firstDueMonth?: string,
+	/**  es-CL text, in the row's currency. */
+	cashPrice?: string,
+	interestCategoryId?: string,
+};
+
+/**  Rows by id, or every row of a filter, loaded or not. */
+export type ImportRowSelection = { type: "ids"; ids: string[] } | { type: "filter"; filter: ImportFilter; exceptIds: string[] };
+
+/**  The review after a change to its rows. A change that doesn't fit a row leaves it as it was. */
+export type ImportRowsChangeDto = {
+	batch: ImportBatchDto,
+	changed: number,
+	skipped: number,
+	/**
+	 *  Rows to look at again after a corrected date, amount or installment: they need a decision,
+	 *  came out as something other than what was marked, lost something the user had entered, or
+	 *  keep a cash price to check.
+	 */
+	askedAgain: ImportAskedAgainDto[],
+};
+
+/**  A review's rows, in the file's order. */
+export type ImportRowsQuery = {
+	batchId: string,
+	filter: ImportFilter,
+	/**  Opaque: pass back a page's `nextCursor` unchanged. */
+	cursor?: string | null,
+	/**  1–500, default 100. */
+	limit?: number | null,
+};
+
+/**  Shares each of the rows on its own (DEC-502 Q5); `split: null` stops sharing them. */
+export type ImportRowsShareInput = {
+	batchId: string,
+	rows: ImportRowSelection,
+	/**  Required on the wire, so leaving it out is never a silent "stop sharing". */
+	split: SplitInput | null,
+};
+
+export type ImportRowsUpdateInput = {
+	batchId: string,
+	rows: ImportRowSelection,
+	patch: ImportRowPatch,
+};
+
+/**  What an earlier import of this same line did with it. */
+export type ImportSeenBefore = 
+/**  Recorded, merged or recognised. */
+"imported" | "skipped";
+
+/**
+ *  The part of the workbook's sheet a label is in. With its name, it tells labels apart
+ *  (DEC-511); it never changes, whatever kind the user picks.
+ */
+export type ImportSheetPart = "income" | "expense" | "savings";
+
+/**  The rows a file's category name is resolved for. */
+export type ImportSides = "charges" | "credits" | "both";
+
+/**
+ *  Reads a statement into a review. A read that fails or is cancelled keeps nothing, and leaves
+ *  the review it was going to replace as it was.
+ */
+export type ImportStageInput = {
+	path: string,
+	accountId: string,
+	profile: ImportProfileChoice,
+	/**  The review of this same file it takes the place of. */
+	replacesBatchId?: string | null,
+};
+
+export type ImportStatus = "staged" | "committed" | "discarded" | "reverted";
+
+export type ImportStep = "reading" | "matching" | "preparing" | "saving" | "undoing";
+
+/**  What a name in a file means: a category, or the account of a workbook's savings. */
+export type ImportTarget = { type: "category"; categoryId: string } | { type: "account"; accountId: string };
+
+export type ImportUndoDto = { type: "undone"; batch: ImportBatchDto } | 
+/**  Something changed since the preview: nothing was written. */
+{ type: "preview_changed"; preview: ImportUndoPreviewDto };
+
+export type ImportUndoInput = {
+	batchId: string,
+	token: string,
+};
+
+/**  What undoing an import does. With `blockers` it can't be undone. */
+export type ImportUndoPreviewDto = {
+	batchId: string,
+	/**  Opaque: what this preview was made from; `import_undo` takes it back. */
+	token: string,
+	deletedCount: number,
+	/**  Of the deleted ones, those edited since. */
+	editedCount: number,
+	/**  Transactions that stay and go back to how they were. */
+	restoredCount: number,
+	openingBalanceCount: number,
+	budgetCount: number,
+	unpaidRecurring: UnpaidRecurringDto,
+	laterMerges: LaterMergeDto[],
+	/**  A later settlement counted these transactions: who owes whom changes. */
+	changesSettlement: boolean,
+	blockers: UndoBlockerDto[],
+};
+
+export type ImportWarningCode = 
+/**  `months` already came from a workbook. */
+"workbook_months" | 
+/**  `rowIds` are from before the opening balance of `accountIds`, dated `date`. */
+"before_opening_balance" | 
+/**  `accountIds` were archived meanwhile; Commit waits for them. */
+"account_archived" | 
+/**  A workbook moves the opening balances of `accountIds`. */
+"opening_balance_changes";
+
+/**  Something to know before Commit. Fields that don't apply are empty or `null`. */
+export type ImportWarningDto = {
+	code: ImportWarningCode,
+	rowCount: number,
+	rowIds: string[],
+	accountIds: string[],
+	/**  `YYYY-MM`. */
+	months: string[],
+	date: string | null,
+};
+
+/**  Everything the workbook's page shows (`pages/importar-planilla.md`). */
+export type ImportWorkbookDto = {
+	batch: ImportBatchDto,
+	budgetScope: BudgetScope,
+	/**  Labels that still need a target; the review waits for them. */
+	missingCount: number,
+	/**  Unmatched ones first, then the file's order. */
+	labels: ImportLabelDto[],
+	months: ImportMonthDto[],
+	balances: ImportBalanceDto[],
+	/**  Planned amounts that fill empty months. */
+	budgetFillCount: number,
+	/**  Categories that several labels go to: their planned amounts are added up, month by month. */
+	budgetSums: ImportBudgetSumDto[],
+	budgetConflicts: ImportBudgetConflictDto[],
+	/**  Planned savings, listed and never imported. */
+	savings: ImportPlannedSavingsDto[],
+};
+
+export type ImportWorkbookStageInput = {
+	path: string,
+	year: number,
+	accountId: string,
+	budgetScope: BudgetScope,
+	replacesBatchId?: string | null,
+};
+
+/**  Omitted fields, labels, months and budgets are left as they are. */
+export type ImportWorkbookUpdateInput = {
+	batchId: string,
+	accountId?: string,
+	budgetScope?: BudgetScope,
+	/**  `true` once the user goes on to the review. */
+	isPrepared?: boolean,
+	labels?: ImportLabelInput[],
+	months?: ImportMonthInput[],
+	budgets?: ImportBudgetInput[],
+};
+
 /**  One installment of a schedule. */
 export type InstallmentDto = {
 	/**  1-based. */
@@ -823,6 +1540,17 @@ export type InstallmentPurchaseInput = {
 	split?: SplitInput | null,
 };
 
+export type InstallmentRefDto = {
+	number: number,
+	total: number,
+};
+
+/**  Transactions this import created that a later one merged with; they are deleted anyway. */
+export type LaterMergeDto = {
+	count: number,
+	fileName: string,
+};
+
 /**  Status of an account leg (ADR-0009); a reconciled leg can't be edited (`CONFLICT`). */
 export type LegStatus = "pending" | "cleared" | "reconciled";
 
@@ -861,6 +1589,11 @@ export type MemberUpdateInput = {
 	id: string,
 	displayName?: string | null,
 	color?: MemberColor | null,
+};
+
+export type MemoChangeDto = {
+	before: string,
+	after: string,
 };
 
 /**
@@ -954,7 +1687,11 @@ export type NewTxInput = {
  */
 {
 	type: "fx_exchange",
-} & FxExchangeInput;
+} & FxExchangeInput | 
+/**  Money back into an account against an expense category (DEC-501 Q1). */
+{
+	type: "refund",
+} & RefundInput;
 
 /**  An unpaid occurrence of a rule: due on `date`, payable until `windowEnd`. */
 export type OccurrenceDto = {
@@ -1221,6 +1958,18 @@ export type RecurringTemplateInput = {
 	type: "transfer",
 } & TemplateTransferInput;
 
+/**  A refund: it lowers its category's spending. Never shared or attributed. */
+export type RefundInput = {
+	accountId: string,
+	/**  An expense category. */
+	categoryId: string,
+	/**  Positive amount as typed. */
+	amount: MoneyInput,
+	date: string,
+	description?: string | null,
+	memo?: string | null,
+};
+
 /**
  *  `reimbursement_create`: a friend pays back whole shares of one currency into
  *  `toAccountId` (account +x · Por cobrar −x, DEC-201 Q5). The shares must sit in one Por
@@ -1265,6 +2014,110 @@ export type RestoreDto = {
 	preRestoreFileName: string,
 };
 
+export type RuleActionDto = { type: "category"; categoryId: string } | { type: "memo"; text: string } | { type: "status"; status: RuleStatus };
+
+export type RuleActionInput = { type: "category"; categoryId: string } | { type: "memo"; text: string } | { type: "status"; status: RuleStatus };
+
+export type RuleApplyDto = 
+/**  `skipped`: listed ones that changed since the preview, left as they are. */
+{ type: "applied"; changed: number; skipped: number } | 
+/**  The rule itself changed since the preview: nothing was written. */
+{ type: "rule_changed" };
+
+export type RuleApplyInput = {
+	ruleId: string,
+	entryIds: string[],
+	token: string,
+};
+
+/**  The transactions a rule would change (REQ-509). */
+export type RuleApplyPreviewDto = {
+	/**  Opaque: what this list was made from; `rule_apply` takes it back. */
+	token: string,
+	rows: RuleApplyRowDto[],
+	/**  Matching ones left out because they are reconciled. */
+	reconciledCount: number,
+	/**  Matching ones left out because they are purchases in installments. */
+	installmentCount: number,
+};
+
+export type RuleApplyPreviewInput = {
+	ruleId: string,
+};
+
+/**  `null` = that field does not change. */
+export type RuleApplyRowDto = {
+	entryId: string,
+	date: string,
+	description: string,
+	amount: MoneyDto,
+	category: CategoryChangeDto | null,
+	memo: MemoChangeDto | null,
+	status: StatusChangeDto | null,
+};
+
+export type RuleConditionDto = { type: "description"; op: RuleTextOp; text: string } | { type: "description_one_of"; texts: string[] } | { type: "amount"; from: MoneyDto; to: MoneyDto } | { type: "account"; accountId: string } | { type: "account_one_of"; accountIds: string[] } | { type: "date"; from: string; to: string };
+
+/**
+ *  A condition; all of a rule's must hold. Ranges include both ends; equal ends mean "is".
+ *  Amounts have no sign.
+ */
+export type RuleConditionInput = { type: "description"; op: RuleTextOp; text: string } | { type: "description_one_of"; texts: string[] } | { type: "amount"; from: MoneyInput; to: MoneyInput } | { type: "account"; accountId: string } | { type: "account_one_of"; accountIds: string[] } | { type: "date"; from: string; to: string };
+
+/**  A rule. They come in order: for each of category, note and status the first match wins. */
+export type RuleDto = {
+	id: string,
+	name: string,
+	isEnabled: boolean,
+	scope: ShareScope,
+	conditions: RuleConditionDto[],
+	actions: RuleActionDto[],
+	/**  Kept from an older version and never applied (N-500). */
+	payeeName: string | null,
+	/**  A category or account it names is archived, so it isn't applied. */
+	isSuspended: boolean,
+};
+
+/**  Creates a rule, first in the order, or edits one in its place when `id` is given. */
+export type RuleInput = {
+	id?: string | null,
+	/**  Empty or omitted: Rust names it from its first condition. */
+	name?: string | null,
+	isEnabled: boolean,
+	scope: ShareScope,
+	conditions: RuleConditionInput[],
+	actions: RuleActionInput[],
+	/**
+	 *  The open review it is used on at once: the category where there is none or a suggested
+	 *  one, and the note and status where neither a rule nor the user set them.
+	 */
+	reviewId?: string | null,
+};
+
+export type RuleMoveInput = {
+	id: string,
+	/**  Its new place in the list, from 0. */
+	index: number,
+};
+
+export type RuleProposalDto = {
+	/**  The description without its numbers and dates. */
+	text: string,
+	categoryId: string | null,
+	scope: ShareScope,
+	/**  A rule already gives that category for that text. */
+	isCovered: boolean,
+};
+
+/**  What "Crear regla" starts from: a row under review or a transaction (N-506). */
+export type RuleProposeInput = { type: "row"; rowId: string } | { type: "entry"; entryId: string };
+
+export type RuleSaveDto = {
+	rule: RuleDto,
+	/**  Rows of the review it was used on; `null` when none was given. */
+	reviewRowsChanged: number | null,
+};
+
 export type RuleSharePartDto = {
 	memberId: string | null,
 	participantId: string | null,
@@ -1288,6 +2141,12 @@ export type RuleSplitDto = {
 	mode: ShareMode,
 	parts: RuleSharePartDto[],
 };
+
+/**  The two states a rule or a row can set; reconciling is not one of them. */
+export type RuleStatus = "pending" | "cleared";
+
+/**  How a rule compares text, ignoring case and accents except in `matches` (a regular expression). */
+export type RuleTextOp = "contains" | "starts_with" | "is" | "matches";
 
 export type SettingsDto = {
 	baseCurrency: string,
@@ -1386,6 +2245,9 @@ export type SharePartInput = {
 	value?: string | null,
 };
 
+/**  Whether a rule or a saved format syncs to the household or stays on this Mac (DEC-504 Q11). */
+export type ShareScope = "household" | "device";
+
 /**  `report_spending`: expense by category, `from`..=`to` (both `YYYY-MM`). */
 export type SpendingQuery = {
 	from: string,
@@ -1437,6 +2299,17 @@ export type SplitPreviewPartDto = {
 	percent: PercentDto,
 };
 
+export type StatusChangeDto = {
+	before: RuleStatus,
+	after: RuleStatus,
+};
+
+/**  Turns off a learned suggestion, also on the rows under review that have it. */
+export type SuggestionIgnoreInput = {
+	description: string,
+	categoryId: string,
+};
+
 export type TemplateCategoryDto = {
 	accountId: string,
 	accountName: string,
@@ -1460,6 +2333,8 @@ export type TemplateTransferInput = {
 	fromAccountId: string,
 	toAccountId: string,
 };
+
+export type TextEncoding = "utf8" | "windows1252";
 
 /**
  *  Money moved between two of the household's accounts in the same currency.
@@ -1523,7 +2398,9 @@ export type TxDetailDto = {
  *  and an FX exchange a transfer (`classify`, ADR-0009); `TxDetailDto.installment` and
  *  `toAmount` tell them apart.
  */
-export type TxKind = "expense" | "income" | "transfer" | "opening_balance";
+export type TxKind = "expense" | "income" | "transfer" | "opening_balance" | 
+/**  Money back against an expense category (DEC-501 Q1). */
+"refund";
 
 /**
  *  `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -1599,6 +2476,39 @@ export type TxRowDto = {
 	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
 	 */
 	reimbursedParticipantId?: string | null,
+};
+
+export type UndoBlockReason = "reconciled" | 
+/**  `participantName` already paid back their share. */
+"reimbursed";
+
+/**  A transaction that keeps the import from being undone (DEC-502 Q4). */
+export type UndoBlockerDto = {
+	entryId: string,
+	date: string,
+	description: string,
+	reason: UndoBlockReason,
+	participantName: string | null,
+};
+
+/**
+ *  A category name in a statement that means nothing yet, for the sides that still need one. A
+ *  workbook's labels are in [`ImportWorkbookDto`].
+ */
+export type UnknownCategoryDto = {
+	name: string,
+	chargeCount: number,
+	creditCount: number,
+	/**  The kind a category created for it starts with. */
+	suggestedKind: CategoryKind,
+	/**  What it is resolved to is remembered with the format, not only for this import. */
+	isRemembered: boolean,
+};
+
+/**  Recurring items that go back to unpaid. */
+export type UnpaidRecurringDto = {
+	count: number,
+	names: string[],
 };
 
 /**  A card's next due date, what it bills and what is left to pay of it. */

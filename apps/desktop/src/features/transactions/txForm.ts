@@ -135,7 +135,8 @@ export function createDefaults(preset: TxPreset | undefined, budgetMode: BudgetM
 export function editDefaults(initial: TxDetailDto, keepCategory: boolean): TxFormValues {
   return {
     ...EMPTY,
-    type: initial.kind === "opening_balance" ? "expense" : initial.kind,
+    // A refund has no form until F1 (REQ-503); the core records none before it.
+    type: initial.kind === "opening_balance" || initial.kind === "refund" ? "expense" : initial.kind,
     accountId: initial.accountId,
     // Only a category the picker can show (an archived or missing one would be re-sent
     // invisibly); otherwise the user picks again (X-13 F1).

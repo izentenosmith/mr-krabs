@@ -54,6 +54,9 @@ pub(crate) struct Checked {
 impl App {
     pub fn tx_create(&mut self, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_create", || {
+            if let NewTxInput::Refund(_) = &input {
+                return Err(ApiError::not_implemented("a refund"));
+            }
             if let NewTxInput::InstallmentPurchase(i) = &input {
                 return self.installment_create(i);
             }
@@ -160,6 +163,9 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            if let NewTxInput::Refund(_) = &input {
+                return Err(ApiError::not_implemented("a refund"));
+            }
             // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
             if matches!(input, NewTxInput::InstallmentPurchase(_)) {
                 return Err(installment_not_editable());
@@ -354,6 +360,7 @@ impl App {
                     TxKind::Income => TxType::Income,
                     TxKind::Transfer => TxType::Transfer,
                     TxKind::OpeningBalance => TxType::OpeningBalance,
+                    TxKind::Refund => return Err(ApiError::not_implemented("a refund")),
                 },
                 account_leg: account.posting.clone(),
                 counter_leg: counter.posting.clone(),
@@ -1209,7 +1216,7 @@ fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiError> {
     let unsigned = abs(amount)?.display_es_cl();
     let sign = match kind {
         TxKind::Expense => Some(MINUS),
-        TxKind::Income => Some('+'),
+        TxKind::Income | TxKind::Refund => Some('+'),
         TxKind::Transfer => None,
         TxKind::OpeningBalance if amount.minor < 0 => Some(MINUS),
         TxKind::OpeningBalance => Some('+'),
@@ -1246,7 +1253,9 @@ fn recurring_link(input: &NewTxInput) -> Option<&api::RecurringLinkPatch> {
     match input {
         NewTxInput::Expense(c) | NewTxInput::Income(c) => c.recurring_link.as_ref(),
         NewTxInput::Transfer(t) => t.recurring_link.as_ref(),
-        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => None,
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
+            None
+        }
     }
 }
 
@@ -1373,8 +1382,8 @@ fn replace_shares(
     Ok(())
 }
 
-/// `tx_create` and `tx_update` route the M4 types to their own paths before checking.
-const UNCHECKED_M4: &str = "an M4 transaction type reached check_input";
+/// `tx_create` and `tx_update` route these types to their own paths before checking.
+const OWN_PATH: &str = "a transaction type with its own path reached check_input";
 
 /// Checks the header and amount, then expands the input into its legs.
 pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
@@ -1383,8 +1392,8 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             (&c.amount, &c.date, &c.description, &c.memo)
         }
         NewTxInput::Transfer(t) => (&t.amount, &t.date, &t.description, &t.memo),
-        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
-            return Err(ApiError::internal(UNCHECKED_M4));
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
+            return Err(ApiError::internal(OWN_PATH));
         }
     };
     let mut f = Fields::default();
@@ -1414,8 +1423,8 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
             to: checked_id(&t.to_account_id)?,
             amount,
         },
-        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) => {
-            return Err(ApiError::internal(UNCHECKED_M4));
+        NewTxInput::InstallmentPurchase(_) | NewTxInput::FxExchange(_) | NewTxInput::Refund(_) => {
+            return Err(ApiError::internal(OWN_PATH));
         }
     };
     Ok(Checked {
