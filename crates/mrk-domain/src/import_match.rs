@@ -348,11 +348,11 @@ impl Review<'_> {
                 *all = self.find_items(i);
             }
         }
-        let payers = self.payers(&found);
+        let winners = self.winners(&found);
         let proposals: Vec<Option<Proposal>> = (0..self.lines.len())
             .map(|i| {
                 let is_open = self.lines[i].held.is_none();
-                is_open.then(|| self.propose(i, &found, &winners, &payers))
+                is_open.then(|| self.propose(i, &found, &winners))
             })
             .collect();
         (0..self.lines.len())
@@ -361,7 +361,7 @@ impl Review<'_> {
                 row_id: self.lines[i].row_id.clone(),
                 candidates: found[i]
                     .iter()
-                    .map(|f| self.candidate(i, f, &winners, &payers, &proposals))
+                    .map(|f| self.candidate(i, f, &winners, &proposals))
                     .collect(),
                 proposal: proposals[i].clone(),
             })
@@ -433,7 +433,7 @@ impl Review<'_> {
             .copied()
             .filter_map(|c| {
                 let cuota = self.cuotas[c];
-                let has_word = self.shares_a_word(i, What::Cuota(c));
+                let has_word = self.shares_a_word(i, &self.payments.cuota_words[c]);
                 // Recorded partway through, with only the cuotas that were left.
                 let is_partial = cuota.total < total && (has_word || is_due_with(cuota));
                 (cuota.total == total || is_partial).then_some((!has_word, c))
@@ -477,7 +477,7 @@ impl Review<'_> {
                             let (min, max) = e.bounds();
                             (min..=max).contains(&paid)
                         });
-                        is_within && self.shares_a_word(i, What::Item(*r))
+                        is_within && self.shares_a_word(i, &self.payments.item_words[*r])
                     }
                 };
                 item.currency == l.amount.currency
@@ -506,61 +506,22 @@ impl Review<'_> {
         self.items[r].due.days_until(l.date).abs()
     }
 
-    fn shares_a_word(&self, line: usize, with: What) -> bool {
-        let words = match with {
-            What::Cuota(c) => &self.payments.cuota_words[c],
-            What::Item(r) => &self.payments.item_words[r],
-            What::Recorded(e) | What::Convertible(e) => &self.index.entry_words[e],
-            What::Staged(s) => &self.index.line_words[s],
-        };
+    fn shares_a_word(&self, line: usize, words: &[String]) -> bool {
         shared(&self.index.line_words[line], words) > 0
     }
 
     /// The cuota a line is: the only one with its numbers, or the only one of them that also
     /// shares a word.
     fn recognised<'f>(&self, i: usize, found: &'f [Found]) -> Option<&'f Found> {
-        let mut with_word = found.iter().filter(|f| self.shares_a_word(i, f.what));
+        let mut with_word = found.iter().filter(|f| match f.what {
+            What::Cuota(c) => self.shares_a_word(i, &self.payments.cuota_words[c]),
+            _ => false,
+        });
         let only = match (found, with_word.next(), with_word.next()) {
             ([f], _, _) | (_, Some(f), None) => Some(f),
             _ => None,
         };
         only.filter(|f| f.taken.is_none())
-    }
-
-    /// The open row of each review that takes each cuota or item: the only one recognised as it,
-    /// or the one closest to its date; nobody on a tie (DEC-523).
-    fn payers(&self, found: &[Vec<Found>]) -> Payers<'_> {
-        let mut best: HashMap<(What, &str), (i64, Option<usize>)> = HashMap::new();
-        for (i, all) in found.iter().enumerate() {
-            let l = self.lines[i];
-            if l.held.is_some() {
-                continue;
-            }
-            let wanted: Vec<(What, i64)> = match all.first().map(|f| f.what) {
-                Some(What::Cuota(_)) => {
-                    let f = self.recognised(i, all);
-                    f.map(|f| (f.what, 0)).into_iter().collect()
-                }
-                Some(What::Item(_)) => all
-                    .iter()
-                    .filter(|f| f.taken.is_none())
-                    .filter_map(|f| match f.what {
-                        What::Item(r) => Some((f.what, self.item_days(r, l))),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => continue,
-            };
-            for (what, days) in wanted {
-                let place = best.entry((what, &l.batch_id)).or_insert((i64::MAX, None));
-                match days.cmp(&place.0) {
-                    std::cmp::Ordering::Less => *place = (days, Some(i)),
-                    std::cmp::Ordering::Equal => place.1 = None,
-                    std::cmp::Ordering::Greater => {}
-                }
-            }
-        }
-        best.into_iter().map(|(k, (_, i))| (k, i)).collect()
     }
 
     fn recorded_taken(&self, l: &Line, e: usize) -> Option<TakenBy> {
@@ -581,21 +542,20 @@ impl Review<'_> {
         self.choices.row(&other.row_id, l).map(TakenBy::Row)
     }
 
-    /// Who has the only best score for each side of a recorded transaction, among the open rows
-    /// of one review; nobody on a tie (DEC-513).
+    /// The open row that takes each place of its review: the only one with the best rank, and
+    /// nobody on a tie (DEC-513, DEC-523).
     fn winners(&self, found: &[Vec<Found>]) -> Winners<'_> {
-        let mut best: HashMap<Slot<'_>, (Option<u8>, Option<usize>)> = HashMap::new();
+        let mut best: HashMap<Slot<'_>, (i64, Option<usize>)> = HashMap::new();
         for (i, all) in found.iter().enumerate() {
             let l = self.lines[i];
             if l.held.is_some() {
                 continue;
             }
-            for f in all.iter().filter(|f| f.taken.is_none()) {
-                let What::Recorded(e) = f.what else { continue };
-                let side = best.entry(slot(e, l)).or_insert((None, None));
-                match f.score.cmp(&side.0) {
-                    std::cmp::Ordering::Greater => *side = (f.score, Some(i)),
-                    std::cmp::Ordering::Equal => side.1 = None,
+            for (what, rank) in self.wanted(i, all) {
+                let place = best.entry(slot(what, l)).or_insert((i64::MIN, None));
+                match rank.cmp(&place.0) {
+                    std::cmp::Ordering::Greater => *place = (rank, Some(i)),
+                    std::cmp::Ordering::Equal => place.1 = None,
                     std::cmp::Ordering::Less => {}
                 }
             }
@@ -603,14 +563,33 @@ impl Review<'_> {
         best.into_iter().map(|(k, (_, i))| (k, i)).collect()
     }
 
+    /// What row `i` asks for, ranked against the other rows: a recorded transaction by score, an
+    /// item by how close its date is, and the one cuota it is recognised as.
+    fn wanted(&self, i: usize, found: &[Found]) -> Vec<(What, i64)> {
+        let free = found.iter().filter(|f| f.taken.is_none());
+        free.filter_map(|f| {
+            let rank = match f.what {
+                What::Recorded(_) => i64::from(f.score?),
+                What::Item(r) => -self.item_days(r, self.lines[i]),
+                What::Cuota(_) if self.recognised(i, found) == Some(f) => 0,
+                What::Cuota(_) | What::Convertible(_) | What::Staged(_) => return None,
+            };
+            Some((f.what, rank))
+        })
+        .collect()
+    }
+
+    fn takes(&self, i: usize, what: What, winners: &Winners<'_>) -> bool {
+        winners.get(&slot(what, self.lines[i])) == Some(&Some(i))
+    }
+
     /// A recorded transfer this line joins already says what its other side is, so the staged row
     /// of that account is not one more match.
     fn drop_explained_sides(&self, i: usize, all: &mut Vec<Found>, winners: &Winners<'_>) {
-        let l = self.lines[i];
         let explained: BTreeSet<&str> = all
             .iter()
             .filter_map(|f| match f.what {
-                What::Recorded(e) if winners.get(&slot(e, l)) == Some(&Some(i)) => Some(e),
+                What::Recorded(e) if self.takes(i, f.what, winners) => Some(e),
                 _ => None,
             })
             .filter(|e| self.entries[*e].is_transfer())
@@ -623,13 +602,7 @@ impl Review<'_> {
         });
     }
 
-    fn propose(
-        &self,
-        i: usize,
-        found: &[Vec<Found>],
-        winners: &Winners<'_>,
-        payers: &Payers<'_>,
-    ) -> Proposal {
+    fn propose(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
         let l = self.lines[i];
         if l.seen == Some(Seen::Imported) {
             return Proposal::Skip;
@@ -642,56 +615,31 @@ impl Review<'_> {
         if let (Some(s), None) = (chosen.next(), chosen.next()) {
             return self.transfer(s);
         }
-        let takes = |what| payers.get(&(what, l.batch_id.as_str())) == Some(&Some(i));
-        match found[i].as_slice() {
-            [] => return self.propose_unmatched(l),
-            // Somebody else pays it: the line is just new.
-            [
-                Found {
-                    what: What::Item(r),
-                    ..
+        let takes = |what| self.takes(i, what, winners);
+        match (sole(&found[i]), found[i].first().map(|f| f.what)) {
+            (_, None) => self.propose_unmatched(l),
+            (_, Some(What::Cuota(_))) => match self.recognised(i, &found[i]).map(|f| f.what) {
+                Some(What::Cuota(c)) if takes(What::Cuota(c)) => Proposal::InstallmentKnown {
+                    installment_id: self.cuotas[c].installment_id.clone(),
                 },
-            ] => {
-                return Proposal::Create {
-                    recurring_rule_id: takes(What::Item(*r))
-                        .then(|| self.items[*r].rule_id.clone()),
-                };
-            }
-            [
-                Found {
-                    what: What::Cuota(_),
-                    ..
-                },
-                ..,
-            ] => {
-                return match self.recognised(i, &found[i]).map(|f| f.what) {
-                    Some(What::Cuota(c)) if takes(What::Cuota(c)) => Proposal::InstallmentKnown {
-                        installment_id: self.cuotas[c].installment_id.clone(),
-                    },
-                    _ => Proposal::Pending(Pending::ChooseMatch),
-                };
-            }
-            _ => {}
-        }
-        match sole(&found[i]) {
-            Some(Found {
-                what: What::Recorded(e),
-                score,
-                ..
-            }) if *score >= Some(MERGE_SCORE) && winners.get(&slot(*e, l)) == Some(&Some(i)) => {
+                _ => CHOOSE,
+            },
+            // When somebody else pays the only item, the line is just new.
+            (_, Some(What::Item(r))) if found[i].len() == 1 => Proposal::Create {
+                recurring_rule_id: takes(What::Item(r)).then(|| self.items[r].rule_id.clone()),
+            },
+            (Some(f), Some(What::Recorded(e))) if f.score >= Some(MERGE_SCORE) && takes(f.what) => {
                 Proposal::Merge {
-                    entry_id: self.entries[*e].id.clone(),
+                    entry_id: self.entries[e].id.clone(),
                 }
             }
-            Some(Found {
-                what: What::Staged(s),
-                ..
-            }) if self.lines[*s].held.is_none()
-                && sole(&found[*s]).is_some_and(|f| f.what == What::Staged(i)) =>
+            (Some(_), Some(What::Staged(s)))
+                if self.lines[s].held.is_none()
+                    && sole(&found[s]).is_some_and(|f| f.what == What::Staged(i)) =>
             {
-                self.transfer(*s)
+                self.transfer(s)
             }
-            _ => Proposal::Pending(Pending::ChooseMatch),
+            _ => CHOOSE,
         }
     }
 
@@ -734,7 +682,6 @@ impl Review<'_> {
         i: usize,
         f: &Found,
         winners: &Winners<'_>,
-        payers: &Payers<'_>,
         proposals: &[Option<Proposal>],
     ) -> MatchCandidate {
         let l = self.lines[i];
@@ -762,11 +709,7 @@ impl Review<'_> {
         };
         // Another row is proposed to join it, be it or pay it.
         let lost = || {
-            let winner = match f.what {
-                What::Recorded(e) => *winners.get(&slot(e, l))?,
-                What::Cuota(_) | What::Item(_) => *payers.get(&(f.what, l.batch_id.as_str()))?,
-                What::Convertible(_) | What::Staged(_) => None,
-            }?;
+            let winner = (*winners.get(&slot(f.what, l))?)?;
             let has_it = matches!(
                 proposals[winner],
                 Some(
@@ -787,18 +730,17 @@ impl Review<'_> {
     }
 }
 
-/// The place of a recorded transaction that a row takes: one per review and account side.
-type Slot<'a> = (usize, &'a str, &'a str);
+/// A place that one row of a review takes: a side of a recorded transaction, a cuota or an item.
+type Slot<'a> = (What, &'a str, &'a str);
 type Winners<'a> = HashMap<Slot<'a>, Option<usize>>;
-/// Who takes each cuota or item, by review.
-type Payers<'a> = HashMap<(What, &'a str), Option<usize>>;
 
+const CHOOSE: Proposal = Proposal::Pending(Pending::ChooseMatch);
 const NEW: Proposal = Proposal::Create {
     recurring_rule_id: None,
 };
 
-fn slot(e: usize, l: &Line) -> Slot<'_> {
-    (e, &l.batch_id, &l.account_id)
+fn slot(what: What, l: &Line) -> Slot<'_> {
+    (what, &l.batch_id, &l.account_id)
 }
 
 /// The candidate that can be preselected: the only one there is. With several, taken ones
@@ -1060,7 +1002,7 @@ impl<'a> Choices<'a> {
                         .iter()
                         .any(|s| s.account_id == l.account_id);
                     if joins {
-                        choices.sides.entry(slot(e, l)).or_default()
+                        choices.sides.entry(slot(What::Recorded(e), l)).or_default()
                     } else {
                         choices.conversions.entry(e).or_default()
                     }
@@ -1080,7 +1022,7 @@ impl<'a> Choices<'a> {
     }
 
     fn side(&self, e: usize, l: &Line) -> Option<String> {
-        another(self.sides.get(&slot(e, l)), l)
+        another(self.sides.get(&slot(What::Recorded(e), l)), l)
     }
 
     fn conversion(&self, e: usize, l: &Line) -> Option<String> {
