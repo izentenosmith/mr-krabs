@@ -100,3 +100,25 @@ describe("editing a shared rule before the members load", () => {
     });
   });
 });
+
+// R1 F14: members that answer after the editor opened still get their stored values back.
+describe("members that load after the editor opened", () => {
+  it("restore their stored weights when Porcentaje is chosen again", async () => {
+    const props = {
+      source: { type: "rule" as const, rule: rule({ split }) },
+      accounts: [card],
+      categories: { expense: [{ id: "cat-house", name: "Vivienda" }], income: [] },
+      onCancel: () => {},
+      onSubmit: vi.fn().mockResolvedValue(undefined),
+    };
+    const { rerender } = render(<RuleEditor {...props} household={{ status: "pending" }} />);
+    rerender(<RuleEditor {...props} household={{ status: "ready", members: [ana, pedro], participants: [] }} />);
+    const parts = within(await screen.findByRole("group", { name: "Partes" }));
+    const value = (name: string) => within(parts.getByRole("group", { name })).getByRole("textbox", { name: "Porcentaje" });
+    expect(value("Pedro Prueba")).toHaveValue("40");
+    fireEvent.click(parts.getByRole("radio", { name: "Partes iguales" }));
+    fireEvent.click(parts.getByRole("radio", { name: "Porcentaje" }));
+    expect(value("Ana Prueba")).toHaveValue("60");
+    expect(value("Pedro Prueba")).toHaveValue("40");
+  });
+});

@@ -22,20 +22,23 @@ export interface SplitRefusalOptions {
 export function useSplitField(members: MemberDto[], seed: (members: MemberDto[]) => SplitState) {
   const [split, setSplit] = useState<SplitState>(() => seed(members));
   // The split the form opened with: its values come back when its mode is chosen again.
-  const [stored] = useState(() => {
+  const [stored, setStored] = useState(() => {
     const opened = seed(members);
     return opened.on ? opened : undefined;
   });
-  // Members that answer after the form opened (app_bootstrap was pending) get their rows.
+  // Members that answer after the form opened (app_bootstrap was pending) get their rows, in the
+  // split on screen and in the one it opened with (R1 F14).
   const seedRef = useRef(seed);
   seedRef.current = seed;
   useEffect(() => {
-    setSplit((s) => {
+    const withMissing = (s: SplitState) => {
       const missing = members.filter((m) => !s.rows.some((r) => r.memberId === m.id));
       if (missing.length === 0) return s;
       const seeded = seedRef.current(missing).rows.filter((r) => r.memberId);
       return { ...s, rows: [...s.rows, ...seeded] };
-    });
+    };
+    setSplit(withMissing);
+    setStored((s) => s && withMissing(s));
   }, [members]);
   // Form-level split messages (i18n keys): a whole-split refusal, or parts no longer on screen.
   const [messages, setMessages] = useState<string[]>([]);
