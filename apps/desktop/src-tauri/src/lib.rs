@@ -121,6 +121,11 @@ fn account_archive(core: State<'_, Core>, id: String) -> Result<AccountDto, ApiE
 }
 
 #[tauri::command]
+fn account_unarchive(core: State<'_, Core>, id: String) -> Result<AccountDto, ApiError> {
+    with_core_mut(&core, |app| app.account_unarchive(id))
+}
+
+#[tauri::command]
 fn category_tree(
     core: State<'_, Core>,
     query: CategoryTreeQuery,
@@ -733,6 +738,7 @@ pub fn run() {
             account_create,
             account_update,
             account_archive,
+            account_unarchive,
             category_tree,
             tx_create,
             tx_get,

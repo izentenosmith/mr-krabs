@@ -88,7 +88,7 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-AC-01 | M | Account types: checking, savings, *cuenta vista*, cash, credit card, loan/mortgage, investment, other asset/liability. |
 | FR-AC-02 | M | Each account has one currency; balances are derived from the ledger, never stored as truth. |
 | FR-AC-03 | M | Opening balance entry with date. |
-| FR-AC-04 | M | Archive (hide) an account without deleting history. |
+| FR-AC-04 | M | Archive (hide) an account without deleting history, and unarchive it. |
 | FR-AC-05 | M | Credit cards: credit limit, billing cycle (*fecha de facturación*), due date (*fecha de pago*), national (CLP) and international (USD) sections. |
 | FR-AC-06 | S | Reconciliation: mark a statement balance at a date as reconciled; flag differences. Reconciled transactions are **locked** against accidental edits until explicitly unlocked. |
 | FR-AC-07 | C | Manually valued assets (property, vehicle): the user records a value at a date; the change in value counts toward net worth, not income or expense. |

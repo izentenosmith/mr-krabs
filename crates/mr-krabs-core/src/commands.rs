@@ -40,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     "account_create",
     "account_update",
     "account_archive",
+    "account_unarchive",
     "category_tree",
     "tx_create",
     "tx_get",
@@ -186,6 +187,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "account_archive" => {
             let a: Id = from_args(args)?;
             to_value(app.account_archive(a.id)?)
+        }
+        "account_unarchive" => {
+            let a: Id = from_args(args)?;
+            to_value(app.account_unarchive(a.id)?)
         }
         "category_tree" => {
             let a: Query<CategoryTreeQuery> = from_args(args)?;
@@ -605,6 +610,8 @@ mod tests {
             ("account_create", json!({ "input": account })),
             ("account_update", json!({ "id": "a", "input": account })),
             ("account_archive", json!({ "id": "a" })),
+            // X-118, after M4: an account command like the ones above.
+            ("account_unarchive", json!({ "id": "a" })),
             ("category_tree", json!({ "query": { "kind": "expense" } })),
             ("tx_create", json!({ "input": expense })),
             ("tx_get", json!({ "id": "t" })),
@@ -1519,7 +1526,7 @@ mod tests {
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36);
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();

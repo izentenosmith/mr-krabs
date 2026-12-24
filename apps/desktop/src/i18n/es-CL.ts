@@ -306,6 +306,7 @@ export const esCL = {
     save: "Guardar",
     cancel: "Cancelar",
     archive: "Archivar",
+    unarchive: "Desarchivar",
     card: {
       section: "Tarjeta de crédito",
       limit: "Cupo total",

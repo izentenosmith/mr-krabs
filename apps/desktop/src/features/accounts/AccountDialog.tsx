@@ -21,6 +21,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import type { People } from "@/features/shell/bootstrap";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
+import { cn } from "@/lib/utils";
 
 import {
   CARD_FIELDS,
@@ -47,6 +48,8 @@ export interface AccountDialogProps {
   /** Rejects with the core's error; the form shows it. */
   onSubmit: (input: AccountInput) => Promise<unknown>;
   onArchive: () => Promise<unknown>;
+  /** Offered in place of Archivar while the account is archived (MASTER §5.1, X-118). */
+  onUnarchive: () => Promise<unknown>;
   /** The household's base currency; unknown → no "Sección en dólares" and no limit hint. */
   baseCurrency?: string;
   /** The household's live credit cards: a base-currency card picks its other-currency section here. */
@@ -66,6 +69,7 @@ export function AccountDialog({
   onOpenChange,
   onSubmit,
   onArchive,
+  onUnarchive,
   baseCurrency,
   cards = [],
   onCloseAutoFocus,
@@ -101,7 +105,7 @@ export function AccountDialog({
             card={card}
             people={people}
             onSubmit={onSubmit}
-            onArchive={state.detail.account.isArchived ? undefined : onArchive}
+            onArchive={state.detail.account.isArchived ? onUnarchive : onArchive}
             onBusy={setBusy}
             onCancel={() => onOpenChange(false)}
           />
@@ -358,12 +362,12 @@ function AccountForm({
             <LockedButton
               type="button"
               variant="ghost"
-              className="text-destructive"
+              className={cn(!detail?.account.isArchived && "text-destructive")}
               locked={busy}
               aria-busy={archiving || undefined}
               onClick={archive}
             >
-              {t("accounts.archive")}
+              {t(detail?.account.isArchived ? "accounts.unarchive" : "accounts.archive")}
             </LockedButton>
           )}
         </div>
