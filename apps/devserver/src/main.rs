@@ -160,6 +160,8 @@ mod journey;
 #[cfg(test)]
 mod journey_m2;
 #[cfg(test)]
+mod journey_m3;
+#[cfg(test)]
 mod journey_m4;
 #[cfg(test)]
 mod journey_support;
