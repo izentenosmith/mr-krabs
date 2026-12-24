@@ -517,7 +517,10 @@ export const esCL = {
       amount: "Monto",
       paidBy: "Pagó {{name}}",
       payerSuffix: "(pagó)",
-      participates: "Participa",
+      // Accessible names: each control names its person in full, whatever the row cuts (DEC-276).
+      participates: "Participa: {{name}}",
+      percentOf: "Porcentaje de {{name}}",
+      amountOf: "Monto de {{name}}",
       receivable: "Por cobrar",
       add: "Agregar a alguien",
       name: "Nombre",

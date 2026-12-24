@@ -352,6 +352,10 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     the payer's name. A participant row: name + `text-xs text-muted-foreground` "Por cobrar"
     (their part goes to the payer's receivable, DEC-201 Q5) + a ghost icon button `X`
     (`aria-label` "Quitar a {nombre}").
+  - **Accessible names** *(approved, DEC-276)*: a row's controls name its person in full,
+    whatever the row cuts: the checkbox "Participa: {nombre}", the value field "Porcentaje de
+    {nombre}" or "Monto de {nombre}" (en "Takes part: {name}", "{name}'s percentage", "{name}'s
+    amount"). These are accessible names only; focus on them opens no tooltip (DEC-275).
   - **Partes iguales:** each **member** row has a checkbox "Participa" (checked by default); a
     participant row has none: a person added takes an equal piece, and its `X` takes them out.
     The amount column shows Rust's part (`parts[].amount.display`) for checked member rows and

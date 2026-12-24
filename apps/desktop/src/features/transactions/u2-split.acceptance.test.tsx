@@ -291,8 +291,8 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
       expect.stringContaining("Pedro Prueba"),
     ]);
     expect(person(d, "Ana Prueba").getByText("(pagó)")).toBeInTheDocument();
-    expect(person(d, "Ana Prueba").getByRole("checkbox", { name: "Participa" })).toBeChecked();
-    expect(person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" })).toBeChecked();
+    expect(person(d, "Ana Prueba").getByRole("checkbox", { name: /^Participa: / })).toBeChecked();
+    expect(person(d, "Pedro Prueba").getByRole("checkbox", { name: /^Participa: / })).toBeChecked();
 
     expect(api.split.preview).not.toHaveBeenCalled();
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(1));
@@ -323,7 +323,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     const d = await sharedExpense();
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(1));
     api.split.preview.mockResolvedValue(splitPreview([part({ memberId: "m-1" }, "$30.000", "100 %")]));
-    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" }));
+    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: /^Participa: / }));
     expect(person(d, "Pedro Prueba").getByText("—")).toBeInTheDocument();
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(2));
     expect(lastPreview().split).toEqual({ mode: "equal", parts: [{ memberId: "m-1" }] });
@@ -344,8 +344,8 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
         isValid: false,
       }),
     );
-    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: "Porcentaje" }), { target: { value: "50" } });
-    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: "Porcentaje" }), { target: { value: "33,33" } });
+    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "50" } });
+    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "33,33" } });
     await waitFor(() =>
       expect(lastPreview()?.split).toEqual({
         mode: "percent",
@@ -359,11 +359,11 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     await waitFor(() => expect(remainderLine(d)).toHaveTextContent("Faltan $6.000"));
 
     api.split.preview.mockResolvedValue(splitPreview([], { remainder: money("$3.000"), remainderKind: "over", isValid: false }));
-    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: "Porcentaje" }), { target: { value: "60" } });
+    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "60" } });
     await waitFor(() => expect(remainderLine(d)).toHaveTextContent("Sobran $3.000"));
 
     api.split.preview.mockResolvedValue(splitPreview([], { remainderKind: null, isValid: false }));
-    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: "Porcentaje" }), { target: { value: "" } });
+    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "" } });
     await waitFor(() => expect(remainderLine(d)).toHaveTextContent("Revisa las partes."));
     // An empty input is sent with no value.
     expect(lastPreview().split.parts[1]).toEqual({ memberId: "m-2" });
@@ -373,13 +373,13 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     renderPage();
     const d = await sharedExpense();
     fireEvent.click(mode(d, "Porcentaje"));
-    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: "Porcentaje" }), { target: { value: "50" } });
+    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "50" } });
     const fixed = mode(d, "Montos fijos");
     fixed.focus();
     fireEvent.click(fixed);
     expect(fixed).toHaveFocus();
     expect(fixed).toHaveAttribute("aria-checked", "true");
-    expect(person(d, "Ana Prueba").getByRole("textbox", { name: "Monto" })).toHaveValue("");
+    expect(person(d, "Ana Prueba").getByRole("textbox", { name: /^Monto de / })).toHaveValue("");
     api.split.preview.mockResolvedValue(
       splitPreview([part({ memberId: "m-1" }, "$12.000", "40 %"), part({ memberId: "m-2" }, "$10.000", "33,33 %")], {
         remainder: money("$8.000"),
@@ -387,8 +387,8 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
         isValid: false,
       }),
     );
-    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: "Monto" }), { target: { value: "12.000" } });
-    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" }), { target: { value: "10.000" } });
+    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: /^Monto de / }), { target: { value: "12.000" } });
+    fireEvent.change(person(d, "Pedro Prueba").getByRole("textbox", { name: /^Monto de / }), { target: { value: "10.000" } });
     await waitFor(() =>
       expect(lastPreview()?.split).toEqual({
         mode: "fixed",
@@ -516,8 +516,8 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     const d = within(await screen.findByRole("dialog", { name: "Editar transacción" }));
     expect(await d.findByRole("switch", { name: "Compartir" })).toBeChecked();
     expect(mode(d, "Montos fijos")).toHaveAttribute("aria-checked", "true");
-    expect(person(d, "Ana Prueba").getByRole("textbox", { name: "Monto" })).toHaveValue("$20.000");
-    expect(person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" })).toHaveValue("$6.000");
+    expect(person(d, "Ana Prueba").getByRole("textbox", { name: /^Monto de / })).toHaveValue("$20.000");
+    expect(person(d, "Pedro Prueba").getByRole("textbox", { name: /^Monto de / })).toHaveValue("$6.000");
     expect(person(d, "Javiera Prueba").getByText("Por cobrar")).toBeInTheDocument();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
@@ -656,7 +656,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     expect(await person(d, "Ana Prueba").findByText("$15.000")).toBeInTheDocument();
     fireEvent.click(mode(d, "Porcentaje"));
     api.split.preview.mockRejectedValue(splitInvalid("invalidPercent"));
-    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: "Porcentaje" }), { target: { value: "abc" } });
+    fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "abc" } });
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(remainderLine(d)).toHaveAttribute("aria-busy", "true"));
     expect(remainderLine(d)).toHaveTextContent(/Total \$30\.000.*Cuadra/);
@@ -669,7 +669,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     fireEvent.click(mode(d, "Montos fijos"));
     await waitFor(() => expect(lastPreview()?.split.mode).toBe("fixed"));
     api.split.preview.mockRejectedValue(partInvalid(1, "invalidAmount"));
-    const pedro = person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" });
+    const pedro = person(d, "Pedro Prueba").getByRole("textbox", { name: /^Monto de / });
     fireEvent.change(pedro, { target: { value: "abc" } });
     expect(await person(d, "Pedro Prueba").findByText("Monto no válido")).toBeInTheDocument();
     expect(person(d, "Ana Prueba").queryByText("Monto no válido")).toBeNull();
@@ -696,7 +696,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     fireEvent.click(save);
     const friend = person(d, "Tomás Prueba");
     expect(await friend.findByText("Quita a esta persona o asígnale un monto.")).toBeInTheDocument();
-    await waitFor(() => expect(friend.getByRole("textbox", { name: "Monto" })).toHaveFocus());
+    await waitFor(() => expect(friend.getByRole("textbox", { name: /^Monto de / })).toHaveFocus());
     expect(d.queryByText("Revisa los datos ingresados.")).toBeNull();
   });
 
@@ -915,7 +915,7 @@ describe("U2 remediation", () => {
     api.tx.create.mockRejectedValue(partInvalid(1, "externalZero"));
     renderPage();
     const d = await sharedExpense();
-    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" }));
+    fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: /^Participa: / }));
     fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
     const name = parts(d).getByRole("combobox", { name: "Nombre" });
     fireEvent.change(name, { target: { value: "Tomás Prueba" } });
@@ -1034,7 +1034,7 @@ describe("U2 remediation", () => {
     fireEvent.change(parts(d).getByRole("combobox", { name: "Nombre" }), { target: { value: "jav" } });
     fireEvent.click(await screen.findByRole("option", { name: "Javiera Prueba" }));
     await waitFor(() =>
-      expect(person(d, "Javiera Prueba").getByRole("textbox", { name: "Porcentaje" })).toHaveFocus(),
+      expect(person(d, "Javiera Prueba").getByRole("textbox", { name: /^Porcentaje de / })).toHaveFocus(),
     );
   });
 
@@ -1112,7 +1112,7 @@ describe("U2 remediation", () => {
 
   it("F26 reopening a stored split's mode after another brings back its stored values", async () => {
     const d = await openShared();
-    const pedro = () => person(d, "Pedro Prueba").getByRole("textbox", { name: "Monto" });
+    const pedro = () => person(d, "Pedro Prueba").getByRole("textbox", { name: /^Monto de / });
     await waitFor(() => expect(pedro()).not.toHaveValue(""));
     const stored = (pedro() as HTMLInputElement).value;
     fireEvent.click(mode(d, "Porcentaje"));
@@ -1159,7 +1159,7 @@ describe("U2 remediation", () => {
     const d = await sharedExpense();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    const takesPart = person(d, "Pedro Prueba").getByRole("checkbox", { name: "Participa" });
+    const takesPart = person(d, "Pedro Prueba").getByRole("checkbox", { name: /^Participa: / });
     act(() => takesPart.focus());
     fireEvent.click(takesPart);
     await act(async () => answer.reject(partInvalid(1, "invalidAmount")));
@@ -1247,7 +1247,7 @@ describe("U2 remediation", () => {
     fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
     fireEvent.change(parts(d).getByRole("combobox", { name: "Nombre" }), { target: { value: "jav" } });
     fireEvent.click(await screen.findByRole("option", { name: "Javiera Prueba" }));
-    await waitFor(() => expect(person(d, "Javiera Prueba").getByRole("textbox", { name: "Monto" })).toHaveFocus());
+    await waitFor(() => expect(person(d, "Javiera Prueba").getByRole("textbox", { name: /^Monto de / })).toHaveFocus());
   });
 
   // ---------- tyr-verdict round 3 and Q-ui-split-editor-5: remediation slices ----------

@@ -513,7 +513,10 @@ export const en: Messages<typeof esCL> = {
       amount: "Amount",
       paidBy: "Paid by {{name}}",
       payerSuffix: "(paid)",
-      participates: "Included",
+      // Accessible names: each control names its person in full, whatever the row cuts (DEC-276).
+      participates: "Takes part: {{name}}",
+      percentOf: "{{name}}'s percentage",
+      amountOf: "{{name}}'s amount",
       receivable: "To collect",
       add: "Add someone",
       name: "Name",

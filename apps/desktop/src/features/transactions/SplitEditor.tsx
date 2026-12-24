@@ -180,7 +180,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 {state.mode === "equal" && (
                   <input
                     type="checkbox"
-                    aria-label={t("tx.split.participates")}
+                    aria-label={t("tx.split.participates", { name: nameOf(r) })}
                     checked={r.included}
                     onChange={(e) => update(r.key, { included: e.target.checked })}
                     className="size-4"
@@ -223,7 +223,7 @@ export function SplitEditor(props: SplitEditorProps) {
                   type="text"
                   inputMode="decimal"
                   autoComplete="off"
-                  aria-label={t("tx.split.percent")}
+                  aria-label={t("tx.split.percentOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
                   aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}
@@ -240,7 +240,7 @@ export function SplitEditor(props: SplitEditorProps) {
                 <MoneyInput
                   data-value-input
                   currency={currency}
-                  aria-label={t("tx.split.amount")}
+                  aria-label={t("tx.split.amountOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
                   aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
                   value={r.value}

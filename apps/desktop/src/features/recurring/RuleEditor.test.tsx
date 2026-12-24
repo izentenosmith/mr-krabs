@@ -114,7 +114,7 @@ describe("members that load after the editor opened", () => {
     const { rerender } = render(<RuleEditor {...props} household={{ status: "pending" }} />);
     rerender(<RuleEditor {...props} household={{ status: "ready", members: [ana, pedro], participants: [] }} />);
     const parts = within(await screen.findByRole("group", { name: "Partes" }));
-    const value = (name: string) => within(parts.getByRole("group", { name })).getByRole("textbox", { name: "Porcentaje" });
+    const value = (name: string) => within(parts.getByRole("group", { name })).getByRole("textbox", { name: /^Porcentaje de / });
     expect(value("Pedro Prueba")).toHaveValue("40");
     fireEvent.click(parts.getByRole("radio", { name: "Partes iguales" }));
     fireEvent.click(parts.getByRole("radio", { name: "Porcentaje" }));
