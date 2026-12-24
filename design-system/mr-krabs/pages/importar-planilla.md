@@ -1,0 +1,241 @@
+# Page: Importar planilla (the household workbook)
+
+> **Status:** proposed; needs the owner's approval before any UI work (DEC-500). The behaviour is
+> ruled by DEC-503 Q8 and FR-IM-06; what no ruling settles is marked *(proposed: name)*. Builder: U4.
+
+Overrides and extends [MASTER.md](../MASTER.md) and [importar.md](importar.md): choosing the file, refusals,
+progress, cancelling, the review, Commit, discard and undo are specified there and only the differences are
+here. Data (C0's names): `import_workbook_stage`, `import_workbook_get`, `import_workbook_update`, then
+`import_rows` and the review's commands. Every amount and balance is Rust's.
+
+**Lens (M3):** lens-independent, as importar.md.
+
+The workbook is one import: its movements, its opening-balance changes and its budgets are committed together
+and undone together (DEC-503 Q8). The user prepares it here, reviews its rows in the review, and commits there.
+
+## Layout
+
+When `import_detect` recognises the workbook, Importar opens a dialog first, because everything else depends
+on it:
+
+```
+Importar planilla del hogar
+Año                 [2026        ]
+Cuenta por defecto  [Cuenta corriente ▾]
+Presupuestos para   (•) Hogar  ( ) Personal
+                              [Cancelar] [Continuar]
+```
+
+"Continuar" (primary) calls `import_workbook_stage` and opens `/import/{batchId}/workbook`:
+
+```
+Planilla 2026                                             ⋯  [Revisar movimientos]
+hogar-2026.xlsx                                      Falta 1 fila por asociar.
+┌ Filas de la planilla ────────────────────────────────────────────────────────┐
+│ Fila              Tipo          Va a                      Cuenta             │
+│ Supermercado      [Gasto   ▾]   [Supermercado ▾]          [Por defecto ▾]    │
+│ Sueldo            [Ingreso ▾]   [Sueldo ▾]                [Por defecto ▾]    │
+│ Fondo emergencia  [Ahorro  ▾]   [Elige una cuenta ▾]      [Por defecto ▾]    │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Meses ───────────────────────────────────────────────────────────────────────┐
+│ [✓] Enero       84 movimientos                                               │
+│ [ ] Noviembre   91 movimientos    Ya tienes 37 movimientos en este mes       │
+│ [✓] Diciembre   60 movimientos    ⚠ No cuadra con el total de la hoja        │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Saldos ──────────────────────────────────────────────────────────────────────┐
+│ Cuenta              Saldo inicial antes   Saldo inicial después   Saldo hoy  │
+│ Cuenta corriente               $500.000              $1.840.000   $1.250.000 │
+│ El saldo de hoy no cambia: se ajusta el saldo inicial.                       │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Presupuestos ─────────────────────────────────────── Hogar ──────────────────┐
+│ 96 montos llenan meses vacíos. 2 ya tienen un presupuesto:                   │
+│ Mes       Categoría      En Mr Krabs   En la planilla   Usar                 │
+│ dic 2026  Supermercado      $450.000         $480.000   [Mr Krabs|Planilla]  │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Ahorro planificado ──────────────────────────────────────────────────────────┐
+│ No se importa: en Mr Krabs el ahorro es una cuenta y no lleva presupuesto.   │
+│ Fondo emergencia    12 meses    $1.200.000                                   │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Dialog:** Año is text, preset by Rust from the file when it finds one. Cuenta por defecto lists live
+  accounts in the base currency, "Por cobrar" excluded. "Presupuestos para" is one scope for the whole file,
+  Hogar preset (DEC-503). All three can be changed later from the page's "Más acciones" → "Cambiar año, cuenta o
+  alcance…"; changing the year prepares everything again and warns as importar.md's "Cambiar".
+- **Header row:** title "Planilla {año}", the actions menu (that item and "Descartar…"), and the primary
+  "Revisar movimientos", `aria-disabled` while a row of a ticked month has no target, described by the visible
+  line "Falta {n} fila por asociar.".
+- Five cards *(proposed: workbook page layout)* in that order. Every change is saved at once with
+  `import_workbook_update`; there is no save button. The page can be left and is in "Sin terminar", where
+  "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed.
+
+### Filas de la planilla
+
+- One row per label of the workbook, unmatched ones first, then the file's order. **Tipo** (Gasto, Ingreso,
+  Ahorro) is preset by Rust and can be changed (FR-IM-06). **Va a** is a category of that kind (DEC-55 groups, with
+  "Crear categoría…" as in importar.md) or, for Ahorro, a savings or investment account: those rows become
+  transfers from the row's account and never expenses. What is chosen is remembered for next year's file.
+- **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row).
+- A fourth Tipo, "No importar", leaves the label out *(proposed: leave a workbook row out)*.
+- Changing Tipo empties Va a when its choice no longer fits.
+- Because every label is matched here, the review's unknown-categories panel does not show for a workbook.
+
+### Meses
+
+- Twelve rows with a checkbox and Rust's count. A month with no movements in the file reads "Sin movimientos" and
+  has no checkbox.
+- A month that already has transactions starts unticked and says how many (DEC-503). Ticking it brings its rows to
+  the review, where the duplicate rule applies row by row (DEC-501 Q3), and shows "Se buscarán duplicados."
+- A month whose rows do not add up to its sheet's total shows `TriangleAlert` in `warning` with "No cuadra con el
+  total de la hoja" and, below, "Las filas suman {filas}; la hoja dice {hoja}." It does not block.
+- Unticking a month leaves out its movements only; its budgets have their own rule.
+
+### Saldos
+
+- Every account that receives rows: its opening balance before and after, and today's balance, the same before and
+  after (DEC-503 Q8, X-503). An account without an opening balance shows "Sin saldo inicial" before. The amounts are
+  asked again after each change to Filas or Meses, keeping the old ones `aria-busy` (R9 a).
+- They count every row of the ticked months. Rows omitted or merged in the review change them, so the review of a
+  workbook shows "Saldo inicial de {cuenta}: {antes} → {después}" as one of its notices, or "Cambian {n} saldos
+  iniciales" with the link "Ver planilla" when there are several.
+
+### Presupuestos
+
+- "{n} montos llenan meses vacíos." Then only the conflicts, both amounts side by side; Mr Krabs' own is chosen until
+  the user changes it (DEC-503). Equal amounts are not a conflict.
+- With more than one conflict, "Usar en todos:" with "Mr Krabs" and "Planilla" above the table sets every row
+  *(proposed: choose one side for all)*.
+- With none: "Ningún presupuesto se repite." With no planned amounts in the file the card is not rendered.
+
+### Ahorro planificado
+
+Listed as not imported, with the months it covers and its total from Rust (DEC-503). Not rendered when there is none.
+
+### The review of a workbook
+
+importar.md's, with these differences:
+
+- The summary line names the year instead of the period: "Planilla 2026"; its "Cambiar" is "Ver planilla", a link back
+  to this page. Nothing decided in the review is lost by going back unless a change here removes those rows.
+- The table adds the account to Descripción's second line when it is not the default one.
+- There is no closing balance to compare; the opening-balance notice takes its place.
+- The primary reads "Importar {n} movimientos y {m} presupuestos", or without the part that is zero.
+- In Importar's history the counts add "{n} presupuestos"; the period is the year.
+- **Undo** (importar.md's preview) adds the lines "{n} saldos iniciales vuelven a como estaban." and "{n} presupuestos
+  vuelven a como estaban, salvo los que cambiaste después."
+
+**Later statements:** importing a bank statement for a month that came from here shows importar.md's workbook warning
+before Commit (DEC-503).
+
+## States (MASTER §7.2)
+
+- **Loading:** "Cargando…" in each card with `aria-busy`; the header shows at once with the primary `aria-disabled`.
+- **Empty:** a workbook with no movements and no planned amounts for the year is refused in the dialog: "La planilla no
+  tiene datos para {año}." under Año.
+- **Workbook not as expected** (a missing monthly sheet, a renamed column): the dialog's form-level message "No
+  encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar." Nothing is kept.
+- **Not yet available:** the Hourglass block replaces the cards; the primary is disabled.
+- **Load error:** `ErrorAlert` with an outline "Reintentar", one for the page (one read feeds the five cards).
+- **A change refused** (a category archived meanwhile): the select goes back to its last saved value and its message
+  shows under it (MASTER §7.1).
+
+## Copy (es-CL / en)
+
+| Key | es-CL | en |
+|---|---|---|
+| dialog title | Importar planilla del hogar | Import household workbook |
+| year | Año | Year |
+| default account | Cuenta por defecto | Default account |
+| budgets for | Presupuestos para: Hogar / Personal | Budgets for: Household / Personal |
+| continue | Continuar | Continue |
+| page title | Planilla {año} | Workbook {year} |
+| to review | Revisar movimientos | Review transactions |
+| change setup | Cambiar año, cuenta o alcance… | Change year, account or scope… |
+| missing one | Falta {n} fila por asociar. | {n} row left to match. |
+| missing other | Faltan {n} filas por asociar. | {n} rows left to match. |
+| rows card | Filas de la planilla | Workbook rows |
+| rows columns | Fila / Tipo / Va a / Cuenta | Row / Type / Goes to / Account |
+| types | Gasto / Ingreso / Ahorro / No importar | Expense / Income / Savings / Don't import |
+| by default | Por defecto | Default |
+| choose category | Elige una categoría | Choose a category |
+| choose account | Elige una cuenta | Choose an account |
+| months card | Meses | Months |
+| month count | {n} movimientos | {n} transactions |
+| month empty | Sin movimientos | No transactions |
+| month in use | Ya tienes {n} movimientos en este mes | You already have {n} transactions this month |
+| month in use ticked | Se buscarán duplicados. | Duplicates will be looked for. |
+| month mismatch | No cuadra con el total de la hoja | Doesn't add up to the sheet's total |
+| month mismatch detail | Las filas suman {filas}; la hoja dice {hoja}. | The rows add up to {rows}; the sheet says {sheet}. |
+| balances card | Saldos | Balances |
+| balances columns | Cuenta / Saldo inicial antes / Saldo inicial después / Saldo hoy | Account / Opening balance before / Opening balance after / Balance today |
+| no opening | Sin saldo inicial | No opening balance |
+| balances hint | El saldo de hoy no cambia: se ajusta el saldo inicial. | Today's balance doesn't change: the opening balance is adjusted. |
+| one balance notice | Saldo inicial de {cuenta}: {antes} → {después} | Opening balance of {account}: {before} → {after} |
+| several balances notice | Cambian {n} saldos iniciales | {n} opening balances change |
+| see workbook | Ver planilla | See workbook |
+| budgets card | Presupuestos | Budgets |
+| budgets filled | {n} montos llenan meses vacíos. | {n} amounts fill empty months. |
+| budgets conflicts | {n} ya tienen un presupuesto: | {n} already have a budget: |
+| budgets none | Ningún presupuesto se repite. | No budget is repeated. |
+| budgets columns | Mes / Categoría / En Mr Krabs / En la planilla / Usar | Month / Category / In Mr Krabs / In the workbook / Use |
+| use | Mr Krabs / Planilla | Mr Krabs / Workbook |
+| use for all | Usar en todos: | Use for all: |
+| planned savings card | Ahorro planificado | Planned savings |
+| planned savings hint | No se importa: en Mr Krabs el ahorro es una cuenta y no lleva presupuesto. | Not imported: in Mr Krabs savings are an account and have no budget. |
+| months covered | {n} meses | {n} months |
+| commit both | Importar {n} movimientos y {m} presupuestos | Import {n} transactions and {m} budgets |
+| commit budgets only | Importar {m} presupuestos | Import {m} budgets |
+| history budgets | {n} presupuestos | {n} budgets |
+| undo balances | {n} saldos iniciales vuelven a como estaban. | {n} opening balances go back to how they were. |
+| undo budgets | {n} presupuestos vuelven a como estaban, salvo los que cambiaste después. | {n} budgets go back to how they were, except those you changed later. |
+| year empty | La planilla no tiene datos para {año}. | The workbook has no data for {year}. |
+| sheets missing | No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar. | We couldn't find the twelve monthly sheets. Check that it is the household workbook. |
+
+## Keyboard
+
+- No grid: Tab goes through the header, then each card in order. In Filas, each row's Tipo, Va a and Cuenta are tab
+  stops named with the label ("Tipo de Supermercado"). Months are checkboxes (Space). A conflict's "Usar" is a
+  `ToggleGroup`, one tab stop, named "Usar para {categoría}, {mes}".
+- From file to Commit: dialog → Enter → the first unmatched row's Va a → Meses → "Revisar movimientos" → the review's
+  own path (importar.md).
+
+## Focus (MASTER §7.3)
+
+- The dialog opens with focus on Año when it is empty, else on Cuenta por defecto. Cancelled: "Elegir archivo" (R11 b),
+  and nothing is kept.
+- Arriving at the page: its title (R13). Arriving at the review from it: the review's title (R13); "Ver planilla" back
+  to this page's title (R13).
+- Choosing Tipo, Va a or Cuenta keeps focus on that select. A row that is no longer unmatched keeps its place until
+  the page is opened again, so it never moves under the user.
+- A month's checkbox, a conflict's "Usar" and "Usar en todos" keep focus (R4: they ignore input while saving).
+- "Revisar movimientos" is `aria-disabled` while rows are missing; pressing it then moves focus to the first unmatched
+  row's Va a.
+- A card that goes away after a refetch while it had focus: the page title (R11 d).
+- "Cambiar año, cuenta o alcance…" cancelled: the actions menu button (R11 b); saved: the page title.
+
+## Scrolling
+
+- Window scroll (R1); the cards do not scroll inside. Filas and the conflicts virtualize with the window over 50 rows
+  and keep the focused row rendered (R3).
+- Widths at 1024×700 (704px inside a card): Fila the rest (min 9rem) · Tipo 112 · Va a 208 · Cuenta 176. Saldos: Cuenta
+  the rest, the three amounts at least 144 each and growing to their widest. Conflicts: Mes 80 · Categoría the rest ·
+  two amounts 120 · Usar 176. Names truncate with their tooltip; amounts never do (DEC-247).
+- A saved change scrolls nothing.
+
+## Late results
+
+- **Two quick changes to different rows:** one `import_workbook_update` at a time (R5); the second select is `aria-busy`
+  and sent when the first ends, so nothing the user chose is lost *(proposed: queue quick workbook changes)*. This is
+  an override of R5, which would ignore the second.
+- **Balances and counts** always belong to the latest answer; an older one is dropped (R9).
+- **Budgets or transactions changed elsewhere meanwhile:** a refetch updates "Ya tienes…" and the conflicts; a choice
+  already made is kept while its conflict exists. If they change after the last read, Commit answers `needs_review`
+  (importar.md), and when what changed is a budget the alert links "Ver planilla".
+- **Leaving with a save in flight:** it is saved; on failure a `toast.error` says so (R7).
+- **Preparing the workbook** uses importar.md's progress block, leaving and coming back included.
+
+## Accessibility (axe)
+
+- U4's Vitest tests include an axe check (M9/DEC-903 Q8) on the dialog; the page with unmatched rows, a month in use, a
+  month that doesn't add up, conflicts and planned savings; and the review of a workbook.
+- U4 records real-browser numbers at 1024×700 with more than 50 rows (DEC-500).
