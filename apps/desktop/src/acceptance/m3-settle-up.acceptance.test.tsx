@@ -1203,6 +1203,9 @@ describe("DEC-273 — Liquidar cuentas: a blank shared expense reads 'Gasto comp
     fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
     const d = await dialog(/Registrar reembolso de Amiga Prueba/);
     expect(d.getByRole("checkbox", { name: /Gasto compartido/ })).toBeChecked();
+
+    await act(async () => i18n.changeLanguage("en"));
+    await waitFor(() => expect(d.getByRole("checkbox", { name: /Shared expense/ })).toBeChecked());
   });
 });
 
@@ -1274,5 +1277,9 @@ describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in
     await noTip();
     keyboardFocus(box);
     expect(await tip(long)).toBeInTheDocument();
+    // The first Escape closes the tooltip alone; the dialog stays open until the next one.
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await noTip();
+    expect(screen.getByRole("dialog", { name: /Registrar reembolso de Amiga Prueba/ })).toBeInTheDocument();
   });
 });
