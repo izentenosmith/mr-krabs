@@ -777,9 +777,20 @@ mod tests {
         let mut owned = json!({ "name": "Mía", "kind": "checking", "currency": "CLP",
                                 "scope": "personal" });
         owned["ownerMemberId"] = json!("m1");
+        // The rule pays from an account a member owns, so its refusal is the unknown members',
+        // not the household account's (R1 F30).
+        let me = dispatch(&mut app, "app_bootstrap", json!({})).unwrap()["me"]["id"].clone();
+        let mine = dispatch(
+            &mut app,
+            "account_create",
+            json!({ "input": { "name": "Mía", "kind": "checking", "currency": "CLP",
+                               "scope": "personal", "ownerMemberId": me } }),
+        )
+        .unwrap()["id"]
+            .clone();
         let rule = json!({
             "name": "Luz", "kind": "bill",
-            "template": { "type": "expense", "accountId": account, "categoryId": food },
+            "template": { "type": "expense", "accountId": mine, "categoryId": food },
             "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
             "startDate": "2027-01-05", "split": split
         });
@@ -790,7 +801,7 @@ mod tests {
             ("tx_create", json!({ "input": shared_income })),
             ("tx_update", json!({ "id": id, "input": shared })),
             ("tx_update", json!({ "id": id, "input": attributed })),
-            // Before any lookup: an unknown entry is still NOT_IMPLEMENTED.
+            // An unknown entry is refused before any lookup.
             ("tx_update", json!({ "id": "nope", "input": shared })),
             ("account_create", json!({ "input": owned })),
             ("account_update", json!({ "id": account, "input": owned })),
@@ -811,15 +822,12 @@ mod tests {
             // The unknown, non-UUID ids (`m1`, `nope`) are refused as VALIDATION (F32).
             assert_eq!(e.code, ErrorCode::Validation, "{name} {args}: {e}");
             if name == "recurring_upsert" {
-                // The rule's refusal is its split's (R1 F12), not some other field's.
-                let fields = e
-                    .fields
-                    .as_ref()
-                    .map(|f| f.keys().cloned().collect::<Vec<_>>());
+                // The rule's refusal names the unknown member's part (R1 F12, F30).
+                let fields = e.fields.as_ref();
                 assert!(
-                    fields
-                        .as_ref()
-                        .is_some_and(|f| f.iter().any(|k| k.starts_with("split"))),
+                    fields.is_some_and(|f| f.iter().any(|(k, v)| {
+                        k.starts_with("split.parts.") && v == "errors.field.unknownMember"
+                    })),
                     "{name}: {fields:?}"
                 );
             }
