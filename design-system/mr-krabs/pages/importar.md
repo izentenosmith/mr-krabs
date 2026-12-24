@@ -471,10 +471,10 @@ movimiento nuevo"; they are drawn here to place them.
 
 - Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513).
   - The row takes it when "Registrar y marcar como pagado" becomes its choice, on arrival included, if it is an expense from a personal
-    account and has no split of the user's: one the user set is never replaced by changing the option. The item's weights apply to the row's amount. Its second line says "Compartido", like any shared row.
+    account and the user has not set or removed its split: what the user did is never replaced by changing the option. The item's weights apply to the row's amount. Its second line says "Compartido", like any shared row.
   - "Compartir…" and "Dejar de compartir" change it. A split that differs from the item's is the user's. When the row leaves that choice, or
-    pays another item, a split equal to the item's goes and "Compartido" with it; the user's stays, under the rules below. A row left
-    with no split takes the item's when that choice comes back.
+    pays another item, a split equal to the item's goes and "Compartido" with it; the user's stays, under the rules below.
+    After "Dejar de compartir" the row stays unshared, also when that choice comes back.
   - Commit records the split the review has, also when the item's own changed in Recurrentes meanwhile.
   - After a correction the item's split is taken again. It counts as lost only when the user had set another or had stopped sharing.
 - "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
@@ -492,7 +492,7 @@ movimiento nuevo"; they are drawn here to place them.
 - **Who paid** each one is its account's owner. With rows of both members' accounts the editor shows "Pagó" as "Según la cuenta de
   cada fila" and lists the members in the household's order. It opens on "Partes iguales" with both members, whatever the rows had.
   "Dejar de compartir" shows when any selected row is shared.
-- **Changing what to do with a row never loses a split the user set; only a correction drops it, and says so.** While the row can't use it (omitted, merged, a transfer, or a purchase in
+- **Changing what to do with a row never loses a split the user set, nor brings back one they removed; only a correction does, and says so.** While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una
