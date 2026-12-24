@@ -257,29 +257,22 @@ impl Store {
                 )?;
             }
         }
-        for (id, _) in ids_where(&tx, "payee", "default_category_id", "0", &m.from)? {
-            set(&tx, "payee", "default_category_id", &id, &m.into)?;
-        }
         // A rule or a file profile kept to this Mac makes its rows private (DEC-504 Q11).
-        for (table, only_here) in [
+        for (table, column, only_here) in [
+            ("payee", "default_category_id", "0"),
             (
                 "rule_action",
+                "category_id",
                 "(SELECT scope = 'device' FROM rule WHERE id = t.rule_id)",
             ),
             (
                 "import_category_mapping",
+                "category_id",
                 "(SELECT scope = 'device' FROM import_profile WHERE id = t.profile_id)",
             ),
         ] {
-            for (id, private) in ids_where(&tx, table, "category_id", only_here, &m.from)? {
-                set_as(
-                    visibility_of(private),
-                    &tx,
-                    table,
-                    "category_id",
-                    &id,
-                    &m.into,
-                )?;
+            for (id, private) in ids_where(&tx, table, column, only_here, &m.from)? {
+                set_as(visibility_of(private), &tx, table, column, &id, &m.into)?;
             }
         }
         // The tables of an import under review and the ignored suggestions are local-only and
