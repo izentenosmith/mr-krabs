@@ -833,6 +833,7 @@ export const en: Messages<typeof esCL> = {
     windowDateAcross: "{{month1}} {{d1}}–{{month2}} {{d2}}",
     cardDue: "{{card}} — payment",
     installment: "{{purchase}} {{k}} of {{n}}",
+    inCardPayment: "Included in the {{card}} payment.",
     more: "and {{n}} more",
     seeRecurring: "See recurring",
     empty: "Nothing pending in the next {{n}} days.",

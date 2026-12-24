@@ -840,6 +840,7 @@ export const esCL = {
     windowDateAcross: "{{d1}} {{month1}}–{{d2}} {{month2}}",
     cardDue: "{{card}} — pago",
     installment: "{{purchase}} {{k}} de {{n}}",
+    inCardPayment: "Incluida en el pago de {{card}}.",
     more: "y {{n}} más",
     seeRecurring: "Ver recurrentes",
     empty: "Nada pendiente en los próximos {{n}} días.",
