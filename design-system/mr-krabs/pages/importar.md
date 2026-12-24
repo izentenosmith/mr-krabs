@@ -1,7 +1,7 @@
 # Page: Importar (history, column matching, review, undo)
 
 > **Status:** approved by the owner (DEC-513). The behaviour is
-> ruled by DEC-501 to DEC-505 and DEC-508 to DEC-513; a detail no earlier ruling settled is marked *(DEC-513)*. Builders: U1
+> ruled by DEC-501 to DEC-505 and DEC-508 to DEC-514; a detail no earlier ruling settled is marked *(DEC-513)*. Builders: U1
 > (Importar, column matching, undo) and U2 (the review). The workbook's own screen is
 > [importar-planilla.md](importar-planilla.md); rules are [reglas.md](reglas.md).
 
