@@ -162,9 +162,6 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
-            if let NewTxInput::Refund(_) = &input {
-                return Err(ApiError::not_implemented("a refund"));
-            }
             // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
             if matches!(input, NewTxInput::InstallmentPurchase(_)) {
                 return Err(installment_not_editable());
