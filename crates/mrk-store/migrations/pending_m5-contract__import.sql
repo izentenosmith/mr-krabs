@@ -192,6 +192,7 @@ CREATE TABLE import_batch_local (
     workbook_year INTEGER,
     budget_scope  TEXT CHECK (budget_scope IN ('household','personal')),
     is_prepared   INTEGER NOT NULL DEFAULT 0 CHECK (is_prepared IN (0,1)),   -- the workbook page was left for the review
+    has_choices   INTEGER NOT NULL DEFAULT 0 CHECK (has_choices IN (0,1)),   -- the user changed something in the review
     committed_hlc INTEGER                            -- a row stamped after it was edited since the import
 ) STRICT;
 
