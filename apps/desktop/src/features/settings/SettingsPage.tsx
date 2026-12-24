@@ -12,6 +12,7 @@ import { focusPageTitle } from "@/lib/page-focus";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { errorCopyKey, isNotImplemented } from "@/lib/api-errors";
 
+import { BackupSection } from "./BackupSection";
 import { MembersSection } from "./MembersSection";
 import { settingsKey, useSettings } from "./useSettings";
 
@@ -102,6 +103,9 @@ export function SettingsPage({
           </p>
         ))}
         <MembersSection />
+      </SettingsCard>
+      <SettingsCard title={t("backup.card")}>
+        <BackupSection />
       </SettingsCard>
     </section>
   );

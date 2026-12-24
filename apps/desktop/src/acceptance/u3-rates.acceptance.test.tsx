@@ -10,7 +10,7 @@ import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
 import { today } from "@/lib/period";
 
-import { renderApp, testQueryClient, withHousehold } from "./harness";
+import { afterTurns, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -756,11 +756,12 @@ describe("U3 B — Tasas de cambio, round 3", () => {
   it("F77: Reintentar on a failed settings load hands focus to the first row's menu once both reads answer", async () => {
     api.settings.get.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
     renderApp("/rates");
-    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    const retry = await afterTurns(() => screen.getByRole("button", { name: "Reintentar" }));
     act(() => retry.focus());
     fireEvent.click(retry);
-    await table();
-    await waitFor(async () => expect(await menuFor("12 nov 2026")).toHaveFocus());
+    await afterTurns(() =>
+      expect(screen.getByRole("button", { name: "Más acciones para la tasa del 12 nov 2026" })).toHaveFocus(),
+    );
   });
 
   it("F53: a retry that fails again keeps focus on Reintentar", async () => {

@@ -31,6 +31,13 @@ pub enum ErrorCode {
     /// The change collides with existing state (e.g. editing a reconciled leg).
     Conflict,
     Internal,
+    /// A backup did not decrypt: a wrong passphrase or a damaged file, indistinguishable by
+    /// design (DEC-903 Q7).
+    BackupPassphrase,
+    /// A backup from a newer app: a newer format or schema (DEC-903 Q7).
+    BackupTooNew,
+    /// Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7).
+    BackupInvalid,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -2044,6 +2051,57 @@ pub struct ReimbursementInput {
     pub date: String,
     #[specta(optional)]
     pub description: Option<String>,
+}
+
+// ───────────────────────────── M9: backup and restore ─────────────────────────────
+
+/// `backup_create`: the folder the user picked and the passphrase typed twice (DEC-902 Q4,
+/// DEC-907). `Debug` shows neither: they are never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCreateInput {
+    pub folder: String,
+    pub passphrase: String,
+}
+
+impl std::fmt::Debug for BackupCreateInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupCreateInput { .. }")
+    }
+}
+
+/// A backup written into the folder: its file name only, never the folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    pub file_name: String,
+    pub schema_version: u32,
+    pub app_version: String,
+}
+
+/// `backup_restore`: the backup file the user picked and its passphrase. `Debug` shows
+/// neither.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreInput {
+    pub path: String,
+    pub passphrase: String,
+}
+
+impl std::fmt::Debug for BackupRestoreInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupRestoreInput { .. }")
+    }
+}
+
+/// A finished restore: the schema the backup had, the schema now, and the name of the copy of
+/// the replaced data kept in the app's folder (DEC-903 Q7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreDto {
+    pub backup_schema_version: u32,
+    pub schema_version: u32,
+    pub pre_restore_file_name: String,
 }
 
 #[cfg(test)]

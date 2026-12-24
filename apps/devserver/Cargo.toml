@@ -22,6 +22,11 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 # JRN-1 reads the change log straight from the database file (no command exposes it).
 rusqlite.workspace = true
+# B1 acceptance tests read and forge backup files in format v1 as an outside tool would.
+age.workspace = true
+jiff.workspace = true
+# REQ-905 builds a schema N-1 file from the real migration list, so it can't drift from it.
+mrk-store.workspace = true
 
 [lints]
 workspace = true
