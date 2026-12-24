@@ -650,11 +650,17 @@ function TxForm({
     </>
   );
   const refundNotes = [
-    refund && "tx-refund-hint",
-    refund && refundClearedAttribution && "tx-refund-attribution",
-    refund && initial?.recurringRuleId && "tx-refund-recurring",
-    refundUnshareable && "tx-refund-error",
-  ].filter(Boolean);
+    refund && { id: "tx-refund-hint", text: t("tx.refund.hint") },
+    refund && refundClearedAttribution && { id: "tx-refund-attribution", text: t("tx.refund.clearsAttribution") },
+    refund &&
+      !!initial?.recurringRuleId && {
+        id: "tx-refund-recurring",
+        text: t(initial.refundReopensDate ? "tx.refund.reopensRecurring" : "tx.refund.stopsPaying", {
+          name: recurringName ?? t("tx.refund.someRecurring"),
+        }),
+      },
+  ].filter((note) => note !== false);
+  const refundDescribedBy = [...refundNotes.map((note) => note.id), refundUnshareable && "tx-refund-error"].filter(Boolean);
   // Under Monto, in its column: Tab goes Monto → the switch → Fecha (transactions.md "M5: refunds").
   const refundField = type === "expense" && (
     <>
@@ -664,29 +670,17 @@ function TxForm({
           id="tx-refund"
           checked={refund}
           onCheckedChange={toggleRefund}
-          aria-describedby={refundNotes.join(" ") || undefined}
+          aria-describedby={refundDescribedBy.join(" ") || undefined}
         />
         <label htmlFor="tx-refund" className="text-sm font-medium">
           {t("tx.refund.switch")}
         </label>
       </div>
-      {refund && (
-        <p id="tx-refund-hint" className="text-muted-foreground text-xs">
-          {t("tx.refund.hint")}
+      {refundNotes.map((note) => (
+        <p key={note.id} id={note.id} className="text-muted-foreground text-xs">
+          {note.text}
         </p>
-      )}
-      {refund && refundClearedAttribution && (
-        <p id="tx-refund-attribution" className="text-muted-foreground text-xs">
-          {t("tx.refund.clearsAttribution")}
-        </p>
-      )}
-      {refund && initial?.recurringRuleId && (
-        <p id="tx-refund-recurring" className="text-muted-foreground text-xs">
-          {t(initial.refundReopensDate ? "tx.refund.reopensRecurring" : "tx.refund.stopsPaying", {
-            name: recurringName ?? t("tx.refund.someRecurring"),
-          })}
-        </p>
-      )}
+      ))}
       {refundUnshareable && (
         <p id="tx-refund-error" className="text-destructive flex items-center gap-1 text-xs">
           <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
