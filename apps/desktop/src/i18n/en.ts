@@ -800,6 +800,7 @@ export const en: Messages<typeof esCL> = {
     date: "Date",
     description: "Description",
     paymentDefault: "Payment between members",
+    sharedDefault: "Shared expense",
     partialHint: "You can pay part of it. If you pay more than is owed, the balance flips.",
     recordReimbursement: "Record reimbursement",
     reimbursementTitle: "Record reimbursement from {{participant}}",

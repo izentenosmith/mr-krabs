@@ -141,7 +141,7 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
               data-settle-focus={focusKey.entry(e.entryId)}
               className="truncate underline-offset-4 hover:underline"
             >
-              {settleDescription(t, e.description, { settlement: e.kind === "settlement" })}
+              {settleDescription(t, e.description, { settlement: e.kind === "settlement", shared: e.kind === "shared" })}
             </Link>
             <span className="text-muted-foreground flex-1 truncate text-xs">
               {e.kind === "shared" ? (

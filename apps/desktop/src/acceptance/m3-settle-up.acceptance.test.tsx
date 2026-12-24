@@ -1163,7 +1163,7 @@ describe("M3 U3 — Liquidar cuentas, remediation of iteration 1 (REQ-215)", () 
 });
 
 describe("M3 U3 — Liquidar cuentas: a settlement without a description (Q-4, K2 A-1)", () => {
-  it("AC2 a settlement entry Rust sent with no description links as 'Pago entre miembros' (en 'Payment between members'); a shared entry without one stays blank", async () => {
+  it("AC2 an entry Rust sent with no description links as UI copy: a settlement 'Pago entre miembros', a shared entry 'Gasto compartido' (DEC-261); en 'Payment between members' / 'Shared expense'; never an empty link", async () => {
     state = {
       ...summary,
       entries: [
@@ -1173,10 +1173,12 @@ describe("M3 U3 — Liquidar cuentas: a settlement without a description (Q-4, K
     };
     await shown();
     const links = within(await since()).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["", "Pago entre miembros"]);
+    expect(links.map((l) => l.textContent)).toEqual(["Gasto compartido", "Pago entre miembros"]);
+    expect(within(await since()).getByRole("link", { name: "Gasto compartido" })).toHaveAttribute("href", expect.stringContaining("/transactions?entryId=e1"));
     expect(links[1]).toHaveAttribute("href", expect.stringContaining("/transactions?entryId=e2"));
 
     await act(async () => i18n.changeLanguage("en"));
     await waitFor(() => expect(within(links[1]!).getByText("Payment between members")).toBeInTheDocument());
+    expect(within(links[0]!).getByText("Shared expense")).toBeInTheDocument();
   });
 });

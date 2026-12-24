@@ -805,6 +805,7 @@ export const esCL = {
     date: "Fecha",
     description: "Descripción",
     paymentDefault: "Pago entre miembros",
+    sharedDefault: "Gasto compartido",
     partialHint: "Puedes pagar una parte. Si pagas más de lo que se debe, el saldo se invierte.",
     recordReimbursement: "Registrar reembolso",
     reimbursementTitle: "Registrar reembolso de {{participant}}",
