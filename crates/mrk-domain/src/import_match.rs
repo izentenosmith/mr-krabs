@@ -24,8 +24,8 @@ const TRANSFER_DAYS: i64 = 1;
 const ITEM_DAYS: i64 = 2;
 /// From this score, a candidate can be preselected (DEC-501).
 const MERGE_SCORE: u8 = 80;
-/// Candidates a row keeps, so that a file of identical lines stays cheap. With more than one the
-/// user chooses anyway.
+/// Candidates a row keeps, so that a file of identical lines stays cheap. A row with this many has
+/// no clear best one, and the user chooses.
 const MAX_CANDIDATES: usize = 20;
 
 /// A readable line of an open review.

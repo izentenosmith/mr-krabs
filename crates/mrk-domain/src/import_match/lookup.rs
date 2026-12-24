@@ -19,8 +19,9 @@ type Sides<'a> = HashMap<(CurrencyCode, i64), BTreeMap<&'a str, Days>>;
 
 pub(super) struct Index<'a> {
     recorded: Sides<'a>,
-    /// Those of `recorded` that a line may be further away from, and until which day by entry.
+    /// Those of `recorded` that a line may also be more than 2 days after.
     late: Sides<'a>,
+    /// Until which day, by entry.
     last_days: Vec<i64>,
     convertible: Sides<'a>,
     staged: Sides<'a>,
@@ -226,7 +227,8 @@ pub(super) fn shared(a: &[String], b: &[String]) -> usize {
     a.iter().filter(|w| b.binary_search(w).is_ok()).count()
 }
 
-/// What the user's choices hold, in every open review. Two holders are enough to name one that is not the asking row.
+/// What the user's choices hold, in every open review. Two holders are enough to name one that is
+/// not the asking row.
 pub(super) struct Choices<'a> {
     /// By entry and account.
     sides: HashMap<(usize, &'a str), Vec<&'a str>>,
