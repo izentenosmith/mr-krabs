@@ -141,9 +141,18 @@ impl Review<'_> {
         let explained: Vec<Vec<usize>> = (0..self.lines.len())
             .map(|i| self.explained_sides(i, &found, &winners))
             .collect();
+        let is_cuota: Vec<bool> = (0..self.lines.len())
+            .map(|i| self.is_a_known_cuota(i, &found[i], &winners))
+            .collect();
         for (i, all) in found.iter_mut().enumerate() {
-            all.retain(|f| !matches!(f.what, What::Staged(s) if explained[i].contains(&s)));
-            all.truncate(MAX_CANDIDATES);
+            let is_out = |s: usize| explained[i].contains(&s) || is_cuota[s];
+            all.retain(|f| !matches!(f.what, What::Staged(s) if is_out(s)));
+            let mut kept = 0;
+            all.retain(|f| {
+                kept += 1;
+                let l = self.lines[i];
+                kept <= MAX_CANDIDATES || matches!(f.what, What::Staged(s) if self.holds(s, l))
+            });
             // Only a line that is nothing else can pay an item (N-508).
             let l = self.lines[i];
             let is_open = !l.is_skipped() && !l.is_savings;
@@ -184,7 +193,7 @@ impl Review<'_> {
             score: None,
             taken: self.staged_taken(l, s),
         };
-        let sides = self.index.staged(l);
+        let sides = self.index.staged(l, |s| self.holds(s, l));
         let paired = sides.iter().filter(|s| self.holds(**s, l));
         let paired = paired.map(|s| staged(*s));
         let cuotas = self.find_cuotas(i);
@@ -286,7 +295,8 @@ impl Review<'_> {
                         is_within && self.shares_a_word(i, &self.payments.item_words[*r])
                     }
                 };
-                item.currency == l.amount.currency
+                !l.amount.is_zero()
+                    && item.currency == l.amount.currency
                     && item.is_income == (l.amount.minor > 0)
                     && (-ITEM_DAYS..=i64::from(item.window_days) + ITEM_DAYS).contains(&after)
                     && is_accepted
@@ -407,9 +417,14 @@ impl Review<'_> {
         let Some(e) = transfer else {
             return Vec::new();
         };
+        // One that lost it to a better row may be another transfer's; on a tie, one of them joins.
+        let is_lost = |s: usize| {
+            let winner = winners.get(&slot(What::Recorded(e), self.lines[s]));
+            winner.is_some_and(|w| w.is_some_and(|other| other != s))
+        };
         let can_join = |s: usize| {
             let mut theirs = found[s].iter();
-            theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none())
+            theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none()) && !is_lost(s)
         };
         staged.filter(|s| can_join(*s)).collect()
     }
@@ -451,6 +466,14 @@ impl Review<'_> {
             }
             _ => CHOOSE,
         }
+    }
+
+    /// Such a line is nobody's other side.
+    fn is_a_known_cuota(&self, i: usize, found: &[Found], winners: &Winners<'_>) -> bool {
+        let l = self.lines[i];
+        let is_open = l.held.is_none() && self.paired(l, found).next().is_none();
+        let cuota = self.recognised(i, found).filter(|_| is_open);
+        cuota.is_some_and(|f| matches!(f.what, What::Cuota(_)) && self.takes(i, f.what, winners))
     }
 
     /// The recorded transaction line `i` merges into: each other's best match (DEC-524).

@@ -110,11 +110,11 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn convertible(&self, l: &Line) -> Vec<usize> {
-        opposite(&self.convertible, l)
+        opposite(&self.convertible, l, |_| false)
     }
 
-    pub(super) fn staged(&self, l: &Line) -> Vec<usize> {
-        opposite(&self.staged, l)
+    pub(super) fn staged(&self, l: &Line, is_paired: impl Fn(usize) -> bool) -> Vec<usize> {
+        opposite(&self.staged, l, is_paired)
     }
 
     /// 50, plus 30, 20 or 10 by days apart (nothing further away), plus up to 20 for the words of
@@ -187,8 +187,9 @@ fn days_of<'s>(sides: &'s Sides<'_>, l: &Line) -> Option<&'s Days> {
     accounts.get(l.account_id.as_str())
 }
 
-/// The opposite amount on another account, at most a day apart, nearest first.
-fn opposite(sides: &Sides<'_>, l: &Line) -> Vec<usize> {
+/// The opposite amount on another account, at most a day apart: the ones `goes_first` says, then
+/// nearest first.
+fn opposite(sides: &Sides<'_>, l: &Line, goes_first: impl Fn(usize) -> bool) -> Vec<usize> {
     let amount = l.amount.minor.checked_neg().filter(|minor| *minor != 0);
     let mut all: Vec<(i64, usize)> = amount
         .and_then(|minor| sides.get(&(l.amount.currency, minor)))
@@ -197,7 +198,7 @@ fn opposite(sides: &Sides<'_>, l: &Line) -> Vec<usize> {
         .filter(|(account, _)| **account != l.account_id)
         .flat_map(|(_, days)| near(days, l.date, TRANSFER_DAYS))
         .collect();
-    all.sort_unstable();
+    all.sort_unstable_by_key(|(days, i)| (!goes_first(*i), *days, *i));
     all.truncate(MAX_CANDIDATES);
     all.into_iter().map(|(_, i)| i).collect()
 }

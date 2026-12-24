@@ -1806,3 +1806,179 @@ fn f34_a_workbook_row_is_known_by_its_label_and_part_of_the_sheet() {
     let both = line_identities(&[row(1, "expense", "Agua", ""), row(2, "expense", "Luz", "")]);
     assert_eq!(both[1], power);
 }
+
+#[test]
+fn f46_a_side_that_lost_the_recorded_transfer_may_be_another_transfer() {
+    let t = || vec![transfer("t", CHECKING, SAVINGS, 10, "Traspaso", 7_000)];
+    let first = || traspaso(SAVINGS, 1, 10, 7_000);
+    let second = |date| {
+        vec![
+            traspaso(SAVINGS, 2, date, 7_000),
+            traspaso(CHECKING, 1, 11, -7_000),
+        ]
+    };
+    // The first one's checking line is not in this file; the second one's is.
+    let mut lines = second(11);
+    lines.push(first());
+    let m = run(lines, t());
+    assert_eq!(m["savings-1"].proposal, merge("t"));
+    for row in ["savings-2", "checking-1"] {
+        assert_eq!(m[row].proposal, choose());
+    }
+    assert!(targets(&m["checking-1"]).contains(&staged("savings-2")));
+    // On a tie one of the two joins it, and this line is its other side (AC8).
+    let mut lines = second(10);
+    lines.push(first());
+    assert_eq!(run(lines, t())["checking-1"].proposal, merge("t"));
+    // With the first one's line there too, all four wait: a side with no score counts as a tie
+    // (DEC-524).
+    let mut lines = second(11);
+    lines.extend([first(), traspaso(CHECKING, 2, 10, -7_000)]);
+    let m = run(lines, t());
+    assert_eq!(m["checking-2"].proposal, choose());
+    assert_eq!(m["checking-1"].proposal, choose());
+    // The user gave it to the first one: the other rows say so.
+    let held = Line {
+        held: Some(Held::Entry("t".into())),
+        ..first()
+    };
+    let m = run(vec![held, traspaso(CHECKING, 1, 10, -7_000)], t());
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+}
+
+#[test]
+fn f47_each_late_payment_has_its_own_limit_among_other_transactions() {
+    let linked = |id: &str, amount, date, item| RecordedEntry {
+        paid: Some(item),
+        ..entry(id, CHECKING, date, "Cuenta", amount)
+    };
+    let recorded = || {
+        vec![
+            linked("rent", -9_000, 3, paid(5, 3)),
+            linked("gym", -4_000, 1, paid(1, 1)),
+            linked("school", -5_000, 1, paid(1, 20)),
+            entry("bread", CHECKING, 10, "Pan", -500),
+        ]
+    };
+    let late = |amount| only(line(CHECKING, 1, 10, "CARGO", amount), recorded());
+    let rent = late(-9_000);
+    assert_eq!(
+        (targets(&rent), rent.proposal),
+        (vec![duplicate("rent")], choose())
+    );
+    assert_eq!(late(-4_000).proposal, create());
+    // One the user gave to another row is still shown, as taken.
+    let held = Line {
+        held: Some(Held::Entry("rent".into())),
+        ..line(CHECKING, 2, 3, "CARGO", -9_000)
+    };
+    let m = run(
+        vec![held, line(CHECKING, 1, 10, "CARGO", -9_000)],
+        recorded(),
+    );
+    let holder = Some(TakenBy::Row("checking-2".into()));
+    assert_eq!(m["checking-1"].candidates[0].taken, holder);
+    assert_eq!(m["checking-1"].proposal, choose());
+}
+
+#[test]
+fn f48_a_better_score_comes_before_a_nearer_date() {
+    let l = line(CHECKING, 1, 10, "CAFETERÍA CENTRO", -800);
+    let near = entry("near", CHECKING, 10, "Té", -800);
+    let same_words = entry("words", CHECKING, 11, "Cafetería centro", -800);
+    let m = only(l, vec![near, same_words]);
+    assert_eq!(targets(&m), [duplicate("words"), duplicate("near")]);
+    assert_eq!(
+        (m.candidates[0].score, m.candidates[1].score),
+        (Some(90), Some(80))
+    );
+    assert_eq!(m.proposal, merge("words"));
+}
+
+#[test]
+fn f50_a_row_the_user_paired_is_found_among_any_number_of_others() {
+    let mut lines: Vec<_> = (1..=20)
+        .map(|n| traspaso(CHECKING, n, 10, -7_000))
+        .collect();
+    lines.push(Line {
+        held: Some(Held::Row("savings-1".into())),
+        ..traspaso(CHECKING, 21, 11, -7_000)
+    });
+    lines.push(traspaso(SAVINGS, 1, 10, 7_000));
+    let pair = transfer_with(CHECKING, "checking-21");
+    let m = run(lines.clone(), vec![]);
+    assert_eq!(m["savings-1"].proposal, pair);
+    // As many recorded ones fit it too.
+    let saved = |n| entry(&format!("e{n:02}"), SAVINGS, 10, "Traspaso", 7_000);
+    let m = run(lines.clone(), (0..20).map(saved).collect());
+    assert_eq!(m["savings-1"].proposal, pair);
+    // A workbook's savings row.
+    lines.last_mut().unwrap().is_savings = true;
+    assert_eq!(run(lines, vec![])["savings-1"].proposal, pair);
+}
+
+#[test]
+fn f51_a_line_of_zero_pays_no_item() {
+    let fee = item("fee", "Comisión mantención", None);
+    let l = |row, date, amount| line(CHECKING, row, date, "COMISION MANTENCION", amount);
+    let m = run_with(
+        vec![l(1, 10, 0), l(2, 11, -3_000)],
+        vec![],
+        vec![],
+        vec![fee],
+    );
+    assert_eq!(m["checking-1"].proposal, create());
+    assert_eq!(m["checking-2"].proposal, pays("fee"));
+}
+
+#[test]
+fn f54_a_recognised_cuota_is_nobodys_other_side() {
+    let sofa = || vec![cuota("sofa", 2, 6, "Sofá")];
+    let deposit = || line(CHECKING, 1, 5, "ABONO", 5_000);
+    let m = run_with(
+        vec![cuota_line(1, 2, 6, "SOFÁ"), deposit()],
+        vec![],
+        sofa(),
+        vec![],
+    );
+    assert_eq!(m["card-1"].proposal, known("sofa 2/6"));
+    assert_eq!(m["checking-1"].proposal, create());
+    // Two lines want it: neither is recognised, so either may be the other side.
+    let lines = vec![
+        cuota_line(1, 2, 6, "SOFÁ"),
+        cuota_line(2, 2, 6, "SOFÁ"),
+        deposit(),
+    ];
+    let m = run_with(lines, vec![], sofa(), vec![]);
+    assert_eq!(m["checking-1"].proposal, choose());
+}
+
+#[test]
+fn f55_smaller_rules_have_a_test_each() {
+    // Each cuota of a purchase is a line of its own.
+    let id = |number, total| line_identities(&[cuota_line(1, number, total, "SOFÁ")]).remove(0);
+    assert_ne!(id(1, 3), id(2, 3));
+    assert_ne!(id(2, 3), id(2, 6));
+    // Nobody sells in more than 72 cuotas: it is something else.
+    let l = cuota_line(1, 3, 80, "SOFÁ");
+    assert_eq!(only(l, vec![]).proposal, create());
+    // A cuota that another line is recognised as says by which.
+    let two = vec![cuota("a", 2, 6, "Sofá"), cuota("b", 2, 6, "Mesa")];
+    let lines = vec![cuota_line(1, 2, 6, "SOFÁ"), cuota_line(2, 2, 6, "COMPRA")];
+    let m = run_with(lines, vec![], two, vec![]);
+    assert_eq!(m["card-1"].proposal, known("a 2/6"));
+    let taken: Vec<_> = m["card-2"]
+        .candidates
+        .iter()
+        .map(|c| c.taken.clone())
+        .collect();
+    assert_eq!(taken, [Some(TakenBy::Row("card-1".into())), None]);
+    // Recorded and staged ones together are 20 at most.
+    let saved = |n| entry(&format!("e{n:02}"), SAVINGS, 10, "Traspaso", 7_000);
+    let lines = vec![
+        traspaso(SAVINGS, 1, 10, 7_000),
+        traspaso(CHECKING, 1, 10, -7_000),
+    ];
+    let m = run(lines, (0..20).map(saved).collect());
+    assert_eq!(m["savings-1"].candidates.len(), 20);
+}
