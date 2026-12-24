@@ -48,6 +48,31 @@ pub struct TemplateLegRow {
     pub deleted: bool,
 }
 
+/// One weight of a shared rule (`recurring_rule_share`, DEC-202 Q8): who, and their part in
+/// basis points (`amount_minor`, 10 000 = 100 %) in the rule's account currency.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleShareRow {
+    pub id: String,
+    pub rule_id: String,
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    pub weight_bp: i64,
+    pub currency_code: String,
+    pub deleted: bool,
+}
+
+fn rule_share_cols(s: &RuleShareRow) -> [crate::write::Col<'_>; 7] {
+    [
+        ("id", &s.id),
+        ("rule_id", &s.rule_id),
+        ("member_id", &s.member_id),
+        ("participant_id", &s.participant_id),
+        ("amount_minor", &s.weight_bp),
+        ("currency_code", &s.currency_code),
+        ("deleted", &s.deleted),
+    ]
+}
+
 const RULE_COLS: &str = "id, name, kind, rrule, window_days, amount_mode, expected_minor, \
     tolerance_pct, expected_min_minor, expected_max_minor, currency_code, description, \
     next_date, deleted";
@@ -156,6 +181,28 @@ impl Store {
     }
 
     /// Live entries linked to `rule_id`, newest first (`ix_entry_recurring`).
+    /// The live weights of a rule, in the order they were added (ids are UUIDv7).
+    pub fn rule_shares(&self, rule_id: &str) -> Result<Vec<RuleShareRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, rule_id, member_id, participant_id, amount_minor, currency_code, deleted \
+             FROM recurring_rule_share WHERE rule_id = ?1 AND deleted = 0 ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map([rule_id], |r| {
+                Ok(RuleShareRow {
+                    id: r.get(0)?,
+                    rule_id: r.get(1)?,
+                    member_id: r.get(2)?,
+                    participant_id: r.get(3)?,
+                    weight_bp: r.get(4)?,
+                    currency_code: r.get(5)?,
+                    deleted: r.get(6)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     pub fn entries_paying(&self, rule_id: &str) -> Result<Vec<crate::EntryRow>> {
         crate::entries::entries_paying(&self.conn, rule_id)
     }
@@ -209,6 +256,26 @@ impl Write<'_> {
             &leg.id,
             visibility,
             &leg_cols(leg)[1..],
+        )
+    }
+
+    pub fn insert_rule_share(&self, s: &RuleShareRow, visibility: Visibility) -> Result<()> {
+        self.insert(
+            "recurring_rule_share",
+            &s.id,
+            visibility,
+            &rule_share_cols(s),
+        )
+    }
+
+    /// Writes an existing weight in place (its id and person are kept); only changed fields
+    /// are logged, so an unchanged weight logs nothing.
+    pub fn update_rule_share(&self, s: &RuleShareRow, visibility: Visibility) -> Result<()> {
+        self.update(
+            "recurring_rule_share",
+            &s.id,
+            visibility,
+            &rule_share_cols(s)[4..],
         )
     }
 
@@ -275,6 +342,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!(logged, 2);
+    }
+
+    #[test]
+    fn rule_shares_round_trip_in_order_and_unchanged_writes_log_nothing() {
+        let s = store();
+        let share = |id: &str, bp: i64| RuleShareRow {
+            id: id.into(),
+            rule_id: "r".into(),
+            member_id: None,
+            participant_id: None,
+            weight_bp: bp,
+            currency_code: "CLP".into(),
+            deleted: false,
+        };
+        s.write(|w| {
+            w.insert_recurring_rule(&rule(), &[], Visibility::Household)?;
+            for (id, name) in [("f1", "A"), ("f2", "B")] {
+                w.insert_participant(&crate::ParticipantRow {
+                    id: id.into(),
+                    name: name.into(),
+                })?;
+            }
+            for (id, f, bp) in [("s2", "f1", 6_000), ("s1", "f2", 4_000)] {
+                w.insert_rule_share(
+                    &RuleShareRow {
+                        participant_id: Some(f.into()),
+                        ..share(id, bp)
+                    },
+                    Visibility::Private,
+                )?;
+            }
+            Ok::<_, crate::StoreError>(())
+        })
+        .unwrap();
+        let live = s.rule_shares("r").unwrap();
+        assert_eq!(
+            live.iter()
+                .map(|r| (r.id.as_str(), r.weight_bp))
+                .collect::<Vec<_>>(),
+            vec![("s1", 4_000), ("s2", 6_000)]
+        );
+        let logged = |s: &Store| -> i64 {
+            s.connection()
+                .query_row(
+                    "SELECT count(*) FROM change_log WHERE entity = 'recurring_rule_share' \
+                     AND visibility = 'private'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(logged(&s), 2);
+        s.write(|w| w.update_rule_share(&live[0], Visibility::Private))
+            .unwrap();
+        assert_eq!(logged(&s), 2, "an unchanged weight was logged");
+        let gone = RuleShareRow {
+            deleted: true,
+            ..live[0].clone()
+        };
+        s.write(|w| w.update_rule_share(&gone, Visibility::Private))
+            .unwrap();
+        assert_eq!(logged(&s), 3);
+        assert_eq!(s.rule_shares("r").unwrap(), vec![live[1].clone()]);
     }
 
     #[test]
