@@ -1447,7 +1447,7 @@ describe("X-214: a cut member name in a split row shows a tooltip; the payer mar
   const cut = stubCut();
   const long = "Ana María Prueba de los Ángeles Fernández";
 
-  it("AC5: on row hover and when the row's checkbox takes keyboard focus; (pagó) sits outside the cut name", async () => {
+  it("AC5: on row hover; keyboard focus on the row's checkbox opens none (DEC-275); (pagó) sits outside the cut name", async () => {
     api.app.bootstrap.mockResolvedValue(boot([{ ...ana, displayName: long }, pedro]));
     cut.add(long);
     renderPage();
@@ -1463,7 +1463,8 @@ describe("X-214: a cut member name in a split row shows a tooltip; the payer mar
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Tab" });
     act(() => within(row).getByRole("checkbox", { name: "Participa" }).focus());
-    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+    await pause(20);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("AC5 edge: a member name that fits shows none", async () => {
