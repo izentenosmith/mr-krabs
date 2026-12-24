@@ -1025,6 +1025,139 @@ fn ac14_recurring_upsert_with_split_is_implemented() {
     }
 }
 
+// ---------- Iteration 1 remediation (ledger slices) ----------
+
+/// The share rows of `rule`, deleted ones included: `(id, deleted)` in id order.
+fn rule_share_rows(env: &Env, rule: &str) -> Vec<(String, String)> {
+    env.texts(&format!(
+        "SELECT id || '|' || deleted FROM recurring_rule_share WHERE rule_id = '{rule}' ORDER BY id"
+    ))
+    .into_iter()
+    .map(|r| {
+        let (id, deleted) = r.split_once('|').unwrap();
+        (id.to_owned(), deleted.to_owned())
+    })
+    .collect()
+}
+/// The visibilities `change_log` holds for one share row.
+fn logged_visibility(env: &Env, share: &str) -> Vec<String> {
+    env.texts(&format!(
+        "SELECT visibility FROM change_log WHERE entity = 'recurring_rule_share' \
+         AND entity_id = '{share}' ORDER BY rowid"
+    ))
+}
+
+/// F2: an edit that adds a person inserts their row; the weights still sum to 10 000 bp.
+#[test]
+fn f2_an_edit_that_adds_a_person_inserts_their_row() {
+    let mut env = Env::new("f2");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let card = env.mine("Mi cuenta");
+    let two = percent(vec![valued(m(&me), "60"), valued(m(&partner), "40")]);
+    let id = id_of(&env.upsert(bill(&card, Some(two))));
+    assert_eq!(env.live_rule_shares(&id), 2);
+    let listed = env.upsert(with_id(
+        bill(
+            &card,
+            Some(percent(vec![
+                valued(m(&me), "50"),
+                valued(m(&partner), "30"),
+                valued(friend("Hugo"), "20"),
+            ])),
+        ),
+        &id,
+    ));
+    assert_eq!(env.live_rule_shares(&id), 3);
+    let stored = env.int(&format!(
+        "SELECT sum(amount_minor) FROM recurring_rule_share WHERE rule_id = '{id}' AND deleted = 0"
+    ));
+    assert_eq!(stored, 10_000);
+    let hugo = friend_id(&listed);
+    let bp: Vec<(String, i64)> = sorted_weights(&env.list_rule(&id))
+        .into_iter()
+        .map(|(w, b, _)| (w, b))
+        .collect();
+    assert_eq!(bp, pairs(&[(&me, 5000), (&partner, 3000), (&hugo, 2000)]));
+}
+
+/// F9: a person removed from the split is tombstoned and its delete is change-logged.
+#[test]
+fn f9_a_removed_person_is_tombstoned_and_logged() {
+    let mut env = Env::new("f9");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let card = env.mine("Mi cuenta");
+    let three = percent(vec![
+        valued(m(&me), "50"),
+        valued(m(&partner), "30"),
+        valued(friend("Gabi"), "20"),
+    ]);
+    let rule = env.upsert(bill(&card, Some(three)));
+    let id = id_of(&rule);
+    let gabi = friend_id(&rule);
+    let share = env.texts(&format!(
+        "SELECT id FROM recurring_rule_share WHERE rule_id = '{id}' AND participant_id = '{gabi}'"
+    ));
+    let share = share.first().unwrap().clone();
+    let logged_before = logged_visibility(&env, &share).len();
+    env.upsert(with_id(
+        bill(
+            &card,
+            Some(percent(vec![
+                valued(m(&me), "60"),
+                valued(m(&partner), "40"),
+            ])),
+        ),
+        &id,
+    ));
+    let rows = rule_share_rows(&env, &id);
+    assert!(rows.contains(&(share.clone(), "1".into())), "{rows:?}");
+    assert_eq!(logged_visibility(&env, &share).len(), logged_before + 1);
+}
+
+/// F3: deleting a shared rule tombstones every share row and logs each delete.
+#[test]
+fn f3_deleting_a_rule_tombstones_its_shares() {
+    let mut env = Env::new("f3");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let card = env.mine("Mi cuenta");
+    let id = id_of(&env.upsert(bill(&card, Some(equal(vec![m(&me), m(&partner)])))));
+    let before: Vec<usize> = rule_share_rows(&env, &id)
+        .iter()
+        .map(|(s, _)| logged_visibility(&env, s).len())
+        .collect();
+    env.ok("recurring_delete", json!({ "id": id }));
+    let rows = rule_share_rows(&env, &id);
+    assert_eq!(rows.len(), 2);
+    for ((share, deleted), n) in rows.iter().zip(before) {
+        assert_eq!(deleted, "1", "share {share} still live");
+        assert_eq!(logged_visibility(&env, share).len(), n + 1, "{share}");
+    }
+}
+
+/// F6: a private rule's share updates and deletes are logged `private`; a household rule's
+/// `household`.
+#[test]
+fn f6_share_updates_and_deletes_are_logged_at_the_rules_visibility() {
+    let mut env = Env::new("f6");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let private = env.personal("Privada", &me, "CLP", "private");
+    let open = env.mine("Abierta");
+    let split = |a: &str, b: &str| percent(vec![valued(m(&me), a), valued(m(&partner), b)]);
+    for (account, vis) in [(&private, "private"), (&open, "household")] {
+        let id = id_of(&env.upsert(bill(account, Some(split("50", "50")))));
+        env.upsert(with_id(bill(account, Some(split("80", "20"))), &id));
+        env.upsert(with_id(bill(account, None), &id));
+        let rows = rule_share_rows(&env, &id);
+        assert_eq!(rows.len(), 2);
+        for (share, _) in rows {
+            let logged = logged_visibility(&env, &share);
+            // insert, weight update, delete
+            assert!(logged.len() >= 3, "{share}: {logged:?}");
+            assert!(logged.iter().all(|v| v == vis), "{share}: {logged:?}");
+        }
+    }
+}
+
 /// F7: an equal rule reads back `equal` whatever order its rows were stored in: six people,
 /// a member dropped and added back (stored last, split second).
 #[test]
@@ -1056,4 +1189,55 @@ fn f7_an_equal_rule_stays_equal_after_a_member_is_dropped_and_added_back() {
     let listed = env.upsert(with_id(bill(&card, Some(equal(back))), &id));
     assert_eq!(listed["split"]["mode"], "equal", "{listed}");
     assert_eq!(env.list_rule(&id)["split"]["mode"], "equal");
+}
+
+/// F16 (core side): a percent rule may give a member 0 %, which the editor sends for a member
+/// the stored weights leave out; the weights read back unchanged.
+#[test]
+fn f16_a_member_at_zero_percent_is_accepted() {
+    let mut env = Env::new("f16");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    let card = env.mine("Mi cuenta");
+    let rule = env.upsert(bill(
+        &card,
+        Some(percent(vec![
+            valued(m(&me), "80"),
+            valued(m(&partner), "0"),
+            valued(friend("Javi"), "20"),
+        ])),
+    ));
+    let javi = friend_id(&rule);
+    let bp: Vec<(String, i64)> = sorted_weights(&env.list_rule(&id_of(&rule)))
+        .into_iter()
+        .map(|(w, b, _)| (w, b))
+        .filter(|(_, b)| *b > 0)
+        .collect();
+    assert_eq!(bp, pairs(&[(&me, 8000), (&javi, 2000)]));
+}
+
+/// F13: a save and a post with a split log no member display name at `info`.
+#[test]
+fn f13_member_names_are_never_logged() {
+    let mut env = Env::new("f13");
+    let (me, partner) = (env.me.clone(), env.partner.clone());
+    env.ok(
+        "member_update",
+        json!({ "input": { "id": me, "displayName": "MIEMBRO-UNO" } }),
+    );
+    env.ok(
+        "member_update",
+        json!({ "input": { "id": partner, "displayName": "MIEMBRO-DOS" } }),
+    );
+    let card = env.mine("Mi cuenta");
+    let out = info_log(|| {
+        let id = id_of(&env.upsert(bill(&card, Some(equal(vec![m(&me), m(&partner)])))));
+        env.post_next(&id, "12.345");
+        let _ = env.call(
+            "recurring_upsert",
+            json!({ "input": bill(&card, Some(percent(vec![valued(m(&me), "70")]))) }),
+        );
+    });
+    for secret in ["MIEMBRO-UNO", "MIEMBRO-DOS"] {
+        assert!(!out.contains(secret), "{secret} logged at info:\n{out}");
+    }
 }
