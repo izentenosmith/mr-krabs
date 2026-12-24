@@ -69,7 +69,7 @@ gantt
 - `budget_set`, `budget_copy_month`, `budget_matrix` (annual plan vs real, group subtotals, monthly cash flow, total expenses).
 - `report_month_calendar` (day grid), `report_cash_flow`, `report_spending`.
 - UI: Budget matrix page, Month calendar page, Dashboard (cash flow, spending by group).
-- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. ✅ (every M2 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below). One gap: no command records a refund yet (an income entry refuses an expense category), so the journey writes that one entry into the file; how a refund is classified and shown (X-30) is ruled before M5's import writes refunds.
+- **Done when:** the household can run a month entirely in Mr Krabs instead of the spreadsheet. ✅ (every M2 command and page is on `dev`, and the month is proved end to end over HTTP by the journey below). One gap: no command records a refund yet (an income entry refuses an expense category), so the journey writes that one entry into the file; how a refund is classified and shown (X-30) is ruled by DEC-501 and built in M5.
 - **Delivered** (PRs #37–#50 into `dev`, except #44, which is not M2; design review 2026-11-23, DEC-29–DEC-31):
   - Contract (#37): every M2 DTO and command in the specta bindings; `TxQuery.categoryId`; percentages as `PercentDto { bp, display }` and chart coordinates as signed `plot` money values, all from Rust (X-17). ✅
   - `mrk-domain` reports (#40): one category tree for every report (orphans and cycles placed as roots, X-16), additive roll-up, actual = net of category legs, saved = net transfers into savings/investment accounts, free cash flow, base currency only with other currencies counted in `excluded` (DEC-29); `budget_matrix`, `month_calendar`, `cash_flow`, `spending` (largest-remainder shares summing to 10000 bp); property tests. ✅
@@ -81,7 +81,7 @@ gantt
 - **Follow-ups (open; M2 is done without them):**
   - Categories (U1): merging an archived category keeps its subcategories archived (DEC-63), a wording fix (Q-13), and #50's minors F19, F21 and F34.
   - Transactions and calendar (U3): the drill-down filter line "Filtrado por … · Quitar filtro" with the budget page's focus rule made spec (#51; X-22, DEC-61, DEC-60); then quick-add keeping its input when a category-tree refetch fails (F32, DEC-64), with "Quitar filtro" replacing the history entry (DEC-65) and the focused page title showing no ring (DEC-66).
-- **Deferred to M5:** a refund lists as "income +" under an expense category in `tx_list` / `tx_get` while every report nets it as a negative expense (X-30); it needs a ruling before import writes refunds.
+- **Deferred to M5:** a refund lists as "income +" under an expense category in `tx_list` / `tx_get` while every report nets it as a negative expense (X-30); ruled by DEC-501, built in M5.
 
 ### M3 · Household features
 - Members, scopes (personal/household), visibility settings, view switcher (Personal / Household / Combined).
@@ -112,9 +112,15 @@ gantt
 - CSV/XLSX mapping profiles (with optional category column), staging tables, review UI, dedup with match scores, transfer matching, batch revert.
 - Category resolution by name with the unknown-categories panel (FR-IM-07).
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history and planned budgets in through staging.
-- Rules engine with stages + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08).
+- Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08).
 - Synthetic fixtures generator (statements and a synthetic workbook).
-- Before import writes refunds: rule how a refund is classified and shown, since `tx_list` / `tx_get` list it as "income +" under an expense category while reports net it as a negative expense (X-30, deferred from M2).
+- Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; X-30 closes when F1 lands).
+- **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), `.xls` files (DEC-501), PDF and AI (M6), sync (M7).
+- **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.
+- **Slices** (one PR each into `dev`; DEC-506): D0 page specs and docs · C0 commands, types and the one migration · G1 synthetic files · F1 refunds · P1 file reading and profiles · M1 duplicate, transfer and card-line matching · L1 rules and suggestions · K1 staging and review commands · K2 Commit and undo · W1 workbook commands · U1 Importar and column matching · U2 the review · U3 Reglas · U4 workbook screens · J1 journeys and time budgets.
+
+### Reconciliation (after M5, not scheduled)
+- FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
 
 ### M6 · Import II (PDF + AI)
 - Built-in PDF parsers for the household's banks (golden tests on synthetic PDFs).
