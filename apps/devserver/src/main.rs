@@ -91,9 +91,12 @@ fn run(app: &Shared, command: &str, args: Value) -> Response {
 
 fn status_for(code: ErrorCode) -> StatusCode {
     match code {
-        ErrorCode::Validation | ErrorCode::CurrencyMismatch | ErrorCode::UnbalancedEntry => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        ErrorCode::Validation
+        | ErrorCode::CurrencyMismatch
+        | ErrorCode::UnbalancedEntry
+        | ErrorCode::BackupPassphrase
+        | ErrorCode::BackupTooNew
+        | ErrorCode::BackupInvalid => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCode::NotFound | ErrorCode::UnknownCommand => StatusCode::NOT_FOUND,
         ErrorCode::Conflict => StatusCode::CONFLICT,
         ErrorCode::NotImplemented => StatusCode::NOT_IMPLEMENTED,
@@ -151,9 +154,13 @@ async fn shutdown_signal() {
 }
 
 #[cfg(test)]
+mod backup_acceptance;
+#[cfg(test)]
 mod journey;
 #[cfg(test)]
 mod journey_m2;
+#[cfg(test)]
+mod journey_m4;
 #[cfg(test)]
 mod journey_support;
 
@@ -272,51 +279,66 @@ mod tests {
         );
     }
 
-    /// REQ-200: an M3 stub answers 501 NOT_IMPLEMENTED over HTTP and is listed.
+    /// K2 replaced the last M3 stub: settle-up is served over HTTP (REQ-210), its writes refuse
+    /// unknown ids as client errors, and NOT_IMPLEMENTED → 501 stays in `status_for`.
     #[tokio::test]
-    async fn m3_stub_is_501_over_http() {
+    async fn settle_up_is_served_over_http() {
         let clp = |amount: &str| serde_json::json!({ "amount": amount, "currency": "CLP" });
-        let calls = [
-            (
-                "member_add",
-                serde_json::json!({ "input": { "displayName": "Pareja", "color": "member_b" } }),
-            ),
-            (
-                "member_update",
-                serde_json::json!({ "input": { "id": "m", "displayName": "Yo" } }),
-            ),
-            (
-                "split_preview",
-                serde_json::json!({ "input": { "accountId": "a", "amount": clp("15.000"),
-                    "split": { "mode": "equal", "parts": [{ "memberId": "m" }] } } }),
-            ),
-            ("participant_list", serde_json::json!({})),
-            (
-                "participant_rename",
-                serde_json::json!({ "input": { "id": "p", "name": "Ana" } }),
-            ),
-            ("settle_up_summary", serde_json::json!({})),
+        let post = |name: &str, body: String| {
+            Request::post(format!("/api/invoke/{name}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let router = test_router();
+        let created = router
+            .clone()
+            .oneshot(post(
+                "household_create",
+                r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#.to_owned(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let resp = router
+            .clone()
+            .oneshot(post("settle_up_summary", "{}".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(resp).await,
+            serde_json::json!({ "balances": [], "entries": [], "receivables": [] })
+        );
+        let writes = [
             (
                 "settlement_create",
                 serde_json::json!({ "input": { "fromAccountId": "a", "toAccountId": "b",
                     "amount": clp("7.500"), "date": "2026-12-21" } }),
+                ErrorCode::Validation,
+                "VALIDATION",
             ),
             (
                 "reimbursement_create",
                 serde_json::json!({ "input": { "participantId": "p", "shareIds": ["s"],
                     "toAccountId": "a", "date": "2026-12-21" } }),
+                ErrorCode::NotFound,
+                "NOT_FOUND",
             ),
         ];
-        let router = test_router();
-        for (name, args) in calls {
-            let req = Request::post(format!("/api/invoke/{name}"))
-                .header("content-type", "application/json")
-                .body(Body::from(args.to_string()))
+        for (name, args, code, wire) in writes {
+            let resp = router
+                .clone()
+                .oneshot(post(name, args.to_string()))
+                .await
                 .unwrap();
-            let resp = router.clone().oneshot(req).await.unwrap();
-            assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED, "{name}");
-            assert_eq!(body_json(resp).await["code"], "NOT_IMPLEMENTED", "{name}");
+            assert_eq!(resp.status(), status_for(code), "{name}");
+            assert_eq!(body_json(resp).await["code"], wire, "{name}");
         }
+        assert_eq!(
+            status_for(ErrorCode::NotImplemented),
+            StatusCode::NOT_IMPLEMENTED
+        );
         let listed = body_json(
             router
                 .oneshot(Request::get("/api/commands").body(Body::empty()).unwrap())

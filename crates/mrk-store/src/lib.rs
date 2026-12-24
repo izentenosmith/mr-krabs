@@ -19,6 +19,7 @@ mod households;
 mod installments;
 mod recurring;
 mod reports;
+mod shares;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
@@ -28,6 +29,7 @@ pub use households::{HouseholdRow, MemberRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
+pub use shares::ParticipantRow;
 pub use write::Write;
 
 pub use categories::{
@@ -45,6 +47,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0003_device_key_nullable",
         include_str!("../migrations/0003_device_key_nullable.sql"),
+    ),
+    (
+        "0004_account_system_role",
+        include_str!("../migrations/0004_account_system_role.sql"),
     ),
 ];
 
@@ -245,6 +251,47 @@ impl Store {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    /// Writes a consistent copy of this database, WAL frames included, to a new single file at
+    /// `dest` (`VACUUM INTO`; `dest` must not exist). The database itself is not modified.
+    pub fn snapshot_to(&self, dest: &Path) -> Result<()> {
+        let dest = dest
+            .to_str()
+            .ok_or_else(|| std::io::Error::other("snapshot path is not UTF-8"))?;
+        self.conn.execute("VACUUM INTO ?1", [dest])?;
+        Ok(())
+    }
+
+    /// `PRAGMA integrity_check` came back `ok`.
+    pub fn integrity_ok(&self) -> Result<bool> {
+        let first: String = self
+            .conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        Ok(first == "ok")
+    }
+
+    /// Number of rows `PRAGMA foreign_key_check` reports.
+    pub fn foreign_key_violations(&self) -> Result<usize> {
+        let mut stmt = self.conn.prepare("PRAGMA foreign_key_check")?;
+        let mut rows = stmt.query([])?;
+        let mut n = 0;
+        while rows.next()?.is_some() {
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Closes the connection, leaving the file self-contained: WAL frames are folded back into
+    /// it and no `-wal`/`-shm` side file remains (journal mode DELETE). For a file about to be
+    /// renamed or replaced.
+    pub fn close(self) -> Result<()> {
+        if self.path.is_some() {
+            let _mode: String = self
+                .conn
+                .query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+        }
+        self.conn.close().map_err(|(_, e)| StoreError::Sqlite(e))
+    }
 }
 
 #[cfg(test)]
@@ -255,6 +302,63 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         assert_eq!(s.migrate().unwrap(), Store::latest_version());
         s
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mrk-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn snapshot_copies_wal_writes_into_a_single_file_and_close_leaves_no_side_files() {
+        let d = scratch("snapshot");
+        let live = d.join("live.sqlite");
+        let mut s = Store::open(&live).unwrap();
+        s.migrate().unwrap();
+        s.connection()
+            .execute_batch("CREATE TEMP TABLE t(x); INSERT INTO local_setting VALUES ('k','v');")
+            .unwrap();
+        let snap = d.join("snap.sqlite");
+        s.snapshot_to(&snap).unwrap();
+        assert!(s.snapshot_to(&snap).is_err(), "never overwrites");
+
+        let copy = Store::open(&snap).unwrap();
+        assert_eq!(copy.schema_version().unwrap(), Store::latest_version());
+        assert!(copy.integrity_ok().unwrap());
+        assert_eq!(copy.foreign_key_violations().unwrap(), 0);
+        let v: String = copy
+            .connection()
+            .query_row("SELECT value FROM local_setting WHERE key = 'k'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(v, "v");
+        copy.close().unwrap();
+        s.close().unwrap();
+        for side in [
+            "live.sqlite-wal",
+            "live.sqlite-shm",
+            "snap.sqlite-wal",
+            "snap.sqlite-shm",
+        ] {
+            assert!(!d.join(side).exists(), "{side} left behind");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn foreign_key_violations_counts_orphans() {
+        let s = migrated();
+        s.connection()
+            .execute_batch(
+                "PRAGMA foreign_keys = OFF; \
+                 INSERT INTO member (id, household_id, display_name, hlc, hlc_device) \
+                 VALUES ('m', 'nowhere', 'X', 1, 'd');",
+            )
+            .unwrap();
+        assert_eq!(s.foreign_key_violations().unwrap(), 1);
     }
 
     /// A store at an older schema version, built with the same runner as `migrate()`.

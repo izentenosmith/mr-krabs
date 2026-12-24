@@ -135,6 +135,31 @@ export type ApproximateAmountInput = {
 	tolerancePct: number,
 };
 
+/**
+ *  `backup_create`: the folder the user picked and the passphrase typed twice (DEC-902 Q4,
+ *  DEC-907). `Debug` shows neither: they are never logged.
+ */
+export type BackupCreateInput = {
+	folder: string,
+	passphrase: string,
+};
+
+/**  A backup written into the folder: its file name only, never the folder. */
+export type BackupDto = {
+	fileName: string,
+	schemaVersion: number,
+	appVersion: string,
+};
+
+/**
+ *  `backup_restore`: the backup file the user picked and its passphrase. `Debug` shows
+ *  neither.
+ */
+export type BackupRestoreInput = {
+	path: string,
+	passphrase: string,
+};
+
 /**  What the app needs at start: `household` is `null` until onboarding creates it. */
 export type BootstrapDto = {
 	household: HouseholdDto | null,
@@ -313,7 +338,9 @@ export type CalendarRowDto = {
 
 /**
  *  One statement cycle: `from`..=`to` (the statement date), due on `dueDate`. `billed` = the
- *  cycle's non-installment card postings + installments due in `dueDate`'s month − payments.
+ *  cycle's non-installment charges + installments due in `dueDate`'s month − what the payments
+ *  up to `to` leave for it once every older statement is paid (DEC-132). Never below 0 once
+ *  closed; negative while open when the card holds a credit.
  */
 export type CardCycleDto = {
 	from: string,
@@ -590,7 +617,16 @@ export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" |
 /**  The postings of an entry do not sum to zero per currency. */
 "UNBALANCED_ENTRY" | 
 /**  The change collides with existing state (e.g. editing a reconciled leg). */
-"CONFLICT" | "INTERNAL";
+"CONFLICT" | "INTERNAL" | 
+/**
+ *  A backup did not decrypt: a wrong passphrase or a damaged file, indistinguishable by
+ *  design (DEC-903 Q7).
+ */
+"BACKUP_PASSPHRASE" | 
+/**  A backup from a newer app: a newer format or schema (DEC-903 Q7). */
+"BACKUP_TOO_NEW" | 
+/**  Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7). */
+"BACKUP_INVALID";
 
 export type ExactAmountDto = {
 	amount: MoneyDto,
@@ -1219,6 +1255,16 @@ export type ReportCategoryDto = {
 	isGroup: boolean,
 };
 
+/**
+ *  A finished restore: the schema the backup had, the schema now, and the name of the copy of
+ *  the replaced data kept in the app's folder (DEC-903 Q7).
+ */
+export type RestoreDto = {
+	backupSchemaVersion: number,
+	schemaVersion: number,
+	preRestoreFileName: string,
+};
+
 export type RuleSharePartDto = {
 	memberId: string | null,
 	participantId: string | null,
@@ -1464,6 +1510,12 @@ export type TxDetailDto = {
 	 *  reimbursement is `false` (X-200 f).
 	 */
 	isSettlement: boolean,
+	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**
@@ -1541,6 +1593,12 @@ export type TxRowDto = {
 	 *  `amount` stays the entry's full amount.
 	 */
 	myShare: MoneyDto | null,
+	/**
+	 *  The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+	 *  entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	reimbursedParticipantId?: string | null,
 };
 
 /**  A card's next due date, what it bills and what is left to pay of it. */
@@ -1550,11 +1608,12 @@ export type UpcomingCardDueDto = {
 	accountName: string,
 	/**  The card page it belongs to: the CLP card for a linked USD section (X-102). */
 	cardId: string,
-	/**  The cycle's billed amount (DEC-116). */
+	/**  The cycle's billed amount, as in `CardCycleDto`. */
 	billed: MoneyDto,
 	/**
-	 *  The item's amount: billed less the payments dated after the statement date up to
-	 *  today, floored at 0 (DEC-126 item 1). The item is listed only while it is above 0.
+	 *  The item's amount: everything unpaid on the card's statements up to and including this
+	 *  one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
+	 *  unpaid. Listed only while it is above 0.
 	 */
 	leftToPay: MoneyDto,
 };

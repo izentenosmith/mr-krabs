@@ -31,6 +31,13 @@ pub enum ErrorCode {
     /// The change collides with existing state (e.g. editing a reconciled leg).
     Conflict,
     Internal,
+    /// A backup did not decrypt: a wrong passphrase or a damaged file, indistinguishable by
+    /// design (DEC-903 Q7).
+    BackupPassphrase,
+    /// A backup from a newer app: a newer format or schema (DEC-903 Q7).
+    BackupTooNew,
+    /// Not a Mr Krabs backup, or its database failed a check (DEC-903 Q7).
+    BackupInvalid,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -988,6 +995,11 @@ pub struct TxRowDto {
     /// My share of a shared row, computed in Rust (DEC-207); `null` on an unshared row.
     /// `amount` stays the entry's full amount.
     pub my_share: Option<MoneyDto>,
+    /// The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+    /// entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+    /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub reimbursed_participant_id: Option<String>,
 }
 
 /// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
@@ -1032,6 +1044,11 @@ pub struct TxDetailDto {
     /// A settlement between members (its `kind` stays `transfer`, ADR-0009); a friend's
     /// reimbursement is `false` (X-200 f).
     pub is_settlement: bool,
+    /// The friend whose shares this reimbursement closed (DEC-242); `null` on every other
+    /// entry, a settlement included, and once the reimbursement is deleted (its shares reopen,
+    /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub reimbursed_participant_id: Option<String>,
 }
 
 /// `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -1097,7 +1114,9 @@ pub struct CardSummaryQuery {
 }
 
 /// One statement cycle: `from`..=`to` (the statement date), due on `dueDate`. `billed` = the
-/// cycle's non-installment card postings + installments due in `dueDate`'s month − payments.
+/// cycle's non-installment charges + installments due in `dueDate`'s month − what the payments
+/// up to `to` leave for it once every older statement is paid (DEC-132). Never below 0 once
+/// closed; negative while open when the card holds a credit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CardCycleDto {
@@ -1600,10 +1619,11 @@ pub struct UpcomingCardDueDto {
     pub account_name: String,
     /// The card page it belongs to: the CLP card for a linked USD section (X-102).
     pub card_id: String,
-    /// The cycle's billed amount (DEC-116).
+    /// The cycle's billed amount, as in `CardCycleDto`.
     pub billed: MoneyDto,
-    /// The item's amount: billed less the payments dated after the statement date up to
-    /// today, floored at 0 (DEC-126 item 1). The item is listed only while it is above 0.
+    /// The item's amount: everything unpaid on the card's statements up to and including this
+    /// one, after the payments up to today (DEC-133). It exceeds `billed` while older debt is
+    /// unpaid. Listed only while it is above 0.
     pub left_to_pay: MoneyDto,
 }
 
@@ -2033,6 +2053,57 @@ pub struct ReimbursementInput {
     pub description: Option<String>,
 }
 
+// ───────────────────────────── M9: backup and restore ─────────────────────────────
+
+/// `backup_create`: the folder the user picked and the passphrase typed twice (DEC-902 Q4,
+/// DEC-907). `Debug` shows neither: they are never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCreateInput {
+    pub folder: String,
+    pub passphrase: String,
+}
+
+impl std::fmt::Debug for BackupCreateInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupCreateInput { .. }")
+    }
+}
+
+/// A backup written into the folder: its file name only, never the folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    pub file_name: String,
+    pub schema_version: u32,
+    pub app_version: String,
+}
+
+/// `backup_restore`: the backup file the user picked and its passphrase. `Debug` shows
+/// neither.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreInput {
+    pub path: String,
+    pub passphrase: String,
+}
+
+impl std::fmt::Debug for BackupRestoreInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupRestoreInput { .. }")
+    }
+}
+
+/// A finished restore: the schema the backup had, the schema now, and the name of the copy of
+/// the replaced data kept in the app's folder (DEC-903 Q7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreDto {
+    pub backup_schema_version: u32,
+    pub schema_version: u32,
+    pub pre_restore_file_name: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2126,6 +2197,7 @@ mod tests {
                 is_shared: false,
                 is_settlement: false,
                 my_share: None,
+                reimbursed_participant_id: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -2155,7 +2227,8 @@ mod tests {
               "attributedMemberId": null,
               "isShared": false,
               "isSettlement": false,
-              "myShare": null
+              "myShare": null,
+              "reimbursedParticipantId": null
             }
           ],
           "nextCursor": "opaque"
@@ -2257,6 +2330,7 @@ mod tests {
             attributed_member_id: None,
             split: None,
             is_settlement: false,
+            reimbursed_participant_id: None,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2281,7 +2355,8 @@ mod tests {
           "payerMemberId": null,
           "attributedMemberId": null,
           "split": null,
-          "isSettlement": false
+          "isSettlement": false,
+          "reimbursedParticipantId": null
         }
         "#);
     }
@@ -3294,6 +3369,7 @@ mod tests {
             attributed_member_id: None,
             split: None,
             is_settlement: false,
+            reimbursed_participant_id: None,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],

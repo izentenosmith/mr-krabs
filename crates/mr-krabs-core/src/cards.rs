@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use mrk_domain::card::{
     self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
 };
-use mrk_domain::{LegStatus, Posting, validate_balanced, validate_civil_date};
+use mrk_domain::{EntryKind, LegStatus, Posting, validate_balanced, validate_civil_date};
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
@@ -18,6 +18,7 @@ use crate::api::{
     InstallmentPlanDto, InstallmentPreviewDto, InstallmentPreviewInput, InstallmentPurchaseInput,
     MoneyInput, PercentDto, TxDetailDto, TxKind, UpcomingCardDueDto, UpcomingInstallmentDto,
 };
+use crate::shares::{insert_shares, split_error};
 use crate::support::{
     Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
     posting_row, wire,
@@ -230,6 +231,22 @@ impl App {
                 "the card is archived",
             ));
         }
+        // A shared purchase (C0b, D0 Q-4): its members' shares sum to the card leg, price
+        // plus interest, so a friend cannot take a part of it here.
+        let split = match &input.split {
+            Some(split) => {
+                let (payer, planned) =
+                    self.plan_split(&c.card, EntryKind::Expense, c.plan.total, split)?;
+                if !planned.external_total.is_zero() {
+                    return Err(split_error(
+                        "notWithInstallments",
+                        "an installment purchase is shared between members only",
+                    ));
+                }
+                Some((payer, planned.shares))
+            }
+            None => None,
+        };
         let budget_mode = match input.budget_mode {
             Some(m) => m,
             None => self.household_budget_mode()?,
@@ -265,6 +282,8 @@ impl App {
             kind: INSTALLMENT_PURCHASE.into(),
             description: description.unwrap_or_default(),
             memo: memo.unwrap_or_default(),
+            payer_member_id: split.as_ref().map(|(payer, _)| payer.clone()),
+            attributed_member_id: None,
             deleted: false,
             // An installment purchase never pays a recurring occurrence (M4).
             recurring_rule_id: None,
@@ -295,6 +314,9 @@ impl App {
                 w.insert_installment(i, vis)?;
             }
             w.insert_installment_entry(&entry, &plan.id, &rows, vis)?;
+            if let Some((_, shares)) = &split {
+                insert_shares(w, &entry.id, shares, vis)?;
+            }
             // Every balance must stay representable (as `ensure_balances`).
             self.balances().map(|_| ())
         })?;
@@ -349,10 +371,15 @@ impl App {
             status: crate::transactions::status_of(parts.account)?,
             deleted: entry.deleted,
             recurring_rule_id: None,
-            payer_member_id: None,
+            payer_member_id: entry.payer_member_id.clone(),
             attributed_member_id: None,
-            split: None,
+            split: self.split_dto(
+                &self.shares_of(&entry.id)?,
+                total,
+                entry.payer_member_id.as_deref(),
+            )?,
             is_settlement: false,
+            reimbursed_participant_id: None,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),
@@ -460,10 +487,11 @@ impl App {
     }
 
     /// `report_upcoming`'s card items (DEC-103 Q7, X-102) for `today..=end`: each card's next
-    /// payment with its billed amount (DEC-116), listed when billed is positive, and each
+    /// payment with what is left to pay, older debt included, listed while it is above 0, and each
     /// installment whose due date falls in the horizon, saying whether its card's payment is
     /// listed (that payment's billed amount includes it, DEC-102 Q4). A card without days
-    /// has no due date: neither is listed.
+    /// has no due date: neither is listed. An archived card takes no payment, so it is left out
+    /// (DEC-135); a card and its linked section each go by their own state.
     pub(crate) fn upcoming_cards(
         &self,
         today: &str,
@@ -471,7 +499,10 @@ impl App {
     ) -> Result<(Vec<UpcomingCardDueDto>, Vec<UpcomingInstallmentDto>), ApiError> {
         let accounts = self.store.accounts()?;
         let card_kind = wire(AccountKind::CreditCard);
-        let cards: Vec<&AccountRow> = accounts.iter().filter(|a| a.kind == card_kind).collect();
+        let cards: Vec<&AccountRow> = accounts
+            .iter()
+            .filter(|a| a.kind == card_kind && !a.is_archived)
+            .collect();
         let ids: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
         let book = CardBook::load(self, &ids, today)?;
         let mut dues = Vec::new();
@@ -483,8 +514,7 @@ impl App {
             };
             let cycle = days.next_due_cycle(today).map_err(ApiError::internal)?;
             let billed = book.billed(card, &cycle, today)?;
-            let left = card::left_to_pay(billed, &cycle, &book.legs_of(&card.id, today), today)
-                .map_err(ApiError::internal)?;
+            let left = book.left_to_pay(card, &cycle, today)?;
             if cycle.due.as_str() <= end && left.minor > 0 {
                 dues.push(UpcomingCardDueDto {
                     date: cycle.due,
@@ -774,11 +804,25 @@ impl CardBook {
             .collect()
     }
 
-    /// What `cycle` bills on an account on `as_of` (DEC-102 Q4, DEC-116).
+    /// What `cycle` bills on an account on `as_of` (DEC-102 Q4, DEC-132).
     fn billed(&self, account: &AccountRow, cycle: &Cycle, as_of: &str) -> Result<Money, ApiError> {
         let currency = currency_code(&account.currency_code)?;
         let legs = self.legs_of(&account.id, as_of);
-        card::billed(cycle, &legs, &self.due_of(&account.id)?, currency).map_err(ApiError::internal)
+        card::billed(cycle, &legs, &self.due_of(&account.id)?, as_of, currency)
+            .map_err(ApiError::internal)
+    }
+
+    /// What is left to pay on `today` of an account's statements up to `cycle` (DEC-133).
+    fn left_to_pay(
+        &self,
+        account: &AccountRow,
+        cycle: &Cycle,
+        today: &str,
+    ) -> Result<Money, ApiError> {
+        let currency = currency_code(&account.currency_code)?;
+        let legs = self.legs_of(&account.id, today);
+        card::left_to_pay(cycle, &legs, &self.due_of(&account.id)?, today, currency)
+            .map_err(ApiError::internal)
     }
 
     /// Used, closed cycle and open cycle of one account on `as_of`.

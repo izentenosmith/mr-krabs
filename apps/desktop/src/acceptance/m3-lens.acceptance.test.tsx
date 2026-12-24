@@ -52,6 +52,21 @@ const accountsFor = (view: View): AccountSummaryDto[] =>
           account("h1", "Cuenta Hogar", "checking", "$2"),
         ];
 
+const upcomingItem = (name: string) => ({
+  type: "occurrence" as const,
+  ruleId: `r-${name}`,
+  ruleName: name,
+  kind: "bill" as const,
+  date: "2026-11-25",
+  windowEnd: "2026-11-25",
+  currency: "CLP",
+  expected: null,
+  overdue: false,
+  actionable: true,
+  ruleNextDate: "2026-11-25",
+});
+const answer = (...names: string[]) => ({ items: names.map(upcomingItem), excluded: [], converted: [] });
+
 beforeEach(() => {
   localStorage.clear();
   void i18n.changeLanguage("es-CL");
@@ -149,13 +164,32 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     }
   });
 
-  it("L4 Próximos keeps asking combined in every lens (DEC-208)", async () => {
+  it("L4 (DEC-229) Próximos asks the lens's view on a switch", async () => {
     renderApp("/");
-    await waitFor(() => expect(api.report.upcoming).toHaveBeenCalled());
+    await waitFor(() => expect(lastView(api.report.upcoming)).toBe("combined"));
+    for (const view of ["personal", "household"] as const) {
+      fireEvent.click(await lensItem(view));
+      await waitFor(() => expect(lastView(api.report.upcoming)).toBe(view));
+    }
+  });
+
+  it("L5 (DEC-229) Próximos never renders a previous lens's answer", async () => {
+    const mine = deferred<ReturnType<typeof answer>>();
+    api.report.upcoming.mockImplementation(({ view }: { view?: View }) =>
+      view === "personal" ? mine.promise : Promise.resolve(answer(view === "household" ? "Regla Hogar" : "Regla Todo")),
+    );
+    renderApp("/");
+    expect(await screen.findByText("Regla Todo")).toBeInTheDocument();
     fireEvent.click(await lensItem("personal"));
-    await waitFor(() => expect(lastView(api.report.cashFlow)).toBe("personal"));
-    for (const [query] of api.report.upcoming.mock.calls as [{ view?: View }][])
-      expect(query.view ?? "combined").toBe("combined");
+    await waitFor(() => expect(lastView(api.report.upcoming)).toBe("personal"));
+    expect(screen.queryByText("Regla Todo")).not.toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Próximos" });
+    expect(within(card).getByText("Cargando…")).toBeInTheDocument();
+    fireEvent.click(await lensItem("household"));
+    expect(await screen.findByText("Regla Hogar")).toBeInTheDocument();
+    await act(async () => mine.resolve(answer("Regla tardía Mío")));
+    expect(screen.queryByText("Regla tardía Mío")).not.toBeInTheDocument();
+    expect(screen.getByText("Regla Hogar")).toBeInTheDocument();
   });
 
   it("L4 the transaction dialog lists the lens's accounts", async () => {
@@ -278,14 +312,30 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     expect(api.tx.list.mock.calls.length).toBe(calls);
   });
 
-  it("L7 edge (F17): ⌘1 with focus in Próximos (content that does not swap, DEC-208) leaves focus there", async () => {
+  it("L7 (DEC-229): ⌘1 with focus on a Próximos row moves focus to the page title, and the new lens's rows never take it back", async () => {
+    const mine = deferred<ReturnType<typeof answer>>();
+    api.report.upcoming.mockImplementation(({ view }: { view?: View }) =>
+      view === "personal" ? mine.promise : Promise.resolve(answer("Regla Uno", "Regla Dos")),
+    );
+    renderApp("/");
+    await screen.findByText("Regla Dos");
+    const row = screen.getByText("Regla Dos").closest<HTMLElement>("[data-upcoming]")!;
+    act(() => row.focus());
+    cmd("1", row);
+    const title = screen.getByRole("heading", { level: 2, name: "Resumen" });
+    await waitFor(() => expect(title).toHaveFocus());
+    await act(async () => mine.resolve(answer("Regla Mía Uno", "Regla Mía Dos")));
+    expect(await screen.findByText("Regla Mía Dos")).toBeInTheDocument();
+    expect(title).toHaveFocus();
+  });
+
+  it("L7 (DEC-229): ⌘1 with focus in Próximos, now a region that swaps, moves focus to the page title", async () => {
     renderApp("/");
     const link = await screen.findByRole("link", { name: "Ver recurrentes" });
     act(() => link.focus());
     cmd("1", link);
     expect(await lensItem("personal")).toBeChecked();
-    await waitFor(() => expect(lastView(api.report.cashFlow)).toBe("personal"));
-    expect(link).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
   });
 
   it("L7 edge (F35): ⌘1 with focus on a page-header control (Nuevo) leaves focus there", async () => {

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { api, type MemberColor, type MemberDto, type MemberUpdateInput } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { focusPageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { bootstrapKey, useBootstrap, usePeople } from "@/features/shell/bootstrap";
@@ -104,9 +105,9 @@ export function MembersSection() {
       </p>
       <ul ref={list} aria-labelledby={labelId} className="flex flex-col gap-1">
         {members.map((member) => (
-          <li key={member.id} className="flex h-8 items-center gap-2">
+          <li key={member.id} {...CUT_ROW} className="flex h-8 items-center gap-2">
             <MemberDot color={member.color} />
-            <span className="truncate text-sm">{member.displayName}</span>
+            <CutText className="text-sm">{member.displayName}</CutText>
             <span className="text-muted-foreground shrink-0 text-xs">
               {member.id === meId ? t("members.me") : t("members.noDevice")}
             </span>

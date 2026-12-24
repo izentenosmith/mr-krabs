@@ -240,6 +240,22 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   are the same, both rows show the first two letters. With one member there is no mark (DEC-214) *(proposed, DEC-203)*. Receivable
   accounts ("Por cobrar", `AccountDto.systemRole = receivable`) are listed under Otros like any
   `other_asset` and have no edit button (core creates and names them, DEC-201 Q5).
+- **Text that does not fit** *(approved, DEC-247)*: a name (account, description, category,
+  member) truncates with "…" and, when truncated, shows its full text in a tooltip (`bg-popover`,
+  border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. An amount
+  (`MoneyDto.display`, "mi parte {monto}") never truncates: the amount column of a list grows to
+  its widest rendered amount (never below its base width), taking space from the name columns, or
+  the share line wraps under the amount. In the sidebar, the edit button takes no width until its
+  row is hovered or holds focus (it stays in the tab order), so the name gets that space
+  *(approved, DEC-250)*.
+- **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
+  tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
+  name in it, one per line, each labelled by its column ("Categoría: …") where the list has
+  column headers, above the first cut name; a row with a single cut name shows that name alone.
+  Escape closes it.
+- **Which column gives way** *(approved, DEC-253, DEC-257)*: in a list with a description, the
+  category and account columns truncate first; the description column never goes below 9rem, so
+  a few letters and "…" stay visible beside its marks.
 
 #### Lens switcher (M3)
 

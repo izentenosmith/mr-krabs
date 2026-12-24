@@ -10,14 +10,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    AccountInput, AccountListQuery, BudgetCopyInput, BudgetMatrixQuery, BudgetSetInput,
-    CardSummaryQuery, CashFlowQuery, CategoryArchiveInput, CategoryDeleteInput, CategoryInput,
-    CategoryMoveInput, CategoryTreeQuery, CategoryUpdateInput, FxImportInput, FxRateInput,
-    FxRateQuery, HouseholdInput, InstallmentPreviewInput, MemberInput, MemberUpdateInput,
-    MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef, ParticipantRenameInput,
-    RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput, RecurringPostInput,
-    RecurringRuleInput, ReimbursementInput, SettingsUpdateInput, SettlementInput, SpendingQuery,
-    SplitPreviewInput, TxQuery, UpcomingQuery,
+    AccountInput, AccountListQuery, BackupCreateInput, BackupRestoreInput, BudgetCopyInput,
+    BudgetMatrixQuery, BudgetSetInput, CardSummaryQuery, CashFlowQuery, CategoryArchiveInput,
+    CategoryDeleteInput, CategoryInput, CategoryMoveInput, CategoryTreeQuery, CategoryUpdateInput,
+    FxImportInput, FxRateInput, FxRateQuery, HouseholdInput, InstallmentPreviewInput, MemberInput,
+    MemberUpdateInput, MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef,
+    ParticipantRenameInput, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
+    RecurringPostInput, RecurringRuleInput, ReimbursementInput, SettingsUpdateInput,
+    SettlementInput, SpendingQuery, SplitPreviewInput, TxQuery, UpcomingQuery,
 };
 use crate::{ApiError, App, ErrorCode};
 
@@ -80,6 +80,9 @@ pub const COMMANDS: &[&str] = &[
     "settle_up_summary",
     "settlement_create",
     "reimbursement_create",
+    // M9 (REQ-903–905)
+    "backup_create",
+    "backup_restore",
 ];
 
 #[derive(serde::Deserialize)]
@@ -305,6 +308,14 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "reimbursement_create" => {
             let a: Input<ReimbursementInput> = from_args(args)?;
             to_value(app.reimbursement_create(a.input)?)
+        }
+        "backup_create" => {
+            let a: Input<BackupCreateInput> = from_args(args)?;
+            to_value(app.backup_create(a.input)?)
+        }
+        "backup_restore" => {
+            let a: Input<BackupRestoreInput> = from_args(args)?;
+            to_value(app.backup_restore(a.input)?)
         }
         other => Err(ApiError::new(
             ErrorCode::UnknownCommand,
@@ -589,6 +600,21 @@ mod tests {
         ]
     }
 
+    /// The M9 commands (REQ-903–905) with documented arguments. On an in-memory app the
+    /// restore refuses (VALIDATION); the round trip is proven over HTTP in the devserver.
+    fn m9_calls() -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "backup_create",
+                json!({ "input": { "folder": "/nonexistent", "passphrase": "ocho car" } }),
+            ),
+            (
+                "backup_restore",
+                json!({ "input": { "path": "/nonexistent.mrkbackup", "passphrase": "x" } }),
+            ),
+        ]
+    }
+
     /// The M3 commands that take no arguments.
     const M3_NO_ARGS: [&str; 2] = ["participant_list", "settle_up_summary"];
 
@@ -622,27 +648,37 @@ mod tests {
             .collect()
     }
 
-    /// REQ-200 tracer: an M3 command is catalogued and answers NOT_IMPLEMENTED.
+    /// REQ-200 tracer: an M3 command is catalogued and answers.
     #[test]
-    fn participant_list_is_catalogued_and_not_implemented() {
+    fn participant_list_is_catalogued_and_implemented() {
         assert!(COMMANDS.contains(&"participant_list"));
-        let e = dispatch(&mut app(), "participant_list", json!({})).unwrap_err();
-        assert_eq!(e.code, ErrorCode::NotImplemented, "{e}");
+        let list = dispatch(&mut household_app(), "participant_list", json!({})).unwrap();
+        assert_eq!(list, json!([]));
     }
 
-    /// REQ-200: every M3 command, given valid documented arguments (unknown ids included),
-    /// answers NOT_IMPLEMENTED before any lookup — never NOT_FOUND — and writes nothing,
-    /// before onboarding and after.
+    /// REQ-200, REQ-205–210: no M3 command answers NOT_IMPLEMENTED; K2's writes, given
+    /// unknown ids, are refused and write nothing, before onboarding and after.
     #[test]
-    fn m3_commands_answer_not_implemented_and_write_nothing() {
+    fn m3_commands_are_implemented_and_unknown_ids_write_nothing() {
         assert_eq!(m3_calls().len(), 8);
         for mut app in [app(), household_app()] {
             let before = m3_row_counts(&app);
             for (name, args) in m3_calls() {
-                let e = dispatch(&mut app, name, args).unwrap_err();
-                assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                let at = m3_row_counts(&app);
+                let r = dispatch(&mut app, name, args);
+                assert!(
+                    !matches!(&r, Err(e) if e.code == ErrorCode::NotImplemented),
+                    "{name}: {r:?}"
+                );
+                if matches!(name, "settlement_create" | "reimbursement_create") {
+                    assert!(r.is_err(), "{name}: {r:?}");
+                    assert_eq!(m3_row_counts(&app), at, "{name} wrote");
+                }
             }
-            assert_eq!(m3_row_counts(&app), before);
+            if before[1] == 0 {
+                // Before onboarding nothing can be written.
+                assert_eq!(m3_row_counts(&app), before);
+            }
         }
     }
 
@@ -652,8 +688,16 @@ mod tests {
         let mut app = household_app();
         for name in M3_NO_ARGS {
             for args in [json!({}), json!({ "anything": 1 })] {
-                let e = dispatch(&mut app, name, args).unwrap_err();
-                assert_eq!(e.code, ErrorCode::NotImplemented, "{name}: {e}");
+                let r = dispatch(&mut app, name, args).unwrap();
+                // Settle-up of a new household is empty (REQ-210).
+                if name == "settle_up_summary" {
+                    assert_eq!(
+                        r,
+                        json!({ "balances": [], "entries": [], "receivables": [] })
+                    );
+                } else {
+                    assert_eq!(r, json!([]), "{name}");
+                }
             }
         }
     }
@@ -702,9 +746,10 @@ mod tests {
         }
     }
 
-    /// REQ-200: the M3 fields on existing commands answer NOT_IMPLEMENTED and write nothing
-    /// until their slice lands; without them M1/M2/M4 behaviour is unchanged, and the new
-    /// output fields read as empty.
+    /// REQ-200: the M3 fields still stubbed (R1's recurring split, V1's Próximos lenses)
+    /// answer NOT_IMPLEMENTED and write nothing; K1's (REQ-205–209) never do, and refuse
+    /// unknown members without writing; without them M1/M2/M4 behaviour is unchanged, and the
+    /// new output fields read as empty.
     #[test]
     fn m3_fields_on_existing_commands_answer_not_implemented() {
         let mut app = household_app();
@@ -763,7 +808,14 @@ mod tests {
         ];
         for (name, args) in calls {
             let e = dispatch(&mut app, name, args.clone()).unwrap_err();
-            assert_eq!(e.code, ErrorCode::NotImplemented, "{name} {args}: {e}");
+            // R1's recurring split is still a stub; K1's refuse the unknown, non-UUID ids
+            // (`m1`, `nope`) as VALIDATION before any lookup (F32).
+            let want = if name == "recurring_upsert" {
+                ErrorCode::NotImplemented
+            } else {
+                ErrorCode::Validation
+            };
+            assert_eq!(e.code, want, "{name} {args}: {e}");
         }
         assert_eq!(m3_row_counts(&app), before);
 
@@ -890,16 +942,18 @@ mod tests {
                 if input["type"] == "transfer" {
                     calls.push(("tx_update", json!({ "id": id, "input": input })));
                 }
-                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, so its
-                // `split` waits for K1; everything else here is VALIDATION.
-                let expected = if input["type"] == "installment_purchase" && *key == "split" {
-                    ErrorCode::NotImplemented
-                } else {
-                    ErrorCode::Validation
-                };
+                // C0b (X-200 c, DEC-202 Q7): an installment purchase may be shared, and K1 built
+                // it: this one is paid from a household card, so its `split` is VALIDATION on
+                // `split`, as every other extra here is VALIDATION.
                 for (name, args) in calls {
                     let e = dispatch(&mut app, name, args).unwrap_err();
-                    assert_eq!(e.code, expected, "{name} {input}: {e}");
+                    assert_eq!(e.code, ErrorCode::Validation, "{name} {input}: {e}");
+                    if input["type"] == "installment_purchase" && *key == "split" {
+                        assert!(
+                            e.fields.as_ref().is_some_and(|f| f.contains_key("split")),
+                            "{e:?}"
+                        );
+                    }
                 }
             }
         }
@@ -1025,41 +1079,14 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// REQ-200 (F2): every M3 guard on an existing command runs before any lookup or check:
+    /// REQ-200 (F2): every M3 guard still on an existing command (R1's and the budget lens)
+    /// runs before any lookup or check:
     /// the rest of each call would fail differently (unknown ids, a bad month, a bad date, an
     /// out-of-range horizon, an empty name), before onboarding and after.
     #[test]
     fn m3_guards_on_existing_commands_run_before_any_lookup() {
-        let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
         let split = json!({ "mode": "equal", "parts": [{ "memberId": "m1" }] });
         let calls = [
-            (
-                "tx_create",
-                json!({ "input": { "type": "expense", "accountId": "nope", "categoryId": "nope",
-                                   "amount": clp("1.000"), "date": "2026-12-01",
-                                   "split": split } }),
-            ),
-            (
-                "tx_create",
-                json!({ "input": { "type": "income", "accountId": "nope", "categoryId": "nope",
-                                   "amount": clp("1.000"), "date": "2026-12-01",
-                                   "attributedMemberId": "m1" } }),
-            ),
-            (
-                "account_create",
-                json!({ "input": { "name": "", "kind": "checking", "currency": "XXX",
-                                   "scope": "personal", "ownerMemberId": "nope" } }),
-            ),
-            (
-                "tx_list",
-                json!({ "query": { "view": "combined", "from": "2026-13-45",
-                                   "accountId": "nope", "memberId": "m1" } }),
-            ),
-            (
-                "report_spending",
-                json!({ "query": { "from": "2026-13", "to": "bad", "view": "combined",
-                                   "memberId": "m1" } }),
-            ),
             (
                 "recurring_upsert",
                 json!({ "input": {
@@ -1068,13 +1095,6 @@ mod tests {
                     "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
                     "startDate": "bad", "split": split
                 } }),
-            ),
-            (
-                "tx_create",
-                json!({ "input": { "type": "installment_purchase", "accountId": "nope",
-                                   "categoryId": "nope", "price": clp("1.000"),
-                                   "installments": 0, "installmentAmount": clp("0"),
-                                   "date": "bad", "split": split } }),
             ),
             (
                 "budget_copy_month",
@@ -1263,7 +1283,8 @@ mod tests {
         expected.extend(m2_calls().iter().map(|(n, _)| *n));
         expected.extend(m4_calls().iter().map(|(n, _)| *n));
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8);
+        expected.extend(m9_calls().iter().map(|(n, _)| *n));
+        assert_eq!(COMMANDS.len(), 47 + 8 + 2);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1278,6 +1299,7 @@ mod tests {
             .chain(m2_calls())
             .chain(m4_calls())
             .chain(m3_calls())
+            .chain(m9_calls())
         {
             if ["app_bootstrap", "settings_get"].contains(&name)
                 || M4_NO_ARGS.contains(&name)
@@ -1533,8 +1555,10 @@ mod tests {
         listed.sort_unstable();
         assert_eq!(handlers, listed);
         for name in COMMANDS {
+            // `(async)`: off the main thread, for a command that runs for seconds (scrypt).
             assert!(
-                source.contains(&format!("#[tauri::command]\nfn {name}(")),
+                source.contains(&format!("#[tauri::command]\nfn {name}("))
+                    || source.contains(&format!("#[tauri::command(async)]\nfn {name}(")),
                 "{name} has no #[tauri::command]"
             );
         }
@@ -1543,6 +1567,7 @@ mod tests {
             .chain(m2_calls())
             .chain(m4_calls())
             .chain(m3_calls())
+            .chain(m9_calls())
             .chain([("money_parse", json!({ "input": {} }))]);
         for (name, args) in calls {
             let signature = source
@@ -1643,7 +1668,12 @@ mod tests {
             .register::<ParticipantRenameInput>()
             .register::<SettleUpDto>()
             .register::<SettlementInput>()
-            .register::<ReimbursementInput>();
+            .register::<ReimbursementInput>()
+            // M9 (REQ-903–905)
+            .register::<crate::api::BackupCreateInput>()
+            .register::<crate::api::BackupDto>()
+            .register::<crate::api::BackupRestoreInput>()
+            .register::<crate::api::RestoreDto>();
         let generated = specta_typescript::Typescript::default()
             .header(
                 "// Generated from crates/mr-krabs-core/src/api.rs by the `bindings_are_fresh` test.\n\

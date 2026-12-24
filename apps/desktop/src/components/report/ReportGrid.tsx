@@ -18,6 +18,7 @@ import { ROW_RING_STYLE, rowRing } from "@/components/treegrid/rowRing";
 import { TREEGRID_ROW_HEIGHT, useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
+import { CUT_ROW, CutText } from "@/components/CutText";
 
 import {
   reportGridRows,
@@ -238,6 +239,7 @@ export function ReportGrid<R>({
       <tr
         key={r.key}
         {...rowProps}
+        {...CUT_ROW}
         role="row"
         aria-level={r.level}
         aria-setsize={r.setSize}
@@ -261,7 +263,6 @@ export function ReportGrid<R>({
             ring,
           )}
           style={{ ...indent(r.level), minWidth: firstColumnWidth, maxWidth: firstColumnWidth, ...sticky }}
-          title={name}
         >
           <span className="flex items-center gap-1">
             {expanded !== undefined &&
@@ -270,7 +271,7 @@ export function ReportGrid<R>({
               ) : (
                 <ChevronRight aria-hidden className="size-4 shrink-0" />
               ))}
-            <span className={cn("truncate", archived && "text-muted-foreground")}>{name}</span>
+            <CutText className={cn(archived && "text-muted-foreground")}>{name}</CutText>
             {archived && (
               <>
                 <Archive aria-hidden className="text-muted-foreground size-3.5 shrink-0" />

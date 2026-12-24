@@ -7,6 +7,7 @@ import { ApiError, type BootstrapDto, type MemberDto, type SettingsDto } from "@
 
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { account, detail, renderApp, testQueryClient } from "./harness";
 import { deferred, me, oneMember, partner, twoMembers } from "./m3-fixtures";
@@ -221,7 +222,8 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     const line = within(dialog).getByText("Revisa este campo");
     expect(line).toHaveClass("text-destructive", "text-xs");
     expect(line.querySelector("svg")).not.toBeNull();
-    expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus();
+    // Focus moves once saving ends and the radios are enabled again: a render after the error.
+    await waitFor(() => expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus());
   });
 
   it("H1 (F6): adding, the colour me holds is aria-disabled with its reason; choosing it does nothing and no swap is promised", async () => {
@@ -581,5 +583,27 @@ describe("M3 U1 — axe (M9/DEC-903 Q8)", () => {
     await within(dialog).findByRole("combobox", { name: "Dueño" });
     within(dialog).getByRole("combobox", { name: "Visibilidad" });
     await expectNoAxeViolations();
+  });
+});
+
+describe("X-213 — a cut member name shows in a tooltip (DEC-247, DEC-251)", () => {
+  const cut = stubCut();
+
+  it("on row hover and when the row's Editar takes focus; a name that fits shows none", async () => {
+    state = twoMembers;
+    cut.add("Persona Prueba");
+    renderApp("/settings");
+    const mine = await memberRow("Persona Prueba");
+    fireEvent.mouseOver(mine);
+    expect(await screen.findByRole("tooltip", { name: "Persona Prueba" })).toBeInTheDocument();
+    fireEvent.mouseLeave(mine);
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+    act(() => within(mine).getByRole("button", { name: "Editar Persona Prueba" }).focus());
+    expect(await screen.findByRole("tooltip", { name: "Persona Prueba" })).toBeInTheDocument();
+    act(() => within(mine).getByRole("button", { name: "Editar Persona Prueba" }).blur());
+    const theirs = await memberRow("Pareja Prueba");
+    fireEvent.mouseOver(leafWith("Pareja Prueba", theirs));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });

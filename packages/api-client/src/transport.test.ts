@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, detectTransport } from "./index";
+import { ApiError, createApi, createHttpInvoke, createPromptOpenFile, createPromptOpenFolder, detectTransport } from "./index";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -117,5 +117,22 @@ describe("dialog_open_file failure and defaults (round 2: F50, F51)", () => {
     await expect(api.dialog.openFile()).resolves.toBeNull();
     expect(prompt).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("dialog.openFolder (B1, Q-backup-restore-2)", () => {
+  it("is the transport's folder picker, not a core command, and defaults to no picker", async () => {
+    const invoke = vi.fn();
+    const openFolder = vi.fn().mockResolvedValue("/Users/x/Respaldos");
+    await expect(createApi(invoke, undefined, openFolder).dialog.openFolder()).resolves.toBe("/Users/x/Respaldos");
+    expect(openFolder).toHaveBeenCalledOnce();
+    await expect(createApi(invoke).dialog.openFolder()).resolves.toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("the dev prompt returns the trimmed folder, and null when cancelled or empty", async () => {
+    await expect(createPromptOpenFolder(() => " /tmp/respaldos ")()).resolves.toBe("/tmp/respaldos");
+    await expect(createPromptOpenFolder(() => null)()).resolves.toBeNull();
+    await expect(createPromptOpenFolder(() => "  ")()).resolves.toBeNull();
   });
 });
