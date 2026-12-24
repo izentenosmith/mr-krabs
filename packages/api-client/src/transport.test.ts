@@ -137,7 +137,88 @@ describe("dialog.openFolder (B1, Q-backup-restore-2)", () => {
   });
 });
 
+/** Unhandled errors while `f` runs; the test runner's own handler does not see them. */
+async function unhandledIn(f: () => Promise<void>): Promise<unknown[]> {
+  const seen: unknown[] = [];
+  const others = process.listeners("unhandledRejection");
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", (e) => seen.push(e));
+  await f();
+  vi.useRealTimers();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  process.removeAllListeners("unhandledRejection");
+  for (const l of others) process.on("unhandledRejection", l);
+  return seen;
+}
+
 describe("import.onProgress (M5, N-502)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.doUnmock("@tauri-apps/api/event");
+    vi.doUnmock("@tauri-apps/api/core");
+    vi.resetModules();
+  });
+
+  /** The desktop client over a fake shell: `push` is its event, `answer` its reply. */
+  async function desktop(listen?: () => Promise<never>) {
+    let handler: (e: { payload: unknown }) => void = () => {};
+    let answer: (v: unknown) => void = () => {};
+    const invoke = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    vi.doMock("@tauri-apps/api/event", () => ({
+      listen: listen ?? (async (_: string, h: typeof handler) => ((handler = h), () => {})),
+    }));
+    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.resetModules();
+    const { api } = await import("./index");
+    return { api, invoke, push: (p: unknown) => handler({ payload: p }), answer: (v: unknown) => answer(v) };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("in the desktop app an event heard before the answer wins, and nothing is told after stop", async () => {
+    const saving = { ...progress, step: "saving" };
+    const one = await desktop();
+    const seen: unknown[] = [];
+    one.api.import.onProgress((p) => seen.push(p));
+    await vi.waitFor(() => expect(one.invoke).toHaveBeenCalledOnce());
+    one.push(saving);
+    one.answer(progress);
+    await settle();
+    expect(seen).toEqual([saving]);
+
+    const two = await desktop();
+    const later: unknown[] = [];
+    const stop = two.api.import.onProgress((p) => later.push(p));
+    await vi.waitFor(() => expect(two.invoke).toHaveBeenCalledOnce());
+    stop();
+    two.answer(progress);
+    await settle();
+    expect(later).toEqual([]);
+  });
+
+  it("in the desktop app it asks once even when the event can't be listened to", async () => {
+    const { api, invoke, answer } = await desktop(() => Promise.reject(new Error("x")));
+    const seen: unknown[] = [];
+    api.import.onProgress((p) => seen.push(p));
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    answer(progress);
+    await settle();
+    expect(seen).toEqual([progress]);
+  });
+
+  it("in the desktop app an error of the callback is not swallowed", async () => {
+    const { api, invoke, answer } = await desktop();
+    const errors = await unhandledIn(async () => {
+      api.import.onProgress(() => {
+        throw new Error("page");
+      });
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+      answer(progress);
+    });
+    expect(errors).toEqual([new Error("page")]);
+  });
+
   const progress = { step: "reading", done: 1, total: null, cancellable: true };
 
   it("over HTTP it asks again after a failed question, one question at a time", async () => {
@@ -176,22 +257,20 @@ describe("import.onProgress (M5, N-502)", () => {
   });
 
   it("over HTTP it goes on after the callback throws", async () => {
-    vi.useFakeTimers();
-    const unhandled = vi.fn();
-    process.on("unhandledRejection", unhandled);
     const invoke = vi.fn().mockResolvedValue(progress);
-    const stop = createApi(invoke).import.onProgress(() => {
-      throw new Error("x");
+    const errors = await unhandledIn(async () => {
+      vi.useFakeTimers();
+      const stop = createApi(invoke).import.onProgress(() => {
+        throw new Error("page");
+      });
+      await vi.advanceTimersByTimeAsync(1200);
+      stop();
     });
-    await vi.advanceTimersByTimeAsync(1200);
     expect(invoke).toHaveBeenCalledTimes(3);
-    stop();
-    vi.useRealTimers();
-    await new Promise((resolve) => setTimeout(resolve));
-    process.off("unhandledRejection", unhandled);
+    expect(errors).toEqual([new Error("page"), new Error("page"), new Error("page")]);
   });
 
-  it("in the desktop app the default client says at once where the import is, then listens", async () => {
+  it("in the desktop app the default client listens, then asks where the import is", async () => {
     let push: (e: { payload: unknown }) => void = () => {};
     vi.doMock("@tauri-apps/api/event", () => ({
       listen: vi.fn(async (_: string, handler: typeof push) => ((push = handler), () => {})),
@@ -214,10 +293,6 @@ describe("import.onProgress (M5, N-502)", () => {
     invoke.mockRejectedValueOnce('invalid args `input` for command `import_detect`: invalid type: string "/x/SECRETO.csv"');
     const refused = await api.import.detect({ path: "/x" }).catch((e: unknown) => e);
     expect(refused).toMatchObject({ code: "VALIDATION", message: "invalid arguments" });
-    vi.unstubAllGlobals();
-    vi.doUnmock("@tauri-apps/api/event");
-    vi.doUnmock("@tauri-apps/api/core");
-    vi.resetModules();
   });
 
   it("in the desktop app, stopping before the listener is ready still removes it", async () => {

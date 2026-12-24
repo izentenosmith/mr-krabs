@@ -60,26 +60,28 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
  */
 export type OnImportProgress = (callback: (progress: ImportProgressDto | null) => void) => () => void;
 
-/** Inside the Tauri app: the shell's `import:progress` event, after asking once where it is. */
+/** Inside the Tauri app: the shell's `import:progress` event; once it listens, it asks where the import is. */
 export const tauriOnImportProgress: OnImportProgress = (callback) => {
   let stopped = false;
   let heard = false;
   let unlisten: (() => void) | undefined;
-  void import("@tauri-apps/api/event")
-    .then(({ listen }) =>
-      listen<ImportProgressDto | null>("import:progress", (event) => {
+  const follow = async () => {
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      const stop = await listen<ImportProgressDto | null>("import:progress", (event) => {
         heard = true;
         if (!stopped) callback(event.payload);
-      }),
-    )
-    .then(async (stop) => {
+      });
       if (stopped) return stop();
       unlisten = stop;
-      const now = await tauriInvoke<ImportProgressDto | null>("import_progress");
-      if (!stopped && !heard) callback(now); // an event heard meanwhile is newer
-    })
-    // Without the event the import still runs and answers; only its progress is not shown.
-    .catch(() => {});
+    } catch {
+      // Without the event the import still runs and answers; only its progress stands still.
+    }
+    const now = await tauriInvoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
+    // An event heard meanwhile is newer. Outside the catch: an error of the callback is the page's.
+    if (now !== undefined && !stopped && !heard) callback(now);
+  };
+  void follow();
   return () => {
     stopped = true;
     unlisten?.();
