@@ -21,13 +21,14 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
 import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
 import type { LivePreview } from "@/features/transactions/useLivePreview";
 import { useSplitField } from "@/features/transactions/useSplitField";
-import type { CategoryOption, CategoryOptions } from "@/features/transactions/TxDialog";
+import type { CategoryOption, CategoryOptions, HouseholdState } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
@@ -271,9 +272,11 @@ export interface RuleEditorProps {
   onCancel: () => void;
   /** Rejects with the core's error; the form shows it. The caller closes on success. */
   onSubmit: (input: RecurringRuleInput) => Promise<void>;
-  /** The household's members and friends, for Compartir (DEC-202 Q8); none hides it. */
-  members?: MemberDto[];
-  participants?: ParticipantDto[];
+  /**
+   * The household's members and friends, for Compartir (DEC-202 Q8); none hides it. While they
+   * are pending or failed, a rule with a stored split cannot be saved: the save would drop it.
+   */
+  household?: HouseholdState;
   /** Edit only: opens the delete confirmation over the editor. */
   onDelete?: (opener: HTMLElement) => void;
   /** Radix calls it once the dialog has unmounted (focus has left with it): where focus rests. */
@@ -288,8 +291,7 @@ export function RuleEditor({
   source,
   accounts,
   categories,
-  members = NO_MEMBERS,
-  participants = NO_PARTICIPANTS,
+  household,
   onCancel,
   onSubmit,
   onDelete,
@@ -343,6 +345,10 @@ export function RuleEditor({
   }, [currency, setValue]);
 
   // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
+  const members = household?.status === "ready" ? household.members : NO_MEMBERS;
+  const participants = household?.status === "ready" ? household.participants : NO_PARTICIPANTS;
+  // Saving a shared rule before its people are known would send no split, which removes it (R1 F1).
+  const membersBlockSave = !!rule?.split && household?.status !== "ready";
   const splitField = useSplitField(members, (ms) => ruleSplitState(ms, rule?.split));
   const { split } = splitField;
   const paying = transfer ? undefined : accounts.find((a) => a.id === watch("accountId"));
@@ -354,6 +360,7 @@ export function RuleEditor({
   const [submitting, setSubmitting] = useState(false);
   const busy = submitting || formState.isSubmitting;
   const submit = handleSubmit(async (v) => {
+    if (membersBlockSave) return;
     setSubmitting(true);
     splitField.clearRefusal();
     const sent = split;
@@ -539,6 +546,14 @@ export function RuleEditor({
                 ))}
               </ErrorAlert>
             )}
+            {rule?.split && household?.status === "error" && (
+              <ErrorAlert>
+                <p>{t("tx.split.membersFailed")}</p>
+                <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
+                  {t("shell.retry")}
+                </Button>
+              </ErrorAlert>
+            )}
           </div>
           <DialogFooter>
             {onDelete && (
@@ -555,7 +570,7 @@ export function RuleEditor({
             <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.editor.cancel")}
             </LockedButton>
-            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
+            <LockedButton type="submit" locked={busy || membersBlockSave} aria-busy={busy || undefined}>
               {t("recurring.editor.save")}
             </LockedButton>
           </DialogFooter>

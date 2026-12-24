@@ -1,0 +1,102 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { AccountDto, MemberDto, RecurringRuleDto, RuleSplitDto } from "@mr-krabs/api-client";
+
+import type { HouseholdState } from "@/features/transactions/TxDialog";
+
+import { RuleEditor } from "./RuleEditor";
+
+const card: AccountDto = {
+  id: "pa",
+  name: "Visa Ana",
+  kind: "credit_card",
+  currency: "CLP",
+  scope: "personal",
+  ownerMemberId: "m-1",
+  visibility: "shared_full",
+  institution: null,
+  numberMask: null,
+  isArchived: false,
+  sortOrder: 0,
+  creditLimit: null,
+  statementDay: null,
+  dueDay: null,
+  linkedAccountId: null,
+  systemRole: null,
+};
+const ana: MemberDto = { id: "m-1", displayName: "Ana Prueba", color: "member_a" };
+const pedro: MemberDto = { id: "m-2", displayName: "Pedro Prueba", color: "member_b" };
+const split: RuleSplitDto = {
+  mode: "percent",
+  parts: [
+    { memberId: "m-1", participantId: null, participantName: null, weight: { bp: 6000, display: "60 %" }, weightText: "60" },
+    { memberId: "m-2", participantId: null, participantName: null, weight: { bp: 4000, display: "40 %" }, weightText: "40" },
+  ],
+};
+const rule = (over: Partial<RecurringRuleDto> = {}): RecurringRuleDto => ({
+  id: "r-rent",
+  name: "Arriendo",
+  kind: "bill",
+  template: { type: "expense", accountId: "pa", accountName: "Visa Ana", categoryId: "cat-house", categoryName: "Vivienda" },
+  recurrence: { freq: "monthly", interval: 1, monthDay: 5 },
+  nextDate: "2026-11-05",
+  windowDays: 0,
+  amount: { mode: "exact", amount: { minor: "650000", currency: "CLP", display: "$650.000" } },
+  currency: "CLP",
+  description: "Arriendo",
+  lastPaid: null,
+  split: null,
+  ...over,
+});
+
+function renderEditor(r: RecurringRuleDto, household: HouseholdState) {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  render(
+    <RuleEditor
+      source={{ type: "rule", rule: r }}
+      accounts={[card]}
+      categories={{ expense: [{ id: "cat-house", name: "Vivienda" }], income: [] }}
+      household={household}
+      onCancel={() => {}}
+      onSubmit={onSubmit}
+    />,
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Nombre"), { target: { value: "Arriendo depto" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Guardar" }));
+  return { dialog, onSubmit };
+}
+
+// R1 F1: a shared rule's split is never dropped by a save made before the members are known.
+describe("editing a shared rule before the members load", () => {
+  it("waits while the members are pending: nothing is sent", async () => {
+    const { onSubmit } = renderEditor(rule({ split }), { status: "pending" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("offers a retry when they failed, and still sends nothing", async () => {
+    const retry = vi.fn();
+    const { dialog, onSubmit } = renderEditor(rule({ split }), { status: "error", retry });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(dialog.getByText("No se pudieron cargar los miembros.")).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Reintentar" }));
+    expect(retry).toHaveBeenCalled();
+  });
+
+  it("saves an unshared rule meanwhile, and a shared one with its split once they load", async () => {
+    const unshared = renderEditor(rule(), { status: "pending" });
+    await waitFor(() => expect(unshared.onSubmit).toHaveBeenCalled());
+    expect(unshared.onSubmit.mock.calls[0]![0].split ?? null).toBeNull();
+    cleanup();
+    const shared = renderEditor(rule({ split }), { status: "ready", members: [ana, pedro], participants: [] });
+    await waitFor(() => expect(shared.onSubmit).toHaveBeenCalled());
+    expect(shared.onSubmit.mock.calls[0]![0].split).toEqual({
+      mode: "percent",
+      parts: [
+        { memberId: "m-1", value: "60" },
+        { memberId: "m-2", value: "40" },
+      ],
+    });
+  });
+});
