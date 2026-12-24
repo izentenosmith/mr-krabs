@@ -1262,7 +1262,7 @@ describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in
     await noTip();
   });
 
-  it("AC6 Registrar reembolso: a cut share description shows its tooltip on hover and on keyboard focus of its checkbox", async () => {
+  it("AC6 Registrar reembolso: a cut share description shows its tooltip on hover; keyboard focus on its checkbox shows none, and the checkbox keeps the full name (DEC-275, N-210)", async () => {
     cut.add(long);
     await shown();
     // Opened with the pointer: focus the dialog puts on its first checkbox is then not keyboard focus (DEC-256).
@@ -1275,11 +1275,9 @@ describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in
     expect(await tip(long)).toBeInTheDocument();
     fireEvent.mouseLeave(box.closest("label")!);
     await noTip();
+    // A checkbox is a form field: its focus opens no tooltip (DEC-275, N-210); its name is the full text.
     keyboardFocus(box);
-    expect(await tip(long)).toBeInTheDocument();
-    // The first Escape closes the tooltip alone; the dialog stays open until the next one.
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await noTip();
-    expect(screen.getByRole("dialog", { name: /Registrar reembolso de Amiga Prueba/ })).toBeInTheDocument();
+    expect(box).toHaveAccessibleName(new RegExp(long));
   });
 });
