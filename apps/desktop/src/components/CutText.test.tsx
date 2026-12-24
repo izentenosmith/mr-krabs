@@ -65,6 +65,19 @@ describe("CutText", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
+  it("DEC-275 edge: a click into the row's input after keyboard focus opened the tooltip closes it", async () => {
+    cut.add(name);
+    render(<Row />);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect(await screen.findByRole("tooltip", { name })).toBeInTheDocument();
+    const input = screen.getByRole("textbox", { name: "Monto" });
+    fireEvent.pointerDown(input);
+    act(() => input.focus());
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
   it("DEC-274: the tooltip sits on the tooltip layer, above dialogs (z-60 > dialog z-50)", async () => {
     cut.add(name);
     render(<Row />);
