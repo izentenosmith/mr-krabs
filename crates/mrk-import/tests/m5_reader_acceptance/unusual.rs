@@ -327,3 +327,50 @@ fn ac15_a_category_has_40_characters_at_most() {
     };
     assert_eq!((category(40), category(41)), (Some(2), None));
 }
+
+#[test]
+fn ac30_a_mapping_that_does_not_suit_the_file_says_where() {
+    let csv = "Banco Ficticio;000-1\nFecha;Detalle;Monto\n03/12/2026;Tienda Ficticia;-$ 5.990\n\
+               04/12/2026;Cine Ficticio;-1.000\n";
+    let (file, good) = suggested(csv);
+    let says =
+        |file: &SourceFile, mapping: &Mapping| file.misfit(mapping, &mut Spent::default()).unwrap();
+    assert_eq!(says(&file, &good), None);
+    // A movement would be kept as titles; an empty line has none; without them, there are some.
+    for header_row in [3, 4, 5, 0] {
+        let mapping = Mapping {
+            header_row,
+            ..good.clone()
+        };
+        assert_eq!(
+            says(&file, &mapping),
+            Some(Misfit::HeaderRow),
+            "{header_row}"
+        );
+    }
+    let wide = Mapping {
+        balance: Some(3),
+        ..good.clone()
+    };
+    assert_eq!(says(&file, &wide), Some(Misfit::Column(3)));
+    let last = Mapping {
+        balance: Some(2),
+        ..good
+    };
+    assert_eq!(says(&file, &last), None);
+    // A heading is not titles.
+    let csv = "Banco Ficticio;000-1\n03/12/2026;Tienda Ficticia;-$ 5.990\n";
+    let (file, untitled) = suggested(csv);
+    let untitled = Mapping {
+        header_row: 0,
+        ..untitled
+    };
+    assert_eq!(says(&file, &untitled), None);
+}
+
+#[test]
+fn a_description_is_recorded_up_to_500_characters() {
+    let long = "ñ".repeat(501);
+    assert_eq!(recorded_description(&long), "ñ".repeat(500));
+    assert_eq!(recorded_description(&long[2..]), "ñ".repeat(500));
+}

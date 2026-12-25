@@ -4,6 +4,8 @@
 //! A file is untrusted. Its limits are counted while it is read, and nothing it holds shows in a
 //! `Debug` text, an error or a log.
 
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
 use std::fmt;
 use std::io::Read;
 use std::ops::ControlFlow;
@@ -194,6 +196,24 @@ pub struct MappingDraft {
     pub balance: Option<u32>,
 }
 
+impl Mapping {
+    /// Its date, description and amount, and the credits when they have their own.
+    fn required_columns(&self) -> ([u32; 3], Option<u32>) {
+        let (first, second) = match self.amount {
+            AmountColumns::Single { column, .. } => (column, None),
+            AmountColumns::DebitCredit { debit, credit } => (debit, Some(credit)),
+        };
+        ([self.date, self.description, first], second)
+    }
+
+    /// Every column it uses.
+    fn columns(&self) -> impl Iterator<Item = u32> {
+        let (required, credit) = self.required_columns();
+        let optional = [credit, self.category, self.installment, self.balance];
+        required.into_iter().chain(optional.into_iter().flatten())
+    }
+}
+
 impl MappingDraft {
     /// `None` while its date, description or amounts are missing.
     pub fn complete(&self) -> Option<Mapping> {
@@ -268,6 +288,15 @@ pub struct Statement {
     pub rows: Vec<StatementRow>,
     /// The balance on the last movement in time; `None` when the dates follow no order.
     pub closing_balance: Option<Money>,
+}
+
+/// Why a mapping gives nothing useful for a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Misfit {
+    /// Its titles' line has a movement or nothing, or there are titles and it says none.
+    HeaderRow,
+    /// The file is not that wide.
+    Column(u32),
 }
 
 /// A file that passed its first checks.
@@ -462,6 +491,12 @@ impl SourceFile {
             header_row,
             ..mapping.clone()
         })
+    }
+
+    /// What of `mapping` doesn't suit this file, to be told before keeping it.
+    pub fn misfit(&self, mapping: &Mapping, spent: &mut Spent) -> Result<Option<Misfit>, Refusal> {
+        let view = self.view(&mapping.sheet, mapping.encoding, mapping.delimiter)?;
+        self.with_lines(view, spent, |grid| titles::misfit(grid, mapping))
     }
 
     fn with_lines<T>(

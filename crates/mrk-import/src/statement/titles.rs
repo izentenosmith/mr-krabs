@@ -5,7 +5,7 @@ use mrk_domain::category::normalize_name;
 use mrk_money::Currency;
 
 use super::grid::{Grid, Line};
-use super::{Head, Mapping, MappingDraft, rows};
+use super::{Head, Mapping, MappingDraft, Misfit, rows};
 
 pub(super) fn of(grid: &Grid, header_row: u32) -> Vec<Option<String>> {
     if header_row == 0 {
@@ -28,14 +28,8 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
     };
     if wanted.iter().all(Option::is_none) {
         let is_as_wide = usize::try_from(grid.width()).ok()? == wanted.len();
-        let first = grid.lines.first()?;
-        // The account, and with it the currency, isn't chosen yet.
-        let is_row = |currency| {
-            let row = rows::row(first, mapping, currency);
-            row.date.is_some() && row.amount.is_some()
-        };
-        let currencies = [Currency::CLP, Currency::USD, Currency::EUR, Currency::CLF];
-        return (is_as_wide && currencies.into_iter().any(is_row)).then_some(0);
+        let is_untitled = is_movement(grid.lines.first()?, mapping);
+        return (is_as_wide && is_untitled).then_some(0);
     }
     let wanted = key(wanted);
     let is_it = |line: &&Line| key(&titles(line)) == wanted;
@@ -58,4 +52,34 @@ pub(super) fn head(grid: &Grid, mapping: &MappingDraft, currency: Currency, last
             below.map(|l| rows::row(l, &mapping, currency)).collect()
         }),
     }
+}
+
+/// Whether a line is a movement in one of the currencies: the account isn't always chosen yet.
+fn is_movement(line: &Line, mapping: &Mapping) -> bool {
+    let currencies = [Currency::CLP, Currency::USD, Currency::EUR, Currency::CLF];
+    currencies.into_iter().any(|currency| {
+        let row = rows::row(line, mapping, currency);
+        row.date.is_some() && row.amount.is_some()
+    })
+}
+
+/// What of `mapping` doesn't suit these lines.
+pub(super) fn misfit(grid: &Grid, mapping: &Mapping) -> Option<Misfit> {
+    let width = grid.width();
+    if let Some(column) = mapping.columns().find(|c| *c >= width) {
+        return Some(Misfit::Column(column));
+    }
+    let suits = if mapping.header_row == 0 {
+        // Titles would be right above the first movement, with one for each of its columns.
+        let first = grid.lines.iter().position(|l| is_movement(l, mapping));
+        let above = first.and_then(|first| grid.lines[..first].last());
+        above.is_none_or(|line| {
+            let (required, _) = mapping.required_columns();
+            required.into_iter().any(|c| line.cell(c).is_none())
+        })
+    } else {
+        let line = grid.line(mapping.header_row);
+        line.is_some_and(|line| !is_movement(line, mapping))
+    };
+    (!suits).then_some(Misfit::HeaderRow)
 }
