@@ -277,13 +277,10 @@ impl App {
         let is_app_owned = |id: &str| accounts.get(id).is_some_and(|a| a.is_app_owned);
         let mut out = Vec::with_capacity(ids.len());
         for e in self.store.entries_of(&ids)? {
-            // As with the lines: one that can't be read doesn't stop the rest.
-            let Ok(date) = e.entry_date.parse() else {
-                continue;
-            };
             let legs = legs.remove(&e.id).unwrap_or_default();
             let mut entry = RecordedEntry {
-                date,
+                // Without it, its bank line would be counted twice.
+                date: date(&e.entry_date)?,
                 entry_type: entry_type(&e.kind)?,
                 sides: Vec::new(),
                 categories: Vec::new(),
@@ -396,6 +393,12 @@ fn entry_type(kind: &str) -> Result<EntryType, ApiError> {
         "fx_exchange" => EntryType::FxExchange,
         _ => return Err(ApiError::internal("an entry of an unknown kind")),
     })
+}
+
+/// A stored date. The error doesn't repeat it.
+fn date(text: &str) -> Result<Date, ApiError> {
+    text.parse()
+        .map_err(|_| ApiError::internal("a stored date is not a civil date"))
 }
 
 #[cfg(test)]

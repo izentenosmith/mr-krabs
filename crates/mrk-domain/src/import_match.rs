@@ -3,7 +3,7 @@
 //! the data and on what the user already chose, never on the order of the rows or on earlier
 //! automatic decisions.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::card::INSTALLMENTS;
 use crate::category::{CategoryKind, normalize_name};
@@ -145,7 +145,10 @@ impl Review<'_> {
             .map(|i| self.is_a_known_cuota(i, &found[i], &winners))
             .collect();
         for (i, all) in found.iter_mut().enumerate() {
-            let is_out = |s: usize| explained[i].contains(&s) || is_cuota[s];
+            // With a list cut short, the one that is missing may be the right one.
+            let is_staged = |f: &&Found| matches!(f.what, What::Staged(_));
+            let is_whole = all.iter().filter(is_staged).count() < MAX_CANDIDATES;
+            let is_out = |s: usize| explained[i].contains(&s) || (is_whole && is_cuota[s]);
             all.retain(|f| !matches!(f.what, What::Staged(s) if is_out(s)));
             let mut kept = 0;
             all.retain(|f| {
@@ -193,9 +196,8 @@ impl Review<'_> {
             score: None,
             taken: self.staged_taken(l, s),
         };
-        let sides = self.index.staged(l, |s| self.holds(s, l));
-        let paired = sides.iter().filter(|s| self.holds(**s, l));
-        let paired = paired.map(|s| staged(*s));
+        let held = self.index.paired(l);
+        let paired = held.iter().map(|s| staged(*s));
         let cuotas = self.find_cuotas(i);
         if !cuotas.is_empty() {
             return cuotas.into_iter().chain(paired).collect();
@@ -225,7 +227,9 @@ impl Review<'_> {
             score: None,
             taken: self.choices.conversion(e, l).map(TakenBy::Row),
         });
-        let staged = sides.iter().map(|s| staged(*s));
+        let others = self.index.staged(l).into_iter();
+        let others = others.filter(|s| !held.contains(s)).map(staged);
+        let staged = paired.chain(others).take(MAX_CANDIDATES);
         recorded.chain(staged).chain(convertible).collect()
     }
 
@@ -360,13 +364,30 @@ impl Review<'_> {
     }
 
     /// The open row that takes each place of its review: the only one with the best rank, and
-    /// nobody on a tie (DEC-513, DEC-523).
+    /// nobody on a tie (DEC-513, DEC-523). Nobody takes a recorded transfer either when another
+    /// transfer of its amount could be involved: another recorded one fits the row, or two rows of
+    /// any review fit the same side (DEC-530).
     fn winners(&self, found: &[Vec<Found>]) -> Winners<'_> {
         let mut best: HashMap<Slot<'_>, (i64, Option<usize>)> = HashMap::new();
+        let mut unclear: HashSet<Slot<'_>> = HashSet::new();
+        let mut fits: HashMap<(What, &str, FileKind), usize> = HashMap::new();
         for (i, all) in found.iter().enumerate() {
             let l = self.lines[i];
             if l.held.is_some() || self.paired(l, all).next().is_some() {
                 continue;
+            }
+            let transfers = all.iter().filter(|f| {
+                let is_transfer = |e: usize| self.entries[e].is_transfer();
+                f.taken.is_none() && matches!(f.what, What::Recorded(e) if is_transfer(e))
+            });
+            let is_one = transfers.clone().count() == 1;
+            for f in transfers {
+                *fits
+                    .entry((f.what, &l.account_id, l.file_kind()))
+                    .or_default() += 1;
+                if !is_one {
+                    unclear.insert(slot(f.what, l));
+                }
             }
             for (what, rank) in self.wanted(i, all) {
                 let place = best.entry(slot(what, l)).or_insert((i64::MIN, None));
@@ -377,7 +398,12 @@ impl Review<'_> {
                 }
             }
         }
-        best.into_iter().map(|(k, (_, i))| (k, i)).collect()
+        let crowded = fits.into_iter().filter(|(_, rows)| *rows > 1);
+        let crowded: HashSet<What> = crowded.map(|((what, ..), _)| what).collect();
+        let is_clear = |k: &Slot<'_>| !unclear.contains(k) && !crowded.contains(&k.0);
+        best.into_iter()
+            .map(|(k, (_, i))| (k, i.filter(|_| is_clear(&k))))
+            .collect()
     }
 
     /// What row `i` asks for, ranked against the other rows: a recorded transaction by score, an
@@ -417,14 +443,9 @@ impl Review<'_> {
         let Some(e) = transfer else {
             return Vec::new();
         };
-        // One that lost it to a better row may be another transfer's; on a tie, one of them joins.
-        let is_lost = |s: usize| {
-            let winner = winners.get(&slot(What::Recorded(e), self.lines[s]));
-            winner.is_some_and(|w| w.is_some_and(|other| other != s))
-        };
         let can_join = |s: usize| {
             let mut theirs = found[s].iter();
-            theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none()) && !is_lost(s)
+            theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none())
         };
         staged.filter(|s| can_join(*s)).collect()
     }
@@ -468,9 +489,12 @@ impl Review<'_> {
         }
     }
 
-    /// Such a line is nobody's other side.
+    /// Such a line, also once the user accepted it, is nobody's other side.
     fn is_a_known_cuota(&self, i: usize, found: &[Found], winners: &Winners<'_>) -> bool {
         let l = self.lines[i];
+        if matches!(l.held, Some(Held::Installment(_))) {
+            return true;
+        }
         let is_open = l.held.is_none() && self.paired(l, found).next().is_none();
         let cuota = self.recognised(i, found).filter(|_| is_open);
         cuota.is_some_and(|f| matches!(f.what, What::Cuota(_)) && self.takes(i, f.what, winners))

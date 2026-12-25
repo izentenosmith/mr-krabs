@@ -691,16 +691,32 @@ fn a_workbooks_row_is_one_also_without_its_part_of_the_sheet() {
     assert_eq!(m.proposal, CHOOSE);
 }
 
-/// F53: damaged data beside the lines stops nothing.
+/// F74: without it, its bank line would be proposed as new and counted twice.
 #[test]
-fn a_recorded_date_that_cannot_be_read_leaves_only_its_transaction_out() {
+fn a_recorded_date_that_cannot_be_read_stops_the_call() {
     let env = Env::new("bad-entry");
-    env.record("good", "checking", "2026-02-28", "Bus", -5_000);
     env.record("bad", "checking", "2026-02-30", "Bus", -5_000);
-    let row = env.put("file", "checking", "2026-02-28", "BUS", -5_000);
+    env.put("file", "checking", "2026-02-28", "BUS", -5_000);
     env.put("file", "checking", "2026-03-02", "PAN", -900);
-    let m = &env.matches()[&row];
-    assert_eq!((m.candidates.len(), m.proposal.clone()), (1, merge("good")));
+    let error = env.app.import_match().unwrap_err();
+    assert_eq!(error.message, "a stored date is not a civil date");
+}
+
+/// F75: only a workbook's row has a label, and its key changes with the part of the sheet.
+#[test]
+fn the_part_of_the_sheet_counts_only_in_a_workbook() {
+    let env = Env::new("parts");
+    let row = env.put("file", "checking", "2026-11-10", "BUS", -5_000);
+    let key = |part: &str| {
+        env.set(
+            &row,
+            &format!("source_category = 'Luz', sheet_part = {part}"),
+        );
+        env.matches()[&row].line_key.clone()
+    };
+    assert_eq!(key("'expense'"), key("NULL"));
+    env.sql("UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1");
+    assert_ne!(key("'expense'"), key("'income'"));
 }
 
 /// N-525: a savings label makes its rows transfers, so only what is recorded is offered.

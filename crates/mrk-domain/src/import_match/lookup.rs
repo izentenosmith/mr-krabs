@@ -27,6 +27,8 @@ pub(super) struct Index<'a> {
     longest: i64,
     convertible: Sides<'a>,
     staged: Sides<'a>,
+    /// The rows that hold another one, by its id.
+    paired: HashMap<&'a str, Sides<'a>>,
     pub(super) line_words: Vec<Vec<String>>,
     entry_words: Vec<Vec<String>>,
 }
@@ -40,6 +42,7 @@ impl<'a> Index<'a> {
         let is_usable = |id: &str| accounts.get(id).is_some_and(|a| !a.is_app_owned);
         let (mut recorded, mut late) = (Sides::new(), Sides::new());
         let (mut convertible, mut staged) = (Sides::new(), Sides::new());
+        let mut paired: HashMap<&str, Sides<'a>> = HashMap::new();
         let last_days: Vec<i64> = entries.iter().map(|e| e.last_day()).collect();
         let open = |i: usize, e: &RecordedEntry| last_days[i] - e.date.day_number();
         let longest = (0..).zip(entries).map(|(i, e)| open(i, e)).max();
@@ -69,9 +72,14 @@ impl<'a> Index<'a> {
         for (i, l) in lines.iter().enumerate() {
             if !l.is_skipped() {
                 add(&mut staged, &l.account_id, l.amount, l.date, i);
+                if let Some(Held::Row(row)) = &l.held {
+                    let holders = paired.entry(row).or_default();
+                    add(holders, &l.account_id, l.amount, l.date, i);
+                }
             }
         }
-        for sides in [&mut recorded, &mut late, &mut convertible, &mut staged] {
+        let single = [&mut recorded, &mut late, &mut convertible, &mut staged];
+        for sides in single.into_iter().chain(paired.values_mut()) {
             for days in sides.values_mut().flat_map(BTreeMap::values_mut) {
                 days.sort_unstable();
             }
@@ -83,6 +91,7 @@ impl<'a> Index<'a> {
             last_days,
             convertible,
             staged,
+            paired,
             line_words: lines.iter().map(|l| words(&l.text)).collect(),
             entry_words: entries.iter().map(|e| words(&e.text)).collect(),
         }
@@ -110,11 +119,17 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn convertible(&self, l: &Line) -> Vec<usize> {
-        opposite(&self.convertible, l, |_| false)
+        opposite(&self.convertible, l)
     }
 
-    pub(super) fn staged(&self, l: &Line, is_paired: impl Fn(usize) -> bool) -> Vec<usize> {
-        opposite(&self.staged, l, is_paired)
+    pub(super) fn staged(&self, l: &Line) -> Vec<usize> {
+        opposite(&self.staged, l)
+    }
+
+    /// Those of `staged` that the user paired with this line, however many others there are.
+    pub(super) fn paired(&self, l: &Line) -> Vec<usize> {
+        let sides = self.paired.get(l.row_id.as_str());
+        sides.map_or_else(Vec::new, |sides| opposite(sides, l))
     }
 
     /// 50, plus 30, 20 or 10 by days apart (nothing further away), plus up to 20 for the words of
@@ -187,9 +202,8 @@ fn days_of<'s>(sides: &'s Sides<'_>, l: &Line) -> Option<&'s Days> {
     accounts.get(l.account_id.as_str())
 }
 
-/// The opposite amount on another account, at most a day apart: the ones `goes_first` says, then
-/// nearest first.
-fn opposite(sides: &Sides<'_>, l: &Line, goes_first: impl Fn(usize) -> bool) -> Vec<usize> {
+/// The opposite amount on another account, at most a day apart, nearest first.
+fn opposite(sides: &Sides<'_>, l: &Line) -> Vec<usize> {
     let amount = l.amount.minor.checked_neg().filter(|minor| *minor != 0);
     let mut all: Vec<(i64, usize)> = amount
         .and_then(|minor| sides.get(&(l.amount.currency, minor)))
@@ -198,7 +212,7 @@ fn opposite(sides: &Sides<'_>, l: &Line, goes_first: impl Fn(usize) -> bool) -> 
         .filter(|(account, _)| **account != l.account_id)
         .flat_map(|(_, days)| near(days, l.date, TRANSFER_DAYS))
         .collect();
-    all.sort_unstable_by_key(|(days, i)| (!goes_first(*i), *days, *i));
+    all.sort_unstable();
     all.truncate(MAX_CANDIDATES);
     all.into_iter().map(|(_, i)| i).collect()
 }
