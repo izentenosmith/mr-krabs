@@ -3,17 +3,21 @@ import {
   createPollImportProgress,
   createPromptOpenFile,
   createPromptOpenFolder,
+  createPromptSaveFile,
   detectTransport,
   noOpenFile,
   noOpenFolder,
+  noSaveFile,
   tauriInvoke,
   tauriOnImportProgress,
   tauriOpenFile,
   tauriOpenFolder,
+  tauriSaveFile,
   type Invoke,
   type OnImportProgress,
   type OpenFile,
   type OpenFolder,
+  type SaveFile,
 } from "./transport";
 import type {
   AccountDetailDto,
@@ -75,6 +79,8 @@ import type {
   SettingsUpdateInput,
   SpendingQuery,
   TxDetailDto,
+  TxExportCsvDto,
+  TxExportCsvInput,
   TxQuery,
   TxRowDto,
   UpcomingDto,
@@ -135,15 +141,18 @@ export {
   createHttpInvoke,
   createPromptOpenFile,
   createPromptOpenFolder,
+  createPromptSaveFile,
   detectTransport,
   noOpenFile,
   noOpenFolder,
+  noSaveFile,
   tauriOnImportProgress,
   type FileFilter,
   type Invoke,
   type OnImportProgress,
   type OpenFile,
   type OpenFolder,
+  type SaveFile,
   type TransportKind,
 } from "./transport";
 
@@ -152,6 +161,7 @@ export function createApi(
   openFile: OpenFile = noOpenFile,
   openFolder: OpenFolder = noOpenFolder,
   onImportProgress: OnImportProgress = createPollImportProgress(invoke),
+  saveFile: SaveFile = noSaveFile,
 ) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
@@ -168,6 +178,8 @@ export function createApi(
       openFile: openFile,
       /** Shell-only: the folder a backup goes to (B1, Q-backup-restore-2). */
       openFolder: openFolder,
+      /** `dialog_save_file` (M9 E1): where the CSV export writes, or null when cancelled. */
+      saveFile: saveFile,
     },
     /** M9 B1 (REQ-903–905). The passphrase goes only into this one call; it is never stored. */
     backup: {
@@ -219,6 +231,7 @@ export function createApi(
       update: (id: string, input: AccountInput) =>
         invoke<AccountDto>("account_update", { id, input }),
       archive: (id: string) => invoke<AccountDto>("account_archive", { id }),
+      unarchive: (id: string) => invoke<AccountDto>("account_unarchive", { id }),
     },
     category: {
       tree: (query: CategoryTreeQuery) => invoke<CategoryNodeDto[]>("category_tree", { query }),
@@ -277,6 +290,8 @@ export function createApi(
       update: (id: string, input: NewTxInput) => invoke<TxDetailDto>("tx_update", { id, input }),
       delete: (id: string) => invoke<null>("tx_delete", { id }),
       restore: (id: string) => invoke<null>("tx_restore", { id }),
+      /** M9 E1 (DEC-902 Q5): the whole list under `input.query`, written to `input.path`. */
+      exportCsv: (input: TxExportCsvInput) => invoke<TxExportCsvDto>("tx_export_csv", { input }),
     },
     /** M5 (REQ-500): each answers NOT_IMPLEMENTED until its slice lands. */
     import: {
@@ -348,5 +363,5 @@ export const transport = detectTransport();
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
 export const api: Api =
   transport === "tauri"
-    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriOnImportProgress)
-    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder());
+    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriOnImportProgress, tauriSaveFile)
+    : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder(), undefined, createPromptSaveFile());

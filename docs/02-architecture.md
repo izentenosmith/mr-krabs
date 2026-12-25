@@ -54,7 +54,7 @@ flowchart TB
 
 ## Repository layout
 
-Target layout. Not there yet (planned for M1+): `src-tauri/src/commands/` and `adapters/` (M0 has everything in `lib.rs`), `tools/gen-bindings.sh` and the tauri-specta bindings (`api-client` types are hand-written until then).
+Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), the PDF parsers and AI providers (M6), and the sync protocol and transport (M7, M8).
 
 ```text
 mr-krabs/
@@ -66,7 +66,7 @@ mr-krabs/
 │   ├── mrk-store/                # rusqlite repositories, migrations (*.sql, no triggers)
 │   ├── mrk-import/               # CSV/XLSX/PDF parsers, bank profiles, dedup, staging
 │   ├── mrk-ai/                   # Optional LLM extraction (feature-gated), provider trait
-│   ├── mrk-sync/                 # HLC, change log, protocol, mDNS, Noise transport, pairing
+│   ├── mrk-sync/                 # HLC, protocol, mDNS, Noise transport, pairing (the change log is written by mrk-store)
 │   └── mr-krabs-core/            # Facade: application services + DTOs + command catalogue
 ├── apps/
 │   ├── devserver/                # Dev-only HTTP shell over the core (docker compose `back`, ADR-0007)
@@ -77,19 +77,19 @@ mr-krabs/
 │       │   └── tauri.conf.json
 │       └── src/                  # React app (Vite + TS + Tailwind + shadcn/ui)
 │           ├── components/ui/    # shadcn generated components
-│           ├── features/         # accounts/, transactions/, budgets/, reports/, import/, sync/, settings/
+│           ├── features/         # accounts/, transactions/, budget/, cards/, settle-up/, settings/, …
 │           ├── routes/           # TanStack Router route components (router.tsx: hash history)
 │           ├── i18n/             # react-i18next resources: es-CL (default), en
 │           └── lib/              # class-name helpers, hooks (no money formatting)
 ├── design-system/mr-krabs/       # UI design system: MASTER.md + pages/<page>.md overrides
 ├── packages/
-│   └── api-client/               # Generated bindings (tauri-specta) + typed wrappers
+│   └── api-client/               # Generated bindings (specta) + typed wrappers
 ├── docker/                       # back.Dockerfile, front.Dockerfile (dev images)
 ├── compose.yaml                  # back + front + db (+ test profile)
 ├── docs/
 ├── tools/
 │   ├── check-no-sql-logic.sh     # CI: fail on CREATE TRIGGER/VIEW/PROCEDURE in migrations
-│   └── gen-bindings.sh
+│   └── fixtures/                 # mrk-fixtures: synthetic statements and workbooks, test-only
 └── .github/workflows/ci.yml      # branch policy, fmt, clippy, tests, eslint, typecheck, docker, gitleaks
 ```
 
@@ -101,19 +101,15 @@ flowchart LR
     domain[mrk-domain]
     store[mrk-store]
     import[mrk-import]
-    ai["mrk-ai<br/>(feature = 'ai')"]
+    ai["mrk-ai<br/>(types only until M6)"]
     sync[mrk-sync]
     core[mr-krabs-core]
     tauri[src-tauri]
 
     domain --> money
-    store --> domain
-    import --> domain
-    import -.optional.-> ai
-    ai --> domain
-    sync --> domain
-    sync --> store
-    core --> store & import & sync & domain
+    store -- "HLC" --> sync
+    import --> domain & money
+    core --> store & import & ai & sync & domain & money
     tauri --> core
     devserver["devserver<br/>(dev only)"] --> core
 ```
@@ -184,7 +180,7 @@ flowchart LR
     AppA -. "opt-in only" .-> FX[Public FX source]
 ```
 
-Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`, `attachments/`, `backups/`).
+Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`, and the last three `mrkrabs.pre-restore-*.sqlite` copies a restore keeps). Backups go to the folder the user picks ([ADR-0017](adr/0017-backup-file-format.md)).
 
 ## Cross-cutting concerns
 
@@ -194,7 +190,7 @@ Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`
 | Logging | `tracing` + `tracing-appender`: daily-rotated local file in the app log dir, 14 files kept; never logs amounts/descriptions at `info`; no remote sink. |
 | Migrations | Forward-only numbered SQL files embedded in `mrk-store`, run at startup inside a transaction; schema version in `PRAGMA user_version`. Sync refuses peers with incompatible schema. |
 | Time | Dates of transactions are civil `NaiveDate` (no TZ); audit timestamps are HLC (UTC ms + counter). |
-| IDs | UUIDv7 everywhere (time-ordered, globally unique, good B-tree locality). |
+| IDs | UUIDv7 (time-ordered, globally unique, good B-tree locality), except seeded rows, which use UUIDv5 ([ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)). |
 | i18n | `es-CL` default, `en`. UI strings live in typed `react-i18next` resources (`apps/desktop/src/i18n/`). Number formatting performed in Rust (`MoneyDto.display`) to guarantee consistency; UI may use `Intl` for non-money numbers. |
 | UI design | [Design system](../design-system/mr-krabs/MASTER.md): semantic tokens in `apps/desktop/src/index.css`, light/dark via macOS appearance, system fonts only (offline), color never the sole signal. |
 | Testing | Unit + property tests (proptest) in money/domain; `insta` snapshots for wire contracts; repository tests on in-memory SQLite; importer golden files; sync simulation tests (two in-process peers with random offline edits); Playwright/Tauri driver smoke tests. |

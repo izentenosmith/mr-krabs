@@ -1,6 +1,6 @@
 # 03 · Data Model
 
-The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order: `0001_init.sql`, then `0002_ledger_legs_and_category_keys.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v2) and the Rust domain types that sit on top.
+The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0006_entry_recurring_date.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v6) and the Rust domain types that sit on top.
 
 ## Principles
 
@@ -143,9 +143,9 @@ Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE 
 | **Household** — Hogar | household accounts + shared entries from personal accounts | full amount |
 | **Combined** — Todo | everything visible to me | full amount |
 
-Accounts kept on the partner's own Mac as `private` never exist on my device (filtered at sync, see [05](05-sync.md)). Accounts I enter for my partner live on my Mac like mine (DEC-201 Q4) *(proposed, DEC-203)*.
+Accounts kept on the partner's own Mac as `private` never exist on my device (filtered at sync, see [05](05-sync.md)). Accounts I enter for my partner live on my Mac like mine (DEC-201 Q4) *(approved, DEC-219)*.
 
-Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
+Clarified for M3 *(approved, DEC-219; rules from DEC-200 Q2 and DEC-202 Q7)*:
 - Only entries paid from a **personal** account can be shared — an **expense** (`classify` gives
   `Expense`: no negative category leg) paid from one personal account (its account leg) (a
   friend's part posts to "Por cobrar" as well); a mixed entry with a refund leg, an income or a
@@ -171,8 +171,8 @@ Clarified for M3 *(proposed, DEC-203; rules from DEC-200 Q2 and DEC-202 Q7)*:
 
 ## Household sharing (M3)
 
-*(proposed, DEC-203; rules from DEC-200 Q1/Q3, DEC-201 Q4/Q5, DEC-202 Q8, DEC-203 Q11)* Schema v3
-already holds these tables; M3 adds one column (`account.system_role`).
+*(approved, DEC-219; rules from DEC-200 Q1/Q3, DEC-201 Q4/Q5, DEC-202 Q8, DEC-203 Q11)* Schema v3
+already held these tables; M3 added one column (`account.system_role`, migration 0004).
 
 - **Members.** Exactly two per household; the second is added on one Mac with no device (ADR-0015).
   `member.color` holds a token name (`member-a` / `member-b`), never hex; the hyphenated name
@@ -180,7 +180,7 @@ already holds these tables; M3 adds one column (`account.system_role`).
   `member_add` takes a colour not in use (the form presets it and disables the taken one; a
   colour in use is `VALIDATION`, Q-m3-contract-2-3); `member_update` with the other member's colour swaps both in one write
   (`pages/settings.md`); the two never share a colour (a `null` from before M3 is read as
-  `member_a`) *(proposed, DEC-203)*.
+  `member_a`) *(approved, DEC-219)*.
 - **Shares** (`entry_share`). A shared entry's split is stored **only as amounts**: one row per
   member (`member_id`) or external participant (`participant_id`), `amount_minor` in the entry's
   currency, ≥ 0, summing exactly to the amount paid from the paying account (its leg): the
@@ -197,23 +197,23 @@ already holds these tables; M3 adds one column (`account.system_role`).
   since a weight has no currency of its own. A shared rule has exactly one `account` template leg
   (a Gasto rule; a transfer or FX rule cannot be shared, `VALIDATION`), and when that leg's
   account changes, the shares' `currency_code` is rewritten with it
-  *(proposed, DEC-203)*. A person's row is kept across edits and rewritten in place; a removed
+  *(approved, DEC-219)*. A person's row is kept across edits and rewritten in place; a removed
   person's row is soft-deleted, and deleting the rule soft-deletes its rows. Rows read back in the
   order they were added (UUIDv7 ids). A rule whose weights are an equal split posts as Partes
   iguales (REQ-216, DEC-264).
-- **Receivable accounts** (`account.system_role = 'receivable'`, migration `NNNN` — the number is
-  assigned by the nexus at K1's gate). Core creates one "Por cobrar" `other_asset` account on first
+- **Receivable accounts** (`account.system_role = 'receivable'`, migration
+  `0004_account_system_role`). Core creates one "Por cobrar" `other_asset` account on first
   need **per owner + currency**, with the paying account's scope and owner, and is always
   `shared_summary` (DEC-211): one account collects shares paid from accounts of any visibility,
   so it cannot take each one's; the partner's device gets its balance as snapshots and the
   shares behind it (ADR-0016), never its postings
-  *(proposed, DEC-203)*; it cannot be created,
+  *(approved, DEC-219)*; it cannot be created,
   renamed or chosen by hand. A split with a friend outside the household posts the friend's part to
   it: `card −15 000` · `cat:Streaming +10 000` · `Por cobrar +5 000`, shares A 5 000, B 5 000,
   friend 5 000. In Personal, the category legs are scaled together by my share over the **members'**
   shares (A: 5 000 of 10 000 → `cat:Streaming` 5 000); the "Por cobrar" leg is an account leg and
   never scaled. In Household and Combined the category legs count in full (10 000); the friend's
-  5 000 is a receivable, never spending *(proposed, DEC-203)*.
+  5 000 is a receivable, never spending *(approved, DEC-219)*.
 - **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
   shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
   the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
@@ -241,7 +241,7 @@ already holds these tables; M3 adds one column (`account.system_role`).
   the payer and moves the friends' parts to the new owner's "Por cobrar"; it is `CONFLICT` only
   when a friend's share is already reimbursed (DEC-210). A `tx_update` keeps
   each share row's id for the same person (member or participant), so an unchanged reimbursed
-  share keeps its `settled_entry_id` *(proposed, DEC-203)*.
+  share keeps its `settled_entry_id` *(approved, DEC-219)*.
 - **Sync** (ADR-0016): shared and settlement entries are household data; the account
   leg's account reaches the partner only when it is `shared_full`, and the entry never arrives
   without a leg. How reimbursements and an entry's other references reach the
@@ -251,7 +251,7 @@ already holds these tables; M3 adds one column (`account.system_role`).
   never logged at `info`, `warn` or `error` — only at `debug` or `trace`; errors carry member ids
   and participant ids, never names. An error message may carry an amount (the remainder of a
   fixed split), so error messages are never logged at `info` or above either (CLAUDE.md and
-  docs/02 forbid `info`; this narrows it) *(proposed, DEC-203)*.
+  docs/02 forbid `info`; this narrows it) *(approved, DEC-219)*.
 
 ## Import and rules (M5)
 

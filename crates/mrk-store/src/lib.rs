@@ -203,7 +203,18 @@ impl Store {
                 supported: latest,
             });
         }
-        for (i, (name, sql)) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        self.migrate_to(latest)
+    }
+
+    /// Applies the migrations after the current version up to `target` (≤ latest).
+    fn migrate_to(&mut self, target: u32) -> Result<u32> {
+        let current = self.schema_version()?;
+        let pending = MIGRATIONS
+            .iter()
+            .enumerate()
+            .take(target as usize)
+            .skip(current as usize);
+        for (i, (name, sql)) in pending {
             // Must be set outside a transaction: SQLite ignores it inside one.
             tracing::info!(migration = name, "migration start");
             self.conn.pragma_update(None, "foreign_keys", false)?;
@@ -257,6 +268,20 @@ impl Store {
         )?)
     }
 
+    /// Whether this database's tables and indexes are exactly what the first N migrations
+    /// build on an empty database, N being its own `user_version` (DEC-925). Compared by type,
+    /// name, table and normalized definition, so columns, types, defaults and every constraint
+    /// count, and so do SQLite's own tables (N-904).
+    pub fn schema_matches_migrations(&self) -> Result<bool> {
+        let version = self.schema_version()?;
+        if version > Self::latest_version() {
+            return Ok(false);
+        }
+        let mut expected = Self::open_in_memory()?;
+        expected.migrate_to(version)?;
+        Ok(schema_objects(&self.conn)? == schema_objects(&expected.conn)?)
+    }
+
     /// Raw connection for repositories inside this crate's future modules.
     pub fn connection(&self) -> &Connection {
         &self.conn
@@ -302,6 +327,36 @@ impl Store {
         }
         self.conn.close().map_err(|(_, e)| StoreError::Sqlite(e))
     }
+}
+
+/// Every schema object with a definition, as (type, name, table, normalized definition),
+/// sorted. SQLite's own tables count too: `sqlite_sequence` comes with the migrations'
+/// AUTOINCREMENT tables, and `sqlite_stat*` never comes from the app (N-904: no ANALYZE).
+fn schema_objects(conn: &Connection) -> Result<Vec<[String; 4]>> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL \
+         ORDER BY type, name",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok([
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            normalized_sql(&r.get::<_, String>(3)?),
+        ])
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Schema SQL without comments, quotes or layout, so a rebuilt-and-renamed table compares
+/// equal to the same `CREATE TABLE` run fresh.
+fn normalized_sql(sql: &str) -> String {
+    let text: Vec<&str> = sql
+        .lines()
+        .map(|l| l.find("--").map_or(l, |i| &l[..i]))
+        .collect();
+    let flat = text.join(" ").replace('"', "");
+    flat.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -371,14 +426,38 @@ mod tests {
         assert_eq!(s.foreign_key_violations().unwrap(), 1);
     }
 
+    /// DEC-925: a database matches when its tables and indexes are exactly what the first N
+    /// migrations build, N being its own `user_version`; anything extra, missing or redefined
+    /// does not.
+    #[test]
+    fn schema_matches_migrations_only_for_the_migrations_own_shape() {
+        for v in 0..=Store::latest_version() {
+            assert!(
+                at_version(v).schema_matches_migrations().unwrap(),
+                "version {v}"
+            );
+        }
+        for edit in [
+            "CREATE TABLE zz_extra (id TEXT PRIMARY KEY) STRICT;",
+            "ALTER TABLE member ADD COLUMN nickname TEXT;",
+            "ALTER TABLE member DROP COLUMN color;",
+            "DROP INDEX ix_member_household;",
+            "CREATE INDEX zz_ix ON member(color);",
+        ] {
+            let s = migrated();
+            s.connection().execute_batch(edit).unwrap();
+            assert!(!s.schema_matches_migrations().unwrap(), "{edit}");
+        }
+        // N-904: the app never runs ANALYZE, so planner statistics are an extra table too.
+        let s = migrated();
+        s.connection().execute_batch("ANALYZE;").unwrap();
+        assert!(!s.schema_matches_migrations().unwrap(), "ANALYZE");
+    }
+
     /// A store at an older schema version, built with the same runner as `migrate()`.
     fn at_version(version: u32) -> Store {
         let mut s = Store::open_in_memory().unwrap();
-        for (i, (name, sql)) in MIGRATIONS.iter().enumerate().take(version as usize) {
-            s.conn.pragma_update(None, "foreign_keys", false).unwrap();
-            Store::apply(&mut s.conn, name, sql, (i + 1) as u32).unwrap();
-            s.conn.pragma_update(None, "foreign_keys", true).unwrap();
-        }
+        s.migrate_to(version).unwrap();
         s
     }
 
@@ -390,8 +469,7 @@ mod tests {
         count(s, "PRAGMA foreign_keys") == 1
     }
 
-    /// Schema SQL without comments, quotes or layout, so a rebuilt-and-renamed table compares
-    /// equal to the same `CREATE TABLE` run fresh.
+    /// Every object's name and normalized definition (SQLite's own included).
     fn normalized_schema(conn: &Connection) -> Vec<(String, String)> {
         let mut stmt = conn
             .prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
@@ -400,12 +478,7 @@ mod tests {
             .unwrap()
             .map(|row| {
                 let (name, sql) = row.unwrap();
-                let text: Vec<&str> = sql
-                    .lines()
-                    .map(|l| l.find("--").map_or(l, |i| &l[..i]))
-                    .collect();
-                let flat = text.join(" ").replace('"', "");
-                (name, flat.split_whitespace().collect::<Vec<_>>().join(" "))
+                (name, normalized_sql(&sql))
             })
             .collect()
     }

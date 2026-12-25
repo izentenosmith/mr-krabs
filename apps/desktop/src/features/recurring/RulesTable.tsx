@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { MoreHorizontal, TriangleAlert } from "lucide-react";
 import type { RecurringRuleDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
@@ -56,21 +57,20 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
             const out = rule.lastPaid?.flag === "out_of_range";
             const expected = text.amount(rule.amount);
             return (
-              <tr key={rule.id} data-rule-id={rule.id} data-rule-index={i} aria-rowindex={i + 2} className="h-[52px] border-b last:border-b-0">
+              <tr key={rule.id} data-rule-id={rule.id} data-rule-index={i} aria-rowindex={i + 2} {...CUT_ROW} className="h-[52px] border-b last:border-b-0">
                 <td className="max-w-0 py-1.5 pr-3 align-middle">
                   <button
                     type="button"
                     data-rule-name={rule.id}
-                    title={rule.name}
                     aria-label={t("recurring.rules.edit", { name: rule.name })}
-                    className="focus-visible:ring-ring/50 max-w-full truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
+                    className="focus-visible:ring-ring/50 block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
                     onClick={(e) => onEdit(rule, e.currentTarget)}
                   >
-                    {rule.name}
+                    <CutText className="block">{rule.name}</CutText>
                   </button>
-                  <p className="text-muted-foreground flex items-center gap-1 truncate text-xs" title={sub}>
+                  <p className="text-muted-foreground flex items-center gap-1 text-xs">
                     <Icon aria-hidden className="size-3 shrink-0" />
-                    <span className="truncate">{sub}</span>
+                    <CutText>{sub}</CutText>
                   </p>
                 </td>
                 <td className="py-1.5 pr-3 whitespace-nowrap">

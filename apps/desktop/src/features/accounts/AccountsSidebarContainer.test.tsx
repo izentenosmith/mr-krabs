@@ -2,13 +2,13 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { AccountSummaryDto } from "@mr-krabs/api-client";
 
-import { account, detail, renderApp, withHousehold } from "@/acceptance/harness";
+import { account, detail, renderApp, testQueryClient, withHousehold } from "@/acceptance/harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
   household: { create: vi.fn() },
   money: { parse: vi.fn() },
-  account: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), unarchive: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -52,6 +52,20 @@ describe("accounts sidebar", () => {
     expect(await s.findByText("Cerrada")).toBeInTheDocument();
   });
 
+  it("X-119: a USD section opens its card's page, or its own while that card is archived", async () => {
+    const section = account("a-usd", "Visa USD", "credit_card", "US$0", { currency: "USD" });
+    const card = (isArchived: boolean) => account("a-clp", "Visa", "credit_card", "$0", { linkedAccountId: "a-usd", isArchived });
+    const link = async () => within(await screen.findByRole("region", { name: "Cuentas" })).findByRole("link", { name: "Visa USD" });
+    api.account.list.mockResolvedValue([card(false), section]);
+    const live = renderApp();
+    expect(await link()).toHaveAttribute("href", expect.stringContaining("/cards/a-clp"));
+    live.unmount();
+    // "Mostrar archivadas": the archived card is listed too, and it has no page.
+    api.account.list.mockResolvedValue([card(true), section]);
+    renderApp();
+    expect(await link()).toHaveAttribute("href", expect.stringContaining("/cards/a-usd"));
+  });
+
   describe("X-109: focus after the account dialog (MASTER §7.3 R6, R11)", () => {
     const rows = ["Alfa", "Beta", "Gama"].map((name, i) => account(`a-${i}`, name, "checking", "$0"));
     let store: AccountSummaryDto[];
@@ -93,6 +107,26 @@ describe("accounts sidebar", () => {
       fireEvent.click(d.getByRole("button", { name: "Archivar" }));
       await waitFor(async () => expect((await sidebar()).queryByText(archived)).toBeNull());
       await waitFor(async () => expect(await edit(target)).toHaveFocus());
+    });
+
+    it("X-118: Desarchivar brings the account back, focus stays on its row, and the reports refresh", async () => {
+      store = [rows[0]!, account("a-1", "Beta", "checking", "$0", { isArchived: true })];
+      api.account.unarchive.mockImplementation(async (id: string) => {
+        store = store.map((s) => (s.account.id === id ? { ...s, account: { ...s.account, isArchived: false } } : s));
+        return store.find((s) => s.account.id === id)!.account;
+      });
+      const qc = testQueryClient();
+      const refresh = vi.spyOn(qc, "invalidateQueries");
+      renderApp("/", qc);
+      fireEvent.click((await sidebar()).getByRole("button", { name: "Mostrar archivadas" }));
+      expect(await (await sidebar()).findByText("Archivada")).toBeInTheDocument();
+      const d = await openEditor("Beta");
+      fireEvent.click(d.getByRole("button", { name: "Desarchivar" }));
+      await waitFor(async () => expect((await sidebar()).queryByText("Archivada")).toBeNull());
+      expect(api.account.unarchive).toHaveBeenCalledExactlyOnceWith("a-1");
+      expect(api.account.archive).not.toHaveBeenCalled();
+      await waitFor(async () => expect(await edit("Beta")).toHaveFocus());
+      expect(refresh).toHaveBeenCalledWith({ queryKey: ["report"] });
     });
 
     it("archiving the only account moves focus to Nueva cuenta", async () => {

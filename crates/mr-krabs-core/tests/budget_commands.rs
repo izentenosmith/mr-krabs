@@ -507,6 +507,69 @@ fn b1_copy_copies_my_personal_lines_not_another_members() {
     assert_eq!(nov, expected);
 }
 
+/// DEC-202 Q7: Mío copies only my personal lines and Hogar only household lines, into empty
+/// slots, one change-log row per line; the other scope's lines and slots are untouched.
+#[test]
+fn copy_in_a_lens_copies_only_that_lens_lines() {
+    let other = "0190a5f4-0000-7000-8000-0000000000b2";
+    for (view, other_scope) in [("personal", "household"), ("household", "personal")] {
+        let mut env = Env::new(&format!("copy-lens-{view}"));
+        for scope in ["household", "personal"] {
+            env.set("2026-10", &food(), scope, "150.000");
+            env.set("2026-10", &gas(), scope, "30.000");
+            env.set("2026-10", &salary(), scope, "2.000.000");
+        }
+        // This lens's food slot is filled in November; the other lens's is empty.
+        env.set("2026-11", &food(), view, "170.000");
+        // Another member's personal line, and a category archived since: neither is copied.
+        env.exec(&format!(
+            "INSERT INTO member (id, household_id, display_name, hlc, hlc_device)
+               SELECT '{other}', id, 'Otra', 1, 'x' FROM household;
+             INSERT INTO budget_line (id, period, category_id, scope, member_id, amount_minor,
+                                      currency_code, hlc, hlc_device)
+               VALUES ('0190a5f4-0000-7000-8000-0000000000b3', '2026-10', '{}', 'personal',
+                       '{other}', 9000, 'CLP', 1, 'x');
+             UPDATE category SET is_archived = 1 WHERE id = '{}';",
+            gas(),
+            salary()
+        ));
+        let (lines, log) = (env.lines(), env.budget_log());
+        let args = json!({ "input": { "from": "2026-10", "to": "2026-11", "view": view } });
+
+        assert_eq!(
+            env.ok("budget_copy_month", args.clone()),
+            json!(1),
+            "{view}"
+        );
+        let member = (view == "personal").then(|| env.me.clone());
+        let mut expected = lines;
+        expected.push(("2026-11".into(), gas(), view.into(), member, 30_000));
+        expected.sort();
+        assert_eq!(env.lines(), expected, "{view}");
+
+        let after = env.budget_log();
+        assert_eq!(after[..log.len()], log[..], "{view}");
+        let new = &after[log.len()..];
+        assert_eq!(new.len(), 1, "{view}: {new:?}");
+        assert_eq!(new[0].2, "upsert");
+        assert_eq!(
+            env.int(&format!(
+                "SELECT COUNT(*) FROM budget_line WHERE id = '{}' AND period = '2026-11'",
+                new[0].1
+            )),
+            1
+        );
+
+        // Again: nothing left to fill in this lens, nothing written.
+        let before = env.state();
+        assert_eq!(env.ok("budget_copy_month", args), json!(0), "{view}");
+        assert_eq!(env.state(), before);
+        // The other lens still has its own two empty slots.
+        let args = json!({ "input": { "from": "2026-10", "to": "2026-11", "view": other_scope } });
+        assert_eq!(env.ok("budget_copy_month", args), json!(2), "{view}");
+    }
+}
+
 /// X-16/X-19 (F13 ruling): archive cascades through the ancestors as placed; a deleted parent
 /// (reachable only through sync) is not placed, so its archive flag no longer applies.
 #[test]

@@ -176,6 +176,37 @@ export function createPromptOpenFile(prompt: (message: string) => string | null 
   };
 }
 
+/**
+ * `dialog_save_file` (docs/04 "Shell-only", M9 E1): the path the user chose in a save dialog,
+ * or `null` when they cancelled. Like `OpenFile`, the picker is convenience, not a boundary:
+ * Rust checks the path it is given (DEC-902 Q5).
+ */
+export type SaveFile = (options?: { defaultPath?: string; filters?: FileFilter[] }) => Promise<string | null>;
+
+/** Inside the Tauri app: the native save dialog (`tauri-plugin-dialog`, `dialog:allow-save`). */
+export const tauriSaveFile: SaveFile = async (options = {}) => {
+  try {
+    // Inside the try: a failed plugin load reaches the caller as an ApiError too.
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const picked = await save(options);
+    return typeof picked === "string" ? picked : null;
+  } catch (e) {
+    // As the open dialog: a failure on this machine is INTERNAL, not TRANSPORT.
+    throw e instanceof Error ? new ApiError("INTERNAL", e.message) : ApiError.from(e);
+  }
+};
+
+/** No save dialog: what `createApi` uses unless its transport passes one (it never prompts). */
+export const noSaveFile: SaveFile = async () => null;
+
+/** Dev only (devserver over HTTP): the developer types a path on the devserver's machine. */
+export function createPromptSaveFile(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): SaveFile {
+  return async () => {
+    const path = prompt("Path of the CSV file to write on the dev server's machine")?.trim();
+    return path ? path : null;
+  };
+}
+
 /** Dev only, as [`createPromptOpenFile`]: the developer types a folder on the devserver's machine. */
 export function createPromptOpenFolder(prompt: (message: string) => string | null = (m) => globalThis.prompt?.(m) ?? null): OpenFolder {
   return async () => {

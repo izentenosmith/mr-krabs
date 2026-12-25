@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { api, ApiError, type CardPlanDto, type NewTxInput, type TxDetailDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import { useTxDelete } from "@/features/transactions/useTxDelete";
 import { treeQuery, useTxDialogData } from "@/features/transactions/useTxDialogData";
 import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
+import { takeTitleFocusRequest } from "@/lib/page-focus";
 import { today } from "@/lib/period";
 
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
@@ -61,6 +63,10 @@ export function CardPage({ accountId }: { accountId: string }) {
   // Focus after a dialog's success (DEC-112; cards.md Focus): the target once the refetched
   // summary shows it, else the next / previous plan, else the page's fallback (R10, R11).
   const title = useRef<HTMLHeadingElement>(null);
+  // A content link (Resumen's Próximos) lands here on the title (R13).
+  useEffect(() => {
+    if (takeTitleFocusRequest()) title.current?.focus();
+  }, []);
   const editButton = useRef<HTMLButtonElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const plansBox = useRef<HTMLDivElement>(null);
@@ -163,8 +169,8 @@ export function CardPage({ accountId }: { accountId: string }) {
     <section className="flex flex-col gap-6">
       <header className="flex min-h-11 flex-wrap items-center gap-3">
         <div className="flex min-w-0 flex-col">
-          <h2 ref={title} tabIndex={-1} className="truncate text-xl font-semibold focus-visible:outline-hidden">
-            {account?.name ?? t("accounts.card.section")}
+          <h2 ref={title} tabIndex={-1} {...CUT_ROW} className="text-xl font-semibold focus-visible:outline-hidden">
+            <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
           </h2>
           {account && (account.institution || account.numberMask) && (
             <p className="text-muted-foreground text-sm">

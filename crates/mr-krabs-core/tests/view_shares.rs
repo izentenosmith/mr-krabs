@@ -1513,7 +1513,11 @@ fn v1u_ac6_no_view_answers_as_combined() {
     let combined = upcoming(&mut env, Some("combined"));
     assert_eq!(none, combined, "no view = combined");
     let size = |r: &Value| r["items"].as_array().unwrap().len();
-    assert_eq!(size(&combined), 4, "three payments and a cuota");
+    assert_eq!(
+        size(&combined),
+        5,
+        "three next payments, the past cuota overdue (X-116) and a cuota"
+    );
     for view in ["personal", "household"] {
         let filtered = upcoming(&mut env, Some(view));
         assert_eq!(size(&filtered), 1, "{view} lists its own card only");

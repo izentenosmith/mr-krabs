@@ -34,6 +34,7 @@ use mr_krabs_core::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
 };
+use mr_krabs_core::api::{TxExportCsvDto, TxExportCsvInput};
 use mr_krabs_core::{ApiError, App, HealthDto, ImportControl, MoneyDto, MoneyInput};
 use tauri::{Emitter, Manager, State};
 
@@ -117,6 +118,11 @@ fn account_update(
 #[tauri::command]
 fn account_archive(core: State<'_, Core>, id: String) -> Result<AccountDto, ApiError> {
     with_core_mut(&core, |app| app.account_archive(id))
+}
+
+#[tauri::command]
+fn account_unarchive(core: State<'_, Core>, id: String) -> Result<AccountDto, ApiError> {
+    with_core_mut(&core, |app| app.account_unarchive(id))
 }
 
 #[tauri::command]
@@ -412,6 +418,16 @@ fn reimbursement_create(
     input: ReimbursementInput,
 ) -> Result<TxDetailDto, ApiError> {
     with_core_mut(&core, |app| app.reimbursement_create(input))
+}
+
+/// Off the main thread, and the core lock is released before the file is written: the file
+/// may go to a slow volume (M9 E1 F7, F19).
+#[tauri::command(async)]
+fn tx_export_csv(
+    core: State<'_, Core>,
+    input: TxExportCsvInput,
+) -> Result<TxExportCsvDto, ApiError> {
+    App::tx_export_csv_shared(&core, input)
 }
 
 // M9 (REQ-903–905): async, so the ~1 s of scrypt runs off the main thread. The folder and the
@@ -722,6 +738,7 @@ pub fn run() {
             account_create,
             account_update,
             account_archive,
+            account_unarchive,
             category_tree,
             tx_create,
             tx_get,
@@ -767,6 +784,7 @@ pub fn run() {
             settle_up_summary,
             settlement_create,
             reimbursement_create,
+            tx_export_csv,
             backup_create,
             backup_restore,
             import_detect,
