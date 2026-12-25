@@ -15,6 +15,7 @@ mod export;
 mod fx;
 mod household;
 mod import_control;
+pub mod import_match;
 mod import_read;
 mod import_workbook;
 mod imports;

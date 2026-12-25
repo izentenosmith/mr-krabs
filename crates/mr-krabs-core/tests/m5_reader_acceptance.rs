@@ -49,9 +49,13 @@ impl Env {
     fn save(&mut self, input: Value) -> Result<Value, ApiError> {
         self.call("import_profile_save", json!({ "input": input }))
     }
-    /// A format named `name` for the file at `path`, read as Rust suggests; gives its id.
+    /// A format named `name` for the file at `path`, read as Rust suggests, with the amount of
+    /// [`small_mapping`] when it leaves it to the user; gives its id.
     fn saved(&mut self, name: &str, scope: &str, path: &str) -> String {
-        let mapping = self.detect(path)["mapping"].clone();
+        let mut mapping = self.detect(path)["mapping"].clone();
+        if mapping["amount"].is_null() {
+            mapping["amount"] = small_mapping()["amount"].clone();
+        }
         let input = json!({ "name": name, "scope": scope, "mapping": mapping, "path": path });
         text(&self.save(input).unwrap()["id"])
     }
@@ -257,10 +261,12 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
     let input = json!({ "path": path, "mapping": mapping });
     let shown = env.ok("import_preview", json!({ "input": input }));
     let detected = env.detect(&path);
-    for preview in [&shown, &detected["preview"]] {
+    // Detected, it has no rows yet: only the user can say how it writes a charge (DEC-539).
+    assert_eq!(detected["mapping"]["amount"], Value::Null);
+    for (preview, rows) in [(&shown, 20), (&detected["preview"], 0)] {
         let lines = preview["lines"].as_array().unwrap();
         assert_eq!((&lines[0]["line"], lines.len()), (&json!(1), 24));
-        assert_eq!(preview["rows"].as_array().unwrap().len(), 20);
+        assert_eq!(preview["rows"].as_array().unwrap().len(), rows);
     }
 }
 
@@ -821,10 +827,11 @@ fn ac33_a_cancelled_detection_writes_nothing() {
     assert!(control.progress().is_none());
     assert_eq!(env.writes(), writes);
     // In the middle of its rows, which it counts and tells every hundred: before the one too many.
-    let rows = "01/11/2026;Tienda Ficticia;-990\n".repeat(20_001);
+    // Its cuotas say how it writes a charge, so its rows are read.
+    let rows = "01/11/2026;Tienda Ficticia;01/01;-990\n".repeat(20_001);
     let long = env.write(
         "largo.csv",
-        format!("Fecha;Detalle;Monto\n{rows}").as_bytes(),
+        format!("Fecha;Detalle;Cuotas;Monto\n{rows}").as_bytes(),
     );
     let counted = Arc::new(Mutex::new(Vec::new()));
     let (stop, count) = (control.clone(), Arc::clone(&counted));

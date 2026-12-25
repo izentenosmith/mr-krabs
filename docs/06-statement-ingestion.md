@@ -84,18 +84,44 @@ Two cases can still be read wrong. The preview shows both before anything is sav
 
 ## Matching
 
-**Duplicates (DEC-501).** A candidate has the same account, currency and signed amount, and a date within 2 days. Its score is 50, plus 30, 20 or 10 for 0, 1 or 2 days apart, plus up to 20 for shared words.
+**Duplicates (DEC-501).** A candidate has the same account, currency and signed amount, and a date within 2 days. Its score is 50, plus 30, 20 or 10 for 0, 1 or 2 days apart, plus up to 20 for shared words. A transaction that paid a recurring item can also match until 2 days after the last allowed day of the date it paid; further than 2 days apart the date gives no points, so the user confirms it, and one that an earlier import of that kind of file already used does not count *(DEC-525)*.
 
 | Situation | Preselected |
 |---|---|
 | The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists or whose import was undone, goes through matching as the first time *(DEC-513)* |
-| One candidate at 80 or more | Merge |
-| Below 80, or several candidates | Nothing: the user chooses before Commit |
+| A candidate at 80 or more that is clearly the best: it scores more than any other of the line, and the line scores more than any other for it *(DEC-524)*. A recorded transfer also has to be the only one that could be involved *(DEC-530, below)* | Merge |
+| Below 80, or no clear best | Nothing: the user chooses before Commit |
 | No candidate | New |
 
-A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. A recorded transfer between two of the household's accounts, a card payment included, matches at most one row per account side, so the account's line and the card's line can both join it (DEC-519). Every other recorded transaction matches at most one row. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512). When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513).
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. A recorded transfer between two of the household's accounts, a card payment included, matches at most one bank line and one workbook row per account side, so the account's line and the card's line can both join it (DEC-519). Every other recorded transaction matches at most one bank line and one workbook row, whichever was imported first *(DEC-526)*. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512). When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513).
 
-**Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. Several matches need a choice. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
+In detail:
+
+- Shared words give 20 × the words in common ÷ the words of the shorter text, rounded down. A word has 3 characters or more and at least one letter.
+- A line is the same as an earlier one when its account, date, amount, currency, cuota and text are, and in a workbook also its label: the name and the part of the sheet. So a statement never takes a workbook's row for one of its own lines, and joins its transaction instead.
+- A skipped line stays in the review as "Ya importada", and the user can bring it back. The transaction it stands for is taken for the other lines of that kind of file, bank or workbook: one more identical line is left to the user.
+- When two rows want the same transaction, the one that scores best takes it, and on a tie neither does. Two of the same kind of file that could be the same side of a transfer between the household's accounts are the exception: neither takes it, whatever they score *(DEC-530, below)*. Otherwise the others are left to the user with that candidate marked as taken, never as new. A candidate that is taken still counts when a row has several: if it scores as much or more, the user chooses. So does a possible other side of a transfer, which has no score to compare. What the user chose for a row is taken in every open review; a recorded transaction it merges with, only for that kind of file; one it converts into a transfer, for both.
+- A row keeps at most 20 candidates, and always one the user paired with it. With that many there is no clear best, and the user chooses.
+
+**Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate; another row under review that can join that transfer too is then not one more match. A row that the user paired with another is that transfer, whatever else it fits. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. If it can't be converted (shared, a refund, a purchase in cuotas, reconciled, or paying a recurring item), the line shows it with the reason and waits for the user, never as new *(DEC-524)*. Several matches need a choice. A workbook's savings row is only compared with what is recorded: its label already makes it a transfer. A row recognised as a cuota, or accepted as one, is nobody's other side. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
+
+**Equal transfers that could be confused (DEC-530, DEC-532).** A row is not joined on arrival to a recorded transfer when another transfer of that amount could be involved. That is so when any of these holds, within 2 days:
+
+- The row also fits another recorded transfer, whatever its other account. One whose side on the row's account is already used by an earlier import of that kind of file, or by a row of any open review, doesn't count.
+- Two rows of any open review, of the same kind of file, fit the same side of the transfer.
+- The rows of its two sides, of the same kind of file, are more than 1 day apart: one transfer's never are.
+
+In the first case only that row waits, and a row on the other side that fits a single transfer can still be joined; in the other two, the rows of both sides wait. Nobody is shown as having taken the transfer. A row that the user omitted or marked as new still counts, because that doesn't say which transfer it was. A row that is joined to a purchase doesn't, nor does one the user paired with another row or joined to another transaction. So the same row in two files that overlap waits. A single transfer is joined on arrival, also when a side is posted a day late, and a recurring one is joined every week. A late payment, more than 2 days away, puts nothing in question.
+
+**Accepted limit (DEC-535).** With two equal transfers between the same accounts within a few days and only one of them recorded, "Unir" may arrive chosen for the wrong one, because the rows look like those of a single transfer. The user sees it before importing. It covers three cases:
+
+- Only the second one's rows are in review.
+- One transfer's rows are in the bank's file and the other's in the workbook, since a transaction can match one of each *(DEC-526)*.
+- One row of each is in review, on opposite sides and at most 1 day apart.
+
+Known gaps, to be fixed before Commit is built: the day of a row that an earlier import committed is not compared yet, so a row on the other side can be joined although the two are more than 1 day apart. A workbook's savings row doesn't see an opposite row that would make an ordinary one wait. Some rows wait without need: one beside a repeated line that the user omitted by hand, or beside an opposite row on a third account that the user already decided.
+
+A purchase and a transfer of the same amount also wait together when the transfer's other row is at most 1 day from the purchase's row, because that row could be a side of it. Ordinary purchases otherwise keep their clear best match.
 
 **Card lines (DEC-502).** Each is a proposal the user confirms:
 
@@ -106,6 +132,18 @@ A merge keeps the recorded category, text, date and split, and only marks the tr
 | Later cuota of an unknown purchase | The user chooses: create the remaining ones (counted from 1), or "already in the opening balance", which writes nothing |
 | Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
 | Fits an unpaid recurring item | Record it and mark the item paid |
+
+A purchase recorded by hand as one expense, not in cuotas, is not recognised yet: its first cuota is proposed as a new purchase, which would count it twice *(DEC-529: to be shown, leaving the line to the user)*.
+
+**Which purchase a cuota is of (DEC-523).** A line marked 01/01 is not one: it is an ordinary purchase *(DEC-525)*. One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
+
+**Which recurring item a line pays (DEC-523).** Only a line that is nothing else. It has the item's account, direction and currency, and a date from 2 days before the item's date to 2 days after its window. A row of 0 pays nothing. An item with an exact amount needs that amount; one with a range, a tolerance or no amount needs an accepted amount and a word shared with its name or description. The category is not compared. It is always a proposal the user sees.
+
+- Only the item's oldest unpaid date counts.
+- One line per item: the closest to its date takes it, and on a tie none does. The others are new and pay nothing.
+- When several items fit, the user chooses, and until then the line takes none of them from another.
+- An item that is a transfer is not proposed: the line follows the rules for transfers.
+- Linking by hand in Recurrentes keeps its own rule.
 
 ## Owner, sharing and what syncs
 
