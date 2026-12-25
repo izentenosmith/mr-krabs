@@ -168,6 +168,10 @@ fn push(records: &mut Vec<u8>, kind: u16, pieces: &[&[u8]]) -> Result<(), Refusa
     Ok(())
 }
 
+fn push_sheet_start(records: &mut Vec<u8>) -> Result<(), Refusal> {
+    push(records, kind::START, &[&BIFF8.to_le_bytes(), &[0x10, 0]])
+}
+
 impl Book {
     fn new(records: &[u8]) -> Result<Self, Refusal> {
         let mut walk = Records(records);
@@ -283,11 +287,7 @@ impl Book {
         let listed: usize = self.sheets.iter().map(|s| s.record.len()).sum();
         let empty = records.len() + listed + 4;
         let mut nothing = Vec::new();
-        push(
-            &mut nothing,
-            kind::START,
-            &[&BIFF8.to_le_bytes(), &[0x10, 0]],
-        )?;
+        push_sheet_start(&mut nothing)?;
         push(&mut nothing, kind::END, &[])?;
         for (index, listed) in self.sheets.iter().enumerate() {
             let at = if index == chosen {
@@ -358,11 +358,7 @@ struct Copy {
 impl Copy {
     fn new(mut walk: Records) -> Result<Self, Refusal> {
         let mut copy = Self::default();
-        push(
-            &mut copy.records,
-            kind::START,
-            &[&BIFF8.to_le_bytes(), &[0x10, 0]],
-        )?;
+        push_sheet_start(&mut copy.records)?;
         while let Some(record) = walk.next_in_sheet()? {
             copy.take(record, &mut walk)?;
         }
