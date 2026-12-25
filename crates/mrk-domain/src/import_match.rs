@@ -40,7 +40,7 @@ impl Line {
 
     /// Already imported, and the user didn't bring it back.
     fn is_skipped(&self) -> bool {
-        self.seen == Some(Seen::Imported) && self.held.is_none()
+        self.seen == Some(Seen::Imported) && matches!(self.held, None | Some(Held::Omitted))
     }
 }
 
@@ -120,6 +120,7 @@ struct Found {
 enum What {
     Recorded(usize),
     Convertible(usize),
+    Whole(usize),
     Staged(usize),
     Cuota(usize),
     Item(usize),
@@ -178,6 +179,7 @@ impl Review<'_> {
                 row_id: self.lines[i].row_id.clone(),
                 candidates: found[i]
                     .iter()
+                    .filter(|f| self.is_shown(i, f))
                     .map(|f| self.candidate(i, f, &winners, &proposals))
                     .collect(),
                 proposal: proposals[i].clone(),
@@ -185,8 +187,16 @@ impl Review<'_> {
             .collect()
     }
 
-    /// Everything line `i` may already be, best first: a cuota and nothing else, or recorded, then
-    /// staged, then to convert. A row that the user paired with it is always there.
+    /// A savings row is only offered what is recorded, or a row that the user paired with it
+    /// (N-525).
+    fn is_shown(&self, i: usize, f: &Found) -> bool {
+        let l = self.lines[i];
+        !l.is_savings || !matches!(f.what, What::Staged(_)) || self.is_held_by(f, l)
+    }
+
+    /// Everything line `i` may already be, best first: a cuota and nothing else, or the purchase
+    /// that it starts, then recorded, then staged, then to convert. A row that the user paired
+    /// with it is always there.
     fn find(&self, i: usize) -> Vec<Found> {
         let l = self.lines[i];
         let has_file = |a: &AccountFacts| !a.is_app_owned;
@@ -221,18 +231,43 @@ impl Review<'_> {
         // Both lists come by distance, date and id, and the sort keeps that order.
         recorded.sort_by_key(|(days, f)| (std::cmp::Reverse(f.score), *days));
         let recorded = recorded.into_iter().map(|(_, f)| f).take(MAX_CANDIDATES);
+        let recorded: Vec<Found> = self.find_whole(l).into_iter().chain(recorded).collect();
+        let others = self.index.staged(l).into_iter();
+        let others = others.filter(|s| !held.contains(s)).map(staged);
+        let staged = paired.chain(others).take(MAX_CANDIDATES);
         if l.is_savings {
-            return recorded.chain(paired).collect();
+            // The others only say whether it may be another transfer than the recorded one that
+            // fits it best.
+            let is_transfer = |f: &Found| match f.what {
+                What::Recorded(e) => self.entries[e].is_transfer(),
+                _ => false,
+            };
+            let is_compared = recorded.first().is_some_and(is_transfer);
+            let staged = staged.filter(|f| is_compared || self.is_held_by(f, l));
+            return recorded.into_iter().chain(staged).collect();
         }
         let convertible = self.index.convertible(l).into_iter().map(|e| Found {
             what: What::Convertible(e),
             score: None,
             taken: self.choices.conversion(e, l).map(TakenBy::Row),
         });
-        let others = self.index.staged(l).into_iter();
-        let others = others.filter(|s| !held.contains(s)).map(staged);
-        let staged = paired.chain(others).take(MAX_CANDIDATES);
+        let recorded = recorded.into_iter();
         recorded.chain(staged).chain(convertible).collect()
+    }
+
+    /// The expenses recorded by hand that may be the whole purchase of which the line is the
+    /// first cuota, and would count twice (DEC-529).
+    fn find_whole(&self, l: &Line) -> Vec<Found> {
+        let Some((1, total)) = self.cuota_of(l) else {
+            return Vec::new();
+        };
+        let whole = self.index.whole(l, total).into_iter().map(|e| Found {
+            what: What::Whole(e),
+            score: None,
+            taken: self.recorded_taken(l, e),
+        });
+        let is_free = |f: &Found| f.taken != Some(TakenBy::EarlierImport);
+        whole.filter(is_free).take(MAX_CANDIDATES).collect()
     }
 
     /// The recorded cuotas with the line's numbers, those that share a word first (DEC-523).
@@ -347,8 +382,7 @@ impl Review<'_> {
     }
 
     fn recorded_taken(&self, l: &Line, e: usize) -> Option<TakenBy> {
-        let used =
-            |s: &RecordedSide| s.account_id == l.account_id && s.used_by.contains(&l.file_kind());
+        let used = |s: &RecordedSide| s.account_id == l.account_id && s.is_used_by(l.file_kind());
         if self.entries[e].sides.iter().any(used) {
             return Some(TakenBy::EarlierImport);
         }
@@ -434,7 +468,7 @@ impl Review<'_> {
                 let days = rivals.joined.entry((id, l.file_kind())).or_default();
                 days.push(day);
             }
-            let counts = matches!(l.held, None | Some(Held::Nothing))
+            let counts = matches!(l.held, None | Some(Held::Nothing | Held::Omitted))
                 && all.iter().any(|f| matches!(f.what, What::Recorded(_)))
                 && self.paired(l, all).next().is_none();
             let purchase = self.joined(i, all, winners);
@@ -448,8 +482,8 @@ impl Review<'_> {
     }
 
     /// Whether the rows that could be recorded transfer `e` are more than one transfer's: two on
-    /// one side, or its two sides more than a day apart (DEC-504). The rows of any review count,
-    /// by kind of file.
+    /// one side, or its two sides more than a day apart (DEC-504). The rows of any review and of
+    /// earlier imports count, by kind of file.
     fn is_in_question(&self, e: usize, rivals: &Rivals<'_>) -> bool {
         let entry = self.entries[e];
         let day = entry.date.day_number();
@@ -458,7 +492,12 @@ impl Review<'_> {
             .any(|kind| {
                 let joined = rivals.joined.get(&(entry.id.as_str(), kind));
                 let mut days: Vec<i64> = joined.into_iter().flatten().copied().collect();
+                let mut is_unknown = false;
                 for side in &entry.sides {
+                    for used in side.used_by.iter().filter(|u| u.kind == kind) {
+                        days.extend(used.date.map(|d| d.day_number()));
+                        is_unknown |= used.date.is_none();
+                    }
                     let rows = rivals.rows.get(&(&side.account_id, side.amount, kind));
                     let rows = rows.map_or(&[][..], Vec::as_slice);
                     let from = rows.partition_point(|(d, _)| *d < day - DUPLICATE_DAYS);
@@ -472,7 +511,8 @@ impl Review<'_> {
                     }
                 }
                 let ends = days.iter().min().zip(days.iter().max());
-                ends.is_some_and(|(first, last)| last - first > TRANSFER_DAYS)
+                // A row whose day isn't known can't show that the other side is near.
+                ends.is_some_and(|(first, last)| is_unknown || last - first > TRANSFER_DAYS)
             })
     }
 
@@ -572,9 +612,38 @@ impl Review<'_> {
 
     /// The recorded transaction line `i` merges into: each other's best match (DEC-524).
     fn joined(&self, i: usize, found: &[Found], winners: &Winners<'_>) -> Option<usize> {
-        let e = best(found)?;
+        let e = self.best(found)?;
         let is_enough = found[0].score >= Some(MERGE_SCORE);
         (is_enough && self.takes(i, What::Recorded(e), winners)).then_some(e)
+    }
+
+    /// The recorded transaction that is clearly a row's best match, with a higher score than any
+    /// other (DEC-524); it may be taken, and then the row can't win it. What has no score can't be
+    /// compared, and a list cut short may lack a better one: then the user chooses.
+    fn best(&self, found: &[Found]) -> Option<usize> {
+        let (first, others) = found.split_first()?;
+        let is_clear = others.iter().all(|f| match f.score {
+            Some(_) => f.score < first.score,
+            None => self.is_something_else(f),
+        });
+        match first.what {
+            What::Recorded(e) if is_clear && found.len() < MAX_CANDIDATES => Some(e),
+            _ => None,
+        }
+    }
+
+    /// A staged row that the user already said what it is. Leaving it out, or saying that it is
+    /// new, doesn't (DEC-532).
+    fn is_something_else(&self, f: &Found) -> bool {
+        let What::Staged(s) = f.what else {
+            return false;
+        };
+        let is_unsaid = matches!(self.lines[s].held, Some(Held::Nothing | Held::Omitted));
+        f.taken.is_some() && !is_unsaid
+    }
+
+    fn is_held_by(&self, f: &Found, l: &Line) -> bool {
+        matches!(f.what, What::Staged(s) if self.holds(s, l))
     }
 
     /// The rows that the user already said, on the other side, are one transfer with this line.
@@ -646,6 +715,9 @@ impl Review<'_> {
                     entry_id: entry_id(e),
                 },
             },
+            What::Whole(e) => MatchTarget::WholePurchase {
+                entry_id: entry_id(e),
+            },
             What::Staged(s) => MatchTarget::StagedRow {
                 row_id: self.lines[s].row_id.clone(),
             },
@@ -705,25 +777,17 @@ fn slot(what: What, l: &Line) -> Slot<'_> {
     (what, &l.batch_id, &l.account_id)
 }
 
-/// The recorded transaction that is clearly a row's best match, with a higher score than any
-/// other (DEC-524); it may be taken, and then the row can't win it. What has no score can't be
-/// compared, and a list cut short may lack a better one: then the user chooses.
-fn best(found: &[Found]) -> Option<usize> {
-    let (first, others) = found.split_first()?;
-    let is_clear = others
-        .iter()
-        .all(|f| f.score.is_some() && f.score < first.score);
-    match first.what {
-        What::Recorded(e) if is_clear && found.len() < MAX_CANDIDATES => Some(e),
-        _ => None,
-    }
-}
-
 /// The only match there is, as a staged row has to be (DEC-504).
 fn sole(found: &[Found]) -> Option<&Found> {
     match found {
         [f] if f.taken.is_none() => Some(f),
         _ => None,
+    }
+}
+
+impl RecordedSide {
+    fn is_used_by(&self, kind: FileKind) -> bool {
+        self.used_by.iter().any(|u| u.kind == kind)
     }
 }
 

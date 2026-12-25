@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use mrk_money::{CurrencyCode, Money};
 
 use super::{
-    AccountFacts, DUPLICATE_DAYS, FileKind, Held, Line, MAX_CANDIDATES, RecordedCuota,
+    AccountFacts, DUPLICATE_DAYS, EntryType, FileKind, Held, Line, MAX_CANDIDATES, RecordedCuota,
     RecordedEntry, TRANSFER_DAYS, UnpaidItem,
 };
 use crate::recurring::Date;
@@ -26,6 +26,8 @@ pub(super) struct Index<'a> {
     /// The most days any of them stays open.
     longest: i64,
     convertible: Sides<'a>,
+    /// Expenses recorded as one, by account, currency and amount.
+    whole: BTreeMap<(&'a str, CurrencyCode, i64), Days>,
     staged: Sides<'a>,
     /// The rows that hold another one, by its id.
     paired: HashMap<&'a str, Sides<'a>>,
@@ -42,6 +44,7 @@ impl<'a> Index<'a> {
         let is_usable = |id: &str| accounts.get(id).is_some_and(|a| !a.is_app_owned);
         let (mut recorded, mut late) = (Sides::new(), Sides::new());
         let (mut convertible, mut staged) = (Sides::new(), Sides::new());
+        let mut whole: BTreeMap<_, Days> = BTreeMap::new();
         let mut paired: HashMap<&str, Sides<'a>> = HashMap::new();
         let last_days: Vec<i64> = entries.iter().map(|e| e.last_day()).collect();
         let open = |i: usize, e: &RecordedEntry| last_days[i] - e.date.day_number();
@@ -67,6 +70,11 @@ impl<'a> Index<'a> {
             }
             if let Some(s) = e.movement_side() {
                 add(&mut convertible, &s.account_id, s.amount, e.date, i);
+                if e.entry_type == EntryType::Regular && s.amount.minor < 0 {
+                    let key = (s.account_id.as_str(), s.amount.currency, s.amount.minor);
+                    let days = whole.entry(key).or_default();
+                    days.push((e.date.day_number(), i));
+                }
             }
         }
         for (i, l) in lines.iter().enumerate() {
@@ -84,8 +92,10 @@ impl<'a> Index<'a> {
                 days.sort_unstable();
             }
         }
+        whole.values_mut().for_each(|days| days.sort_unstable());
         Self {
             recorded,
+            whole,
             late,
             longest: longest.unwrap_or(0),
             last_days,
@@ -120,6 +130,24 @@ impl<'a> Index<'a> {
 
     pub(super) fn convertible(&self, l: &Line) -> Vec<usize> {
         opposite(&self.convertible, l)
+    }
+
+    /// The expenses of the line's account that `total` cuotas like it add up to, but for the
+    /// rounding of each one, nearest first.
+    pub(super) fn whole(&self, l: &Line, total: u8) -> Vec<usize> {
+        let cuotas = i64::from(total);
+        let Some(amount) = l.amount.minor.checked_mul(cuotas) else {
+            return Vec::new();
+        };
+        let key = |minor| (l.account_id.as_str(), l.amount.currency, minor);
+        let amounts = key(amount.saturating_sub(cuotas))..=key(amount.saturating_add(cuotas));
+        let mut all: Vec<(i64, usize)> = self
+            .whole
+            .range(amounts)
+            .flat_map(|(_, days)| near(days, l.date, DUPLICATE_DAYS))
+            .collect();
+        all.sort_unstable();
+        all.into_iter().map(|(_, e)| e).collect()
     }
 
     pub(super) fn staged(&self, l: &Line) -> Vec<usize> {
@@ -280,7 +308,7 @@ impl<'a> Choices<'a> {
                 Some(Held::Row(row)) => choices.rows.entry(row).or_default(),
                 Some(Held::Installment(id)) => choices.installments.entry(id).or_default(),
                 Some(Held::Recurring(id)) => choices.rules.entry(id).or_default(),
-                Some(Held::Nothing) | None => continue,
+                Some(Held::Nothing | Held::Omitted) | None => continue,
             };
             if holders.len() < 2 {
                 holders.push(&l.row_id);

@@ -63,6 +63,8 @@ pub struct UsedSideRow {
     pub is_workbook: bool,
     /// `None` when the row doesn't say.
     pub account_id: Option<String>,
+    /// The line's own day, which Commit keeps.
+    pub txn_date: Option<String>,
 }
 
 impl Store {
@@ -196,7 +198,8 @@ impl Store {
         self.rows_by_ids(
             "SELECT DISTINCT r.matched_entry_id, l.workbook_year IS NOT NULL, \
                     CASE WHEN l.workbook_year IS NULL THEN ifnull(r.account_id, b.account_id) \
-                         ELSE r.account_id END \
+                         ELSE r.account_id END, \
+                    r.txn_date \
              FROM import_row r JOIN import_batch b ON b.id = r.batch_id \
              LEFT JOIN import_batch_local l ON l.batch_id = b.id \
              WHERE r.matched_entry_id IN ({ids}) AND b.status = 'committed' AND b.deleted = 0 \
@@ -208,6 +211,7 @@ impl Store {
                     entry_id: r.get(0)?,
                     is_workbook: r.get(1)?,
                     account_id: r.get(2)?,
+                    txn_date: r.get(3)?,
                 })
             },
         )

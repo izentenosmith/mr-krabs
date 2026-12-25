@@ -57,6 +57,14 @@ pub(crate) struct RuleWrite {
     pub(crate) pays: Option<Date>,
 }
 
+/// A transaction that paid a recurring item.
+pub(crate) struct Payment {
+    pub date: Date,
+    pub item: PaidItem,
+    /// Whether its stored dates are days that exist.
+    pub is_readable: bool,
+}
+
 /// A stored rule, read back and checked.
 struct Rule {
     row: RecurringRuleRow,
@@ -271,6 +279,16 @@ fn ensure_template(rule: &Rule, postings: &[Posting]) -> Result<(), ApiError> {
 }
 
 /// A leg's target as a comparable key.
+/// The last day of the month of a date that can't be read, or of its year.
+fn last_day_of(text: &str) -> Result<Date, ApiError> {
+    let month = text.get(..7).unwrap_or_default();
+    let year = text.get(..4).unwrap_or_default();
+    let days = (28..=31).rev().map(|day| format!("{month}-{day}"));
+    let mut days = days.chain([format!("{year}-12-31")]);
+    let day = days.find_map(|day| day.parse().ok());
+    day.map_or_else(|| crate::import_match::stored_date(text), Ok)
+}
+
 fn leg_key(leg: &Leg) -> String {
     match leg {
         Leg::Account(a) => format!("a:{a}"),
@@ -921,27 +939,29 @@ impl App {
             .collect()
     }
 
-    /// The date of every live entry linked to a live rule and what it paid, by entry. A
-    /// day that its month doesn't have is read as the last one: enough to tell an old payment
-    /// from one that may still be open, and whoever needs the date itself fails.
-    pub(crate) fn paid_items(&self) -> Result<HashMap<String, (Date, PaidItem)>, ApiError> {
+    /// Every live entry linked to a live rule, by id. A date that can't be read stands for the
+    /// last day it may be: enough to tell an old payment from one that may still be open, and
+    /// whoever needs the date itself fails.
+    pub(crate) fn paid_items(&self) -> Result<HashMap<String, Payment>, ApiError> {
         let mut paid = HashMap::new();
         for rule in self.live_rules()? {
             for mut entry in self.store.entries_paying(&rule.row.id)? {
-                let last_day = |month: &str| {
-                    let mut days = (28..=31).rev().map(|day| format!("{month}-{day}"));
-                    days.find(|text| text.parse::<Date>().is_ok())
-                };
-                if entry.entry_date.parse::<Date>().is_err() {
-                    let month = entry.entry_date.get(..7).and_then(last_day);
-                    entry.entry_date = month.unwrap_or(entry.entry_date);
+                let mut is_readable = true;
+                for text in [Some(&mut entry.entry_date), entry.recurring_date.as_mut()] {
+                    if let Some(text) = text.filter(|t| t.parse::<Date>().is_err()) {
+                        is_readable = false;
+                        *text = last_day_of(text)?.to_string();
+                    }
                 }
-                let date = crate::import_match::stored_date(&entry.entry_date)?;
-                let item = PaidItem {
-                    occurrence_date: rule.paid_date(&entry).unwrap_or(date),
-                    window_days: rule.window(),
+                let payment = Payment {
+                    date: crate::import_match::stored_date(&entry.entry_date)?,
+                    item: PaidItem {
+                        occurrence_date: rule.paid_date(&entry)?,
+                        window_days: rule.window(),
+                    },
+                    is_readable,
                 };
-                paid.insert(entry.id, (date, item));
+                paid.insert(entry.id, payment);
             }
         }
         Ok(paid)
