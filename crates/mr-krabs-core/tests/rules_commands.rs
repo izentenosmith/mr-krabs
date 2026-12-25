@@ -837,8 +837,8 @@ fn c16_a_rule_from_a_personal_account_starts_on_this_mac_only() {
         let p = propose(&mut env, json!({ "type": "entry", "entryId": entry }));
         assert_eq!(p["scope"], scope);
         assert_eq!(
-            (&p["text"], &p["categoryId"]),
-            (&json!("FARMACIA SUR"), &json!(food()))
+            (&p["texts"], &p["categoryId"]),
+            (&json!(["FARMACIA SUR"]), &json!(food()))
         );
 
         env.sql(
@@ -946,6 +946,32 @@ fn c18_covered_only_when_the_rules_already_give_that_category() {
         assert_eq!(p["categoryId"], category, "{n}");
         assert_eq!(p["isCovered"], is_covered, "{n}");
     }
+}
+
+/// DEC-537: saved as proposed, a rule with several texts covers the row it came from.
+#[test]
+fn c18_a_rule_with_every_proposed_text_covers_its_own_row() {
+    let mut env = Env::new("c18-texts");
+    env.review(&env.joint.clone());
+    let set = format!(", category_id = '{}', category_source = 'user'", food());
+    let row = env.row(1, "COMPRA 1234 LIDER", &set);
+    let other = env.row(2, "COMPRA 1234 KIOSKO", &set);
+    let ask = |row: &str| json!({ "input": { "type": "row", "rowId": row } });
+    let p = env.ok("rule_propose", ask(&row));
+    assert_eq!(p["texts"], json!(["COMPRA", "LIDER"]));
+    assert_eq!(p["isCovered"], false);
+
+    let texts = p["texts"].as_array().unwrap().iter();
+    let conditions: Vec<Value> = texts
+        .map(|t| json!({ "type": "description", "op": "contains", "text": t }))
+        .collect();
+    env.save(with(
+        rule("x", to(&food())),
+        "conditions",
+        json!(conditions),
+    ));
+    assert_eq!(env.ok("rule_propose", ask(&row))["isCovered"], true);
+    assert_eq!(env.ok("rule_propose", ask(&other))["isCovered"], false);
 }
 
 #[test]

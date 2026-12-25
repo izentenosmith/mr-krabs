@@ -1400,11 +1400,11 @@ pub enum RuleProposeInput {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleProposalDto {
-    /// The description without its numbers and dates.
-    pub text: String,
+    /// One "contains" condition each, all of which must hold (DEC-537).
+    pub texts: Vec<String>,
     pub category_id: Option<String>,
     pub scope: ShareScope,
-    /// A rule already gives that category for that text.
+    /// A rule already gives that category to that row or transaction.
     pub is_covered: bool,
 }
 

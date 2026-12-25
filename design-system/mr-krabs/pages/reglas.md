@@ -7,7 +7,7 @@
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,
 `rule_save`, `rule_move`, `rule_delete`, `rule_apply_preview`, `rule_apply`, `import_mapping_list`,
 `import_mapping_update`, `import_mapping_delete`, `suggestion_ignored_list`, `suggestion_restore`,
-`rule_propose` (the text, category and scope a new rule starts with, and whether a rule already covers it, N-506).
+`rule_propose` (the texts, category and scope a new rule starts with, and whether a rule already covers it, N-506).
 
 **Lens (M3):** lens-independent.
 
@@ -99,7 +99,7 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 ### "Crear regla"
 
 A rule is only made when the user says so (DEC-503). There are two ways in, both opening the dialog filled in with
-"Descripción contiene «{texto}»" and the category chosen; nothing is saved until Guardar.
+one "Descripción contiene «{texto}»" condition for each text and the category chosen; nothing is saved until Guardar.
 
 - **In the review:** the row menu's "Crear regla…" (importar.md). Once saved, the rule is used at once on that review's rows,
   separately for category, note and status (DEC-508): the category on rows that have none or only a suggested one, the note and the
@@ -108,8 +108,9 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
   change, and a row counts once.
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
   {categoría}" with "Crear regla" *(DEC-513)*. It is not an undo toast, so ⌘Z ignores it.
-  It shows only when no rule already gives that category for that text.
-- {texto} is `rule_propose`'s: the description without its numbers and dates.
+  It shows only when no rule already gives that category to that transaction.
+- The texts are `rule_propose`'s: one for each piece of the description without a number, and all must hold *(DEC-537)*. "COMPRA 1234 LIDER"
+  opens with contiene «COMPRA» and contiene «LIDER».
 
 ### Aplicar a movimientos
 

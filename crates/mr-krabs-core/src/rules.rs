@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::move_position;
 use mrk_domain::recurring::Date;
-use mrk_domain::rules::{Movement, PatternError, Rule, RuleCategory, RuleSet, check_pattern};
+use mrk_domain::rules::{
+    CONDITIONS_MAX, Movement, PatternError, Rule, RuleCategory, RuleSet, check_pattern,
+};
 use mrk_domain::{CategoryTree, normalize_name, rules};
 use mrk_money::Money;
 use mrk_store::{LabelAccountRow, ReviewRow, RuleActionRow, RuleConditionRow, RuleRow, Write};
@@ -26,7 +28,6 @@ use crate::transactions::{DESCRIPTION_MAX, MEMO_MAX};
 use crate::{ApiError, App, ErrorCode};
 
 const NAME_MAX: usize = 80;
-const CONDITIONS_MAX: usize = 20;
 /// The stage of every rule a user makes; stages are stored and never shown (DEC-508).
 const STAGE: &str = "default";
 const SET_PAYEE: &str = "set_payee";

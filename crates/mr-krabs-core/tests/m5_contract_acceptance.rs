@@ -997,7 +997,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         (
             "RuleProposalDto",
             vec![
-                "text: string",
+                "texts: string[]",
                 "categoryId: string | null",
                 "scope: ",
                 "isCovered: boolean",

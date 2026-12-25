@@ -2105,11 +2105,11 @@ export type RuleMoveInput = {
 };
 
 export type RuleProposalDto = {
-	/**  The description without its numbers and dates. */
-	text: string,
+	/**  One "contains" condition each, all of which must hold (DEC-537). */
+	texts: string[],
 	categoryId: string | null,
 	scope: ShareScope,
-	/**  A rule already gives that category for that text. */
+	/**  A rule already gives that category to that row or transaction. */
 	isCovered: boolean,
 };
 

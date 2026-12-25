@@ -163,7 +163,7 @@ M1/DEC-6 from C0's brief.)*
 | | `import_workbook_stage` / `import_workbook_get` / `import_workbook_update` | path, year, default account, budget scope and, read again, the review it replaces / batch / changes: rows, months, budget scope, budget choices, default account, whether the review was opened | labels, each with its part of the sheet (`part`: `income`, `expense` or `savings`), months, balances before and after, budget conflicts, categories whose planned amounts are added up (their labels, months and total), planned savings |
 | | `import_progress` / `import_cancel` | – | step, done, total, `cancellable` / whether it was cancelled. Both answer while an import holds the app |
 | **Rules** (M5) | `rule_list` / `rule_save` / `rule_move` / `rule_delete` | – / rule and, from a review, its batch / id and place / id | rules in order, a new one first; saving from a review also says how many of its rows changed |
-| | `rule_propose` | a review row or a transaction | the text, category and scope a new rule would start with, and whether a rule already covers it |
+| | `rule_propose` | a review row or a transaction | the texts, category and scope a new rule would start with, and whether a rule already covers it |
 | | `rule_apply_preview` / `rule_apply` | rule / rule, the entry ids listed and the preview's token | what would change, how many are left out as reconciled or in installments, a token / `applied` with how many `changed` and were `skipped`, or `rule_changed` with nothing written when the rules changed since the preview (X-505) |
 | | `import_mapping_list` / `import_mapping_update` / `import_mapping_delete` | – / id and target / id | remembered categories, each with the side it is for and, for a workbook's, its part of the sheet |
 | | `suggestion_ignore` / `suggestion_ignored_list` / `suggestion_restore` | text and category / – / id | ignored suggestions |
@@ -194,8 +194,8 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
   rule is used at once on that review, in the same transaction: the category on rows that have none or a suggested one, the
   note and the status where neither a rule nor the user set them. Rows to skip, merged ones and those already recorded take
   nothing; a transfer takes the note and the status only. A row counts once in `reviewRowsChanged`.
-- **`rule_propose`** answers the longest stretch of the description without numbers or dates (a month counts as one only beside a day or a year: it can also be a name), so that "contiene" it still finds
-  that description, and "Solo en este Mac" for a personal or private account, or while a row's isn't known. It writes nothing.
+- **`rule_propose`** answers one text for each piece of the description without a number (DEC-537), each a "contiene" condition, so that together they still find that description: "COMPRA 1234 LIDER" gives "COMPRA" and "LIDER".
+  A piece without a letter is left out and equal pieces count once. When no piece could tell the movement from others, or there are more than the 20 conditions a rule takes, it answers the whole description. The scope is "Solo en este Mac" for a personal or private account, or while a row's isn't known. It writes nothing.
 - **`rule_apply_preview`** lists only the values this rule decides and that would change, replacing what is there. Transfers,
   settlements, reimbursements, exchanges and opening balances are left out. Transactions with any part reconciled and purchases in
   installments that would have changed are counted, not listed.

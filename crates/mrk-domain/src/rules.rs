@@ -4,6 +4,8 @@
 //! The types that hold a rule's or a movement's text have no `Debug`: it never reaches a log
 //! (DEC-504).
 
+use std::collections::BTreeSet;
+
 use mrk_money::Money;
 use regex::{Regex, RegexBuilder};
 
@@ -231,57 +233,12 @@ fn compile(pattern: &str) -> Result<Regex, PatternError> {
         })
 }
 
-/// Months as a file writes them, in Spanish and English. Some are also words
-/// ("mar", "set") or names ("Julio"), so they only count beside a day or a year.
-const MONTHS: [&str; 42] = [
-    "enero",
-    "febrero",
-    "marzo",
-    "abril",
-    "mayo",
-    "junio",
-    "julio",
-    "agosto",
-    "septiembre",
-    "setiembre",
-    "octubre",
-    "noviembre",
-    "diciembre",
-    "january",
-    "february",
-    "march",
-    "april",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-    "ene",
-    "feb",
-    "mar",
-    "abr",
-    "may",
-    "jun",
-    "jul",
-    "ago",
-    "sep",
-    "set",
-    "oct",
-    "nov",
-    "dic",
-    "jan",
-    "apr",
-    "aug",
-    "dec",
-    "sept",
-];
-/// What may come between a month and its number.
-const OF: [&str; 2] = ["de", "del"];
+/// The conditions a rule takes.
+pub const CONDITIONS_MAX: usize = 20;
+
 /// What a bank writes on any movement, and the words that join it to the rest, in Spanish and
 /// English: a text of only these would fit them all (N-536). Listed in docs/06.
-const BANK_WORDS: [&str; 54] = [
+const BANK_WORDS: [&str; 58] = [
     "compra",
     "compras",
     "pago",
@@ -311,6 +268,8 @@ const BANK_WORDS: [&str; 54] = [
     "internacional",
     "nacional",
     "corriente",
+    "cta",
+    "cte",
     "vista",
     "linea",
     "electronica",
@@ -328,6 +287,8 @@ const BANK_WORDS: [&str; 54] = [
     "automatic",
     "card",
     "account",
+    "checking",
+    "acct",
     "from",
     "for",
     "the",
@@ -340,60 +301,34 @@ const BANK_WORDS: [&str; 54] = [
 /// Letters a word needs for a text to tell a movement from the others.
 const WORD_LETTERS: usize = 3;
 
-/// The text "Crear regla" starts from: the longest stretch of the description without numbers
-/// or the months of a date, so that "contains" it still finds the description. The whole
-/// description when no stretch has a word of three letters that isn't one of the bank's.
-pub fn proposal_text(description: &str) -> String {
+/// The texts "Crear regla" starts from, one "contains" each, which must all hold (DEC-537):
+/// every piece of the description without a number, or the whole of it when no piece could tell
+/// it from the others or they are too many.
+pub fn proposal_texts(description: &str) -> Vec<String> {
     let whole = description.trim();
-    // Where each word ends, and its key. A lone dash or a second space is not a word.
-    let mut end = 0;
-    let words: Vec<(usize, String)> = whole
-        .split_inclusive(char::is_whitespace)
-        .filter_map(|w| {
-            end += w.len();
-            let word = w.trim_matches(|c: char| !c.is_alphanumeric());
-            (!word.is_empty()).then(|| (end, description_key(word)))
-        })
-        .collect();
-    let key = |i: usize| words.get(i).map_or("", |(_, key)| key.as_str());
-    // "12 DE MAYO DE 2026" too.
-    let is_date = |i: usize| {
-        let after = if OF.contains(&key(i + 1)) {
-            i + 2
-        } else {
-            i + 1
-        };
-        let before = match i.checked_sub(1) {
-            Some(b) if OF.contains(&key(b)) => b.checked_sub(1),
-            b => b,
-        };
-        MONTHS.contains(&key(i))
-            && (is_day_or_year(key(after)) || before.is_some_and(|b| is_day_or_year(key(b))))
-    };
-    let length = |text: &str| text.chars().count();
-    let mut longest = "";
-    let mut start = 0;
-    for (i, (end, word)) in words.iter().enumerate() {
-        if word.contains(char::is_numeric) || is_date(i) {
-            start = *end;
-        }
-        let stretch = whole[start..*end].trim_matches(|c: char| !c.is_alphanumeric());
-        if length(stretch) > length(longest) && is_telling(stretch) {
-            longest = stretch;
+    let (mut start, mut end) = (0, 0);
+    let mut pieces = Vec::new();
+    for word in whole.split_inclusive(char::is_whitespace) {
+        end += word.len();
+        if word.contains(char::is_numeric) {
+            pieces.push(&whole[start..end - word.len()]);
+            start = end;
         }
     }
-    if !longest.is_empty() { longest } else { whole }.to_owned()
-}
+    pieces.push(&whole[start..]);
 
-/// "12", "2026" or "12/2026", not the number of an operation or a card.
-fn is_day_or_year(word: &str) -> bool {
-    !word.is_empty()
-        && word
-            .split(|c: char| !c.is_alphanumeric())
-            .all(|n| match n.parse::<u16>() {
-                Ok(n) => (1..=31).contains(&n) || (1900..2100).contains(&n),
-                Err(_) => false,
-            })
+    let mut seen = BTreeSet::new();
+    let texts: Vec<String> = pieces
+        .into_iter()
+        .map(|p| p.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|p| p.contains(char::is_alphabetic) && seen.insert(description_key(p)))
+        .map(str::to_owned)
+        .collect();
+    if texts.len() <= CONDITIONS_MAX && texts.iter().any(|t| is_telling(t)) {
+        texts
+    } else {
+        vec![whole.to_owned()]
+    }
 }
 
 /// Whether a text has a word that can tell a movement from the others. "COMPRA/DEBITO" is two

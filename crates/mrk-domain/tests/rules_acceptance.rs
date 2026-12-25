@@ -3,8 +3,8 @@
 
 use mrk_domain::recurring::Date;
 use mrk_domain::rules::{
-    Condition, Movement, PatternError, Rule, RuleCategory, RuleSet, RuleStatus, TextOp,
-    check_pattern, proposal_text,
+    CONDITIONS_MAX, Condition, Movement, PatternError, Rule, RuleCategory, RuleSet, RuleStatus,
+    TextOp, check_pattern, proposal_texts,
 };
 use mrk_money::{Currency, Money};
 use proptest::prelude::*;
@@ -200,19 +200,6 @@ fn c06_an_income_category_does_not_match_money_going_out() {
 }
 
 #[test]
-fn c17_the_proposed_text_has_no_numbers_and_finds_its_own_description() {
-    for (description, expected) in [
-        ("FARMACIA SUR 0123", "FARMACIA SUR"),
-        ("COMPRA 1234 FARMACIA SUR 12/10/2026", "FARMACIA SUR"),
-        ("  Panadería   San José - 22", "Panadería   San José"),
-        ("LUZ", "LUZ"),
-        ("AB12 X9", "AB12 X9"),
-    ] {
-        assert_eq!(proposal_text(description), expected);
-    }
-}
-
-#[test]
 fn c40_an_expression_that_is_invalid_long_or_too_large_is_refused() {
     assert_eq!(check_pattern(r"^FARMACIA \w+ \d{4}$"), Ok(()));
     assert_eq!(check_pattern("(secreto"), Err(PatternError::Invalid));
@@ -232,14 +219,24 @@ fn c40_an_expression_that_is_invalid_long_or_too_large_is_refused() {
 }
 
 proptest! {
+    /// DEC-537: whatever is proposed finds the description it came from.
     #[test]
-    fn c17_a_contains_rule_with_the_proposed_text_always_matches(
-        description in "[A-Za-zÁáÑñ0-9 .,/*\u{301}\u{303}-]{1,60}"
+    fn c17_the_proposed_conditions_always_match_their_description(
+        description in "([A-Za-zÁáÑñ0-9 .,/*&\u{301}\u{303}-]|COMPRA |12/05 |\\PC){1,80}"
     ) {
-        prop_assume!(description.chars().any(char::is_alphanumeric));
-        let proposed = proposal_text(&description);
-        prop_assert!(!proposed.is_empty());
-        prop_assert!(holds(text(TextOp::Contains, &proposed), &paid(&description, -1)));
+        let texts = proposal_texts(&description);
+        prop_assert!((1..=CONDITIONS_MAX).contains(&texts.len()));
+        // With nothing to compare, no "contains" matches: not even the whole text.
+        prop_assume!(holds(text(TextOp::Contains, description.trim()), &paid(&description, -1)));
+        for t in &texts {
+            prop_assert!(holds(text(TextOp::Contains, t), &paid(&description, -1)), "{t:?}");
+        }
+        // Either the whole description, or pieces with a letter and no number.
+        if texts != [description.trim()] {
+            for t in &texts {
+                prop_assert!(t.contains(char::is_alphabetic) && !t.contains(char::is_numeric));
+            }
+        }
     }
 
     #[test]
@@ -251,67 +248,61 @@ proptest! {
     }
 }
 
+/// DEC-537: one condition for each piece without a number, and nothing guessed.
 #[test]
-fn c17_the_proposed_text_leaves_out_months_and_lone_letters() {
+fn c17_each_piece_without_a_number_is_a_condition() {
     for (description, proposed) in [
-        ("ENEL 12 DICIEMBRE 2026", "ENEL"),
-        ("PAC ENEL DICIEMBRE 2026", "PAC ENEL"),
-        ("ENEL 12 DE DIC", "ENEL"),
-        ("ENEL 12 DE MAYO DE 2026", "ENEL"),
-        ("CUOTA 5 de Mayo", "CUOTA"),
-        ("ARRIENDO MAYO DEL 2026", "ARRIENDO"),
-        ("ENEL 12 DIC", "ENEL"),
-        ("GYM DEC 2026", "GYM"),
-        // Neither more spaces nor a lone dash come between.
-        ("GYM 12  DICIEMBRE", "GYM"),
-        ("ENEL DICIEMBRE   2026", "ENEL"),
-        ("ENEL 12 - DICIEMBRE - 2026", "ENEL"),
-        ("ENEL  DICIEMBRE 12/2026", "ENEL"),
-        // A month is one only beside a day or a year: it can be a name, or an ordinary word.
-        ("TRANSFERENCIA 12345678 JULIO PEREZ", "JULIO PEREZ"),
-        ("COMPRA 1234 ABRIL MODA", "ABRIL MODA"),
-        ("TRANSFERENCIA 12345678-9 JULIO", "JULIO"),
-        ("TRANSFERENCIA A JULIO PEREZ", "TRANSFERENCIA A JULIO PEREZ"),
-        ("PANADERIA ABRIL", "PANADERIA ABRIL"),
-        ("Pago tarjeta, septiembre", "Pago tarjeta, septiembre"),
-        // The longest by its characters, not by its bytes.
-        ("ÑUÑOA 12 MERCADO", "MERCADO"),
-        ("RESTAURANTE EL MAR", "RESTAURANTE EL MAR"),
-        ("FERIA DE MAYO", "FERIA DE MAYO"),
-        // The cut takes the tilde with it, and still finds the description (DEC-532).
-        ("MACHIN\u{303} 12", "MACHIN"),
-        // Nothing left is long enough to tell a movement from the others.
-        ("T 4412 889", "T 4412 889"),
-        ("DE 12 MAYO", "DE 12 MAYO"),
-        ("DICIEMBRE", "DICIEMBRE"),
+        ("FARMACIA SUR 0123", vec!["FARMACIA SUR"]),
+        ("COMPRA 1234 LIDER", vec!["COMPRA", "LIDER"]),
+        (
+            "TRANSFERENCIA RECIBIDA 12345678 ANA SOTO",
+            vec!["TRANSFERENCIA RECIBIDA", "ANA SOTO"],
+        ),
+        // Months stay: they can be names.
+        (
+            "TRANSFERENCIA 12/05/2026 JULIO PEREZ",
+            vec!["TRANSFERENCIA", "JULIO PEREZ"],
+        ),
+        ("ENEL 12  DICIEMBRE 2026", vec!["ENEL", "DICIEMBRE"]),
+        ("  Panadería   San José - 22", vec!["Panadería   San José"]),
+        ("PAGO 12 - ENEL - 2026 *SUR*", vec!["PAGO", "ENEL", "SUR"]),
+        // Equal pieces once, whatever their case, accents and ñ; one without a letter, never.
+        ("VIÑA 12 Vina 13 & 14 ENEL", vec!["VIÑA", "ENEL"]),
+        ("MACHIN\u{303} 12", vec!["MACHIN"]),
+        // Nothing useful is left: the whole description.
+        ("COMPRA 7ELEVEN", vec!["COMPRA 7ELEVEN"]),
+        (
+            "COMPRA 1234 CARGO/DÉBITO 99",
+            vec!["COMPRA 1234 CARGO/DÉBITO 99"],
+        ),
+        (
+            "TRANSFERENCIA 1234 CTA. CTE. 5678",
+            vec!["TRANSFERENCIA 1234 CTA. CTE. 5678"],
+        ),
+        (
+            "TRANSFER 1234 CHECKING ACCT 5678",
+            vec!["TRANSFER 1234 CHECKING ACCT 5678"],
+        ),
+        ("AB12 X9", vec!["AB12 X9"]),
+        (" 0012 ", vec!["0012"]),
+        ("T 4412 889", vec!["T 4412 889"]),
+        ("LUZ", vec!["LUZ"]),
+        ("", vec![""]),
     ] {
-        assert_eq!(proposal_text(description), proposed, "{description}");
+        assert_eq!(proposal_texts(description), proposed, "{description}");
     }
 }
 
-/// N-536: "COMPRA" alone would make a rule for every purchase.
 #[test]
-fn c17_the_proposed_text_is_never_only_words_of_the_bank() {
-    for (description, proposed) in [
-        ("COMPRA 1234 LIDER", "LIDER"),
-        ("TRANSFERENCIA 12345678 JUAN PEREZ", "JUAN PEREZ"),
-        ("Débito automático 123 VTR", "VTR"),
-        ("PAGO CON TARJETA 1234 ENEL", "ENEL"),
-        ("CARD PURCHASE 1234 IKEA", "IKEA"),
-        ("COMPRA INTERNACIONAL 4412 NETFLIX", "NETFLIX"),
-        ("TRASPASO A CUENTA CORRIENTE 1234 JUAN PEREZ", "JUAN PEREZ"),
-        ("COMPRA/DÉBITO 1234 LIDER", "LIDER"),
-        ("PAGO-TARJETA 1234 ENEL", "ENEL"),
-        ("ABONO C.M.R. 1234 SUR", "ABONO C.M.R"),
-        // Beside another word they stay.
-        ("COMPRA LIDER 1234", "COMPRA LIDER"),
-        ("COMPRAVENTA 1234 SUR", "COMPRAVENTA"),
-        // Nothing else is left.
-        ("COMPRA 7ELEVEN", "COMPRA 7ELEVEN"),
-        ("TRANSFERENCIA A 12345678", "TRANSFERENCIA A 12345678"),
-    ] {
-        assert_eq!(proposal_text(description), proposed, "{description}");
-    }
+fn c17_more_pieces_than_a_rule_takes_propose_the_whole_description() {
+    let pieces = |n: u8| {
+        (0..n)
+            .map(|i| format!("tienda{} 1", char::from(b'a' + i)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(proposal_texts(&pieces(20)).len(), 20);
+    assert_eq!(proposal_texts(&pieces(21)), [pieces(21)]);
 }
 
 #[test]

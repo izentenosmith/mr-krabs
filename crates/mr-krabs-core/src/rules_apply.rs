@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::recurring::Date;
-use mrk_domain::rules::{Movement, proposal_text};
+use mrk_domain::rules::{Movement, proposal_texts};
 use mrk_money::Money;
 use mrk_store::{AccountRow, EntryRow, PostingRow, Visibility};
 
@@ -214,7 +214,7 @@ impl App {
                     let account = account_id.as_deref().and_then(|a| accounts.get(a));
                     let movement = movement_of(&row, account_id.as_deref())?;
                     Ok(RuleProposalDto {
-                        text: proposal_text(row.description.as_deref().unwrap_or_default()),
+                        texts: proposal_texts(row.description.as_deref().unwrap_or_default()),
                         scope: preset_scope(account),
                         is_covered: covers(movement, row.category_id.as_deref())?,
                         category_id: row.category_id,
@@ -240,7 +240,7 @@ impl App {
                     let category_id = legs.iter().find_map(|p| p.category_id.clone());
                     let private = own.iter().map(|(_, a)| preset_scope(Some(a)));
                     Ok(RuleProposalDto {
-                        text: proposal_text(&entry.description),
+                        texts: proposal_texts(&entry.description),
                         scope: private
                             .into_iter()
                             .find(|s| *s == ShareScope::Device)
