@@ -65,6 +65,7 @@ specta-serde = "=0.0.15"
 specta-typescript = "=0.0.15"
 
 # Test-only
+mrk-fixtures = { path = "tools/fixtures" }
 proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
