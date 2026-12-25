@@ -205,19 +205,13 @@ impl<'a> Reading<'a> {
 
     /// Of cargo and abono, the unused one may be written as a zero (DEC-533) or a dash.
     fn filled(&self, column: u32) -> Option<&'a Cell> {
-        let is_unused = |cell: &Cell| {
-            let text = cell.text();
-            if !text.is_empty()
-                && text
-                    .chars()
-                    .all(|c| "-\u{2013}\u{2014}\u{2212}".contains(c))
-            {
-                return true;
-            }
+        let is_zero = |cell: &Cell| {
             let amount = cells::amount(cell, self.mapping.decimal, self.currency);
             amount.is_some_and(|a| a.minor == 0)
         };
-        self.line.cell(column).filter(|cell| !is_unused(cell))
+        self.line
+            .cell(column)
+            .filter(|cell| !is_zero(cell) && !cells::is_dash(cell))
     }
 
     fn missing(&mut self) -> Option<Money> {

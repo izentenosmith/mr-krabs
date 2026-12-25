@@ -56,8 +56,7 @@ pub(super) fn head(grid: &Grid, mapping: &MappingDraft, currency: Currency, last
 
 /// Whether a line is a movement in one of the currencies: the account isn't always chosen yet.
 fn is_movement(line: &Line, mapping: &Mapping) -> bool {
-    let currencies = [Currency::CLP, Currency::USD, Currency::EUR, Currency::CLF];
-    currencies.into_iter().any(|currency| {
+    Currency::BUILT_IN.into_iter().any(|currency| {
         let row = rows::row(line, mapping, currency);
         row.date.is_some() && row.amount.is_some()
     })

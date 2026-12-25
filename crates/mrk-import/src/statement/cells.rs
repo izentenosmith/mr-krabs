@@ -108,6 +108,15 @@ fn text_amount(text: &str, decimal: char, currency: Currency) -> Option<i64> {
     }
 }
 
+/// What some files write for nothing: a minus or a longer dash, alone.
+pub(super) fn is_dash(cell: &Cell) -> bool {
+    let text = cell.text();
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| "-\u{2013}\u{2014}\u{2212}".contains(c))
+}
+
 /// `3/12`, `03/12`, `Cuota 3/12` or `3 de 12`: which one, and of how many.
 pub(super) fn installment(text: &str) -> Option<(u8, u8)> {
     let text = text.trim().to_lowercase();
