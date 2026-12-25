@@ -150,11 +150,12 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
   // The payer mark is the sidebar's owner mark: only with two members (transactions.md "List rows").
   const payer = row.isShared && members.length === 2 ? memberOf(row.payerMemberId) : undefined;
   const attributed = !row.isShared ? memberOf(row.attributedMemberId) : undefined;
-  // A settlement or reimbursement Rust sent without a description reads its UI default (DEC-242, Q-4).
+  // A settlement, a reimbursement or a shared expense Rust sent without a description reads its
+  // UI default (DEC-242, Q-4, DEC-261, DEC-273).
   const nameOf = useContext(ParticipantName);
   const friend = reimbursedParticipantId(row);
   const participant = row.description === "" && friend ? nameOf(friend) : undefined;
-  const description = settleDescription(t, row.description, { settlement: row.isSettlement, participant });
+  const description = settleDescription(t, row.description, { settlement: row.isSettlement, shared: row.isShared, participant });
   // Only the description gives way: it truncates with its full text as a tooltip, and the marks
   // after it never do, so who paid is never shown by colour alone (DEC-247, DEC-248).
   return (

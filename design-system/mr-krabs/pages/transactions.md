@@ -486,6 +486,8 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   - **Narrow rows:** only the description gives way: it truncates with "…" and its full text as
     a tooltip (DEC-247); the shared and attributed marks after it never truncate, so a payer is
     never told by colour alone *(approved, DEC-248)*.
+  - **Blank shared description:** a shared row saved with no description reads "Gasto compartido"
+    ("Shared expense"), the settle-up page's copy, before its marks *(approved, DEC-261, DEC-273)*.
   - **Settlement or reimbursement** (`isSettlement`): rendered as a transfer between own
     accounts (MASTER §2: `muted-foreground`, no sign) with Lucide `HandCoins` instead of `⇄` and
     the description defaulting to "Pago entre miembros" or "Reembolso de {nombre}" (Rust's

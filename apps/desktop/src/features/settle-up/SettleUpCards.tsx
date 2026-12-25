@@ -3,11 +3,12 @@ import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import type { AccountDto, MemberDto, ReceivableDto, SettleBalanceDto, SettleUpEntryDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot } from "@/components/MemberDot";
 import { Button } from "@/components/ui/button";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { settleDescription } from "@/features/transactions/settlement";
+import { settleDescription, shareDescription } from "@/features/transactions/settlement";
 import { useWindowRows } from "@/lib/windowRows";
 
 import { focusKey, isEven, livePersonal, memberById } from "./model";
@@ -130,6 +131,7 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
         return (
           <li
             key={e.entryId}
+            {...CUT_ROW}
             data-window-index={index}
             style={padBefore > 0 && index !== rows.items[0]?.index ? { marginTop: padBefore } : undefined}
             className="flex h-9 items-center gap-3 text-sm"
@@ -139,9 +141,11 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
               to="/transactions"
               search={{ entryId: e.entryId }}
               data-settle-focus={focusKey.entry(e.entryId)}
-              className="truncate underline-offset-4 hover:underline"
+              className="min-w-0 underline-offset-4 hover:underline"
             >
-              {settleDescription(t, e.description, { settlement: e.kind === "settlement", shared: e.kind === "shared" })}
+              <CutText className="block">
+                {settleDescription(t, e.description, { settlement: e.kind === "settlement", shared: e.kind === "shared" })}
+              </CutText>
             </Link>
             <span className="text-muted-foreground flex-1 truncate text-xs">
               {e.kind === "shared" ? (
@@ -241,9 +245,10 @@ export function ReceivableGroups({
             )}
             <ul className="flex flex-col">
               {r.shares.map((s) => (
-                <li key={s.shareId} className="text-muted-foreground flex h-7 items-center gap-3 pl-4 text-sm">
+                // Hover only: the row holds nothing to focus or act on (N-208).
+                <li key={s.shareId} {...CUT_ROW} className="text-muted-foreground flex h-7 items-center gap-3 pl-4 text-sm">
                   <span className="w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
-                  <span className="flex-1 truncate">{s.description}</span>
+                  <CutText className="flex-1">{shareDescription(t, s.description)}</CutText>
                   <span className="tabular-nums">{s.amount.display}</span>
                 </li>
               ))}
