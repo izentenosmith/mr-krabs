@@ -266,8 +266,7 @@ impl Review<'_> {
             score: None,
             taken: self.recorded_taken(l, e),
         });
-        let is_free = |f: &Found| f.taken != Some(TakenBy::EarlierImport);
-        whole.filter(is_free).take(MAX_CANDIDATES).collect()
+        whole.collect()
     }
 
     /// The recorded cuotas with the line's numbers, those that share a word first (DEC-523).
@@ -624,7 +623,7 @@ impl Review<'_> {
         let (first, others) = found.split_first()?;
         let is_clear = others.iter().all(|f| match f.score {
             Some(_) => f.score < first.score,
-            None => self.is_something_else(f),
+            None => self.is_something_else(f, found),
         });
         match first.what {
             What::Recorded(e) if is_clear && found.len() < MAX_CANDIDATES => Some(e),
@@ -634,12 +633,19 @@ impl Review<'_> {
 
     /// A staged row that the user already said what it is. Leaving it out, or saying that it is
     /// new, doesn't (DEC-532).
-    fn is_something_else(&self, f: &Found) -> bool {
+    fn is_something_else(&self, f: &Found, found: &[Found]) -> bool {
         let What::Staged(s) = f.what else {
             return false;
         };
-        let is_unsaid = matches!(self.lines[s].held, Some(Held::Nothing | Held::Omitted));
-        f.taken.is_some() && !is_unsaid
+        match &self.lines[s].held {
+            Some(Held::Nothing | Held::Omitted) => false,
+            // Converting another match of the line says that it is one more such transfer.
+            Some(Held::Entry(id)) => !found.iter().skip(1).any(|f| match f.what {
+                What::Recorded(e) => self.entries[e].id == *id && !self.entries[e].is_transfer(),
+                _ => false,
+            }),
+            _ => f.taken.is_some(),
+        }
     }
 
     fn is_held_by(&self, f: &Found, l: &Line) -> bool {
@@ -731,10 +737,14 @@ impl Review<'_> {
         };
         // Another row is proposed to join it, be it or pay it.
         let lost = || {
-            let winner = (*winners.get(&slot(f.what, l))?)?;
+            let place = match f.what {
+                What::Whole(e) => What::Recorded(e),
+                what => what,
+            };
+            let winner = (*winners.get(&slot(place, l))?)?;
             let has_it = match proposals[winner].as_ref()? {
                 // It may be the best one for several, and joins only one.
-                Proposal::Merge { entry_id } => match f.what {
+                Proposal::Merge { entry_id } => match place {
                     What::Recorded(e) => self.entries[e].id == *entry_id,
                     _ => false,
                 },

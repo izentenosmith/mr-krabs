@@ -1190,15 +1190,39 @@ fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
         assert_eq!(most, Some(20));
         assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
     }
-    // Equal transfers over the whole month, so that every one of them is asked for (F91).
-    let mut spread = build(true, true);
+    // 20 equal transfers a day, each with its line: every one of them is asked for (F91).
+    let mut spread = build(false, true);
+    let place = |i: i64| {
+        let date = day(1 + u32::try_from(i / 20 % 28).unwrap());
+        (5_000 + i / 560, date)
+    };
     for (i, l) in (0..).zip(&mut spread.lines) {
-        l.date = day(1 + i % 28);
+        let (amount, date) = place(i);
+        (l.amount, l.date) = (clp(-amount), date);
     }
     for (i, e) in (0..).zip(&mut spread.entries) {
-        e.date = day(1 + i % 28);
+        let (amount, date) = place(i);
+        e.date = date;
+        (e.sides[0].amount, e.sides[1].amount) = (clp(-amount), clp(amount));
     }
-    let (hostile, _) = time(&spread);
+    let (hostile, out) = time(&spread);
+    assert!(out.iter().all(|m| m.candidates.len() == 20));
+    assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    // First cuotas of 72, each with thousands of expenses that could be its purchase.
+    let mut cuotas = build(true, false);
+    for l in &mut cuotas.lines {
+        (l.account_id, l.amount) = (CARD.into(), clp(-5_000));
+        l.installment = Some((1, 72));
+    }
+    for (i, e) in (0..).zip(&mut cuotas.entries) {
+        e.date = day(8 + u32::try_from(i % 5).unwrap());
+        e.sides[0] = side(CARD, -360_072 + i % 145);
+    }
+    let (hostile, out) = time(&cuotas);
+    assert!(
+        out.iter()
+            .all(|m| m.candidates.len() == 20 && m.proposal == choose())
+    );
     assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
 }
 
@@ -2867,6 +2891,26 @@ fn x532_the_expense_is_shown_beside_whatever_else_the_line_may_be() {
     assert_eq!(m.candidates[1].score, Some(100));
     assert!(m.candidates.iter().all(|c| c.taken.is_none()));
     assert_eq!(m.proposal, choose());
+    // Another line is proposed to join it.
+    let whole_line = line(CARD, 1, 5, "ZAPATILLAS", -90_000);
+    let m = run(
+        vec![whole_line, first_cuota(2, 5)],
+        vec![by_hand("e", 90_000)],
+    );
+    assert_eq!(m["card-1"].proposal, merge("e"));
+    let holder = Some(TakenBy::Row("card-1".into()));
+    assert_eq!(m["card-2"].candidates[0].taken, holder);
+    assert_eq!(m["card-2"].proposal, choose());
+    // However many others an earlier import used.
+    let many = (0..30).map(|n| {
+        let mut e = by_hand(&format!("e{n:02}"), 90_000);
+        if n < 29 {
+            e.sides[0].used_by = by(FileKind::Statement, 5);
+        }
+        e
+    });
+    let m = only(first_cuota(1, 5), many.collect());
+    assert_eq!(targets(&m), [whole("e29")]);
     // The user already said that another line is it.
     let held = Line {
         held: Some(Held::Entry("e".into())),
@@ -2964,7 +3008,47 @@ fn f90_an_opposite_row_the_user_joined_elsewhere_makes_no_line_wait() {
     }
 }
 
+/// The user converted the line's own other match: that is one more transfer of this amount.
+#[test]
+fn f90_a_row_that_converts_a_match_of_the_line_leaves_it_to_the_user() {
+    let recorded = |account: &str| {
+        vec![
+            transfer("t", CHECKING, CARD, 10, "Traspaso", 7_000),
+            entry("spent", account, 11, "Traspaso", -7_000),
+        ]
+    };
+    let converts = Line {
+        held: Some(Held::Entry("spent".into())),
+        ..traspaso(SAVINGS, 1, 11, 7_000)
+    };
+    let lines = vec![converts, traspaso(CHECKING, 1, 10, -7_000)];
+    let m = run(lines.clone(), recorded(CHECKING));
+    assert_eq!(m["checking-1"].proposal, choose());
+    // One of another account says nothing about this line.
+    let m = run(lines, recorded(DOLLARS));
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+}
+
 /// F91: rules that no test missed when they were taken out.
+#[test]
+fn f91_a_row_accepted_as_a_payment_puts_no_transfer_in_question() {
+    let t = || vec![transfer("t", CHECKING, SAVINGS, 11, "Traspaso", 7_000)];
+    let own = || traspaso(CHECKING, 2, 11, -7_000);
+    let accepted = |held| Line {
+        held: Some(held),
+        ..traspaso(CHECKING, 1, 10, -7_000)
+    };
+    for held in [
+        Held::Recurring("rent".into()),
+        Held::Installment("p 1/3".into()),
+    ] {
+        let m = run(vec![accepted(held), own()], t());
+        assert_eq!(m["checking-2"].proposal, merge("t"));
+    }
+    let m = run(vec![accepted(Held::Nothing), own()], t());
+    assert_eq!(m["checking-2"].proposal, choose());
+}
+
 #[test]
 fn f91_a_known_cuota_puts_no_transfer_in_question() {
     // Money taken out of the card, beside a cuota of the same amount.
