@@ -195,7 +195,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
   note and the status where neither a rule nor the user set them. Rows to skip, merged ones and those already recorded take
   nothing; a transfer takes the note and the status only. A row counts once in `reviewRowsChanged`.
 - **`rule_propose`** answers one text for each piece of the description without a number (DEC-537), each a "contiene" condition, so that together they still find that description: "COMPRA 1234 LIDER" gives "COMPRA" and "LIDER".
-  A piece without a letter is left out and equal pieces count once. When no piece could tell the movement from others, or there are more than the 20 conditions a rule takes, it answers the whole description. The scope is "Solo en este Mac" for a personal or private account, or while a row's isn't known. It writes nothing.
+  A piece without a letter is left out and equal pieces count once. When no piece could tell the movement from others, or there are more than the 20 conditions a rule takes, it answers the whole description (an empty text when there is none). The scope is "Solo en este Mac" for a personal or private account, or while a row's isn't known. It writes nothing.
 - **`rule_apply_preview`** lists only the values this rule decides and that would change, replacing what is there. Transfers,
   settlements, reimbursements, exchanges and opening balances are left out. Transactions with any part reconciled and purchases in
   installments that would have changed are counted, not listed.

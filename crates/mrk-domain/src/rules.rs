@@ -321,7 +321,10 @@ pub fn proposal_texts(description: &str) -> Vec<String> {
     let texts: Vec<String> = pieces
         .into_iter()
         .map(|p| p.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|p| p.contains(char::is_alphabetic) && seen.insert(description_key(p)))
+        .filter(|p| {
+            let key = description_key(p);
+            key.contains(char::is_alphabetic) && seen.insert(key)
+        })
         .map(str::to_owned)
         .collect();
     if texts.len() <= CONDITIONS_MAX && texts.iter().any(|t| is_telling(t)) {

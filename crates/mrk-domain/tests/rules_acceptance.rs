@@ -269,7 +269,12 @@ fn c17_each_piece_without_a_number_is_a_condition() {
         // Equal pieces once, whatever their case, accents and ñ; one without a letter, never.
         ("VIÑA 12 Vina 13 & 14 ENEL", vec!["VIÑA", "ENEL"]),
         ("MACHIN\u{303} 12", vec!["MACHIN"]),
+        ("COMPRA LIDER 1234", vec!["COMPRA LIDER"]),
+        ("COMPRA 1234 SUR", vec!["COMPRA", "SUR"]),
+        // A mark the comparison drops is not a letter.
+        ("\u{345} 12 LUNA", vec!["LUNA"]),
         // Nothing useful is left: the whole description.
+        ("COMPRA 1234 BP", vec!["COMPRA 1234 BP"]),
         ("COMPRA 7ELEVEN", vec!["COMPRA 7ELEVEN"]),
         (
             "COMPRA 1234 CARGO/DÉBITO 99",
