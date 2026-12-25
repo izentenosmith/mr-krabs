@@ -24,16 +24,18 @@ const RECONCILED: &str = "reconciled";
 
 /// What the preview was made from. A row stamped after `clock` has changed since (as an import's
 /// undo tells, `committed_hlc`); archiving stamps no rule, so which ones were applied goes too.
-#[derive(PartialEq, Eq)]
 struct Token {
+    /// The rule that was tried.
+    rule_id: String,
     clock: i64,
     /// `1` for each rule in order that was applied, `0` for the others.
     active: String,
 }
 
 impl Token {
-    fn now(app: &App, book: &RuleBook) -> Result<Self, ApiError> {
+    fn now(app: &App, book: &RuleBook, rule_id: &str) -> Result<Self, ApiError> {
         Ok(Self {
+            rule_id: rule_id.to_owned(),
             clock: app.store.logged_clock()?,
             active: book
                 .rules
@@ -50,23 +52,28 @@ impl Token {
     }
 
     fn text(&self) -> String {
-        format!("{}.{}", self.clock, self.active)
+        format!("{}.{}.{}", self.clock, self.active, self.rule_id)
     }
 
-    fn parse(text: &str) -> Result<Self, ApiError> {
-        text.split_once('.')
-            .and_then(|(clock, active)| {
+    /// The token of a preview of `rule_id`.
+    fn parse(text: &str, rule_id: &str) -> Result<Self, ApiError> {
+        let mut parts = text.splitn(3, '.');
+        let mut part = || parts.next().map(str::to_owned);
+        part()
+            .and_then(|clock| {
                 Some(Self {
                     clock: clock.parse().ok()?,
-                    active: active.to_owned(),
+                    active: part()?,
+                    rule_id: part()?,
                 })
             })
+            .filter(|t| t.rule_id == rule_id)
             .ok_or_else(|| {
                 field_error(
                     ErrorCode::Validation,
                     "token",
                     "invalid",
-                    "not a preview's token",
+                    "not the token of a preview of this rule",
                 )
             })
     }
@@ -78,6 +85,8 @@ pub(crate) struct Categorized {
     pub(crate) entry: EntryRow,
     pub(crate) account_leg: PostingRow,
     pub(crate) category_leg: PostingRow,
+    /// Any of its parts is, which locks it whole (as `tx_update` does).
+    is_reconciled: bool,
     vis: Visibility,
 }
 
@@ -108,7 +117,7 @@ impl App {
             let book = self.rule_book()?;
             let changes = self.rule_changes(&book, &input.rule_id)?;
             Ok(RuleApplyPreviewDto {
-                token: Token::now(self, &book)?.text(),
+                token: Token::now(self, &book, &input.rule_id)?.text(),
                 rows: changes
                     .rows
                     .into_iter()
@@ -126,9 +135,12 @@ impl App {
         command("rule_apply", || {
             let book = self.rule_book()?;
             book.find(&input.rule_id)?;
-            let seen = Token::parse(&input.token)?;
-            if self.store.rules_clock()? > seen.clock
-                || Token::now(self, &book)?.active != seen.active
+            let seen = Token::parse(&input.token, &input.rule_id)?;
+            let now = Token::now(self, &book, &input.rule_id)?;
+            // A backup restored since is older than the preview.
+            if now.clock < seen.clock
+                || self.store.rules_clock()? > seen.clock
+                || now.active != seen.active
             {
                 return Ok(RuleApplyDto::RuleChanged {});
             }
@@ -275,6 +287,7 @@ impl App {
                 continue;
             };
             categorized.push(Categorized {
+                is_reconciled: legs.iter().any(|p| p.status.as_deref() == Some(RECONCILED)),
                 vis: legs
                     .iter()
                     .filter_map(|p| accounts.get(p.account_id.as_deref()?))
@@ -328,7 +341,7 @@ impl App {
             }
             if tx.entry.kind == INSTALLMENT_PURCHASE {
                 changes.installments += 1;
-            } else if status == RECONCILED {
+            } else if tx.is_reconciled {
                 changes.reconciled += 1;
             } else {
                 changes.rows.push(Change {
@@ -374,11 +387,12 @@ fn entry_movement<'a>(
     })
 }
 
-/// A rule made from a personal or private account starts on this Mac only (DEC-504 Q11).
+/// A rule made from a personal or private account starts on this Mac only (DEC-504 Q11), and so
+/// does one from a line whose account isn't known yet.
 fn preset_scope(account: Option<&AccountRow>) -> ShareScope {
     match account {
-        Some(a) if a.scope == "personal" || a.visibility == "private" => ShareScope::Device,
-        _ => ShareScope::Household,
+        Some(a) if a.scope != "personal" && a.visibility != "private" => ShareScope::Household,
+        _ => ShareScope::Device,
     }
 }
 

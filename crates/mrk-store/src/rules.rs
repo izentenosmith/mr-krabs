@@ -68,6 +68,8 @@ pub struct ReviewRow {
     pub rule_id: Option<String>,
     pub memo: Option<String>,
     pub status: Option<String>,
+    /// The recurring item it pays.
+    pub recurring_rule_id: Option<String>,
 }
 
 /// A label of a workbook under review that has its own account.
@@ -119,7 +121,7 @@ impl RuleRow {
 const REVIEW_ROW_COLS: &str = "r.id, r.batch_id, r.account_id, r.source_category, r.sheet_part, \
                                r.txn_date, r.description, r.amount_minor, r.currency_code, \
                                r.decision, r.category_id, r.category_source, r.rule_id, r.memo, \
-                               r.status";
+                               r.status, r.recurring_rule_id";
 
 fn review_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewRow> {
     Ok(ReviewRow {
@@ -138,6 +140,7 @@ fn review_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewRow> {
         rule_id: r.get(12)?,
         memo: r.get(13)?,
         status: r.get(14)?,
+        recurring_rule_id: r.get(15)?,
     })
 }
 

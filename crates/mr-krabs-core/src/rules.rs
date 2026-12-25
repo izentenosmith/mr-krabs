@@ -139,8 +139,8 @@ impl App {
         })
     }
 
-    /// Moves a rule in the order; answers the new list. Only rules whose place changes are
-    /// written.
+    /// Moves a rule in the order; answers the new list. Each place keeps its priority, so only
+    /// the rules whose place changes are written.
     pub fn rule_move(&mut self, input: RuleMoveInput) -> Result<Vec<RuleDto>, ApiError> {
         command("rule_move", || {
             let book = self.rule_book()?;
@@ -154,11 +154,24 @@ impl App {
                 .collect();
             let order = move_position(&others, id, index)
                 .map_err(|e| field_error(ErrorCode::Validation, "index", "outOfRange", e))?;
+            let mut places: Vec<(String, i64)> = book
+                .rules
+                .iter()
+                .map(|r| (r.row.stage.clone(), r.row.priority))
+                .collect();
+            // Two rules with the same priority, from an older version, are in the order of their
+            // ids: they need places of their own.
+            if places.windows(2).any(|p| p[0] == p[1]) {
+                places = (0..)
+                    .map(|n| (STAGE.to_owned(), n))
+                    .take(order.len())
+                    .collect();
+            }
             self.store.write(|w| {
-                for (place, id) in order.iter().enumerate() {
+                for ((stage, priority), id) in places.into_iter().zip(&order) {
                     w.update_rule(&RuleRow {
-                        stage: STAGE.into(),
-                        priority: i64::try_from(place).map_err(ApiError::internal)?,
+                        stage,
+                        priority,
                         ..book.find(id)?.row.clone()
                     })?;
                 }
@@ -331,23 +344,22 @@ impl App {
             let at = |part: &str| format!("conditions.{i}.{part}");
             match c {
                 RuleConditionInput::Description { op, text } => {
-                    f.name(&at("text"), text, DESCRIPTION_MAX);
-                    if *op == RuleTextOp::Matches
-                        && let Err(e) = check_pattern(text.trim())
-                    {
+                    if *op != RuleTextOp::Matches {
+                        check_text(f, &at("text"), text);
+                    } else if text.trim().is_empty() {
+                        f.add(&at("text"), "required");
+                    } else if let Err(e) = check_pattern(text) {
                         let reason = match e {
                             PatternError::TooLong => "tooLong",
                             PatternError::Invalid | PatternError::TooLarge => "invalid",
                         };
-                        if !text.trim().is_empty() {
-                            f.add(&at("text"), reason);
-                        }
+                        f.add(&at("text"), reason);
                     }
                 }
                 RuleConditionInput::DescriptionOneOf { texts } => {
                     check_values(f, &format!("conditions.{i}"), "texts", texts, has_texts);
                     for text in texts {
-                        f.name(&at("texts"), text, DESCRIPTION_MAX);
+                        check_text(f, &at("texts"), text);
                     }
                     has_texts = true;
                 }
@@ -435,9 +447,12 @@ impl App {
         let set = RuleSet::new(vec![book.rule(book.find(rule_id)?)?]);
         let mut changed = 0;
         for row in &self.store.review_rows(review_id)? {
-            // One that writes nothing, or changes a recorded transaction, takes nothing.
+            // One that writes nothing, or changes a recorded transaction, takes nothing. A
+            // payment has its recurring item's category (N-531).
             let (takes_category, takes_rest) = match row.decision.as_str() {
-                "pending" | "create" | "installment_purchase" | "installment_rest" => (true, true),
+                "pending" | "create" | "installment_purchase" | "installment_rest" => {
+                    (row.recurring_rule_id.is_none(), true)
+                }
                 "transfer" => (false, true),
                 _ => (false, false),
             };
@@ -469,6 +484,14 @@ impl App {
             }
         }
         Ok(changed)
+    }
+}
+
+/// A text to compare: without case or accents, something must be left.
+fn check_text(f: &mut Fields, field: &str, text: &str) {
+    f.name(field, text, DESCRIPTION_MAX);
+    if normalize_name(text).is_empty() {
+        f.add(field, "required");
     }
 }
 

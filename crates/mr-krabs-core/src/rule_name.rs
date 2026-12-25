@@ -39,7 +39,7 @@ pub(crate) fn rule_name(
                 (RuleTextOp::Matches, true) => "Coincide con",
                 (RuleTextOp::Matches, false) => "Matches",
             };
-            format!("{op} {}", quoted(text))
+            format!("{op} {}", quoted(text.trim()))
         }
         RuleConditionDto::DescriptionOneOf { texts } => {
             let texts: Vec<String> = texts.iter().map(|t| quoted(t)).collect();

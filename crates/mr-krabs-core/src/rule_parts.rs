@@ -108,7 +108,11 @@ pub(crate) fn condition_rows(
         };
         match c {
             RuleConditionInput::Description { op, text } => rows.push(RuleConditionRow {
-                text_value: Some(text.trim().into()),
+                // The spaces of an expression are part of it.
+                text_value: Some(match op {
+                    RuleTextOp::Matches => text.clone(),
+                    _ => text.trim().into(),
+                }),
                 ..row("description", &wire(*op))
             }),
             RuleConditionInput::DescriptionOneOf { texts } => {

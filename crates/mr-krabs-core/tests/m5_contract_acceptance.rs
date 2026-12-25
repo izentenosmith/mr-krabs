@@ -1042,7 +1042,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
 fn the_desktop_shell_runs_m5_commands_off_the_main_thread_and_emits_progress() {
     let shell = repo_file("apps/desktop/src-tauri/src/lib.rs");
     let handlers = shell.split("generate_handler![").nth(1).unwrap();
-    for (name, args) in stub_calls() {
+    for (name, args) in m5_calls() {
         assert!(
             handlers.contains(&format!(" {name},")),
             "{name} is not registered"
