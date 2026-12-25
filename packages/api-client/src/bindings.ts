@@ -634,8 +634,8 @@ export type ColumnMapping = {
 };
 
 /**
- *  A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
- *  `import_detect` suggests one and only `import_preview` takes one.
+ *  A [`ColumnMapping`] still being chosen: its date, its date's format, description or amounts may
+ *  be missing. `import_detect` suggests one and only `import_preview` takes one.
  */
 export type ColumnMappingDraft = {
 	format: ImportFormat,
@@ -648,8 +648,10 @@ export type ColumnMappingDraft = {
 	/**  1-based line of the titles; what is above is ignored. 0 = the file has none. */
 	headerRow: number,
 	dateColumn?: number | null,
-	dateFormat: DateFormat,
+	/**  `null` when the file's dates fit more than one format: the user chooses it (DEC-541). */
+	dateFormat?: DateFormat | null,
 	descriptionColumn?: number | null,
+	/**  Never suggested, nor its sign: the user chooses them once, and the format keeps them. */
 	amount?: AmountColumns | null,
 	decimalSeparator: DecimalSeparator,
 	categoryColumn: number | null,
@@ -1029,7 +1031,9 @@ export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" 
 export type ImportFormat = "csv" | "xlsx" | "xls";
 
 /**  Why a cell could not be read (DEC-504 Q12). */
-export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable";
+export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable" | 
+/**  The row comes after other titles than the file's, so its amount isn't read (DEC-541). */
+"other_table";
 
 export type ImportIssueDto = {
 	code: ImportIssueCode,
@@ -1165,6 +1169,11 @@ export type ImportPreviewRowDto = {
 	amount: MoneyDto | null,
 	category: string | null,
 	issues: ImportIssueDto[],
+	/**
+	 *  It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
+	 *  DEC-543).
+	 */
+	isSkipped: boolean,
 };
 
 /**

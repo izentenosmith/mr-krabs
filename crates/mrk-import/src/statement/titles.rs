@@ -108,9 +108,9 @@ pub(super) fn head(
         titles,
         lines: first.chain(others.map(|l| (l.number, l.texts()))).collect(),
         rows: complete.map_or_else(Vec::new, |mapping| {
-            rows::of_lines(grid, &mapping, currency)
-                .take_while(|r| r.line <= last)
-                .collect()
+            let mut rows = rows::shown(grid, &mapping, currency);
+            rows.truncate(rows.partition_point(|r| r.line <= last));
+            rows
         }),
     })
 }

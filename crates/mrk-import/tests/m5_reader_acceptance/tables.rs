@@ -233,15 +233,19 @@ fn ac13_the_rows_of_another_table_are_bad_rows() {
         ..file.suggest().unwrap()
     };
     let head = file.head(&whole, Currency::CLP, 21, &mut Spent::default());
-    let unmarked = |rows: Vec<StatementRow>| -> Vec<StatementRow> {
-        let row = |r| StatementRow {
-            is_skipped: false,
-            ..r
-        };
-        rows.into_iter().map(row).collect()
+    assert!(head.unwrap().rows == statement.rows);
+    // As far as it shows, and with nothing skipped while no date is read.
+    let head = |draft: &MappingDraft, last| {
+        let head = file.head(draft, Currency::CLP, last, &mut Spent::default());
+        let rows = head.unwrap().rows.into_iter();
+        rows.map(|r| (r.line, r.is_skipped)).collect::<Vec<_>>()
     };
-    // But the closing lines, which are told only at the end.
-    assert!(unmarked(head.unwrap().rows) == unmarked(statement.rows));
+    assert_eq!(head(&whole, 4), [(2, false), (3, false), (4, true)]);
+    let unread = MappingDraft {
+        date_format: Some(DateFormat::YearMonthDay),
+        ..whole.clone()
+    };
+    assert_eq!(head(&unread, 3), [(2, false), (3, false)]);
 }
 
 #[test]

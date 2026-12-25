@@ -129,6 +129,7 @@ fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
         amount: row.amount.map(MoneyDto::from_money),
         category: row.category,
         issues: row.issues.into_iter().map(issue_dto).collect(),
+        is_skipped: row.is_skipped,
     }
 }
 

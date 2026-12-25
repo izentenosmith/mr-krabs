@@ -36,27 +36,44 @@ pub(super) fn read(
         let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
         return Err(without_dates(below.filter_map(|l| l.cell(mapping.date))).into());
     }
-    // Another table's rows wait for the user, wherever they are (DEC-543).
-    let is_own = |r: &StatementRow| !r.issues.iter().any(is_of_other_table);
-    let last = below.iter().rposition(|r| r.date.is_some() && is_own(r));
-    let (movements, after) = below.split_at_mut(last.map_or(0, |last| last + 1));
-    let mut is_dated_after = false;
-    for row in after.iter_mut().filter(|r| is_own(r)) {
-        row.is_skipped = true;
-        // A movement whose date can't be read may be the last one; a total has no digit there.
-        is_dated_after |= row.amount.is_some() && row.issues.iter().any(is_unreadable_date);
-    }
+    let (movements, after) = mark_closing_lines(below);
+    // A movement whose date can't be read may be the last one; a total has no digit there.
+    let is_undated =
+        |r: &StatementRow| r.amount.is_some() && r.issues.iter().any(is_unreadable_date);
     // Any of the others may be the last one too.
-    let is_whole =
-        above.is_empty() && !is_dated_after && movements.iter().chain(&*after).all(is_own);
+    let is_whole = above.is_empty()
+        && !after.iter().any(is_undated)
+        && movements.iter().chain(after).all(is_own);
     Ok(Statement {
         closing_balance: closing_balance(movements).filter(|_| is_whole),
         rows,
     })
 }
 
-fn is_of_other_table(issue: &CellIssue) -> bool {
-    issue.code == IssueCode::OtherTable
+/// The rows of the file, as [`read`] gives them, for a mapping that may not suit it yet.
+pub(super) fn shown(grid: &Grid, mapping: &Mapping, currency: Currency) -> Vec<StatementRow> {
+    let mut rows: Vec<_> = of_lines(grid, mapping, currency).collect();
+    let above = rows.partition_point(|r| r.line <= mapping.header_row);
+    if rows[above..].iter().any(|r| r.date.is_some()) {
+        mark_closing_lines(&mut rows[above..]);
+    }
+    rows
+}
+
+/// Those after the last movement arrive skipped (DEC-519), apart from another table's, which wait
+/// for the user wherever they are (DEC-543). Gives the rows up to that movement, and the rest.
+fn mark_closing_lines(below: &mut [StatementRow]) -> (&[StatementRow], &[StatementRow]) {
+    let last = below.iter().rposition(|r| r.date.is_some() && is_own(r));
+    let (movements, after) = below.split_at_mut(last.map_or(0, |last| last + 1));
+    for row in after.iter_mut().filter(|r| is_own(r)) {
+        row.is_skipped = true;
+    }
+    (movements, after)
+}
+
+/// Whether it is of the file's own table.
+fn is_own(row: &StatementRow) -> bool {
+    !row.issues.iter().any(|i| i.code == IssueCode::OtherTable)
 }
 
 /// The lines that are rows: all below the titles and, above them, those that may be movements
@@ -89,7 +106,7 @@ fn amount_cells<'a>(line: &'a Line, mapping: &Mapping) -> impl Iterator<Item = &
 
 /// Every row. Below other titles they are of another table, until the file's own come again:
 /// nothing says that a column holds the same there (DEC-541).
-pub(super) fn of_lines<'a>(
+fn of_lines<'a>(
     grid: &'a Grid,
     mapping: &'a Mapping,
     currency: Currency,

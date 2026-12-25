@@ -62,7 +62,7 @@ For a file that no saved format recognises, the reader suggests the date, descri
 
 - **Date format:** suggested when one reads more of the file's dates than any other. When two read as many and differ in some date, such as `11/05/2026`, it is left empty and the user chooses. Dates that Excel holds as dates never ask.
 - **Date:** the column titled `Fecha` or `Date` when it has something in it; otherwise the one with the most dates.
-- **Titles:** the ones with the most movements below them, so a summary with its own titles and a date doesn't take their place. The same titles again, as in another page, count together, and the first of them are used, so a first section whose dates can't be read shows as bad rows.
+- **Titles:** the ones with the most movements below them, so a summary with its own titles and a date doesn't take their place. The same titles again, as in another page, count together, and the first of them are used, so a first section whose dates can't be read shows as bad rows. With other titles, its rows arrive skipped instead, still visible.
 
 How the lines around the movements are read, with a saved format too *(DEC-541, DEC-543)*:
 

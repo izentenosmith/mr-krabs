@@ -284,6 +284,9 @@ pub struct ImportPreviewRowDto {
     pub amount: Option<MoneyDto>,
     pub category: Option<String>,
     pub issues: Vec<ImportIssueDto>,
+    /// It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
+    /// DEC-543).
+    pub is_skipped: bool,
 }
 
 /// Why a cell could not be read (DEC-504 Q12).
