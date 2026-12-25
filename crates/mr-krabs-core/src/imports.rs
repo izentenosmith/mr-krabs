@@ -161,11 +161,13 @@ impl App {
     pub fn import_detect(&self, input: ImportDetectInput) -> Result<ImportDetectDto, ApiError> {
         command("import_detect", || {
             let run = self.imports.begin(ImportStep::Reading, None);
-            let file = open_import_file(&input.path)?;
+            let file = open_import_file(&input.path);
+            // Before its reason: a cancel that was accepted ends as one.
             run.advance(0)?;
+            let file = file?;
             // Without a date anywhere, no columns would give a row.
             let suggested = file.suggest().filter(|s| s.date.is_some());
-            let mapping = suggested.ok_or_else(|| refused(Refusal::NoRows))?;
+            let mapping = suggested.ok_or_else(|| file.without_dates())?;
             let currency = self.household_currency()?;
             if let Some(complete) = mapping.complete() {
                 file.read(&complete, currency, &run)?;
@@ -237,13 +239,21 @@ impl App {
         input: ImportProfileSaveInput,
     ) -> Result<ImportProfileDto, ApiError> {
         command("import_profile_save", || {
-            let saved = input.id.as_deref().map(|id| self.live_profile(id));
-            let saved = saved.transpose()?;
+            let saved = match &input.id {
+                Some(id) => Some(self.live_profile(id)?),
+                None => self.unreadable_profile(&input.name)?,
+            };
             let mut f = Fields::default();
             let is_new = saved.is_none();
+            if input.mapping.is_some() && saved.as_ref().is_some_and(|p| p.parser_kind != "mapping")
+            {
+                f.add("mapping", "notAllowed");
+            }
             let mut row = self.new_profile(&mut f, saved, &input.name, input.scope)?;
             match (&input.mapping, &input.path) {
-                (None, _) if is_new => f.add("mapping", "required"),
+                (None, path) if input.id.is_none() || path.is_some() => {
+                    f.add("mapping", "required")
+                }
                 (Some(_), None) => f.add("path", "required"),
                 _ => {}
             }

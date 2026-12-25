@@ -1020,7 +1020,9 @@ export type ImportDroppedField = "choice" | "split" |
 "account" | "category" | "cash_price" | "interest_category" | "first_due_month";
 
 /**  The field a failed cell was for. */
-export type ImportField = "date" | "description" | "amount" | "installment";
+export type ImportField = "date" | "description" | "amount" | "installment" | 
+/**  Only a formula without a result. */
+"category";
 
 export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
 

@@ -3,6 +3,8 @@
 //!
 //! No path, name or content of a file goes into a log or an error.
 
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -11,7 +13,9 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{self as read, ReadError, Refusal, SourceFile, Spent, Statement};
+use mrk_import::statement::{
+    self as read, Misfit, ReadError, Refusal, SourceFile, Spent, Statement,
+};
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 use serde::{Deserialize, Serialize};
@@ -137,6 +141,10 @@ impl ImportFile {
         self.source.suggest()
     }
 
+    pub(crate) fn without_dates(&self) -> ApiError {
+        refused(self.source.without_dates())
+    }
+
     /// Reports each row with `run.advance(rows)`, so a cancel ends it with `IMPORT_CANCELLED`.
     /// The caller begins the run and moves it on.
     pub(crate) fn read(
@@ -207,13 +215,18 @@ impl ImportFile {
         {
             return refuse("mapping.sheet", "notFound");
         }
-        let titles = self
-            .source
-            .titles(&mapping_of(mapping), &mut Spent::default())
-            .map_err(refused)?;
-        if mapping.header_row > 0 && titles.iter().all(Option::is_none) {
-            return refuse("mapping.headerRow", "invalid");
+        let (columns, spent) = (mapping_of(mapping), &mut Spent::default());
+        // A movement's texts would be kept as titles, and shared with the format.
+        match self.source.misfit(&columns, spent).map_err(refused)? {
+            None => {}
+            Some(Misfit::HeaderRow) => return refuse("mapping.headerRow", "invalid"),
+            Some(Misfit::Column(column)) => {
+                let mut fields = columns_of(mapping).into_iter();
+                let field = fields.find(|(_, c)| *c == column).map(|(field, _)| field);
+                return refuse(field.unwrap_or("mapping"), "notFound");
+            }
         }
+        let titles = self.source.titles(&columns, spent).map_err(refused)?;
         let stored = Stored {
             mapping: mapping.clone(),
             titles,
@@ -236,6 +249,19 @@ impl App {
         rows.into_iter()
             .find(|p| p.id == id)
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no format {id}")))
+    }
+
+    /// The format with this name that can't be read back. No list shows it, so a new one takes its
+    /// place: two live ones can't have one name.
+    pub(crate) fn unreadable_profile(
+        &self,
+        name: &str,
+    ) -> Result<Option<ImportProfileRow>, ApiError> {
+        let key = normalize_name(name);
+        let rows = self.store.import_profiles()?;
+        Ok(rows.into_iter().find(|p| {
+            p.parser_kind == "mapping" && normalize_name(&p.name) == key && stored(p).is_none()
+        }))
     }
 
     /// `saved`, or a new one, with this name and scope. No two live ones have the same name,
@@ -285,6 +311,17 @@ pub(crate) fn check_mapping(f: &mut Fields, mapping: &ColumnMapping) {
             _ => {}
         }
     }
+    let mut used = Vec::new();
+    for (field, column) in columns_of(mapping) {
+        if used.contains(&column) {
+            f.add(field, "duplicate");
+        }
+        used.push(column);
+    }
+}
+
+/// The columns a mapping uses, each with its field.
+fn columns_of(mapping: &ColumnMapping) -> Vec<(&'static str, u32)> {
     let (first, second) = match mapping.amount {
         AmountColumns::Single { column, .. } => (("mapping.amount.column", Some(column)), None),
         AmountColumns::DebitCredit {
@@ -292,31 +329,23 @@ pub(crate) fn check_mapping(f: &mut Fields, mapping: &ColumnMapping) {
             credit_column,
         } => (
             ("mapping.amount.debitColumn", Some(debit_column)),
-            Some(("mapping.amount.creditColumn", Some(credit_column))),
+            Some(credit_column),
         ),
     };
-    let mut used = Vec::new();
-    for (field, column) in [
+    let columns = [
         ("mapping.dateColumn", Some(mapping.date_column)),
         (
             "mapping.descriptionColumn",
             Some(mapping.description_column),
         ),
         first,
-    ]
-    .into_iter()
-    .chain(second)
-    .chain([
+        ("mapping.amount.creditColumn", second),
         ("mapping.categoryColumn", mapping.category_column),
         ("mapping.installmentColumn", mapping.installment_column),
         ("mapping.balanceColumn", mapping.balance_column),
-    ]) {
-        let Some(column) = column else { continue };
-        if used.contains(&column) {
-            f.add(field, "duplicate");
-        }
-        used.push(column);
-    }
+    ];
+    let given = columns.into_iter();
+    given.filter_map(|(field, c)| Some((field, c?))).collect()
 }
 
 // ───────────────────────── wire types ⇄ the reader's ─────────────────────────

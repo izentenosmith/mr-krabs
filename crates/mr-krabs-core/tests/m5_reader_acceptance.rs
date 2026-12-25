@@ -182,6 +182,72 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
             json!([3, "2026-11-02", "Tienda Inventada", "-150000", "USD"]),
         ]
     );
+    for missing in ["dateColumn", "descriptionColumn", "amount"] {
+        let mut mapping = small_mapping();
+        mapping[missing] = Value::Null;
+        let without = preview(&mapping, None);
+        assert_eq!(without["lines"], lines, "{missing}");
+        assert_eq!(without["rows"], json!([]), "{missing}");
+    }
+
+    // Each kind of issue, with the cell it is about.
+    let bad = "Fecha;Detalle;Cargo;Abono;Cuota\n03-nov-2026;Uno;10;;\n;Dos;10;;\n\
+               03/11/2026;Tres;diez;;\n04/11/2026;Cuatro;;once;\n05/11/2026;Cinco;;;\n\
+               06/11/2026;Seis;10;20;\n07/11/2026;Siete;10;;tres\n";
+    let path = env.write("malas.csv", bad.as_bytes());
+    let mut mapping = small_mapping();
+    mapping["amount"] = json!({ "type": "debit_credit", "debitColumn": 2, "creditColumn": 3 });
+    mapping["installmentColumn"] = json!(4);
+    let issue = |code: &str, field: &str, cell: Value, is_charge: Value| {
+        json!({ "code": code, "field": field, "cell": cell, "isCharge": is_charge,
+                "isCorrected": false })
+    };
+    let none = Value::Null;
+    let input = json!({ "path": path, "mapping": mapping });
+    let shown = env.ok("import_preview", json!({ "input": input }));
+    let issues: Vec<Value> = (shown["rows"].as_array().unwrap().iter())
+        .map(|r| r["issues"].clone())
+        .collect();
+    assert_eq!(
+        issues,
+        [
+            json!([issue(
+                "date_unreadable",
+                "date",
+                json!("03-nov-2026"),
+                none.clone()
+            )]),
+            json!([issue("date_missing", "date", none.clone(), none.clone())]),
+            json!([issue(
+                "amount_unreadable",
+                "amount",
+                json!("diez"),
+                json!(true)
+            )]),
+            json!([issue(
+                "amount_unreadable",
+                "amount",
+                json!("once"),
+                json!(false)
+            )]),
+            json!([issue(
+                "amount_missing",
+                "amount",
+                none.clone(),
+                none.clone()
+            )]),
+            json!([
+                issue("both_amounts", "amount", json!("10"), json!(true)),
+                issue("both_amounts", "amount", json!("20"), json!(false))
+            ]),
+            json!([issue(
+                "installment_unreadable",
+                "installment",
+                json!("tres"),
+                none
+            )]),
+        ]
+    );
     // From line 1 to 20 lines after the titles.
     let row = "01/11/2026;Tienda Ficticia;-990\n";
     let long = format!("Cuenta;000-1\n\n\nFecha;Detalle;Monto\n{}", row.repeat(40));
@@ -195,14 +261,6 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
         let lines = preview["lines"].as_array().unwrap();
         assert_eq!((&lines[0]["line"], lines.len()), (&json!(1), 24));
         assert_eq!(preview["rows"].as_array().unwrap().len(), 20);
-    }
-
-    for missing in ["dateColumn", "descriptionColumn", "amount"] {
-        let mut mapping = small_mapping();
-        mapping[missing] = Value::Null;
-        let without = preview(&mapping, None);
-        assert_eq!(without["lines"], lines, "{missing}");
-        assert_eq!(without["rows"], json!([]), "{missing}");
     }
 }
 
@@ -337,6 +395,16 @@ fn ac28_the_formats_that_fit_come_with_their_last_use() {
         "2026-12-04T10:00:00Z",
         SMALL_SHA256,
     );
+    // A review of another file.
+    batch(
+        &env,
+        "b0",
+        &old,
+        &first,
+        "staged",
+        "2026-09-04T10:00:00Z",
+        "06",
+    );
     let detected = env.detect(&path);
     assert_eq!(
         used(&detected),
@@ -411,6 +479,17 @@ fn ac29_a_format_is_created_edited_and_kept() {
     );
     assert_eq!(formats(&env.detect(&xls)), [card]);
 
+    // One that can't be read back is not listed, and a new one takes its name.
+    env.saved("Dañado", "device", &csv);
+    env.run("UPDATE import_profile SET mapping_json = '{' WHERE name = 'Dañado'");
+    assert_eq!(listed(&mut env).len(), 2);
+    let input = json!({ "name": "danado", "scope": "device" });
+    let e = env.save(input).unwrap_err();
+    assert_eq!(e.fields.unwrap()["mapping"], "errors.field.required");
+    let mended = env.saved("danado", "device", &csv);
+    assert_eq!(listed(&mut env).len(), 3);
+    env.ok("import_profile_delete", json!({ "id": mended }));
+
     // Other columns, with the file they are for.
     let other = env.write("otro.csv", SMALL.replace("Detalle", "Glosa").as_bytes());
     let mut mapping = small_mapping();
@@ -434,6 +513,16 @@ fn ac30_a_format_that_does_not_hold_is_refused_on_its_field() {
     let with = |field: &str, value: Value| {
         let mut input = good.clone();
         *input.pointer_mut(field).unwrap() = value;
+        input
+    };
+    let xls = env.fixture("card-sections-xls");
+    let xls_mapping = env.detect(&xls)["mapping"].clone();
+    let mut no_sheet = xls_mapping.clone();
+    no_sheet["sheet"] = json!("Hoja9");
+    let for_xls = |mapping: Value| {
+        let mut input = good.clone();
+        input["path"] = json!(xls);
+        input["mapping"] = mapping;
         input
     };
     let mut no_file = good.clone();
@@ -467,6 +556,38 @@ fn ac30_a_format_that_does_not_hold_is_refused_on_its_field() {
             "mapping.delimiter",
             "required",
         ),
+        (
+            with("/mapping/headerRow", json!(2)),
+            "mapping.headerRow",
+            "invalid",
+        ),
+        (
+            with("/mapping/headerRow", json!(9)),
+            "mapping.headerRow",
+            "invalid",
+        ),
+        (
+            with("/mapping/headerRow", json!(0)),
+            "mapping.headerRow",
+            "invalid",
+        ),
+        (
+            with("/mapping/amount/column", json!(3)),
+            "mapping.amount.column",
+            "notFound",
+        ),
+        (
+            with("/mapping/balanceColumn", json!(99)),
+            "mapping.balanceColumn",
+            "notFound",
+        ),
+        (for_xls(small_mapping()), "mapping.format", "notAllowed"),
+        (for_xls(no_sheet), "mapping.sheet", "notFound"),
+        (
+            json!({ "id": id, "name": "Cuenta", "scope": "device", "path": path }),
+            "mapping",
+            "required",
+        ),
         (no_file, "path", "required"),
         (edit_without_file, "path", "required"),
         (no_columns, "mapping", "required"),
@@ -483,6 +604,14 @@ fn ac30_a_format_that_does_not_hold_is_refused_on_its_field() {
     let input = json!({ "id": unknown, "name": "Otra", "scope": "device" });
     assert_eq!(env.save(input).unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(env.writes(), writes, "a refused one wrote something");
+    // The household workbook's has no columns.
+    env.run(&format!(
+        "UPDATE import_profile SET parser_kind = 'workbook', format = 'xlsx' WHERE id = '{id}'"
+    ));
+    let mut workbook = good.clone();
+    workbook["id"] = json!(id);
+    let e = env.save(workbook).unwrap_err();
+    assert_eq!(e.fields.unwrap()["mapping"], "errors.field.notAllowed");
     // The one they all start from is good.
     env.save(good).unwrap();
 }
@@ -514,6 +643,14 @@ fn ac31_deleting_a_format_takes_its_names_and_leaves_its_imports() {
          INSERT INTO import_batch (id,profile_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
              VALUES ('b','{mac}','x.csv','00','mapping','committed','2026-12-01T10:00:00Z',0,'');"
     ));
+    // All of it or nothing.
+    let before = env.writes();
+    env.run("ALTER TABLE import_category_mapping RENAME TO elsewhere");
+    env.call("import_profile_delete", json!({ "id": mac }))
+        .unwrap_err();
+    env.run("ALTER TABLE elsewhere RENAME TO import_category_mapping");
+    assert_eq!(env.writes(), before);
+    assert_eq!(formats(&env.detect(&path)).len(), 2);
     env.ok("import_profile_delete", json!({ "id": mac }));
     let left = env.ok("import_profile_list", json!({}));
     assert_eq!(
@@ -559,8 +696,20 @@ fn ac32_a_refused_file_says_its_reason_on_the_wire() {
         ("password-xls", "password"),
         ("text-named-xls", "typeMismatch"),
         ("xls-named-csv", "typeMismatch"),
+        ("page-named-xls", "typeMismatch"),
     ] {
         cases.push((env.fixture(name), reason));
+    }
+    let wide = format!("{SMALL}03/11/2026;Tienda Ficticia;-1{}x\n", ";".repeat(300));
+    for (name, content, reason) in [
+        (
+            "viejo.xls",
+            &b"\x09\x04\x06\x00\x00\x00\x10\x00\x00\x00"[..],
+            "oldExcel",
+        ),
+        ("ancho.csv", wide.as_bytes(), "notATable"),
+    ] {
+        cases.push((env.write(name, content), reason));
     }
     let writes = env.writes();
     for (path, reason) in cases {
@@ -582,6 +731,11 @@ fn ac32_a_refused_file_says_its_reason_on_the_wire() {
             );
         }
     }
+    // Without a date nor a title for it, no column can be suggested.
+    let path = env.write("fechas.csv", b"03-nov-2026;Tienda Ficticia;-990\n");
+    let detected = env.call("import_detect", json!({ "input": { "path": path } }));
+    let fields = detected.unwrap_err().fields.unwrap();
+    assert_eq!(fields["file"], "errors.import.noDates");
     assert_eq!(env.writes(), writes);
 }
 
@@ -612,6 +766,37 @@ fn ac33_a_cancelled_detection_writes_nothing() {
     assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
     assert!(control.progress().is_none());
     assert_eq!(env.writes(), writes);
+    // In the middle of its rows, which it counts and tells every hundred.
+    let rows = "01/11/2026;Tienda Ficticia;-990\n".repeat(500);
+    let long = env.write(
+        "largo.csv",
+        format!("Fecha;Detalle;Monto\n{rows}").as_bytes(),
+    );
+    let counted = Arc::new(Mutex::new(Vec::new()));
+    let (stop, count) = (control.clone(), Arc::clone(&counted));
+    control.on_progress(move |p| {
+        if let Some(p) = p {
+            count.lock().unwrap().push(p.done);
+            if p.done >= 200 {
+                stop.cancel();
+            }
+        }
+    });
+    let stopped = env.call("import_detect", json!({ "input": { "path": long } }));
+    assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
+    let counted = counted.lock().unwrap().clone();
+    assert_eq!(counted, [0, 100, 200]);
+    assert_eq!(env.writes(), writes);
+    // Whatever the file is.
+    let damaged = env.fixture("truncated-xls");
+    let stop = control.clone();
+    control.on_progress(move |p| {
+        if p.is_some() {
+            stop.cancel();
+        }
+    });
+    let stopped = env.call("import_detect", json!({ "input": { "path": damaged } }));
+    assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
     // The next one doesn't inherit it.
     control.on_progress(|_| ());
     env.detect(&path);
@@ -643,14 +828,31 @@ fn ac23_the_commands_log_nothing_of_a_file() {
     tracing::subscriber::with_default(subscriber, || {
         for name in ["account-csv", "card-xlsx", "card-sections-xls"] {
             let path = env.fixture(name);
-            env.saved(&format!("Formato {name}"), "household", &path);
+            let id = env.saved(&format!("Formato {name}"), "household", &path);
+            let mapping = env.detect(&path)["mapping"].clone();
+            let input = json!({ "path": path, "mapping": mapping });
+            env.ok("import_preview", json!({ "input": input }));
+            env.ok("import_profile_list", json!({}));
+            let same = json!({ "id": id, "name": "Formato otro", "scope": "device" });
+            env.save(same).unwrap();
+            env.ok("import_profile_delete", json!({ "id": id }));
         }
+        let path = env.fixture("bad-rows-csv");
+        env.detect(&path);
         let path = env.fixture("truncated-xls");
         env.call("import_detect", json!({ "input": { "path": path } }))
             .unwrap_err();
     });
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert!(log.contains("import_detect"), "nothing was logged");
+    for command in [
+        "import_detect",
+        "import_preview",
+        "import_profile_list",
+        "import_profile_save",
+        "import_profile_delete",
+    ] {
+        assert!(log.contains(command), "{command} logged nothing");
+    }
     let folder = env.dir.to_str().unwrap();
     for word in [
         folder,
@@ -666,11 +868,10 @@ fn ac23_the_commands_log_nothing_of_a_file() {
     }
 }
 
-/// A new bank's `.xls` is matched and saved, and next month's is recognised and read.
-/// Criterion 34. Built only with `--release`: a debug time says nothing. `import_detect` opens,
-/// hashes, suggests and reads, so it takes longer than reading a statement alone.
-#[cfg(not(debug_assertions))]
+/// Criterion 34. A debug time says nothing. `import_detect` opens, hashes, suggests and reads, so
+/// it takes longer than reading a statement alone.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
 fn ac34_a_file_is_read_within_a_quarter_of_the_time_budget() {
     use mrk_fixtures::sized;
     use std::time::Instant;
@@ -692,6 +893,7 @@ fn ac34_a_file_is_read_within_a_quarter_of_the_time_budget() {
     }
 }
 
+/// A new bank's `.xls` is matched and saved, and next month's is recognised and read.
 #[test]
 fn journey_a_new_bank_is_mapped_once_and_recognised_the_next_month() {
     let mut env = Env::new("journey");
@@ -714,7 +916,8 @@ fn journey_a_new_bank_is_mapped_once_and_recognised_the_next_month() {
     let input = json!({ "path": path, "mapping": detected["profiles"][0]["mapping"] });
     let preview = env.ok("import_preview", json!({ "input": input }));
     let rows = preview["rows"].as_array().unwrap();
-    assert!(!rows.is_empty());
+    // Its closing lines too.
+    assert_eq!(rows.len(), next.rows.len());
     for (row, wanted) in rows.iter().zip(&next.rows) {
         assert_eq!(row["line"], wanted.row);
         assert_eq!(row["description"], wanted.text);
