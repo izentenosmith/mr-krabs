@@ -61,7 +61,7 @@ impl App {
         let mut lines = self.lines_under_review(&accounts)?;
         let keys: Vec<String> = line_identities(&lines)
             .iter()
-            .map(|identity| Uuid::new_v5(&LINE_NAMESPACE, identity.as_bytes()).to_string())
+            .map(|identity| line_key(identity))
             .collect();
         let earlier = self.earlier_results(&keys)?;
         for (line, key) in lines.iter_mut().zip(&keys) {
@@ -277,9 +277,13 @@ impl App {
         let is_app_owned = |id: &str| accounts.get(id).is_some_and(|a| a.is_app_owned);
         let mut out = Vec::with_capacity(ids.len());
         for e in self.store.entries_of(&ids)? {
+            // As with the lines: one that can't be read doesn't stop the rest.
+            let Ok(date) = e.entry_date.parse() else {
+                continue;
+            };
             let legs = legs.remove(&e.id).unwrap_or_default();
             let mut entry = RecordedEntry {
-                date: date(&e.entry_date)?,
+                date,
                 entry_type: entry_type(&e.kind)?,
                 sides: Vec::new(),
                 categories: Vec::new(),
@@ -322,6 +326,10 @@ impl App {
         }
         Ok(out)
     }
+}
+
+fn line_key(identity: &str) -> String {
+    Uuid::new_v5(&LINE_NAMESPACE, identity.as_bytes()).to_string()
 }
 
 fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiError> {
@@ -390,8 +398,17 @@ fn entry_type(kind: &str) -> Result<EntryType, ApiError> {
     })
 }
 
-/// A stored date. The error doesn't repeat it.
-fn date(text: &str) -> Result<Date, ApiError> {
-    text.parse()
-        .map_err(|_| ApiError::internal("a stored date is not a civil date"))
+#[cfg(test)]
+mod tests {
+    use super::line_key;
+
+    /// F56: keys are stored, so a change here would make every imported line look new. What goes
+    /// into them is fixed in `mrk-domain`'s `f56_…`.
+    #[test]
+    fn a_line_always_has_the_same_key() {
+        let bank = line_key("1|checking|2026-11-10|-800|CLP|0/0||bus ficticio");
+        assert_eq!(bank, "ce1ca27d-6161-5d13-ad04-b6b0751274f5");
+        let workbook = line_key("2|checking|2026-11-10|-800|CLP|0/0|expense 3:luz|nota");
+        assert_eq!(workbook, "b92cd309-e574-55a1-8f27-5f5b0c81a66c");
+    }
 }

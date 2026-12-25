@@ -20,6 +20,7 @@ pub struct StagedLineRow {
     pub batch_account_id: Option<String>,
     /// With `sheet_part`, a workbook row's label.
     pub source_category: Option<String>,
+    /// Every workbook row has one, empty if it doesn't say, and no other row does.
     pub sheet_part: Option<String>,
     pub category_id: Option<String>,
     pub category_source: Option<String>,
@@ -71,7 +72,9 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT r.id, r.batch_id, r.row_no, r.txn_date, ifnull(r.description, ''), \
                     r.amount_minor, r.currency_code, r.account_id, b.account_id, \
-                    r.source_category, r.sheet_part, r.category_id, r.category_source, \
+                    r.source_category, \
+                    CASE WHEN l.workbook_year IS NOT NULL THEN ifnull(r.sheet_part, '') END, \
+                    r.category_id, r.category_source, \
                     r.installment_no, r.installment_total, r.decision, r.decided_by, \
                     r.matched_entry_id, r.paired_row_id, r.installment_id, r.recurring_rule_id \
              FROM import_batch b \

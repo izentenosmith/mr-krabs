@@ -1982,3 +1982,26 @@ fn f55_smaller_rules_have_a_test_each() {
     let m = run(lines, (0..20).map(saved).collect());
     assert_eq!(m["savings-1"].candidates.len(), 20);
 }
+
+/// Keys made from these are stored: a change would make every imported line look new.
+#[test]
+fn f56_what_identifies_a_line_never_changes() {
+    let bus = |row| line(CHECKING, row, 10, " BUS  Ficticio", -800);
+    let power = |row| Line {
+        text: "Nota".into(),
+        label: Some(SheetLabel {
+            part: "expense".into(),
+            name: "Luz".into(),
+        }),
+        ..bus(row)
+    };
+    assert_eq!(
+        line_identities(&[bus(1), power(2), power(3), cuota_line(4, 2, 6, "SOFÁ")]),
+        [
+            "1|checking|2026-11-10|-800|CLP|0/0||bus ficticio",
+            "1|checking|2026-11-10|-800|CLP|0/0|expense 3:luz|nota",
+            "2|checking|2026-11-10|-800|CLP|0/0|expense 3:luz|nota",
+            "1|card|2026-11-05|-5000|CLP|2/6||sofa",
+        ]
+    );
+}

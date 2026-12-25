@@ -84,6 +84,8 @@ In detail:
 | Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
 | Fits an unpaid recurring item | Record it and mark the item paid |
 
+A purchase recorded by hand as one expense, not in cuotas, is not recognised yet: its first cuota is proposed as a new purchase, which would count it twice *(DEC-529: to be shown, leaving the line to the user)*.
+
 **Which purchase a cuota is of (DEC-523).** A line marked 01/01 is not one: it is an ordinary purchase *(DEC-525)*. One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
 
 **Which recurring item a line pays (DEC-523).** Only a line that is nothing else. It has the item's account, direction and currency, and a date from 2 days before the item's date to 2 days after its window. An item with an exact amount needs that amount; one with a range, a tolerance or no amount needs an accepted amount and a word shared with its name or description. The category is not compared. It is always a proposal the user sees.

@@ -634,6 +634,75 @@ fn a_workbook_takes_part_only_with_what_it_will_import() {
     assert_eq!(m.candidates[0].taken, None);
 }
 
+/// F49: the row's own account, then its label's; and a label is its workbook, part and name.
+#[test]
+fn a_row_finds_its_own_label_and_its_account_counts_first() {
+    let env = Env::new("labels");
+    let (checking, savings) = (&env.accounts["checking"], &env.accounts["savings"]);
+    let row = |batch: &str, part: &str, minor| {
+        let row = env.put(batch, "card", "2026-11-10", "LUZ", minor);
+        env.set(
+            &row,
+            &format!("sheet_part = '{part}', source_category = 'Luz'"),
+        );
+        row
+    };
+    let bill = row("book", "expense", -1_000);
+    let moved = row("book", "expense", -2_000);
+    let left_out = row("book", "savings", -3_000);
+    let other = row("other", "expense", -4_000);
+    env.set(&moved, &format!("account_id = '{savings}'"));
+    env.sql(&format!(
+        "UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1; \
+         INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,account_id) VALUES \
+             ('book','luz','expense','Luz','expense','{checking}'), \
+             ('book','luz','savings','Luz','skip',NULL), \
+             ('other','luz','expense','Luz','expense','{savings}');"
+    ));
+    env.record("bill", "checking", "2026-11-10", "Luz", -1_000);
+    env.record("moved", "savings", "2026-11-10", "Luz", -2_000);
+    env.record("other", "savings", "2026-11-10", "Luz", -4_000);
+    let matches = env.matches();
+    assert_eq!(matches[&bill].proposal, merge("bill"));
+    assert_eq!(matches[&moved].proposal, merge("moved"));
+    assert_eq!(matches[&other].proposal, merge("other"));
+    assert!(!matches.contains_key(&left_out));
+}
+
+/// F52: what makes a row a workbook's is its file, at both ends.
+#[test]
+fn a_workbooks_row_is_one_also_without_its_part_of_the_sheet() {
+    let env = Env::new("kind");
+    env.record("e", "checking", "2026-11-10", "Bus", -5_000);
+    let first = env.put("book", "checking", "2026-11-10", "BUS", -5_000);
+    let account = &env.accounts["checking"];
+    env.set(
+        &first,
+        &format!(
+            "account_id = '{account}', decision = 'create', decided_by = 'user', \
+             matched_entry_id = 'e'"
+        ),
+    );
+    env.set_status("book", "committed");
+    let next = env.put("again", "checking", "2026-11-10", "METRO", -5_000);
+    env.sql("UPDATE import_batch_local SET workbook_year = 2026, is_prepared = 1");
+    let m = &env.matches()[&next];
+    assert_eq!(m.candidates[0].taken, Some(TakenBy::EarlierImport));
+    assert_eq!(m.proposal, CHOOSE);
+}
+
+/// F53: damaged data beside the lines stops nothing.
+#[test]
+fn a_recorded_date_that_cannot_be_read_leaves_only_its_transaction_out() {
+    let env = Env::new("bad-entry");
+    env.record("good", "checking", "2026-02-28", "Bus", -5_000);
+    env.record("bad", "checking", "2026-02-30", "Bus", -5_000);
+    let row = env.put("file", "checking", "2026-02-28", "BUS", -5_000);
+    env.put("file", "checking", "2026-03-02", "PAN", -900);
+    let m = &env.matches()[&row];
+    assert_eq!((m.candidates.len(), m.proposal.clone()), (1, merge("good")));
+}
+
 /// N-525: a savings label makes its rows transfers, so only what is recorded is offered.
 #[test]
 fn a_workbooks_savings_row_is_only_compared_with_what_is_recorded() {
@@ -796,6 +865,13 @@ fn a_line_repeated_after_a_workbook_is_not_merged_into_the_first_one() {
     assert_eq!(matches[&second].proposal, CHOOSE);
     let taken = Some(TakenBy::EarlierImport);
     assert_eq!(matches[&second].candidates[0].taken, taken);
+    // Brought back, the first one still leaves it used: the workbook's row stands for it.
+    env.set(&first, "decision = 'create', decided_by = 'user'");
+    let m = &env.matches()[&second];
+    assert_eq!(
+        (m.proposal.clone(), &m.candidates[0].taken),
+        (CHOOSE, &taken)
+    );
     // Another kind of file isn't concerned: it is free for a bank's line (DEC-526).
     let bank = env.put("bank", "checking", "2026-11-10", "BUS", -5_000);
     assert_eq!(env.matches()[&bank].proposal, merge("e"));
@@ -1347,6 +1423,30 @@ fn time_of_matching_against_20_000_transactions() {
                  WHERE id LIKE 'am%' AND account_id IS NOT NULL; \
              COMMIT;"
         ));
+        // One line in twenty is a deposit whose other side is the next line, one is like an item,
+        // and one in four is a workbook's.
+        let savings = &env.accounts["savings"];
+        env.sql(&format!(
+            "BEGIN; \
+             UPDATE import_row SET account_id = '{savings}', description = 'TRASPASO', \
+                 amount_minor = 1000 + ((row_no + 1) * 7919) % 1000, \
+                 txn_date = date('2026-01-01', '+' || ((row_no + 2) % 365) || ' days') \
+                 WHERE batch_id = 'b' AND row_no % 20 = 5; \
+             UPDATE import_row SET description = 'CUENTA ' || (1 + row_no % 50), \
+                 amount_minor = -500000 - row_no WHERE batch_id = 'b' AND row_no % 20 = 9; \
+             INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,\
+                 created_at,hlc,hlc_device) VALUES ('w','{checking}','w','w','mapping','staged',\
+                 '2026-12-01',0,''); \
+             INSERT INTO import_batch_local (batch_id,workbook_year,is_prepared) \
+                 VALUES ('w',2026,1); \
+             INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind) \
+                 SELECT 'w', 'etiqueta ' || i, 'expense', 'Etiqueta ' || i, 'expense' \
+                 FROM n WHERE i < 40; \
+             UPDATE import_row SET batch_id = 'w', sheet_part = 'expense', \
+                 source_category = 'Etiqueta ' || (row_no % 40) \
+                 WHERE batch_id = 'b' AND row_no % 4 = 3; \
+             COMMIT;"
+        ));
         // And a line as old as the first of them.
         if is_dearest {
             env.set("r3", "txn_date = '2017-01-05'");
@@ -1382,12 +1482,20 @@ fn time_of_matching_against_20_000_transactions() {
         };
         println!(
             "{rows} rows, dearest {is_dearest}: median {:?}, worst {:?}; {} skipped, {} cuotas, \
-             {} merged",
+             {} merged, {} transfers, {} waiting, {} with an item",
             times[2],
             times[4],
             count(|p| *p == Proposal::Skip),
             count(|p| matches!(p, Proposal::InstallmentKnown { .. })),
             count(|p| matches!(p, Proposal::Merge { .. })),
+            count(|p| matches!(p, Proposal::Transfer { .. })),
+            count(|p| matches!(p, Proposal::Pending(_))),
+            count(|p| matches!(
+                p,
+                Proposal::Create {
+                    recurring_rule_id: Some(_)
+                }
+            )),
         );
     }
 }
