@@ -11,9 +11,7 @@ use mrk_domain::rules::{
 };
 use mrk_domain::{CategoryTree, normalize_name, rules};
 use mrk_money::Money;
-use mrk_store::{
-    AccountRow, LabelAccountRow, ReviewRow, RuleActionRow, RuleConditionRow, RuleRow, Write,
-};
+use mrk_store::{LabelAccountRow, ReviewRow, RuleActionRow, RuleConditionRow, RuleRow, Write};
 
 use crate::api::{
     CategorySource, Locale, MoneyDto, MoneyInput, RuleActionDto, RuleActionInput, RuleConditionDto,
@@ -66,15 +64,11 @@ impl Categories {
         self.income.get(id).copied()
     }
 
-    pub(crate) fn is_archived(&self, id: &str) -> bool {
-        self.tree.archived_in_effect(id)
-    }
-
     /// Why a rule or a remembered name can't point to `id`, as an `errors.field` reason.
     pub(crate) fn refusal(&self, id: &str) -> Option<&'static str> {
         match self.is_income(id) {
             None => Some("notFound"),
-            Some(_) if self.is_archived(id) => Some("archived"),
+            Some(_) if self.tree.archived_in_effect(id) => Some("archived"),
             Some(_) => None,
         }
     }
@@ -332,12 +326,7 @@ impl App {
         } else if input.conditions.len() > CONDITIONS_MAX {
             f.add("conditions", "tooLong");
         }
-        let accounts: BTreeMap<String, AccountRow> = self
-            .store
-            .accounts()?
-            .into_iter()
-            .map(|a| (a.id.clone(), a))
-            .collect();
+        let accounts = self.accounts_by_id()?;
         let account_refusal = |id: &String| match accounts.get(id) {
             None => Some("notFound"),
             Some(a) if a.is_archived => Some("archived"),
