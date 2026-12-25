@@ -246,6 +246,75 @@ fn ac11_cargo_and_abono_both_filled_are_two_issues() {
     );
 }
 
+/// Each row's amount, and what is wrong with it.
+fn cargo_and_abono(
+    rows: &str,
+) -> Vec<(Option<i64>, Vec<(IssueCode, Option<String>, Option<bool>)>)> {
+    let (debit, credit) = (2, 3);
+    let two = Mapping {
+        amount: AmountColumns::DebitCredit { debit, credit },
+        ..simple(ChargeSign::Negative)
+    };
+    let statement = read_csv(&format!("Fecha;Detalle;Cargo;Abono\n{rows}"), &two);
+    let rows = statement.rows.into_iter().map(|row| {
+        let issues = row.issues.into_iter();
+        let issues = issues.map(|i| (i.code, i.cell, i.is_charge)).collect();
+        (row.amount.map(|m| m.minor), issues)
+    });
+    rows.collect()
+}
+
+#[test]
+fn ac11_a_zero_beside_an_amount_is_an_empty_cell() {
+    let rows = cargo_and_abono(
+        "01/11/2026;Tienda Ficticia;990;0\n\
+         02/11/2026;Abono Ficticio;0;1.500\n\
+         03/11/2026;Tienda Inventada;0;0\n\
+         04/11/2026;Tienda Inventada;0;\n\
+         05/11/2026;Tienda Inventada;;-0\n\
+         06/11/2026;Tienda Inventada;0;s/i\n",
+    );
+    let missing = || (None, vec![(IssueCode::AmountMissing, None, None)]);
+    let unreadable = (IssueCode::AmountUnreadable, Some("s/i".into()), Some(false));
+    assert_eq!(
+        rows,
+        [
+            (Some(-990), vec![]),
+            (Some(1_500), vec![]),
+            missing(),
+            missing(),
+            missing(),
+            (None, vec![unreadable]),
+        ]
+    );
+}
+
+#[test]
+fn ac12_a_minus_in_cargo_is_money_out_and_in_abono_is_asked() {
+    let rows = cargo_and_abono(
+        "01/11/2026;Tienda Ficticia;-990;\n\
+         02/11/2026;Tienda Ficticia;990;\n\
+         03/11/2026;Abono Ficticio;;-1.500\n\
+         04/11/2026;Abono Ficticio;;1.500\n\
+         05/11/2026;Tienda Ficticia;-700;0\n",
+    );
+    let asked = (
+        IssueCode::AmountUnreadable,
+        Some("-1.500".into()),
+        Some(false),
+    );
+    assert_eq!(
+        rows,
+        [
+            (Some(-990), vec![]),
+            (Some(-990), vec![]),
+            (None, vec![asked]),
+            (Some(1_500), vec![]),
+            (Some(-700), vec![]),
+        ]
+    );
+}
+
 #[test]
 fn ac13_what_follows_the_last_date_is_a_closing_line() {
     for name in ["account-cargo-abono-csv", "last-date-unreadable-csv"] {

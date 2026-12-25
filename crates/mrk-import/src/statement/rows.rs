@@ -94,7 +94,7 @@ pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> Stateme
     }
 }
 
-impl Reading<'_> {
+impl<'a> Reading<'a> {
     fn issue(
         &mut self,
         code: IssueCode,
@@ -170,6 +170,15 @@ impl Reading<'_> {
         amount
     }
 
+    /// Of cargo and abono, the unused one may be written as a zero (DEC-533).
+    fn filled(&self, column: u32) -> Option<&'a Cell> {
+        let is_zero = |cell: &Cell| {
+            let amount = cells::amount(cell, self.mapping.decimal, self.currency);
+            amount.is_some_and(|a| a.minor == 0)
+        };
+        self.line.cell(column).filter(|cell| !is_zero(cell))
+    }
+
     fn missing(&mut self) -> Option<Money> {
         self.issue(IssueCode::AmountMissing, Field::Amount, None, None);
         None
@@ -187,7 +196,8 @@ impl Reading<'_> {
     }
 
     fn two(&mut self, debit: u32, credit: u32) -> Option<Money> {
-        let (cell, is_charge) = match (self.line.cell(debit), self.line.cell(credit)) {
+        let (debit, credit) = (self.filled(debit), self.filled(credit));
+        let (cell, is_charge) = match (debit, credit) {
             (None, None) => return self.missing(),
             (Some(cell), None) => (cell, true),
             (None, Some(cell)) => (cell, false),
@@ -204,16 +214,15 @@ impl Reading<'_> {
             }
         };
         let written = self.amount(cell, Some(is_charge))?;
-        if written.minor < 0 {
-            // What a sign means in these columns is asked in Q-m5-reader-4: nothing is guessed.
-            let code = IssueCode::AmountUnreadable;
-            self.issue(code, Field::Amount, Some(cell), Some(is_charge));
-            return None;
-        }
-        if is_charge {
-            negated(written)
-        } else {
-            Some(written)
+        match (is_charge, written.minor < 0) {
+            // Some files write a charge with its minus.
+            (true, true) | (false, false) => Some(written),
+            (true, false) => negated(written),
+            (false, true) => {
+                let code = IssueCode::AmountUnreadable;
+                self.issue(code, Field::Amount, Some(cell), Some(is_charge));
+                None
+            }
         }
     }
 }
