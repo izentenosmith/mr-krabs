@@ -1,13 +1,18 @@
 //! XLSX: a zip of XML parts, checked whole before the library reads any.
 
-use std::io::{Cursor, Read};
+use std::io::{BufRead, BufReader, Cursor, Read};
 
 use calamine::{DataRef, Reader, Xlsx};
+use quick_xml::Reader as XmlReader;
+use quick_xml::events::Event;
 use zip::ZipArchive;
 
 use super::grid::{Builder, Cell, Grid};
 use super::spreadsheet::{Opened, container, date, is_zip, worksheets};
-use super::{DateFormat, MAX_UNPACKED_BYTES, Refusal, Spent, cells};
+use super::{
+    DateFormat, MAX_OTHER_BYTES, MAX_STYLE_BYTES, MAX_UNPACKED_BYTES, OVERLOADED, Refusal, Spent,
+    cells,
+};
 
 const BUFFER: usize = 64 * 1024;
 /// How much XML may be gone through to find the first sheet that isn't empty. Many sheets can
@@ -61,16 +66,20 @@ impl Book {
 }
 
 /// Unpacks every part to its end, which also checks its size and its checksum (N-520), and gives
-/// back the size of the largest.
+/// back the size of the largest. Then counts what the library will keep of the styles.
 fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
     let damaged = |_| Refusal::Damaged;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(damaged)?;
     let mut buffer = vec![0; BUFFER];
-    let mut largest = 0;
+    let (mut largest, mut others) = (0, 0);
+    let mut styles = Vec::new();
     for index in 0..archive.len() {
         let mut part = archive.by_index(index).map_err(damaged)?;
-        let name = part.name().map_err(damaged)?.to_ascii_lowercase();
-        let is_xml = name.ends_with(".xml") || name.ends_with(".rels");
+        let name = looked_up(part.name_raw());
+        let is_xml = name.ends_with(b".xml") || name.ends_with(b".rels");
+        if name.ends_with(b"styles.xml") {
+            styles.push(index);
+        }
         let mut doctype = Doctype::default();
         let mut size = 0;
         loop {
@@ -88,8 +97,56 @@ fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
             }
         }
         largest = largest.max(size);
+        let is_sheet = name.windows(11).any(|w| w == b"worksheets/");
+        if !is_sheet && !name.ends_with(b"sharedstrings.xml") {
+            others += size;
+            if others > MAX_OTHER_BYTES {
+                return Err(OVERLOADED);
+            }
+        }
+    }
+    for index in styles {
+        let part = archive.by_index(index).map_err(damaged)?;
+        count_styles(BufReader::new(part), spent)?;
     }
     Ok(largest)
+}
+
+/// A part's name as the library compares it.
+fn looked_up(name: &[u8]) -> Vec<u8> {
+    let name = name.to_ascii_lowercase().into_iter();
+    name.map(|b| if b == b'\\' { b'/' } else { b }).collect()
+}
+
+/// The library builds each `<xf>` a style of its own, with a copy of a font's name and of a number
+/// format's code. Both come from attributes, so neither is longer than the longest tag before it.
+fn count_styles(part: impl BufRead, spent: &mut Spent) -> Result<(), Refusal> {
+    const STYLE: u64 = 300;
+    let mut xml = XmlReader::from_reader(part);
+    // As the library sets it.
+    let config = xml.config_mut();
+    config.check_end_names = false;
+    config.expand_empty_elements = true;
+    let mut buffer = Vec::new();
+    // The first tag holds the namespaces and no name to copy.
+    let mut longest = None;
+    loop {
+        buffer.clear();
+        match xml.read_event_into(&mut buffer) {
+            Ok(Event::Start(tag)) => {
+                if tag.local_name().as_ref() == "xf" {
+                    spent.style_bytes += STYLE + 2 * longest.unwrap_or(0);
+                    if spent.style_bytes > MAX_STYLE_BYTES {
+                        return Err(OVERLOADED);
+                    }
+                }
+                longest = Some(longest.map_or(0, |longest: u64| longest.max(tag.len() as u64)));
+            }
+            Ok(Event::Eof) => return Ok(()),
+            Ok(_) => {}
+            Err(_) => return Err(Refusal::Damaged),
+        }
+    }
 }
 
 /// Looks for a `<!DOCTYPE`, which no spreadsheet has, over pieces of a part.

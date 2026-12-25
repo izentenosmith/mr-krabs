@@ -1,0 +1,171 @@
+//! The library builds a whole style for each `<xf>` of an XLSX, with a copy of its font's name and
+//! of its number format, so a file of 2 KB could take all the memory (N-535).
+
+use std::io::{Cursor, Read, Write};
+
+use mrk_import::statement::*;
+use pretty_assertions::assert_eq;
+
+use crate::support::*;
+
+const STYLES: &str = "xl/styles.xml";
+/// As long as [`STYLES`]: put in its place once the archive is made.
+const STAND_IN: &str = "xl/st-in-.xml";
+
+/// `account.xlsx` with other parts, each under its name, in place of its styles.
+fn with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
+    let original = fixture("account-xlsx").bytes();
+    let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for index in 0..archive.len() {
+        let mut part = archive.by_index(index).unwrap();
+        let name = part.name().unwrap().into_owned();
+        if name != STYLES {
+            let mut content = Vec::new();
+            part.read_to_end(&mut content).unwrap();
+            out.start_file(name, options).unwrap();
+            out.write_all(&content).unwrap();
+        }
+    }
+    for (name, content) in parts {
+        out.start_file(*name, options).unwrap();
+        out.write_all(content.as_bytes()).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// Names a part as an ordinary writer refuses to.
+fn renamed(mut file: Vec<u8>, name: &str) -> Vec<u8> {
+    assert_eq!(name.len(), STAND_IN.len());
+    let mut found = 0;
+    for at in 0..=file.len() - name.len() {
+        if file[at..].starts_with(STAND_IN.as_bytes()) {
+            file[at..at + name.len()].copy_from_slice(name.as_bytes());
+            found += 1;
+        }
+    }
+    assert_eq!(found, 2, "once in the file and once in its directory");
+    file
+}
+
+fn original_styles() -> String {
+    let original = fixture("account-xlsx").bytes();
+    let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
+    let mut styles = String::new();
+    let mut part = archive.by_name(STYLES).unwrap();
+    part.read_to_string(&mut styles).unwrap();
+    styles
+}
+
+fn style_sheet(fonts: &str, styles: &str) -> String {
+    format!(
+        "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <fonts>{fonts}</fonts><cellXfs>{styles}</cellXfs></styleSheet>"
+    )
+}
+
+fn many_styles() -> String {
+    style_sheet("", &"<xf/>".repeat(1_000_000))
+}
+
+/// The marks inside the name would end the tag for a reader that doesn't know of quotes.
+fn long_font_name() -> String {
+    let font = format!(
+        "<!-- ' --><font><name val=\"{}\"/></font>",
+        "n>".repeat(25_000)
+    );
+    style_sheet(&font, &"<xf fontId=\"0\"/>".repeat(10_000))
+}
+
+fn open_xlsx(bytes: &[u8]) -> (Option<Refusal>, Spent) {
+    let mut spent = Spent::default();
+    let refusal = open_bytes(bytes, "xlsx", &mut spent).err();
+    (refusal, spent)
+}
+
+fn assert_stopped(file: &[u8], what: &str) {
+    let (refusal, spent) = open_xlsx(file);
+    assert_eq!(refusal, Some(Refusal::Damaged), "{what}");
+    // One style more at the most.
+    let most = MAX_STYLE_BYTES + 200_000;
+    assert!(
+        (MAX_STYLE_BYTES..most).contains(&spent.style_bytes),
+        "{what}: {spent:?}"
+    );
+    assert_eq!(spent.cells, 0, "{what}: no sheet was read");
+}
+
+#[test]
+fn ac20_a_million_empty_styles_are_not_kept() {
+    let file = with_parts(&[(STYLES, &many_styles())]);
+    assert!(file.len() < 100_000, "{} bytes", file.len());
+    assert_stopped(&file, "a million styles");
+}
+
+#[test]
+fn ac20_a_long_font_name_is_not_copied_into_every_style() {
+    let file = with_parts(&[(STYLES, &long_font_name())]);
+    assert!(file.len() < 100_000, "{} bytes", file.len());
+    assert_stopped(&file, "a long font name");
+}
+
+#[test]
+fn ac20_the_styles_counted_are_the_ones_the_library_opens() {
+    let (hostile, good) = (long_font_name(), original_styles());
+    for name in ["xl/Styles.XML", "XL/STYLES.xml"] {
+        assert_stopped(&with_parts(&[(name, &hostile)]), name);
+        assert_stopped(&with_parts(&[(name, &hostile), (STYLES, &good)]), name);
+        assert_stopped(&with_parts(&[(STYLES, &good), (name, &hostile)]), name);
+    }
+    let backslash = with_parts(&[(STAND_IN, &hostile)]);
+    assert_stopped(&renamed(backslash, "xl\\styles.xml"), "a backslash");
+
+    // Twice the very same name is refused whichever comes first: if the count passes, the library
+    // doesn't open it.
+    for parts in [
+        [(STYLES, &good), (STAND_IN, &hostile)],
+        [(STAND_IN, &hostile), (STYLES, &good)],
+        [(STAND_IN, &good), (STYLES, &good)],
+    ] {
+        let parts = parts.map(|(name, content)| (name, content.as_str()));
+        let (refusal, spent) = open_xlsx(&renamed(with_parts(&parts), STYLES));
+        assert_eq!((refusal, spent.cells), (Some(Refusal::Damaged), 0));
+    }
+}
+
+#[test]
+fn ac20_a_file_with_65_000_ordinary_styles_is_read() {
+    let account = fixture("account-xlsx");
+    let style = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" \
+                 applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>";
+    let end = "</cellXfs>";
+    let styles = original_styles();
+    assert_eq!(styles.matches(end).count(), 1);
+    let styles = styles.replace(end, &(style.repeat(65_000) + end));
+    let layout = layout(&account);
+    let file = with_parts(&[(STYLES, &styles)]);
+    let statement = read(&file, "xlsx", &mapping(layout), layout.currency).unwrap();
+    assert_eq!(seen(&statement), expected(&account));
+}
+
+#[test]
+fn ac18_what_is_neither_sheets_nor_shared_texts_has_its_own_limit() {
+    let styles = original_styles();
+    let with_spaces = |spaces: usize| {
+        let padding = " ".repeat(spaces);
+        with_parts(&[(STYLES, &styles), ("docProps/more.xml", &padding)])
+    };
+    let mut archive = zip::ZipArchive::new(Cursor::new(with_spaces(0))).unwrap();
+    let others: u64 = (0..archive.len())
+        .map(|index| {
+            let part = archive.by_index(index).unwrap();
+            let name = part.name().unwrap().into_owned();
+            let is_sheet = name.contains("worksheets/") || name.ends_with("sharedStrings.xml");
+            if is_sheet { 0 } else { part.size() }
+        })
+        .sum();
+    let room = usize::try_from(MAX_OTHER_BYTES - others).unwrap();
+    assert_eq!(open_xlsx(&with_spaces(room)).0, None);
+    assert_eq!(open_xlsx(&with_spaces(room + 1)).0, Some(Refusal::Damaged));
+}

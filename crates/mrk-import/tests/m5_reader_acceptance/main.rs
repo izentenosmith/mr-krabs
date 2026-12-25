@@ -2,6 +2,7 @@
 //! plan, through `mrk_import::statement` and the generator's files.
 
 mod privacy;
+mod styles;
 mod support;
 
 use std::io::{Cursor, Read, Write};
