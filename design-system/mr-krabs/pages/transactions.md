@@ -6,6 +6,8 @@
 > `feat/ui-cards-dialog` (DEC-105).
 > The M3 section (split editor, attribution, members) is *(proposed, DEC-203)*; its builder is
 > U2 `feat/ui-split-editor` (DEC-204).
+> The M9 section ("Exportar CSV…") is approved (M9/DEC-913); its builder is E1
+> `feat/csv-export`.
 
 Overrides and extends [MASTER.md](../MASTER.md) for the transactions page. Everything not
 stated here follows MASTER and the M1 transactions page as built.
@@ -651,6 +653,73 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   settlement rows (M9/DEC-903 Q8). Rows carry names and text markers, so no state is colour
   alone (MASTER §2).
 
+---
+
+# M9: "Exportar CSV…" (CSV export of the list)
+
+*(approved, M9/DEC-913)* — ruled by M9/DEC-902 Q5 (the file: `;`, UTF-8 BOM, ISO dates, signed
+amount with a decimal comma and no thousands separator, a currency column, one row per
+`tx_list` row under the list's filter, category as its path), M9/DEC-911 (the columns, M3's
+share columns included), M9/DEC-912 (text columns neutralised against formula injection).
+Data: `tx_export_csv {input: {query, path}}` → `{rows}` (the list's own `TxQuery` without
+`cursor`/`limit`) and the shell's save dialog (`dialog.saveFile`, capability
+`dialog:allow-save`). Rust formats and writes the file; TS sends the query and the path and
+shows the answer. Builder: E1 `feat/csv-export`. MASTER §7.3 applies by rule number.
+
+## Layout (page header row, MASTER §5.4)
+
+```
+Transacciones          [Todas las cuentas ▾] [Miembro: Todos ▾] [⤓ Exportar CSV…] [+ Nuevo]
+Filtrado por Comida · noviembre 2026 · Ana  [Quitar filtro]
+```
+
+- An `outline` button, default size (h-9), Lucide `Download` (16px, `aria-hidden`) + "Exportar CSV…". The ellipsis says a dialog follows.
+- It sits after the header's filters (the account select, then M3's "Miembro" select when there are two members) and before "Nuevo", which stays the page's single primary, last (§5.4). The gap is the header's existing `gap-3`. At 1024×700 the row holds title + two selects + this button + Nuevo in its 44px (checked in the browser pass; if it doesn't fit, that is a question, never a wrap).
+- There is no second toolbar and no menu: one control, which exports what the list shows.
+
+## What it exports
+
+The rows the list shows, **all** of them, not only the pages already loaded (M9/DEC-902 Q5): the current lens (Mío / Hogar / Todo, MASTER §5.1, sent as `view`) and every filter the list has (account, member, the drill-down's category and period). It is the same query the list sends, minus paging, read at click time. In Mío, shared rows carry "mi parte" as their own column, as the list shows it under the amount (columns: M9/DEC-911). The file name the save dialog proposes is `transacciones.csv` (en: `transactions.csv`), filtered to `*.csv`.
+
+## States
+
+| State | Looks | Does |
+|---|---|---|
+| Ready | as above | opens the native save dialog |
+| List loading, not available (`NOT_IMPLEMENTED`), failed with no rows, or empty ("Aún no hay transacciones", or M3's "No hay movimientos con este filtro.") | same button, `aria-disabled` (never native `disabled`, which drops focus; §5.4, R4), styled as the existing `LockedButton` (`aria-disabled:opacity-50`) | a click does nothing |
+| Exporting (after a path was picked) | label "Exportando…", icon unchanged (no spinner: the kit has none in buttons and MASTER adds none); `aria-disabled` + `aria-busy`; it keeps focus (R4) | further clicks do nothing (R5: one export at a time); the rest of the page stays usable |
+| Done | back to Ready | `toast.success` "Se exportaron {n} transacciones a {archivo}." Only the file name (last path segment), never the folder; `n` is Rust's `rows`, with a plural form for 1 |
+| Error | back to Ready | `toast.error` with the per-code copy (MASTER §7.2, action outside a form): `VALIDATION` on `path` → "No se pudo guardar el archivo. Elige otra carpeta o nombre."; any other code → the generic error copy |
+
+- A cancelled save dialog does nothing: no toast, and focus stays on the button.
+- An export with 0 rows can't start (empty state above), so no "0 transacciones" toast exists.
+
+## Focus
+
+- Before and after the dialog, focus stays on "Exportar CSV…": the native dialog returns it there, and no refetch follows an export (R6 has nothing to wait for).
+- In flight: focus stays on the button (R4).
+- R11: the button never disappears while it holds focus. If the page unmounts mid-export (sidebar navigation), the new page's focus rule applies (R13).
+
+## Scrolling
+
+Window scroll (R1), unchanged. The button adds no height: the header row is 44px.
+
+## Late results
+
+- **R7 (the origin is gone):** when the answer arrives after the user left Transacciones, the toast still shows (success or error), because the file was or wasn't written and the user needs to know. Focus does not move, and nothing else happens. This is the toast-only reading of R7: no input or dialog reopens.
+- **R9:** a lens switch or a filter change while an export is in flight doesn't affect it. The file holds the lens and filter at click time, and the toast's count says what was written. The button stays "Exportando…" across a lens switch (it isn't unmounted by one) and returns to Ready when the answer arrives.
+- Reads and writes never pause offline (M2/DEC-69). The export is local.
+
+## In the browser (devserver)
+
+The HTTP transport has no native save dialog. As with the rates import (`createPromptOpenFile`), the dev build prompts for a path on the devserver's machine, and an empty answer is a cancel. The flow is proven over HTTP and on the Mac (owner check #2).
+
+## Screen readers
+
+The button's name is its label. "Exportando…" with `aria-busy` is read on focus. The toast is announced by Sonner's live region as the page's other toasts are. No extra live region.
+
+---
+
 # M5: refunds ("Devolución")
 
 DEC-501 Q1, closing M2/X-30. Money that comes back on an expense category is a refund. It is worked out from the entry, not
@@ -709,6 +778,13 @@ Monto         [     12.000] CLP
 
 | Key | es-CL | en |
 |---|---|---|
+| button | Exportar CSV… | Export CSV… |
+| in flight | Exportando… | Exporting… |
+| done (one) | Se exportó 1 transacción a {archivo}. | Exported 1 transaction to {file}. |
+| done (other) | Se exportaron {n} transacciones a {archivo}. | Exported {n} transactions to {file}. |
+| unwritable / invalid path | No se pudo guardar el archivo. Elige otra carpeta o nombre. | The file couldn't be saved. Choose another folder or name. |
+| default file name | transacciones.csv | transactions.csv |
+| dialog filter name | CSV | CSV |
 | refund switch | Es una devolución | It is a refund |
 | refund hint | Te devolvieron dinero de un gasto: baja lo gastado en esa categoría. | You got money back from an expense: it lowers what you spent in that category. |
 | refund new | Nueva devolución | New refund |
@@ -720,6 +796,8 @@ Monto         [     12.000] CLP
 | refund recurring unnamed | un pago recurrente | a recurring payment |
 | refund cannot share | Una devolución no se comparte; apaga Compartir para guardar. | A refund can't be shared; turn Share off to save. |
 | refund category | Elige una categoría de gasto. | Choose an expense category. |
+
+Glossary: Export ⇄ Exportar (M9 design Records).
 
 ## Keyboard
 

@@ -306,6 +306,7 @@ export const esCL = {
     save: "Guardar",
     cancel: "Cancelar",
     archive: "Archivar",
+    unarchive: "Desarchivar",
     card: {
       section: "Tarjeta de crédito",
       limit: "Cupo total",
@@ -427,6 +428,16 @@ export const esCL = {
     myShare: "mi parte {{amount}}",
     title: "Transacciones",
     new: "Nuevo",
+    // pages/transactions.md "M9: Exportar CSV…" (M9/DEC-913)
+    export: {
+      button: "Exportar CSV…",
+      inFlight: "Exportando…",
+      done_one: "Se exportó {{count}} transacción a {{file}}.",
+      done_other: "Se exportaron {{count}} transacciones a {{file}}.",
+      unwritable: "No se pudo guardar el archivo. Elige otra carpeta o nombre.",
+      fileName: "transacciones.csv",
+      filterName: "CSV",
+    },
     filterLabel: "Filtrar por cuenta",
     allAccounts: "Todas las cuentas",
     // pages/transactions.md "The filter line" (DEC-61)
@@ -829,6 +840,7 @@ export const esCL = {
     windowDateAcross: "{{d1}} {{month1}}–{{d2}} {{month2}}",
     cardDue: "{{card}} — pago",
     installment: "{{purchase}} {{k}} de {{n}}",
+    inCardPayment: "Incluida en el pago de {{card}}.",
     more: "y {{n}} más",
     seeRecurring: "Ver recurrentes",
     empty: "Nada pendiente en los próximos {{n}} días.",
