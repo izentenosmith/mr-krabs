@@ -652,6 +652,31 @@ fn ac23_the_commands_log_nothing_of_a_file() {
 }
 
 /// A new bank's `.xls` is matched and saved, and next month's is recognised and read.
+/// Criterion 34. Built only with `--release`: a debug time says nothing. `import_detect` opens,
+/// hashes, suggests and reads, so it takes longer than reading a statement alone.
+#[cfg(not(debug_assertions))]
+#[test]
+fn ac34_a_file_is_read_within_a_quarter_of_the_time_budget() {
+    use mrk_fixtures::sized;
+    use std::time::Instant;
+
+    let mut env = Env::new("time");
+    for (rows, most) in [(500, 250), (20_000, 2_500)] {
+        for (name, file) in [
+            ("nov.csv", sized::csv_of_movements(SEED, rows)),
+            ("nov.xlsx", sized::xlsx_of_movements(SEED, rows)),
+            ("nov.xls", sized::xls_of_movements(SEED, rows)),
+        ] {
+            let path = env.write(name, &file.bytes);
+            let start = Instant::now();
+            env.detect(&path);
+            let took = start.elapsed().as_millis();
+            println!("{name}, {rows} rows: {took} ms");
+            assert!(took <= most, "{name}, {rows} rows: {took} ms");
+        }
+    }
+}
+
 #[test]
 fn journey_a_new_bank_is_mapped_once_and_recognised_the_next_month() {
     let mut env = Env::new("journey");
