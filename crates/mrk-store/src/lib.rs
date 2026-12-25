@@ -21,6 +21,7 @@ mod import_profiles;
 mod installments;
 mod recurring;
 mod reports;
+mod rules;
 mod shares;
 mod write;
 
@@ -33,6 +34,10 @@ pub use import_profiles::{ImportProfileRow, ProfileUseRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
+pub use rules::{
+    IgnoredSuggestionRow, ImportMappingRow, LabelAccountRow, ReviewRow, RuleActionRow,
+    RuleConditionRow, RuleRow,
+};
 pub use shares::ParticipantRow;
 pub use write::Write;
 

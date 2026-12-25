@@ -97,19 +97,38 @@ fn repo_file(path: &str) -> String {
 /// The commands that answer without the app: they read and stop a running import.
 const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
-/// What a command answers to its [`stub_calls`] arguments: one whose slice has landed is no stub,
-/// and there is no such file, path or id.
-fn answer(name: &str) -> Option<ErrorCode> {
-    match name {
-        "import_profile_list" => None,
-        "import_detect" | "import_preview" => Some(ErrorCode::ImportParse),
-        "import_profile_save" | "import_profile_delete" => Some(ErrorCode::Validation),
-        _ => Some(ErrorCode::NotImplemented),
-    }
+/// The commands whose slice has landed: `m5_reader_acceptance.rs` and `rules_commands.rs` prove
+/// what they do.
+const BUILT: [&str; 18] = [
+    "import_detect",
+    "import_preview",
+    "import_profile_list",
+    "import_profile_save",
+    "import_profile_delete",
+    "rule_list",
+    "rule_save",
+    "rule_move",
+    "rule_delete",
+    "rule_apply_preview",
+    "rule_apply",
+    "rule_propose",
+    "import_mapping_list",
+    "import_mapping_update",
+    "import_mapping_delete",
+    "suggestion_ignore",
+    "suggestion_ignored_list",
+    "suggestion_restore",
+];
+
+/// The calls that still answer `NOT_IMPLEMENTED`.
+fn stub_calls() -> Vec<(&'static str, Value)> {
+    let mut calls = m5_calls();
+    calls.retain(|(name, _)| !BUILT.contains(name));
+    calls
 }
 
-/// Documented arguments for every M5 command that needs the app (stubs until their slice).
-fn stub_calls() -> Vec<(&'static str, Value)> {
+/// Documented arguments for every M5 command that needs the app.
+fn m5_calls() -> Vec<(&'static str, Value)> {
     let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
     let mapping = json!({
         "format": "csv", "encoding": "windows1252", "delimiter": ";", "headerRow": 3,
@@ -245,19 +264,16 @@ fn import_list_is_catalogued_and_answers_not_implemented() {
 
 #[test]
 fn the_catalogue_gains_the_36_m5_commands_and_each_dispatches() {
-    let calls = stub_calls();
+    let calls = m5_calls();
     assert_eq!(calls.len() + WHILE_RUNNING.len(), 36);
     let mut app = App::open_in_memory().unwrap();
     for name in calls.iter().map(|(n, _)| *n).chain(WHILE_RUNNING) {
         let listed = COMMANDS.iter().filter(|c| **c == name).count();
         assert_eq!(listed, 1, "{name} in COMMANDS");
     }
-    for (name, args) in calls {
+    for (name, args) in stub_calls() {
         let r = dispatch(&mut app, name, args);
-        assert_eq!(code(&r), answer(name), "{name}: {r:?}");
-        if answer(name) != Some(ErrorCode::NotImplemented) {
-            continue;
-        }
+        assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
         // Its own stub, not another command's.
         let message = r.unwrap_err().message;
         assert_eq!(message.split(' ').next(), Some(name), "{message}");
@@ -300,7 +316,7 @@ fn m5_stubs_write_nothing_before_and_after_onboarding() {
         let before = db.contents();
         for (name, args) in stub_calls() {
             let r = dispatch(&mut app, name, args);
-            assert_eq!(code(&r), answer(name), "{name}: {r:?}");
+            assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
             assert_eq!(db.contents(), before, "{name} wrote");
         }
     }
@@ -317,7 +333,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
             "{name} {args}: {r:?}"
         );
     };
-    for (name, args) in stub_calls() {
+    for (name, args) in m5_calls() {
         let Some(key) = args.as_object().unwrap().keys().next().cloned() else {
             continue; // takes no arguments
         };
@@ -341,10 +357,10 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
             refused(name, extra);
         }
     }
-    // A card statement in a workbook sheet, and a rule used on the open review, are accepted
-    // shapes: past validation, they reach the stub, or the file that isn't there.
+    // A card statement in a workbook sheet is an accepted shape: past validation, it reaches the
+    // stub, or the file that isn't there.
     let with = |name: &str, pointer: &str, value: Value| {
-        let (_, mut args) = stub_calls().into_iter().find(|(n, _)| *n == name).unwrap();
+        let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         *args.pointer_mut(pointer).unwrap() = value;
         args
     };
@@ -354,14 +370,11 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         "amount": { "type": "single", "column": 2, "charges": "positive" },
         "decimalSeparator": ","
     });
-    let mut on_review = with("rule_save", "/input/name", json!("Súper"));
-    on_review["input"]["reviewId"] = json!("b");
     for (name, args) in [
         (
             "import_preview",
             with("import_preview", "/input/mapping", sheet),
         ),
-        ("rule_save", on_review),
         (
             "import_stage",
             json!({ "input": { "path": "/nonexistent/nov.csv", "accountId": "a",
@@ -377,13 +390,13 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
                 }),
             ),
         ),
-        (
-            "rule_propose",
-            json!({ "input": { "type": "entry", "entryId": "e" } }),
-        ),
     ] {
         let r = dispatch(&mut app, name, args);
-        assert_eq!(code(&r), answer(name), "{name}: {r:?}");
+        let stub_or_file = match name {
+            "import_preview" => ErrorCode::ImportParse,
+            _ => ErrorCode::NotImplemented,
+        };
+        assert_eq!(code(&r), Some(stub_or_file), "{name}: {r:?}");
     }
     let mut refused = |name: &str, args: Value| {
         let r = dispatch(&mut app, name, args.clone());
@@ -395,7 +408,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
     };
     // Inside the nested shapes too.
     let nested = |name: &str, pointer: &str| {
-        let (_, mut args) = stub_calls().into_iter().find(|(n, _)| *n == name).unwrap();
+        let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         args.pointer_mut(pointer).unwrap()["nope"] = json!(1);
         args
     };
@@ -427,7 +440,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
     }
     // A label is its name and its part of the sheet (DEC-511).
     for part in [None, Some(Value::Null), Some(json!("other"))] {
-        let (_, mut args) = stub_calls()
+        let (_, mut args) = m5_calls()
             .into_iter()
             .find(|(n, _)| *n == "import_workbook_update")
             .unwrap();
@@ -448,7 +461,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ("import_workbook_update", "/input", "months"),
         ("import_workbook_update", "/input", "budgets"),
     ] {
-        let (_, mut args) = stub_calls().into_iter().find(|(n, _)| *n == name).unwrap();
+        let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         args.pointer_mut(pointer).unwrap()[key] = Value::Null;
         refused(name, args);
     }
@@ -994,7 +1007,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         (
             "RuleProposalDto",
             vec![
-                "text: string",
+                "texts: string[]",
                 "categoryId: string | null",
                 "scope: ",
                 "isCovered: boolean",
@@ -1040,7 +1053,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
 fn the_desktop_shell_runs_m5_commands_off_the_main_thread_and_emits_progress() {
     let shell = repo_file("apps/desktop/src-tauri/src/lib.rs");
     let handlers = shell.split("generate_handler![").nth(1).unwrap();
-    for (name, args) in stub_calls() {
+    for (name, args) in m5_calls() {
         assert!(
             handlers.contains(&format!(" {name},")),
             "{name} is not registered"

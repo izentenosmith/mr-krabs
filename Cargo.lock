@@ -2565,6 +2565,7 @@ version = "0.1.0"
 dependencies = [
  "mrk-money",
  "proptest",
+ "regex",
  "thiserror 2.0.21",
 ]
 

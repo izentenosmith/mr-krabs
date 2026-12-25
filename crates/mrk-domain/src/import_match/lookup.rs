@@ -1,7 +1,7 @@
 //! What the matching rules look things up in: every list is indexed once, so a row never reads
 //! all the others.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use mrk_money::{CurrencyCode, Money};
 
@@ -9,8 +9,8 @@ use super::{
     AccountFacts, DUPLICATE_DAYS, FileKind, Held, Line, MAX_CANDIDATES, RecordedCuota,
     RecordedEntry, TRANSFER_DAYS, UnpaidItem,
 };
-use crate::category::normalize_name;
 use crate::recurring::Date;
+use crate::words::words;
 
 /// `(day, position)`, sorted: near dates are found without reading the rest.
 type Days = Vec<(i64, usize)>;
@@ -231,16 +231,6 @@ fn near(days: &Days, date: Date, within: i64) -> impl Iterator<Item = (i64, usiz
             .take_while(move |(d, _)| *d == day)
             .map(move |(_, i)| (offset.abs(), *i))
     })
-}
-
-/// The different words of a text, sorted: at least three characters and one letter each.
-fn words(text: &str) -> Vec<String> {
-    let text = normalize_name(text);
-    let words: BTreeSet<&str> = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 3 && w.chars().any(char::is_alphabetic))
-        .collect();
-    words.into_iter().map(str::to_owned).collect()
 }
 
 /// How many words two texts have in common.
