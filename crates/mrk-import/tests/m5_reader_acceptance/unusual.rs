@@ -354,6 +354,9 @@ fn ac01_the_closing_balance_is_the_last_one_in_time() {
     assert_eq!(closing(&[c, b, a]), Some(120));
     assert_eq!(closing(&[a, c, b]), None);
     assert_eq!(closing(&[a]), Some(90));
+    // A movement above the first date that can be read may be the last one.
+    assert_eq!(closing(&["05-dic-2026;Sueldo;50;120", b, a]), None);
+    assert_eq!(closing(&["Saldos en pesos", b, a]), Some(70));
     let [a, b, c] = [a, b, c].map(|line| format!("03{}", &line[2..]));
     assert_eq!(closing(&[&a, &b, &c]), Some(120));
     assert_eq!(closing(&[&c, &b, &a]), Some(120));
@@ -452,9 +455,17 @@ fn ac30_a_mapping_that_does_not_suit_the_file_says_where() {
     assert_eq!(says(&file, &wide), Some(Misfit::Column(3)));
     let last = Mapping {
         balance: Some(2),
-        ..good
+        ..good.clone()
     };
     assert_eq!(says(&file, &last), None);
+    // Dates that can be read, but no amount beside any of them.
+    let unread = "Fecha;Detalle;Monto\n03/12/2026;Tienda Ficticia;5990 pesos\nTotal;;5.990\n";
+    let unread = open_bytes(unread.as_bytes(), "csv", &mut Spent::default()).unwrap();
+    let mapping = Mapping {
+        header_row: 1,
+        ..good.clone()
+    };
+    assert_eq!(says(&unread, &mapping), Some(Misfit::Unread(2)));
     // A heading is not titles.
     let csv = "Banco Ficticio;000-1\n03/12/2026;Tienda Ficticia;-$ 5.990\n";
     let (file, untitled) = suggested(csv);

@@ -46,9 +46,12 @@ pub(super) fn read(
 /// The balance on the last movement in time: of its day, the last row, or the first when the newest
 /// come first. The movements of that day say which by their own sums, or else the other days do.
 fn closing_balance(rows: &[StatementRow]) -> Option<Money> {
-    // Without what is above the first movement.
     let first = rows.iter().position(|r| r.date.is_some())?;
-    let movements = &rows[first..];
+    let (above, movements) = rows.split_at(first);
+    // A movement whose date can't be read may be the last one.
+    if above.iter().any(|r| r.amount.is_some()) {
+        return None;
+    }
     let dates: Vec<Date> = movements.iter().filter_map(|r| r.date).collect();
     let is_oldest_first = dates.is_sorted();
     let is_newest_first = dates.is_sorted_by(|a, b| a >= b);
