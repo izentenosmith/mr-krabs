@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+encoding_rs.workspace = true
+rust_decimal.workspace = true
 mrk-domain.workspace = true
 mrk-money.workspace = true
 thiserror.workspace = true

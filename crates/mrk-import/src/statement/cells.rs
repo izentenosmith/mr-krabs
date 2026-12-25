@@ -1,0 +1,141 @@
+//! What one cell means: a date, an amount or a cuota.
+
+use mrk_domain::recurring::Date;
+use mrk_money::{Currency, Decimal, Money, parse_es_cl};
+use rust_decimal::RoundingStrategy;
+
+use super::DateFormat;
+use super::grid::Cell;
+
+/// What a spreadsheet shows of a number; the rest is noise of its calculations (DEC-516).
+const SIGNIFICANT_DIGITS: u32 = 15;
+
+pub(super) fn date(cell: &Cell, format: DateFormat) -> Option<Date> {
+    match cell {
+        Cell::Date(date) => Some(*date),
+        Cell::Text(text) => text_date(text, format),
+        Cell::Number(_) | Cell::NoResult => None,
+    }
+}
+
+/// With `/`, `-` or `.` between its parts; a time after it is ignored. Two digits of a year are
+/// of this century.
+fn text_date(text: &str, format: DateFormat) -> Option<Date> {
+    let day = text.trim().split([' ', '\u{A0}', 'T']).next()?;
+    let mut parts = day.split(['/', '-', '.']);
+    let [a, b, c] = [parts.next()?, parts.next()?, parts.next()?];
+    if parts.next().is_some() {
+        return None;
+    }
+    let (year, month, day) = match format {
+        DateFormat::DayMonthYear => (c, b, a),
+        DateFormat::MonthDayYear => (c, a, b),
+        DateFormat::YearMonthDay => (a, b, c),
+    };
+    let number = |text: &str, lengths: &[usize]| {
+        let is_number = lengths.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+        is_number.then(|| text.parse::<u32>().ok()).flatten()
+    };
+    let century = if year.len() == 2 { 2_000 } else { 0 };
+    let year = number(year, &[2, 4])? + century;
+    Date::new(year.into(), number(month, &[1, 2])?, number(day, &[1, 2])?)
+}
+
+/// A number cell is rounded to the currency; an amount in words of digits never is.
+pub(super) fn amount(cell: &Cell, decimal: char, currency: Currency) -> Option<Money> {
+    let minor = match cell {
+        Cell::Number(digits) => rounded(digits, currency)?,
+        Cell::Text(text) => text_amount(text, decimal, currency)?,
+        Cell::Date(_) | Cell::NoResult => return None,
+    };
+    Some(Money::new(minor, currency.code))
+}
+
+fn rounded(digits: &str, currency: Currency) -> Option<i64> {
+    let half_away = RoundingStrategy::MidpointAwayFromZero;
+    let shown = digits
+        .parse::<Decimal>()
+        .ok()?
+        .round_sf_with_strategy(SIGNIFICANT_DIGITS, half_away)?;
+    let decimals = u32::from(currency.minor_units);
+    let mut rounded = shown.round_dp_with_strategy(decimals, half_away);
+    rounded.rescale(decimals);
+    i64::try_from(rounded.mantissa()).ok()
+}
+
+fn text_amount(text: &str, decimal: char, currency: Currency) -> Option<i64> {
+    let text = text.trim().replace('\u{2212}', "-");
+    let text = text.strip_prefix('+').unwrap_or(&text);
+    let written: String = if decimal == '.' {
+        let swap = |c| match c {
+            '.' => ',',
+            ',' => '.',
+            other => other,
+        };
+        text.chars().map(swap).collect()
+    } else {
+        text.to_owned()
+    };
+    parse_es_cl(&written, currency).ok()
+}
+
+/// `3/12`, `03/12`, `Cuota 3/12` or `3 de 12`: which one, and of how many.
+pub(super) fn installment(text: &str) -> Option<(u8, u8)> {
+    let text = text.trim().to_lowercase();
+    let text = text.strip_prefix("cuotas").unwrap_or(&text);
+    let text = text.strip_prefix("cuota").unwrap_or(text);
+    let (number, of) = text.split_once('/').or_else(|| text.split_once(" de "))?;
+    let count = |text: &str| text.trim().parse::<u8>().ok();
+    let (number, of) = (count(number)?, count(of)?);
+    (1..=of).contains(&number).then_some((number, of))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_in_each_order_and_with_each_mark() {
+        use DateFormat::*;
+        let wanted = Date::new(2026, 12, 3);
+        for (text, format) in [
+            ("03/12/2026", DayMonthYear),
+            ("3-12-26", DayMonthYear),
+            (" 03.12.2026 10:15 ", DayMonthYear),
+            ("12/03/2026", MonthDayYear),
+            ("2026-12-03T10:15:00", YearMonthDay),
+        ] {
+            assert_eq!(text_date(text, format), wanted, "{text}");
+        }
+        for text in [
+            "",
+            "2026-12-03",
+            "31/02/2026",
+            "3/12",
+            "3/12/2026/1",
+            "+3/12/2026",
+            "a/b/c",
+        ] {
+            assert_eq!(text_date(text, DayMonthYear), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_number_too_large_or_too_small_is_not_an_amount_or_is_zero() {
+        let pesos = |digits: &str| rounded(digits, Currency::CLP);
+        assert_eq!(pesos(&format!("1{}", "0".repeat(300))), None);
+        assert_eq!(pesos("9223372036854775808000"), None);
+        assert_eq!(pesos("inf"), None);
+        assert_eq!(pesos("NaN"), None);
+        assert_eq!(pesos(&format!("0.{}1", "0".repeat(300))), Some(0));
+    }
+
+    #[test]
+    fn a_text_amount_keeps_its_sign() {
+        let dollars = |text: &str| text_amount(text, '.', Currency::USD);
+        assert_eq!(dollars("-1,234.56"), Some(-123_456));
+        assert_eq!(dollars("\u{2212}US$ 0.05"), Some(-5));
+        assert_eq!(dollars("+7"), Some(700));
+        assert_eq!(dollars("1.234,56"), None);
+    }
+}

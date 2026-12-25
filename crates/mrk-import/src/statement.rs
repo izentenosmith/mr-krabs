@@ -11,6 +11,13 @@ use std::ops::ControlFlow;
 use mrk_domain::recurring::Date;
 use mrk_money::{Currency, Money};
 
+use grid::Grid;
+
+mod cells;
+mod csv;
+mod grid;
+mod rows;
+
 /// Largest file, in bytes.
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// Most bytes a file may unpack to; also the most text its cells may add up to, since a small
@@ -229,16 +236,61 @@ pub struct Statement {
 /// A file that passed its first checks.
 pub struct SourceFile {
     format: FileFormat,
+    source: Source,
+    sheets: Vec<String>,
+    /// What [`open`] read already: a CSV as it seems to be written, or the first sheet with
+    /// something in it.
+    first: (View, Grid),
+}
+
+/// The file's content, to be read again in another way.
+enum Source {
+    Csv(Vec<u8>),
+}
+
+/// One way of reading a file into lines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Csv(TextEncoding, char),
 }
 
 /// Reads a file named with `extension` (`csv`, `txt`, `xlsx` or `xls`, in any case), taking no
 /// more from `source` than it takes to know that it is too large.
 pub fn open(
-    _source: &mut dyn Read,
-    _extension: &str,
-    _spent: &mut Spent,
+    source: &mut dyn Read,
+    extension: &str,
+    spent: &mut Spent,
 ) -> Result<SourceFile, Refusal> {
-    unimplemented!("opening a statement")
+    let mut bytes = Vec::new();
+    let taken = source.take(MAX_BYTES + 1).read_to_end(&mut bytes);
+    if taken.map_err(|_| Refusal::CannotOpen)? as u64 > MAX_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    match extension.to_ascii_lowercase().as_str() {
+        "csv" | "txt" => {
+            let (encoding, delimiter) = csv::detect(&bytes)?;
+            let view = View::Csv(encoding, delimiter);
+            let source = Source::Csv(bytes);
+            let grid = source.lines(view, spent)?;
+            Ok(SourceFile {
+                format: FileFormat::Csv,
+                source,
+                sheets: Vec::new(),
+                first: (view, grid),
+            })
+        }
+        _ => Err(Refusal::TypeMismatch),
+    }
+}
+
+impl Source {
+    fn lines(&self, view: View, spent: &mut Spent) -> Result<Grid, Refusal> {
+        match (self, view) {
+            (Self::Csv(bytes), View::Csv(encoding, delimiter)) => {
+                csv::lines(bytes, encoding, delimiter, spent)
+            }
+        }
+    }
 }
 
 impl SourceFile {
@@ -248,7 +300,7 @@ impl SourceFile {
 
     /// In the file's order; empty for a CSV.
     pub fn sheets(&self) -> &[String] {
-        unimplemented!("a statement's sheets")
+        &self.sheets
     }
 
     /// How to read it, from its content alone.
@@ -259,11 +311,25 @@ impl SourceFile {
     /// Reads every row, telling `on_row` how many there are so far; it can stop the reading.
     pub fn read(
         &self,
-        _mapping: &Mapping,
-        _currency: Currency,
-        _spent: &mut Spent,
-        _on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+        mapping: &Mapping,
+        currency: Currency,
+        spent: &mut Spent,
+        on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Statement, ReadError> {
-        unimplemented!("reading a statement")
+        let view = self.view(mapping);
+        let (first, grid) = &self.first;
+        if view == *first {
+            return rows::read(grid, mapping, currency, on_row);
+        }
+        let grid = self.source.lines(view, spent)?;
+        rows::read(&grid, mapping, currency, on_row)
+    }
+
+    fn view(&self, mapping: &Mapping) -> View {
+        let View::Csv(encoding, delimiter) = self.first.0;
+        View::Csv(
+            mapping.encoding.unwrap_or(encoding),
+            mapping.delimiter.unwrap_or(delimiter),
+        )
     }
 }

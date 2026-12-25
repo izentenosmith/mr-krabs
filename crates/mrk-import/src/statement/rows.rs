@@ -1,0 +1,224 @@
+//! Lines into rows, with the columns a [`Mapping`] says.
+
+use std::ops::ControlFlow;
+
+use mrk_domain::recurring::Date;
+use mrk_money::{Currency, Money};
+
+use super::cells;
+use super::grid::{Cell, Grid, Line};
+use super::{
+    AmountColumns, CellIssue, ChargeSign, Field, IssueCode, MAX_ROWS, Mapping, ReadError, Refusal,
+    Statement, StatementRow,
+};
+
+pub(super) fn read(
+    grid: &Grid,
+    mapping: &Mapping,
+    currency: Currency,
+    on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+) -> Result<Statement, ReadError> {
+    let mut rows = Vec::new();
+    let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
+    for (count, line) in (1..).zip(below) {
+        if count > MAX_ROWS {
+            return Err(Refusal::TooManyRows.into());
+        }
+        rows.push(row(line, mapping, currency));
+        if on_row(count).is_break() {
+            return Err(ReadError::Stopped);
+        }
+    }
+    let last = rows.iter().rposition(|r| r.date.is_some());
+    let Some(last) = last else {
+        return Err(Refusal::NoRows.into());
+    };
+    for row in &mut rows[last + 1..] {
+        row.is_closing_line = true;
+    }
+    Ok(Statement {
+        closing_balance: closing_balance(&rows[..=last]),
+        rows,
+    })
+}
+
+/// The balance on the last movement in time: the last row, or the first when the newest come
+/// first.
+fn closing_balance(movements: &[StatementRow]) -> Option<Money> {
+    let dates: Vec<Date> = movements.iter().filter_map(|r| r.date).collect();
+    if dates.is_sorted() {
+        movements.last()?.balance
+    } else if dates.is_sorted_by(|a, b| a >= b) {
+        movements.first()?.balance
+    } else {
+        None
+    }
+}
+
+/// A row being read, and what went wrong with it.
+struct Reading<'a> {
+    line: &'a Line,
+    mapping: &'a Mapping,
+    currency: Currency,
+    issues: Vec<CellIssue>,
+}
+
+fn row(line: &Line, mapping: &Mapping, currency: Currency) -> StatementRow {
+    let mut reading = Reading {
+        line,
+        mapping,
+        currency,
+        issues: Vec::new(),
+    };
+    let date = reading.date();
+    let description = reading.description();
+    let amount = match mapping.amount {
+        AmountColumns::Single { column, charges } => reading.single(column, charges),
+        AmountColumns::DebitCredit { debit, credit } => reading.two(debit, credit),
+    };
+    let installment = reading.installment();
+    let optional = |column: Option<u32>| column.and_then(|c| line.cell(c));
+    StatementRow {
+        line: line.number,
+        date,
+        description,
+        amount,
+        category: optional(mapping.category)
+            .map(Cell::text)
+            .filter(|text| !text.is_empty()),
+        installment,
+        balance: optional(mapping.balance)
+            .and_then(|cell| cells::amount(cell, mapping.decimal, currency)),
+        issues: reading.issues,
+        is_closing_line: false,
+    }
+}
+
+impl Reading<'_> {
+    fn issue(
+        &mut self,
+        code: IssueCode,
+        field: Field,
+        cell: Option<&Cell>,
+        is_charge: Option<bool>,
+    ) {
+        self.issues.push(CellIssue {
+            code,
+            field,
+            cell: cell.map(Cell::text).filter(|text| !text.is_empty()),
+            is_charge,
+        });
+    }
+
+    /// `unreadable`, unless the cell is a formula without a result.
+    fn unreadable(
+        &mut self,
+        unreadable: IssueCode,
+        field: Field,
+        cell: &Cell,
+        is_charge: Option<bool>,
+    ) {
+        let code = match cell {
+            Cell::NoResult => IssueCode::FormulaNoResult,
+            _ => unreadable,
+        };
+        self.issue(code, field, Some(cell), is_charge);
+    }
+
+    fn date(&mut self) -> Option<Date> {
+        let Some(cell) = self.line.cell(self.mapping.date) else {
+            self.issue(IssueCode::DateMissing, Field::Date, None, None);
+            return None;
+        };
+        let date = cells::date(cell, self.mapping.date_format);
+        if date.is_none() {
+            self.unreadable(IssueCode::DateUnreadable, Field::Date, cell, None);
+        }
+        date
+    }
+
+    fn description(&mut self) -> String {
+        let cell = self.line.cell(self.mapping.description);
+        if let Some(cell @ Cell::NoResult) = cell {
+            self.issue(
+                IssueCode::FormulaNoResult,
+                Field::Description,
+                Some(cell),
+                None,
+            );
+        }
+        cell.map(Cell::text).unwrap_or_default()
+    }
+
+    fn installment(&mut self) -> Option<(u8, u8)> {
+        let cell = self.line.cell(self.mapping.installment?)?;
+        let installment = cells::installment(&cell.text());
+        if installment.is_none() {
+            let code = IssueCode::InstallmentUnreadable;
+            self.unreadable(code, Field::Installment, cell, None);
+        }
+        installment
+    }
+
+    /// The amount as it is written. A cell that has none adds its issue.
+    fn amount(&mut self, cell: &Cell, is_charge: Option<bool>) -> Option<Money> {
+        let amount = cells::amount(cell, self.mapping.decimal, self.currency);
+        if amount.is_none() {
+            let code = IssueCode::AmountUnreadable;
+            self.unreadable(code, Field::Amount, cell, is_charge);
+        }
+        amount
+    }
+
+    fn missing(&mut self) -> Option<Money> {
+        self.issue(IssueCode::AmountMissing, Field::Amount, None, None);
+        None
+    }
+
+    fn single(&mut self, column: u32, charges: ChargeSign) -> Option<Money> {
+        let Some(cell) = self.line.cell(column) else {
+            return self.missing();
+        };
+        let written = self.amount(cell, None)?;
+        match charges {
+            ChargeSign::Negative => Some(written),
+            ChargeSign::Positive => negated(written),
+        }
+    }
+
+    fn two(&mut self, debit: u32, credit: u32) -> Option<Money> {
+        let (cell, is_charge) = match (self.line.cell(debit), self.line.cell(credit)) {
+            (None, None) => return self.missing(),
+            (Some(cell), None) => (cell, true),
+            (None, Some(cell)) => (cell, false),
+            (Some(debit), Some(credit)) => {
+                for (cell, is_charge) in [(debit, true), (credit, false)] {
+                    self.issue(
+                        IssueCode::BothAmounts,
+                        Field::Amount,
+                        Some(cell),
+                        Some(is_charge),
+                    );
+                }
+                return None;
+            }
+        };
+        let written = self.amount(cell, Some(is_charge))?;
+        if written.minor < 0 {
+            // What a sign means in these columns is asked in Q-m5-reader-4: nothing is guessed.
+            let code = IssueCode::AmountUnreadable;
+            self.issue(code, Field::Amount, Some(cell), Some(is_charge));
+            return None;
+        }
+        if is_charge {
+            negated(written)
+        } else {
+            Some(written)
+        }
+    }
+}
+
+fn negated(amount: Money) -> Option<Money> {
+    let minor = amount.minor.checked_neg()?;
+    Some(Money::new(minor, amount.currency))
+}

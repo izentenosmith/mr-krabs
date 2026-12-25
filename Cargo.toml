@@ -53,6 +53,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 thiserror = "2"
+# Bank files (docs/06). mrk-fixtures reads its own back with them too.
+calamine = "0.40"
+cfb = "0.17"
+encoding_rs = "0.8"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 # Exact decimal FX rates (ADR-0003); std only: no serde, no float conversions used.
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 # Declared here so M1 crates share one version: UUIDv7 ids, civil dates (docs/02-architecture.md).
@@ -71,12 +76,9 @@ proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 log = "0.4"
-# mrk-fixtures only. The first two write XLSX files; the others read them back independently.
+# mrk-fixtures only: they write XLSX files.
 miniz_oxide = "0.9.1"
 crc32fast = "1.5"
-calamine = "0.40"
-cfb = "0.17"
-zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
