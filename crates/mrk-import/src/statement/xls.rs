@@ -12,8 +12,8 @@ use calamine::{Data, Reader, Xls};
 use cfb::CompoundFile;
 
 use super::grid::{Builder, Cell, Grid};
-use super::spreadsheet::{MOST_SEARCHED, Opened, container, date, first_table, worksheets};
-use super::{MAX_MOVED_BYTES, Refusal, Spent};
+use super::spreadsheet::{Opened, container, date, first_table, worksheets};
+use super::{MAX_MOVED_BYTES, MAX_SEARCHED_BYTES, Refusal, Spent};
 
 /// Kinds of record (MS-XLS 2.3).
 mod kind {
@@ -76,20 +76,20 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
     if book.sheets.is_empty() {
         return Err(Refusal::Damaged);
     }
-    let (mut searched, mut sheets) = (0, Vec::new());
+    let mut sheets = Vec::new();
     let (first, grid) = first_table(book.sheets.len(), |index| {
         // The first one is always tried, and says why if it can't be.
         let is_too_long = index > 0 && spent.moved_bytes + book.moved > MAX_MOVED_BYTES;
-        if searched > MOST_SEARCHED || is_too_long {
+        if spent.searched_bytes > MAX_SEARCHED_BYTES || is_too_long {
             return Ok(None);
         }
         // Without cells the library isn't called, but its names are needed once.
-        let (walked, has_cells) = book.walk(index)?;
-        searched += walked;
-        if !has_cells && !sheets.is_empty() {
+        let (walked, has_cells) = book.walk(index);
+        spent.searched_bytes += walked;
+        if !has_cells? && !sheets.is_empty() {
             return Ok(Some(Grid::default()));
         }
-        searched += book.records.len() as u64;
+        spent.searched_bytes += book.records.len() as u64;
         let (names, grid) = book.lines(index, spent)?;
         sheets = names;
         Ok(Some(grid))
@@ -171,6 +171,24 @@ impl<'a> Records<'a> {
         let data = self.0.get(4..end).ok_or(Refusal::Damaged)?;
         self.0 = &self.0[end..];
         Ok((kind, data))
+    }
+
+    fn start_sheet(&mut self) -> Result<(), Refusal> {
+        match self.next()?.kind {
+            kind::START => Ok(()),
+            _ => Err(Refusal::Damaged),
+        }
+    }
+
+    /// Whether a sheet that starts here has some cell; it stops at the first one.
+    fn has_cells(&mut self) -> Result<bool, Refusal> {
+        self.start_sheet()?;
+        while let Some(record) = self.next_in_sheet()? {
+            if is_cell(record.kind) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The next record of a sheet, without the charts inside it; `None` at its end.
@@ -263,25 +281,20 @@ impl Book {
     /// The records of a sheet, after its first one.
     fn sheet(&self, sheet: &Listed) -> Result<Records<'_>, Refusal> {
         let mut walk = Records(self.records.get(sheet.at..).ok_or(Refusal::Damaged)?);
-        match walk.next()?.kind {
-            kind::START => Ok(walk),
-            _ => Err(Refusal::Damaged),
-        }
+        walk.start_sheet()?;
+        Ok(walk)
     }
 
-    /// Bytes of a sheet's records up to its first cell, or to its end when it has none.
-    fn walk(&self, sheet: usize) -> Result<(u64, bool), Refusal> {
-        let sheet = self.sheets.get(sheet).ok_or(Refusal::Damaged)?;
-        let mut walk = self.sheet(sheet)?;
-        let mut has_cells = false;
-        while let Some(record) = walk.next_in_sheet()? {
-            if is_cell(record.kind) {
-                has_cells = true;
-                break;
-            }
-        }
-        let walked = self.records.len() - sheet.at - walk.0.len();
-        Ok((walked as u64, has_cells))
+    /// Bytes gone through to know whether a sheet has cells: up to the first one, to its end, or to
+    /// where it is cut.
+    fn walk(&self, sheet: usize) -> (u64, Result<bool, Refusal>) {
+        let at = self.sheets.get(sheet).map(|s| s.at);
+        let Some(records) = at.and_then(|at| self.records.get(at..)) else {
+            return (0, Err(Refusal::Damaged));
+        };
+        let mut walk = Records(records);
+        let has_cells = walk.has_cells();
+        ((records.len() - walk.0.len()) as u64, has_cells)
     }
 
     /// The names of all the sheets, and the lines of one.

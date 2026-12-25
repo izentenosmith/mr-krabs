@@ -598,6 +598,10 @@ fn ac20_a_long_formula_costs_nothing() {
             ControlFlow::Continue(())
         });
         assert_eq!(seen(&read.unwrap()), wanted(&file.rows));
+        // Going through the file does depend on its size, once.
+        let searched = 2 * file.bytes.len() as u64;
+        assert!(spent.searched_bytes < searched, "{spent:?}");
+        spent.searched_bytes = 0;
         (file.bytes.len(), spent)
     };
     let ((small, short), (large, long)) = (costs(20), costs(1_500));

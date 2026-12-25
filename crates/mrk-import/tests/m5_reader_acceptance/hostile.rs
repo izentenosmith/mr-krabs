@@ -341,7 +341,8 @@ fn ac18_the_links_of_a_sheet_are_not_copied_for_each_sheet() {
         &[("xl/worksheets/_rels/sheet1.xml.rels", relations.as_bytes())],
     );
     assert_eq!(open_xlsx(&file).0, None);
-    let sheets = sharing("worksheets/sheet1.xml", 60, None);
+    let movements = sheet(crate::sheets::MOVEMENTS);
+    let sheets = sharing("worksheets/sheet1.xml", 60, Some((SHEET, &movements)));
     let mut archive = zip::ZipArchive::new(Cursor::new(sheets)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..archive.len() {
@@ -367,13 +368,17 @@ fn ac20_many_pieces_are_not_joined_once_for_each_sheet() {
     let sheets: Vec<(&str, Vec<u8>)> = names.iter().map(|n| (&**n, one.clone())).collect();
     let file = xls::container("Workbook", &xls::workbook(&texts, &sheets));
     let mut spent = Spent::default();
-    let opened = open_bytes(&file, "xls", &mut spent);
-    assert!(opened.is_ok());
-    assert!(
-        spent.moved_bytes <= MAX_MOVED_BYTES,
-        "{}",
+    let refusal = open_bytes(&file, "xls", &mut spent).err();
+    // Not every sheet was tried, and none of those had movements.
+    assert_eq!(refusal, Some(Refusal::NotATable));
+    let one = {
+        let file = xls::container("Workbook", &xls::workbook(&texts, &sheets[..1]));
+        let mut spent = Spent::default();
+        assert_eq!(open_bytes(&file, "xls", &mut spent).err(), None);
         spent.moved_bytes
-    );
+    };
+    let most = MAX_MOVED_BYTES - one..=MAX_MOVED_BYTES;
+    assert!(most.contains(&spent.moved_bytes), "{spent:?}");
     // Many such records are too much for one opening.
     let file = xls::container("Workbook", &xls::workbook(&texts.repeat(40), &sheets[..1]));
     let refusal = open_bytes(&file, "xls", &mut Spent::default()).err();
@@ -389,4 +394,154 @@ fn ac22_a_column_past_the_last_one_is_refused() {
     let file = xls::container("Workbook", &xls::workbook(&[], &[("Hoja1", numbers)]));
     let refusal = open_bytes(&file, "xls", &mut Spent::default()).err();
     assert_eq!(refusal, Some(Refusal::NotATable));
+}
+
+/// An `.xls` whose sheets are all the same records, without their end when `is_cut`.
+fn naming_one(names: usize, sheet: &[u8], is_cut: bool) -> Vec<u8> {
+    let listed: Vec<String> = (0..names).map(|n| format!("{n:05}")).collect();
+    let sheets: Vec<(&str, Vec<u8>)> = listed.iter().map(|n| (&**n, Vec::new())).collect();
+    let mut records = xls::workbook(&[], &sheets);
+    let own = records.len();
+    let at = u32::try_from(own).unwrap().to_le_bytes();
+    let mut place = 0;
+    while place < own {
+        let head = [0, 1, 2, 3].map(|n| records[place + n]);
+        if head[..2] == [0x85, 0] {
+            records[place + 4..place + 8].copy_from_slice(&at);
+        }
+        place += 4 + usize::from(u16::from_le_bytes([head[2], head[3]]));
+    }
+    records.extend(xls::record(0x0809, &[0, 6, 0x10, 0]));
+    records.extend(sheet);
+    if !is_cut {
+        records.extend(xls::record(0x000A, &[]));
+    }
+    xls::container("Workbook", &records)
+}
+
+fn assert_searched_no_more_than_the_limit(file: &[u8], extension: &str, wanted: Refusal) {
+    let mut spent = Spent::default();
+    let refusal = open_bytes(file, extension, &mut spent).err();
+    assert_eq!(refusal, Some(wanted));
+    // The last one tried may pass it.
+    let most = MAX_SEARCHED_BYTES + 2 * 8_000_000;
+    assert!(
+        (MAX_SEARCHED_BYTES..most).contains(&spent.searched_bytes),
+        "{spent:?}"
+    );
+}
+
+#[test]
+fn ac20_one_sheet_with_many_names_is_not_gone_through_for_each() {
+    // 4 MB of records that say nothing.
+    let blank = xls::record(0x0FFF, &[0; 8_000]).repeat(500);
+    let text = [&blank[..], &xls::label(0, 0, "Resumen")].concat();
+    for (sheet, is_cut, wanted) in [
+        (&blank, true, Refusal::Damaged),
+        (&blank, false, Refusal::NotATable),
+        (&text, true, Refusal::Damaged),
+        (&text, false, Refusal::NotATable),
+    ] {
+        let file = naming_one(1_000, sheet, is_cut);
+        assert_searched_no_more_than_the_limit(&file, "xls", wanted);
+    }
+    let blank = " ".repeat(4_000_000);
+    let text = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Resumen</t></is></c></row>";
+    for (rows, wanted) in [
+        (blank.clone(), Refusal::NotATable),
+        (format!("{blank}{text}"), Refusal::NotATable),
+        (format!("{blank}<row"), Refusal::Damaged),
+    ] {
+        let file = sharing("worksheets/sheet1.xml", 1_000, Some((SHEET, &sheet(&rows))));
+        assert_searched_no_more_than_the_limit(&file, "xlsx", wanted);
+    }
+}
+
+#[test]
+fn ac20_the_links_of_a_workbook_count_whatever_its_folder_is_called() {
+    let document = format!("{RELATIONS}/officeDocument");
+    let long = format!("{}.xml", "a".repeat(1_000_000));
+    let listed: String = (1..=400)
+        .map(|n| format!("<sheet name=\"H{n}\" sheetId=\"{n}\" r:id=\"r1\"/>"))
+        .collect();
+    let book = format!(
+        "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>{listed}</sheets></workbook>"
+    );
+    let relations = roots(&[(&format!("{RELATIONS}/worksheet"), &long)]);
+    for (target, book_at, links_at) in [
+        (
+            "worksheets\\c\\book.xml",
+            "worksheets/c/book.xml",
+            "_rels/worksheets/c/book.xml.rels",
+        ),
+        (
+            "worksheets\\_rels\\book.xml",
+            "worksheets/_rels/book.xml",
+            "_rels/worksheets/_rels/book.xml.rels",
+        ),
+        (
+            "xl/worksheets/book.xml",
+            "xl/worksheets/book.xml",
+            "xl/worksheets/_rels/book.xml.rels",
+        ),
+        (
+            "xl/worksheets/",
+            "xl/worksheets/workbook.xml",
+            "xl/worksheets/_rels/workbook.xml.rels",
+        ),
+    ] {
+        let file = with_bytes(
+            &[("_rels/.rels", &roots(&[(&document, target)]))],
+            &[(book_at, book.as_bytes()), (links_at, relations.as_bytes())],
+        );
+        assert_eq!(open_xlsx(&file).0, Some(Refusal::NotATable), "{target}");
+    }
+}
+
+/// What a file says it has is never taken for what it has.
+#[test]
+fn ac20_a_false_count_or_size_costs_nothing() {
+    let most = u32::MAX.to_le_bytes();
+    let all = [0xFF; 14];
+    let texts = xls::record(0x00FC, &[most, most].concat());
+    // The size of the sheet, and its merged cells.
+    let sizes = [
+        xls::record(0x0200, &all),
+        xls::record(0x00E5, &[&[0xFF, 0xFF][..], &[0; 8]].concat()),
+    ]
+    .concat();
+    let sheet_of = |cells: Vec<u8>| [sizes.clone(), cells].concat();
+    let records = xls::workbook(&texts, &[("Hoja1", sheet_of(xls::statement()))]);
+    let file = xls::container("Workbook", &records);
+    let mut spent = Spent::default();
+    let opened = open_bytes(&file, "xls", &mut spent);
+    let rows = opened.map(|_| spent.cells);
+    assert!(matches!(rows, Ok(12) | Err(Refusal::Damaged)), "{rows:?}");
+    // Its sectors, and those that list them.
+    for at in [0x2C, 0x40, 0x48] {
+        let mut file = xls::container("Workbook", &records);
+        file[at..at + 4].copy_from_slice(&most);
+        let refusal = open_bytes(&file, "xls", &mut Spent::default()).err();
+        assert!(matches!(refusal, None | Some(Refusal::Damaged)), "{at}");
+    }
+
+    let count = u32::MAX;
+    let rows = "<row r=\"1\" spans=\"1:4294967295\"><c r=\"A1\" t=\"s\"><v>0</v></c></row>";
+    let sheet = format!(
+        "<worksheet xmlns=\"{MAIN}\"><dimension ref=\"A1:XFD1048576\"/><cols count=\"{count}\"/>\
+         <sheetData>{rows}</sheetData><mergeCells count=\"{count}\"/></worksheet>"
+    );
+    let texts = format!(
+        "<sst xmlns=\"{MAIN}\" count=\"{count}\" uniqueCount=\"{count}\"><si><t>Hola</t></si></sst>"
+    );
+    let styles = format!(
+        "<styleSheet xmlns=\"{MAIN}\"><numFmts count=\"{count}\"/><fonts count=\"{count}\"/>\
+         <cellXfs count=\"{count}\"><xf/></cellXfs></styleSheet>"
+    );
+    let (refusal, spent) = open_xlsx(&with_parts(&[
+        (SHEET, &sheet),
+        ("xl/sharedStrings.xml", &texts),
+        ("xl/styles.xml", &styles),
+    ]));
+    assert_eq!((refusal, spent.cells, spent.text_bytes), (None, 1, 4));
 }

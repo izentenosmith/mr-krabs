@@ -6,8 +6,8 @@ use calamine::{DataRef, Reader, Xlsx};
 
 use super::grid::{Builder, Cell, Grid};
 use super::package::check;
-use super::spreadsheet::{MOST_SEARCHED, Opened, container, date, first_table, is_zip, worksheets};
-use super::{DateFormat, Refusal, Spent, cells};
+use super::spreadsheet::{Opened, container, date, first_table, is_zip, worksheets};
+use super::{DateFormat, MAX_SEARCHED_BYTES, Refusal, Spent, cells};
 
 pub(super) struct Book {
     bytes: Vec<u8>,
@@ -22,12 +22,11 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
     let largest = check(&bytes, spent)?;
     let mut library = library(&bytes)?;
     let sheets = worksheets(library.sheets_metadata());
-    let mut searched = 0;
     let (first, grid) = first_table(sheets.len(), |index| {
-        if searched > MOST_SEARCHED {
+        if spent.searched_bytes > MAX_SEARCHED_BYTES {
             return Ok(None);
         }
-        searched += largest;
+        spent.searched_bytes += largest;
         lines(&mut library, &sheets[index], spent).map(Some)
     })?;
     drop(library);

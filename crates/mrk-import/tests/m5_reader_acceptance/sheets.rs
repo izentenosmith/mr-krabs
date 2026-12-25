@@ -27,7 +27,7 @@ fn suggested(bytes: &[u8], extension: &str) -> (Option<String>, SourceFile, Mapp
     (draft.sheet.clone(), file, draft)
 }
 
-const MOVEMENTS: &str = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>01/11/2026</t></is></c>\
+pub const MOVEMENTS: &str = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>01/11/2026</t></is></c>\
     <c r=\"B1\" t=\"inlineStr\"><is><t>Tienda Ficticia</t></is></c><c r=\"C1\"><v>-990</v></c></row>";
 const COVER: &str = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Resumen</t></is></c>\
     <c r=\"B1\" t=\"inlineStr\"><is><t>al 30/11/2026</t></is></c></row>";
@@ -114,16 +114,23 @@ fn ac14_a_sheet_that_is_no_table_hides_no_statement() {
     let wide = "<row r=\"1\"><c r=\"IW1\"><v>1</v></c></row>";
     let dated = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>30/11/2026</t></is></c>\
                  <c r=\"B1\" t=\"inlineStr\"><is><t>Tienda Ficticia</t></is></c></row>";
-    for (sheets, wanted) in [
-        ([("Datos", wide), ("Movimientos", MOVEMENTS)], "Movimientos"),
-        ([("Cuenta", dated), ("Datos", wide)], "Cuenta"),
-    ] {
-        assert_eq!(
-            suggested(&xlsx_of(&sheets), "xlsx").0.as_deref(),
-            Some(wanted)
-        );
+    let file = xlsx_of(&[("Datos", wide), ("Movimientos", MOVEMENTS)]);
+    assert_eq!(suggested(&file, "xlsx").0.as_deref(), Some("Movimientos"));
+    // Without movements anywhere else, the reason stands: they may be in the one refused.
+    for other in [COVER, dated] {
+        let file = xlsx_of(&[("Datos", wide), ("Cuenta", other)]);
+        assert_eq!(refusal(&file, "xlsx", None), Some(Refusal::NotATable));
     }
-    // With nothing else to offer, the reason stands.
-    let refusal = refusal(&xlsx_of(&[("Datos", wide), ("Nota", COVER)]), "xlsx", None);
-    assert_eq!(refusal, Some(Refusal::NotATable));
+}
+
+#[test]
+fn ac14_a_sheet_whose_amount_is_asked_for_is_still_the_first_one() {
+    // A minus and no sign, and nothing that says which is a charge.
+    let asked = format!(
+        "{MOVEMENTS}{}",
+        MOVEMENTS.replace("-990", "500").replace("1\"", "2\"")
+    );
+    let file = xlsx_of(&[("Portada", DATED), ("Cuenta", &asked), ("Otra", MOVEMENTS)]);
+    let (sheet, _, draft) = suggested(&file, "xlsx");
+    assert_eq!((sheet.as_deref(), draft.amount), (Some("Cuenta"), None));
 }

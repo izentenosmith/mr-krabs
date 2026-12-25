@@ -32,8 +32,8 @@ pub(super) fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
 
     // Those of a sheet, such as its links, are read with it.
     let is_relations = |(name, _): &&(Vec<u8>, u64)| {
-        let of = folder(folder(name));
-        name.ends_with(b".rels") && (!of.ends_with(b"worksheets") || roots.folders.contains(of))
+        name.ends_with(b".rels")
+            && (!folder(name).ends_with(b"worksheets/_rels") || roots.relations.contains(name))
     };
     let relations = parts.iter().filter(is_relations).map(|(_, size)| *size);
     let relations = relations.max().unwrap_or(0);
@@ -142,6 +142,8 @@ fn each_tag(
 #[derive(Default)]
 struct Roots {
     names: BTreeSet<Vec<u8>>,
+    /// Where the library looks for the relationships of each.
+    relations: BTreeSet<Vec<u8>>,
     folders: BTreeSet<Vec<u8>>,
 }
 
@@ -171,8 +173,14 @@ impl Roots {
         let target = unescape(target).map_err(|_| Refusal::Damaged)?;
         let target = target.strip_prefix('/').unwrap_or(&target);
         // The library cuts it at its last `/`, and only later takes `\` for one.
-        let beside = target.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let (beside, own) = target.rsplit_once('/').unwrap_or(("", target));
         self.folders.insert(looked_up(beside.as_bytes()));
+        let own = if own.is_empty() { "workbook.xml" } else { own };
+        let relations = match beside {
+            "" => format!("_rels/{own}.rels"),
+            _ => format!("{beside}/_rels/{own}.rels"),
+        };
+        self.relations.insert(looked_up(relations.as_bytes()));
         let name = looked_up(target.as_bytes());
         self.folders.insert(folder(&name).to_vec());
         self.names.insert(name);

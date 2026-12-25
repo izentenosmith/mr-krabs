@@ -92,7 +92,6 @@ pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
     let date = date_column(&grid.lines);
     let has_date = |line: &&Line| date.is_some_and(|c| is_date(line.cell(c)));
     // A heading may have a date too, such as the day it was printed, but no amount.
-    let has_amount = |line: &Line| line.cells().any(|(_, cell)| is_amount(cell));
     let first = grid
         .lines
         .iter()
@@ -159,6 +158,17 @@ pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
         amount: amount.filter(|_| !is_unfit),
         ..draft
     })
+}
+
+/// Whether some line has a date and a number, beside a description.
+pub(super) fn has_movements(grid: &Grid, columns: &MappingDraft) -> bool {
+    let is_dated = |line: &&Line| columns.date.is_some_and(|c| is_date(line.cell(c)));
+    let mut dated = grid.lines.iter().filter(is_dated);
+    columns.description.is_some() && dated.any(has_amount)
+}
+
+fn has_amount(line: &Line) -> bool {
+    line.cells().any(|(_, cell)| is_amount(cell))
 }
 
 fn columns_of(amount: AmountColumns) -> impl Iterator<Item = u32> {
@@ -431,8 +441,10 @@ impl Table<'_> {
         let is_signed = |c: &Cell| is_filled(c) && (is_negative(c) || c.text().contains('+'));
         match cells.count(is_signed) {
             0 if balance.is_none() && !self.has_abono() => {
-                let mut others = self.numbers().into_iter().filter(|c| *c != column);
-                let is_alone = others.all(|other| sums(other).are_none());
+                let numbers = self.numbers();
+                let mut others = numbers.iter().filter(|c| **c != column);
+                let is_alone =
+                    numbers.len() <= MOST_NUMBERS && others.all(|other| sums(*other).are_none());
                 is_alone.then_some(ChargeSign::Positive)
             }
             signed if signed > 0 && signed == cells.count(is_filled) => Some(ChargeSign::Negative),

@@ -7,7 +7,7 @@ use cfb::CompoundFile;
 use mrk_domain::recurring::Date;
 
 use super::grid::{Cell, Grid};
-use super::{MAX_UNPACKED_BYTES, Refusal, suggest};
+use super::{Refusal, suggest};
 
 const ZIP: &[u8] = b"PK\x03\x04";
 /// The container of an `.xls`, and of any Office file with a password.
@@ -38,12 +38,9 @@ pub(super) fn container(bytes: &[u8]) -> Result<Option<CompoundFile<Cursor<&[u8]
     Ok(Some(container))
 }
 
-/// Bytes that may be gone through to choose a sheet. Many can be the same large part.
-pub(super) const MOST_SEARCHED: u64 = 2 * MAX_UNPACKED_BYTES;
-
 /// The first sheet that seems to have movements; without one, the first with a date, or else with
-/// anything. One that is refused is passed over, unless no other has a date. `lines` gives `None`
-/// to end the search.
+/// anything. One that is refused is passed over only for one with movements: they may be in it.
+/// `lines` gives `None` when no more may be gone through.
 pub(super) fn first_table(
     sheets: usize,
     mut lines: impl FnMut(usize) -> Result<Option<Grid>, Refusal>,
@@ -54,7 +51,10 @@ pub(super) fn first_table(
     for index in 0..sheets {
         let grid = match lines(index) {
             Ok(Some(grid)) => grid,
-            Ok(None) => break,
+            Ok(None) => {
+                refused.get_or_insert(Refusal::NotATable);
+                break;
+            }
             Err(reason) => {
                 refused.get_or_insert(reason);
                 continue;
@@ -62,7 +62,7 @@ pub(super) fn first_table(
         };
         let has = match suggest::columns(&grid) {
             None => Found::Nothing,
-            Some(columns) if columns.complete().is_some() => return Ok((index, grid)),
+            Some(columns) if suggest::has_movements(&grid, &columns) => return Ok((index, grid)),
             Some(columns) if columns.date.is_some() => Found::Date,
             Some(_) => Found::Something,
         };
@@ -70,10 +70,7 @@ pub(super) fn first_table(
             (best, found) = ((index, grid), has);
         }
     }
-    match refused {
-        Some(reason) if found < Found::Date => Err(reason),
-        _ => Ok(best),
-    }
+    refused.map_or(Ok(best), Err)
 }
 
 #[derive(PartialEq, PartialOrd)]
