@@ -58,7 +58,7 @@ Imported files are untrusted input.
 | Situation | Preselected |
 |---|---|
 | The line was already imported | Skip. A line omitted that time, or whose transaction no longer exists or whose import was undone, goes through matching as the first time *(DEC-513)* |
-| A candidate at 80 or more that is clearly the best: it scores more than any other of the line, and the line scores more than any other for it *(DEC-524)* | Merge |
+| A candidate at 80 or more that is clearly the best: it scores more than any other of the line, and the line scores more than any other for it *(DEC-524)*. A recorded transfer also has to be the only one that could be involved *(DEC-530, below)* | Merge |
 | Below 80, or no clear best | Nothing: the user chooses before Commit |
 | No candidate | New |
 
@@ -69,12 +69,20 @@ In detail:
 - Shared words give 20 × the words in common ÷ the words of the shorter text, rounded down. A word has 3 characters or more and at least one letter.
 - A line is the same as an earlier one when its account, date, amount, currency, cuota and text are, and in a workbook also its label: the name and the part of the sheet. So a statement never takes a workbook's row for one of its own lines, and joins its transaction instead.
 - A skipped line stays in the review as "Ya importada", and the user can bring it back. The transaction it stands for is taken for the other lines of that kind of file, bank or workbook: one more identical line is left to the user.
-- When two rows want the same transaction, the one that scores best takes it, and on a tie neither does. The others are left to the user with that candidate marked as taken, never as new. A candidate that is taken still counts when a row has several: if it scores as much or more, the user chooses. So does a possible other side of a transfer, which has no score to compare. What the user chose for a row is taken in every open review; a recorded transaction it merges with, only for that kind of file; one it converts into a transfer, for both.
+- When two rows want the same transaction, the one that scores best takes it, and on a tie neither does. For a transfer between two of the household's accounts neither does, whatever they score *(DEC-530)*. The others are left to the user with that candidate marked as taken, never as new. A candidate that is taken still counts when a row has several: if it scores as much or more, the user chooses. So does a possible other side of a transfer, which has no score to compare. What the user chose for a row is taken in every open review; a recorded transaction it merges with, only for that kind of file; one it converts into a transfer, for both.
 - A row keeps at most 20 candidates, and always one the user paired with it. With that many there is no clear best, and the user chooses.
 
 **Transfers (DEC-504).** Two of the household's accounts, the same currency, opposite amounts, at most 1 day apart. If the other side is a recorded transfer, it is a duplicate; another row under review that can join that transfer too is then not one more match. A row that the user paired with another is that transfer, whatever else it fits. If it is another row under review and the only match, a transfer is preselected. If it was saved as an expense or income, converting it is offered and never preselected. If it can't be converted (shared, a refund, a purchase in cuotas, reconciled, or paying a recurring item), the line shows it with the reason and waits for the user, never as new *(DEC-524)*. Several matches need a choice. A workbook's savings row is only compared with what is recorded: its label already makes it a transfer. A row recognised as a cuota, or accepted as one, is nobody's other side. Exchanges between currencies are not proposed, and a transfer to the partner's account is not a settlement.
 
-**Equal transfers that could be confused (DEC-530).** A row is not joined on arrival to a recorded transfer when another transfer of that amount could be involved: another recorded one also fits the row, whatever its other account, or two rows of any open review, of the same kind of file, fit the same side of it. Those rows wait for the user, and nobody is shown as having taken it. So the same row in two files that overlap waits until one is imported. Once the user decides the others, the one left is joined by itself. A single transfer is joined on arrival, also when a side is posted a day late. One case can't be told apart: only the first of two equal transfers is recorded, and only the second one's rows are in review. It looks like one transfer posted late, and is joined. Ordinary purchases keep their clear best match.
+**Equal transfers that could be confused (DEC-530, DEC-532).** A row is not joined on arrival to a recorded transfer when another transfer of that amount could be involved. That is so when any of these holds, within 2 days:
+
+- The row also fits another recorded transfer, whatever its other account. One whose side on the row's account is already used by an earlier import of that kind of file, or by a row of any open review, doesn't count.
+- Two rows of any open review, of the same kind of file, fit the same side of the transfer.
+- The rows of its two sides, of the same kind of file, are more than 1 day apart: one transfer's never are.
+
+Those rows wait for the user, and nobody is shown as having taken the transfer. A row that the user omitted or marked as new still counts, because that doesn't say which transfer it was. A row that is joined to a purchase doesn't, nor does one the user paired with another row or joined to another transaction. So the same row in two files that overlap waits. Once the user says what the others are, the one left is joined by itself. A single transfer is joined on arrival, also when a side is posted a day late, and a recurring one is joined every week. A late payment, more than 2 days away, puts nothing in question.
+
+Some cases can't be told apart: the recorded transfer's own row is missing, and the only row that fits it belongs to an equal transfer that isn't recorded. It looks like the recorded one posted on another day, and is joined. Ordinary purchases keep their clear best match.
 
 **Card lines (DEC-502).** Each is a proposal the user confirms:
 

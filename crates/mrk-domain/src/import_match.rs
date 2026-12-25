@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use mrk_money::Money;
+
 use crate::card::INSTALLMENTS;
 use crate::category::{CategoryKind, normalize_name};
 use crate::recurring::Expectation;
@@ -365,29 +367,13 @@ impl Review<'_> {
 
     /// The open row that takes each place of its review: the only one with the best rank, and
     /// nobody on a tie (DEC-513, DEC-523). Nobody takes a recorded transfer either when another
-    /// transfer of its amount could be involved: another recorded one fits the row, or two rows of
-    /// any review fit the same side (DEC-530).
+    /// one of its amount could be involved (DEC-530).
     fn winners(&self, found: &[Vec<Found>]) -> Winners<'_> {
         let mut best: HashMap<Slot<'_>, (i64, Option<usize>)> = HashMap::new();
-        let mut unclear: HashSet<Slot<'_>> = HashSet::new();
-        let mut fits: HashMap<(What, &str, FileKind), usize> = HashMap::new();
         for (i, all) in found.iter().enumerate() {
             let l = self.lines[i];
             if l.held.is_some() || self.paired(l, all).next().is_some() {
                 continue;
-            }
-            let transfers = all.iter().filter(|f| {
-                let is_transfer = |e: usize| self.entries[e].is_transfer();
-                f.taken.is_none() && matches!(f.what, What::Recorded(e) if is_transfer(e))
-            });
-            let is_one = transfers.clone().count() == 1;
-            for f in transfers {
-                *fits
-                    .entry((f.what, &l.account_id, l.file_kind()))
-                    .or_default() += 1;
-                if !is_one {
-                    unclear.insert(slot(f.what, l));
-                }
             }
             for (what, rank) in self.wanted(i, all) {
                 let place = best.entry(slot(what, l)).or_insert((i64::MIN, None));
@@ -398,12 +384,96 @@ impl Review<'_> {
                 }
             }
         }
-        let crowded = fits.into_iter().filter(|(_, rows)| *rows > 1);
-        let crowded: HashSet<What> = crowded.map(|((what, ..), _)| what).collect();
-        let is_clear = |k: &Slot<'_>| !unclear.contains(k) && !crowded.contains(&k.0);
-        best.into_iter()
-            .map(|(k, (_, i))| (k, i.filter(|_| is_clear(&k))))
-            .collect()
+        let mut winners: Winners<'_> = best.into_iter().map(|(k, (_, i))| (k, i)).collect();
+        let rivals = self.rivals(found, &winners);
+        let is_transfer = |what: What| match what {
+            What::Recorded(e) => Some(e).filter(|e| self.entries[*e].is_transfer()),
+            _ => None,
+        };
+        let asked: HashSet<usize> = winners.keys().filter_map(|k| is_transfer(k.0)).collect();
+        let unclear: HashSet<usize> = asked
+            .into_iter()
+            .filter(|e| self.is_in_question(*e, &rivals))
+            .collect();
+        for ((what, ..), winner) in &mut winners {
+            let fits_another = |i: usize| self.transfers_of(i, &found[i]).nth(1).is_some();
+            if is_transfer(*what)
+                .is_some_and(|e| unclear.contains(&e) || winner.is_some_and(fits_another))
+            {
+                *winner = None;
+            }
+        }
+        winners
+    }
+
+    /// The recorded transfers that line `i` could be. A late payment, further away, is never
+    /// joined by itself and puts nothing in question.
+    fn transfers_of<'f>(
+        &'f self,
+        i: usize,
+        found: &'f [Found],
+    ) -> impl Iterator<Item = usize> + 'f {
+        found.iter().filter_map(move |f| match f.what {
+            What::Recorded(e) if f.taken.is_none() && self.entries[e].is_transfer() => {
+                let days = self.entries[e].date.day_number() - self.lines[i].date.day_number();
+                (days.abs() <= DUPLICATE_DAYS).then_some(e)
+            }
+            _ => None,
+        })
+    }
+
+    /// The rows that could be a side of a transfer. One that the user left out, or said is new,
+    /// doesn't say which transfer it was, so it still counts (DEC-532). One that joins a
+    /// purchase doesn't.
+    fn rivals(&self, found: &[Vec<Found>], winners: &Winners<'_>) -> Rivals<'_> {
+        let mut rivals = Rivals::default();
+        for (i, all) in found.iter().enumerate() {
+            let l = self.lines[i];
+            let day = l.date.day_number();
+            if let Some(Held::Entry(id)) = &l.held {
+                let days = rivals.joined.entry((id, l.file_kind())).or_default();
+                days.push(day);
+            }
+            let counts = matches!(l.held, None | Some(Held::Nothing))
+                && all.iter().any(|f| matches!(f.what, What::Recorded(_)))
+                && self.paired(l, all).next().is_none();
+            let purchase = self.joined(i, all, winners);
+            if counts && !purchase.is_some_and(|e| !self.entries[e].is_transfer()) {
+                let rows = rivals.rows.entry((&l.account_id, l.amount, l.file_kind()));
+                rows.or_default().push((day, i));
+            }
+        }
+        rivals.rows.values_mut().for_each(|r| r.sort_unstable());
+        rivals
+    }
+
+    /// Whether the rows that could be recorded transfer `e` are more than one transfer's: two on
+    /// one side, or its two sides more than a day apart (DEC-504). The rows of any review count,
+    /// by kind of file.
+    fn is_in_question(&self, e: usize, rivals: &Rivals<'_>) -> bool {
+        let entry = self.entries[e];
+        let day = entry.date.day_number();
+        [FileKind::Statement, FileKind::Workbook]
+            .into_iter()
+            .any(|kind| {
+                let joined = rivals.joined.get(&(entry.id.as_str(), kind));
+                let mut days: Vec<i64> = joined.into_iter().flatten().copied().collect();
+                for side in &entry.sides {
+                    let rows = rivals.rows.get(&(&side.account_id, side.amount, kind));
+                    let rows = rows.map_or(&[][..], Vec::as_slice);
+                    let from = rows.partition_point(|(d, _)| *d < day - DUPLICATE_DAYS);
+                    let to = rows.partition_point(|(d, _)| *d <= day + DUPLICATE_DAYS);
+                    let is_free = |i: usize| self.recorded_taken(self.lines[i], e).is_none();
+                    match &rows[from..to] {
+                        [(_, i), ..] if !is_free(*i) => {}
+                        [(d, _)] => days.push(*d),
+                        [] => {}
+                        _ => return true,
+                    }
+                }
+                let ends = days.iter().min().zip(days.iter().max());
+                ends.is_some_and(|(first, last)| last - first > TRANSFER_DAYS)
+            })
     }
 
     /// What row `i` asks for, ranked against the other rows: a recorded transaction by score, an
@@ -613,6 +683,18 @@ impl Review<'_> {
 /// A place that one row of a review takes: a side of a recorded transaction, a cuota or an item.
 type Slot<'a> = (What, &'a str, &'a str);
 type Winners<'a> = HashMap<Slot<'a>, Option<usize>>;
+
+/// Rows by day and position, sorted.
+type Days = Vec<(i64, usize)>;
+
+/// The rows that say which recorded transfer is which.
+#[derive(Default)]
+struct Rivals<'a> {
+    /// By account, amount and kind of file.
+    rows: HashMap<(&'a str, Money, FileKind), Days>,
+    /// The days of those the user joined to each entry, by kind of file.
+    joined: HashMap<(&'a str, FileKind), Vec<i64>>,
+}
 
 const CHOOSE: Proposal = Proposal::Pending(Pending::ChooseMatch);
 const NEW: Proposal = Proposal::Create {

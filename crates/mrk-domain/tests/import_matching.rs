@@ -1136,7 +1136,7 @@ prop_assert_eq!(&m.proposal, &transfer_with(&o.account_id, &o.row_id));
 #[test]
 fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
     const N: i64 = 20_000;
-    let build = |same: bool| {
+    let build = |same: bool, to_savings: bool| {
         let lines = (0..N).map(|i| {
             let amount = if same { 5_000 } else { 5_000 + i };
             let sign = if i % 2 == 0 { -1 } else { 1 };
@@ -1144,7 +1144,12 @@ fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
         });
         let entries = (0..N).map(|i| {
             let amount = if same { 5_000 } else { 5_000 + i };
-            entry(&format!("e{i:05}"), CHECKING, 10, "Bus ficticio", -amount)
+            let id = format!("e{i:05}");
+            if to_savings {
+                transfer(&id, CHECKING, SAVINGS, 10, "Bus ficticio", amount)
+            } else {
+                entry(&id, CHECKING, 10, "Bus ficticio", -amount)
+            }
         });
         MatchInput {
             lines: lines.collect(),
@@ -1159,11 +1164,13 @@ fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
         let out = match_lines(input);
         (started.elapsed(), out)
     };
-    let (ordinary, _) = time(&build(false));
-    let (hostile, out) = time(&build(true));
-    let most = out.iter().map(|m| m.candidates.len()).max();
-    assert_eq!(most, Some(20));
-    assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    let (ordinary, _) = time(&build(false, false));
+    for to_savings in [false, true] {
+        let (hostile, out) = time(&build(true, to_savings));
+        let most = out.iter().map(|m| m.candidates.len()).max();
+        assert_eq!(most, Some(20));
+        assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    }
 }
 
 #[test]
@@ -1879,40 +1886,179 @@ fn f46_equal_transfers_that_could_be_confused_are_left_to_the_user() {
     for m in run(vec![out(1, 10), into(1, 10)], vec![t("t", 10), used]).values() {
         assert_eq!(m.proposal, merge("t"));
     }
-    // Once the user decides one of the two, the other is clear.
-    let pair = |l: Line, row: &str| Line {
-        held: Some(Held::Row(row.into())),
+    // Two rows of a workbook are as unclear as two of a bank.
+    all_wait(
+        vec![out(1, 10), in_workbook(out(4, 10)), in_workbook(out(5, 11))],
+        vec![t("t", 10)],
+    );
+    // Rows that can't be this transfer's: too far, or on a side that an import already used.
+    let m = run(vec![out(1, 10), out(2, 13)], vec![t("t", 10), t("u", 14)]);
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+    assert_eq!(m["checking-2"].proposal, merge("u"));
+    let mut half = t("t", 11);
+    half.sides[1].used_by = by(FileKind::Statement);
+    let m = run(vec![out(1, 10), into(1, 12), into(2, 13)], vec![half]);
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+    // Once the user says what one of the two is, the other is clear.
+    let held = |held: Held, l: Line| Line {
+        held: Some(held),
         ..l
     };
+    let paired = [
+        held(Held::Row("savings-2".into()), out(2, 11)),
+        held(Held::Row("checking-2".into()), into(2, 11)),
+    ];
+    let half_paired = [paired[0].clone(), into(2, 11)];
+    let joined = [out(2, 11), into(2, 11)].map(|l| held(Held::Entry("u".into()), l));
+    for (second, recorded) in [
+        (paired, vec![t("t", 10)]),
+        (half_paired, vec![t("t", 10)]),
+        (joined, vec![t("t", 10), t("u", 11)]),
+    ] {
+        let mut lines = vec![out(1, 10), into(1, 10)];
+        lines.extend(second);
+        let m = run(lines, recorded);
+        assert_eq!(m["checking-1"].proposal, merge("t"));
+        assert_eq!(m["savings-1"].proposal, merge("t"));
+    }
+}
+
+/// DEC-532: a row left out, or said to be new, doesn't say which of two equal transfers it was.
+#[test]
+fn f77_leaving_out_one_of_two_equal_transfers_leaves_the_other_to_the_user() {
     let left_out = |l: Line| Line {
         held: Some(Held::Nothing),
         ..l
     };
-    for second in [
-        [
-            pair(out(2, 11), "savings-2"),
-            pair(into(2, 11), "checking-2"),
-        ],
-        [left_out(out(2, 11)), left_out(into(2, 11))],
-    ] {
-        let mut lines = vec![out(1, 10), into(1, 10)];
-        lines.extend(second);
-        let m = run(lines, vec![t("t", 10)]);
-        assert_eq!(m["checking-1"].proposal, merge("t"));
-        assert_eq!(m["savings-1"].proposal, merge("t"));
+    let out = |row, date| traspaso(CHECKING, row, date, -7_000);
+    let into = |row, date| traspaso(SAVINGS, row, date, 7_000);
+    let t = || vec![transfer("t", CHECKING, SAVINGS, 10, "Traspaso", 7_000)];
+    let first = [out(1, 10), into(1, 10)];
+    let second = [out(2, 11), into(2, 11)];
+    for (omitted, open) in [(&first, &second), (&second, &first)] {
+        let mut lines = open.to_vec();
+        lines.extend(omitted.clone().map(left_out));
+        let m = run(lines, t());
+        for l in open {
+            assert_eq!(m[&l.row_id].proposal, choose(), "{}", l.row_id);
+        }
     }
+    // A single one whose other side was left out is still that one.
+    let m = run(vec![out(1, 10), left_out(into(1, 10))], t());
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+}
+
+/// DEC-504, DEC-532: the two sides of a transfer are at most a day apart.
+#[test]
+fn f78_sides_too_far_apart_are_not_joined_to_the_same_transfer() {
+    let t = || vec![transfer("t", CHECKING, SAVINGS, 11, "Traspaso", 7_000)];
+    let out = |date| traspaso(CHECKING, 1, date, -7_000);
+    let into = |date| traspaso(SAVINGS, 2, date, 7_000);
+    for (from, to) in [(10, 12), (12, 10), (10, 13)] {
+        for m in run(vec![out(from), into(to)], t()).values() {
+            assert_eq!(m.proposal, choose(), "{from} {to}");
+        }
+        // Also when the user already joined one of them.
+        let joined = Line {
+            held: Some(Held::Entry("t".into())),
+            ..out(from)
+        };
+        let m = run(vec![joined, into(to)], t());
+        assert_eq!(m["savings-2"].proposal, choose(), "{from} {to}");
+    }
+    // A bank's line and a workbook's row each have their own date.
+    let m = run(vec![out(10), in_workbook(into(12))], t());
+    assert_eq!(m["checking-1"].proposal, merge("t"));
+    assert_eq!(m["savings-2"].proposal, merge("t"));
+}
+
+/// A payment still open can only be joined by the user, so it puts no other transfer in question.
+#[test]
+fn f80_a_weekly_transfer_is_joined_every_week() {
+    let weekly = |id: &str, date| RecordedEntry {
+        paid: Some(paid(date, 6)),
+        ..transfer(id, CHECKING, SAVINGS, date, "Traspaso", 7_000)
+    };
+    let mut lines = vec![];
+    for (row, date) in [(1, 1), (2, 8), (3, 15)] {
+        lines.push(traspaso(CHECKING, row, date, -7_000));
+        lines.push(traspaso(SAVINGS, row, date, 7_000));
+    }
+    let m = run(
+        lines,
+        vec![weekly("t1", 1), weekly("t2", 8), weekly("t3", 15)],
+    );
+    for row in 1..=3 {
+        for account in [CHECKING, SAVINGS] {
+            let m = &m[&format!("{account}-{row}")];
+            assert_eq!(m.proposal, merge(&format!("t{row}")), "{account} {row}");
+        }
+    }
+}
+
+/// With 20 candidates a row's list is cut, but the row still fits the transfer that is missing.
+#[test]
+fn f82_a_row_with_a_list_cut_short_still_counts_for_every_transfer() {
+    let t = |id: &str, date| transfer(id, CHECKING, SAVINGS, date, "Traspaso", 7_000);
+    let mut recorded: Vec<_> = (0..20).map(|n| t(&format!("e{n:02}"), 11)).collect();
+    recorded.push(t("t", 13));
+    let (a, b) = (
+        traspaso(CHECKING, 1, 12, -7_000),
+        traspaso(CHECKING, 2, 14, -7_000),
+    );
+    assert_eq!(only(b.clone(), recorded.clone()).proposal, merge("t"));
+    let m = run(vec![a, b], recorded);
+    assert_eq!(m["checking-2"].proposal, choose());
+}
+
+/// Only the line that fits two transfers waits: its other side fits one.
+#[test]
+fn f85_a_side_that_fits_one_transfer_is_joined_beside_one_that_fits_two() {
+    let recorded = vec![
+        transfer("t", CHECKING, SAVINGS, 10, "Traspaso", 7_000),
+        transfer("u", CHECKING, CARD, 11, "Traspaso", 7_000),
+    ];
+    let lines = vec![
+        traspaso(CHECKING, 1, 10, -7_000),
+        traspaso(SAVINGS, 1, 10, 7_000),
+    ];
+    let m = run(lines, recorded);
+    assert_eq!(m["checking-1"].proposal, choose());
+    assert_eq!(m["savings-1"].proposal, merge("t"));
 }
 
 /// An ordinary purchase keeps its clear best match beside transfers of its amount (DEC-524).
 #[test]
 fn a_purchase_is_joined_beside_transfers_of_its_amount() {
     let recorded = vec![
-        entry("lunch", CHECKING, 10, "Almuerzo", -7_000),
+        entry("lunch", CHECKING, 9, "Almuerzo", -7_000),
         transfer("t", CHECKING, SAVINGS, 11, "Traspaso", 7_000),
         transfer("u", CHECKING, SAVINGS, 12, "Traspaso", 7_000),
     ];
-    let m = only(line(CHECKING, 1, 10, "ALMUERZO", -7_000), recorded);
+    let lunch = line(CHECKING, 1, 9, "ALMUERZO", -7_000);
+    let m = only(lunch.clone(), recorded.clone());
     assert_eq!(m.proposal, merge("lunch"));
+    // Nor does its line put the transfer in question (F81)...
+    let sides = [
+        traspaso(CHECKING, 2, 11, -7_000),
+        traspaso(SAVINGS, 2, 11, 7_000),
+    ];
+    let mut lines = vec![lunch.clone()];
+    lines.extend(sides.clone());
+    let m = run(lines.clone(), recorded[..2].to_vec());
+    assert_eq!(m["checking-1"].proposal, merge("lunch"));
+    assert_eq!(m["checking-2"].proposal, merge("t"));
+    assert_eq!(m["savings-2"].proposal, merge("t"));
+    // ...unless two lines want the purchase alike.
+    lines.push(Line {
+        row_id: "checking-3".into(),
+        row_no: 3,
+        ..lunch
+    });
+    let m = run(lines, recorded[..2].to_vec());
+    for row in ["checking-1", "checking-2", "checking-3", "savings-2"] {
+        assert_eq!(m[row].proposal, choose(), "{row}");
+    }
 }
 
 #[test]
@@ -1939,6 +2085,11 @@ fn f47_each_late_payment_has_its_own_limit_among_other_transactions() {
     // A nearer one of the same amount that is no longer open doesn't hide it.
     let mut closed = recorded();
     closed.push(linked("water", -9_000, 5, paid(5, 1)));
+    let m = only(line(CHECKING, 1, 10, "CARGO", -9_000), closed);
+    assert_eq!(targets(&m), [duplicate("rent")]);
+    // Nor do as many as a row keeps.
+    let mut closed = recorded();
+    closed.extend((0..20).map(|n| linked(&format!("w{n:02}"), -9_000, 5, paid(5, 1))));
     let m = only(line(CHECKING, 1, 10, "CARGO", -9_000), closed);
     assert_eq!(targets(&m), [duplicate("rent")]);
     // One the user gave to another row is still shown, as taken.
@@ -2104,17 +2255,38 @@ fn f56_what_identifies_a_line_never_changes() {
     );
 }
 
-/// What really happened, for the test below: one transfer, how it was recorded, and what became of
-/// each of its two lines.
+/// What became of one line of a real transfer. The number is how many days late it came.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Side {
     Absent,
-    /// So many days late, and in another file than the first one's.
+    /// Waiting for a proposal, in the first file or in another one.
     Open(u32, bool),
+    /// The user omitted it, or said it is new.
+    LeftOut(u32),
+    /// The user joined it to its own recorded transfer.
+    Joined(u32),
+    /// The user paired it with the other line of its transfer.
+    Paired(u32),
     /// An earlier import took it.
     Used,
 }
 
+impl Side {
+    fn late(self) -> Option<u32> {
+        match self {
+            Self::Absent | Self::Used => None,
+            Self::Open(late, _) | Self::LeftOut(late) | Self::Joined(late) | Self::Paired(late) => {
+                Some(late)
+            }
+        }
+    }
+
+    fn is_settled(self) -> bool {
+        matches!(self, Self::Joined(_) | Self::Used)
+    }
+}
+
+/// A transfer that really happened, and how it was recorded.
 #[derive(Clone, Copy, Debug)]
 struct Real {
     date: u32,
@@ -2132,6 +2304,17 @@ impl Real {
             (self.account, 7_000, self.to),
         ]
     }
+
+    /// Whether it can happen: only what is recorded can be used or joined, and the user pairs
+    /// the two lines of a transfer that is not.
+    fn is_possible(&self) -> bool {
+        let sides = [self.from, self.to];
+        let paired = sides.iter().filter(|s| matches!(s, Side::Paired(_)));
+        match (self.recorded_on, paired.count()) {
+            (Some(_), n) => n == 0,
+            (None, n) => n != 1 && !sides.iter().any(|s| s.is_settled()),
+        }
+    }
 }
 
 /// Transfers of one amount in every combination of the given values.
@@ -2147,10 +2330,6 @@ fn reals(
         for &late in late_records {
             for &from in sides {
                 for &to in sides {
-                    let is_used = from == Side::Used || to == Side::Used;
-                    if late.is_none() && is_used {
-                        continue;
-                    }
                     all.push(Real {
                         date,
                         recorded_on: late.map(|n| date.checked_add_signed(n).unwrap()),
@@ -2163,15 +2342,60 @@ fn reals(
             }
         }
     }
+    all.retain(Real::is_possible);
     all
 }
 
-/// Runs the matching over what the app would see of `world`. No line may be joined to another
-/// transfer than its own, unless all that is seen could be a single one. Returns how many were
-/// joined.
-fn check_world(world: &[Real]) -> usize {
+/// Whether a line could be transfer `e`'s for all that the app sees, though it is not: no other
+/// recorded one can still take a line there, and the lines that could be `e`'s are one a side at
+/// most, on its two accounts, a day apart at most in each kind of file (DEC-504).
+fn could_be(world: &[Real], e: usize, account: &str, kind: FileKind, day: u32) -> bool {
+    let fits_too = |(n, r): (usize, &Real)| {
+        let mut sides = r.sides().into_iter();
+        let open = |s: Side| r.kind != kind || !s.is_settled();
+        n != e && r.recorded_on.is_some() && sides.any(|(a, _, s)| a == account && open(s))
+    };
+    if world.iter().enumerate().any(fits_too) {
+        return false;
+    }
+    let is_taken = |account: &str, kind: FileKind| {
+        let mut sides = world[e].sides().into_iter();
+        world[e].kind == kind && sides.any(|(a, _, s)| a == account && s.is_settled())
+    };
+    let mut lines: BTreeMap<(&str, FileKind), usize> = BTreeMap::new();
+    let mut dates: BTreeMap<FileKind, Vec<u32>> = BTreeMap::new();
+    for (n, real) in world.iter().enumerate() {
+        for (side_account, _, side) in real.sides() {
+            // What another recorded one took is not this one's.
+            if side == Side::Absent || (n != e && side.is_settled()) {
+                continue;
+            }
+            let date = side.late().map(|late| real.date + late);
+            if n != e && is_taken(side_account, real.kind) {
+                // Nor is this line, but it may be the other side of the one in question.
+                if side_account != account && date.is_some_and(|d| d.abs_diff(day) <= 1) {
+                    return false;
+                }
+                continue;
+            }
+            if side_account != CHECKING && side_account != world[e].account {
+                return false;
+            }
+            *lines.entry((side_account, real.kind)).or_default() += 1;
+            dates.entry(real.kind).or_default().extend(date);
+        }
+    }
+    lines.values().all(|n| *n <= 1)
+        && dates.values().all(|days| {
+            let ends = days.iter().min().zip(days.iter().max());
+            ends.is_none_or(|(first, last)| last - first <= 1)
+        })
+}
+
+/// Runs the matching over what the app would see of `world`: how many lines were joined to their
+/// own transfer, and which ones to another that can be told apart.
+fn check_world(world: &[Real], wrong: &mut Vec<String>) -> usize {
     let (mut lines, mut recorded, mut truth) = (vec![], vec![], vec![]);
-    let mut seen: BTreeMap<(&str, FileKind), usize> = BTreeMap::new();
     for (n, real) in world.iter().enumerate() {
         let id = format!("t{n}");
         if let Some(date) = real.recorded_on {
@@ -2183,44 +2407,67 @@ fn check_world(world: &[Real]) -> usize {
             }
             recorded.push(t);
         }
+        let row = i64::try_from(n).unwrap() + 1;
         for (account, amount, state) in real.sides() {
-            if state != Side::Absent {
-                *seen.entry((account, real.kind)).or_default() += 1;
-            }
-            let Side::Open(late, is_elsewhere) = state else {
+            let Some(late) = state.late() else {
                 continue;
             };
-            let row = i64::try_from(n).unwrap() + 1;
             let mut l = traspaso(account, row, real.date + late, amount);
-            if is_elsewhere {
+            if state == Side::Open(late, true) {
                 l.batch_id = "elsewhere".into();
             }
             if real.kind == FileKind::Workbook {
                 l = in_workbook(l);
             }
-            truth.push((l.row_id.clone(), id.clone()));
+            let other = if account == CHECKING {
+                real.account
+            } else {
+                CHECKING
+            };
+            l.held = match state {
+                Side::LeftOut(_) => Some(Held::Nothing),
+                Side::Joined(_) => Some(Held::Entry(id.clone())),
+                Side::Paired(_) => Some(Held::Row(format!("{other}-{row}"))),
+                _ => None,
+            };
+            if l.held.is_none() {
+                truth.push((
+                    l.row_id.clone(),
+                    id.clone(),
+                    account,
+                    real.kind,
+                    real.date + late,
+                ));
+            }
             lines.push(l);
         }
     }
-    let could_be_one = recorded.len() <= 1 && seen.values().all(|n| *n <= 1);
+    let is_single = world.len() == 1 && world[0].recorded_on.is_some();
     let m = run(lines, recorded);
     let mut joined = 0;
-    for (row, own) in truth {
-        if let Some(Proposal::Merge { entry_id }) = &m[&row].proposal {
-            assert!(
-                *entry_id == own || could_be_one,
-                "{row} joins {entry_id} in {world:?}"
-            );
-            joined += 1;
-        } else if world.len() == 1 && world[0].recorded_on.is_some() {
-            panic!("{row}, a single transfer's, is not joined in {world:?}");
+    for (row, own, account, kind, day) in truth {
+        match &m[&row].proposal {
+            Some(Proposal::Merge { entry_id }) if *entry_id == own => joined += 1,
+            Some(Proposal::Merge { entry_id })
+                if !could_be(world, entry_id[1..].parse().unwrap(), account, kind, day) =>
+            {
+                wrong.push(format!("{row} joins {entry_id} in {world:?}"));
+            }
+            // What is recorded is never new, nor a transfer to record.
+            Some(Proposal::Create { .. } | Proposal::Transfer { .. })
+                if world.iter().all(|r| r.recorded_on.is_some()) =>
+            {
+                wrong.push(format!("{row} is recorded again in {world:?}"));
+            }
+            _ => assert!(!is_single, "{row}, a single one's, waits in {world:?}"),
         }
     }
     joined
 }
 
-/// DEC-530 over every small case: one, two or three transfers of one amount. What no rule can
-/// tell apart is left out: only one is recorded and nothing shows that there was another.
+/// DEC-530 and DEC-532 over every small case: one, two or three transfers of one amount, with
+/// what the user decided meanwhile. Excused is only a line that nothing the app sees tells from
+/// the recorded one's.
 #[test]
 fn no_line_joins_another_transfer_that_can_be_told_apart() {
     use FileKind::{Statement, Workbook};
@@ -2233,44 +2480,78 @@ fn no_line_joins_another_transfer_that_can_be_told_apart() {
     let files = [
         Side::Absent,
         Side::Open(0, false),
-        Side::Open(1, false),
         Side::Open(0, true),
         Side::Open(1, true),
+        Side::Used,
+    ];
+    let decided = [
+        Side::Absent,
+        Side::Open(0, false),
+        Side::Open(1, false),
+        Side::LeftOut(0),
+        Side::Joined(0),
+        Side::Paired(0),
+    ];
+    let few = [
+        Side::Absent,
+        Side::Open(0, false),
+        Side::LeftOut(0),
+        Side::Used,
     ];
     let near = [None, Some(-1), Some(0), Some(1)];
     let exact = [None, Some(0)];
-    let few = [Side::Absent, Side::Open(0, false)];
-    let first = reals(&[10], &near, &here, SAVINGS, Statement);
-    let mut joined: usize = first.iter().map(|a| check_world(&[*a])).sum();
-    let first_in_files = reals(&[10], &exact, &files, SAVINGS, Statement);
+    let of = |dates: &[u32], records: &[Option<i32>], sides: &[Side], account, kind| {
+        reals(dates, records, sides, account, kind)
+    };
+    let days = [10, 11, 12, 13];
     let families = [
         (
-            &first,
-            reals(&[10, 11, 12, 13], &near, &here, SAVINGS, Statement),
+            of(&[10], &near, &here, SAVINGS, Statement),
+            vec![
+                of(&days, &near, &here, SAVINGS, Statement),
+                of(&days, &near, &here, CARD, Statement),
+                of(&days, &exact, &here, SAVINGS, Workbook),
+            ],
         ),
-        (&first, reals(&[10, 11, 12], &near, &here, CARD, Statement)),
         (
-            &first,
-            reals(&[10, 11, 12], &near, &here, SAVINGS, Workbook),
+            of(&[10], &exact, &files, SAVINGS, Statement),
+            vec![
+                of(&days, &exact, &files, SAVINGS, Statement),
+                of(&days, &exact, &files, CARD, Statement),
+                of(&days, &exact, &files, SAVINGS, Workbook),
+            ],
         ),
         (
-            &first_in_files,
-            reals(&[10, 11, 12, 13], &exact, &files, SAVINGS, Statement),
+            of(&[10], &exact, &decided, SAVINGS, Statement),
+            vec![
+                of(&days, &exact, &decided, SAVINGS, Statement),
+                of(&days, &exact, &decided, CARD, Statement),
+                of(&days, &exact, &decided, SAVINGS, Workbook),
+            ],
         ),
     ];
-    for (first, second) in &families {
-        for a in *first {
-            joined += second.iter().map(|b| check_world(&[*a, *b])).sum::<usize>();
+    let (mut joined, mut seen, mut wrong) = (0, 0, vec![]);
+    let mut check = |world: &[Real]| {
+        seen += 1;
+        joined += check_world(world, &mut wrong);
+    };
+    for (first, seconds) in &families {
+        for a in first {
+            check(&[*a]);
+            for b in seconds.iter().flatten() {
+                check(&[*a, *b]);
+            }
         }
     }
-    let others = reals(&[10, 11, 12], &exact, &few, SAVINGS, Statement);
-    for a in reals(&[10], &exact, &few, SAVINGS, Statement) {
-        for b in &others {
-            joined += others
-                .iter()
-                .map(|c| check_world(&[a, *b, *c]))
-                .sum::<usize>();
+    let others = of(&[10, 11, 12], &exact, &few, SAVINGS, Statement);
+    for a in of(&[10], &exact, &few, SAVINGS, Statement) {
+        for (n, b) in others.iter().enumerate() {
+            for c in &others[n..] {
+                check(&[a, *b, *c]);
+            }
         }
     }
+    let some: Vec<_> = wrong.iter().step_by(wrong.len() / 8 + 1).collect();
+    assert!(wrong.is_empty(), "{} of {seen}: {some:#?}", wrong.len());
     assert!(joined > 10_000, "{joined}: the rule asks about everything");
 }
