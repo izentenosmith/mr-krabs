@@ -16,6 +16,7 @@ use grid::Grid;
 mod cells;
 mod csv;
 mod grid;
+mod package;
 mod quiet;
 mod rows;
 mod spreadsheet;
@@ -74,6 +75,9 @@ pub enum FileFormat {
     Xlsx,
     Xls,
 }
+
+/// Most cells: 20,000 rows of 256 columns.
+pub const MAX_CELLS: u64 = MAX_SHARED_TEXTS;
 
 /// Why a whole file is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

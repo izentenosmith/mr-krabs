@@ -22,7 +22,6 @@ mod kind {
     pub(super) const CONTINUE: u16 = 0x003C;
 
     pub(super) const PASSWORD: u16 = 0x002F;
-    pub(super) const CODE_PAGE: u16 = 0x0042;
     pub(super) const DATES_FROM_1904: u16 = 0x0022;
     pub(super) const NUMBER_FORMAT: u16 = 0x041E;
     pub(super) const CELL_FORMAT: u16 = 0x00E0;
@@ -48,6 +47,9 @@ const BIFF8: u16 = 0x0600;
 const BIFF5: u16 = 0x0500;
 /// How a file of Excel 2, 3 or 4 starts: its records had no container.
 const BEFORE_CONTAINERS: [&[u8]; 3] = [b"\x09\x00", b"\x09\x02", b"\x09\x04"];
+/// Pieces after the first of one record. A whole file has 1,300 full ones; the library takes each
+/// one out from the front of a list, so the time grows with their square.
+const MOST_PIECES: u32 = 10_000;
 /// The columns of the copy.
 const COLUMNS: u32 = 256;
 
@@ -122,8 +124,13 @@ impl<'a> Records<'a> {
     fn next(&mut self) -> Result<Record<'a>, Refusal> {
         let from = self.0;
         let (kind, data) = self.one()?;
+        let mut pieces = 0;
         while u16_at(self.0, 0) == Some(kind::CONTINUE) {
             self.one()?;
+            pieces += 1;
+            if pieces > MOST_PIECES {
+                return Err(Refusal::NotATable);
+            }
         }
         Ok(Record {
             kind,
@@ -198,8 +205,7 @@ impl Book {
             match record.kind {
                 kind::END => break,
                 kind::PASSWORD => return Err(Refusal::Password),
-                kind::CODE_PAGE
-                | kind::DATES_FROM_1904
+                kind::DATES_FROM_1904
                 | kind::NUMBER_FORMAT
                 | kind::CELL_FORMAT
                 | kind::SHARED_TEXTS => start.extend(record.whole),

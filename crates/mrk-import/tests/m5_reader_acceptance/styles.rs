@@ -13,7 +13,7 @@ const STYLES: &str = "xl/styles.xml";
 const STAND_IN: &str = "xl/st-in-.xml";
 
 /// `account.xlsx` with other parts, each under its name, in place of its styles.
-fn with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
+pub fn with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
     let original = fixture("account-xlsx").bytes();
     let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -83,7 +83,7 @@ fn long_font_name() -> String {
     style_sheet(&font, &"<xf fontId=\"0\"/>".repeat(10_000))
 }
 
-fn open_xlsx(bytes: &[u8]) -> (Option<Refusal>, Spent) {
+pub fn open_xlsx(bytes: &[u8]) -> (Option<Refusal>, Spent) {
     let mut spent = Spent::default();
     let refusal = open_bytes(bytes, "xlsx", &mut spent).err();
     (refusal, spent)
@@ -209,6 +209,23 @@ fn ac18_what_is_neither_sheets_nor_shared_texts_has_its_own_limit() {
 /// `account.xlsx` with everything of `xl/` in `xl/worksheets/`, as its first relationship says in
 /// the words of `target`, and with some spaces in one of its parts.
 fn moved(target: &str, padded: &str, spaces: usize) -> Vec<u8> {
+    moved_to(target, padded, spaces, |name| {
+        name.replacen("xl/", "xl/worksheets/", 1)
+    })
+}
+
+/// The same with a target of two marks: the library takes the folder up to the last `/`, and then
+/// reads `\\` as one too. Its styles have the spaces.
+pub fn moved_beside(spaces: usize) -> Vec<u8> {
+    let target = "xl/worksheets/a\\workbook.xml";
+    moved_to(target, STYLES, spaces, |name| match name {
+        "xl/workbook.xml" => "xl/worksheets/a/workbook.xml".into(),
+        "xl/_rels/workbook.xml.rels" => "xl/worksheets/_rels/a/workbook.xml.rels".into(),
+        other => other.replacen("xl/", "xl/worksheets/", 1),
+    })
+}
+
+fn moved_to(target: &str, padded: &str, spaces: usize, to: fn(&str) -> String) -> Vec<u8> {
     let original = fixture("account-xlsx").bytes();
     let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -226,8 +243,7 @@ fn moved(target: &str, padded: &str, spaces: usize) -> Vec<u8> {
             is_padded = true;
             content += &" ".repeat(spaces);
         }
-        let name = name.replacen("xl/", "xl/worksheets/", 1);
-        out.start_file(name, zip::write::SimpleFileOptions::default())
+        out.start_file(to(&name), zip::write::SimpleFileOptions::default())
             .unwrap();
         out.write_all(content.as_bytes()).unwrap();
     }

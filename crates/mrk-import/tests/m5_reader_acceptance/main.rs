@@ -1,6 +1,7 @@
 //! Acceptance tests for reading statements (REQ-504, REQ-505), one per criterion of the build
 //! plan, through `mrk_import::statement` and the generator's files.
 
+mod hostile;
 mod privacy;
 mod styles;
 mod support;

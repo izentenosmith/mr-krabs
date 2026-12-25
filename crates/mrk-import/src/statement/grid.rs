@@ -2,7 +2,7 @@
 
 use mrk_domain::recurring::Date;
 
-use super::{MAX_ROWS, MAX_UNPACKED_BYTES, Refusal, Spent};
+use super::{MAX_CELLS, MAX_ROWS, MAX_UNPACKED_BYTES, Refusal, Spent};
 
 /// Most columns, and most characters in a cell (N-533).
 pub(super) const MAX_COLUMNS: u32 = 256;
@@ -97,12 +97,13 @@ impl<'a> Builder<'a> {
     /// `line` counts from 1 and `column` from 0. An empty cell is not kept.
     pub(super) fn add(&mut self, line: u32, column: u32, cell: Cell) -> Result<(), Refusal> {
         if let Cell::Text(text) | Cell::Number(text) = &cell {
-            if text.trim().is_empty() {
-                return Ok(());
-            }
+            // A blank one too: it was copied to get here.
             self.spent.text_bytes += text.len() as u64;
             if self.spent.text_bytes > MAX_UNPACKED_BYTES {
                 return Err(Refusal::TooLargeUnpacked);
+            }
+            if text.trim().is_empty() {
+                return Ok(());
             }
             if text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
                 return Err(Refusal::NotATable);
@@ -112,6 +113,9 @@ impl<'a> Builder<'a> {
             return Err(Refusal::NotATable);
         }
         self.spent.cells += 1;
+        if self.spent.cells > MAX_CELLS {
+            return Err(Refusal::NotATable);
+        }
         if self.cells.last().is_none_or(|(last, ..)| *last != line) {
             self.lines += 1;
             if self.lines > MAX_ROWS + MAX_LINES_ABOVE {

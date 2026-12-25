@@ -11,7 +11,7 @@ use crate::support::*;
 
 const BIFF8: u16 = 0x0600;
 
-fn record(kind: u16, data: &[u8]) -> Vec<u8> {
+pub fn record(kind: u16, data: &[u8]) -> Vec<u8> {
     let size = u16::try_from(data.len()).unwrap();
     [&kind.to_le_bytes()[..], &size.to_le_bytes(), data].concat()
 }
@@ -28,21 +28,21 @@ fn text(text: &str) -> Vec<u8> {
 }
 
 /// Its row, column and format, before its content.
-fn cell(kind: u16, row: u16, column: u16, format: u16, content: &[u8]) -> Vec<u8> {
+pub fn cell(kind: u16, row: u16, column: u16, format: u16, content: &[u8]) -> Vec<u8> {
     let place = [row, column, format].map(u16::to_le_bytes).concat();
     record(kind, &[&place[..], content].concat())
 }
 
-fn label(row: u16, column: u16, content: &str) -> Vec<u8> {
+pub fn label(row: u16, column: u16, content: &str) -> Vec<u8> {
     cell(0x0204, row, column, 0, &text(content))
 }
 
-fn number(row: u16, column: u16, format: u16, value: &[u8; 8]) -> Vec<u8> {
+pub fn number(row: u16, column: u16, format: u16, value: &[u8; 8]) -> Vec<u8> {
     cell(0x0203, row, column, format, value)
 }
 
 /// 46,327: 2026-11-01.
-const FIRST_OF_NOVEMBER: [u8; 8] = [0, 0, 0, 0, 0xE0, 0x9E, 0xE6, 0x40];
+pub const FIRST_OF_NOVEMBER: [u8; 8] = [0, 0, 0, 0, 0xE0, 0x9E, 0xE6, 0x40];
 
 /// A whole number as a short one: 30 bits, and the mark of a whole.
 fn short(value: i32) -> [u8; 4] {
@@ -69,7 +69,7 @@ fn text_formula(row: u16, column: u16, between: &[u8], result: &str) -> Vec<u8> 
 }
 
 /// The records of a workbook: the second cell format shows a date in a format of its own.
-fn workbook(extra: &[u8], sheets: &[(&str, Vec<u8>)]) -> Vec<u8> {
+pub fn workbook(extra: &[u8], sheets: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut head = start(BIFF8, 0x0005);
     head.extend(extra);
     let format = [&164u16.to_le_bytes()[..], &text("dd/mm/yyyy;@")].concat();
@@ -96,7 +96,7 @@ fn workbook(extra: &[u8], sheets: &[(&str, Vec<u8>)]) -> Vec<u8> {
     head
 }
 
-fn container(stream: &str, records: &[u8]) -> Vec<u8> {
+pub fn container(stream: &str, records: &[u8]) -> Vec<u8> {
     let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
     let mut out = file.create_stream(stream).unwrap();
     out.write_all(records).unwrap();
@@ -114,7 +114,7 @@ fn titles() -> Vec<u8> {
 }
 
 /// Titles, then two movements, in the records a real program uses.
-fn statement() -> Vec<u8> {
+pub fn statement() -> Vec<u8> {
     // Its count of letters, its text, and then where its formats change.
     let rich = [&text("Tienda Inventada")[..], &[1, 0], &[0, 0, 1, 0]].concat();
     [
@@ -129,7 +129,7 @@ fn statement() -> Vec<u8> {
     .concat()
 }
 
-fn assert_two_movements(file: &[u8]) {
+pub fn assert_two_movements(file: &[u8]) {
     let mut spent = Spent::default();
     let source = open_bytes(file, "xls", &mut spent).unwrap();
     let mapping = source.suggest().unwrap().complete().unwrap();

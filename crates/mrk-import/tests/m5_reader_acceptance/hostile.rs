@@ -1,0 +1,191 @@
+//! Small files that cost the library, or the reader, far more than their size.
+
+use mrk_import::statement::*;
+use mrk_money::Currency;
+use pretty_assertions::assert_eq;
+
+use crate::styles::{moved_beside, open_xlsx, with_parts};
+use crate::support::*;
+use crate::xls;
+
+const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+const SHEET: &str = "xl/worksheets/sheet1.xml";
+
+pub fn sheet(rows: &str) -> String {
+    format!("<worksheet xmlns=\"{MAIN}\"><sheetData>{rows}</sheetData></worksheet>")
+}
+
+/// `account.xlsx` with these sheets, which are all the same part.
+fn sharing(target: &str, sheets: usize, part: Option<(&str, &str)>) -> Vec<u8> {
+    let relations = format!(
+        "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"r1\" \
+         Type=\"{RELATIONS}/worksheet\" Target=\"{target}\"/></Relationships>"
+    );
+    let listed: String = (1..=sheets)
+        .map(|n| format!("<sheet name=\"H{n}\" sheetId=\"{n}\" r:id=\"r1\"/>"))
+        .collect();
+    let workbook = format!(
+        "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>{listed}</sheets></workbook>"
+    );
+    let mut parts = vec![
+        ("xl/workbook.xml", workbook.as_str()),
+        ("xl/_rels/workbook.xml.rels", relations.as_str()),
+    ];
+    parts.extend(part);
+    with_parts(&parts)
+}
+
+#[test]
+fn ac20_a_long_target_that_many_sheets_share_is_refused() {
+    let long = format!("worksheets/{}.xml", "a".repeat(1_000_000));
+    // Not `damaged`, which the library answers once it has copied it for each sheet.
+    let refusal = open_xlsx(&sharing(&long, 400, None)).0;
+    assert_eq!(refusal, Some(Refusal::NotATable));
+    let shared = open_xlsx(&sharing("worksheets/sheet1.xml", 400, None)).0;
+    assert_eq!(shared, None);
+}
+
+#[test]
+fn ac20_a_blank_text_counts_each_time_it_is_used() {
+    let texts = format!(
+        "<sst xmlns=\"{MAIN}\"><si><t xml:space=\"preserve\">{}</t></si></sst>",
+        " ".repeat(50_000)
+    );
+    let cells = "<c r=\"A1\" t=\"s\"><v>0</v></c>".repeat(10);
+    let rows = sheet(&format!("<row r=\"1\">{cells}</row>"));
+    let (refusal, spent) = open_xlsx(&with_parts(&[
+        ("xl/sharedStrings.xml", &texts),
+        (SHEET, &rows),
+    ]));
+    assert_eq!((refusal, spent.text_bytes), (None, 500_000));
+
+    let blank = xls::label(0, 0, &" ".repeat(5_000)).repeat(10);
+    let file = xls::container("Workbook", &xls::workbook(&[], &[("Hoja1", blank)]));
+    let mut spent = Spent::default();
+    open_bytes(&file, "xls", &mut spent).unwrap();
+    assert_eq!(spent.text_bytes, 50_000);
+}
+
+#[test]
+fn ac20_no_more_cells_than_a_full_sheet_has() {
+    // Always the same place, so that nothing else limits them.
+    let row = format!(
+        "<row r=\"1\">{}</row>",
+        "<c r=\"A1\"><f/></c>".repeat(1_000)
+    );
+    let with_cells = |thousands: usize| {
+        let rows = sheet(&row.repeat(thousands));
+        open_xlsx(&with_parts(&[(SHEET, &rows)]))
+    };
+    let (refusal, spent) = with_cells(5_120);
+    assert_eq!((refusal, spent.cells), (None, MAX_CELLS));
+    let (refusal, spent) = with_cells(5_121);
+    assert_eq!(
+        (refusal, spent.cells),
+        (Some(Refusal::NotATable), MAX_CELLS + 1)
+    );
+}
+
+#[test]
+fn ac18_what_is_beside_a_workbook_counts_whatever_the_marks_of_its_folder() {
+    let too_many = usize::try_from(MAX_OTHER_BYTES).unwrap();
+    assert_eq!(open_xlsx(&moved_beside(0)).0, None);
+    let refusal = open_xlsx(&moved_beside(too_many)).0;
+    assert_eq!(refusal, Some(Refusal::NotATable));
+}
+
+#[test]
+fn ac16_a_doctype_is_refused_in_a_part_of_any_name() {
+    let rows = sheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>");
+    let with_doctype = format!("<?xml version=\"1.0\"?><!DOCTYPE worksheet>{rows}");
+    for name in ["sheet9.xml", "sheet9.dat"] {
+        let (target, part) = (
+            format!("worksheets/{name}"),
+            format!("xl/worksheets/{name}"),
+        );
+        let good = sharing(&target, 1, Some((&part, &rows)));
+        assert_eq!(open_xlsx(&good).0, None, "{name}");
+        let bad = sharing(&target, 1, Some((&part, &with_doctype)));
+        assert_eq!(open_xlsx(&bad).0, Some(Refusal::Damaged), "{name}");
+    }
+}
+
+#[test]
+fn ac20_a_long_shared_formula_costs_nothing_in_an_xlsx_either() {
+    let with_formula = |length: usize| {
+        let formula = format!("1{}", "+1".repeat(length));
+        let rows: String = (1..=2_000)
+            .map(|n| {
+                let text = if n == 1 { formula.as_str() } else { "" };
+                format!(
+                    "<row r=\"{n}\"><c r=\"A{n}\">\
+                     <f t=\"shared\" ref=\"A1:A2000\" si=\"0\">{text}</f><v>7</v></c></row>"
+                )
+            })
+            .collect();
+        let (refusal, spent) = open_xlsx(&with_parts(&[(SHEET, &sheet(&rows))]));
+        (refusal, spent.text_bytes, spent.cells)
+    };
+    assert_eq!(with_formula(1), (None, 2_000, 2_000));
+    assert_eq!(with_formula(100_000), (None, 2_000, 2_000));
+}
+
+#[test]
+fn ac20_a_record_in_too_many_pieces_is_refused() {
+    let with_pieces = |pieces: usize| {
+        let texts = [
+            xls::record(0x00FC, &[0; 8]),
+            xls::record(0x003C, &[]).repeat(pieces),
+        ];
+        let sheets = [("Hoja1", xls::statement())];
+        let file = xls::container("Workbook", &xls::workbook(&texts.concat(), &sheets));
+        refusal(&file, "xls", None)
+    };
+    assert_eq!(with_pieces(10_000), None);
+    assert_eq!(with_pieces(10_001), Some(Refusal::NotATable));
+}
+
+#[test]
+fn ac04_a_code_page_nobody_uses_does_not_matter() {
+    let page = xls::record(0x0042, &850u16.to_le_bytes());
+    let records = xls::workbook(&page, &[("Hoja1", xls::statement())]);
+    xls::assert_two_movements(&xls::container("Workbook", &records));
+}
+
+#[test]
+fn ac25_an_xls_says_true_and_says_when_a_result_is_an_error() {
+    // Its value, and whether it is an error.
+    let cells = [
+        xls::number(0, 0, 1, &xls::FIRST_OF_NOVEMBER),
+        xls::cell(0x0205, 0, 1, 0, &[1, 0]),
+        xls::cell(0x0205, 0, 2, 0, &[0x2A, 1]),
+    ];
+    let file = xls::container(
+        "Workbook",
+        &xls::workbook(&[], &[("Hoja1", cells.concat())]),
+    );
+    let mapping = Mapping {
+        sheet: None,
+        encoding: None,
+        delimiter: None,
+        header_row: 0,
+        date: 0,
+        date_format: DateFormat::DayMonthYear,
+        description: 1,
+        amount: AmountColumns::Single {
+            column: 2,
+            charges: ChargeSign::Negative,
+        },
+        decimal: ',',
+        category: None,
+        installment: None,
+        balance: None,
+    };
+    let statement = read(&file, "xls", &mapping, Currency::CLP).unwrap();
+    let row = &statement.rows[0];
+    let issues: Vec<_> = row.issues.iter().map(|i| (i.code, i.field)).collect();
+    assert_eq!(row.description, "true");
+    assert_eq!(issues, [(IssueCode::FormulaNoResult, Field::Amount)]);
+}
