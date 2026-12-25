@@ -718,7 +718,7 @@ fn c12_a_rule_with_no_name_is_named_after_its_first_condition() {
         ),
     ];
     let unnamed = |first: &Value| {
-        let last = json!({ "type": "description", "op": "contains", "text": "otra" });
+        let last = json!({ "type": "description", "op": "starts_with", "text": "otra" });
         let input = with(rule("x", to(&food())), "conditions", json!([first, last]));
         with(input, "name", json!("  "))
     };
@@ -746,6 +746,67 @@ fn c12_a_rule_with_no_name_is_named_after_its_first_condition() {
     // One it was given stays.
     env.rule("mía", to(&food()));
     assert_eq!(env.names()[0], "mía");
+}
+
+/// DEC-538: a rule that starts with "contiene" is named after all of them.
+#[test]
+fn c12_a_rule_with_no_name_lists_every_text_it_contains() {
+    let mut env = Env::new("c12-texts");
+    let said = |op: &str, text: &str| json!({ "type": "description", "op": op, "text": text });
+    let has = |text: &str| said("contains", text);
+    let mut name = |conditions: Value, language: &str| {
+        let input = with(rule("x", to(&food())), "conditions", conditions);
+        let input = with(with(input, "name", json!("")), "language", json!(language));
+        text(&env.ok("rule_save", json!({ "input": input }))["rule"]["name"])
+    };
+    let amount = json!({ "type": "amount", "from": clp("5.000"), "to": clp("5.000") });
+    for (conditions, es, en) in [
+        (
+            json!([has("LIDER")]),
+            "Contiene «LIDER»",
+            "Contains “LIDER”",
+        ),
+        (
+            json!([has(" COMPRA "), has("LIDER")]),
+            "Contiene «COMPRA» y «LIDER»",
+            "Contains “COMPRA” and “LIDER”",
+        ),
+        (
+            json!([has("A LA"), has("B"), has("C"), has("D")]),
+            "Contiene «A LA», «B», «C» y «D»",
+            "Contains “A LA”, “B”, “C” and “D”",
+        ),
+        // Only the "contiene" ones, wherever they are.
+        (
+            json!([has("COMPRA"), amount, said("is", "x"), has("LIDER")]),
+            "Contiene «COMPRA» y «LIDER»",
+            "Contains “COMPRA” and “LIDER”",
+        ),
+        // Any other first condition names the rule by itself.
+        (
+            json!([said("starts_with", "COMPRA"), has("LIDER"), has("SUR")]),
+            "Empieza con «COMPRA»",
+            "Starts with “COMPRA”",
+        ),
+        (
+            json!([amount, has("LIDER")]),
+            "Monto $5.000",
+            "Amount $5.000",
+        ),
+    ] {
+        assert_eq!(name(conditions.clone(), "es-CL"), es);
+        assert_eq!(name(conditions, "en"), en);
+    }
+    // "Contiene «" and "» y «»" are 16 characters: 64 more fill the 80.
+    let full = "a".repeat(62);
+    assert_eq!(
+        name(json!([has(&full), has("bb")]), "es-CL"),
+        format!("Contiene «{full}» y «bb»")
+    );
+    assert_eq!(
+        name(json!([has(&full), has("bbb")]), "es-CL"),
+        format!("Contiene «{full}» y «bb…")
+    );
 }
 
 #[test]

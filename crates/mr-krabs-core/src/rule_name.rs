@@ -1,4 +1,5 @@
-//! The name of a rule saved without one, from its first condition (DEC-528). The texts are the
+//! The name of a rule saved without one, from its first condition (DEC-528), or from all its
+//! "contiene" ones when that is what the first is (DEC-538). The texts are the
 //! copy table's in `reglas.md`.
 
 use mrk_domain::recurring::Date;
@@ -15,6 +16,7 @@ const MONTHS_EN: [&str; 12] = [
 /// At most `max` characters, the last one "…" when it was cut.
 pub(crate) fn rule_name(
     first: &RuleConditionDto,
+    rest: &[RuleConditionDto],
     language: Locale,
     max: usize,
     account_name: impl Fn(&str) -> String,
@@ -29,6 +31,22 @@ pub(crate) fn rule_name(
     };
     let name = match first {
         RuleConditionDto::Description { op, text } => {
+            let more = rest.iter().filter_map(|c| match (op, c) {
+                (
+                    RuleTextOp::Contains,
+                    RuleConditionDto::Description {
+                        op: RuleTextOp::Contains,
+                        text,
+                    },
+                ) => Some(quoted(text.trim())),
+                _ => None,
+            });
+            let mut more: Vec<String> = more.collect();
+            let last = more.pop();
+            let mut texts = [vec![quoted(text.trim())], more].concat().join(", ");
+            if let Some(last) = last {
+                texts = format!("{texts} {} {last}", if es { "y" } else { "and" });
+            }
             let op = match (op, es) {
                 (RuleTextOp::Contains, true) => "Contiene",
                 (RuleTextOp::Contains, false) => "Contains",
@@ -39,7 +57,7 @@ pub(crate) fn rule_name(
                 (RuleTextOp::Matches, true) => "Coincide con",
                 (RuleTextOp::Matches, false) => "Matches",
             };
-            format!("{op} {}", quoted(text.trim()))
+            format!("{op} {texts}")
         }
         RuleConditionDto::DescriptionOneOf { texts } => {
             let texts: Vec<String> = texts.iter().map(|t| quoted(t)).collect();

@@ -215,7 +215,10 @@ impl App {
         conditions: &[RuleConditionRow],
         language: Option<Locale>,
     ) -> Result<String, ApiError> {
-        let Some(first) = groups(conditions).next() else {
+        let conditions: Vec<_> = groups(conditions)
+            .map(condition_dto)
+            .collect::<Result<_, _>>()?;
+        let Some((first, rest)) = conditions.split_first() else {
             return Ok(String::new());
         };
         let language = match language {
@@ -228,8 +231,7 @@ impl App {
             let account = accounts.iter().find(|a| a.id == id);
             account.map(|a| a.name.clone()).unwrap_or_default()
         };
-        let first = condition_dto(first)?;
-        Ok(rule_name(&first, language, NAME_MAX, account_name))
+        Ok(rule_name(first, rest, language, NAME_MAX, account_name))
     }
 
     fn stored_rule_dto(&self, rule: &StoredRule) -> Result<RuleDto, ApiError> {

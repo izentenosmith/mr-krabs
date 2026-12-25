@@ -207,7 +207,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 - **`import_mapping_update`** takes an expense category for a statement's name, or either kind when its side is `credits`.
   A workbook's name keeps the kind it has: income, expense, or a savings or investment account, which must be `shared_full`
   in a "Hogar" format. Archived targets are refused. Forgetting a name changes no transaction and no row under review.
-- **A rule saved without a name** is named from its first condition, with the texts of `reglas.md` in `RuleInput.language` (the app's, which only the device knows; omitted, the household's), cut at 80 characters
+- **A rule saved without a name** is named from its first condition, or from all its "contiene" ones when the first is "contiene" (DEC-538), with the texts of `reglas.md` in `RuleInput.language` (the app's, which only the device knows; omitted, the household's), cut at 80 characters
   (DEC-528). It is written once: the name does not follow a later change of language or of the account's name.
 - **What a rule's category leaves alone** when applied to saved transactions (DEC-528): income never becomes a refund, nor a
   refund income, and a transaction that pays a recurring item keeps the item's category. A shared one does change category, and
