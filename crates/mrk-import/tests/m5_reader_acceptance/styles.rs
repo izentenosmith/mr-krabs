@@ -169,3 +169,56 @@ fn ac18_what_is_neither_sheets_nor_shared_texts_has_its_own_limit() {
     assert_eq!(open_xlsx(&with_spaces(room)).0, None);
     assert_eq!(open_xlsx(&with_spaces(room + 1)).0, Some(Refusal::Damaged));
 }
+
+/// `account.xlsx` with everything of `xl/` in `xl/worksheets/`, as its first relationship says in
+/// the words of `target`, and with some spaces in one of its parts.
+fn moved(target: &str, padded: &str, spaces: usize) -> Vec<u8> {
+    let original = fixture("account-xlsx").bytes();
+    let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut is_padded = false;
+    for index in 0..archive.len() {
+        let mut part = archive.by_index(index).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut content = String::new();
+        part.read_to_string(&mut content).unwrap();
+        if name == "_rels/.rels" {
+            assert!(content.contains("\"xl/workbook.xml\""));
+            content = content.replace("\"xl/workbook.xml\"", &format!("\"{target}\""));
+        }
+        if name == padded {
+            is_padded = true;
+            content += &" ".repeat(spaces);
+        }
+        let name = name.replacen("xl/", "xl/worksheets/", 1);
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(content.as_bytes()).unwrap();
+    }
+    assert!(is_padded, "{padded}");
+    out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn ac18_a_workbook_kept_among_the_sheets_counts_as_what_it_is() {
+    let too_many = usize::try_from(MAX_OTHER_BYTES).unwrap();
+    for target in [
+        "xl/worksheets/workbook.xml",
+        "/XL/Worksheets/workbook.xml",
+        "xl/&#119;orksheets/workbook.xml",
+        // Without a name, the library looks for `workbook.xml`.
+        "xl/worksheets/",
+    ] {
+        for part in [
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "xl/styles.xml",
+        ] {
+            assert_eq!(open_xlsx(&moved(target, part, 0)).0, None, "{target}");
+            let refusal = open_xlsx(&moved(target, part, too_many)).0;
+            assert_eq!(refusal, Some(Refusal::Damaged), "{target}, {part}");
+        }
+        let sheet = "xl/worksheets/sheet1.xml";
+        assert_eq!(open_xlsx(&moved(target, sheet, too_many)).0, None);
+    }
+}

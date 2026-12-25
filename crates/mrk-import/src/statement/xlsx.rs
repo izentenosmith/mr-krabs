@@ -1,9 +1,11 @@
 //! XLSX: a zip of XML parts, checked whole before the library reads any.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Cursor, Read};
 
 use calamine::{DataRef, Reader, Xlsx};
 use quick_xml::Reader as XmlReader;
+use quick_xml::escape::unescape;
 use quick_xml::events::Event;
 use zip::ZipArchive;
 
@@ -66,20 +68,17 @@ impl Book {
 }
 
 /// Unpacks every part to its end, which also checks its size and its checksum (N-520), and gives
-/// back the size of the largest. Then counts what the library will keep of the styles.
+/// back the size of the largest. Then counts what the library will keep of the others.
 fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
     let damaged = |_| Refusal::Damaged;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(damaged)?;
     let mut buffer = vec![0; BUFFER];
-    let (mut largest, mut others) = (0, 0);
-    let mut styles = Vec::new();
+    let mut largest = 0;
+    let mut parts = Vec::new();
     for index in 0..archive.len() {
         let mut part = archive.by_index(index).map_err(damaged)?;
         let name = looked_up(part.name_raw());
         let is_xml = name.ends_with(b".xml") || name.ends_with(b".rels");
-        if name.ends_with(b"styles.xml") {
-            styles.push(index);
-        }
         let mut doctype = Doctype::default();
         let mut size = 0;
         loop {
@@ -97,19 +96,40 @@ fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
             }
         }
         largest = largest.max(size);
-        let is_sheet = name.windows(11).any(|w| w == b"worksheets/");
-        if !is_sheet && !name.ends_with(b"sharedstrings.xml") {
-            others += size;
-            if others > MAX_OTHER_BYTES {
-                return Err(OVERLOADED);
-            }
+        parts.push((name, size));
+    }
+
+    // Before too, so that the targets are not too many to keep.
+    let mut roots = Roots::default();
+    check_others(&parts, &roots)?;
+    for (index, (name, _)) in parts.iter().enumerate() {
+        if name == b"_rels/.rels" {
+            let part = archive.by_index(index).map_err(damaged)?;
+            roots.read(BufReader::new(part))?;
+        }
+        if name.ends_with(b"styles.xml") {
+            let part = archive.by_index(index).map_err(damaged)?;
+            count_styles(BufReader::new(part), spent)?;
         }
     }
-    for index in styles {
-        let part = archive.by_index(index).map_err(damaged)?;
-        count_styles(BufReader::new(part), spent)?;
-    }
+    check_others(&parts, &roots)?;
     Ok(largest)
+}
+
+/// The sheets aren't kept by the library, and the shared texts take little more than their size.
+/// The rest takes many times its own.
+fn check_others(parts: &[(Vec<u8>, u64)], roots: &Roots) -> Result<(), Refusal> {
+    let others = parts.iter().filter(|(name, _)| {
+        let is_sheet = name.windows(11).any(|w| w == b"worksheets/")
+            && !name.ends_with(b".rels")
+            && !roots.folders.contains(folder(name));
+        let is_texts = name.ends_with(b"sharedstrings.xml") && !roots.names.contains(name);
+        !is_sheet && !is_texts
+    });
+    if others.map(|(_, size)| size).sum::<u64>() > MAX_OTHER_BYTES {
+        return Err(OVERLOADED);
+    }
+    Ok(())
 }
 
 /// A part's name as the library compares it.
@@ -118,15 +138,64 @@ fn looked_up(name: &[u8]) -> Vec<u8> {
     name.map(|b| if b == b'\\' { b'/' } else { b }).collect()
 }
 
-/// The library builds each `<xf>` a style of its own, with a copy of a font's name and of a number
-/// format's code. Both come from attributes, so neither is longer than the longest tag before it.
-fn count_styles(part: impl BufRead, spent: &mut Spent) -> Result<(), Refusal> {
-    const STYLE: u64 = 300;
+fn folder(name: &[u8]) -> &[u8] {
+    let end = name.iter().rposition(|b| *b == b'/');
+    end.map_or(&[], |end| &name[..end])
+}
+
+fn xml_reader<R: BufRead>(part: R) -> XmlReader<R> {
     let mut xml = XmlReader::from_reader(part);
     // As the library sets it.
     let config = xml.config_mut();
     config.check_end_names = false;
     config.expand_empty_elements = true;
+    xml
+}
+
+/// The parts that the file names first, its workbook among them. It may give it any name, but no
+/// sheet is beside it.
+#[derive(Default)]
+struct Roots {
+    names: BTreeSet<Vec<u8>>,
+    folders: BTreeSet<Vec<u8>>,
+}
+
+impl Roots {
+    fn read(&mut self, part: impl BufRead) -> Result<(), Refusal> {
+        let mut xml = xml_reader(part);
+        let mut buffer = Vec::new();
+        loop {
+            buffer.clear();
+            match xml.read_event_into(&mut buffer) {
+                Ok(Event::Start(tag)) => {
+                    for attribute in tag.attributes().with_checks(false) {
+                        let attribute = attribute.map_err(|_| Refusal::Damaged)?;
+                        if attribute.key.as_ref() == "Target" {
+                            self.add(&attribute.value)?;
+                        }
+                    }
+                }
+                Ok(Event::Eof) => return Ok(()),
+                Ok(_) => {}
+                Err(_) => return Err(Refusal::Damaged),
+            }
+        }
+    }
+
+    fn add(&mut self, target: &str) -> Result<(), Refusal> {
+        let target = unescape(target).map_err(|_| Refusal::Damaged)?;
+        let name = looked_up(target.strip_prefix('/').unwrap_or(&target).as_bytes());
+        self.folders.insert(folder(&name).to_vec());
+        self.names.insert(name);
+        Ok(())
+    }
+}
+
+/// The library builds each `<xf>` a style of its own, with a copy of a font's name and of a number
+/// format's code. Both come from attributes, so neither is longer than the longest tag before it.
+fn count_styles(part: impl BufRead, spent: &mut Spent) -> Result<(), Refusal> {
+    const STYLE: u64 = 300;
+    let mut xml = xml_reader(part);
     let mut buffer = Vec::new();
     // The first tag holds the namespaces and no name to copy.
     let mut longest = None;
