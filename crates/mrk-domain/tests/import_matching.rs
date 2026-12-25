@@ -3031,9 +3031,21 @@ fn f90_a_row_that_converts_a_match_of_the_line_leaves_it_to_the_user() {
         assert_eq!(proposal(spent(CHECKING)), choose(), "{to}");
         // One of another account says nothing about this line, nor does one that it can't be.
         assert_eq!(proposal(spent(DOLLARS)), merge("t"), "{to}");
-        let mut used = spent(CHECKING);
-        used.sides[0].used_by = by(FileKind::Statement, 11);
-        assert_eq!(proposal(used), merge("t"), "{to}");
+        for (kind, expected) in [
+            (FileKind::Statement, merge("t")),
+            (FileKind::Workbook, choose()),
+        ] {
+            let mut used = spent(CHECKING);
+            used.sides[0].used_by = by(kind, 11);
+            assert_eq!(proposal(used), expected, "{to}");
+        }
+        let taker = Line {
+            held: Some(Held::Entry("spent".into())),
+            ..traspaso(CHECKING, 2, 11, -7_000)
+        };
+        let all = lines().into_iter().chain([taker]).collect();
+        let m = run(all, vec![t(), spent(CHECKING)]);
+        assert_eq!(m["checking-1"].proposal, merge("t"), "{to}");
     }
     // Joining a recorded transfer converts nothing, and a late one puts nothing in question.
     let mut late = transfer("spent", CHECKING, SAVINGS, 6, "Traspaso", 7_000);
