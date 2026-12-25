@@ -321,23 +321,24 @@ pub fn open(
         }
         "xlsx" => quiet::while_reading(|| {
             let opened = xlsx::open(bytes, spent)?;
-            Ok(SourceFile {
-                format: FileFormat::Xlsx,
-                source: Source::Xlsx(opened.book),
-                sheets: opened.sheets,
-                first: (View::Sheet(opened.first), opened.grid),
-            })
+            Ok(opened.into_file(FileFormat::Xlsx, Source::Xlsx))
         }),
         "xls" => quiet::while_reading(|| {
             let opened = xls::open(bytes, spent)?;
-            Ok(SourceFile {
-                format: FileFormat::Xls,
-                source: Source::Xls(opened.book),
-                sheets: opened.sheets,
-                first: (View::Sheet(opened.first), opened.grid),
-            })
+            Ok(opened.into_file(FileFormat::Xls, Source::Xls))
         }),
         _ => Err(Refusal::TypeMismatch),
+    }
+}
+
+impl<B> spreadsheet::Opened<B> {
+    fn into_file(self, format: FileFormat, source: fn(B) -> Source) -> SourceFile {
+        SourceFile {
+            format,
+            source: source(self.book),
+            sheets: self.sheets,
+            first: (View::Sheet(self.first), self.grid),
+        }
     }
 }
 
