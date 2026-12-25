@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: core IPC plus the file picker (dialog open only, for paths a command reads). No fs/shell/http plugins — all IO goes through mr-krabs-core.",
+  "description": "Main window: core IPC plus the file dialogs (open, for paths a command reads; save, for the path the CSV export writes, M9/DEC-902 Q5). No fs/shell/http plugins — all IO goes through mr-krabs-core.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
 }

@@ -12,7 +12,7 @@ export type AccountEditing = null | { mode: "create" } | { mode: "edit"; id: str
 /**
  * The account dialog with its data, wherever it opens (the sidebar, the card page's "Editar
  * tarjeta"): the account's detail, the household's cards for "Sección en dólares", and the
- * write. A success refreshes the accounts and the card pages (cards.md Late results).
+ * write. A success refreshes the accounts, the card pages and the reports (cards.md Late results).
  */
 export function AccountDialogContainer({
   editing,
@@ -44,6 +44,8 @@ export function AccountDialogContainer({
     await Promise.all([
       qc.invalidateQueries({ queryKey: accountsKey }),
       qc.invalidateQueries({ queryKey: ["card"] }),
+      // Próximos lists a card by whether it is archived (DEC-135).
+      qc.invalidateQueries({ queryKey: ["report"] }),
     ]);
   };
 
@@ -52,9 +54,9 @@ export function AccountDialogContainer({
     await done(saved.id);
   };
 
-  const archive = async () => {
+  const setArchived = async (archived: boolean) => {
     if (!editId) return;
-    await api.account.archive(editId);
+    await (archived ? api.account.archive(editId) : api.account.unarchive(editId));
     await done(editId);
   };
 
@@ -66,7 +68,8 @@ export function AccountDialogContainer({
       cards={accounts.data?.map((s) => s.account)}
       onOpenChange={(open) => !open && onClose()}
       onSubmit={submit}
-      onArchive={archive}
+      onArchive={() => setArchived(true)}
+      onUnarchive={() => setArchived(false)}
       onCloseAutoFocus={onCloseAutoFocus}
       people={people}
     />

@@ -192,6 +192,7 @@ fn ac1_rent_salary_window_card_and_cuotas_in_date_order_overdue_first() {
         [
             row("occurrence", "2026-11-05", "Arriendo"),
             row("occurrence", "2026-12-05", "Arriendo"),
+            row("card_due", "2026-12-05", "Visa — pago"),
             row("occurrence", "2026-12-03", "Sueldo"),
             row("occurrence", "2027-01-03", "Sueldo"),
             row("occurrence", "2027-01-05", "Arriendo"),
@@ -203,17 +204,20 @@ fn ac1_rent_salary_window_card_and_cuotas_in_date_order_overdue_first() {
         .iter()
         .filter_map(|i| i["overdue"].as_bool())
         .collect();
-    assert_eq!(overdue, [true, true, false, false, false]);
+    assert_eq!(overdue, [true, true, true, false, false, false, false]);
     // The salary carries its window and its expected range.
-    assert_eq!(items[2]["windowEnd"], "2026-12-13");
-    assert_eq!(items[2]["expected"]["mode"], "approximate");
+    assert_eq!(items[3]["windowEnd"], "2026-12-13");
+    assert_eq!(items[3]["expected"]["mode"], "approximate");
     assert_eq!(items[0]["expected"]["amount"]["minor"], "650000");
+    // 1 de 6 was never paid: overdue (X-116).
+    assert_eq!(items[2]["leftToPay"]["minor"], "104500");
     // The card bills the open cycle's purchase and January's cuota (DEC-102 Q4).
-    assert_eq!(items[5]["billed"]["minor"], "154500");
-    assert_eq!(items[5]["cardId"], card_id.as_str());
-    assert_eq!(items[6]["amount"]["minor"], "104500");
+    assert_eq!(items[6]["billed"]["minor"], "154500");
+    assert_eq!(items[6]["leftToPay"]["minor"], "154500");
     assert_eq!(items[6]["cardId"], card_id.as_str());
-    assert_eq!(items[6]["paymentListed"], true);
+    assert_eq!(items[7]["amount"]["minor"], "104500");
+    assert_eq!(items[7]["cardId"], card_id.as_str());
+    assert_eq!(items[7]["paymentListed"], true);
     // Everything is in the base currency.
     assert_eq!(report["excluded"], json!([]));
     assert_eq!(report["converted"], json!([]));
@@ -645,8 +649,11 @@ fn p1c_ac2_a_partial_payment_leaves_the_open_cycle_whole() {
         figures(&mut env, &card, "2026-12-10"),
         (50_000, 30_000, 60_000)
     );
-    // On 10 Dec the 30.000 still owed of November is carried in the next payment (DEC-133).
-    assert_eq!(left(&mut env), [("2027-01-05".into(), 60_000)]);
+    // On 10 Dec the 30.000 still owed of November is overdue, on its own date (X-116).
+    assert_eq!(
+        left(&mut env),
+        [("2026-12-05".into(), 30_000), ("2027-01-05".into(), 30_000)]
+    );
     env.app.set_today(Some("2026-12-03")).unwrap();
     assert_eq!(left(&mut env), [("2026-12-05".into(), 30_000)]);
 }
@@ -682,7 +689,10 @@ fn p1c_ac5_a_future_payment_is_not_applied_early() {
         figures(&mut env, &card, "2026-12-10"),
         (50_000, 30_000, 80_000)
     );
-    assert_eq!(left(&mut env), [("2027-01-05".into(), 80_000)]);
+    assert_eq!(
+        left(&mut env),
+        [("2026-12-05".into(), 50_000), ("2027-01-05".into(), 30_000)]
+    );
     assert_eq!(figures(&mut env, &card, "2026-12-11"), (50_000, 0, 0));
 }
 
@@ -744,8 +754,8 @@ fn p1c_ac8_a_credit_moves_on_and_shows_on_the_open_cycle() {
     assert_eq!(left(&mut env), []);
 }
 
-/// P1c AC9 — debt from before the closed statement is paid first and is part of what is left to
-/// pay (DEC-133): an opening balance and a past installment, each on its own date.
+/// P1c AC9 — debt from before the closed statement is paid first: an opening balance and a past
+/// installment, both overdue in one row on the oldest one's due date (X-116).
 #[test]
 fn p1c_ac9_older_debt_is_paid_before_the_closed_statement() {
     let mut env = Env::new("2026-12-03");
@@ -758,7 +768,10 @@ fn p1c_ac9_older_debt_is_paid_before_the_closed_statement() {
     // Bought 10 Oct: 1 de 3 was due 5 Nov, 2 de 3 is in the statement due 5 Dec.
     env.tx(purchase(&card, clp, "30.000", 3, "10.000", "2026-10-10"));
     spend(&mut env, &card, clp("50.000"), "2026-11-01");
-    assert_eq!(left(&mut env), [("2026-12-05".into(), 110_000)]);
+    assert_eq!(
+        left(&mut env),
+        [("2026-10-05".into(), 50_000), ("2026-12-05".into(), 60_000)]
+    );
     // 40.000 opening + 10.000 past installment, then 5.000 of the closed statement.
     pay(&mut env, &card, clp("55.000"), "2026-12-02");
     assert_eq!(left(&mut env), [("2026-12-05".into(), 55_000)]);
@@ -768,23 +781,39 @@ fn p1c_ac9_older_debt_is_paid_before_the_closed_statement() {
     );
 }
 
-/// The one card payment listed: `(due date, billed, left to pay)`.
-fn due(env: &mut Env) -> (String, i64, i64) {
+/// The card payments listed, overdue or not: `(due date, billed, left to pay)`.
+fn payments(env: &mut Env, overdue: bool) -> Vec<(String, i64, i64)> {
     let items = env.items(30);
-    let dues = card_dues(&items);
-    assert_eq!(dues.len(), 1, "{dues:?}");
-    let minor = |k: &str| dues[0][k]["minor"].as_str().unwrap().parse().unwrap();
-    (
-        dues[0]["date"].as_str().unwrap().to_owned(),
-        minor("billed"),
-        minor("leftToPay"),
-    )
+    card_dues(&items)
+        .iter()
+        .filter(|d| d["overdue"] == json!(overdue))
+        .map(|d| {
+            let minor = |k: &str| d[k]["minor"].as_str().unwrap().parse().unwrap();
+            (
+                d["date"].as_str().unwrap().to_owned(),
+                minor("billed"),
+                minor("leftToPay"),
+            )
+        })
+        .collect()
+}
+/// The one next payment listed.
+fn due(env: &mut Env) -> (String, i64, i64) {
+    let mut next = payments(env, false);
+    assert_eq!(next.len(), 1, "{next:?}");
+    next.remove(0)
+}
+/// The one overdue payment listed, if any.
+fn overdue(env: &mut Env) -> Option<(String, i64, i64)> {
+    let mut late = payments(env, true);
+    assert!(late.len() <= 1, "{late:?}");
+    late.pop()
 }
 
-/// P1c AC11 — DEC-133's worked example: 100.000 due in November was never paid and the
-/// statement due 5 Dec bills 285.000. Left to pay carries both; billed does not.
+/// P1c AC11 — 100.000 due in November was never paid and the statement due 5 Dec bills 285.000.
+/// Each has its own row and they add up to the 385.000 owed (X-116, in place of DEC-133).
 #[test]
-fn p1c_ac11_left_to_pay_includes_older_unpaid_debt() {
+fn p1c_ac11_older_unpaid_debt_is_overdue_and_not_in_the_next_payment() {
     let mut env = Env::new("2026-12-03");
     let card = env.card("Visa", "CLP", json!({ "statementDay": 25, "dueDay": 5 }));
     // 1 de 3 was due 5 Nov.
@@ -801,9 +830,14 @@ fn p1c_ac11_left_to_pay_includes_older_unpaid_debt() {
     spend(&mut env, &card, clp("80.000"), "2026-11-10");
     env.tx(purchase(&card, clp, "630.000", 6, "105.000", "2026-11-20"));
     let on = |left| ("2026-12-05".to_owned(), 285_000, left);
-    assert_eq!(due(&mut env), on(385_000));
+    assert_eq!(due(&mut env), on(285_000));
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-11-05".into(), 100_000, 100_000))
+    );
     pay(&mut env, &card, clp("200.000"), "2026-12-02");
     assert_eq!(due(&mut env), on(185_000));
+    assert_eq!(overdue(&mut env), None);
     pay(&mut env, &card, clp("85.000"), "2026-12-03");
     assert_eq!(due(&mut env), on(100_000));
     // Still listed, so its cuotas are still included in it; the last 100.000 settles it.
@@ -820,18 +854,103 @@ fn p1c_ac11_left_to_pay_includes_older_unpaid_debt() {
     assert_eq!(listed(&mut env), [false, false]);
 }
 
-/// P1c AC12 — a statement whose due date passed unpaid is carried in the next payment (X-116).
+/// P1c AC12, X-116 — a statement whose due date passed unpaid has its own overdue row, first in
+/// the list, until it is paid; a part payment lowers it and not the next payment.
 #[test]
-fn p1c_ac12_an_overdue_statement_is_carried_in_the_next_payment() {
+fn p1c_ac12_an_overdue_statement_has_its_own_row_until_it_is_paid() {
     let (mut env, card) = two_statements();
-    assert_eq!(due(&mut env), ("2027-01-05".into(), 30_000, 80_000));
-    pay(&mut env, &card, clp("50.000"), "2026-12-09");
-    assert_eq!(due(&mut env), ("2027-01-05".into(), 30_000, 30_000));
+    let next = ("2027-01-05".to_owned(), 30_000, 30_000);
+    assert_eq!(due(&mut env), next);
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-12-05".into(), 50_000, 50_000))
+    );
+    assert_eq!(env.items(30)[0]["overdue"], true);
+    // Outside the horizon the next payment is not listed; what is overdue always is.
+    assert_eq!(payments(&mut env, true).len(), 1);
+    let soon = env.items(1);
+    assert_eq!(rows(&soon), [row("card_due", "2026-12-05", "Visa — pago")]);
+    pay(&mut env, &card, clp("20.000"), "2026-12-08");
+    assert_eq!(due(&mut env), next);
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-12-05".into(), 50_000, 30_000))
+    );
+    pay(&mut env, &card, clp("30.000"), "2026-12-09");
+    assert_eq!(due(&mut env), next);
+    assert_eq!(overdue(&mut env), None);
 }
 
-/// P1c AC13 — a statement that bills nothing itself is listed while older debt is unpaid.
+/// X-116 — a statement is due through its due date and overdue the day after.
 #[test]
-fn p1c_ac13_a_statement_at_zero_is_listed_while_older_debt_is_unpaid() {
+fn x116_a_statement_is_overdue_from_the_day_after_its_due_date() {
+    let (mut env, _) = billed_statement();
+    env.app.set_today(Some("2026-12-05")).unwrap();
+    assert_eq!(due(&mut env), ("2026-12-05".into(), 50_000, 50_000));
+    assert_eq!(overdue(&mut env), None);
+    env.app.set_today(Some("2026-12-06")).unwrap();
+    assert_eq!(payments(&mut env, false), []);
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-12-05".into(), 50_000, 50_000))
+    );
+}
+
+/// X-116 — several unpaid statements are one row: the oldest unpaid due date, all the debt. As
+/// payments cover the oldest, the row moves on to the next unpaid statement's date.
+#[test]
+fn x116_several_overdue_statements_are_one_row_on_the_oldest_unpaid_date() {
+    let mut env = Env::new("2026-12-10");
+    let card = env.card("Visa", "CLP", json!({ "statementDay": 20, "dueDay": 5 }));
+    spend(&mut env, &card, clp("10.000"), "2026-09-10");
+    spend(&mut env, &card, clp("20.000"), "2026-10-10");
+    spend(&mut env, &card, clp("40.000"), "2026-11-10");
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-10-05".into(), 10_000, 70_000))
+    );
+    pay(&mut env, &card, clp("10.000"), "2026-12-08");
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-11-05".into(), 20_000, 60_000))
+    );
+    pay(&mut env, &card, clp("25.000"), "2026-12-09");
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-12-05".into(), 40_000, 35_000))
+    );
+    assert_eq!(payments(&mut env, false), []);
+}
+
+/// X-116 — a card and its USD section are overdue each in its own currency.
+#[test]
+fn x116_a_linked_section_has_its_own_overdue_row() {
+    let mut env = Env::new("2026-12-10");
+    let section = env.card("Visa USD", "USD", json!({}));
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+    );
+    spend(&mut env, &card, clp("50.000"), "2026-11-01");
+    spend(&mut env, &section, usd("30"), "2026-10-01");
+    let report = env.upcoming(30);
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(
+        rows(items),
+        [
+            row("card_due", "2026-11-05", "Visa USD — pago"),
+            row("card_due", "2026-12-05", "Visa — pago"),
+        ]
+    );
+    assert!(items.iter().all(|i| i["overdue"] == true));
+    assert!(items.iter().all(|i| i["cardId"] == json!(card)));
+    assert_eq!(items[0]["leftToPay"]["currency"], "USD");
+}
+
+/// P1c AC13 — a statement that bills nothing itself is not listed; the older debt is, overdue.
+#[test]
+fn p1c_ac13_a_statement_at_zero_is_not_listed_and_older_debt_is_overdue() {
     let mut env = Env::new("2026-12-03");
     let card = env.card(
         "Visa",
@@ -839,7 +958,11 @@ fn p1c_ac13_a_statement_at_zero_is_listed_while_older_debt_is_unpaid() {
         json!({ "statementDay": 20, "dueDay": 5,
                 "openingBalance": { "amount": clp("-40.000"), "date": "2026-09-01" } }),
     );
-    assert_eq!(due(&mut env), ("2026-12-05".into(), 0, 40_000));
+    assert_eq!(payments(&mut env, false), []);
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2026-10-05".into(), 40_000, 40_000))
+    );
     pay(&mut env, &card, clp("40.000"), "2026-12-02");
     assert_eq!(left(&mut env), []);
 }
@@ -860,6 +983,7 @@ fn p1c_ac14_an_archived_card_is_not_listed() {
     assert_eq!(
         rows(&env.items(30)),
         [
+            row("card_due", "2026-12-05", "Visa — pago"),
             row("card_due", "2027-01-05", "Visa — pago"),
             row("installment", "2027-01-05", "Refrigerador 1 de 3"),
         ]
@@ -909,9 +1033,76 @@ fn p1c_ac15_an_archived_card_or_section_does_not_hide_the_other() {
     assert_eq!(rows(report["items"].as_array().unwrap()), [visa]);
     assert_eq!(report["excluded"], json!([]));
 
-    let (mut env, card, _) = owing();
+    let (mut env, card, section) = owing();
+    let pages = |env: &mut Env| -> Vec<Value> {
+        env.items(30).iter().map(|i| i["cardId"].clone()).collect()
+    };
+    assert_eq!(pages(&mut env), [json!(card), json!(card), json!(card)]);
     env.ok("account_archive", json!({ "id": card }));
     assert_eq!(rows(&env.items(30)), section_rows);
+    // X-119: an archived card has no page, so its live section's items open the section's own.
+    assert_eq!(pages(&mut env), [json!(section), json!(section)]);
+}
+
+/// X-118 — an archived card takes no payment; unarchived, it does, and it is listed again with
+/// the debt it had. Its archived USD section stays archived (the owner's ruling, 2026-12-23).
+#[test]
+fn x118_an_unarchived_card_is_listed_and_paid_again_and_its_section_stays_archived() {
+    let mut env = Env::new("2026-12-03");
+    let section = env.card("Visa USD", "USD", json!({}));
+    let card = env.card(
+        "Visa",
+        "CLP",
+        json!({ "statementDay": 20, "dueDay": 5, "linkedAccountId": section }),
+    );
+    spend(&mut env, &card, clp("50.000"), "2026-11-01");
+    spend(&mut env, &section, usd("30"), "2026-11-01");
+    let checking = env.checking.clone();
+    let payment = json!({ "input": { "type": "transfer", "fromAccountId": checking,
+        "toAccountId": card, "amount": clp("50.000"), "date": "2026-12-03" } });
+    env.ok("account_archive", json!({ "id": section }));
+    env.ok("account_archive", json!({ "id": card }));
+    assert_eq!(env.items(30), Vec::<Value>::new());
+    let refused = env.err("tx_create", payment.clone());
+    assert_eq!(refused.code, ErrorCode::Validation);
+    assert_eq!(
+        refused.fields.unwrap()["toAccountId"],
+        "errors.field.archived"
+    );
+
+    let back = env.ok("account_unarchive", json!({ "id": card }));
+    assert_eq!(back["linkedAccountId"], json!(section));
+    assert_eq!(
+        (back["statementDay"].clone(), back["dueDay"].clone()),
+        (json!(20), json!(5))
+    );
+    let items = env.items(30);
+    assert_eq!(rows(&items), [row("card_due", "2026-12-05", "Visa — pago")]);
+    assert_eq!(items[0]["leftToPay"]["minor"], "50000");
+    let still = env.ok("account_get", json!({ "id": section }));
+    assert_eq!(still["account"]["isArchived"], true);
+    env.ok("tx_create", payment);
+    assert_eq!(env.items(30), Vec::<Value>::new());
+}
+
+/// X-118 — a recurring rule is not paused by the archive: posting is refused while its account
+/// is archived and works again once it is back, with nothing to turn on.
+#[test]
+fn x118_a_rule_posts_again_once_its_account_is_unarchived() {
+    let mut env = Env::new("2026-12-10");
+    let rule = env.rule(rent(&env, "2026-12-05"));
+    let checking = env.checking.clone();
+    let post = json!({ "input": { "ruleId": rule, "occurrenceDate": "2026-12-05",
+                                    "amount": clp("650.000") } });
+    env.ok("account_archive", json!({ "id": checking }));
+    let refused = env.err("recurring_post", post.clone());
+    assert_eq!(refused.code, ErrorCode::Validation);
+    assert_eq!(
+        refused.fields.unwrap()["accountId"],
+        "errors.field.archived"
+    );
+    env.ok("account_unarchive", json!({ "id": checking }));
+    env.ok("recurring_post", post);
 }
 
 // ───────────── P1d: a statement has its own due month in a short month (X-115) ─────────────
@@ -962,7 +1153,7 @@ fn p1d_ac1_each_installment_is_billed_by_its_own_statement() {
     );
 }
 
-/// P1d AC2 — Próximos lists February's payment through its due date, then carries it (DEC-133).
+/// P1d AC2 — Próximos lists February's payment through its due date, then as overdue (X-116).
 #[test]
 fn p1d_ac2_the_short_months_payment_is_listed_through_its_due_date() {
     let (mut env, _) = february_and_march_installments("2027-02-27");
@@ -975,7 +1166,11 @@ fn p1d_ac2_the_short_months_payment_is_listed_through_its_due_date() {
         assert_eq!(cuota.unwrap()["paymentListed"], true);
     }
     env.app.set_today(Some("2027-03-01")).unwrap();
-    assert_eq!(due(&mut env), ("2027-03-31".into(), 70_000, 90_000));
+    assert_eq!(due(&mut env), ("2027-03-31".into(), 70_000, 70_000));
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2027-02-28".into(), 20_000, 20_000))
+    );
 }
 
 /// P1d AC3 — a 30-day month; and a payment made on the due date settles it.
@@ -988,7 +1183,11 @@ fn p1d_ac3_a_30_day_month_closes_and_is_due_on_its_last_day() {
         assert_eq!(due(&mut env), ("2027-04-30".into(), 100_000, 100_000));
     }
     env.app.set_today(Some("2027-05-01")).unwrap();
-    assert_eq!(due(&mut env), ("2027-05-31".into(), 0, 100_000));
+    assert_eq!(payments(&mut env, false), []);
+    assert_eq!(
+        overdue(&mut env),
+        Some(("2027-04-30".into(), 100_000, 100_000))
+    );
     env.app.set_today(Some("2027-04-30")).unwrap();
     pay(&mut env, &card, clp("100.000"), "2027-04-30");
     assert_eq!(left(&mut env), []);
