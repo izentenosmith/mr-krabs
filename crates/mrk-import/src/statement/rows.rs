@@ -31,7 +31,15 @@ pub(super) fn read(
     }
     let last = rows.iter().rposition(|r| r.date.is_some());
     let Some(last) = last else {
-        return Err(Refusal::NoRows.into());
+        let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
+        let has_digit = |cell: &Cell| cell.text().contains(|c: char| c.is_ascii_digit());
+        let mut dates = below.filter_map(|l| l.cell(mapping.date));
+        // Then they may be dates written in another way (DEC-534).
+        let reason = match dates.any(has_digit) {
+            true => Refusal::NoDates,
+            false => Refusal::NoRows,
+        };
+        return Err(reason.into());
     };
     for row in &mut rows[last + 1..] {
         row.is_closing_line = true;
@@ -77,15 +85,14 @@ pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> Stateme
         AmountColumns::DebitCredit { debit, credit } => reading.two(debit, credit),
     };
     let installment = reading.installment();
+    let category = reading.category();
     let optional = |column: Option<u32>| column.and_then(|c| line.cell(c));
     StatementRow {
         line: line.number,
         date,
         description,
         amount,
-        category: optional(mapping.category)
-            .map(Cell::text)
-            .filter(|text| !text.is_empty()),
+        category,
         installment,
         balance: optional(mapping.balance)
             .and_then(|cell| cells::amount(cell, mapping.decimal, currency)),
@@ -148,6 +155,15 @@ impl<'a> Reading<'a> {
             );
         }
         cell.map(Cell::text).unwrap_or_default()
+    }
+
+    fn category(&mut self) -> Option<String> {
+        let cell = self.line.cell(self.mapping.category?)?;
+        if let Cell::NoResult = cell {
+            let code = IssueCode::FormulaNoResult;
+            self.issue(code, Field::Category, Some(cell), None);
+        }
+        Some(cell.text()).filter(|text| !text.is_empty())
     }
 
     fn installment(&mut self) -> Option<(u8, u8)> {

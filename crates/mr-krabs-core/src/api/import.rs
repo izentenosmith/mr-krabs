@@ -304,6 +304,8 @@ pub enum ImportField {
     Description,
     Amount,
     Installment,
+    /// Only a formula without a result.
+    Category,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -44,7 +44,7 @@ Imported files are untrusted input.
 | Formats | CSV, XLSX and `.xls` (Excel 97 to 2003), through one mapping engine with user-made profiles and no bank-specific code (DEC-501, DEC-531). `.xls` is read for statements only; an older Excel file is refused |
 | Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows, and the bytes really unpacked, are counted as they are read, so a file that declares a smaller size is still stopped. Memory is never reserved from a size the file declares. No line has more than 256 columns, and no cell more than 100,000 characters. In an XLSX, what is neither its sheets nor its shared texts unpacks to 20 MB at the most, and its styles are counted before the library copies them, up to 200 MB, and so are its shared texts, up to 5,120,000 (every cell of a full sheet) |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
-| Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
+| Formula cells | The result saved in the file, never calculated; with none saved, the row is bad. A balance is the exception: it is left empty, and the closing balance may then not be compared (DEC-534) |
 | Long texts in an `.xls` | A formula's result, or a text written in the cell itself, is read up to what its record holds: 8,221 characters, or 4,110 when it has one outside Latin-1. The rest is left out without a mark. Shared texts, which is how Excel writes ordinary ones, are read whole. A transaction's description is cut at 500 characters anyway |
 | Refused | Damaged, password-protected, or content that does not match the file type |
 | Bad rows | Marked; each is fixed or skipped before Commit |

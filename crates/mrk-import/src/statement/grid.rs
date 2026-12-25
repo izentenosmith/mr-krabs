@@ -2,7 +2,7 @@
 
 use mrk_domain::recurring::Date;
 
-use super::{MAX_ROWS, MAX_UNPACKED_BYTES, OVERLOADED, Refusal, Spent};
+use super::{MAX_ROWS, MAX_UNPACKED_BYTES, Refusal, Spent};
 
 /// Most columns, and most characters in a cell (N-533).
 pub(super) const MAX_COLUMNS: u32 = 256;
@@ -105,11 +105,11 @@ impl<'a> Builder<'a> {
                 return Err(Refusal::TooLargeUnpacked);
             }
             if text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
-                return Err(OVERLOADED);
+                return Err(Refusal::NotATable);
             }
         }
         if column >= MAX_COLUMNS {
-            return Err(OVERLOADED);
+            return Err(Refusal::NotATable);
         }
         self.spent.cells += 1;
         if self.cells.last().is_none_or(|(last, ..)| *last != line) {

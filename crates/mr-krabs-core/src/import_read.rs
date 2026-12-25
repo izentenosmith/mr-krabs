@@ -80,6 +80,9 @@ pub(crate) fn refused(reason: Refusal) -> ApiError {
         Refusal::Damaged => "damaged",
         Refusal::Password => "password",
         Refusal::TypeMismatch => "typeMismatch",
+        Refusal::OldExcel => "oldExcel",
+        Refusal::NotATable => "notATable",
+        Refusal::NoDates => "noDates",
         Refusal::NoRows => "noRows",
     };
     ApiError::new(ErrorCode::ImportParse, reason.to_string())

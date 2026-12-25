@@ -44,6 +44,10 @@ mod kind {
 }
 
 const BIFF8: u16 = 0x0600;
+/// Excel 5 and 95.
+const BIFF5: u16 = 0x0500;
+/// How a file of Excel 2, 3 or 4 starts: its records had no container.
+const BEFORE_CONTAINERS: [&[u8]; 3] = [b"\x09\x00", b"\x09\x02", b"\x09\x04"];
 /// The columns of the copy.
 const COLUMNS: u32 = 256;
 
@@ -77,10 +81,16 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
 
 /// The workbook's records.
 fn stream(bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
+    if BEFORE_CONTAINERS.iter().any(|b| bytes.starts_with(b)) {
+        return Err(Refusal::OldExcel);
+    }
     let mut container = container(bytes)?.ok_or(Refusal::TypeMismatch)?;
-    let mut stream = container
-        .open_stream("Workbook")
-        .map_err(|_| Refusal::Damaged)?;
+    // The second is the name before Excel 97, which some programs still use.
+    let name = ["Workbook", "Book"]
+        .into_iter()
+        .find(|name| container.is_stream(name))
+        .ok_or(Refusal::TypeMismatch)?;
+    let mut stream = container.open_stream(name).map_err(|_| Refusal::Damaged)?;
     // No stream is longer than its file, whatever it says.
     let size = usize::try_from(stream.len()).map_err(|_| Refusal::Damaged)?;
     if size > bytes.len() {
@@ -176,8 +186,10 @@ impl Book {
     fn new(records: &[u8]) -> Result<Self, Refusal> {
         let mut walk = Records(records);
         let beginning = walk.next()?;
-        if beginning.kind != kind::START || u16_at(beginning.data, 0) != Some(BIFF8) {
-            return Err(Refusal::Damaged);
+        match (beginning.kind, u16_at(beginning.data, 0)) {
+            (kind::START, Some(BIFF8)) => {}
+            (kind::START, Some(BIFF5)) => return Err(Refusal::OldExcel),
+            _ => return Err(Refusal::Damaged),
         }
         let mut start = beginning.whole.to_vec();
         let mut sheets = Vec::new();

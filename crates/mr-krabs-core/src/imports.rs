@@ -5,7 +5,9 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{CellIssue, Field, Head, IssueCode, Refusal, StatementRow};
+use mrk_import::statement::{
+    CellIssue, Field, Head, IssueCode, MappingDraft, Refusal, StatementRow,
+};
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 
@@ -24,7 +26,7 @@ use crate::import_read::{
 use crate::support::{Fields, check_id, command, field_error, from_wire};
 use crate::{ApiError, App, ErrorCode, ImportControl};
 
-/// How many lines of a file the preview shows (`importar.md`).
+/// How many lines the preview shows after the titles (DEC-534).
 const PREVIEW_LINES: u32 = 20;
 
 /// The last import with each format, by its id.
@@ -95,6 +97,15 @@ fn profile_dto(
     })
 }
 
+fn preview_of(
+    file: &ImportFile,
+    mapping: &MappingDraft,
+    currency: Currency,
+) -> Result<Head, ApiError> {
+    let last = mapping.header_row.saturating_add(PREVIEW_LINES);
+    file.head(mapping, currency, last)
+}
+
 fn preview_dto(head: Head) -> ImportPreviewDto {
     let line = |(line, cells)| ImportPreviewLineDto { line, cells };
     ImportPreviewDto {
@@ -131,6 +142,7 @@ fn issue_dto(issue: CellIssue) -> ImportIssueDto {
             Field::Description => ImportField::Description,
             Field::Amount => ImportField::Amount,
             Field::Installment => ImportField::Installment,
+            Field::Category => ImportField::Category,
         },
         cell: issue.cell,
         is_charge: issue.is_charge,
@@ -158,7 +170,7 @@ impl App {
             if let Some(complete) = mapping.complete() {
                 file.read(&complete, currency, &run)?;
             }
-            let preview = preview_dto(file.head(&mapping, currency, PREVIEW_LINES)?);
+            let preview = preview_dto(preview_of(&file, &mapping, currency)?);
             let profiles = self.formats_that_fit(&file)?;
             let open_batch_id = self.store.open_import_of(file.sha256())?;
             run.finish()?;
@@ -201,7 +213,7 @@ impl App {
                     built_in(&account.currency_code)?
                 }
             };
-            let head = file.head(&draft_of(&input.mapping), currency, PREVIEW_LINES)?;
+            let head = preview_of(&file, &draft_of(&input.mapping), currency)?;
             Ok(preview_dto(head))
         })
     }

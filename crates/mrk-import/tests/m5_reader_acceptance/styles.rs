@@ -35,6 +35,11 @@ fn with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
     out.finish().unwrap().into_inner()
 }
 
+/// `account.xlsx` with another part in place of one of its own.
+pub fn with_part(name: &str, content: &str) -> Vec<u8> {
+    with_parts(&[(STYLES, &original_styles()), (name, content)])
+}
+
 /// Names a part as an ordinary writer refuses to.
 fn renamed(mut file: Vec<u8>, name: &str) -> Vec<u8> {
     assert_eq!(name.len(), STAND_IN.len());
@@ -86,7 +91,7 @@ fn open_xlsx(bytes: &[u8]) -> (Option<Refusal>, Spent) {
 
 fn assert_stopped(file: &[u8], what: &str) {
     let (refusal, spent) = open_xlsx(file);
-    assert_eq!(refusal, Some(Refusal::Damaged), "{what}");
+    assert_eq!(refusal, Some(Refusal::NotATable), "{what}");
     // One style more at the most.
     let most = MAX_STYLE_BYTES + 200_000;
     assert!(
@@ -130,7 +135,8 @@ fn ac20_the_styles_counted_are_the_ones_the_library_opens() {
     ] {
         let parts = parts.map(|(name, content)| (name, content.as_str()));
         let (refusal, spent) = open_xlsx(&renamed(with_parts(&parts), STYLES));
-        assert_eq!((refusal, spent.cells), (Some(Refusal::Damaged), 0));
+        let is_refused = matches!(refusal, Some(Refusal::Damaged | Refusal::NotATable));
+        assert!(is_refused && spent.cells == 0, "{refusal:?} {spent:?}");
     }
 }
 
@@ -168,9 +174,12 @@ fn ac20_no_more_shared_texts_than_a_full_sheet_uses() {
     assert!(spent.cells > 0, "its sheet was read");
 
     let (refusal, spent) = open_xlsx(&with_texts(2 * limit));
-    assert_eq!(refusal, Some(Refusal::Damaged));
+    assert_eq!(refusal, Some(Refusal::NotATable));
     assert_eq!((spent.shared_texts, spent.cells), (MAX_SHARED_TEXTS + 1, 0));
-    assert_eq!(open_xlsx(&with_texts(limit + 1)).0, Some(Refusal::Damaged));
+    assert_eq!(
+        open_xlsx(&with_texts(limit + 1)).0,
+        Some(Refusal::NotATable)
+    );
 }
 
 #[test]
@@ -191,7 +200,10 @@ fn ac18_what_is_neither_sheets_nor_shared_texts_has_its_own_limit() {
         .sum();
     let room = usize::try_from(MAX_OTHER_BYTES - others).unwrap();
     assert_eq!(open_xlsx(&with_spaces(room)).0, None);
-    assert_eq!(open_xlsx(&with_spaces(room + 1)).0, Some(Refusal::Damaged));
+    assert_eq!(
+        open_xlsx(&with_spaces(room + 1)).0,
+        Some(Refusal::NotATable)
+    );
 }
 
 /// `account.xlsx` with everything of `xl/` in `xl/worksheets/`, as its first relationship says in
@@ -240,7 +252,7 @@ fn ac18_a_workbook_kept_among_the_sheets_counts_as_what_it_is() {
         ] {
             assert_eq!(open_xlsx(&moved(target, part, 0)).0, None, "{target}");
             let refusal = open_xlsx(&moved(target, part, too_many)).0;
-            assert_eq!(refusal, Some(Refusal::Damaged), "{target}, {part}");
+            assert_eq!(refusal, Some(Refusal::NotATable), "{target}, {part}");
         }
         let sheet = "xl/worksheets/sheet1.xml";
         assert_eq!(open_xlsx(&moved(target, sheet, too_many)).0, None);

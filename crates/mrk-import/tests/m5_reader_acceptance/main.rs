@@ -4,6 +4,7 @@
 mod privacy;
 mod styles;
 mod support;
+mod xls;
 
 use std::io::{Cursor, Read, Write};
 use std::ops::ControlFlow;
@@ -246,10 +247,10 @@ fn ac11_cargo_and_abono_both_filled_are_two_issues() {
     );
 }
 
+type Issue = (IssueCode, Option<String>, Option<bool>);
+
 /// Each row's amount, and what is wrong with it.
-fn cargo_and_abono(
-    rows: &str,
-) -> Vec<(Option<i64>, Vec<(IssueCode, Option<String>, Option<bool>)>)> {
+fn cargo_and_abono(rows: &str) -> Vec<(Option<i64>, Vec<Issue>)> {
     let (debit, credit) = (2, 3);
     let two = Mapping {
         amount: AmountColumns::DebitCredit { debit, credit },
@@ -761,6 +762,44 @@ fn ac25_a_formula_is_its_saved_result() {
             (IssueCode::FormulaNoResult, Field::Amount)
         );
     }
+}
+
+#[test]
+fn ac21_dates_in_another_format_are_said_to_be_that() {
+    let say = |dates: [&str; 2]| {
+        let [a, b] = dates;
+        let csv = format!("Fecha;Detalle;Monto\n{a};Tienda Ficticia;-1\n{b};Tienda Inventada;-2\n");
+        refusal(csv.as_bytes(), "csv", Some(&simple(ChargeSign::Negative)))
+    };
+    assert_eq!(say(["2026-11-01", "2026-11-02"]), Some(Refusal::NoDates));
+    assert_eq!(say(["Total", "31 de noviembre"]), Some(Refusal::NoDates));
+    assert_eq!(say(["Total", ""]), Some(Refusal::NoRows));
+    assert_eq!(say(["Total", "01/11/2026"]), None);
+}
+
+#[test]
+fn ac26_a_category_without_a_result_is_an_issue_and_a_balance_is_not() {
+    let sheet = "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>01/11/2026</t></is></c>\
+        <c r=\"B1\" t=\"inlineStr\"><is><t>Tienda Ficticia</t></is></c><c r=\"C1\"><v>-990</v></c>\
+        <c r=\"D1\"><f>A9</f></c><c r=\"E1\"><f>A9</f></c></row></sheetData></worksheet>";
+    let file = styles::with_part("xl/worksheets/sheet1.xml", sheet);
+    let mapping = Mapping {
+        encoding: None,
+        delimiter: None,
+        header_row: 0,
+        category: Some(3),
+        balance: Some(4),
+        ..simple(ChargeSign::Negative)
+    };
+    let statement = support::read(&file, "xlsx", &mapping, Currency::CLP).unwrap();
+    let [row] = &statement.rows[..] else {
+        panic!("{} rows", statement.rows.len())
+    };
+    let issues: Vec<_> = row.issues.iter().map(|i| (i.code, i.field)).collect();
+    assert_eq!(issues, [(IssueCode::FormulaNoResult, Field::Category)]);
+    assert_eq!((&row.category, row.balance), (&None, None));
+    assert_eq!(statement.closing_balance, None);
 }
 
 #[test]

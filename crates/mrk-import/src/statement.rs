@@ -38,10 +38,6 @@ pub const MAX_OTHER_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_STYLE_BYTES: u64 = 200 * 1024 * 1024;
 /// Most shared texts of an XLSX: every cell of a full sheet with one of its own (N-536).
 pub const MAX_SHARED_TEXTS: u64 = MAX_ROWS as u64 * grid::MAX_COLUMNS as u64;
-/// Why a file with too much of something that no statement has is refused, until the reason of its
-/// own that Q-m5-reader-5 asks for.
-const OVERLOADED: Refusal = Refusal::Damaged;
-
 /// Longest description of a transaction, in characters.
 const MAX_DESCRIPTION: usize = 500;
 
@@ -96,6 +92,12 @@ pub enum Refusal {
     Password,
     #[error("the content is not of the file's type")]
     TypeMismatch,
+    #[error("the file is from an Excel older than 97")]
+    OldExcel,
+    #[error("the file doesn't look like a list of movements")]
+    NotATable,
+    #[error("no date in the file can be read")]
+    NoDates,
     #[error("the file has no movements")]
     NoRows,
 }
@@ -225,6 +227,7 @@ pub enum Field {
     Description,
     Amount,
     Installment,
+    Category,
 }
 
 /// A cell that could not be read. A row with both amounts has two, one for each cell.

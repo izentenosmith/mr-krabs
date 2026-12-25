@@ -12,8 +12,8 @@ use zip::ZipArchive;
 use super::grid::{Builder, Cell, Grid};
 use super::spreadsheet::{Opened, container, date, is_zip, worksheets};
 use super::{
-    DateFormat, MAX_OTHER_BYTES, MAX_SHARED_TEXTS, MAX_STYLE_BYTES, MAX_UNPACKED_BYTES, OVERLOADED,
-    Refusal, Spent, cells,
+    DateFormat, MAX_OTHER_BYTES, MAX_SHARED_TEXTS, MAX_STYLE_BYTES, MAX_UNPACKED_BYTES, Refusal,
+    Spent, cells,
 };
 
 const SHARED_TEXTS: &[u8] = b"sharedstrings.xml";
@@ -132,7 +132,7 @@ fn check_others(parts: &[(Vec<u8>, u64)], roots: &Roots) -> Result<(), Refusal> 
         !is_sheet && !is_texts
     });
     if others.map(|(_, size)| size).sum::<u64>() > MAX_OTHER_BYTES {
-        return Err(OVERLOADED);
+        return Err(Refusal::NotATable);
     }
     Ok(())
 }
@@ -211,7 +211,7 @@ fn count_styles(part: impl BufRead, spent: &mut Spent) -> Result<(), Refusal> {
                 if tag.local_name().as_ref() == "xf" {
                     spent.style_bytes += STYLE + 2 * longest.unwrap_or(0);
                     if spent.style_bytes > MAX_STYLE_BYTES {
-                        return Err(OVERLOADED);
+                        return Err(Refusal::NotATable);
                     }
                 }
                 longest = Some(longest.map_or(0, |longest: u64| longest.max(tag.len() as u64)));
@@ -233,7 +233,7 @@ fn count_shared_texts(part: impl BufRead, spent: &mut Spent) -> Result<(), Refus
             Ok(Event::Start(tag)) if tag.local_name().as_ref() == "si" => {
                 spent.shared_texts += 1;
                 if spent.shared_texts > MAX_SHARED_TEXTS {
-                    return Err(OVERLOADED);
+                    return Err(Refusal::NotATable);
                 }
             }
             Ok(Event::Eof) => return Ok(()),

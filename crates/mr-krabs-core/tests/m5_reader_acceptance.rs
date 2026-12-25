@@ -182,6 +182,21 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
             json!([3, "2026-11-02", "Tienda Inventada", "-150000", "USD"]),
         ]
     );
+    // From line 1 to 20 lines after the titles.
+    let row = "01/11/2026;Tienda Ficticia;-990\n";
+    let long = format!("Cuenta;000-1\n\n\nFecha;Detalle;Monto\n{}", row.repeat(40));
+    let path = env.write("largo.csv", long.as_bytes());
+    let mut mapping = small_mapping();
+    mapping["headerRow"] = json!(4);
+    let input = json!({ "path": path, "mapping": mapping });
+    let shown = env.ok("import_preview", json!({ "input": input }));
+    let detected = env.detect(&path);
+    for preview in [&shown, &detected["preview"]] {
+        let lines = preview["lines"].as_array().unwrap();
+        assert_eq!((&lines[0]["line"], lines.len()), (&json!(1), 24));
+        assert_eq!(preview["rows"].as_array().unwrap().len(), 20);
+    }
+
     for missing in ["dateColumn", "descriptionColumn", "amount"] {
         let mut mapping = small_mapping();
         mapping[missing] = Value::Null;

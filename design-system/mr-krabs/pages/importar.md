@@ -73,7 +73,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 
 ## Choosing a file
 
-- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`; in the browser, the dev path
+- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`, `.xls`; in the browser, the dev path
   prompt of `pages/settings.md`). Cancelling it does nothing.
 - Then `import_detect` runs with the progress block (below), and leads to one of:
 
@@ -119,8 +119,10 @@ The text says what is wrong and what to do; it never quotes the file (DEC-504 Q1
 | over 20,000 rows | El archivo tiene más de 20.000 filas. Exporta un período más corto. | The file has over 20,000 rows. Export a shorter period. |
 | damaged | El archivo está dañado y no se puede leer. Descárgalo de nuevo. | The file is damaged and can't be read. Download it again. |
 | password | El archivo tiene contraseña. Guarda una copia sin contraseña y elígela. | The file has a password. Save a copy without one and choose it. |
-| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV o XLSX. | The content doesn't match the file type. Download it again as CSV or XLSX. |
-| old Excel | Los archivos .xls no se pueden leer. Guárdalo como .xlsx. | .xls files can't be read. Save it as .xlsx. |
+| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV, XLSX o XLS. | The content doesn't match the file type. Download it again as CSV, XLSX or XLS. |
+| old Excel | El archivo es de una versión muy antigua de Excel. Ábrelo y guárdalo como .xlsx. | The file is from a very old version of Excel. Open it and save it as .xlsx. |
+| not a list | El archivo no parece una lista de movimientos. Revisa que sea el correcto. | The file doesn't look like a list of transactions. Check that it's the right one. |
+| no dates | No pudimos leer ninguna fecha. Revisa la columna y el formato de la fecha. | We couldn't read any date. Check the date column and its format. |
 | no rows | No encontramos movimientos en el archivo. | We found no transactions in the file. |
 | can't open | No se pudo abrir el archivo. Elige otro. | The file couldn't be opened. Choose another. |
 
@@ -227,7 +229,7 @@ come first in reading and tab order.
   una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas." (`TriangleAlert`, `warning`,
   `role="status"`). It does not block (DEC-509). For a saved format whose fields were changed, two radios: "Actualizar
   «{nombre}»" (preset) or "Guardar como otro".
-- **Vista previa**: "Archivo" shows the first 20 lines as they come, in `font-mono`, with their line numbers;
+- **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
   the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
   "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
   category; a line that fails shows its reason (as Bad rows, below). While Fecha, Descripción or Montos has no column, "Archivo" still
