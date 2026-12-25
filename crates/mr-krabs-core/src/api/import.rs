@@ -169,7 +169,7 @@ pub enum AmountColumns {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ColumnMapping {
     pub format: ImportFormat,
-    /// XLSX only.
+    /// Of a spreadsheet only.
     pub sheet: Option<String>,
     /// CSV only.
     pub encoding: Option<TextEncoding>,
@@ -193,7 +193,7 @@ pub struct ColumnMapping {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ColumnMappingDraft {
     pub format: ImportFormat,
-    /// XLSX only.
+    /// Of a spreadsheet only.
     pub sheet: Option<String>,
     /// CSV only.
     pub encoding: Option<TextEncoding>,
@@ -228,7 +228,7 @@ pub struct ImportDetectDto {
     pub file_name: String,
     pub kind: ImportKind,
     pub format: ImportFormat,
-    /// XLSX sheets in the file's order; empty for a CSV.
+    /// The sheets in the file's order; empty for a CSV.
     pub sheets: Vec<String>,
     /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook.
     pub mapping: Option<ColumnMappingDraft>,

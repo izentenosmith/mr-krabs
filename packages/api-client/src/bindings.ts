@@ -615,7 +615,7 @@ export type ChargeSign = "negative" | "positive";
 /**  How a statement is read. Columns count from 0; `null` = the file does not bring it. */
 export type ColumnMapping = {
 	format: ImportFormat,
-	/**  XLSX only. */
+	/**  Of a spreadsheet only. */
 	sheet: string | null,
 	/**  CSV only. */
 	encoding: TextEncoding | null,
@@ -639,7 +639,7 @@ export type ColumnMapping = {
  */
 export type ColumnMappingDraft = {
 	format: ImportFormat,
-	/**  XLSX only. */
+	/**  Of a spreadsheet only. */
 	sheet: string | null,
 	/**  CSV only. */
 	encoding: TextEncoding | null,
@@ -990,7 +990,7 @@ export type ImportDetectDto = {
 	fileName: string,
 	kind: ImportKind,
 	format: ImportFormat,
-	/**  XLSX sheets in the file's order; empty for a CSV. */
+	/**  The sheets in the file's order; empty for a CSV. */
 	sheets: string[],
 	/**  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook. */
 	mapping: ColumnMappingDraft | null,
