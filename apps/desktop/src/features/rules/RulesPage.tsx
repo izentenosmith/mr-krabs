@@ -16,13 +16,13 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { ApplyRuleDialog } from "./ApplyRuleDialog";
 import { IgnoredSection } from "./IgnoredSection";
 import { MappingsSection } from "./MappingsSection";
-import { rulesQuery, useRuleData } from "./queries";
+import { rulesQuery, useRewriteRule, useRuleData } from "./queries";
 import { useRowFocus } from "./RowList";
 import { BLANK_START, toggledInput, type RuleStart } from "./ruleForm";
 import { RuleList } from "./RuleList";
 import { SaveRuleDialog } from "./SaveRuleDialog";
 import { SectionCard } from "./SectionCard";
-import { useActionError } from "./useActionError";
+import { useActionError, useIsShown } from "./useActionError";
 
 export type RulesSection = "rules" | "mappings" | "ignored";
 const SECTIONS: readonly RulesSection[] = ["rules", "mappings", "ignored"];
@@ -36,10 +36,13 @@ export interface RulesPageProps {
   onRuleDone: () => void;
 }
 
-type OpenDialog =
+/** `key`: each opening is its own, so an answer finds only the dialog that asked. */
+type OpenDialog = { key: number } & (
   | { type: "rule"; start: RuleStart; byId?: string }
   | { type: "delete"; rule: RuleDto }
-  | { type: "apply"; rule: RuleDto };
+  | { type: "apply"; rule: RuleDto }
+);
+type DialogToOpen = OpenDialog extends infer D ? (D extends OpenDialog ? Omit<D, "key"> : never) : never;
 
 /** pages/reglas.md: rules, remembered categories and ignored suggestions. */
 export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone }: RulesPageProps) {
@@ -50,8 +53,20 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
   const rules = useQuery({ ...rulesQuery, enabled: section === "rules" });
   const data = useRuleData();
   const actionError = useActionError();
-  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const rewrite = useRewriteRule();
   const [announcement, setAnnouncement] = useState("");
+
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  /** The dialog open now, for answers that arrive later. */
+  const shown = useRef<OpenDialog | null>(null);
+  const openings = useRef(0);
+  const show = (next: DialogToOpen | null) => {
+    shown.current = next && { ...next, key: ++openings.current };
+    setDialog(shown.current);
+  };
+  const pageShown = useIsShown();
+  /** Whether the dialog that asked is still on screen (R7). */
+  const isOpen = (asked: OpenDialog | null) => pageShown.current && shown.current === asked;
 
   const newButton = useRef<HTMLButtonElement>(null);
   const ids = useMemo(() => rules.data?.map((r) => r.id) ?? [], [rules.data]);
@@ -60,13 +75,13 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
   const focusNew = () => (newButton.current && !newButton.current.disabled ? newButton.current.focus() : focusPageTitle());
   const refresh = () => qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
 
-  const openDialog = (next: OpenDialog, opener: HTMLElement) => {
+  const openDialog = (next: DialogToOpen, opener: HTMLElement) => {
     focusAfter.opened(opener);
-    setDialog(next);
+    show(next);
   };
   const leaveDialog = () => {
     if (dialog?.type === "rule" && dialog.byId) onRuleDone();
-    setDialog(null);
+    show(null);
   };
   const cancelDialog = () => {
     leaveDialog();
@@ -75,11 +90,16 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
     if (byId) setTimeout(() => focusRow(byId) || focusNew(), 0);
     else focusAfter.closed();
   };
-  /** After a write: focus rests on the opener until the list shows `id`, or its neighbour (R6). */
+  /**
+   * After a write: focus rests on the opener until the list shows `id`, or its neighbour (R6). If
+   * the dialog that sent it is gone, only the list follows (R7).
+   */
   const finishDialog = (id: string) => {
-    focusAfter.arm(id, focusNew);
-    leaveDialog();
-    focusAfter.closed();
+    if (isOpen(dialog)) {
+      focusAfter.arm(id, focusNew);
+      leaveDialog();
+      focusAfter.closed();
+    }
     void refresh();
   };
   const ruleGone = (id: string) => {
@@ -87,22 +107,36 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
     finishDialog(id);
   };
 
+  // Back or Forward: a dialog goes with the section, or the link, it was opened from.
+  const dropDialog = () => {
+    if (!shown.current) return;
+    show(null);
+    focusAfter.closed();
+    // Its opener may have gone with the section: then the title, never the body (R11 d).
+    setTimeout(() => document.activeElement === document.body && focusPageTitle(), 0);
+  };
+  const lastSection = useRef(section);
+  useEffect(() => {
+    if (lastSection.current !== section) dropDialog();
+    lastSection.current = section;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the section changes
+  }, [section]);
+
   // `?rule=`, once per link: the rule as Rust has it now, so an answer still on its way is awaited.
   const linked = useRef<string | undefined>(undefined);
-  const ready = rules.isSuccess && !rules.isFetching;
+  const ready = rules.data !== undefined && !rules.isFetching;
   useEffect(() => {
     if (ruleId === undefined) {
-      // Back, with the dialog open: it goes with its link.
-      if (linked.current !== undefined) setDialog((d) => (d?.type === "rule" && d.byId ? null : d));
+      if (shown.current?.type === "rule" && shown.current.byId) dropDialog();
       linked.current = undefined;
       return;
     }
     if (!ready || linked.current === ruleId) return;
     linked.current = ruleId;
-    const rule = rules.data.find((r) => r.id === ruleId);
+    const rule = rules.data?.find((r) => r.id === ruleId);
     if (rule) {
       focusAfter.opened();
-      setDialog({ type: "rule", start: { type: "edit", rule }, byId: ruleId });
+      show({ type: "rule", start: { type: "edit", rule }, byId: ruleId });
     } else {
       toast.error(t("rules.gone"));
       onRuleDone();
@@ -116,12 +150,15 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
   };
 
   // A moved row may be taken out and put back by the browser, which drops its focus: it returns.
+  // It is kept in view, so it is never scrolled out of the rows that are rendered (R3).
   const moving = useRef(false);
   const held = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const el = held.current;
     held.current = null;
-    if (el?.isConnected && document.activeElement === document.body) el.focus();
+    if (!el?.isConnected) return;
+    if (document.activeElement === document.body) el.focus();
+    el.closest("li")?.scrollIntoView({ block: "nearest" });
   }, [rules.data]);
   const move = async (rule: RuleDto, index: number) => {
     if (moving.current || index < 0 || index >= ids.length) return;
@@ -130,7 +167,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       const list = await api.rule.move({ id: rule.id, index });
       await qc.cancelQueries({ queryKey: rulesQuery.queryKey }); // an older order must not land after this one
       const active = document.activeElement as HTMLElement | null;
-      held.current = active?.closest("li")?.contains(active) ? active : null;
+      held.current = active?.closest("li") ? active : null;
       qc.setQueryData(rulesQuery.queryKey, list);
       const at = list.findIndex((r) => r.id === rule.id);
       setAnnouncement(t("rules.moved", { name: rule.name, n: at + 1, m: list.length }));
@@ -146,7 +183,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
     if (toggling.current) return; // one at a time (R5)
     toggling.current = true;
     try {
-      await api.rule.save(toggledInput(rule));
+      await rewrite({ id: rule.id, input: (now) => toggledInput(now, !rule.isEnabled) });
       await refresh();
     } catch (raw) {
       failed(raw);
@@ -154,16 +191,18 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       toggling.current = false;
     }
   };
-  /** A row action was refused; a rule deleted elsewhere also leaves the list. */
+  /** A row action was refused: the list may be older than what Rust has. */
   const failed = (raw: unknown) => {
-    if (ApiError.from(raw).code !== "NOT_FOUND") return actionError(raw);
-    toast.error(t("rules.gone"));
+    if (ApiError.from(raw).code === "NOT_FOUND") toast.error(t("rules.gone"));
+    else actionError(raw);
     void refresh();
   };
 
   const remove = async (rule: RuleDto) => {
     await api.rule.delete(rule.id).catch((raw: unknown) => {
-      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw; // already deleted
+      if (ApiError.from(raw).code === "NOT_FOUND") return; // already deleted
+      if (!isOpen(dialog)) actionError(raw);
+      throw raw;
     });
     finishDialog(rule.id);
   };
@@ -172,6 +211,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
     const result = await api.rule.apply(input);
     if (result.type === "rule_changed") {
       void refresh();
+      if (!isOpen(dialog)) toast.error(t("rules.apply.ruleChanged"));
       return false;
     }
     const { changed, skipped } = result;
@@ -180,8 +220,10 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
         ? t("rules.apply.allSkipped")
         : [t("rules.apply.applied", { count: changed }), skipped > 0 && t("rules.apply.skipped", { count: skipped })].filter(Boolean).join(" "),
     );
-    setDialog(null);
-    focusAfter.closed();
+    if (isOpen(dialog)) {
+      show(null);
+      focusAfter.closed();
+    }
     void refreshAfterTxWrite(qc);
     return true;
   };
@@ -248,6 +290,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
 
       {dialog?.type === "rule" && (
         <SaveRuleDialog
+          key={dialog.key}
           start={dialog.start}
           focusTitle={!!dialog.byId}
           onSaved={saved}

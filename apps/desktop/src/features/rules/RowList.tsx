@@ -88,7 +88,8 @@ export function WindowList<T extends { id: string }>({
   lists: RevealRef;
   children: (item: T, index: number) => ReactNode;
 } & Omit<HTMLAttributes<HTMLUListElement>, "children">) {
-  const rows = useWindowRows<HTMLUListElement>(items.length, rowHeight, { measured: true });
+  const rowId = useCallback((index: number) => items[index]?.id ?? String(index), [items]);
+  const rows = useWindowRows<HTMLUListElement>(items.length, rowHeight, rowId);
   const { scrollToIndex } = rows;
   useEffect(() => {
     const all = lists.current;

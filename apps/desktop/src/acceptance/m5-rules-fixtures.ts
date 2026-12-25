@@ -117,6 +117,7 @@ export const preview = (rows: RuleApplyRowDto[], over: Partial<RuleApplyPreviewD
   rows,
   reconciledCount: 0,
   installmentCount: 0,
+  categoryKeptCount: 0,
   ...over,
 });
 
@@ -226,7 +227,7 @@ export function stored(input: RuleInput, id: string, old?: RuleDto): RuleDto {
 }
 
 export function resetApi() {
-  vi.clearAllMocks();
+  vi.resetAllMocks(); // queued `…Once` answers too
   db.rules = [rule("r-1", "Supermercados"), rule("r-2", "Arriendo", { scope: "device" }), rule("r-3", "Farmacia", { isEnabled: false })];
   db.mappings = [];
   db.ignored = [];

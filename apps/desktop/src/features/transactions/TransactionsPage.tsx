@@ -97,6 +97,7 @@ export function TransactionsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
+  const ruleOffer = useRuleOffer();
   // The lens is part of the key: an answer for a previous lens lands in its own entry and is
   // never rendered here (MASTER §5.1 Late results).
   const view = useLens();
@@ -251,11 +252,13 @@ export function TransactionsPage({
   }, [entryId]);
 
   const openCreate = () => {
+    ruleOffer.close();
     focusAfter.opened();
     setDialog({ mode: "create", key: ++lastOpen.current });
   };
 
   const open = async (row: TxRowDto) => {
+    ruleOffer.close();
     focusAfter.opened();
     const key = ++lastOpen.current;
     try {
@@ -287,6 +290,7 @@ export function TransactionsPage({
     focusAfter.arm(saved.id, focusNuevo);
     close(target.key, true);
     void refresh();
+    ruleOffer.withdraw();
     const before = target.mode === "edit" ? target.detail?.categoryId : undefined;
     if (before && saved.categoryId && saved.categoryId !== before) {
       const name =
@@ -297,7 +301,6 @@ export function TransactionsPage({
 
   // "Crear regla" (pages/reglas.md): its toast takes focus when pressed, so the dialog gives it back
   // to the page control that had it, else to Nuevo.
-  const ruleOffer = useRuleOffer();
   const lastFocus = useRef<HTMLElement | null>(null);
   const closeRule = () => {
     ruleOffer.close();
@@ -308,6 +311,7 @@ export function TransactionsPage({
     txDelete.remove(
       detail.id,
       () => {
+        ruleOffer.withdraw();
         focusAfter.arm(detail.id, focusNuevo);
         close(key, true);
       },

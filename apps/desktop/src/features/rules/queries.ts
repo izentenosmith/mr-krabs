@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api } from "@mr-krabs/api-client";
+import { api, ApiError, type RuleDto, type RuleInput } from "@mr-krabs/api-client";
 
 import { accountsKey } from "@/features/accounts/queries";
 import { categoryTreeQuery } from "@/features/categories/queries";
@@ -12,6 +12,21 @@ export const rulesQuery = { queryKey: ["rule", "list"] as const, queryFn: () => 
 export const mappingsQuery = { queryKey: ["importMapping", "list"] as const, queryFn: () => api.importMapping.list() };
 export const profilesQuery = { queryKey: ["importProfile", "list"] as const, queryFn: () => api.importProfile.list() };
 export const ignoredQuery = { queryKey: ["suggestion", "ignored"] as const, queryFn: () => api.suggestion.ignoredList() };
+
+/**
+ * `rule_save` replaces the whole rule, so a write of a stored one waits for the one before and
+ * starts from the rule as Rust has it now, never from an older list.
+ */
+export function useRewriteRule() {
+  return useMutation({
+    scope: { id: "rule_save" },
+    mutationFn: async ({ id, input }: { id: string; input: (now: RuleDto) => RuleInput }) => {
+      const now = (await api.rule.list()).find((r) => r.id === id);
+      if (!now) throw new ApiError("NOT_FOUND", "no rule has this id");
+      return api.rule.save(input(now));
+    },
+  }).mutateAsync;
+}
 
 /** Every account this Mac knows, archived ones included: a rule may still name one. */
 const allAccountsQuery = {

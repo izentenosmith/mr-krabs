@@ -334,7 +334,7 @@ impl App {
         if input.conditions.is_empty() {
             f.add("conditions", "required");
         } else if input.conditions.len() > CONDITIONS_MAX {
-            f.add("conditions", "tooLong");
+            f.add("conditions", "tooMany");
         }
         let accounts = self.accounts_by_id()?;
         let account_refusal = |id: &String| match accounts.get(id) {

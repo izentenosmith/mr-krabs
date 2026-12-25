@@ -71,7 +71,12 @@ export function MappingsSection() {
     focusAfter.closed();
   };
   const save = async (id: string, target: ImportTarget) => {
-    await api.importMapping.update({ id, target });
+    try {
+      await api.importMapping.update({ id, target });
+    } catch (raw) {
+      if (ApiError.from(raw).code === "NOT_FOUND") void refresh();
+      throw raw;
+    }
     focusAfter.arm(id, focusPageTitle);
     close();
     void refresh();

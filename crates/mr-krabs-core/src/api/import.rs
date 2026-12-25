@@ -1332,6 +1332,9 @@ pub struct RuleApplyPreviewDto {
     pub reconciled_count: u32,
     /// Matching ones left out because they are purchases in installments.
     pub installment_count: u32,
+    /// Matching ones whose category the rule leaves alone: they pay a recurring item, or income
+    /// would become a refund or a refund income. One can still be in `rows` for its note or status.
+    pub category_kept_count: u32,
 }
 
 /// `null` = that field does not change.

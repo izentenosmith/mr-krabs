@@ -11,6 +11,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { categoryChoices, withCurrent, type RuleNames } from "./names";
+import { useDialogWrite } from "./useActionError";
 
 export interface ChangeMappingDialogProps {
   mapping: ImportMappingDto;
@@ -60,6 +61,7 @@ export function ChangeMappingDialog({
   const { watch, setValue, setError, clearErrors, formState } = useForm({ defaultValues: { target: current } });
   const value = watch("target");
   const [busy, setBusy] = useState(false);
+  const write = useDialogWrite();
   const picker = useRef<HTMLButtonElement>(null);
 
   const offered = toAccount
@@ -76,7 +78,7 @@ export function ChangeMappingDialog({
     clearErrors();
     setBusy(true);
     try {
-      await onSubmit(toAccount ? { type: "account", accountId: value } : { type: "category", categoryId: value });
+      await write(() => onSubmit(toAccount ? { type: "account", accountId: value } : { type: "category", categoryId: value }));
     } catch (raw) {
       applyServerErrors(raw, setError, { target: "target" });
       picker.current?.focus();

@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api } from "@mr-krabs/api-client";
+import { api, ApiError } from "@mr-krabs/api-client";
 
 import { CutText } from "@/components/CutText";
 import { focusPageTitle } from "@/components/PageTitle";
@@ -30,7 +30,9 @@ export function IgnoredSection() {
     restoring.current = true;
     focusAfter.opened(button);
     try {
-      await api.suggestion.restore(id);
+      await api.suggestion.restore(id).catch((raw: unknown) => {
+        if (ApiError.from(raw).code !== "NOT_FOUND") throw raw; // already restored
+      });
       focusAfter.arm(id, focusPageTitle);
       await qc.invalidateQueries({ queryKey: ignoredQuery.queryKey });
     } catch (raw) {

@@ -675,7 +675,7 @@ export const esCL = {
     },
     deleteDialog: {
       title: "Eliminar «{{name}}»",
-      body: "Todo lo que usa esta categoría (subcategorías, movimientos, también los eliminados que aún se pueden restaurar, presupuestos y otras referencias) pasará a la categoría que elijas. No se puede deshacer.",
+      body: "Todo lo que usa esta categoría (subcategorías, movimientos, también los eliminados que aún se pueden restaurar, presupuestos, reglas, categorías recordadas y otras referencias) pasará a la categoría que elijas. No se puede deshacer.",
       mergeInto: "Mover a",
       none: "Ninguna",
       submit: "Eliminar",
@@ -990,7 +990,7 @@ export const esCL = {
       noResults: "Sin resultados",
       scope: "Alcance",
       scopeHint: "Hogar: tu pareja también la usa y ve su texto.",
-      privateAccount: "Esta regla nombra una cuenta privada ({{accounts}}). Con «Hogar», tu pareja podrá ver esta regla.",
+      privateAccount: "Esta regla nombra una cuenta privada ({{accounts}}). Con «Hogar», tu pareja podrá ver esta regla y el nombre de la cuenta.",
       goesFirst: "Quedará primera en la lista: se usa antes que las demás.",
     },
     error: {
@@ -1000,6 +1000,8 @@ export const esCL = {
       dates: "La primera fecha debe ser anterior.",
       noCondition: "Agrega al menos una condición.",
       noResult: "Elige al menos una cosa que cambiar.",
+      tooManyConditions: "Una regla admite hasta 20 condiciones.",
+      tooManyValues: "Se admiten hasta 50 valores.",
     },
     offer: { changed: "Categoría cambiada a {{category}}", create: "Crear regla" },
     apply: {
@@ -1014,6 +1016,8 @@ export const esCL = {
       reconciled_other: "{{count}} conciliados no se tocan.",
       installments_one: "{{count}} compra en cuotas no se puede cambiar.",
       installments_other: "{{count}} compras en cuotas no se pueden cambiar.",
+      categoryKept_one: "{{count}} movimiento mantiene su categoría: paga un recurrente, o un ingreso pasaría a ser devolución o al revés.",
+      categoryKept_other: "{{count}} movimientos mantienen su categoría: pagan un recurrente, o un ingreso pasaría a ser devolución o al revés.",
       nothing: "Ningún movimiento cambiaría.",
       submit_one: "Aplicar a {{count}} movimiento",
       submit_other: "Aplicar a {{count}} movimientos",

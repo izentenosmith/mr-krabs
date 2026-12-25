@@ -17,6 +17,7 @@ import { placedRows, withFocusedRow } from "@/lib/windowRows";
 
 import type { RuleNames } from "./names";
 import { Rows, type RowWindow } from "./RowList";
+import { useDialogWrite } from "./useActionError";
 
 export interface ApplyRuleDialogProps {
   ruleId: string;
@@ -70,6 +71,7 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
+  const write = useDialogWrite();
   const [failure, setFailure] = useState<{ code: string; messageKey: string }>();
   /** Asked again each time Rust says the rule changed; each answer is its own list. */
   const [asked, setAsked] = useState(0);
@@ -106,7 +108,7 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
     setBusy(true);
     setFailure(undefined);
     try {
-      if (await onApply({ ruleId, entryIds: ticked.map((r) => r.id), token: data.token })) return;
+      if (await write(() => onApply({ ruleId, entryIds: ticked.map((r) => r.id), token: data.token }))) return;
       setUnticked(new Set());
       setAsked((n) => n + 1);
       title.current?.focus();
@@ -139,7 +141,8 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
         </DialogHeader>
         <div ref={body} aria-busy={preview.isPending || undefined} className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 text-sm">
           {asked > 0 && (
-            <ErrorAlert>
+            // A new one each time, so it is announced again.
+            <ErrorAlert key={asked}>
               <p>{t("rules.apply.ruleChanged")}</p>
             </ErrorAlert>
           )}
@@ -151,10 +154,11 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
                   {(row) => <ApplyRow row={row} names={names} checked={!unticked.has(row.id)} onToggle={() => toggle(row.id)} />}
                 </Rows>
               )}
-              {(data.reconciledCount > 0 || data.installmentCount > 0) && (
+              {(data.reconciledCount > 0 || data.installmentCount > 0 || data.categoryKeptCount > 0) && (
                 <div className="text-muted-foreground text-xs">
                   {data.reconciledCount > 0 && <p>{t("rules.apply.reconciled", { count: data.reconciledCount })}</p>}
                   {data.installmentCount > 0 && <p>{t("rules.apply.installments", { count: data.installmentCount })}</p>}
+                  {data.categoryKeptCount > 0 && <p>{t("rules.apply.categoryKept", { count: data.categoryKeptCount })}</p>}
                 </div>
               )}
             </>

@@ -26,8 +26,9 @@ function RulesRoutePage() {
       section={section}
       onSectionChange={(next) => void navigate({ search: { section: next === "rules" ? undefined : next } })}
       ruleId={rule}
-      // Closing it replaces history, so Back goes to where the user came from (MASTER §7.3 R12).
-      onRuleDone={() => void navigate({ search: (prev) => ({ ...prev, rule: undefined }), replace: true })}
+      // Closing it replaces history, so Back goes to where the user came from (MASTER §7.3 R12),
+      // and stays on the list that has the rule.
+      onRuleDone={() => void navigate({ search: {}, replace: true })}
     />
   );
 }

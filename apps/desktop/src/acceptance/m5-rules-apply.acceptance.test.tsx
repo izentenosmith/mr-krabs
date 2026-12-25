@@ -51,6 +51,18 @@ it("C19: lists each change ticked, with what is left out, and sends the ticked i
 });
 
 it.each([
+  [0, null],
+  [1, "1 movimiento mantiene su categoría: paga un recurrente, o un ingreso pasaría a ser devolución o al revés."],
+  [2, "2 movimientos mantienen su categoría: pagan un recurrente, o un ingreso pasaría a ser devolución o al revés."],
+])("C23: says that %i keep their category, also when nothing else would change", async (categoryKeptCount, message) => {
+  api.rule.applyPreview.mockResolvedValue(preview([], { categoryKeptCount }));
+  const d = await openApply();
+  expect(await d.findByText("Ningún movimiento cambiaría.")).toBeInTheDocument();
+  if (message) expect(d.getByText(message)).toBeInTheDocument();
+  else expect(d.queryByText(/su categoría/)).not.toBeInTheDocument();
+});
+
+it.each([
   [2, 0, "Regla aplicada a 2 movimientos."],
   [1, 0, "Regla aplicada a 1 movimiento."],
   [2, 3, "Regla aplicada a 2 movimientos. 3 habían cambiado y quedaron igual."],

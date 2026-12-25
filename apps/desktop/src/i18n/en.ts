@@ -669,7 +669,7 @@ export const en: Messages<typeof esCL> = {
     },
     deleteDialog: {
       title: "Delete “{{name}}”",
-      body: "Everything that uses this category (subcategories, transactions, including deleted ones that can still be restored, budgets and other references) moves to the category you choose. This can't be undone.",
+      body: "Everything that uses this category (subcategories, transactions, including deleted ones that can still be restored, budgets, rules, remembered categories and other references) moves to the category you choose. This can't be undone.",
       mergeInto: "Move to",
       none: "None",
       submit: "Delete",
@@ -983,7 +983,7 @@ export const en: Messages<typeof esCL> = {
       noResults: "No results",
       scope: "Scope",
       scopeHint: "Household: your partner uses it too and sees its text.",
-      privateAccount: "This rule names a private account ({{accounts}}). With “Household”, your partner will be able to see this rule.",
+      privateAccount: "This rule names a private account ({{accounts}}). With “Household”, your partner will be able to see this rule and the account's name.",
       goesFirst: "It will be first in the list: it is used before the others.",
     },
     error: {
@@ -993,6 +993,8 @@ export const en: Messages<typeof esCL> = {
       dates: "The first date must be earlier.",
       noCondition: "Add at least one condition.",
       noResult: "Choose at least one thing to change.",
+      tooManyConditions: "A rule can have up to 20 conditions.",
+      tooManyValues: "Up to 50 values are allowed.",
     },
     offer: { changed: "Category changed to {{category}}", create: "Create rule" },
     apply: {
@@ -1007,6 +1009,8 @@ export const en: Messages<typeof esCL> = {
       reconciled_other: "{{count}} reconciled are left alone.",
       installments_one: "{{count}} purchase in installments can't be changed.",
       installments_other: "{{count}} purchases in installments can't be changed.",
+      categoryKept_one: "{{count}} transaction keeps its category: it pays a recurring item, or income would become a refund or the other way round.",
+      categoryKept_other: "{{count}} transactions keep their category: they pay a recurring item, or income would become a refund or the other way round.",
       nothing: "No transaction would change.",
       submit_one: "Apply to {{count}} transaction",
       submit_other: "Apply to {{count}} transactions",

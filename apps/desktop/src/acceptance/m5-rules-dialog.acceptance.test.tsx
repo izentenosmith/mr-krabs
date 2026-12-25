@@ -206,7 +206,7 @@ it("C12: Hogar with private accounts warns, names them all and doesn't block", a
   for (const a of ["Cuenta reservada", "Cuenta propia", "Caja reservada"]) pick(account, a);
   expect(d.queryByText(/nombra una cuenta privada/)).not.toBeInTheDocument();
   fireEvent.click(d.getByRole("radio", { name: "Hogar" }));
-  const warning = d.getByText(/Esta regla nombra una cuenta privada \(Cuenta reservada, Caja reservada\)\./);
+  const warning = d.getByText(/Esta regla nombra una cuenta privada \(Cuenta reservada, Caja reservada\)\. Con «Hogar», tu pareja podrá ver esta regla y el nombre de la cuenta\.$/);
   expect(warning.closest('[role="status"]')).not.toBeNull();
   expect(d.queryByText(HINT)).not.toBeInTheDocument();
   type(d.getByLabelText("Nota"), "x");
@@ -221,6 +221,8 @@ describe("C13: what Rust refuses shows under its own field, which takes focus", 
     ["conditions.0.text", "errors.field.required", "Escribe un texto.", undefined, text],
     ["conditions.0.text", "errors.field.invalid", "La expresión no es válida.", "coincide con (expresión regular)", text],
     ["conditions.0.texts", "errors.field.required", "Escribe un texto.", "es una de", text],
+    ["conditions.0.texts", "errors.field.tooMany", "Se admiten hasta 50 valores.", "es una de", text],
+    ["conditions.0.texts", "errors.field.tooLong", "Es demasiado largo", "es una de", text],
   ] as const)("%s %s", async (path, reason, message, operator, control) => {
     api.rule.save.mockRejectedValueOnce(invalid({ [path]: reason }));
     await openRules();
@@ -232,6 +234,15 @@ describe("C13: what Rust refuses shows under its own field, which takes focus", 
     await waitFor(() => expect(el).toHaveFocus());
     expect(el).toHaveAccessibleDescription(message);
     expect(el).toBeInvalid();
+  });
+
+  it("too many conditions", async () => {
+    api.rule.save.mockRejectedValueOnce(invalid({ conditions: "errors.field.tooMany" }));
+    await openRules();
+    const d = await newRule();
+    save(d);
+    expect(await d.findByText("Una regla admite hasta 20 condiciones.")).toBeInTheDocument();
+    await waitFor(() => expect(d.getByRole("button", { name: "Agregar condición" })).toHaveFocus());
   });
 
   it("ranges, archived values, no condition and no result", async () => {

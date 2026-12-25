@@ -45,6 +45,7 @@ function ownCopy(path: string, key: string) {
     if (/\.texts?$/.test(path)) return "rules.error.text";
   }
   if (code === "invalid" && path.endsWith(".text")) return "rules.error.pattern";
+  if (code === "tooMany") return path === "root.conditions" ? "rules.error.tooManyConditions" : "rules.error.tooManyValues";
   if (code === "rangeOrder") return "rules.error.range";
   if (code === "invalidRange") return "rules.error.dates";
   return undefined;
@@ -266,19 +267,20 @@ export function RuleDialog({
                   </label>
                 ))}
               </div>
-              {warns ? (
-                <div id={`${id}-scope-hint`} role="status" className="text-warning flex items-start gap-1.5 text-xs">
-                  <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                  <p>{t("rules.form.privateAccount", { accounts: privateNames.join(t("rules.listSeparator")) })}</p>
-                </div>
-              ) : (
-                <p id={`${id}-scope-hint`} className="text-muted-foreground text-xs">
-                  {t("rules.form.scopeHint")}
-                </p>
-              )}
+              {/* Always there, so the warning is announced when it comes. */}
+              <div id={`${id}-scope-hint`} role="status" className="text-xs">
+                {warns ? (
+                  <div className="text-warning flex items-start gap-1.5">
+                    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                    <p>{t("rules.form.privateAccount", { accounts: privateNames.join(t("rules.listSeparator")) })}</p>
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground">{t("rules.form.scopeHint")}</p>
+                )}
+              </div>
             </div>
           </div>
-          <FormError code={code} messageKey={code === "NOT_FOUND" ? "rules.gone" : undefined} />
+          <FormError code={code} messageKey={code === "NOT_FOUND" && start.type === "edit" ? "rules.gone" : undefined} />
           <DialogFooter className="sm:items-center">
             {start.type === "new" && <p className="text-muted-foreground text-xs sm:mr-auto">{t("rules.form.goesFirst")}</p>}
             <LockedButton type="button" variant="outline" locked={busy} onClick={onClose}>

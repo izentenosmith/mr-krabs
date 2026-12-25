@@ -10,7 +10,7 @@ import { CURRENCIES } from "@/lib/currencies";
 import { cn } from "@/lib/utils";
 
 import { choiceLabel, withCurrent, type RuleNames } from "./names";
-import { FIELDS, OPERATORS, type ConditionField, type ConditionForm, type Operator } from "./ruleForm";
+import { FIELDS, OPERATORS, withTyped, type ConditionField, type ConditionForm, type Operator } from "./ruleForm";
 
 /** The parts of a condition Rust can refuse. */
 export type ConditionPart = "op" | "text" | "texts" | "from" | "to" | "accountId" | "accountIds";
@@ -60,7 +60,7 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
   const addText = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault(); // Enter adds the value here; it doesn't save
-    if (filled(c.text)) onChange({ text: "", texts: c.texts.includes(c.text) ? c.texts : [...c.texts, c.text] });
+    if (filled(c.text)) onChange({ text: "", texts: withTyped(c) });
   };
   const range = (type: "text" | "date") => {
     const input = (end: "from" | "to", label: string, ...parts: ConditionPart[]) => (

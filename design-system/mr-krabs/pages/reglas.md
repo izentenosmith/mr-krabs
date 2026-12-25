@@ -90,11 +90,12 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
   transaction of a personal or `private` account, or names one in any condition ("es una de" included), else "Hogar" (DEC-504 Q11). The
   preset follows the conditions until the user touches it. The line under it: "Hogar: tu
   pareja también la usa y ve su texto." While "Hogar" is chosen and a condition names a `private` account, this warning takes that line's
-  place, also when editing: "Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla."
+  place, also when editing: "Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla y el nombre de la cuenta." *(DEC-544)*
   (`TriangleAlert`, `warning`, `role="status"`; several accounts are joined by commas). It does not block (DEC-509).
 - `VALIDATION` shows under the condition or field Rust names: "Escribe un texto.", "La expresión no es válida.", "El
   primer monto debe ser menor.", "Está archivada; elige otra opción". No condition: "Agrega al menos una condición."; nothing
-  to set: "Elige al menos una cosa que cambiar."
+  to set: "Elige al menos una cosa que cambiar." More than 20 conditions: "Una regla admite hasta 20 condiciones."; more than 50
+  values in "es una de": "Se admiten hasta 50 valores." *(DEC-544)*
 
 ### "Crear regla"
 
@@ -120,8 +121,9 @@ one "Descripción contiene «{texto}»" condition for each text and the category
   order already gives is not in it, DEC-508), date, description, amount, and what changes:
   "Salud → Farmacia". Reconciled transactions are not listed, and "{n} conciliados no se tocan." says so. Nor
   are transfers, exchanges, opening balances and purchases in cuotas (saved ones can't be edited, M4/DEC-109): "{n} compras en
-  cuotas no se pueden cambiar." shows when there are any. A rule that sets a note or a status shows "Nota: {antes} → {después}" or
-  "Estado: {antes} → {después}".
+  cuotas no se pueden cambiar." shows when there are any. A third line counts the others whose category the rule would change but leaves
+  alone (DEC-528), listed or not: "{n} movimientos mantienen su categoría: pagan un recurrente, o un ingreso pasaría a ser devolución o al revés." *(DEC-544)* A rule that sets a note or a status shows "Nota: {antes} → {después}" or
+  "Estado: {antes} → {después}"; an empty note reads "sin nota".
 - Primary "Aplicar a {n} movimientos", sending the ticked ids, so exactly what was listed changes (REQ-509). Below:
   "No se puede deshacer de una vez." because no undo covers it. With none ticked it is `aria-disabled`, described by "Elige al menos un
   movimiento."
@@ -136,7 +138,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 ### Categorías recordadas
 
 - Grouped by saved format (`text-xs font-medium text-muted-foreground` caption with its scope): "«{nombre en el archivo}» →
-  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or a workbook name's part of the sheet when the name is in more than one ("«Otros» (Ingresos) → Otros ingresos", DEC-511), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; for a statement's name it lists
+  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or, for a workbook name, always its part of the sheet, "Ingresos", "Gastos" or "Ahorro" ("«Otros» (Ingresos) → Otros ingresos", DEC-544), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; for a statement's name it lists
   expense categories only unless the side is "abonos", which takes both kinds; for a workbook's, the same kind as
   what it goes to now, whatever its part of the sheet: income categories, expense categories, or savings and investment accounts, in a "Hogar" format only fully shared ones, DEC-509) and "Olvidar"
   (row menu, no confirmation: next time the name is asked again). Deleting affects future imports only (DEC-505).
@@ -195,7 +197,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | results | Categoría / Nota / Estado | Category / Note / Status |
 | no change | No cambiar | Don't change |
 | goes first | Quedará primera en la lista: se usa antes que las demás. | It will be first in the list: it is used before the others. |
-| private account | Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla. | This rule names a private account ({account}). With “Household”, your partner will be able to see this rule. |
+| private account | Esta regla nombra una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver esta regla y el nombre de la cuenta. | This rule names a private account ({account}). With “Household”, your partner will be able to see this rule and the account's name. |
 | scope | Alcance: Hogar / Solo en este Mac | Scope: Household / Only on this Mac |
 | scope hint | Hogar: tu pareja también la usa y ve su texto. | Household: your partner uses it too and sees its text. |
 | text missing | Escribe un texto. | Enter some text. |
@@ -204,6 +206,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | bad dates | La primera fecha debe ser anterior. | The first date must be earlier. |
 | no condition | Agrega al menos una condición. | Add at least one condition. |
 | no result | Elige al menos una cosa que cambiar. | Choose at least one thing to change. |
+| too many (DEC-544) | Una regla admite hasta 20 condiciones. / Se admiten hasta 50 valores. | A rule can have up to 20 conditions. / Up to 50 values are allowed. |
+| add an account to "es una de" (DEC-544) | Agregar cuenta… | Add account… |
 | default name | Contiene «{texto}» / Contiene «{texto}» y «{texto2}» / Contiene «{texto}», «{texto2}» y «{texto3}» | Contains “{text}” / Contains “{text}” and “{text2}” / Contains “{text}”, “{text2}” and “{text3}” |
 | default name, other text conditions (DEC-528) | Empieza con «{texto}» / Es «{texto}» / Coincide con «{texto}» / Es una de «{texto}», «{texto2}» | Starts with “{text}” / Is “{text}” / Matches “{text}” / Is one of “{text}”, “{text2}” |
 | default name, amount (DEC-528) | Monto {monto} / Monto de {a} a {b} | Amount {amount} / Amount from {a} to {b} |
@@ -217,6 +221,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | apply count | {n} movimientos cambiarían: | {n} transactions would change: |
 | apply change | {antes} → {después} | {before} → {after} |
 | apply reconciled | {n} conciliados no se tocan. | {n} reconciled are left alone. |
+| apply category kept (DEC-544) | {n} movimientos mantienen su categoría: pagan un recurrente, o un ingreso pasaría a ser devolución o al revés. | {n} transactions keep their category: they pay a recurring item, or income would become a refund or the other way round. |
 | apply button | Aplicar a {n} movimientos | Apply to {n} transactions |
 | apply no undo | No se puede deshacer de una vez. | It can't be undone in one go. |
 | applied | Regla aplicada a {n} movimientos. | Rule applied to {n} transactions. |
@@ -244,6 +249,9 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | status values | Liquidado / Pendiente | Cleared / Pending |
 | apply installments | {n} compras en cuotas no se pueden cambiar. | {n} purchases in installments can't be changed. |
 | apply note / status | Nota: {antes} → {después} / Estado: {antes} → {después} | Note: {before} → {after} / Status: {before} → {after} |
+| empty note (DEC-544) | sin nota | no note |
+| format this version can't read (DEC-544) | Formato no disponible | Format not available |
+| workbook parts (DEC-544) | Ingresos / Gastos / Ahorro | Income / Expenses / Savings |
 | close | Cerrar | Close |
 | names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} / Cambiar la categoría de {nombre} | More actions for {name} / Remove {value} / Allow {category} again for {text} / Change the category of {name} |
 
@@ -255,6 +263,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | apply count | {n} movimiento cambiaría: | {n} transaction would change: |
 | apply reconciled | {n} conciliado no se toca. | {n} reconciled is left alone. |
 | apply installments | {n} compra en cuotas no se puede cambiar. | {n} purchase in installments can't be changed. |
+| apply category kept | {n} movimiento mantiene su categoría: paga un recurrente, o un ingreso pasaría a ser devolución o al revés. | {n} transaction keeps its category: it pays a recurring item, or income would become a refund or the other way round. |
 | apply button | Aplicar a {n} movimiento | Apply to {n} transaction |
 | applied | Regla aplicada a {n} movimiento. | Rule applied to {n} transaction. |
 | applied partly, second part | {m} había cambiado y quedó igual. | {m} had changed and was left as it was. |

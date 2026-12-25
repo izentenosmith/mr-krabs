@@ -141,12 +141,15 @@ export function namedAccounts(conditions: ConditionForm[], accounts: AccountDto[
   return [...new Set(ids)].flatMap((id) => accounts.find((a) => a.id === id) ?? []);
 }
 
+/** "Es una de"'s values and the one being typed, each once. */
+export const withTyped = ({ text, texts }: ConditionForm) => (filled(text) && !texts.includes(text) ? [...texts, text] : texts);
+
 function conditionInput(c: ConditionForm, currency: string): RuleConditionInput {
   const to = c.op === "is" ? c.from : c.to;
   switch (c.field) {
     case "description":
       // A value typed but not yet added with Enter counts too.
-      if (c.op === "one_of") return { type: "description_one_of", texts: filled(c.text) ? [...c.texts, c.text] : c.texts };
+      if (c.op === "one_of") return { type: "description_one_of", texts: withTyped(c) };
       return { type: "description", op: c.op as RuleTextOp, text: c.text };
     case "amount": {
       const money = (amount: string) => ({ amount, currency: c.currency || currency });
@@ -184,11 +187,11 @@ export function toRuleInput(
 }
 
 /** The rule as it is, only on or off: Rust takes back its own amounts as text. */
-export function toggledInput(rule: RuleDto): RuleInput {
+export function toggledInput(rule: RuleDto, isEnabled: boolean): RuleInput {
   return {
     id: rule.id,
     name: rule.name,
-    isEnabled: !rule.isEnabled,
+    isEnabled,
     scope: rule.scope,
     conditions: rule.conditions.map((c) => {
       if (c.type !== "amount") return c;

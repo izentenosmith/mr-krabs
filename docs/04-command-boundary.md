@@ -211,7 +211,8 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
   (DEC-528). It is written once: the name does not follow a later change of language or of the account's name.
 - **What a rule's category leaves alone** when applied to saved transactions (DEC-528): income never becomes a refund, nor a
   refund income, and a transaction that pays a recurring item keeps the item's category. A shared one does change category, and
-  its split stays. The note and the status still apply to all of them. The preview does not say which categories it left out.
+  its split stays. The note and the status still apply to all of them. The preview's `categoryKeptCount` says how many keep
+  their category for this (DEC-544); reconciled ones and purchases in installments have their own counts.
   A payment whose item was deleted after the preview is skipped.
 - **An expression** ("coincide con") keeps the spaces it starts or ends with; every other text is trimmed.
 - **Using a new rule on a review** leaves the category of a row that pays a recurring item (N-531): it takes the note and status.
