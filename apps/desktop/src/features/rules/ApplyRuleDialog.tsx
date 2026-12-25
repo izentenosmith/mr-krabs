@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, type RuleApplyInput, type RuleApplyRowDto } from "@mr-krabs/api-client";
 
@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { placedRows, withFocusedRow } from "@/lib/windowRows";
 
 import type { RuleNames } from "./names";
 import { Rows, type RowWindow } from "./RowList";
@@ -56,21 +57,10 @@ function useBodyRows(count: number, body: RefObject<HTMLDivElement | null>, abov
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => cb({ ...rect, height: rect.height || UNMEASURED_HEIGHT })),
     // The row holding focus stays rendered (MASTER §7.3 R3).
-    rangeExtractor: useCallback((range: Range) => {
-      const base = defaultRangeExtractor(range);
-      const row = list.current?.contains(document.activeElement) ? document.activeElement?.closest("[data-window-index]") : null;
-      const at = row ? Number(row.getAttribute("data-window-index")) : -1;
-      return at < 0 || at >= range.count || base.includes(at) ? base : [...base, at].sort((a, b) => a - b);
-    }, []),
+    rangeExtractor: useCallback((range: Range) => withFocusedRow(range, list.current), []),
   });
   if (!virtual) return { ref: list, items: Array.from({ length: count }, (_, index) => ({ index, padBefore: 0 })), padBottom: 0 };
-  let end = scrollMargin;
-  const items = virtualizer.getVirtualItems().map((v) => {
-    const item = { index: v.index, padBefore: v.start - end };
-    end = v.end;
-    return item;
-  });
-  return { ref: list, items, padBottom: virtualizer.getTotalSize() + scrollMargin - end, measureRow: virtualizer.measureElement };
+  return { ref: list, measureRow: virtualizer.measureElement, ...placedRows(virtualizer.getVirtualItems(), virtualizer.getTotalSize(), scrollMargin) };
 }
 
 /** pages/reglas.md "Aplicar a movimientos": what the rule would change, and only what is ticked. */
