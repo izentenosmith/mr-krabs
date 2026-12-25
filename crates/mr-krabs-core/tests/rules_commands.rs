@@ -1456,6 +1456,8 @@ fn c30_words_decide_when_the_text_is_new() {
     assert_eq!(env.suggested("CADENA NUEVA"), Some(food()), "five");
     // One of the same text is still fewer than two.
     assert_eq!(env.suggested("CADENA locala"), Some(food()));
+    // At least half of its words (DEC-532).
+    assert_eq!(env.suggested("CADENA FARMACIA NUEVA"), None, "one of three");
 
     spend_at(&mut env, "CADENA", &delivery(), 5..6);
     assert_eq!(env.suggested("CADENA NUEVA"), None, "5 of 6");
@@ -1626,6 +1628,22 @@ fn c34_an_ignored_suggestion_is_not_made_again_for_that_text() {
     let id = id_of(&env.ok("suggestion_ignored_list", json!({}))[0]);
     env.ok("suggestion_restore", json!({ "id": id }));
     assert_eq!(env.suggested("FARMACIA SUR"), Some(food));
+}
+
+/// DEC-532: many files write N for Ñ, in what rules, suggestions and ignored texts compare.
+#[test]
+fn c34_enye_and_n_are_the_same_letter_in_a_description() {
+    let mut env = Env::new("c34b");
+    env.spend(&food(), "COMPAÑIA NUEVA");
+    env.spend(&food(), "COMPANIA NUEVA");
+    assert_eq!(env.suggested("Compañía nueva 3"), Some(food()));
+    let ignore = json!({ "input": { "description": "COMPANIA NUEVA", "categoryId": food() } });
+    env.ok("suggestion_ignore", ignore);
+    assert_eq!(env.suggested("COMPAÑIA NUEVA"), None);
+
+    let id = env.rule("compañía", to(&delivery()));
+    let p = env.preview(&id);
+    assert_eq!(p["rows"].as_array().unwrap().len(), 2);
 }
 
 #[test]

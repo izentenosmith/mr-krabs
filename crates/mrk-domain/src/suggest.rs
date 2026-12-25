@@ -5,17 +5,20 @@
 
 use std::collections::HashMap;
 
-use crate::words::words;
+use crate::words::{description_key, words};
 
 /// How many transactions a word must have been in to count.
 const WORD_MIN: usize = 5;
 /// The share of them, in percent, that must be in one category.
 const WORD_PERCENT: usize = 90;
+/// The share of a description's words, in percent, that must stand for the category (DEC-532):
+/// one common word says little about a new shop.
+const KNOWN_PERCENT: usize = 50;
 
 /// What makes two descriptions the same text: their words without those that have a number, so
-/// numbers, case, accents and the order of the words don't matter. Empty when none is left.
+/// numbers, case, accents (ñ included) and the order of the words don't matter. Empty when none is left.
 pub fn text_key(description: &str) -> String {
-    let mut words = words(description);
+    let mut words = words(&description_key(description));
     words.retain(|w| !w.contains(char::is_numeric));
     words.join(" ")
 }
@@ -103,9 +106,11 @@ impl Lessons {
         if let Some((last, Some(before))) = self.texts.get(key) {
             return (last == before).then_some(last);
         }
-        let mut categories = key.split(' ').filter_map(|word| self.category_of(word));
-        let first = categories.next()?;
-        categories.all(|c| c == first).then_some(first)
+        let words = key.split(' ').count();
+        let known: Vec<&str> = key.split(' ').filter_map(|w| self.category_of(w)).collect();
+        let first = *known.first()?;
+        let is_enough = known.len() * 100 >= words * KNOWN_PERCENT;
+        (is_enough && known.iter().all(|c| *c == first)).then_some(first)
     }
 
     /// The category a word stands for; `None` when it says too little to count.
@@ -128,6 +133,40 @@ mod tests {
         assert_eq!(text_key("FARMACIA Súr 0123 T7X"), "farmacia sur");
         assert_eq!(text_key("sur, farmacia"), "farmacia sur");
         assert_eq!(text_key("12 T7X a"), "");
+    }
+
+    /// Many files write N for Ñ (DEC-532).
+    #[test]
+    fn the_key_takes_enye_as_n_however_it_is_written() {
+        for text in ["COMPAÑIA ÑANDU", "COMPAN\u{303}IA NANDU", "nandu compañía"] {
+            assert_eq!(text_key(text), "compania nandu", "{text}");
+        }
+    }
+
+    /// DEC-532: at least half of the words must stand for the category.
+    #[test]
+    fn one_common_word_is_not_enough_for_a_long_text() {
+        let texts: Vec<String> = ('a'..='f')
+            .map(|c| format!("COMPRA LIDER local{c}"))
+            .collect();
+        let learned = Learned::new(texts.iter().map(|description| Past {
+            description,
+            category_id: "food",
+            is_money_in: false,
+            is_fully_shared: true,
+        }));
+        for (text, expected) in [
+            ("COMPRA FARMACIA NUEVA", None),
+            ("LIDER PROVIDENCIA", Some("food")),
+            ("LIDER PROVIDENCIA NUEVO", None),
+            ("COMPRA LIDER PROVIDENCIA", Some("food")),
+            ("COMPRA LIDER PROVIDENCIA NUEVO", Some("food")),
+            ("COMPRA LIDER PROVIDENCIA NUEVO LOCAL", None),
+            // Numbers and words of one or two letters are not compared, so they don't count.
+            ("LIDER PROVIDENCIA 123 DE LA", Some("food")),
+        ] {
+            assert_eq!(learned.suggest(text, false, true), expected, "{text}");
+        }
     }
 
     #[test]

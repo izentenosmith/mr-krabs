@@ -1,4 +1,4 @@
-//! The words two descriptions are compared by.
+//! How two descriptions are compared: as a whole, or by their words.
 
 use std::collections::BTreeSet;
 
@@ -12,6 +12,12 @@ pub fn words(text: &str) -> Vec<String> {
         .filter(|w| w.chars().count() >= 3 && w.chars().any(char::is_alphabetic))
         .collect();
     words.into_iter().map(str::to_owned).collect()
+}
+
+/// A description as rules and suggestions compare it: like a name, but with ñ as n, since many
+/// files write N for Ñ (DEC-532).
+pub(crate) fn description_key(text: &str) -> String {
+    normalize_name(text).replace('ñ', "n")
 }
 
 #[cfg(test)]

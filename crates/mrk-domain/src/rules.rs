@@ -7,8 +7,8 @@
 use mrk_money::Money;
 use regex::{Regex, RegexBuilder};
 
-use crate::category::normalize_name;
 use crate::recurring::Date;
+use crate::words::description_key;
 
 /// Longest expression, in characters.
 pub const PATTERN_MAX: usize = 200;
@@ -138,7 +138,7 @@ impl RuleSet {
 
     /// For each value, the first rule that matches and sets it (DEC-508).
     pub fn decide(&self, movement: &Movement<'_>) -> Decision<'_> {
-        let key = normalize_name(movement.description);
+        let key = description_key(movement.description);
         let mut decision = Decision {
             category: None,
             memo: None,
@@ -175,7 +175,7 @@ impl ReadyRule {
 impl Test {
     /// `None` when it can never hold.
     fn new(condition: Condition) -> Option<Self> {
-        let key = |text: &str| Some(normalize_name(text)).filter(|k| !k.is_empty());
+        let key = |text: &str| Some(description_key(text)).filter(|k| !k.is_empty());
         Some(match condition {
             Condition::Text { op, text } => match op {
                 TextOp::Contains => Self::Contains(key(&text)?),
@@ -289,7 +289,7 @@ pub fn proposal_text(description: &str) -> String {
     let words: Vec<&str> = whole.split_inclusive(char::is_whitespace).collect();
     let has_number = |i: usize| words.get(i).is_some_and(|w| w.contains(char::is_numeric));
     let is_month = |i: usize| {
-        let word = normalize_name(words[i].trim_matches(|c: char| !c.is_alphanumeric()));
+        let word = description_key(words[i].trim_matches(|c: char| !c.is_alphanumeric()));
         MONTHS.contains(&word.as_str())
             && (word.len() > SHORT_MONTH
                 || has_number(i + 1)
@@ -307,14 +307,7 @@ pub fn proposal_text(description: &str) -> String {
             longest = stretch;
         }
     }
-    // Cutting next to a combining accent can change the letter before it.
-    let is_found = normalize_name(whole).contains(&normalize_name(longest));
-    if is_found && !longest.is_empty() {
-        longest
-    } else {
-        whole
-    }
-    .to_owned()
+    if !longest.is_empty() { longest } else { whole }.to_owned()
 }
 
 fn is_telling(text: &str) -> bool {

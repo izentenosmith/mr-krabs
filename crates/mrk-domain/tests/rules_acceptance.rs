@@ -101,6 +101,23 @@ fn c04_text_ignores_case_and_accents_except_in_an_expression() {
         |values: &[&str]| Condition::TextOneOf(values.iter().map(|v| (*v).to_owned()).collect());
     assert!(holds(one_of(&["otra", "panaderia san jose 22"]), &m));
     assert!(!holds(one_of(&["otra", "panaderia"]), &m));
+
+    // DEC-532: ñ is n in a description, on either side, but not in an expression.
+    for (rule, description) in [
+        ("compañía", "COMPANIA DE SEGUROS"),
+        ("compania", "COMPAÑÍA DE SEGUROS"),
+        ("compania", "COMPAN\u{303}IA DE SEGUROS"),
+    ] {
+        let m = paid(description, -1);
+        for op in [TextOp::Contains, TextOp::StartsWith] {
+            assert!(holds(text(op, rule), &m), "{op:?} {rule} {description}");
+        }
+        let whole = format!("{rule} de seguros");
+        assert!(holds(text(TextOp::Is, &whole), &m), "{whole}");
+        assert!(holds(one_of(&["otra", &whole]), &m), "{whole}");
+    }
+    let m = paid("COMPANIA", -1);
+    assert!(!holds(text(TextOp::Matches, "COMPAÑIA"), &m));
 }
 
 #[test]
@@ -245,8 +262,8 @@ fn c17_the_proposed_text_leaves_out_months_and_lone_letters() {
         // Three letters name a month only beside a number.
         ("RESTAURANTE EL MAR", "RESTAURANTE EL MAR"),
         ("FERIA DE MAYO", "FERIA DE MAYO"),
-        // Cut after its "n", the text would no longer be in the description.
-        ("MACHIN\u{303} 12", "MACHIN\u{303} 12"),
+        // The cut takes the tilde with it, and still finds the description (DEC-532).
+        ("MACHIN\u{303} 12", "MACHIN"),
         // Nothing left is long enough to tell a movement from the others.
         ("T 4412 889", "T 4412 889"),
         ("DE 12 MAYO", "DE 12 MAYO"),
