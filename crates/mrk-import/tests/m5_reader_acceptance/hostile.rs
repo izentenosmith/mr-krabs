@@ -214,3 +214,48 @@ fn ac25_an_xls_says_true_and_says_when_a_result_is_an_error() {
     assert_eq!(row.description, "true");
     assert_eq!(issues, [(IssueCode::FormulaNoResult, Field::Amount)]);
 }
+
+#[test]
+fn ac22_a_record_cut_at_any_length_is_read_or_refused() {
+    // Each kind of record with a cell, whole but shorter than it should be.
+    let kinds = [
+        0x0006, 0x0203, 0x0204, 0x0205, 0x00BD, 0x00FD, 0x027E, 0x0207,
+    ];
+    for kind in kinds {
+        for length in 0..16 {
+            let cut = xls::record(kind, &vec![0; length]);
+            let records = xls::workbook(&[], &[("Hoja1", [xls::statement(), cut].concat())]);
+            let file = xls::container("Workbook", &records);
+            // A panic of ours would end the test here.
+            let _ = open_bytes(&file, "xls", &mut Spent::default());
+        }
+    }
+}
+
+#[test]
+fn ac20_a_part_is_unpacked_only_up_to_the_limit() {
+    let mut file = fixture("over-100mb-unpacked-xlsx").bytes().to_vec();
+    // A wrong checksum in each entry of the list at the end: seen only by who reads a part whole.
+    let entries: Vec<usize> = (0..file.len() - 4)
+        .filter(|at| file[*at..].starts_with(b"PK\x01\x02"))
+        .collect();
+    let largest = entries
+        .into_iter()
+        .max_by_key(|at| u32::from_le_bytes(file[at + 24..at + 28].try_into().unwrap()))
+        .unwrap();
+    file[largest + 16] ^= 1;
+    let refusal = open_bytes(&file, "xlsx", &mut Spent::default()).unwrap_err();
+    assert_eq!(refusal, Refusal::TooLargeUnpacked);
+}
+
+#[test]
+fn ac21_a_file_without_dates_says_whether_it_may_have_them() {
+    for (csv, wanted) in [
+        ("03-nov-2026;Tienda Ficticia;-990\n", Refusal::NoDates),
+        ("Detalle;Monto\n", Refusal::NoRows),
+    ] {
+        let file = open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap();
+        assert!(file.suggest().unwrap().date.is_none(), "{csv}");
+        assert_eq!(file.without_dates(), wanted, "{csv}");
+    }
+}

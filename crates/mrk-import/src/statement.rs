@@ -409,6 +409,12 @@ impl SourceFile {
         &self.sheets
     }
 
+    /// Why it can't be a statement when no date was found to suggest.
+    pub fn without_dates(&self) -> Refusal {
+        let lines = self.first.1.lines.iter();
+        rows::without_dates(lines.flat_map(|l| l.cells().map(|(_, cell)| cell)))
+    }
+
     /// How to read it, from its content alone; `None` when it is empty.
     pub fn suggest(&self) -> Option<MappingDraft> {
         let (view, grid) = &self.first;

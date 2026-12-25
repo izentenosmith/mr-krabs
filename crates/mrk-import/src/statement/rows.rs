@@ -32,14 +32,7 @@ pub(super) fn read(
     let last = rows.iter().rposition(|r| r.date.is_some());
     let Some(last) = last else {
         let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
-        let has_digit = |cell: &Cell| cell.text().contains(|c: char| c.is_ascii_digit());
-        let mut dates = below.filter_map(|l| l.cell(mapping.date));
-        // Then they may be dates written in another way (DEC-534).
-        let reason = match dates.any(has_digit) {
-            true => Refusal::NoDates,
-            false => Refusal::NoRows,
-        };
-        return Err(reason.into());
+        return Err(without_dates(below.filter_map(|l| l.cell(mapping.date))).into());
     };
     for row in &mut rows[last + 1..] {
         row.is_closing_line = true;
@@ -84,6 +77,15 @@ struct Reading<'a> {
     mapping: &'a Mapping,
     currency: Currency,
     issues: Vec<CellIssue>,
+}
+
+/// Why there are no movements when none of these cells is a date. With a digit, they may be dates
+/// written in another way (DEC-534).
+pub(super) fn without_dates<'a>(mut cells: impl Iterator<Item = &'a Cell>) -> Refusal {
+    match cells.any(|cell| cell.text().contains(|c: char| c.is_ascii_digit())) {
+        true => Refusal::NoDates,
+        false => Refusal::NoRows,
+    }
 }
 
 pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> StatementRow {
