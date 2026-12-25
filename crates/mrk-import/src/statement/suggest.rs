@@ -382,14 +382,12 @@ impl Table<'_> {
         if self.column(column).0.iter().all(|c| c.text() == "1") {
             return None;
         }
-        let others = self.numbers().filter(|c| *c != column).take(MOST_NUMBERS);
+        let mut others = self.numbers().filter(|c| *c != column).take(MOST_NUMBERS);
         let amount = AmountColumns::Single {
             column,
             charges: ChargeSign::Negative,
         };
-        others
-            .into_iter()
-            .find_map(|balance| self.adds_up(amount, balance))
+        others.find_map(|balance| self.adds_up(amount, balance))
     }
 
     fn untitled_balance(&self, amount: Option<AmountColumns>) -> Option<u32> {
