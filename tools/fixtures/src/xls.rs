@@ -214,6 +214,17 @@ fn cell(
             data.extend([3, 0, 0x1E, 1, 0]);
             at(FORMULA, GENERAL, &data);
         }
+        Value::LongFormula { bytes, saved } => {
+            let mut data = amount(*saved, options.decimals).to_vec();
+            data.extend([0; 6]);
+            data.extend(u16::try_from(*bytes).expect("a length").to_le_bytes());
+            // A text, then as many of the "+" that leaves a value as it is.
+            let text = b"TIENDA FICTICIA";
+            data.extend([0x17, 15, 0]);
+            data.extend(text);
+            data.resize(8 + 6 + 2 + bytes, 0x12);
+            at(FORMULA, GENERAL, &data);
+        }
     }
 }
 

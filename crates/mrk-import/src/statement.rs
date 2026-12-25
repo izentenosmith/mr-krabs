@@ -1,0 +1,269 @@
+//! Bank and card statements: a CSV, XLSX or `.xls` file in, rows out (DEC-501 Q2, DEC-504 Q12,
+//! DEC-531). Pure: the caller opens the file and keeps the rows.
+//!
+//! A file is untrusted. Its limits are counted while it is read, and nothing it holds shows in a
+//! `Debug` text, an error or a log.
+
+use std::fmt;
+use std::io::Read;
+use std::ops::ControlFlow;
+
+use mrk_domain::recurring::Date;
+use mrk_money::{Currency, Money};
+
+/// Largest file, in bytes.
+pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// Most bytes a file may unpack to; also the most text its cells may add up to, since a small
+/// spreadsheet can repeat one long text in every cell.
+pub const MAX_UNPACKED_BYTES: u64 = 100 * 1024 * 1024;
+/// Most lines below the titles, blank ones aside.
+pub const MAX_ROWS: u32 = 20_000;
+
+/// `Debug` that shows only the type's name.
+macro_rules! redacted {
+    ($($t:ident),+ $(,)?) => {$(
+        impl fmt::Debug for $t {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($t), " { .. }"))
+            }
+        }
+    )+};
+}
+
+redacted!(
+    SourceFile,
+    Mapping,
+    MappingDraft,
+    Statement,
+    StatementRow,
+    CellIssue
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileFormat {
+    Csv,
+    Xlsx,
+    Xls,
+}
+
+/// Why a whole file is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error("the file could not be read")]
+    CannotOpen,
+    #[error("the file is too large")]
+    TooLarge,
+    #[error("the file unpacks to too much")]
+    TooLargeUnpacked,
+    #[error("the file has too many rows")]
+    TooManyRows,
+    #[error("the file is damaged")]
+    Damaged,
+    #[error("the file has a password")]
+    Password,
+    #[error("the content is not of the file's type")]
+    TypeMismatch,
+    #[error("the file has no movements")]
+    NoRows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReadError {
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error("the reading was stopped")]
+    Stopped,
+}
+
+/// The work a file took, counted as it is done: what the limits are checked against.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    /// Bytes unpacked from an XLSX, or of the records of an `.xls` handed to the library.
+    pub unpacked_bytes: u64,
+    /// Bytes of text in the cells, a shared one as many times as it is used.
+    pub text_bytes: u64,
+    pub cells: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEncoding {
+    Utf8,
+    Windows1252,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateFormat {
+    DayMonthYear,
+    MonthDayYear,
+    YearMonthDay,
+}
+
+/// How charges are written in a single amount column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargeSign {
+    Negative,
+    Positive,
+}
+
+/// Columns count from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmountColumns {
+    DebitCredit { debit: u32, credit: u32 },
+    Single { column: u32, charges: ChargeSign },
+}
+
+/// How a statement is read. Columns count from 0.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mapping {
+    /// Spreadsheets only.
+    pub sheet: Option<String>,
+    /// CSV only.
+    pub encoding: Option<TextEncoding>,
+    /// CSV only.
+    pub delimiter: Option<char>,
+    /// 1-based line of the titles; 0 = the file has none.
+    pub header_row: u32,
+    pub date: u32,
+    pub date_format: DateFormat,
+    pub description: u32,
+    pub amount: AmountColumns,
+    /// `,` or `.`; a spreadsheet's number cells ignore it.
+    pub decimal: char,
+    pub category: Option<u32>,
+    pub installment: Option<u32>,
+    pub balance: Option<u32>,
+}
+
+/// A [`Mapping`] whose date, description or amounts may be missing.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MappingDraft {
+    pub sheet: Option<String>,
+    pub encoding: Option<TextEncoding>,
+    pub delimiter: Option<char>,
+    pub header_row: u32,
+    pub date: Option<u32>,
+    pub date_format: DateFormat,
+    pub description: Option<u32>,
+    pub amount: Option<AmountColumns>,
+    pub decimal: char,
+    pub category: Option<u32>,
+    pub installment: Option<u32>,
+    pub balance: Option<u32>,
+}
+
+impl MappingDraft {
+    /// `None` while its date, description or amounts are missing.
+    pub fn complete(&self) -> Option<Mapping> {
+        Some(Mapping {
+            sheet: self.sheet.clone(),
+            encoding: self.encoding,
+            delimiter: self.delimiter,
+            header_row: self.header_row,
+            date: self.date?,
+            date_format: self.date_format,
+            description: self.description?,
+            amount: self.amount?,
+            decimal: self.decimal,
+            category: self.category,
+            installment: self.installment,
+            balance: self.balance,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IssueCode {
+    DateUnreadable,
+    DateMissing,
+    AmountUnreadable,
+    AmountMissing,
+    BothAmounts,
+    FormulaNoResult,
+    InstallmentUnreadable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Date,
+    Description,
+    Amount,
+    Installment,
+}
+
+/// A cell that could not be read. A row with both amounts has two, one for each cell.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CellIssue {
+    pub code: IssueCode,
+    pub field: Field,
+    /// The cell's text; `None` when it is empty.
+    pub cell: Option<String>,
+    /// For an amount: whether its column holds charges or credits, when the file says so.
+    pub is_charge: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct StatementRow {
+    /// Counted from 1, blank lines included. A CSV record with a line break counts once.
+    pub line: u32,
+    pub date: Option<Date>,
+    /// The file's whole text.
+    pub description: String,
+    /// A charge is negative.
+    pub amount: Option<Money>,
+    pub category: Option<String>,
+    pub installment: Option<(u8, u8)>,
+    pub balance: Option<Money>,
+    pub issues: Vec<CellIssue>,
+    /// After the last line with a readable date (DEC-519).
+    pub is_closing_line: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Statement {
+    /// In the file's order.
+    pub rows: Vec<StatementRow>,
+    /// The balance on the last movement in time; `None` when the dates follow no order.
+    pub closing_balance: Option<Money>,
+}
+
+/// A file that passed its first checks.
+pub struct SourceFile {
+    format: FileFormat,
+}
+
+/// Reads a file named with `extension` (`csv`, `txt`, `xlsx` or `xls`, in any case), taking no
+/// more from `source` than it takes to know that it is too large.
+pub fn open(
+    _source: &mut dyn Read,
+    _extension: &str,
+    _spent: &mut Spent,
+) -> Result<SourceFile, Refusal> {
+    unimplemented!("opening a statement")
+}
+
+impl SourceFile {
+    pub fn format(&self) -> FileFormat {
+        self.format
+    }
+
+    /// In the file's order; empty for a CSV.
+    pub fn sheets(&self) -> &[String] {
+        unimplemented!("a statement's sheets")
+    }
+
+    /// How to read it, from its content alone.
+    pub fn suggest(&self) -> Option<MappingDraft> {
+        unimplemented!("suggesting how to read a statement")
+    }
+
+    /// Reads every row, telling `on_row` how many there are so far; it can stop the reading.
+    pub fn read(
+        &self,
+        _mapping: &Mapping,
+        _currency: Currency,
+        _spent: &mut Spent,
+        _on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<Statement, ReadError> {
+        unimplemented!("reading a statement")
+    }
+}

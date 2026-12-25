@@ -205,6 +205,7 @@ fn sheet_xml(lines: &[Vec<Value>], options: Options, strings: &mut Strings) -> S
 
 fn cell(at: &str, value: &Value, options: Options, strings: &mut Strings) -> String {
     match value {
+        Value::LongFormula { .. } => panic!("only an .xls has these"),
         Value::Empty => String::new(),
         Value::Text(text) => {
             let index = strings.index(text);

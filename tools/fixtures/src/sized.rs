@@ -2,7 +2,7 @@
 
 use crate::archive::{self, Entry};
 use crate::layouts::{ACCOUNT, ACCOUNT_XLS, ACCOUNT_XLSX};
-use crate::statement::Table;
+use crate::statement::{Table, Value};
 use crate::xlsx::{self, FIRST_SHEET};
 use crate::{Currency, StatementFile, StatementLayout, movements, statement};
 
@@ -33,6 +33,21 @@ pub fn xlsx_of_movements(seed: u64, count: usize) -> StatementFile {
 /// An `.xls` statement of exactly `count` movements, laid out as `account-xls`.
 pub fn xls_of_movements(seed: u64, count: usize) -> StatementFile {
     of_movements(seed, count, &ACCOUNT_XLS)
+}
+
+/// An `.xls` of `count` movements whose amounts are formulas of `bytes` bytes, with their results.
+pub fn xls_with_formulas_of(seed: u64, count: usize, bytes: usize) -> StatementFile {
+    let layout = &ACCOUNT_XLS;
+    let mut table = Table::new(layout, &movements(seed, count, layout.currency));
+    for value in table.lines.iter_mut().flatten() {
+        if let Value::Amount(saved) = *value {
+            *value = Value::LongFormula { bytes, saved };
+        }
+    }
+    StatementFile {
+        bytes: table.write(layout),
+        rows: table.rows,
+    }
 }
 
 fn of_movements(seed: u64, count: usize, layout: &StatementLayout) -> StatementFile {

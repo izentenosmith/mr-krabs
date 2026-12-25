@@ -1024,7 +1024,7 @@ export type ImportField = "date" | "description" | "amount" | "installment";
 
 export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
 
-export type ImportFormat = "csv" | "xlsx";
+export type ImportFormat = "csv" | "xlsx" | "xls";
 
 /**  Why a cell could not be read (DEC-504 Q12). */
 export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable";
@@ -1190,6 +1190,8 @@ export type ImportProfileSaveInput = {
 	name: string,
 	scope: ShareScope,
 	mapping?: ColumnMapping,
+	/**  A file in this format, whose titles recognise the next one. Required with a `mapping`. */
+	path?: string | null,
 };
 
 /**  Where the running import is: a step and numbers, nothing from its file (N-502, N-506). */

@@ -16,6 +16,11 @@ pub(crate) enum Value {
         text: &'static str,
         times: usize,
     },
+    /// Only in an `.xls`: a formula of this many bytes, and its result.
+    LongFormula {
+        bytes: usize,
+        saved: i64,
+    },
     /// Only in a spreadsheet: a number cell with exactly this text.
     Number(&'static str),
     /// Only in a spreadsheet. `saved` is the amount the file keeps as its result.
@@ -249,7 +254,10 @@ fn written(layout: &StatementLayout, value: &Value) -> String {
             layout.thousands,
         ),
         Value::Date(date) => text::date(*date, layout.date),
-        Value::Repeated { .. } | Value::Number(_) | Value::Formula { .. } => {
+        Value::Repeated { .. }
+        | Value::Number(_)
+        | Value::Formula { .. }
+        | Value::LongFormula { .. } => {
             panic!("only a spreadsheet has these cells")
         }
     }

@@ -89,6 +89,7 @@ pub enum ShareScope {
 pub enum ImportFormat {
     Csv,
     Xlsx,
+    Xls,
 }
 
 /// One account's statement, or the household's workbook of a whole year.
@@ -346,6 +347,9 @@ pub struct ImportProfileSaveInput {
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = ColumnMapping)]
     pub mapping: Option<ColumnMapping>,
+    /// A file in this format, whose titles recognise the next one. Required with a `mapping`.
+    #[specta(optional)]
+    pub path: Option<String>,
 }
 
 /// The format a file is read with. A new one, or a change to a saved one, is kept only once the

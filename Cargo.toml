@@ -40,6 +40,8 @@ mrk-import = { path = "crates/mrk-import" }
 mrk-ai = { path = "crates/mrk-ai" }
 mrk-sync = { path = "crates/mrk-sync" }
 mr-krabs-core = { path = "crates/mr-krabs-core" }
+# Synthetic files, for [dev-dependencies] only.
+mrk-fixtures = { path = "tools/fixtures" }
 
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -68,6 +70,7 @@ specta-typescript = "=0.0.15"
 proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
+log = "0.4"
 # mrk-fixtures only. The first two write XLSX files; the others read them back independently.
 miniz_oxide = "0.9.1"
 crc32fast = "1.5"
