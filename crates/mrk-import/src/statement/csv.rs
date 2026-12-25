@@ -1,10 +1,12 @@
 //! CSV text into cells.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use encoding_rs::{UTF_8, WINDOWS_1252};
 
 use super::grid::{Builder, Cell, Grid};
+use super::suggest::is_text_date;
 use super::{Refusal, Spent, TextEncoding};
 
 const DELIMITERS: [char; 4] = [';', ',', '\t', '|'];
@@ -42,18 +44,26 @@ fn decode(bytes: &[u8], encoding: TextEncoding) -> Cow<'_, str> {
     }
 }
 
-/// The one that cuts the most records into the same number of fields.
+/// The one that leaves a date alone in the most records, or else cuts the most of them into the
+/// same number of fields.
 fn delimiter(text: &str) -> char {
     let agreeing = |delimiter: char| {
         let mut widths: Vec<u32> = Vec::new();
-        let mut width = 0;
-        let _ = records(text, delimiter, &mut |record, column, _| {
+        // Records with a date, the last of them perhaps in one piece so far.
+        let mut dated = BTreeSet::new();
+        let mut whole = None;
+        let _ = records(text, delimiter, &mut |record, column, field| {
             if column == 0 {
                 widths.push(1);
             }
-            width = column + 1;
             if let Some(last) = widths.last_mut() {
-                *last = width;
+                *last = column + 1;
+            }
+            // A line that isn't cut may start with its date too.
+            if column == 0 {
+                whole = is_text_date(field).then_some(record);
+            } else if is_text_date(field) || whole.take().is_some() {
+                dated.insert(record);
             }
             if record as usize > SAMPLE_RECORDS {
                 return Err(Refusal::TooManyRows);
@@ -62,11 +72,9 @@ fn delimiter(text: &str) -> char {
         });
         widths.retain(|w| *w > 1);
         widths.sort_unstable();
-        widths
-            .chunk_by(|a, b| a == b)
-            .map(|same| (same.len(), same[0]))
-            .max()
-            .unwrap_or_default()
+        let same = widths.chunk_by(|a, b| a == b);
+        let most = same.map(|same| (same.len(), same[0])).max();
+        (dated.len(), most.unwrap_or_default())
     };
     // The first of the list on a tie.
     let best = DELIMITERS.into_iter().rev().max_by_key(|d| agreeing(*d));
@@ -89,7 +97,7 @@ pub(super) fn lines(
 
 /// Gives each field with its record, counted from 1, and its column, from 0. A blank line is a
 /// record. A quote opens a quoted field only at its start, and only when the field ends where it
-/// closes; otherwise it is a letter, so that it takes no other line with it.
+/// closes; otherwise it is a letter, so that it takes no other movement with it.
 fn records(
     text: &str,
     delimiter: char,
@@ -140,14 +148,24 @@ fn records(
     Ok(())
 }
 
-/// Whether a quoted field that starts here ends with its quote.
+/// Whether a quoted field that starts here ends with its quote, without a movement inside.
 fn is_closed(text: &str, delimiter: char) -> bool {
-    let mut letters = text.chars();
-    while letters.any(|c| c == '"') {
-        match letters.next() {
-            Some('"') => {}
-            after => return after.is_none_or(|c| c == delimiter || matches!(c, '\n' | '\r')),
+    let mut letters = text.char_indices();
+    while let Some((at, _)) = letters.find(|(_, c)| *c == '"') {
+        let after = &text[at + 1..];
+        if after.starts_with('"') {
+            letters.next();
+            continue;
         }
+        let after = after.trim_start_matches(' ').chars().next();
+        let is_end = after.is_none_or(|c| c == delimiter || matches!(c, '\n' | '\r'));
+        return is_end && !has_movement(&text[..at], delimiter);
     }
     false
+}
+
+/// Whether a line after the first one has a date of its own among other fields.
+fn has_movement(field: &str, delimiter: char) -> bool {
+    let mut lines = field.split(['\n', '\r']).skip(1);
+    lines.any(|line| line.contains(delimiter) && line.split(delimiter).any(is_text_date))
 }

@@ -42,15 +42,24 @@ pub(super) fn container(bytes: &[u8]) -> Result<Option<CompoundFile<Cursor<&[u8]
 pub(super) const MOST_SEARCHED: u64 = 2 * MAX_UNPACKED_BYTES;
 
 /// The first sheet that seems to have movements; without one, the first with a date, or else with
-/// anything. `lines` gives `None` to end the search.
+/// anything. One that is refused is passed over, unless no other has a date. `lines` gives `None`
+/// to end the search.
 pub(super) fn first_table(
     sheets: usize,
     mut lines: impl FnMut(usize) -> Result<Option<Grid>, Refusal>,
 ) -> Result<(usize, Grid), Refusal> {
     let mut best = (0, Grid::default());
     let mut found = Found::Nothing;
+    let mut refused = None;
     for index in 0..sheets {
-        let Some(grid) = lines(index)? else { break };
+        let grid = match lines(index) {
+            Ok(Some(grid)) => grid,
+            Ok(None) => break,
+            Err(reason) => {
+                refused.get_or_insert(reason);
+                continue;
+            }
+        };
         let has = match suggest::columns(&grid) {
             None => Found::Nothing,
             Some(columns) if columns.complete().is_some() => return Ok((index, grid)),
@@ -61,7 +70,10 @@ pub(super) fn first_table(
             (best, found) = ((index, grid), has);
         }
     }
-    Ok(best)
+    match refused {
+        Some(reason) if found < Found::Date => Err(reason),
+        _ => Ok(best),
+    }
 }
 
 #[derive(PartialEq, PartialOrd)]

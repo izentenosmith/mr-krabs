@@ -43,32 +43,39 @@ pub(super) fn read(
     })
 }
 
-/// The balance on the last movement in time: the last row, or the first when the newest come
-/// first. Movements of one day say which by their own sums.
-fn closing_balance(movements: &[StatementRow]) -> Option<Money> {
+/// The balance on the last movement in time: of its day, the last row, or the first when the newest
+/// come first. The movements of that day say which by their own sums, or else the other days do.
+fn closing_balance(rows: &[StatementRow]) -> Option<Money> {
+    // Without what is above the first movement.
+    let first = rows.iter().position(|r| r.date.is_some())?;
+    let movements = &rows[first..];
     let dates: Vec<Date> = movements.iter().filter_map(|r| r.date).collect();
-    let is_one_day = dates.first() == dates.last() && dates.is_sorted();
-    if is_one_day && movements.len() > 1 {
-        let adds_up = |from: &StatementRow, to: &StatementRow| {
-            let sums = from.balance.zip(to.amount).zip(to.balance);
-            sums.is_some_and(|((from, amount), to)| {
-                from.minor.checked_add(amount.minor) == Some(to.minor)
-            })
-        };
-        let oldest_first = movements.is_sorted_by(adds_up);
-        let newest_first = movements.is_sorted_by(|a, b| adds_up(b, a));
-        match (oldest_first, newest_first) {
-            (true, false) => movements.last()?.balance,
-            (false, true) => movements.first()?.balance,
-            _ => None,
-        }
-    } else if dates.is_sorted() {
-        movements.last()?.balance
-    } else if dates.is_sorted_by(|a, b| a >= b) {
-        movements.first()?.balance
-    } else {
-        None
-    }
+    let is_oldest_first = dates.is_sorted();
+    let is_newest_first = dates.is_sorted_by(|a, b| a >= b);
+    let latest = dates.iter().max().copied();
+    let is_latest = |r: &StatementRow| r.date == latest;
+    let day = match (is_oldest_first, is_newest_first) {
+        (false, false) => return None,
+        (_, false) => &movements[movements.iter().position(is_latest)?..],
+        (_, true) => &movements[..=movements.iter().rposition(is_latest)?],
+    };
+    let adds_up = |from: &StatementRow, to: &StatementRow| {
+        let sums = from.balance.zip(to.amount).zip(to.balance);
+        sums.is_some_and(|((from, amount), to)| {
+            from.minor.checked_add(amount.minor) == Some(to.minor)
+        })
+    };
+    let last = match (
+        day.is_sorted_by(adds_up),
+        day.is_sorted_by(|a, b| adds_up(b, a)),
+    ) {
+        (true, false) => day.last(),
+        (false, true) => day.first(),
+        _ if day.len() == 1 || !is_newest_first => day.last(),
+        _ if !is_oldest_first => day.first(),
+        _ => None,
+    };
+    last?.balance
 }
 
 /// A row being read, and what went wrong with it.

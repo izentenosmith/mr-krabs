@@ -5,7 +5,10 @@ use mrk_domain::category::normalize_name;
 use mrk_money::Currency;
 
 use super::grid::{Grid, Line};
-use super::{Head, Mapping, MappingDraft, Misfit, rows};
+use super::{Head, MAX_ROWS, Mapping, MappingDraft, Misfit, Refusal, cells, rows, suggest};
+
+/// A longer blank stretch above the titles isn't shown whole.
+const BLANK_LINES: u32 = 1_000;
 
 pub(super) fn of(grid: &Grid, header_row: u32) -> Vec<Option<String>> {
     if header_row == 0 {
@@ -20,7 +23,7 @@ fn titles(line: &Line) -> Vec<Option<String>> {
 }
 
 /// The line with these titles, whatever their case, accents and spaces; 0 when they are none and
-/// the first line is already a row.
+/// neither has this file.
 pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) -> Option<u32> {
     let key = |titles: &[Option<String>]| -> Vec<String> {
         let keys = titles.iter().map(|t| t.as_deref().map(normalize_name));
@@ -28,29 +31,53 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
     };
     if wanted.iter().all(Option::is_none) {
         let is_as_wide = usize::try_from(grid.width()).ok()? == wanted.len();
-        let is_untitled = is_movement(grid.lines.first()?, mapping);
-        return (is_as_wide && is_untitled).then_some(0);
+        let untitled = Mapping {
+            header_row: 0,
+            ..mapping.clone()
+        };
+        return (is_as_wide && has_titles_where_it_says(grid, &untitled)).then_some(0);
     }
     let wanted = key(wanted);
     let is_it = |line: &&Line| key(&titles(line)) == wanted;
     grid.lines.iter().find(is_it).map(|l| l.number)
 }
 
-pub(super) fn head(grid: &Grid, mapping: &MappingDraft, currency: Currency, last: u32) -> Head {
+/// The lines from 1 to `last`. Of the blank ones, only those among the first [`BLANK_LINES`].
+pub(super) fn head(
+    grid: &Grid,
+    mapping: &MappingDraft,
+    currency: Currency,
+    last: u32,
+) -> Result<Head, Refusal> {
+    let complete = mapping.complete();
+    if complete.is_some() {
+        check_rows(grid, mapping.header_row)?;
+    }
     let mut titles = of(grid, mapping.header_row);
     while titles.len() < grid.width() as usize {
         titles.push(None);
     }
     let end = grid.lines.last().map_or(0, |l| l.number).min(last);
     let texts = |number| grid.line(number).map(Line::texts).unwrap_or_default();
-    let shown = grid.lines.iter().take_while(|l| l.number <= last);
-    let below = shown.filter(|l| l.number > mapping.header_row);
-    Head {
+    let first = (1..=end.min(BLANK_LINES)).map(|number| (number, texts(number)));
+    let shown = || grid.lines.iter().take_while(|l| l.number <= last);
+    let others = shown().filter(|l| l.number > BLANK_LINES);
+    let below = shown().filter(|l| l.number > mapping.header_row);
+    Ok(Head {
         titles,
-        lines: (1..=end).map(|number| (number, texts(number))).collect(),
-        rows: mapping.complete().map_or_else(Vec::new, |mapping| {
+        lines: first.chain(others.map(|l| (l.number, l.texts()))).collect(),
+        rows: complete.map_or_else(Vec::new, |mapping| {
             below.map(|l| rows::row(l, &mapping, currency)).collect()
         }),
+    })
+}
+
+/// The limit that reading them all has.
+fn check_rows(grid: &Grid, header_row: u32) -> Result<(), Refusal> {
+    let below = grid.lines.iter().filter(|l| l.number > header_row);
+    match below.count() > MAX_ROWS as usize {
+        true => Err(Refusal::TooManyRows),
+        false => Ok(()),
     }
 }
 
@@ -62,23 +89,54 @@ fn is_movement(line: &Line, mapping: &Mapping) -> bool {
     })
 }
 
+/// Whether `line` can be titles: something over the date, the description and the amount, and
+/// neither a date nor an amount in their place.
+fn are_titles(line: &Line, mapping: &Mapping) -> bool {
+    let (required, credit) = mapping.required_columns();
+    let [date, _, amount] = required;
+    let has_amount = |column| line.cell(column).is_some_and(suggest::is_amount);
+    required.into_iter().all(|c| line.cell(c).is_some())
+        && !suggest::is_date(line.cell(date))
+        && !has_amount(amount)
+        && !credit.is_some_and(has_amount)
+}
+
+/// Its titles' line has titles; when it says none, there are none above the first movement.
+fn has_titles_where_it_says(grid: &Grid, mapping: &Mapping) -> bool {
+    if mapping.header_row > 0 {
+        let line = grid.line(mapping.header_row);
+        return line.is_some_and(|line| are_titles(line, mapping));
+    }
+    let first = grid.lines.iter().position(|l| is_movement(l, mapping));
+    first.is_some_and(|first| {
+        let above = grid.lines[..first].last();
+        above.is_none_or(|line| !are_titles(line, mapping))
+    })
+}
+
 /// What of `mapping` doesn't suit these lines.
-pub(super) fn misfit(grid: &Grid, mapping: &Mapping) -> Option<Misfit> {
+pub(super) fn misfit(grid: &Grid, mapping: &Mapping) -> Result<Option<Misfit>, Refusal> {
+    check_rows(grid, mapping.header_row)?;
     let width = grid.width();
     if let Some(column) = mapping.columns().find(|c| *c >= width) {
-        return Some(Misfit::Column(column));
+        return Ok(Some(Misfit::Column(column)));
     }
-    let suits = if mapping.header_row == 0 {
-        // Titles would be right above the first movement, with one for each of its columns.
-        let first = grid.lines.iter().position(|l| is_movement(l, mapping));
-        let above = first.and_then(|first| grid.lines[..first].last());
-        above.is_none_or(|line| {
-            let (required, _) = mapping.required_columns();
-            required.into_iter().any(|c| line.cell(c).is_none())
-        })
-    } else {
-        let line = grid.line(mapping.header_row);
-        line.is_some_and(|line| !is_movement(line, mapping))
+    let below = || grid.lines.iter().filter(|l| l.number > mapping.header_row);
+    let ([date, _, amount], _) = mapping.required_columns();
+    let is_dated = |line: &Line| {
+        line.cell(date)
+            .is_some_and(|cell| cells::date(cell, mapping.date_format).is_some())
     };
-    (!suits).then_some(Misfit::HeaderRow)
+    let misfit = if mapping.header_row > 0 && !has_titles_where_it_says(grid, mapping) {
+        Some(Misfit::HeaderRow)
+    } else if !below().any(is_dated) {
+        Some(Misfit::Unread(date))
+    } else if !below().any(|l| is_movement(l, mapping)) {
+        Some(Misfit::Unread(amount))
+    } else if !has_titles_where_it_says(grid, mapping) {
+        Some(Misfit::HeaderRow)
+    } else {
+        None
+    };
+    Ok(misfit)
 }

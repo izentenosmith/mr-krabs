@@ -108,3 +108,22 @@ fn ac27_a_statement_on_another_sheet_is_read_where_its_name_says() {
     let found = file.locate(&now, &titles, &mut spent).unwrap();
     assert_eq!(found.sheet.as_deref(), Some("Ahora"));
 }
+
+#[test]
+fn ac14_a_sheet_that_is_no_table_hides_no_statement() {
+    let wide = "<row r=\"1\"><c r=\"IW1\"><v>1</v></c></row>";
+    let dated = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>30/11/2026</t></is></c>\
+                 <c r=\"B1\" t=\"inlineStr\"><is><t>Tienda Ficticia</t></is></c></row>";
+    for (sheets, wanted) in [
+        ([("Datos", wide), ("Movimientos", MOVEMENTS)], "Movimientos"),
+        ([("Cuenta", dated), ("Datos", wide)], "Cuenta"),
+    ] {
+        assert_eq!(
+            suggested(&xlsx_of(&sheets), "xlsx").0.as_deref(),
+            Some(wanted)
+        );
+    }
+    // With nothing else to offer, the reason stands.
+    let refusal = refusal(&xlsx_of(&[("Datos", wide), ("Nota", COVER)]), "xlsx", None);
+    assert_eq!(refusal, Some(Refusal::NotATable));
+}

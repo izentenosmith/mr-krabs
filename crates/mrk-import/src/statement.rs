@@ -41,6 +41,9 @@ pub const MAX_OTHER_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_STYLE_BYTES: u64 = 200 * 1024 * 1024;
 /// Most shared texts of an XLSX: every cell of a full sheet with one of its own (N-536).
 pub const MAX_SHARED_TEXTS: u64 = MAX_ROWS as u64 * grid::MAX_COLUMNS as u64;
+/// Most bytes that the library may move to join the pieces of an `.xls`'s records. A whole file of
+/// full pieces takes 14 MB each time it is opened.
+pub const MAX_MOVED_BYTES: u64 = 2_000_000_000;
 /// Longest description of a transaction, in characters.
 const MAX_DESCRIPTION: usize = 500;
 
@@ -128,6 +131,8 @@ pub struct Spent {
     pub style_bytes: u64,
     /// Texts that an XLSX lists for its cells to share, used or not.
     pub shared_texts: u64,
+    /// Bytes that the library moves to join the pieces of an `.xls`'s records.
+    pub moved_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,8 +298,10 @@ pub struct Statement {
 /// Why a mapping gives nothing useful for a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Misfit {
-    /// Its titles' line has a movement or nothing, or there are titles and it says none.
+    /// Its titles' line has a movement or no titles, or there are titles and it says none.
     HeaderRow,
+    /// Nothing in this column of dates or amounts can be read, so there is no movement.
+    Unread(u32),
     /// The file is not that wide.
     Column(u32),
 }
@@ -458,7 +465,7 @@ impl SourceFile {
         let view = self.view(&mapping.sheet, mapping.encoding, mapping.delimiter)?;
         self.with_lines(view, spent, |grid| {
             titles::head(grid, mapping, currency, last)
-        })
+        })?
     }
 
     /// What recognises another file in this format: its titles, or as many `None` as it has
@@ -502,7 +509,7 @@ impl SourceFile {
     /// What of `mapping` doesn't suit this file, to be told before keeping it.
     pub fn misfit(&self, mapping: &Mapping, spent: &mut Spent) -> Result<Option<Misfit>, Refusal> {
         let view = self.view(&mapping.sheet, mapping.encoding, mapping.delimiter)?;
-        self.with_lines(view, spent, |grid| titles::misfit(grid, mapping))
+        self.with_lines(view, spent, |grid| titles::misfit(grid, mapping))?
     }
 
     fn with_lines<T>(

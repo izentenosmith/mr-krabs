@@ -1,5 +1,8 @@
 //! Small files that cost the library, or the reader, far more than their size.
 
+use std::io::{Cursor, Write};
+use std::time::Instant;
+
 use mrk_import::statement::*;
 use mrk_money::Currency;
 use pretty_assertions::assert_eq;
@@ -143,18 +146,22 @@ fn ac20_a_long_shared_formula_costs_nothing_in_an_xlsx_either() {
         let formula = format!("1{}", "+1".repeat(length));
         let rows: String = (1..=2_000)
             .map(|n| {
-                let text = if n == 1 { formula.as_str() } else { "" };
-                format!(
-                    "<row r=\"{n}\"><c r=\"A{n}\">\
-                     <f t=\"shared\" ref=\"A1:A2000\" si=\"0\">{text}</f><v>7</v></c></row>"
-                )
+                let formula = match n {
+                    1 => format!("<f t=\"shared\" ref=\"A1:A2000\" si=\"0\">{formula}</f>"),
+                    _ => "<f t=\"shared\" si=\"0\"/>".to_owned(),
+                };
+                format!("<row r=\"{n}\"><c r=\"A{n}\">{formula}<v>7</v></c></row>")
             })
             .collect();
         let (refusal, spent) = open_xlsx(&with_parts(&[(SHEET, &sheet(&rows))]));
         (refusal, spent.text_bytes, spent.cells)
     };
     assert_eq!(with_formula(1), (None, 2_000, 2_000));
-    assert_eq!(with_formula(100_000), (None, 2_000, 2_000));
+    // Written out for each cell it would be 20 GB: the clock only tells that it wasn't.
+    let start = Instant::now();
+    assert_eq!(with_formula(5_000_000), (None, 2_000, 2_000));
+    let took = start.elapsed();
+    assert!(took.as_secs() < 20, "{took:?}");
 }
 
 #[test]
@@ -258,4 +265,128 @@ fn ac21_a_file_without_dates_says_whether_it_may_have_them() {
         assert!(file.suggest().unwrap().date.is_none(), "{csv}");
         assert_eq!(file.without_dates(), wanted, "{csv}");
     }
+}
+
+/// `with_parts` and one more part, put before the others or after them.
+fn with_bytes(parts: &[(&str, &str)], extra: &[(&str, &[u8])]) -> Vec<u8> {
+    let original = with_parts(parts);
+    let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        out.raw_copy_file(archive.by_index(index).unwrap()).unwrap();
+    }
+    for (name, content) in extra {
+        let options = zip::write::SimpleFileOptions::default();
+        out.start_file(*name, options).unwrap();
+        out.write_all(content).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+fn roots(relations: &[(&str, &str)]) -> String {
+    let relations: String = (1..)
+        .zip(relations)
+        .map(|(n, (kind, target))| {
+            format!("<Relationship Id=\"r{n}\" Type=\"{kind}\" Target=\"{target}\"/>")
+        })
+        .collect();
+    format!("<Relationships xmlns=\"{PACKAGE}\">{relations}</Relationships>")
+}
+
+#[test]
+fn ac20_a_second_list_of_parts_hides_no_workbook() {
+    let document = format!("{RELATIONS}/officeDocument");
+    let long = format!("worksheets/{}.xml", "a".repeat(1_000_000));
+    let listed: String = (1..=400)
+        .map(|n| format!("<sheet name=\"H{n}\" sheetId=\"{n}\" r:id=\"r1\"/>"))
+        .collect();
+    let book = format!(
+        "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>{listed}</sheets></workbook>"
+    );
+    let relations = roots(&[(&format!("{RELATIONS}/worksheet"), &long)]);
+    let hidden = roots(&[(&document, "xl/book.xml")]);
+    for name in ["_RELS/.rels", "_rels\\.rels"] {
+        let file = with_bytes(
+            &[],
+            &[
+                (name, hidden.as_bytes()),
+                ("xl/book.xml", book.as_bytes()),
+                ("xl/_rels/book.xml.rels", relations.as_bytes()),
+            ],
+        );
+        assert_eq!(open_xlsx(&file).0, Some(Refusal::NotATable), "{name}");
+    }
+}
+
+#[test]
+fn ac03_a_saved_preview_picture_does_not_matter() {
+    let package = "http://schemas.openxmlformats.org/package/2006/relationships/metadata";
+    let relations = roots(&[
+        (&format!("{package}/thumbnail"), "docProps/thumbnail.jpeg"),
+        (&format!("{RELATIONS}/officeDocument"), "xl/workbook.xml"),
+    ]);
+    let file = with_bytes(
+        &[("_rels/.rels", &relations)],
+        &[("docProps/thumbnail.jpeg", b"\xFF\xD8\xFF\xE0 <\x00\x10")],
+    );
+    assert_eq!(open_xlsx(&file).0, None);
+}
+
+#[test]
+fn ac18_the_links_of_a_sheet_are_not_copied_for_each_sheet() {
+    let links = " ".repeat(3_600_000);
+    let relations = format!("{}{links}", roots(&[]));
+    let file = with_bytes(
+        &[],
+        &[("xl/worksheets/_rels/sheet1.xml.rels", relations.as_bytes())],
+    );
+    assert_eq!(open_xlsx(&file).0, None);
+    let sheets = sharing("worksheets/sheet1.xml", 60, None);
+    let mut archive = zip::ZipArchive::new(Cursor::new(sheets)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        out.raw_copy_file(archive.by_index(index).unwrap()).unwrap();
+    }
+    let options = zip::write::SimpleFileOptions::default();
+    let name = "xl/worksheets/_rels/sheet1.xml.rels";
+    out.start_file(name, options).unwrap();
+    out.write_all(relations.as_bytes()).unwrap();
+    let file = out.finish().unwrap().into_inner();
+    assert_eq!(open_xlsx(&file).0, None);
+}
+
+#[test]
+fn ac20_many_pieces_are_not_joined_once_for_each_sheet() {
+    let texts = [
+        xls::record(0x00FC, &[0; 8]),
+        xls::record(0x003C, &[]).repeat(10_000),
+    ]
+    .concat();
+    let names: Vec<String> = (0..300).map(|n| format!("H{n}")).collect();
+    let one = xls::shorts(0, 0, &[7, 8]);
+    let sheets: Vec<(&str, Vec<u8>)> = names.iter().map(|n| (&**n, one.clone())).collect();
+    let file = xls::container("Workbook", &xls::workbook(&texts, &sheets));
+    let mut spent = Spent::default();
+    let opened = open_bytes(&file, "xls", &mut spent);
+    assert!(opened.is_ok());
+    assert!(
+        spent.moved_bytes <= MAX_MOVED_BYTES,
+        "{}",
+        spent.moved_bytes
+    );
+    // Many such records are too much for one opening.
+    let file = xls::container("Workbook", &xls::workbook(&texts.repeat(40), &sheets[..1]));
+    let refusal = open_bytes(&file, "xls", &mut Spent::default()).err();
+    assert_eq!(refusal, Some(Refusal::NotATable));
+}
+
+#[test]
+fn ac22_a_column_past_the_last_one_is_refused() {
+    // Two numbers from the last column a record can say.
+    let last = u16::MAX.to_le_bytes();
+    let content = [&[0, 0][..], &last, &[0; 12], &last].concat();
+    let numbers = xls::record(0x00BD, &content);
+    let file = xls::container("Workbook", &xls::workbook(&[], &[("Hoja1", numbers)]));
+    let refusal = open_bytes(&file, "xls", &mut Spent::default()).err();
+    assert_eq!(refusal, Some(Refusal::NotATable));
 }

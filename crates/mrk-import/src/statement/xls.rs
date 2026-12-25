@@ -13,7 +13,7 @@ use cfb::CompoundFile;
 
 use super::grid::{Builder, Cell, Grid};
 use super::spreadsheet::{MOST_SEARCHED, Opened, container, date, first_table, worksheets};
-use super::{Refusal, Spent};
+use super::{MAX_MOVED_BYTES, Refusal, Spent};
 
 /// Kinds of record (MS-XLS 2.3).
 mod kind {
@@ -57,6 +57,8 @@ pub(super) struct Book {
     records: Vec<u8>,
     /// What the copy keeps of the start: formats and shared texts.
     start: Vec<u8>,
+    /// What joining the records of the start moves, each time the library opens a copy.
+    moved: u64,
     sheets: Vec<Listed>,
 }
 
@@ -76,7 +78,9 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
     }
     let (mut searched, mut sheets) = (0, Vec::new());
     let (first, grid) = first_table(book.sheets.len(), |index| {
-        if searched > MOST_SEARCHED {
+        // The first one is always tried, and says why if it can't be.
+        let is_too_long = index > 0 && spent.moved_bytes + book.moved > MAX_MOVED_BYTES;
+        if searched > MOST_SEARCHED || is_too_long {
             return Ok(None);
         }
         // Without cells the library isn't called, but its names are needed once.
@@ -132,6 +136,9 @@ struct Record<'a> {
     data: &'a [u8],
     /// With its head, and the records that continue it.
     whole: &'a [u8],
+    /// Bytes that the library moves to join it with them: it takes each one out from the front of
+    /// a list.
+    moved: u64,
 }
 
 /// Walks the records from one place on. One that is cut ends it with an error.
@@ -141,7 +148,7 @@ impl<'a> Records<'a> {
     fn next(&mut self) -> Result<Record<'a>, Refusal> {
         let from = self.0;
         let (kind, data) = self.one()?;
-        let mut pieces = 0;
+        let mut pieces: u32 = 0;
         while u16_at(self.0, 0) == Some(kind::CONTINUE) {
             self.one()?;
             pieces += 1;
@@ -153,6 +160,7 @@ impl<'a> Records<'a> {
             kind,
             data,
             whole: &from[..from.len() - self.0.len()],
+            moved: u64::from(pieces).pow(2) * 8,
         })
     }
 
@@ -216,6 +224,7 @@ impl Book {
             _ => return Err(Refusal::Damaged),
         }
         let mut start = beginning.whole.to_vec();
+        let mut moved = beginning.moved;
         let mut sheets = Vec::new();
         loop {
             let record = walk.next()?;
@@ -225,11 +234,15 @@ impl Book {
                 kind::DATES_FROM_1904
                 | kind::NUMBER_FORMAT
                 | kind::CELL_FORMAT
-                | kind::SHARED_TEXTS => start.extend(record.whole),
+                | kind::SHARED_TEXTS => {
+                    start.extend(record.whole);
+                    moved += record.moved;
+                }
                 kind::SHEET => {
                     let at = u32_at(record.data, 0).ok_or(Refusal::Damaged)?;
                     // The sixth byte tells worksheets from charts and macros.
                     if record.data.get(5) == Some(&0) {
+                        moved += record.moved;
                         sheets.push(Listed {
                             at: usize::try_from(at).map_err(|_| Refusal::Damaged)?,
                             record: record.whole.to_vec(),
@@ -242,6 +255,7 @@ impl Book {
         Ok(Self {
             records: records.to_vec(),
             start,
+            moved,
             sheets,
         })
     }
@@ -276,6 +290,10 @@ impl Book {
         sheet: usize,
         spent: &mut Spent,
     ) -> Result<(Vec<String>, Grid), Refusal> {
+        spent.moved_bytes += self.moved;
+        if spent.moved_bytes > MAX_MOVED_BYTES {
+            return Err(Refusal::NotATable);
+        }
         let chosen = self.sheets.get(sheet).ok_or(Refusal::Damaged)?;
         let copy = Copy::new(self.sheet(chosen)?)?;
         let records = self.with_sheet(sheet, &copy.records)?;
@@ -308,7 +326,7 @@ impl Book {
                     }
                 }
             };
-            grid.add(u32::from(place.row) + 1, place.column.into(), cell)?;
+            grid.add(u32::from(place.row) + 1, place.column, cell)?;
         }
         Ok((sheets, grid.finish()))
     }
@@ -368,7 +386,8 @@ fn is_cell(kind: u16) -> bool {
 /// Where a cell of the file is, and what it holds.
 struct Place {
     row: u16,
-    column: u16,
+    /// Of several numbers in one record, some may be past the last column there is.
+    column: u32,
     holds: Holds,
 }
 
@@ -409,6 +428,7 @@ impl Copy {
         }
         let place = u16_at(data, 0).zip(u16_at(data, 2));
         let (row, column) = place.ok_or(Refusal::Damaged)?;
+        let column = u32::from(column);
         let content = data.get(4..).ok_or(Refusal::Damaged)?;
         let holds = match kind {
             // From one column on, each with its format; the last column at the end.

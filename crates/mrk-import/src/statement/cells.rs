@@ -73,6 +73,9 @@ fn text_amount(text: &str, decimal: char, currency: Currency) -> Option<i64> {
     let is_digit = |c: char| c.is_ascii_digit();
     let (start, end) = (text.find(is_digit)?, text.rfind(is_digit)? + 1);
     let is_sign = |c: char| "+-()".contains(c);
+    if !are_grouped(&text[start..end]) {
+        return None;
+    }
     let around = [&text[..start], &text[end..]];
     let signs: String = around.concat().chars().filter(|c| is_sign(*c)).collect();
     let is_negative = match signs.as_str() {
@@ -106,6 +109,17 @@ fn text_amount(text: &str, decimal: char, currency: Currency) -> Option<i64> {
     } else {
         Some(minor)
     }
+}
+
+/// Digits and their marks, with spaces only between thousands.
+pub(super) fn are_grouped(digits: &str) -> bool {
+    let is_mark = |c: char| matches!(c, '.' | ',');
+    let is_group = |group: &str| {
+        let letters = group.chars();
+        letters.take(3).filter(char::is_ascii_digit).count() == 3
+            && group.chars().nth(3).is_none_or(is_mark)
+    };
+    digits.split(char::is_whitespace).skip(1).all(is_group)
 }
 
 /// What some files write for nothing: a minus or a longer dash, alone.

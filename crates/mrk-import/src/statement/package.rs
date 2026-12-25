@@ -14,6 +14,8 @@ use super::{
 };
 
 const SHARED_TEXTS: &[u8] = b"sharedstrings.xml";
+/// How the kind of relationship that names a workbook ends.
+const WORKBOOK: &str = "/relationships/officeDocument";
 const BUFFER: usize = 64 * 1024;
 
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
@@ -28,7 +30,11 @@ pub(super) fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
     let roots = roots(&mut archive, &parts)?;
     check_others(&parts, &roots)?;
 
-    let is_relations = |(name, _): &&(Vec<u8>, u64)| name.ends_with(b".rels");
+    // Those of a sheet, such as its links, are read with it.
+    let is_relations = |(name, _): &&(Vec<u8>, u64)| {
+        let of = folder(folder(name));
+        name.ends_with(b".rels") && (!of.ends_with(b"worksheets") || roots.folders.contains(of))
+    };
     let relations = parts.iter().filter(is_relations).map(|(_, size)| *size);
     let relations = relations.max().unwrap_or(0);
     let mut sheets = 0;
@@ -131,8 +137,8 @@ fn each_tag(
     }
 }
 
-/// The parts that the file names first, its workbook among them. It may give it any name, but no
-/// sheet is beside it, nor above it.
+/// The workbooks that the file names. They may have any name, but no sheet is beside one, nor
+/// above it.
 #[derive(Default)]
 struct Roots {
     names: BTreeSet<Vec<u8>>,
@@ -141,18 +147,22 @@ struct Roots {
 
 fn roots(archive: &mut Archive, parts: &[(Vec<u8>, u64)]) -> Result<Roots, Refusal> {
     let mut roots = Roots::default();
-    let Some(index) = parts.iter().position(|(name, _)| name == b"_rels/.rels") else {
-        return Ok(roots);
-    };
-    each_tag(archive, index, |tag| {
-        for attribute in tag.attributes().with_checks(false) {
-            let attribute = attribute.map_err(|_| Refusal::Damaged)?;
-            if attribute.key.as_ref() == "Target" {
-                roots.add(&attribute.value)?;
+    // Two names can be the same one for the library, which opens either.
+    for (index, _) in (parts.iter().enumerate()).filter(|(_, (name, _))| name == b"_rels/.rels") {
+        each_tag(archive, index, |tag| {
+            let (mut is_workbook, mut targets) = (false, Vec::new());
+            for attribute in tag.attributes().with_checks(false) {
+                let attribute = attribute.map_err(|_| Refusal::Damaged)?;
+                match attribute.key.as_ref() {
+                    "Type" => is_workbook |= attribute.value.ends_with(WORKBOOK),
+                    "Target" => targets.push(attribute.value),
+                    _ => {}
+                }
             }
-        }
-        Ok(())
-    })?;
+            let mut targets = targets.iter().filter(|_| is_workbook);
+            targets.try_for_each(|target| roots.add(target))
+        })?;
+    }
     Ok(roots)
 }
 
