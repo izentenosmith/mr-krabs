@@ -18,6 +18,7 @@ use grid::Grid;
 mod cells;
 mod csv;
 mod grid;
+mod known;
 mod package;
 mod quiet;
 mod rows;

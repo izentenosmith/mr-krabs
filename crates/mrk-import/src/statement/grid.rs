@@ -52,7 +52,7 @@ impl Grid {
 }
 
 impl Line {
-    fn width(&self) -> u32 {
+    pub(super) fn width(&self) -> u32 {
         self.cells.last().map_or(0, |(column, _)| column + 1)
     }
 

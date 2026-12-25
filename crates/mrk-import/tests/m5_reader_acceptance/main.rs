@@ -2,6 +2,7 @@
 //! plan, through `mrk_import::statement` and the generator's files.
 
 mod hostile;
+mod known;
 mod privacy;
 mod sheets;
 mod styles;
@@ -355,7 +356,11 @@ fn ac13_what_follows_the_last_date_is_a_closing_line() {
 // --- Suggesting a mapping ------------------------------------------------------------------
 
 /// Files whose content can't tell how to read them, and why.
-const UNTELLABLE: [(&str, &str); 4] = [
+const UNTELLABLE: [(&str, &str); 5] = [
+    (
+        "account-no-titles-csv",
+        "its columns have no titles (DEC-539)",
+    ),
     ("decimals-pesos-xlsx", CONTRADICTED),
     ("decimals-dollars-xlsx", CONTRADICTED),
     ("decimals-pesos-xls", CONTRADICTED),

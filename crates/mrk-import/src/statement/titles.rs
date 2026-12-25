@@ -4,7 +4,7 @@
 use mrk_domain::category::normalize_name;
 use mrk_money::Currency;
 
-use super::grid::{Grid, Line};
+use super::grid::{Cell, Grid, Line};
 use super::{Head, MAX_ROWS, Mapping, MappingDraft, Misfit, Refusal, cells, rows, suggest};
 
 /// A longer blank stretch above the titles isn't shown whole.
@@ -25,10 +25,6 @@ fn titles(line: &Line) -> Vec<Option<String>> {
 /// The line with these titles, whatever their case, accents and spaces; 0 when they are none and
 /// neither has this file.
 pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) -> Option<u32> {
-    let key = |titles: &[Option<String>]| -> Vec<String> {
-        let keys = titles.iter().map(|t| t.as_deref().map(normalize_name));
-        keys.map(Option::unwrap_or_default).collect()
-    };
     if wanted.iter().all(Option::is_none) {
         let is_as_wide = usize::try_from(grid.width()).ok()? == wanted.len();
         let untitled = Mapping {
@@ -37,8 +33,16 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
         };
         return (is_as_wide && has_titles_where_it_says(grid, &untitled)).then_some(0);
     }
-    let wanted = key(wanted);
-    let is_it = |line: &&Line| key(&titles(line)) == wanted;
+    let key = |title: &Option<String>| title.as_deref().map(normalize_name).unwrap_or_default();
+    let wanted: Vec<String> = wanted.iter().map(key).collect();
+    // Up to the first that differs: a line may be long, and there may be many formats.
+    let is_it = |line: &&Line| {
+        let has = |(column, title): (u32, &String)| {
+            let text = line.cell(column).map(Cell::text).unwrap_or_default();
+            normalize_name(&text) == *title
+        };
+        line.width() as usize == wanted.len() && (0..).zip(&wanted).all(has)
+    };
     grid.lines.iter().find(is_it).map(|l| l.number)
 }
 

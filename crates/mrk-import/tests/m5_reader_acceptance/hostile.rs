@@ -504,19 +504,14 @@ fn ac20_a_false_count_or_size_costs_nothing() {
     let most = u32::MAX.to_le_bytes();
     let all = [0xFF; 14];
     let texts = xls::record(0x00FC, &[most, most].concat());
-    // The size of the sheet, and its merged cells.
-    let sizes = [
-        xls::record(0x0200, &all),
-        xls::record(0x00E5, &[&[0xFF, 0xFF][..], &[0; 8]].concat()),
-    ]
-    .concat();
-    let sheet_of = |cells: Vec<u8>| [sizes.clone(), cells].concat();
+    // The size of the sheet. That of its merged cells is `false-merge-xls`, which is damaged.
+    let sheet_of = |cells: Vec<u8>| [xls::record(0x0200, &all), cells].concat();
     let records = xls::workbook(&texts, &[("Hoja1", sheet_of(xls::statement()))]);
     let file = xls::container("Workbook", &records);
     let mut spent = Spent::default();
     let opened = open_bytes(&file, "xls", &mut spent);
-    let rows = opened.map(|_| spent.cells);
-    assert!(matches!(rows, Ok(12) | Err(Refusal::Damaged)), "{rows:?}");
+    assert_eq!(opened.map(|_| spent.cells).err(), None);
+    assert_eq!(spent.cells, 12);
     // Its sectors, and those that list them.
     for at in [0x2C, 0x40, 0x48] {
         let mut file = xls::container("Workbook", &records);
@@ -544,4 +539,32 @@ fn ac20_a_false_count_or_size_costs_nothing() {
         ("xl/styles.xml", &styles),
     ]));
     assert_eq!((refusal, spent.cells, spent.text_bytes), (None, 1, 4));
+}
+
+#[test]
+fn ac20_a_long_text_in_many_cells_is_not_split_into_titles() {
+    // In words, as titles were, each of these cells was 100,000 pieces.
+    let texts = format!(
+        "<sst xmlns=\"{MAIN}\"><si><t>a{}a</t></si><si><t>fecha</t></si></sst>",
+        "-".repeat(99_998)
+    );
+    let rows: String = (1..=100)
+        .map(|row| {
+            let cells = "ABCDEFGHI".chars();
+            let long: String = cells
+                .map(|column| format!("<c r=\"{column}{row}\" t=\"s\"><v>0</v></c>"))
+                .collect();
+            format!("<row r=\"{row}\">{long}<c r=\"J{row}\" t=\"s\"><v>1</v></c></row>")
+        })
+        .collect();
+    let file = with_parts(&[(SHEET, &sheet(&rows)), ("xl/sharedStrings.xml", &texts)]);
+    let mut spent = Spent::default();
+    let start = std::time::Instant::now();
+    let source = open_bytes(&file, "xlsx", &mut spent).unwrap();
+    assert_eq!(source.suggest().unwrap().amount, None);
+    // Each use of the text counts, and all that is done with it grows with that.
+    assert_eq!(spent.text_bytes, 100 * (9 * 100_000 + 5));
+    assert!(spent.text_bytes < MAX_UNPACKED_BYTES);
+    // Only against hanging: it takes seconds, and took minutes.
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }

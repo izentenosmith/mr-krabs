@@ -34,13 +34,21 @@ pub(super) fn read(
         let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
         return Err(without_dates(below.filter_map(|l| l.cell(mapping.date))).into());
     };
+    let mut is_dated_below = false;
     for row in &mut rows[last + 1..] {
         row.is_closing_line = true;
+        // A movement whose date can't be read may be the last one; a total has no digit there.
+        is_dated_below |= row.amount.is_some() && row.issues.iter().any(is_unreadable_date);
     }
     Ok(Statement {
-        closing_balance: closing_balance(&rows[..=last]),
+        closing_balance: closing_balance(&rows[..=last]).filter(|_| !is_dated_below),
         rows,
     })
+}
+
+fn is_unreadable_date(issue: &CellIssue) -> bool {
+    let has_digit = |text: &String| text.contains(|c: char| c.is_ascii_digit());
+    issue.field == Field::Date && issue.cell.as_ref().is_some_and(has_digit)
 }
 
 /// The balance on the last movement in time: of its day, the last row, or the first when the newest
