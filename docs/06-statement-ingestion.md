@@ -45,6 +45,7 @@ Imported files are untrusted input.
 | Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows, and the bytes really unpacked, are counted as they are read, so a file that declares a smaller size is still stopped. Memory is never reserved from a size the file declares, and P1 sets a limit on columns and cell length |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |
+| Long texts in an `.xls` | A formula's result, or a text written in the cell itself, is read up to what its record holds: 8,221 characters, or 4,110 when it has one outside Latin-1. The rest is left out without a mark. Shared texts, which is how Excel writes ordinary ones, are read whole. A transaction's description is cut at 500 characters anyway |
 | Refused | Damaged, password-protected, or content that does not match the file type |
 | Bad rows | Marked; each is fixed or skipped before Commit |
 | Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. A last movement whose date can't be read arrives skipped too. A file with closing lines and no movements is refused as having no rows (DEC-519) |

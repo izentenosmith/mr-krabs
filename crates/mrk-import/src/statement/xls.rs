@@ -484,6 +484,27 @@ mod tests {
         assert_eq!((copy.places.len(), copy.cells), (100, 2));
     }
 
+    /// A record holds 8,224 bytes, and a longer text goes on in the next one, which is left out.
+    #[test]
+    fn a_text_longer_than_its_record_keeps_what_the_record_holds() {
+        const HELD: usize = 8_224 - 3;
+        let result = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+        let said = u16::try_from(HELD + 5).unwrap().to_le_bytes();
+        let letters = [b'a'; HELD];
+        let copy = copy(&[
+            (kind::FORMULA, &[&result, &[0; 8]]),
+            (kind::FORMULA_TEXT, &[&said, &[0], &letters]),
+            (kind::CONTINUE, &[&[0], b"bbbbb"]),
+        ]);
+        let mut walk = Records(&copy.records);
+        walk.next().unwrap();
+        let text = walk.next().unwrap();
+        assert_eq!(text.kind, kind::TEXT);
+        // After its row, column and format.
+        assert_eq!(u16_at(text.data, 6).map(usize::from), Some(HELD));
+        assert_eq!(&text.data[9..], letters);
+    }
+
     /// The library makes room for as many letters as a text says it has.
     #[test]
     fn a_text_has_no_more_letters_than_there_are() {
