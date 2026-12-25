@@ -921,15 +921,22 @@ impl App {
             .collect()
     }
 
-    /// The date of every live entry linked to a live rule and what it paid, by entry. One whose
-    /// date can't be read is left out.
+    /// The date of every live entry linked to a live rule and what it paid, by entry. A
+    /// day that its month doesn't have is read as the last one: enough to tell an old payment
+    /// from one that may still be open, and whoever needs the date itself fails.
     pub(crate) fn paid_items(&self) -> Result<HashMap<String, (Date, PaidItem)>, ApiError> {
         let mut paid = HashMap::new();
         for rule in self.live_rules()? {
-            for entry in self.store.entries_paying(&rule.row.id)? {
-                let Ok(date) = entry.entry_date.parse() else {
-                    continue;
+            for mut entry in self.store.entries_paying(&rule.row.id)? {
+                let last_day = |month: &str| {
+                    let mut days = (28..=31).rev().map(|day| format!("{month}-{day}"));
+                    days.find(|text| text.parse::<Date>().is_ok())
                 };
+                if entry.entry_date.parse::<Date>().is_err() {
+                    let month = entry.entry_date.get(..7).and_then(last_day);
+                    entry.entry_date = month.unwrap_or(entry.entry_date);
+                }
+                let date = crate::import_match::stored_date(&entry.entry_date)?;
                 let item = PaidItem {
                     occurrence_date: rule.paid_date(&entry).unwrap_or(date),
                     window_days: rule.window(),

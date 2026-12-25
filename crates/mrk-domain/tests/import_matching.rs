@@ -2346,6 +2346,40 @@ fn reals(
     all
 }
 
+/// Whether all that the app sees could be a single transfer: one recorded at most, two accounts
+/// at most, one line of each, and those of one kind of file at most a day apart (DEC-504). What
+/// is settled on both sides is no longer in question.
+fn could_be_one(world: &[Real]) -> bool {
+    let is_settled = |r: &&Real| r.from.is_settled() && r.to.is_settled();
+    let open: Vec<&Real> = world.iter().filter(|r| !is_settled(r)).collect();
+    let mut lines: BTreeMap<(&str, FileKind), usize> = BTreeMap::new();
+    let mut dates: BTreeMap<FileKind, Vec<u32>> = BTreeMap::new();
+    let mut accounts = BTreeSet::new();
+    for real in &open {
+        for (account, _, side) in real.sides() {
+            if side != Side::Absent {
+                *lines.entry((account, real.kind)).or_default() += 1;
+            }
+            if side != Side::Absent || real.recorded_on.is_some() {
+                accounts.insert(account);
+            }
+            let late = side.late().into_iter();
+            dates
+                .entry(real.kind)
+                .or_default()
+                .extend(late.map(|late| real.date + late));
+        }
+    }
+    let is_near = |days: &Vec<u32>| match (days.iter().min(), days.iter().max()) {
+        (Some(first), Some(last)) => last - first <= 1,
+        _ => true,
+    };
+    open.iter().filter(|r| r.recorded_on.is_some()).count() <= 1
+        && accounts.len() <= 2
+        && lines.values().all(|n| *n <= 1)
+        && dates.values().all(is_near)
+}
+
 /// Whether a line could be transfer `e`'s for all that the app sees, though it is not: no other
 /// recorded one can still take a line there, and the lines that could be `e`'s are one a side at
 /// most, on its two accounts, a day apart at most in each kind of file (DEC-504).
@@ -2392,9 +2426,18 @@ fn could_be(world: &[Real], e: usize, account: &str, kind: FileKind, day: u32) -
         })
 }
 
-/// Runs the matching over what the app would see of `world`: how many lines were joined to their
-/// own transfer, and which ones to another that can be told apart.
-fn check_world(world: &[Real], wrong: &mut Vec<String>) -> usize {
+#[derive(Default)]
+struct Tally {
+    joined: usize,
+    wrong: Vec<String>,
+    /// Joined to another transfer that nothing tells apart: whether everything the app sees could
+    /// be one transfer, and whether the recorded one has a line of its own in review.
+    untold: BTreeMap<(bool, bool), usize>,
+}
+
+/// Runs the matching over what the app would see of `world`, and counts what its lines were
+/// joined to.
+fn check_world(world: &[Real], tally: &mut Tally) {
     let (mut lines, mut recorded, mut truth) = (vec![], vec![], vec![]);
     for (n, real) in world.iter().enumerate() {
         let id = format!("t{n}");
@@ -2444,25 +2487,35 @@ fn check_world(world: &[Real], wrong: &mut Vec<String>) -> usize {
     }
     let is_single = world.len() == 1 && world[0].recorded_on.is_some();
     let m = run(lines, recorded);
-    let mut joined = 0;
     for (row, own, account, kind, day) in truth {
         match &m[&row].proposal {
-            Some(Proposal::Merge { entry_id }) if *entry_id == own => joined += 1,
-            Some(Proposal::Merge { entry_id })
-                if !could_be(world, entry_id[1..].parse().unwrap(), account, kind, day) =>
-            {
-                wrong.push(format!("{row} joins {entry_id} in {world:?}"));
+            Some(Proposal::Merge { entry_id }) if *entry_id == own => tally.joined += 1,
+            Some(Proposal::Merge { entry_id }) => {
+                let e: usize = entry_id[1..].parse().unwrap();
+                if !could_be(world, e, account, kind, day) {
+                    tally
+                        .wrong
+                        .push(format!("{row} joins {entry_id} in {world:?}"));
+                    continue;
+                }
+                let in_review = |s: Side| s != Side::Absent && !s.is_settled();
+                let has_a_line = in_review(world[e].from) || in_review(world[e].to);
+                *tally
+                    .untold
+                    .entry((could_be_one(world), has_a_line))
+                    .or_default() += 1;
             }
             // What is recorded is never new, nor a transfer to record.
             Some(Proposal::Create { .. } | Proposal::Transfer { .. })
                 if world.iter().all(|r| r.recorded_on.is_some()) =>
             {
-                wrong.push(format!("{row} is recorded again in {world:?}"));
+                tally
+                    .wrong
+                    .push(format!("{row} is recorded again in {world:?}"));
             }
             _ => assert!(!is_single, "{row}, a single one's, waits in {world:?}"),
         }
     }
-    joined
 }
 
 /// DEC-530 and DEC-532 over every small case: one, two or three transfers of one amount, with
@@ -2530,10 +2583,10 @@ fn no_line_joins_another_transfer_that_can_be_told_apart() {
             ],
         ),
     ];
-    let (mut joined, mut seen, mut wrong) = (0, 0, vec![]);
+    let (mut seen, mut tally) = (0, Tally::default());
     let mut check = |world: &[Real]| {
         seen += 1;
-        joined += check_world(world, &mut wrong);
+        check_world(world, &mut tally);
     };
     for (first, seconds) in &families {
         for a in first {
@@ -2551,7 +2604,19 @@ fn no_line_joins_another_transfer_that_can_be_told_apart() {
             }
         }
     }
+    let wrong = &tally.wrong;
     let some: Vec<_> = wrong.iter().step_by(wrong.len() / 8 + 1).collect();
     assert!(wrong.is_empty(), "{} of {seen}: {some:#?}", wrong.len());
-    assert!(joined > 10_000, "{joined}: the rule asks about everything");
+    assert!(
+        tally.joined > 10_000,
+        "{}: the rule asks about everything",
+        tally.joined
+    );
+    // Excused, and counted so that a change in any of them is seen. The second of each pair is
+    // whether the recorded transfer has a line of its own in review.
+    let all_could_be_one = [((true, false), 2_430), ((true, true), 6_660)];
+    // The rest is another recorded transfer that already has its line on that account.
+    let beside_a_settled_one = [((false, false), 128), ((false, true), 32)];
+    let untold = all_could_be_one.into_iter().chain(beside_a_settled_one);
+    assert_eq!(tally.untold, untold.collect());
 }

@@ -702,6 +702,31 @@ fn a_recorded_date_that_cannot_be_read_stops_the_call() {
     assert_eq!(error.message, "a stored date is not a civil date");
 }
 
+/// F79: nor may a late payment, which is read apart from those near the file's dates.
+#[test]
+fn a_late_payments_date_that_cannot_be_read_stops_the_call() {
+    let mut env = Env::new("bad-late-payment");
+    let rent = env.ok(
+        "recurring_upsert",
+        json!({ "name": "Arriendo", "kind": "bill", "windowDays": 6,
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 28 },
+            "template": { "type": "expense", "accountId": env.accounts["checking"],
+                "categoryId": seed_id("expense.fixed.housing") },
+            "startDate": "2026-03-28",
+            "amount": { "mode": "exact", "amount": { "amount": "400000", "currency": "CLP" } } }),
+    );
+    env.record("bad", "checking", "2026-02-30", "Arriendo", -400_000);
+    env.sql(&format!(
+        "UPDATE journal_entry SET recurring_rule_id = '{rent}' WHERE id = 'bad'"
+    ));
+    let row = env.put("file", "checking", "2026-03-05", "ARRIENDO", -400_000);
+    let error = env.app.import_match().unwrap_err();
+    assert_eq!(error.message, "a stored date is not a civil date");
+    // Once its window is long over, it can't be this line.
+    env.set(&row, "txn_date = '2026-05-15'");
+    assert_eq!(env.matches()[&row].candidates, []);
+}
+
 /// F75: only a workbook's row has a label, and its key changes with the part of the sheet.
 #[test]
 fn the_part_of_the_sheet_counts_only_in_a_workbook() {

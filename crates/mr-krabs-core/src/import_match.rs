@@ -280,7 +280,7 @@ impl App {
             let legs = legs.remove(&e.id).unwrap_or_default();
             let mut entry = RecordedEntry {
                 // Without it, its bank line would be counted twice.
-                date: date(&e.entry_date)?,
+                date: stored_date(&e.entry_date)?,
                 entry_type: entry_type(&e.kind)?,
                 sides: Vec::new(),
                 categories: Vec::new(),
@@ -396,7 +396,7 @@ fn entry_type(kind: &str) -> Result<EntryType, ApiError> {
 }
 
 /// A stored date. The error doesn't repeat it.
-fn date(text: &str) -> Result<Date, ApiError> {
+pub(crate) fn stored_date(text: &str) -> Result<Date, ApiError> {
     text.parse()
         .map_err(|_| ApiError::internal("a stored date is not a civil date"))
 }
