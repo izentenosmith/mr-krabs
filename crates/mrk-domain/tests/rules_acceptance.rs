@@ -256,10 +256,18 @@ fn c17_the_proposed_text_leaves_out_months_and_lone_letters() {
     for (description, proposed) in [
         ("ENEL 12 DICIEMBRE 2026", "ENEL"),
         ("PAC ENEL DICIEMBRE 2026", "PAC ENEL"),
-        ("Pago tarjeta, septiembre", "Pago tarjeta"),
+        ("ENEL 12 DE DIC", "ENEL"),
+        ("ENEL 12 DE MAYO DE 2026", "ENEL"),
+        ("CUOTA 5 de Mayo", "CUOTA"),
+        ("ARRIENDO MAYO DEL 2026", "ARRIENDO"),
         ("ENEL 12 DIC", "ENEL"),
         ("GYM DEC 2026", "GYM"),
-        // Three letters name a month only beside a number.
+        // A month is one only beside a number: it can be a name, or an ordinary word.
+        ("TRANSFERENCIA A JULIO PEREZ", "TRANSFERENCIA A JULIO PEREZ"),
+        ("PANADERIA ABRIL", "PANADERIA ABRIL"),
+        ("Pago tarjeta, septiembre", "Pago tarjeta, septiembre"),
+        // The longest by its letters, not by its bytes.
+        ("ÑUÑOA 12 MERCADO", "MERCADO"),
         ("RESTAURANTE EL MAR", "RESTAURANTE EL MAR"),
         ("FERIA DE MAYO", "FERIA DE MAYO"),
         // The cut takes the tilde with it, and still finds the description (DEC-532).

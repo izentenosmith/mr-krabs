@@ -23,6 +23,14 @@ pub fn text_key(description: &str) -> String {
     words.join(" ")
 }
 
+/// A description as an ignored suggestion shows it: without its numbers, but with every word
+/// its key compares.
+pub fn text_without_numbers(description: &str) -> String {
+    let is_shown = |w: &&str| !w.contains(char::is_numeric) || !text_key(w).is_empty();
+    let words: Vec<&str> = description.split_whitespace().filter(is_shown).collect();
+    words.join(" ")
+}
+
 /// A past transaction.
 #[derive(Clone, Copy)]
 pub struct Past<'a> {
@@ -133,6 +141,14 @@ mod tests {
         assert_eq!(text_key("FARMACIA Súr 0123 T7X"), "farmacia sur");
         assert_eq!(text_key("sur, farmacia"), "farmacia sur");
         assert_eq!(text_key("12 T7X a"), "");
+    }
+
+    #[test]
+    fn the_shown_text_has_every_word_the_key_compares() {
+        assert_eq!(
+            text_without_numbers(" ARRIENDO  Marzo 12/03 depto T7X 9-SUR"),
+            "ARRIENDO Marzo depto 9-SUR"
+        );
     }
 
     /// Many files write N for Ñ (DEC-532).

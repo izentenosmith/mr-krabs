@@ -109,7 +109,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
   {categoría}" with "Crear regla" *(DEC-513)*. It is not an undo toast, so ⌘Z ignores it.
   It shows only when no rule already gives that category for that text.
-- {texto} is `rule_propose`'s: the description without its numbers and months.
+- {texto} is `rule_propose`'s: the description without its numbers and dates.
 
 ### Aplicar a movimientos
 

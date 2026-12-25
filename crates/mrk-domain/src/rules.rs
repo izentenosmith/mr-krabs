@@ -277,33 +277,46 @@ const MONTHS: [&str; 42] = [
     "dec",
     "sept",
 ];
-const SHORT_MONTH: usize = 4;
+/// What may come between a month and its number.
+const OF: [&str; 2] = ["de", "del"];
 /// Letters a word needs for a text to tell a movement from the others.
 const WORD_LETTERS: usize = 3;
 
 /// The text "Crear regla" starts from: the longest stretch of the description without numbers
-/// or months, so that "contains" it still finds the description. The whole description when no
+/// or the months beside them, so that "contains" it still finds the description. The whole description when no
 /// stretch has a word of three letters.
 pub fn proposal_text(description: &str) -> String {
     let whole = description.trim();
     let words: Vec<&str> = whole.split_inclusive(char::is_whitespace).collect();
     let has_number = |i: usize| words.get(i).is_some_and(|w| w.contains(char::is_numeric));
-    let is_month = |i: usize| {
-        let word = description_key(words[i].trim_matches(|c: char| !c.is_alphanumeric()));
-        MONTHS.contains(&word.as_str())
-            && (word.len() > SHORT_MONTH
-                || has_number(i + 1)
-                || i.checked_sub(1).is_some_and(has_number))
+    let is_word = |i: usize, options: &[&str]| {
+        words.get(i).is_some_and(|w| {
+            let word = description_key(w.trim_matches(|c: char| !c.is_alphanumeric()));
+            options.contains(&word.as_str())
+        })
     };
+    // "12 DE MAYO DE 2026" too.
+    let is_beside_number = |i: usize| {
+        let after = if is_word(i + 1, &OF) { i + 2 } else { i + 1 };
+        let before = i.checked_sub(1).and_then(|b| {
+            if is_word(b, &OF) {
+                b.checked_sub(1)
+            } else {
+                Some(b)
+            }
+        });
+        has_number(after) || before.is_some_and(has_number)
+    };
+    let letters = |text: &str| text.chars().count();
     let mut longest = "";
     let (mut start, mut end) = (0, 0);
     for (i, word) in words.iter().enumerate() {
         end += word.len();
-        if has_number(i) || is_month(i) {
+        if has_number(i) || is_word(i, &MONTHS) && is_beside_number(i) {
             start = end;
         }
         let stretch = whole[start..end].trim_matches(|c: char| !c.is_alphanumeric());
-        if stretch.len() > longest.len() && is_telling(stretch) {
+        if letters(stretch) > letters(longest) && is_telling(stretch) {
             longest = stretch;
         }
     }
