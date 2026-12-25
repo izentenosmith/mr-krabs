@@ -23,6 +23,7 @@ mod members;
 mod recurring;
 mod reports;
 mod rule_name;
+mod rule_parts;
 mod rules;
 mod rules_apply;
 pub mod seed;
