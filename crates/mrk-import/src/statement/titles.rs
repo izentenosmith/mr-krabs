@@ -28,9 +28,14 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
     };
     if wanted.iter().all(Option::is_none) {
         let is_as_wide = usize::try_from(grid.width()).ok()? == wanted.len();
-        // Which currency doesn't matter much here: one with cents reads any amount.
-        let first = rows::row(grid.lines.first()?, mapping, Currency::USD);
-        return (is_as_wide && first.date.is_some() && first.amount.is_some()).then_some(0);
+        let first = grid.lines.first()?;
+        // The account, and with it the currency, isn't chosen yet.
+        let is_row = |currency| {
+            let row = rows::row(first, mapping, currency);
+            row.date.is_some() && row.amount.is_some()
+        };
+        let currencies = [Currency::CLP, Currency::USD, Currency::EUR, Currency::CLF];
+        return (is_as_wide && currencies.into_iter().any(is_row)).then_some(0);
     }
     let wanted = key(wanted);
     let is_it = |line: &&Line| key(&titles(line)) == wanted;

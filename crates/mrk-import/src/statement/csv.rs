@@ -88,7 +88,8 @@ pub(super) fn lines(
 }
 
 /// Gives each field with its record, counted from 1, and its column, from 0. A blank line is a
-/// record. A quote opens a quoted field only at its start, and an unclosed one goes on to the end.
+/// record. A quote opens a quoted field only at its start, and only when the field ends where it
+/// closes; otherwise it is a letter, so that it takes no other line with it.
 fn records(
     text: &str,
     delimiter: char,
@@ -97,23 +98,23 @@ fn records(
     let (mut record, mut column) = (1, 0);
     let mut field = String::new();
     let mut is_quoted = false;
-    let mut letters = text.chars().peekable();
+    let mut letters = text.char_indices().peekable();
     // Whether anything of the current field has been seen, its quotes included.
     let mut is_started = false;
-    while let Some(letter) = letters.next() {
+    while let Some((at, letter)) = letters.next() {
         match letter {
             '"' if is_quoted => {
-                if letters.next_if_eq(&'"').is_some() {
+                if letters.next_if(|(_, next)| *next == '"').is_some() {
                     field.push('"');
                 } else {
                     is_quoted = false;
                 }
             }
             _ if is_quoted => field.push(letter),
-            '"' if !is_started => is_quoted = true,
+            '"' if !is_started && is_closed(&text[at + 1..], delimiter) => is_quoted = true,
             '\n' | '\r' => {
                 if letter == '\r' {
-                    letters.next_if_eq(&'\n');
+                    letters.next_if(|(_, next)| *next == '\n');
                 }
                 on_field(record, column, &field)?;
                 field.clear();
@@ -137,4 +138,16 @@ fn records(
         on_field(record, column, &field)?;
     }
     Ok(())
+}
+
+/// Whether a quoted field that starts here ends with its quote.
+fn is_closed(text: &str, delimiter: char) -> bool {
+    let mut letters = text.chars();
+    while letters.any(|c| c == '"') {
+        match letters.next() {
+            Some('"') => {}
+            after => return after.is_none_or(|c| c == delimiter || matches!(c, '\n' | '\r')),
+        }
+    }
+    false
 }

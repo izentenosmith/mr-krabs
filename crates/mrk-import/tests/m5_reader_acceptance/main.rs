@@ -6,6 +6,7 @@ mod privacy;
 mod sheets;
 mod styles;
 mod support;
+mod unusual;
 mod xls;
 
 use std::io::{Cursor, Read, Write};

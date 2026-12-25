@@ -63,20 +63,49 @@ fn rounded(digits: &str, currency: Currency) -> Option<i64> {
     i64::try_from(rounded.mantissa()).ok()
 }
 
+/// Its sign may come before or after the mark of its currency, or after its digits; one with two
+/// signs is no amount.
 fn text_amount(text: &str, decimal: char, currency: Currency) -> Option<i64> {
-    let text = text.trim().replace('\u{2212}', "-");
-    let text = text.strip_prefix('+').unwrap_or(&text);
-    let written: String = if decimal == '.' {
+    if text.trim().contains(['\n', '\r']) {
+        return None;
+    }
+    let text = text.replace('\u{2212}', "-");
+    let is_digit = |c: char| c.is_ascii_digit();
+    let (start, end) = (text.find(is_digit)?, text.rfind(is_digit)? + 1);
+    let is_sign = |c: char| "+-()".contains(c);
+    let around = [&text[..start], &text[end..]];
+    let signs: String = around.concat().chars().filter(|c| is_sign(*c)).collect();
+    let is_negative = match signs.as_str() {
+        "" | "+" => false,
+        "-" | "()" => true,
+        _ => return None,
+    };
+    let [before, after] = around.map(|part| part.replace(is_sign, ""));
+    // In an account in dollars, `$` is theirs.
+    let before = match before.trim() {
+        "$" if currency == Currency::USD => "",
+        mark => mark,
+    };
+    let mut digits = text[start..end].to_owned();
+    if decimal == '.' {
         let swap = |c| match c {
             '.' => ',',
             ',' => '.',
             other => other,
         };
-        text.chars().map(swap).collect()
-    } else {
-        text.to_owned()
+        digits = digits.chars().map(swap).collect();
+    }
+    // Pesos with `,00`: nothing is lost without it.
+    let digits = match digits.strip_suffix(",00") {
+        Some(whole) if currency.minor_units == 0 => whole,
+        _ => &digits,
     };
-    parse_es_cl(&written, currency).ok()
+    let minor = parse_es_cl(&format!("{before}{digits}{after}"), currency).ok()?;
+    if is_negative {
+        minor.checked_neg()
+    } else {
+        Some(minor)
+    }
 }
 
 /// `3/12`, `03/12`, `Cuota 3/12` or `3 de 12`: which one, and of how many.

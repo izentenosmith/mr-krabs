@@ -51,10 +51,25 @@ pub(super) fn read(
 }
 
 /// The balance on the last movement in time: the last row, or the first when the newest come
-/// first.
+/// first. Movements of one day say which by their own sums.
 fn closing_balance(movements: &[StatementRow]) -> Option<Money> {
     let dates: Vec<Date> = movements.iter().filter_map(|r| r.date).collect();
-    if dates.is_sorted() {
+    let is_one_day = dates.first() == dates.last() && dates.is_sorted();
+    if is_one_day && movements.len() > 1 {
+        let adds_up = |from: &StatementRow, to: &StatementRow| {
+            let sums = from.balance.zip(to.amount).zip(to.balance);
+            sums.is_some_and(|((from, amount), to)| {
+                from.minor.checked_add(amount.minor) == Some(to.minor)
+            })
+        };
+        let oldest_first = movements.is_sorted_by(adds_up);
+        let newest_first = movements.is_sorted_by(|a, b| adds_up(b, a));
+        match (oldest_first, newest_first) {
+            (true, false) => movements.last()?.balance,
+            (false, true) => movements.first()?.balance,
+            _ => None,
+        }
+    } else if dates.is_sorted() {
         movements.last()?.balance
     } else if dates.is_sorted_by(|a, b| a >= b) {
         movements.first()?.balance
@@ -186,13 +201,21 @@ impl<'a> Reading<'a> {
         amount
     }
 
-    /// Of cargo and abono, the unused one may be written as a zero (DEC-533).
+    /// Of cargo and abono, the unused one may be written as a zero (DEC-533) or a dash.
     fn filled(&self, column: u32) -> Option<&'a Cell> {
-        let is_zero = |cell: &Cell| {
+        let is_unused = |cell: &Cell| {
+            let text = cell.text();
+            if !text.is_empty()
+                && text
+                    .chars()
+                    .all(|c| "-\u{2013}\u{2014}\u{2212}".contains(c))
+            {
+                return true;
+            }
             let amount = cells::amount(cell, self.mapping.decimal, self.currency);
             amount.is_some_and(|a| a.minor == 0)
         };
-        self.line.cell(column).filter(|cell| !is_zero(cell))
+        self.line.cell(column).filter(|cell| !is_unused(cell))
     }
 
     fn missing(&mut self) -> Option<Money> {

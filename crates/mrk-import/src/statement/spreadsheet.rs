@@ -77,12 +77,14 @@ pub(super) fn worksheets(sheets: &[Sheet]) -> Vec<String> {
     cells.map(|s| s.name.clone()).collect()
 }
 
-/// A number shown as a date. One that is no date, or is a length of time, stays a number.
+/// A number shown as a date. One that is no date, a time alone, or a length of time, stays a
+/// number: a formula over an empty cell gives 0, which would be the last day of 1899.
 pub(super) fn date(moment: &ExcelDateTime) -> Cell {
     let (year, month, day, ..) = moment.to_ymd_hms_milli();
     let date = Date::new(year.into(), month.into(), day.into());
-    match date.filter(|_| moment.is_datetime()) {
+    let number = moment.to_string();
+    match date.filter(|_| moment.is_datetime() && !number.starts_with(['0', '-'])) {
         Some(date) => Cell::Date(date),
-        None => Cell::Number(moment.to_string().into()),
+        None => Cell::Number(number.into()),
     }
 }
