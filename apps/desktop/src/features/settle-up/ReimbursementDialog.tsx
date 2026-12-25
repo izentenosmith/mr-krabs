@@ -101,7 +101,9 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="grid gap-4">
-          <fieldset className="flex flex-col gap-1.5" aria-describedby={partesError ? `${partesId}-error` : undefined}>
+          {/* min-w-0: a fieldset is min-content wide by default, so a long share would widen the
+              dialog past its edge instead of cutting with its tooltip (DEC-273, U3 F45). */}
+          <fieldset className="flex min-w-0 flex-col gap-1.5" aria-describedby={partesError ? `${partesId}-error` : undefined}>
             <legend className="mb-1.5 text-sm font-medium">{t("settleUp.shares")}</legend>
             <ul className="flex max-h-72 flex-col overflow-y-auto">
               {group.shares.map((s, i) => (
