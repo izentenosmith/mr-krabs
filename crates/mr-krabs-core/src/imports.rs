@@ -5,9 +5,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{
-    CellIssue, Field, Head, IssueCode, MappingDraft, Refusal, StatementRow,
-};
+use mrk_import::statement::{CellIssue, Field, Head, IssueCode, MappingDraft, StatementRow};
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 
@@ -21,7 +19,7 @@ use crate::api::{
     Page, UnknownCategoryDto,
 };
 use crate::import_read::{
-    ImportFile, check_mapping, draft_dto, draft_of, open_import_file, refused, stored_mapping,
+    ImportFile, check_mapping, draft_dto, draft_of, open_import_file, stored_mapping,
 };
 use crate::support::{Fields, check_id, command, field_error, from_wire};
 use crate::{ApiError, App, ErrorCode, ImportControl};

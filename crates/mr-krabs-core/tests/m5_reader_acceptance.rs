@@ -483,10 +483,10 @@ fn ac29_a_format_is_created_edited_and_kept() {
     env.saved("Dañado", "device", &csv);
     env.run("UPDATE import_profile SET mapping_json = '{' WHERE name = 'Dañado'");
     assert_eq!(listed(&mut env).len(), 2);
-    let input = json!({ "name": "danado", "scope": "device" });
+    let input = json!({ "name": "DAÑADO", "scope": "device" });
     let e = env.save(input).unwrap_err();
     assert_eq!(e.fields.unwrap()["mapping"], "errors.field.required");
-    let mended = env.saved("danado", "device", &csv);
+    let mended = env.saved("DAÑADO", "device", &csv);
     assert_eq!(listed(&mut env).len(), 3);
     env.ok("import_profile_delete", json!({ "id": mended }));
 
@@ -766,8 +766,8 @@ fn ac33_a_cancelled_detection_writes_nothing() {
     assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
     assert!(control.progress().is_none());
     assert_eq!(env.writes(), writes);
-    // In the middle of its rows, which it counts and tells every hundred.
-    let rows = "01/11/2026;Tienda Ficticia;-990\n".repeat(500);
+    // In the middle of its rows, which it counts and tells every hundred: before the one too many.
+    let rows = "01/11/2026;Tienda Ficticia;-990\n".repeat(20_001);
     let long = env.write(
         "largo.csv",
         format!("Fecha;Detalle;Monto\n{rows}").as_bytes(),
