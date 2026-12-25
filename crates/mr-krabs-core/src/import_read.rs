@@ -185,9 +185,7 @@ impl ImportFile {
             ..stored.mapping
         })
     }
-}
 
-impl ImportFile {
     /// `row` with these columns and this file's titles.
     pub(crate) fn with_columns(
         &self,
