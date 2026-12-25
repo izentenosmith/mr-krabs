@@ -3,6 +3,7 @@
 
 mod hostile;
 mod privacy;
+mod sheets;
 mod styles;
 mod support;
 mod xls;

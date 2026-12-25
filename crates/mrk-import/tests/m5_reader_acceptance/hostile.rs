@@ -37,6 +37,31 @@ fn sharing(target: &str, sheets: usize, part: Option<(&str, &str)>) -> Vec<u8> {
     with_parts(&parts)
 }
 
+/// A workbook with these sheets: the name of each, and its rows.
+pub fn workbook_of(sheets: &[(&str, &str)]) -> Vec<u8> {
+    let (mut listed, mut relations, mut parts) = (String::new(), String::new(), Vec::new());
+    for (n, (name, rows)) in (1..).zip(sheets) {
+        listed += &format!("<sheet name=\"{name}\" sheetId=\"{n}\" r:id=\"r{n}\"/>");
+        relations += &format!(
+            "<Relationship Id=\"r{n}\" Type=\"{RELATIONS}/worksheet\" \
+             Target=\"worksheets/other{n}.xml\"/>"
+        );
+        parts.push((format!("xl/worksheets/other{n}.xml"), sheet(rows)));
+    }
+    parts.push((
+        "xl/workbook.xml".into(),
+        format!(
+            "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>{listed}</sheets></workbook>"
+        ),
+    ));
+    parts.push((
+        "xl/_rels/workbook.xml.rels".into(),
+        format!("<Relationships xmlns=\"{PACKAGE}\">{relations}</Relationships>"),
+    ));
+    let parts: Vec<(&str, &str)> = parts.iter().map(|(n, c)| (&**n, &**c)).collect();
+    with_parts(&parts)
+}
+
 #[test]
 fn ac20_a_long_target_that_many_sheets_share_is_refused() {
     let long = format!("worksheets/{}.xml", "a".repeat(1_000_000));

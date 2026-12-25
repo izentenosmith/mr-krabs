@@ -275,8 +275,8 @@ pub struct SourceFile {
     format: FileFormat,
     source: Source,
     sheets: Vec<String>,
-    /// What [`open`] read already: a CSV as it seems to be written, or the first sheet with
-    /// something in it.
+    /// What [`open`] read already: a CSV as it seems to be written, or the first sheet that
+    /// seems to have movements.
     first: (View, Grid),
 }
 

@@ -12,7 +12,7 @@ use calamine::{Data, Reader, Xls};
 use cfb::CompoundFile;
 
 use super::grid::{Builder, Cell, Grid};
-use super::spreadsheet::{Opened, container, date, worksheets};
+use super::spreadsheet::{MOST_SEARCHED, Opened, container, date, first_table, worksheets};
 use super::{Refusal, Spent};
 
 /// Kinds of record (MS-XLS 2.3).
@@ -71,8 +71,25 @@ struct Listed {
 pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Refusal> {
     let book = Book::new(&stream(&bytes)?)?;
     drop(bytes);
-    let first = book.first_with_cells()?;
-    let (sheets, grid) = book.lines(first, spent)?;
+    if book.sheets.is_empty() {
+        return Err(Refusal::Damaged);
+    }
+    let (mut searched, mut sheets) = (0, Vec::new());
+    let (first, grid) = first_table(book.sheets.len(), |index| {
+        if searched > MOST_SEARCHED {
+            return Ok(None);
+        }
+        // Without cells the library isn't called, but its names are needed once.
+        let (walked, has_cells) = book.walk(index)?;
+        searched += walked;
+        if !has_cells && !sheets.is_empty() {
+            return Ok(Some(Grid::default()));
+        }
+        searched += book.records.len() as u64;
+        let (names, grid) = book.lines(index, spent)?;
+        sheets = names;
+        Ok(Some(grid))
+    })?;
     Ok(Opened {
         book,
         sheets,
@@ -238,21 +255,19 @@ impl Book {
         }
     }
 
-    /// The first sheet if none has cells. Sheets don't overlap in a sound file, so all of them
-    /// together are no longer than it.
-    fn first_with_cells(&self) -> Result<usize, Refusal> {
-        let mut left = self.records.len();
-        for (index, sheet) in self.sheets.iter().enumerate() {
-            let mut walk = self.sheet(sheet)?;
-            while let Some(record) = walk.next_in_sheet()? {
-                if is_cell(record.kind) {
-                    return Ok(index);
-                }
+    /// Bytes of a sheet's records up to its first cell, or to its end when it has none.
+    fn walk(&self, sheet: usize) -> Result<(u64, bool), Refusal> {
+        let sheet = self.sheets.get(sheet).ok_or(Refusal::Damaged)?;
+        let mut walk = self.sheet(sheet)?;
+        let mut has_cells = false;
+        while let Some(record) = walk.next_in_sheet()? {
+            if is_cell(record.kind) {
+                has_cells = true;
+                break;
             }
-            let walked = self.records.len() - sheet.at - walk.0.len();
-            left = left.checked_sub(walked).ok_or(Refusal::Damaged)?;
         }
-        Ok(0)
+        let walked = self.records.len() - sheet.at - walk.0.len();
+        Ok((walked as u64, has_cells))
     }
 
     /// The names of all the sheets, and the lines of one.

@@ -6,12 +6,8 @@ use calamine::{DataRef, Reader, Xlsx};
 
 use super::grid::{Builder, Cell, Grid};
 use super::package::check;
-use super::spreadsheet::{Opened, container, date, is_zip, worksheets};
-use super::{DateFormat, MAX_UNPACKED_BYTES, Refusal, Spent, cells};
-
-/// How much XML may be gone through to find the first sheet that isn't empty. Many sheets can
-/// be the same large part.
-const MOST_SEARCHED: u64 = 10 * MAX_UNPACKED_BYTES;
+use super::spreadsheet::{MOST_SEARCHED, Opened, container, date, first_table, is_zip, worksheets};
+use super::{DateFormat, Refusal, Spent, cells};
 
 pub(super) struct Book {
     bytes: Vec<u8>,
@@ -26,19 +22,14 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
     let largest = check(&bytes, spent)?;
     let mut library = library(&bytes)?;
     let sheets = worksheets(library.sheets_metadata());
-    let (mut first, mut grid) = (0, Grid::default());
     let mut searched = 0;
-    for (index, name) in sheets.iter().enumerate() {
-        grid = lines(&mut library, name, spent)?;
-        if !grid.lines.is_empty() {
-            first = index;
-            break;
+    let (first, grid) = first_table(sheets.len(), |index| {
+        if searched > MOST_SEARCHED {
+            return Ok(None);
         }
         searched += largest;
-        if searched > MOST_SEARCHED {
-            break;
-        }
-    }
+        lines(&mut library, &sheets[index], spent).map(Some)
+    })?;
     drop(library);
     let book = Book {
         bytes,

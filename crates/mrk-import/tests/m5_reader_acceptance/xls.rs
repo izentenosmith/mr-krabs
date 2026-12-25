@@ -50,7 +50,7 @@ fn short(value: i32) -> [u8; 4] {
 }
 
 /// Several short numbers side by side.
-fn shorts(row: u16, first: u16, values: &[i32]) -> Vec<u8> {
+pub fn shorts(row: u16, first: u16, values: &[i32]) -> Vec<u8> {
     let last = first + u16::try_from(values.len()).unwrap() - 1;
     let numbers = values
         .iter()
@@ -105,7 +105,7 @@ pub fn container(stream: &str, records: &[u8]) -> Vec<u8> {
     file.into_inner().into_inner()
 }
 
-fn titles() -> Vec<u8> {
+pub fn titles() -> Vec<u8> {
     let titles = ["Fecha", "Detalle", "Monto", "Saldo"];
     (0..)
         .zip(titles)

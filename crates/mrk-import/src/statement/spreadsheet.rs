@@ -6,8 +6,8 @@ use calamine::{ExcelDateTime, Sheet, SheetType};
 use cfb::CompoundFile;
 use mrk_domain::recurring::Date;
 
-use super::Refusal;
 use super::grid::{Cell, Grid};
+use super::{MAX_UNPACKED_BYTES, Refusal, suggest};
 
 const ZIP: &[u8] = b"PK\x03\x04";
 /// The container of an `.xls`, and of any Office file with a password.
@@ -21,7 +21,7 @@ pub(super) struct Opened<B> {
     pub(super) book: B,
     /// The names of its worksheets.
     pub(super) sheets: Vec<String>,
-    /// The first one with something in it.
+    /// The one that [`first_table`] chose.
     pub(super) first: usize,
     pub(super) grid: Grid,
 }
@@ -36,6 +36,39 @@ pub(super) fn container(bytes: &[u8]) -> Result<Option<CompoundFile<Cursor<&[u8]
         return Err(Refusal::Password);
     }
     Ok(Some(container))
+}
+
+/// Bytes that may be gone through to choose a sheet. Many can be the same large part.
+pub(super) const MOST_SEARCHED: u64 = 2 * MAX_UNPACKED_BYTES;
+
+/// The first sheet that seems to have movements; without one, the first with a date, or else with
+/// anything. `lines` gives `None` to end the search.
+pub(super) fn first_table(
+    sheets: usize,
+    mut lines: impl FnMut(usize) -> Result<Option<Grid>, Refusal>,
+) -> Result<(usize, Grid), Refusal> {
+    let mut best = (0, Grid::default());
+    let mut found = Found::Nothing;
+    for index in 0..sheets {
+        let Some(grid) = lines(index)? else { break };
+        let has = match suggest::columns(&grid) {
+            None => Found::Nothing,
+            Some(columns) if columns.complete().is_some() => return Ok((index, grid)),
+            Some(columns) if columns.date.is_some() => Found::Date,
+            Some(_) => Found::Something,
+        };
+        if has > found {
+            (best, found) = ((index, grid), has);
+        }
+    }
+    Ok(best)
+}
+
+#[derive(PartialEq, PartialOrd)]
+enum Found {
+    Nothing,
+    Something,
+    Date,
 }
 
 /// Charts and macros aren't lists of cells.
