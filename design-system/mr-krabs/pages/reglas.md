@@ -78,7 +78,7 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 - **Condiciones** — at least one; all must hold. Descripción: contiene, empieza con, es, es una de, coincide con (expresión
   regular). Monto: es, entre; without sign (N-500), with a currency `<select>` after the value: the app's currencies, preset to the
   currency of a Cuenta condition when there is one, else the base currency. Cuenta: es, es una de. Fecha: es, entre.
-  Text is compared ignoring case and accents, except "coincide con". "Es una de" takes values separated with Enter as
+  Text is compared ignoring case and accents, with ñ as n *(DEC-532)*, except "coincide con". "Es una de" takes values separated with Enter as
   removable chips.
 - **Entonces** — at least one of Categoría, Nota and Estado (DEC-503: no payees or tags). Estado: "No cambiar", "Liquidado",
   "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos". An expense category also fits money coming in,
@@ -109,7 +109,7 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
   {categoría}" with "Crear regla" *(DEC-513)*. It is not an undo toast, so ⌘Z ignores it.
   It shows only when no rule already gives that category for that text.
-- {texto} is `rule_propose`'s: the description without its numbers and dates.
+- {texto} is `rule_propose`'s: the description without its numbers and months.
 
 ### Aplicar a movimientos
 
