@@ -3018,22 +3018,35 @@ fn f90_an_opposite_row_the_user_joined_elsewhere_makes_no_line_wait() {
 /// The user converted the line's own other match: that is one more transfer of this amount.
 #[test]
 fn f90_a_row_that_converts_a_match_of_the_line_leaves_it_to_the_user() {
-    let recorded = |account: &str| {
-        vec![
-            transfer("t", CHECKING, CARD, 10, "Traspaso", 7_000),
-            entry("spent", account, 11, "Traspaso", -7_000),
-        ]
-    };
     let converts = Line {
         held: Some(Held::Entry("spent".into())),
         ..traspaso(SAVINGS, 1, 11, 7_000)
     };
-    let lines = vec![converts, traspaso(CHECKING, 1, 10, -7_000)];
-    let m = run(lines.clone(), recorded(CHECKING));
-    assert_eq!(m["checking-1"].proposal, choose());
-    // One of another account says nothing about this line.
-    let m = run(lines, recorded(DOLLARS));
+    let lines = || vec![converts.clone(), traspaso(CHECKING, 1, 10, -7_000)];
+    let spent = |account: &str| entry("spent", account, 11, "Traspaso", -7_000);
+    // Whether or not the converting row could be the other side of the transfer.
+    for to in [CARD, SAVINGS] {
+        let t = || transfer("t", CHECKING, to, 10, "Traspaso", 7_000);
+        let proposal = |e| run(lines(), vec![t(), e])["checking-1"].proposal.clone();
+        assert_eq!(proposal(spent(CHECKING)), choose(), "{to}");
+        // One of another account says nothing about this line, nor does one that it can't be.
+        assert_eq!(proposal(spent(DOLLARS)), merge("t"), "{to}");
+        let mut used = spent(CHECKING);
+        used.sides[0].used_by = by(FileKind::Statement, 11);
+        assert_eq!(proposal(used), merge("t"), "{to}");
+    }
+    // Joining a recorded transfer converts nothing, and a late one puts nothing in question.
+    let mut late = transfer("spent", CHECKING, SAVINGS, 6, "Traspaso", 7_000);
+    late.paid = Some(paid(6, 5));
+    let m = run(
+        lines(),
+        vec![transfer("t", CHECKING, CARD, 10, "Traspaso", 7_000), late],
+    );
+    assert_eq!(targets(&m["checking-1"]).len(), 3);
     assert_eq!(m["checking-1"].proposal, merge("t"));
+    // The converted one is the line's best match: they are its two sides.
+    let m = run(lines(), vec![spent(CHECKING)]);
+    assert_eq!(m["checking-1"].proposal, merge("spent"));
 }
 
 /// F91: rules that no test missed when they were taken out.

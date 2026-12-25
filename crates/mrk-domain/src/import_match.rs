@@ -554,7 +554,10 @@ impl Review<'_> {
         };
         let can_join = |s: usize| {
             let mut theirs = found[s].iter();
-            theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none())
+            // The user already said that it is a side of another one.
+            let is_another =
+                matches!(&self.lines[s].held, Some(Held::Entry(id)) if *id != self.entries[e].id);
+            !is_another && theirs.any(|f| f.what == What::Recorded(e) && f.taken.is_none())
         };
         staged.filter(|s| can_join(*s)).collect()
     }
@@ -641,7 +644,9 @@ impl Review<'_> {
             Some(Held::Nothing | Held::Omitted) => false,
             // Converting another match of the line says that it is one more such transfer.
             Some(Held::Entry(id)) => !found.iter().skip(1).any(|f| match f.what {
-                What::Recorded(e) => self.entries[e].id == *id && !self.entries[e].is_transfer(),
+                What::Recorded(e) if f.taken.is_none() => {
+                    self.entries[e].id == *id && !self.entries[e].is_transfer()
+                }
                 _ => false,
             }),
             _ => f.taken.is_some(),
