@@ -431,8 +431,9 @@ movimiento nuevo"; they are drawn here to place them.
   split stay, so those fields do not show.
 - Two rows can match one recorded transaction. When only one of them scores best, it takes it; when they tie, neither
   is chosen on arrival and both are unresolved. A row whose only candidate was taken is unresolved too, never "Nuevo" on its
-  own: it may be a second purchase *(DEC-513)*. When they want the same side of a recorded
-  transfer, neither takes it, whatever they score *(DEC-530)*.
+  own: it may be a second purchase *(DEC-513)*. Two rows of
+  the same kind of file (bank or workbook) that could be the same side of a recorded transfer both stay unresolved,
+  whatever they score, unless one of them joins a purchase *(DEC-530)*.
 - A merge never marks a recurring item as paid (DEC-501 Q3: it only marks the transaction "Liquidado"); that is done from
   Recurrentes.
 - A recorded transaction taken by another row is listed `aria-disabled` with "Ya lo usa la fila del {fecha}."
@@ -448,8 +449,9 @@ movimiento nuevo"; they are drawn here to place them.
   discarded or its row is omitted, the other row goes back to "Por resolver". Both reviews' counts follow
   *(DEC-513)*.
 - The other side is already a recorded transfer: that is a duplicate, "Unir". It arrives chosen only when no other
-  transfer of that amount could be involved. Otherwise every row that could be it is unresolved, with its candidates
-  listed, none chosen and none shown as taken *(DEC-530)*. Omitting one of those rows, or marking it "Nuevo", doesn't
+  transfer of that amount could be involved. Otherwise the rows in question are unresolved, with their
+  candidates listed, none chosen and none shown as taken; a row on the other side that fits only this transfer can
+  still arrive chosen *(DEC-530)*. Omitting one of those rows, or marking it "Nuevo", doesn't
   choose for the others; joining it or pairing it does *(DEC-532)*.
 - The other side was saved as an expense or income: "Convertir en transferencia", never chosen on arrival, with
   "«{descripción}» del {fecha} deja de ser un {gasto|ingreso}. Si deshaces la importación, vuelve a como estaba."
