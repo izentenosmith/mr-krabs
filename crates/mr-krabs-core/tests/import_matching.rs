@@ -1347,7 +1347,7 @@ fn time_of_matching_against_20_000_transactions() {
         for i in 1..=50 {
             env.ok(
                 "recurring_upsert",
-                json!({ "name": format!("Cuenta {i}"), "kind": "bill",
+                json!({ "name": format!("Cuenta{i}"), "kind": "bill",
                     "template": { "type": "expense", "accountId": checking, "categoryId": food },
                     "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 1 + i % 28 },
                     "startDate": "2026-11-01" }),
@@ -1423,16 +1423,18 @@ fn time_of_matching_against_20_000_transactions() {
                  WHERE id LIKE 'am%' AND account_id IS NOT NULL; \
              COMMIT;"
         ));
-        // One line in twenty is a deposit whose other side is the next line, one is like an item,
-        // and one in four is a workbook's.
+        // One line in twenty is a deposit whose other side is the line two after it, one is like
+        // an item (the first line of each item is on its date), and one in four is a workbook's.
         let savings = &env.accounts["savings"];
         env.sql(&format!(
             "BEGIN; \
              UPDATE import_row SET account_id = '{savings}', description = 'TRASPASO', \
-                 amount_minor = 1000 + ((row_no + 1) * 7919) % 1000, \
-                 txn_date = date('2026-01-01', '+' || ((row_no + 2) % 365) || ' days') \
-                 WHERE batch_id = 'b' AND row_no % 20 = 5; \
-             UPDATE import_row SET description = 'CUENTA ' || (1 + row_no % 50), \
+                 amount_minor = 700000 + row_no WHERE batch_id = 'b' AND row_no % 20 = 5; \
+             UPDATE import_row SET description = 'TRASPASO', amount_minor = -700000 - row_no + 2, \
+                 txn_date = date(txn_date, '-1 day') WHERE batch_id = 'b' AND row_no % 20 = 7; \
+             UPDATE import_row SET description = 'CUENTA' || (1 + row_no / 20 % 50), \
+                 txn_date = date('2026-11-01', '+' || ((1 + row_no / 20 % 50) % 28 \
+                     + (row_no >= 1000)) || ' days'), \
                  amount_minor = -500000 - row_no WHERE batch_id = 'b' AND row_no % 20 = 9; \
              INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,\
                  created_at,hlc,hlc_device) VALUES ('w','{checking}','w','w','mapping','staged',\
@@ -1480,6 +1482,11 @@ fn time_of_matching_against_20_000_transactions() {
             let all = matches.values().filter_map(|m| m.proposal.as_ref());
             all.filter(|p| wanted(p)).count()
         };
+        let transfers = count(|p| matches!(p, Proposal::Transfer { .. }));
+        let paying = count(
+            |p| matches!(p, Proposal::Create { recurring_rule_id } if recurring_rule_id.is_some()),
+        );
+        assert!(transfers > 0 && paying > 0, "a rule is not measured");
         println!(
             "{rows} rows, dearest {is_dearest}: median {:?}, worst {:?}; {} skipped, {} cuotas, \
              {} merged, {} transfers, {} waiting, {} with an item",
@@ -1488,14 +1495,9 @@ fn time_of_matching_against_20_000_transactions() {
             count(|p| *p == Proposal::Skip),
             count(|p| matches!(p, Proposal::InstallmentKnown { .. })),
             count(|p| matches!(p, Proposal::Merge { .. })),
-            count(|p| matches!(p, Proposal::Transfer { .. })),
+            transfers,
             count(|p| matches!(p, Proposal::Pending(_))),
-            count(|p| matches!(
-                p,
-                Proposal::Create {
-                    recurring_rule_id: Some(_)
-                }
-            )),
+            paying,
         );
     }
 }
