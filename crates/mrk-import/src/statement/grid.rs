@@ -40,6 +40,10 @@ pub(super) struct Line {
 }
 
 impl Line {
+    pub(super) fn cells(&self) -> impl Iterator<Item = (u32, &Cell)> {
+        self.cells.iter().map(|(column, cell)| (*column, cell))
+    }
+
     pub(super) fn cell(&self, column: u32) -> Option<&Cell> {
         let index = self.cells.binary_search_by_key(&column, |(at, _)| *at);
         index.ok().map(|i| &self.cells[i].1)

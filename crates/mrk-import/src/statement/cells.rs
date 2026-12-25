@@ -20,7 +20,7 @@ pub(super) fn date(cell: &Cell, format: DateFormat) -> Option<Date> {
 
 /// With `/`, `-` or `.` between its parts; a time after it is ignored. Two digits of a year are
 /// of this century.
-fn text_date(text: &str, format: DateFormat) -> Option<Date> {
+pub(super) fn text_date(text: &str, format: DateFormat) -> Option<Date> {
     let day = text.trim().split([' ', '\u{A0}', 'T']).next()?;
     let mut parts = day.split(['/', '-', '.']);
     let [a, b, c] = [parts.next()?, parts.next()?, parts.next()?];

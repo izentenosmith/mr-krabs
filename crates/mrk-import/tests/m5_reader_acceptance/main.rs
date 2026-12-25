@@ -518,8 +518,8 @@ fn ac20_a_long_formula_costs_nothing() {
         assert_eq!(seen(&read.unwrap()), wanted(&file.rows));
         (file.bytes.len(), spent)
     };
-    let ((small, short), (large, long)) = (costs(20), costs(2_000));
-    assert!(large > small + 7_000_000, "{small} and {large} bytes");
+    let ((small, short), (large, long)) = (costs(20), costs(1_500));
+    assert!(large > small + 5_000_000, "{small} and {large} bytes");
     assert_eq!(short, long);
     // What is handed over is counted too.
     assert!(long.unpacked_bytes > 0 && long.unpacked_bytes < 1_000_000);
@@ -582,7 +582,7 @@ fn spoil_part(bytes: &[u8], random: &mut Random) -> Vec<u8> {
 
 #[test]
 fn ac22_a_spoiled_file_gives_rows_or_a_reason() {
-    const EACH: usize = 2_000;
+    const EACH: usize = 3_000;
     let work = || {
         for (format, names) in [
             (

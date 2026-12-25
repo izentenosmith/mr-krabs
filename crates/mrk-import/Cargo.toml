@@ -9,11 +9,15 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+calamine.workspace = true
+cfb.workspace = true
 encoding_rs.workspace = true
 rust_decimal.workspace = true
 mrk-domain.workspace = true
 mrk-money.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 log.workspace = true
@@ -21,7 +25,6 @@ mrk-fixtures.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
 tracing-subscriber.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true

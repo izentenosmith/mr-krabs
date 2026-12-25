@@ -2587,6 +2587,8 @@ dependencies = [
 name = "mrk-import"
 version = "0.1.0"
 dependencies = [
+ "calamine",
+ "cfb 0.17.0",
  "encoding_rs",
  "log",
  "mrk-domain",
@@ -2596,6 +2598,7 @@ dependencies = [
  "proptest",
  "rust_decimal",
  "thiserror 2.0.21",
+ "tracing",
  "tracing-subscriber",
  "zip",
 ]

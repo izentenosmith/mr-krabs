@@ -16,7 +16,12 @@ use grid::Grid;
 mod cells;
 mod csv;
 mod grid;
+mod quiet;
 mod rows;
+mod spreadsheet;
+mod suggest;
+mod xls;
+mod xlsx;
 
 /// Largest file, in bytes.
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -246,12 +251,16 @@ pub struct SourceFile {
 /// The file's content, to be read again in another way.
 enum Source {
     Csv(Vec<u8>),
+    Xlsx(xlsx::Book),
+    Xls(xls::Book),
 }
 
 /// One way of reading a file into lines.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Csv(TextEncoding, char),
+    /// By its place in [`SourceFile::sheets`].
+    Sheet(usize),
 }
 
 /// Reads a file named with `extension` (`csv`, `txt`, `xlsx` or `xls`, in any case), taking no
@@ -279,6 +288,24 @@ pub fn open(
                 first: (view, grid),
             })
         }
+        "xlsx" => quiet::while_reading(|| {
+            let opened = xlsx::open(bytes, spent)?;
+            Ok(SourceFile {
+                format: FileFormat::Xlsx,
+                source: Source::Xlsx(opened.book),
+                sheets: opened.sheets,
+                first: (View::Sheet(opened.first), opened.grid),
+            })
+        }),
+        "xls" => quiet::while_reading(|| {
+            let opened = xls::open(bytes, spent)?;
+            Ok(SourceFile {
+                format: FileFormat::Xls,
+                source: Source::Xls(opened.book),
+                sheets: opened.sheets,
+                first: (View::Sheet(opened.first), opened.grid),
+            })
+        }),
         _ => Err(Refusal::TypeMismatch),
     }
 }
@@ -289,6 +316,13 @@ impl Source {
             (Self::Csv(bytes), View::Csv(encoding, delimiter)) => {
                 csv::lines(bytes, encoding, delimiter, spent)
             }
+            (Self::Xlsx(book), View::Sheet(sheet)) => {
+                quiet::while_reading(|| book.lines(sheet, spent))
+            }
+            (Self::Xls(book), View::Sheet(sheet)) => {
+                quiet::while_reading(|| book.lines(sheet, spent).map(|(_, grid)| grid))
+            }
+            (Self::Csv(_), View::Sheet(_)) | (_, View::Csv(..)) => Err(Refusal::NoRows),
         }
     }
 }
@@ -303,9 +337,21 @@ impl SourceFile {
         &self.sheets
     }
 
-    /// How to read it, from its content alone.
+    /// How to read it, from its content alone; `None` when it is empty.
     pub fn suggest(&self) -> Option<MappingDraft> {
-        unimplemented!("suggesting how to read a statement")
+        let (view, grid) = &self.first;
+        let columns = suggest::columns(grid)?;
+        Some(match *view {
+            View::Csv(encoding, delimiter) => MappingDraft {
+                encoding: Some(encoding),
+                delimiter: Some(delimiter),
+                ..columns
+            },
+            View::Sheet(sheet) => MappingDraft {
+                sheet: self.sheets.get(sheet).cloned(),
+                ..columns
+            },
+        })
     }
 
     /// Reads every row, telling `on_row` how many there are so far; it can stop the reading.
@@ -316,7 +362,7 @@ impl SourceFile {
         spent: &mut Spent,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Statement, ReadError> {
-        let view = self.view(mapping);
+        let view = self.view(mapping)?;
         let (first, grid) = &self.first;
         if view == *first {
             return rows::read(grid, mapping, currency, on_row);
@@ -325,11 +371,18 @@ impl SourceFile {
         rows::read(&grid, mapping, currency, on_row)
     }
 
-    fn view(&self, mapping: &Mapping) -> View {
-        let View::Csv(encoding, delimiter) = self.first.0;
-        View::Csv(
-            mapping.encoding.unwrap_or(encoding),
-            mapping.delimiter.unwrap_or(delimiter),
-        )
+    /// What `mapping` leaves out is as it was found. A sheet that isn't there has no rows.
+    fn view(&self, mapping: &Mapping) -> Result<View, Refusal> {
+        Ok(match (self.first.0, &mapping.sheet) {
+            (View::Csv(encoding, delimiter), _) => View::Csv(
+                mapping.encoding.unwrap_or(encoding),
+                mapping.delimiter.unwrap_or(delimiter),
+            ),
+            (found, None) => found,
+            (_, Some(name)) => {
+                let sheet = self.sheets.iter().position(|s| s == name);
+                View::Sheet(sheet.ok_or(Refusal::NoRows)?)
+            }
+        })
     }
 }
