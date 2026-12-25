@@ -19,6 +19,7 @@ import {
 
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
+import { leafWith, stubCut } from "@/test/cutText";
 
 import { account, renderApp, testQueryClient } from "./harness";
 import { deferred, never, oneMember, twoMembers } from "./m3-fixtures";
@@ -1180,5 +1181,103 @@ describe("M3 U3 — Liquidar cuentas: a settlement without a description (Q-4, K
     await act(async () => i18n.changeLanguage("en"));
     await waitFor(() => expect(within(links[1]!).getByText("Payment between members")).toBeInTheDocument());
     expect(within(links[0]!).getByText("Shared expense")).toBeInTheDocument();
+  });
+});
+
+describe("DEC-273 — Liquidar cuentas: a blank shared expense reads 'Gasto compartido' everywhere (U3 F49)", () => {
+  const blank = receivable("p-1", "Amiga Prueba", "CLP", ME, "$12.000", [share("s9", "2026-12-21", "", "$12.000")]);
+
+  it("AC2 'Lo que te deben': a share Rust sent with no description reads 'Gasto compartido' (en 'Shared expense')", async () => {
+    state = { ...summary, receivables: [blank] };
+    await shown();
+    const row = within(await owed()).getByText("$12.000", { selector: "li *" }).closest("li")!;
+    expect(row).toHaveTextContent("Gasto compartido");
+
+    await act(async () => i18n.changeLanguage("en"));
+    await waitFor(() => expect(row).toHaveTextContent("Shared expense"));
+  });
+
+  it("AC3 Registrar reembolso: that share's checkbox reads 'Gasto compartido'", async () => {
+    state = { ...summary, receivables: [blank] };
+    await shown();
+    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
+    const d = await dialog(/Registrar reembolso de Amiga Prueba/);
+    expect(d.getByRole("checkbox", { name: /Gasto compartido/ })).toBeChecked();
+
+    await act(async () => i18n.changeLanguage("en"));
+    await waitFor(() => expect(d.getByRole("checkbox", { name: /Shared expense/ })).toBeChecked());
+  });
+});
+
+describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in a tooltip (U3 F45, DEC-247)", () => {
+  const cut = stubCut();
+  const long = "Supermercado Líder de fin de mes con la familia";
+  const tip = (name: string) => screen.findByRole("tooltip", { name });
+  const noTip = async () => {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  };
+  /** Focus as the keyboard gives it: a key press first, so CutText reads it as keyboard focus (DEC-256). */
+  const keyboardFocus = (el: HTMLElement) => {
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => el.focus());
+  };
+  beforeEach(() => {
+    state = {
+      ...summary,
+      entries: [entry("e1", { description: long, payerMemberId: ME, amount: money("$30.000") })],
+      receivables: [receivable("p-1", "Amiga Prueba", "CLP", ME, "$18.000", [share("s1", "2026-12-20", long, "$10.000"), share("s2", "2026-12-02", "Cena", "$8.000")])],
+    };
+  });
+
+  it("AC4 Movimientos: a cut description link shows its tooltip on hover and on keyboard focus; the link keeps its name", async () => {
+    cut.add(long);
+    await shown();
+    const link = within(await since()).getByRole("link", { name: long });
+    fireEvent.mouseOver(leafWith(long, link.closest("li")!));
+    expect(await tip(long)).toBeInTheDocument();
+    fireEvent.mouseLeave(link.closest("li")!);
+    await noTip();
+    keyboardFocus(link);
+    expect(await tip(long)).toBeInTheDocument();
+  });
+
+  it("AC4 edge: a description that fits shows no tooltip", async () => {
+    await shown();
+    const link = within(await since()).getByRole("link", { name: long });
+    fireEvent.mouseOver(leafWith(long, link.closest("li")!));
+    await noTip();
+  });
+
+  it("AC5 'Lo que te deben': a cut share description shows its tooltip on hover; one that fits shows none", async () => {
+    cut.add(long);
+    await shown();
+    const list = await owed();
+    fireEvent.mouseOver(leafWith(long, list));
+    expect(await tip(long)).toBeInTheDocument();
+    fireEvent.mouseLeave(leafWith(long, list).closest("li")!);
+    await noTip();
+    fireEvent.mouseOver(leafWith("Cena", list));
+    await noTip();
+  });
+
+  it("AC6 Registrar reembolso: a cut share description shows its tooltip on hover; keyboard focus on its checkbox shows none, and the checkbox keeps the full name (DEC-275, N-210)", async () => {
+    cut.add(long);
+    await shown();
+    // Opened with the pointer: focus the dialog puts on its first checkbox is then not keyboard focus (DEC-256).
+    const open = reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/);
+    fireEvent.pointerDown(open);
+    fireEvent.click(open);
+    const d = await dialog(/Registrar reembolso de Amiga Prueba/);
+    const box = d.getByRole("checkbox", { name: new RegExp(long) });
+    fireEvent.mouseOver(leafWith(long, box.closest("label")!));
+    expect(await tip(long)).toBeInTheDocument();
+    fireEvent.mouseLeave(box.closest("label")!);
+    await noTip();
+    // A checkbox is a form field: its focus opens no tooltip (DEC-275, N-210); its name is the full text.
+    keyboardFocus(box);
+    await noTip();
+    expect(box).toHaveAccessibleName(new RegExp(long));
   });
 });
