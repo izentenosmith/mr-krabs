@@ -512,8 +512,15 @@ fn ac29_a_format_that_cannot_be_read_back_is_left_as_it_is() {
     let before = (env.lines(row), env.writes());
     let input = json!({ "name": "TARJETA", "scope": "household",
                         "mapping": small_mapping(), "path": path });
-    let e = env.save(input).unwrap_err();
+    let e = env.save(input.clone()).unwrap_err();
     assert_eq!(e.fields.unwrap()["name"], "errors.field.duplicate");
+    // Nor with its id, which no command gives out.
+    let mut with_id = input;
+    with_id["id"] = json!(id);
+    let only_its_name = json!({ "id": id, "name": "Otra", "scope": "device" });
+    for input in [with_id, only_its_name] {
+        assert_eq!(env.save(input).unwrap_err().code, ErrorCode::NotFound);
+    }
     assert_eq!((env.lines(row), env.writes()), before);
     env.saved("Otra", "household", &path);
 }
@@ -680,6 +687,18 @@ fn ac31_deleting_a_format_takes_its_names_and_leaves_its_imports() {
     assert_eq!(env.lines(names), ["mh", "mm"]);
     assert_eq!(formats(&env.detect(&path)).len(), 2);
     env.ok("import_profile_delete", json!({ "id": mac }));
+    // Everything that is written to the log, and nothing else.
+    let sorted = |mut entries: Vec<String>| {
+        entries.sort();
+        entries
+    };
+    assert_eq!(
+        sorted(logged(&env, 2)),
+        sorted(vec![
+            "import_category_mapping|mm|delete|private".to_owned(),
+            format!("import_profile|{mac}|delete|private"),
+        ])
+    );
     let left = env.ok("import_profile_list", json!({}));
     assert_eq!(
         formats(&json!({ "profiles": left })),
@@ -694,23 +713,23 @@ fn ac31_deleting_a_format_takes_its_names_and_leaves_its_imports() {
     // An edit is logged as the scope it leaves.
     for (scope, visibility) in [("device", "private"), ("household", "household")] {
         let input = json!({ "id": home, "name": "Casa", "scope": scope });
+        let before = logged(&env, 0).len();
         env.save(input).unwrap();
-        let last = logged(&env, 0).pop().unwrap();
-        assert_eq!(last, format!("import_profile|{home}|upsert|{visibility}"));
+        assert_eq!(
+            logged(&env, before),
+            [format!("import_profile|{home}|upsert|{visibility}")]
+        );
     }
+    let before = logged(&env, 0).len();
     env.ok("import_profile_delete", json!({ "id": home }));
     assert_eq!(env.lines(names), [""; 0]);
-    let mut deleted = logged(&env, 2);
-    deleted.retain(|entry| !entry.contains("|upsert|"));
-    deleted.sort();
-    let mut wanted = [
-        "import_category_mapping|mh|delete|household".to_owned(),
-        "import_category_mapping|mm|delete|private".to_owned(),
-        format!("import_profile|{home}|delete|household"),
-        format!("import_profile|{mac}|delete|private"),
-    ];
-    wanted.sort();
-    assert_eq!(deleted, wanted);
+    assert_eq!(
+        sorted(logged(&env, before)),
+        sorted(vec![
+            "import_category_mapping|mh|delete|household".to_owned(),
+            format!("import_profile|{home}|delete|household"),
+        ])
+    );
 
     let again = env.call("import_profile_delete", json!({ "id": mac }));
     assert_eq!(again.unwrap_err().code, ErrorCode::NotFound);
@@ -864,7 +883,10 @@ fn ac23_the_commands_log_nothing_of_a_file() {
     let mut env = Env::new("silent");
     let log = Sink::default();
     let writer = log.clone();
+    let mut broken = String::new();
+    // Neither its time nor an id: their digits could be those of an amount.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
         .with_writer(move || writer.clone())
@@ -888,7 +910,7 @@ fn ac23_the_commands_log_nothing_of_a_file() {
         let input = json!({ "name": "Formato malo", "scope": "device",
                             "mapping": mapping, "path": path });
         env.save(input).unwrap_err();
-        env.saved("Formato roto", "device", &path);
+        broken = env.saved("Formato roto", "device", &path);
         env.run("UPDATE import_profile SET mapping_json = '{' WHERE name = 'Formato roto'");
         env.detect(&path);
         let path = env.fixture("bad-rows-csv");
@@ -898,6 +920,8 @@ fn ac23_the_commands_log_nothing_of_a_file() {
             .unwrap_err();
     });
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains(&broken));
+    let log = log.replace(&broken, "");
     for command in [
         "import_detect",
         "import_preview",

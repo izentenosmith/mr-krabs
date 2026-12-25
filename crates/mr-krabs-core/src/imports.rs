@@ -19,7 +19,7 @@ use crate::api::{
     Page, UnknownCategoryDto,
 };
 use crate::import_read::{
-    ImportFile, check_mapping, draft_dto, draft_of, open_import_file, stored_mapping,
+    ImportFile, check_mapping, draft_dto, draft_of, no_format, open_import_file, stored_mapping,
 };
 use crate::support::{Fields, check_id, command, field_error, from_wire};
 use crate::{ApiError, App, ErrorCode, ImportControl, ImportRun};
@@ -240,8 +240,16 @@ impl App {
         input: ImportProfileSaveInput,
     ) -> Result<ImportProfileDto, ApiError> {
         command("import_profile_save", || {
+            let used = self.last_uses()?;
             let saved = match &input.id {
-                Some(id) => Some(self.live_profile(id)?),
+                Some(id) => {
+                    let saved = self.live_profile(id)?;
+                    // A later version of the app may have saved it: it isn't listed or changed.
+                    if profile_dto(&saved, stored_mapping(&saved), &used).is_none() {
+                        return Err(no_format(id));
+                    }
+                    Some(saved)
+                }
                 None => None,
             };
             let mut f = Fields::default();
@@ -266,7 +274,7 @@ impl App {
                 row = open_import_file(path)?.with_columns(row, mapping)?;
             }
             // Before writing: one that can't be read back is not kept.
-            let dto = profile_dto(&row, stored_mapping(&row), &self.last_uses()?)
+            let dto = profile_dto(&row, stored_mapping(&row), &used)
                 .ok_or_else(|| ApiError::internal("a format that can't be read back"))?;
             self.store.write(|w| match is_new {
                 true => w.insert_import_profile(&row),

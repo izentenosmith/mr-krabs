@@ -244,13 +244,17 @@ impl ImportFile {
     }
 }
 
+pub(crate) fn no_format(id: &str) -> ApiError {
+    ApiError::new(ErrorCode::NotFound, format!("no format {id}"))
+}
+
 impl App {
     pub(crate) fn live_profile(&self, id: &str) -> Result<ImportProfileRow, ApiError> {
         check_id(id)?;
         let rows = self.store.import_profiles()?;
         rows.into_iter()
             .find(|p| p.id == id)
-            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no format {id}")))
+            .ok_or_else(|| no_format(id))
     }
 
     /// `saved`, or a new one, with this name and scope. No two live ones have the same name,
