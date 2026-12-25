@@ -466,7 +466,7 @@ fn c11_turning_a_rule_on_or_off_works_when_suspended_and_keeps_the_old_payee() {
     assert_eq!(kept["actions"], to(&food()));
 }
 
-/// The texts of DEC-528, in the household's language.
+/// The texts of DEC-528, in the language it is sent, else the household's.
 #[test]
 fn c12_a_rule_with_no_name_is_named_after_its_first_condition() {
     let mut env = Env::new("c12");
@@ -525,7 +525,13 @@ fn c12_a_rule_with_no_name_is_named_after_its_first_condition() {
         let saved = env.ok("rule_save", json!({ "input": unnamed(first) }));
         assert_eq!(saved["rule"]["name"], *es);
     }
+    let in_english = with(unnamed(&cases[0].0), "language", json!("en"));
+    let saved = env.ok("rule_save", json!({ "input": in_english }));
+    assert_eq!(saved["rule"]["name"], cases[0].2);
     env.sql("UPDATE household SET locale = 'en'");
+    let in_spanish = with(unnamed(&cases[0].0), "language", json!("es-CL"));
+    let saved = env.ok("rule_save", json!({ "input": in_spanish }));
+    assert_eq!(saved["rule"]["name"], cases[0].1);
     for (first, _, en) in &cases {
         let saved = env.ok("rule_save", json!({ "input": unnamed(first) }));
         assert_eq!(saved["rule"]["name"], *en);

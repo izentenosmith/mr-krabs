@@ -2082,6 +2082,11 @@ export type RuleInput = {
 	id?: string | null,
 	/**  Empty or omitted: Rust names it from its first condition. */
 	name?: string | null,
+	/**
+	 *  The language Rust names it in: the app's now, which only this device knows. Omitted: the
+	 *  household's.
+	 */
+	language?: Locale | null,
 	isEnabled: boolean,
 	scope: ShareScope,
 	conditions: RuleConditionInput[],

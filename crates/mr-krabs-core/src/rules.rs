@@ -16,12 +16,11 @@ use mrk_store::{
 };
 
 use crate::api::{
-    CategorySource, MoneyDto, MoneyInput, RuleActionDto, RuleActionInput, RuleConditionDto,
+    CategorySource, Locale, MoneyDto, MoneyInput, RuleActionDto, RuleActionInput, RuleConditionDto,
     RuleConditionInput, RuleDto, RuleInput, RuleMoveInput, RuleSaveDto, RuleStatus, RuleTextOp,
 };
 use crate::categories::category_tree_of;
 use crate::rule_name::rule_name;
-use crate::seed::Locale;
 use crate::support::{
     Fields, command, currency_code, field_error, from_wire, new_id, parse_amount, wire,
 };
@@ -101,7 +100,7 @@ impl App {
             let conditions = condition_rows(&mut f, &input.conditions);
             let name = match f.optional("name", input.name.as_deref(), NAME_MAX) {
                 Some(name) => name,
-                None => self.default_name(&conditions)?,
+                None => self.default_name(&conditions, input.language)?,
             };
             let actions = action_rows(&input.actions);
             // Turning on or off a rule that couldn't be saved today, such as a suspended one.
@@ -209,15 +208,18 @@ impl App {
     }
 
     /// The name of a rule saved without one. Empty when it has no conditions, which is refused.
-    fn default_name(&self, conditions: &[RuleConditionRow]) -> Result<String, ApiError> {
+    fn default_name(
+        &self,
+        conditions: &[RuleConditionRow],
+        language: Option<Locale>,
+    ) -> Result<String, ApiError> {
         let Some(first) = groups(conditions).next() else {
             return Ok(String::new());
         };
-        // The language of the app is each device's and stays there (MASTER §5.3); the household's
-        // is the one it starts from, and all Rust knows (Q-m5-rules-9).
-        let household = self.household_row()?;
-        let locale = Locale::parse(&household.locale)
-            .ok_or_else(|| ApiError::internal("unsupported locale"))?;
+        let language = match language {
+            Some(language) => language,
+            None => from_wire(&self.household_row()?.locale)?,
+        };
         let accounts = self.store.accounts()?;
         // An account that isn't there is refused by `check_rule`.
         let account_name = |id: &str| {
@@ -225,7 +227,7 @@ impl App {
             account.map(|a| a.name.clone()).unwrap_or_default()
         };
         let first = condition_dto(first)?;
-        Ok(rule_name(&first, locale, NAME_MAX, account_name))
+        Ok(rule_name(&first, language, NAME_MAX, account_name))
     }
 
     fn stored_rule_dto(&self, rule: &StoredRule) -> Result<RuleDto, ApiError> {

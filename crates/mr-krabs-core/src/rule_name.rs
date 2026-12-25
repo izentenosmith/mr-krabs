@@ -3,8 +3,7 @@
 
 use mrk_domain::recurring::Date;
 
-use crate::api::{RuleConditionDto, RuleTextOp};
-use crate::seed::Locale;
+use crate::api::{Locale, RuleConditionDto, RuleTextOp};
 
 const MONTHS_ES: [&str; 12] = [
     "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
@@ -16,11 +15,11 @@ const MONTHS_EN: [&str; 12] = [
 /// At most `max` characters, the last one "…" when it was cut.
 pub(crate) fn rule_name(
     first: &RuleConditionDto,
-    locale: Locale,
+    language: Locale,
     max: usize,
     account_name: impl Fn(&str) -> String,
 ) -> String {
-    let es = locale == Locale::EsCl;
+    let es = language == Locale::EsCl;
     let quoted = |text: &str| {
         if es {
             format!("«{text}»")

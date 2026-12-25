@@ -6,7 +6,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
-use super::{BudgetScope, CategoryKind, LegStatus, MoneyDto, MoneyInput, SplitInput};
+use super::{BudgetScope, CategoryKind, LegStatus, Locale, MoneyDto, MoneyInput, SplitInput};
 
 /// `Debug` that shows only the type's name.
 macro_rules! redacted {
@@ -1241,6 +1241,10 @@ pub struct RuleInput {
     /// Empty or omitted: Rust names it from its first condition.
     #[specta(optional)]
     pub name: Option<String>,
+    /// The language Rust names it in: the app's now, which only this device knows. Omitted: the
+    /// household's.
+    #[specta(optional)]
+    pub language: Option<Locale>,
     pub is_enabled: bool,
     pub scope: ShareScope,
     pub conditions: Vec<RuleConditionInput>,
