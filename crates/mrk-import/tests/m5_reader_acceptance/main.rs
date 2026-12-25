@@ -139,7 +139,7 @@ fn ac06_one_amount_column_or_two_say_the_same() {
         let read = read(&file.bytes, extension, &mapping(layout), layout.currency).unwrap();
         seen(&read)
             .into_iter()
-            .filter(|r| !r.is_closing_line)
+            .filter(|r| !r.is_skipped)
             .map(|r| (r.date, r.text, r.amount))
             .collect::<Vec<_>>()
     };
@@ -327,8 +327,8 @@ fn ac13_what_follows_the_last_date_is_a_closing_line() {
         assert_reads(&file);
         let statement = read_fixture(&file).unwrap();
         let (last, before) = statement.rows.split_last().unwrap();
-        assert!(last.is_closing_line && !last.issues.is_empty(), "{name}");
-        assert!(!before[0].is_closing_line, "{name}");
+        assert!(last.is_skipped && !last.issues.is_empty(), "{name}");
+        assert!(!before[0].is_skipped, "{name}");
     }
     // A bad date with a good one after it is a bad row, not a closing line.
     let csv = "Fecha;Detalle;Monto\n\
@@ -341,7 +341,7 @@ fn ac13_what_follows_the_last_date_is_a_closing_line() {
     let lines: Vec<_> = statement
         .rows
         .iter()
-        .map(|r| (r.line, r.is_closing_line, r.issues.len()))
+        .map(|r| (r.line, r.is_skipped, r.issues.len()))
         .collect();
     assert_eq!(
         lines,

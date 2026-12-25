@@ -21,7 +21,14 @@ pub(super) fn date(cell: &Cell, format: DateFormat) -> Option<Date> {
 /// With `/`, `-` or `.` between its parts; a time after it is ignored. Two digits of a year are
 /// of this century.
 pub(super) fn text_date(text: &str, format: DateFormat) -> Option<Date> {
-    let day = text.trim().split([' ', '\u{A0}', 'T']).next()?;
+    let text = text.trim();
+    // No date is longer than this, and one long text may be in many cells.
+    let mut start = text.char_indices().take("2026-12-31".len() + 1);
+    let end = start.find(|(_, c)| matches!(c, ' ' | '\u{A0}' | 'T'));
+    let day = &text[..end.map_or(text.len(), |(end, _)| end)];
+    if day.len() > "2026-12-31".len() {
+        return None;
+    }
     let mut parts = day.split(['/', '-', '.']);
     let [a, b, c] = [parts.next()?, parts.next()?, parts.next()?];
     if parts.next().is_some() {

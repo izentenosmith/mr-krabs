@@ -21,7 +21,7 @@ pub(super) fn read(
     on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<Statement, ReadError> {
     let mut rows = Vec::new();
-    for (count, row) in (1..).zip(below(grid, mapping, currency)) {
+    for (count, row) in (1..).zip(of_lines(grid, mapping, currency)) {
         if count > MAX_ROWS {
             return Err(Refusal::TooManyRows.into());
         }
@@ -30,50 +30,94 @@ pub(super) fn read(
             return Err(ReadError::Stopped);
         }
     }
-    let last = rows.iter().rposition(|r| r.date.is_some());
-    let Some(last) = last else {
+    let above = rows.partition_point(|r| r.line <= mapping.header_row);
+    let (above, below) = rows.split_at_mut(above);
+    if below.iter().all(|r| r.date.is_none()) {
         let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
         return Err(without_dates(below.filter_map(|l| l.cell(mapping.date))).into());
-    };
-    let mut is_dated_below = false;
-    for row in &mut rows[last + 1..] {
-        row.is_closing_line = true;
-        // A movement whose date can't be read may be the last one; a total has no digit there.
-        is_dated_below |= row.amount.is_some() && row.issues.iter().any(is_unreadable_date);
     }
+    // Another table's rows wait for the user, wherever they are (DEC-543).
+    let is_own = |r: &StatementRow| !r.issues.iter().any(is_of_other_table);
+    let last = below.iter().rposition(|r| r.date.is_some() && is_own(r));
+    let (movements, after) = below.split_at_mut(last.map_or(0, |last| last + 1));
+    let mut is_dated_after = false;
+    for row in after.iter_mut().filter(|r| is_own(r)) {
+        row.is_skipped = true;
+        // A movement whose date can't be read may be the last one; a total has no digit there.
+        is_dated_after |= row.amount.is_some() && row.issues.iter().any(is_unreadable_date);
+    }
+    // Any of the others may be the last one too.
+    let is_whole =
+        above.is_empty() && !is_dated_after && movements.iter().chain(&*after).all(is_own);
     Ok(Statement {
-        closing_balance: closing_balance(&rows[..=last]).filter(|_| !is_dated_below),
+        closing_balance: closing_balance(movements).filter(|_| is_whole),
         rows,
     })
 }
 
-/// The rows below the titles. Those after other titles are of another table, until the file's own
-/// come again: nothing says that a column holds the same there (DEC-541).
-pub(super) fn below<'a>(
+fn is_of_other_table(issue: &CellIssue) -> bool {
+    issue.code == IssueCode::OtherTable
+}
+
+/// The lines that are rows: all below the titles and, above them, those that may be movements
+/// (DEC-543): an amount with a date or, below other titles, with a description.
+pub(super) fn lines<'a>(
+    grid: &'a Grid,
+    mapping: &'a Mapping,
+) -> impl Iterator<Item = &'a Line> + 'a {
+    let date = mapping.date;
+    let mut is_table = false;
+    grid.lines.iter().filter(move |line| {
+        if line.number > mapping.header_row {
+            return true;
+        }
+        is_table |= suggest::is_like_titles(line, Some(date));
+        let is_described = || {
+            line.cell(mapping.description)
+                .is_some_and(suggest::is_words)
+        };
+        amount_cells(line, mapping).any(suggest::is_amount)
+            && (suggest::is_date(line.cell(date)) || is_table && is_described())
+    })
+}
+
+fn amount_cells<'a>(line: &'a Line, mapping: &Mapping) -> impl Iterator<Item = &'a Cell> {
+    let ([.., amount], credit) = mapping.required_columns();
+    let columns = [Some(amount), credit].into_iter().flatten();
+    columns.filter_map(|c| line.cell(c))
+}
+
+/// Every row. Below other titles they are of another table, until the file's own come again:
+/// nothing says that a column holds the same there (DEC-541).
+pub(super) fn of_lines<'a>(
     grid: &'a Grid,
     mapping: &'a Mapping,
     currency: Currency,
 ) -> impl Iterator<Item = StatementRow> + 'a {
-    let titles = grid.line(mapping.header_row);
-    let titles =
-        titles.map(|line| Titles::of(&line.texts().into_iter().map(Some).collect::<Vec<_>>()));
+    let titles = grid.line(mapping.header_row).map(Titles::of_line);
+    let mut is_below_titles = true;
     let mut is_other = false;
-    let lines = grid.lines.iter().filter(|l| l.number > mapping.header_row);
-    lines.map(move |line| {
+    lines(grid, mapping).map(move |line| {
         let mut row = row(line, mapping, currency);
+        if line.number <= mapping.header_row {
+            row.is_skipped = true;
+            return row;
+        }
+        let was_below_titles = std::mem::take(&mut is_below_titles);
         if titles.as_ref().is_some_and(|titles| titles.are_in(line)) {
+            is_below_titles = true;
             is_other = false;
-        } else if suggest::is_like_titles(line, Some(mapping.date)) {
-            is_other = true;
+        } else if suggest::are_texts(line) {
+            // Right below the titles and with nothing over the dates, it is their second line.
+            is_other |= !was_below_titles || line.cell(mapping.date).is_some();
         } else if is_other {
-            let (required, credit) = mapping.required_columns();
-            let amounts = [Some(required[2]), credit].into_iter().flatten();
-            let mut texts = amounts.filter_map(|c| line.cell(c)).map(Cell::text);
             row.issues.retain(|issue| issue.field != Field::Amount);
             row.issues.push(CellIssue {
                 code: IssueCode::OtherTable,
                 field: Field::Amount,
-                cell: texts.find(|text| !text.is_empty()),
+                cell: amount_cells(line, mapping)
+                    .map(Cell::text)
+                    .find(|text| !text.is_empty()),
                 is_charge: None,
             });
             row.amount = None;
@@ -170,7 +214,7 @@ pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> Stateme
         balance: optional(mapping.balance)
             .and_then(|cell| cells::amount(cell, mapping.decimal, currency)),
         issues: reading.issues,
-        is_closing_line: false,
+        is_skipped: false,
     }
 }
 

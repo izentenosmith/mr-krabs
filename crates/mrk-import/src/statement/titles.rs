@@ -1,6 +1,8 @@
 //! The titles of a file: what the user sees above each column, and what recognises the next file
 //! in the same format.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use mrk_domain::category::normalize_name;
 use mrk_money::Currency;
 
@@ -22,13 +24,38 @@ fn titles(line: &Line) -> Vec<Option<String>> {
     titles.map(|t| (!t.is_empty()).then_some(t)).collect()
 }
 
+/// A longer text isn't looked into for what it says: one text may be in many cells.
+pub(super) const LONGEST_TITLE: usize = 100;
+
 /// Titles to be found again, whatever their case, accents and spaces.
 pub(super) struct Titles(Vec<String>);
 
 impl Titles {
     pub(super) fn of(titles: &[Option<String>]) -> Self {
-        let key = |title: &Option<String>| title.as_deref().map(normalize_name);
-        Self(titles.iter().map(|t| key(t).unwrap_or_default()).collect())
+        let compared = |title: &Option<String>| title.as_deref().map(normalize_name);
+        Self(
+            titles
+                .iter()
+                .map(|t| compared(t).unwrap_or_default())
+                .collect(),
+        )
+    }
+
+    pub(super) fn of_line(line: &Line) -> Self {
+        Self::of(&titles(line))
+    }
+
+    /// The same for two lines that say the same, as far as [`LONGEST_TITLE`] lets see.
+    pub(super) fn key_of(line: &Line) -> u64 {
+        let mut key = DefaultHasher::new();
+        for (column, cell) in line.cells() {
+            let text = cell.text();
+            match text.len() > LONGEST_TITLE {
+                true => (column, text.len()).hash(&mut key),
+                false => (column, normalize_name(&text)).hash(&mut key),
+            }
+        }
+        key.finish()
     }
 
     /// Up to the first that differs: a line may be long, and there may be many to look at.
@@ -65,8 +92,8 @@ pub(super) fn head(
     last: u32,
 ) -> Result<Head, Refusal> {
     let complete = mapping.complete();
-    if complete.is_some() {
-        check_rows(grid, mapping.header_row)?;
+    if let Some(mapping) = &complete {
+        check_rows(grid, mapping)?;
     }
     let mut titles = of(grid, mapping.header_row);
     while titles.len() < grid.width() as usize {
@@ -81,7 +108,7 @@ pub(super) fn head(
         titles,
         lines: first.chain(others.map(|l| (l.number, l.texts()))).collect(),
         rows: complete.map_or_else(Vec::new, |mapping| {
-            rows::below(grid, &mapping, currency)
+            rows::of_lines(grid, &mapping, currency)
                 .take_while(|r| r.line <= last)
                 .collect()
         }),
@@ -89,9 +116,8 @@ pub(super) fn head(
 }
 
 /// The limit that reading them all has.
-fn check_rows(grid: &Grid, header_row: u32) -> Result<(), Refusal> {
-    let below = grid.lines.iter().filter(|l| l.number > header_row);
-    match below.count() > MAX_ROWS as usize {
+fn check_rows(grid: &Grid, mapping: &Mapping) -> Result<(), Refusal> {
+    match rows::lines(grid, mapping).count() > MAX_ROWS as usize {
         true => Err(Refusal::TooManyRows),
         false => Ok(()),
     }
@@ -132,7 +158,7 @@ fn has_titles_where_it_says(grid: &Grid, mapping: &Mapping) -> bool {
 
 /// What of `mapping` doesn't suit these lines.
 pub(super) fn misfit(grid: &Grid, mapping: &Mapping) -> Result<Option<Misfit>, Refusal> {
-    check_rows(grid, mapping.header_row)?;
+    check_rows(grid, mapping)?;
     let width = grid.width();
     if let Some(column) = mapping.columns().find(|c| *c >= width) {
         return Ok(Some(Misfit::Column(column)));

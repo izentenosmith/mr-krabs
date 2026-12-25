@@ -292,8 +292,9 @@ pub struct StatementRow {
     pub installment: Option<(u8, u8)>,
     pub balance: Option<Money>,
     pub issues: Vec<CellIssue>,
-    /// After the last line with a readable date (DEC-519).
-    pub is_closing_line: bool,
+    /// It arrives set to be skipped: after the last line with a readable date (DEC-519), or above
+    /// the titles with a date and an amount (DEC-543).
+    pub is_skipped: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]

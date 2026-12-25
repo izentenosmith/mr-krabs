@@ -143,7 +143,7 @@ pub fn assert_two_movements(file: &[u8]) {
         installment: None,
         category: None,
         issues: Vec::new(),
-        is_closing_line: false,
+        is_skipped: false,
     };
     assert_eq!(
         seen(&statement),

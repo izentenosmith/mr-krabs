@@ -114,7 +114,7 @@ pub struct Row {
     pub category: Option<String>,
     /// Each reason once, in a fixed order.
     pub issues: Vec<String>,
-    pub is_closing_line: bool,
+    pub is_skipped: bool,
 }
 
 fn reasons(issues: impl Iterator<Item = String>) -> Vec<String> {
@@ -140,7 +140,7 @@ pub fn wanted(rows: &[ExpectedRow]) -> Vec<Row> {
             installment: r.installment.map(|i| (i.number, i.of)),
             category: r.category.clone(),
             issues: reasons(r.issues.iter().map(|i| format!("{i:?}"))),
-            is_closing_line: r.is_skipped,
+            is_skipped: r.is_skipped,
         })
         .collect()
 }
@@ -165,7 +165,7 @@ pub fn seen(statement: &Statement) -> Vec<Row> {
             installment: r.installment,
             category: r.category.clone(),
             issues: reasons(r.issues.iter().map(|i| format!("{:?}", i.code))),
-            is_closing_line: r.is_closing_line,
+            is_skipped: r.is_skipped,
         })
         .collect()
 }

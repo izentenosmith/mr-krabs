@@ -1,21 +1,19 @@
 //! How a statement seems to be written: what its titles mean, and what its columns hold. No bank is
 //! known here (DEC-501 Q2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use mrk_domain::category::normalize_name;
 
 use super::cells;
 use super::grid::{Cell, Grid, Line};
+use super::titles::{LONGEST_TITLE, Titles};
 use super::{DateFormat, MAX_ROWS, MappingDraft};
 
 /// How many lines the column of dates is told from.
 const SAMPLE: usize = 1_000;
 /// A longer text is a section of the statement, not a category.
 const LONGEST_CATEGORY: usize = 40;
-
-/// A longer text isn't looked at, whatever it says: one text may be in many cells.
-const LONGEST_TITLE: usize = 100;
 
 const DATE_FORMATS: [DateFormat; 3] = [
     DateFormat::DayMonthYear,
@@ -75,11 +73,16 @@ fn meaning(cell: &Cell) -> Option<Meaning> {
 /// no lines.
 pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
     grid.lines.first()?;
-    let date = date_column(&grid.lines);
-    let titles = title_line(&grid.lines, date);
-    let titles = titles.map(|titles| first_section(&grid.lines[..=titles], date).unwrap_or(titles));
-    let table = Table::below(&grid.lines, titles, date);
-    let date = date.or_else(|| table.the(Meaning::Date));
+    let mut date = date_column(&grid.lines);
+    let mut table = Table::of(&grid.lines, date);
+    // The column titled as the date is the date, even when another has more of them.
+    let titled = table
+        .the(Meaning::Date)
+        .filter(|c| table.has_something(&grid.lines, *c));
+    if titled.is_some() && titled != date {
+        date = titled;
+        table = Table::of(&grid.lines, date);
+    }
     let suited = |meaning, suits: fn(&Column) -> bool| {
         let column = table.the(meaning);
         column.filter(|c| suits(&table.column(*c)))
@@ -88,7 +91,7 @@ pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
         sheet: None,
         encoding: None,
         delimiter: None,
-        header_row: titles.map_or(0, |titles| grid.lines[titles].number),
+        header_row: table.place.map_or(0, |place| grid.lines[place].number),
         date,
         date_format: date.and_then(|date| table.date_format(date)),
         description: table.description(date, grid.width()),
@@ -100,40 +103,19 @@ pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
     })
 }
 
-/// The first titles above the last of these lines that belong to its table too, in a section of
-/// their own: they say the same over the dates, and some line below them has a text and an amount.
-/// What is above the titles isn't read, so its lines would be lost.
-fn first_section(lines: &[Line], date: Option<u32>) -> Option<usize> {
-    let (titles, above) = lines.split_last()?;
-    let over_dates = |line: &Line| {
-        let text = line.cell(date?)?.text();
-        (text.len() <= LONGEST_TITLE).then(|| normalize_name(&text))
-    };
-    let wanted = over_dates(titles)?;
-    let is_text = |(column, cell): (u32, &Cell)| Some(column) != date && is_words(cell);
-    let mut section = None;
-    for (place, line) in above.iter().enumerate() {
-        if is_like_titles(line, date) {
-            section = (over_dates(line).as_ref() == Some(&wanted)).then_some(place);
-        } else if section.is_some() && has_amount(line) && line.cells().any(is_text) {
-            return section;
-        }
-    }
-    None
-}
-
-fn is_words(cell: &Cell) -> bool {
+pub(super) fn is_words(cell: &Cell) -> bool {
     matches!(cell, Cell::Text(_)) && !is_amount(cell) && !is_date(Some(cell))
 }
 
-/// Three cells or more, all of them texts, with something over the dates that is none. A movement
-/// has an amount, even one that can't be read otherwise; a heading has fewer cells.
+/// [`are_texts`], with something over the dates that is none.
 pub(super) fn is_like_titles(line: &Line, date: Option<u32>) -> bool {
-    line.cells().count() > 2
-        && date.is_none_or(|date| line.cell(date).is_some_and(|c| !is_date(Some(c))))
-        && line
-            .cells()
-            .all(|(_, cell)| matches!(cell, Cell::Text(_)) && !is_amount(cell))
+    date.is_none_or(|date| line.cell(date).is_some_and(|c| !is_date(Some(c)))) && are_texts(line)
+}
+
+/// Three cells or more, all of them texts and none an amount or a date. A movement has an amount,
+/// even one that can't be read otherwise; a heading has fewer cells.
+pub(super) fn are_texts(line: &Line) -> bool {
+    line.cells().count() > 2 && line.cells().all(|(_, cell)| is_words(cell))
 }
 
 /// Whether some line has a date and a number, beside a description.
@@ -178,34 +160,46 @@ fn known_titles(line: &Line) -> usize {
     line.cells().filter(|(_, c)| meaning(c).is_some()).count()
 }
 
-/// The place of the line with known titles that has the most movements below it, up to the next
-/// one: a summary has its own, and a date too. On a tie, the one with the most known titles, and
-/// the last of them. Without any, titles that nobody knows are right above the first movement.
+/// The place of the titles with the most movements below them, up to other ones: a summary has its
+/// own, and a date too. The same titles again add to the first, as in another page. On a tie, those
+/// with the most known titles, and the last of them. Titles that nobody knows count only right
+/// above the first movement: among the movements, a line of texts is one that can't be read.
 fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
-    // The movements below each, its known titles and its place.
-    let mut known: Vec<(usize, usize, usize)> = Vec::new();
-    for (place, line) in lines.iter().enumerate() {
-        if is_movement(line, date) {
-            if let Some((movements, ..)) = known.last_mut() {
-                *movements += 1;
-            }
-        } else if known_titles(line) > 1 && is_like_titles(line, date) {
-            known.push((0, known_titles(line), place));
-        }
-    }
-    if let Some((.., place)) = known.into_iter().max() {
-        return Some(place);
-    }
     // A heading may have a date too, such as the day it was printed, but no amount.
     let first = lines.iter().position(|l| is_movement(l, date));
     let dated = |line: &Line| date.is_some_and(|c| is_date(line.cell(c)));
     let first = first.or_else(|| lines.iter().position(dated));
-    let above = first.unwrap_or(lines.len()).checked_sub(1)?;
-    is_like_titles(&lines[above], date).then_some(above)
+    let above_first = first.unwrap_or(lines.len()).checked_sub(1);
+    // By what they say: the movements below them, their known titles and their first place.
+    let mut titles = HashMap::<u64, (usize, usize, usize)>::new();
+    let mut current = None;
+    for (place, line) in lines.iter().enumerate() {
+        if is_movement(line, date) {
+            if let Some(found) = current.and_then(|key| titles.get_mut(&key)) {
+                found.0 += 1;
+            }
+            continue;
+        }
+        let known = known_titles(line);
+        if (known > 0 || Some(place) == above_first) && is_like_titles(line, date) {
+            let key = Titles::key_of(line);
+            titles.entry(key).or_insert((0, known, place));
+            current = Some(key);
+        } else if are_texts(line) && date.is_some_and(|c| line.cell(c).is_none()) {
+            // Another table without a title over its dates, or the second line of these titles.
+            current = current.filter(|key| titles.get(key).is_some_and(|found| found.0 == 0));
+        }
+    }
+    let (.., place) = titles.into_values().max()?;
+    // An earlier section may have the same titles and no date that can be read.
+    let same = Titles::of_line(&lines[place]);
+    lines.iter().position(|line| same.are_in(line))
 }
 
 /// What each title means, and the lines below them that have a date.
 struct Table<'a> {
+    /// Where the titles are; `None` when there are none.
+    place: Option<usize>,
     /// `None` when there are none.
     titles: Option<Vec<(u32, Option<Meaning>)>>,
     movements: Vec<&'a Line>,
@@ -237,15 +231,23 @@ impl Column<'_> {
 }
 
 impl<'a> Table<'a> {
-    /// The one with its titles in that place, or without any.
-    fn below(lines: &'a [Line], titles: Option<usize>, date: Option<u32>) -> Self {
+    /// The one with the most movements in these lines, by the column of their dates.
+    fn of(lines: &'a [Line], date: Option<u32>) -> Self {
+        let place = title_line(lines, date);
         let has_date = |line: &&Line| date.is_some_and(|c| is_date(line.cell(c)));
-        let below = lines[titles.map_or(0, |titles| titles + 1)..].iter();
+        let below = lines[place.map_or(0, |place| place + 1)..].iter();
         let meanings = |line: &Line| line.cells().map(|(c, cell)| (c, meaning(cell))).collect();
         Self {
-            titles: titles.map(|titles| meanings(&lines[titles])),
+            place,
+            titles: place.map(|place| meanings(&lines[place])),
             movements: below.filter(has_date).take(MAX_ROWS as usize).collect(),
         }
+    }
+
+    /// Whether some line below the titles has something in a column.
+    fn has_something(&self, lines: &[Line], column: u32) -> bool {
+        let below = self.place.map_or(0, |place| place + 1);
+        lines[below..].iter().any(|l| l.cell(column).is_some())
     }
 
     /// The only column whose title means this.

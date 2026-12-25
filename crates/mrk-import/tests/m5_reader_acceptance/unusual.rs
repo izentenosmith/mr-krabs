@@ -223,7 +223,7 @@ fn ac13_a_date_cell_that_holds_nothing_is_no_date() {
         let read = read(&file, "xlsx", &mapping, Currency::CLP).unwrap();
         let last = &read.rows[1];
         assert_eq!(
-            (last.date.is_some(), last.is_closing_line),
+            (last.date.is_some(), last.is_skipped),
             (is_date, !is_date),
             "{value}"
         );

@@ -52,7 +52,7 @@ Imported files are untrusted input.
 | Quoted text in a CSV | One that holds a line break and, on a later line, a date of its own beside the separator is read as separate lines, which show as bad rows. Read whole, a stray quote could take a transaction with it unseen |
 | Refused | Damaged, password-protected, over a limit, from an Excel older than 97, with content that does not match the file type, that is not a list of movements, without a date that can be read, or without movements. A sheet that can't be read doesn't refuse a file whose movements are in another; without movements in another, its reason is given |
 | Bad rows | Marked; each is fixed or skipped before Commit |
-| Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. A last movement whose date can't be read arrives skipped too. A file with closing lines and no movements is refused as having no rows (DEC-519) |
+| Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. A last movement whose date can't be read arrives skipped too. The rows of another table never do (DEC-543). A file with closing lines and no movements is refused as having no rows (DEC-519) |
 | What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history and undo need |
 | Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
 
@@ -61,10 +61,21 @@ Imported files are untrusted input.
 For a file that no saved format recognises, the reader suggests the date, description, cuota, category and balance. It never suggests the amount or its sign, cargo and abono included: the user chooses them once, since the format is saved *(DEC-541)*. The rows, and the limit of 20,000, come after that choice.
 
 - **Date format:** suggested when one reads more of the file's dates than any other. When two read as many and differ in some date, such as `11/05/2026`, it is left empty and the user chooses. Dates that Excel holds as dates never ask.
-- **Titles:** the ones with the most movements below them, so a summary with its own titles and a date doesn't take their place. If an earlier section has the same title over its dates and lines with a text and an amount, its titles are used instead, so a section whose dates can't be read shows as bad rows.
-- **Another table in the file:** below the titles, a line of three or more texts without an amount or a date is taken as the titles of another table. Every row after it is bad, "Esta fila parece ser de otra tabla.", and its amount and balance aren't read, until the file's own titles come again. This holds for saved formats too.
+- **Date:** the column titled `Fecha` or `Date` when it has something in it; otherwise the one with the most dates.
+- **Titles:** the ones with the most movements below them, so a summary with its own titles and a date doesn't take their place. The same titles again, as in another page, count together, and the first of them are used, so a first section whose dates can't be read shows as bad rows.
 
-Known limits: a second table with fewer than three titles, or with a number or a date in its titles, isn't noticed. A line without a readable date or an amount but with three texts is taken for titles, so the rows after it are bad too. What is above the titles isn't read, and shows only under "Archivo".
+How the lines around the movements are read, with a saved format too *(DEC-541, DEC-543)*:
+
+- **Another table below the titles:** a line of three or more texts without an amount or a date is taken as the titles of another table. Every row after it is bad, "Esta fila parece ser de otra tabla.", and its amount and balance aren't read, until the file's own titles come again. These rows never arrive skipped, and with any of them the closing balance is empty. With nothing over the dates and right below the file's titles, that line is their second line instead.
+- **Above the titles:** a line with a date and an amount in the columns read is a row that arrives set to skip, like a closing line, and the user can bring it back. So is one with a description and an amount below other titles, whatever its date. With any of them the closing balance is empty. Everything else above the titles shows only under "Archivo".
+
+Known limits:
+
+- **Small tables:** a second table with fewer than three titles, or with a number or a date in its titles, isn't noticed.
+- **A line of texts:** one without a readable date or an amount but with three texts is taken for titles, so the rows after it are bad too.
+- **Another currency with the same titles:** `Fecha;Descripción;Monto`, the heading "Movimientos internacionales" and the same titles again are read as one table, so 45 dollars read as 45 pesos. The heading and the titles show as bad rows just above *(accepted, DEC-543)*.
+- **Another bank with the same titles:** a saved format is offered for its file, and if that bank writes charges with the opposite sign, they read reversed *(accepted, DEC-543)*.
+- **Dates that Excel changed:** opening a file with the month first in an Excel with the day first turns some dates into others. The file no longer says so.
 
 ## Matching
 
