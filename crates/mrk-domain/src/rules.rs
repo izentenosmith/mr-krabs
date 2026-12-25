@@ -279,12 +279,56 @@ const MONTHS: [&str; 42] = [
 ];
 /// What may come between a month and its number.
 const OF: [&str; 2] = ["de", "del"];
+/// What a bank writes on any movement, and the words that join it to the rest, in Spanish and
+/// English: a text of only these would fit them all (N-536). Listed in docs/06.
+const BANK_WORDS: [&str; 40] = [
+    "compra",
+    "compras",
+    "pago",
+    "pagos",
+    "transferencia",
+    "transferencias",
+    "transf",
+    "traspaso",
+    "giro",
+    "giros",
+    "abono",
+    "abonos",
+    "cargo",
+    "cargos",
+    "deposito",
+    "debito",
+    "credito",
+    "automatico",
+    "tarjeta",
+    "cuenta",
+    "pac",
+    "pat",
+    "con",
+    "por",
+    "del",
+    "para",
+    "purchase",
+    "payment",
+    "transfer",
+    "withdrawal",
+    "deposit",
+    "debit",
+    "credit",
+    "charge",
+    "automatic",
+    "card",
+    "account",
+    "from",
+    "for",
+    "the",
+];
 /// Letters a word needs for a text to tell a movement from the others.
 const WORD_LETTERS: usize = 3;
 
 /// The text "Crear regla" starts from: the longest stretch of the description without numbers
-/// or the months beside them, so that "contains" it still finds the description. The whole description when no
-/// stretch has a word of three letters.
+/// or the months beside them, so that "contains" it still finds the description. The whole
+/// description when no stretch has a word of three letters that isn't one of the bank's.
 pub fn proposal_text(description: &str) -> String {
     let whole = description.trim();
     let words: Vec<&str> = whole.split_inclusive(char::is_whitespace).collect();
@@ -323,7 +367,11 @@ pub fn proposal_text(description: &str) -> String {
     if !longest.is_empty() { longest } else { whole }.to_owned()
 }
 
+/// Whether a text has a word that can tell a movement from the others.
 fn is_telling(text: &str) -> bool {
-    text.split_whitespace()
-        .any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= WORD_LETTERS)
+    text.split_whitespace().any(|w| {
+        let word = description_key(w.trim_matches(|c: char| !c.is_alphanumeric()));
+        w.chars().filter(|c| c.is_alphabetic()).count() >= WORD_LETTERS
+            && !BANK_WORDS.contains(&word.as_str())
+    })
 }

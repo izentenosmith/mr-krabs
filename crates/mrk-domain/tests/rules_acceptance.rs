@@ -281,6 +281,26 @@ fn c17_the_proposed_text_leaves_out_months_and_lone_letters() {
     }
 }
 
+/// N-536: "COMPRA" alone would make a rule for every purchase.
+#[test]
+fn c17_the_proposed_text_is_never_only_words_of_the_bank() {
+    for (description, proposed) in [
+        ("COMPRA 1234 LIDER", "LIDER"),
+        ("TRANSFERENCIA 12345678 JUAN PEREZ", "JUAN PEREZ"),
+        ("Débito automático 123 VTR", "VTR"),
+        ("PAGO CON TARJETA 1234 ENEL", "ENEL"),
+        ("CARD PURCHASE 1234 IKEA", "IKEA"),
+        // Beside another word they stay.
+        ("COMPRA LIDER 1234", "COMPRA LIDER"),
+        ("COMPRAVENTA 1234 SUR", "COMPRAVENTA"),
+        // Nothing else is left.
+        ("COMPRA 7ELEVEN", "COMPRA 7ELEVEN"),
+        ("TRANSFERENCIA A 12345678", "TRANSFERENCIA A 12345678"),
+    ] {
+        assert_eq!(proposal_text(description), proposed, "{description}");
+    }
+}
+
 #[test]
 fn c10_a_text_with_nothing_to_compare_matches_nothing() {
     for op in [TextOp::Contains, TextOp::StartsWith, TextOp::Is] {
