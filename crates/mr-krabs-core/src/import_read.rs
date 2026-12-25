@@ -217,14 +217,16 @@ impl ImportFile {
         }
         let (columns, spent) = (mapping_of(mapping), &mut Spent::default());
         // A movement's texts would be kept as titles, and shared with the format.
+        let field_of = |column| {
+            let mut fields = columns_of(mapping).into_iter();
+            let field = fields.find(|(_, c)| *c == column).map(|(field, _)| field);
+            field.unwrap_or("mapping")
+        };
         match self.source.misfit(&columns, spent).map_err(refused)? {
             None => {}
             Some(Misfit::HeaderRow) => return refuse("mapping.headerRow", "invalid"),
-            Some(Misfit::Column(column)) => {
-                let mut fields = columns_of(mapping).into_iter();
-                let field = fields.find(|(_, c)| *c == column).map(|(field, _)| field);
-                return refuse(field.unwrap_or("mapping"), "notFound");
-            }
+            Some(Misfit::Column(column)) => return refuse(field_of(column), "notFound"),
+            Some(Misfit::Unread(column)) => return refuse(field_of(column), "invalid"),
         }
         let titles = self.source.titles(&columns, spent).map_err(refused)?;
         let stored = Stored {
@@ -251,21 +253,9 @@ impl App {
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no format {id}")))
     }
 
-    /// The format with this name that can't be read back. No list shows it, so a new one takes its
-    /// place: two live ones can't have one name.
-    pub(crate) fn unreadable_profile(
-        &self,
-        name: &str,
-    ) -> Result<Option<ImportProfileRow>, ApiError> {
-        let key = normalize_name(name);
-        let rows = self.store.import_profiles()?;
-        Ok(rows.into_iter().find(|p| {
-            p.parser_kind == "mapping" && normalize_name(&p.name) == key && stored(p).is_none()
-        }))
-    }
-
     /// `saved`, or a new one, with this name and scope. No two live ones have the same name,
-    /// whatever its case, accents and spaces.
+    /// whatever its case, accents and spaces, not even one that can't be read back: a later version
+    /// of the app may have saved it.
     pub(crate) fn new_profile(
         &self,
         f: &mut Fields,

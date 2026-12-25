@@ -22,7 +22,7 @@ use crate::import_read::{
     ImportFile, check_mapping, draft_dto, draft_of, open_import_file, stored_mapping,
 };
 use crate::support::{Fields, check_id, command, field_error, from_wire};
-use crate::{ApiError, App, ErrorCode, ImportControl};
+use crate::{ApiError, App, ErrorCode, ImportControl, ImportRun};
 
 /// How many lines the preview shows after the titles (DEC-534).
 const PREVIEW_LINES: u32 = 20;
@@ -159,32 +159,35 @@ impl App {
     pub fn import_detect(&self, input: ImportDetectInput) -> Result<ImportDetectDto, ApiError> {
         command("import_detect", || {
             let run = self.imports.begin(ImportStep::Reading, None);
-            let file = open_import_file(&input.path);
-            // Before its reason: a cancel that was accepted ends as one.
-            run.advance(0)?;
-            let file = file?;
-            // Without a date anywhere, no columns would give a row.
-            let suggested = file.suggest().filter(|s| s.date.is_some());
-            let mapping = suggested.ok_or_else(|| file.without_dates())?;
-            let currency = self.household_currency()?;
-            if let Some(complete) = mapping.complete() {
-                file.read(&complete, currency, &run)?;
-            }
-            let preview = preview_dto(preview_of(&file, &mapping, currency)?);
-            let profiles = self.formats_that_fit(&file)?;
-            let open_batch_id = self.store.open_import_of(file.sha256())?;
+            let detected = self.detect(&input.path, &run);
+            // Before any reason: a cancel that was accepted ends as one.
             run.finish()?;
-            Ok(ImportDetectDto {
-                file_name: file.file_name().to_owned(),
-                kind: ImportKind::Statement,
-                format: file.format(),
-                sheets: file.sheets().to_vec(),
-                mapping: Some(draft_dto(file.format(), mapping)),
-                preview,
-                profiles,
-                year: None,
-                open_batch_id,
-            })
+            detected
+        })
+    }
+
+    fn detect(&self, path: &str, run: &ImportRun) -> Result<ImportDetectDto, ApiError> {
+        let file = open_import_file(path)?;
+        // Without a date anywhere, no columns would give a row.
+        let suggested = file.suggest().filter(|s| s.date.is_some());
+        let mapping = suggested.ok_or_else(|| file.without_dates())?;
+        let currency = self.household_currency()?;
+        if let Some(complete) = mapping.complete() {
+            file.read(&complete, currency, run)?;
+        }
+        let preview = preview_dto(preview_of(&file, &mapping, currency)?);
+        let profiles = self.formats_that_fit(&file)?;
+        let open_batch_id = self.store.open_import_of(file.sha256())?;
+        Ok(ImportDetectDto {
+            file_name: file.file_name().to_owned(),
+            kind: ImportKind::Statement,
+            format: file.format(),
+            sheets: file.sheets().to_vec(),
+            mapping: Some(draft_dto(file.format(), mapping)),
+            preview,
+            profiles,
+            year: None,
+            open_batch_id,
         })
     }
 
@@ -239,7 +242,7 @@ impl App {
         command("import_profile_save", || {
             let saved = match &input.id {
                 Some(id) => Some(self.live_profile(id)?),
-                None => self.unreadable_profile(&input.name)?,
+                None => None,
             };
             let mut f = Fields::default();
             let is_new = saved.is_none();

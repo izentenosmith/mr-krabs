@@ -1,11 +1,13 @@
 //! Saved import formats (docs/03 "import_profile") and what their imports say of them. What a
 //! format holds is core's: here it is text.
 
+use std::fmt;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store, Visibility, Write};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ImportProfileRow {
     pub id: String,
     pub name: String,
@@ -16,6 +18,15 @@ pub struct ImportProfileRow {
     pub mapping_json: Option<String>,
     /// `household` or `device`.
     pub scope: String,
+}
+
+/// Its name and titles come from a file.
+impl fmt::Debug for ImportProfileRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportProfileRow")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ImportProfileRow {
@@ -141,5 +152,23 @@ impl Write<'_> {
             p.log_visibility(),
             &[("deleted", &1)],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_format_shows_only_its_id() {
+        let row = ImportProfileRow {
+            id: "p1".into(),
+            name: "Cuenta Ficticia".into(),
+            format: "csv".into(),
+            parser_kind: "mapping".into(),
+            mapping_json: Some("{\"titles\":[\"Fecha\"]}".into()),
+            scope: "device".into(),
+        };
+        assert_eq!(format!("{row:?}"), "ImportProfileRow { id: \"p1\", .. }");
     }
 }

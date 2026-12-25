@@ -479,17 +479,6 @@ fn ac29_a_format_is_created_edited_and_kept() {
     );
     assert_eq!(formats(&env.detect(&xls)), [card]);
 
-    // One that can't be read back is not listed, and a new one takes its name.
-    env.saved("Dañado", "device", &csv);
-    env.run("UPDATE import_profile SET mapping_json = '{' WHERE name = 'Dañado'");
-    assert_eq!(listed(&mut env).len(), 2);
-    let input = json!({ "name": "DAÑADO", "scope": "device" });
-    let e = env.save(input).unwrap_err();
-    assert_eq!(e.fields.unwrap()["mapping"], "errors.field.required");
-    let mended = env.saved("DAÑADO", "device", &csv);
-    assert_eq!(listed(&mut env).len(), 3);
-    env.ok("import_profile_delete", json!({ "id": mended }));
-
     // Other columns, with the file they are for.
     let other = env.write("otro.csv", SMALL.replace("Detalle", "Glosa").as_bytes());
     let mut mapping = small_mapping();
@@ -500,6 +489,33 @@ fn ac29_a_format_is_created_edited_and_kept() {
     assert_eq!(listed(&mut env)[0]["mapping"], mapping);
     assert_eq!(formats(&env.detect(&other)), [account]);
     assert_eq!(formats(&env.detect(&csv)), [""; 0]);
+}
+
+/// Such as one that a later version of the app saved on the other Mac.
+#[test]
+fn ac29_a_format_that_cannot_be_read_back_is_left_as_it_is() {
+    let mut env = Env::new("unreadable");
+    let path = env.write("nov.csv", SMALL.as_bytes());
+    let id = env.saved("Tarjeta", "device", &path);
+    let category =
+        env.lines("SELECT id FROM category WHERE deleted = 0 ORDER BY id LIMIT 1")[0].clone();
+    env.run(&format!(
+        "UPDATE import_profile SET mapping_json =
+             json_set(mapping_json, '$.mapping.newerColumn', 7) WHERE id = '{id}';
+         INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,category_id,hlc,hlc_device)
+             VALUES ('m','{id}','super','Súper','{category}',1,'a')"
+    ));
+    assert_eq!(env.ok("import_profile_list", json!({})), json!([]));
+    assert_eq!(formats(&env.detect(&path)), [""; 0]);
+    let row = "SELECT id || scope || mapping_json || deleted FROM import_profile UNION ALL
+               SELECT id || profile_id || deleted FROM import_category_mapping";
+    let before = (env.lines(row), env.writes());
+    let input = json!({ "name": "TARJETA", "scope": "household",
+                        "mapping": small_mapping(), "path": path });
+    let e = env.save(input).unwrap_err();
+    assert_eq!(e.fields.unwrap()["name"], "errors.field.duplicate");
+    assert_eq!((env.lines(row), env.writes()), before);
+    env.saved("Otra", "household", &path);
 }
 
 #[test]
@@ -569,6 +585,12 @@ fn ac30_a_format_that_does_not_hold_is_refused_on_its_field() {
         (
             with("/mapping/headerRow", json!(0)),
             "mapping.headerRow",
+            "invalid",
+        ),
+        // Nothing in them is a date, or an amount.
+        (
+            with("/mapping/dateFormat", json!("yyyy-mm-dd")),
+            "mapping.dateColumn",
             "invalid",
         ),
         (
@@ -643,13 +665,19 @@ fn ac31_deleting_a_format_takes_its_names_and_leaves_its_imports() {
          INSERT INTO import_batch (id,profile_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
              VALUES ('b','{mac}','x.csv','00','mapping','committed','2026-12-01T10:00:00Z',0,'');"
     ));
-    // All of it or nothing.
+    // All of it or nothing: the names go first, and then the format can't.
+    let names = "SELECT id FROM import_category_mapping WHERE deleted = 0 ORDER BY id";
     let before = env.writes();
-    env.run("ALTER TABLE import_category_mapping RENAME TO elsewhere");
+    env.run(&format!(
+        "CREATE UNIQUE INDEX stuck ON import_profile (deleted) WHERE id = '{mac}' OR id = 'x';
+         INSERT INTO import_profile (id,name,format,parser_kind,mapping_json,scope,deleted,hlc,hlc_device)
+             VALUES ('x','x','csv','mapping','{{}}','device',1,0,'')"
+    ));
     env.call("import_profile_delete", json!({ "id": mac }))
         .unwrap_err();
-    env.run("ALTER TABLE elsewhere RENAME TO import_category_mapping");
+    env.run("DROP INDEX stuck; DELETE FROM import_profile WHERE id = 'x'");
     assert_eq!(env.writes(), before);
+    assert_eq!(env.lines(names), ["mh", "mm"]);
     assert_eq!(formats(&env.detect(&path)).len(), 2);
     env.ok("import_profile_delete", json!({ "id": mac }));
     let left = env.ok("import_profile_list", json!({}));
@@ -658,15 +686,22 @@ fn ac31_deleting_a_format_takes_its_names_and_leaves_its_imports() {
         std::slice::from_ref(&home)
     );
     assert_eq!(formats(&env.detect(&path)), std::slice::from_ref(&home));
-    let names = "SELECT id FROM import_category_mapping WHERE deleted = 0 ORDER BY id";
     assert_eq!(env.lines(names), ["mh"]);
     assert_eq!(
         env.lines("SELECT id || status || deleted FROM import_batch"),
         ["bcommitted0"]
     );
+    // An edit is logged as the scope it leaves.
+    for (scope, visibility) in [("device", "private"), ("household", "household")] {
+        let input = json!({ "id": home, "name": "Casa", "scope": scope });
+        env.save(input).unwrap();
+        let last = logged(&env, 0).pop().unwrap();
+        assert_eq!(last, format!("import_profile|{home}|upsert|{visibility}"));
+    }
     env.ok("import_profile_delete", json!({ "id": home }));
     assert_eq!(env.lines(names), [""; 0]);
     let mut deleted = logged(&env, 2);
+    deleted.retain(|entry| !entry.contains("|upsert|"));
     deleted.sort();
     let mut wanted = [
         "import_category_mapping|mh|delete|household".to_owned(),
@@ -787,6 +822,15 @@ fn ac33_a_cancelled_detection_writes_nothing() {
     let counted = counted.lock().unwrap().clone();
     assert_eq!(counted, [0, 100, 200]);
     assert_eq!(env.writes(), writes);
+    // At the last row there may be, with one more to come.
+    let stop = control.clone();
+    control.on_progress(move |p| {
+        if p.is_some_and(|p| p.done == 20_000) {
+            assert!(stop.cancel());
+        }
+    });
+    let stopped = env.call("import_detect", json!({ "input": { "path": long } }));
+    assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
     // Whatever the file is.
     let damaged = env.fixture("truncated-xls");
     let stop = control.clone();
@@ -837,6 +881,16 @@ fn ac23_the_commands_log_nothing_of_a_file() {
             env.save(same).unwrap();
             env.ok("import_profile_delete", json!({ "id": id }));
         }
+        // Refused: a movement is no title. And one that can't be read back.
+        let path = env.write("nov.csv", SMALL.as_bytes());
+        let mut mapping = small_mapping();
+        mapping["headerRow"] = json!(2);
+        let input = json!({ "name": "Formato malo", "scope": "device",
+                            "mapping": mapping, "path": path });
+        env.save(input).unwrap_err();
+        env.saved("Formato roto", "device", &path);
+        env.run("UPDATE import_profile SET mapping_json = '{' WHERE name = 'Formato roto'");
+        env.detect(&path);
         let path = env.fixture("bad-rows-csv");
         env.detect(&path);
         let path = env.fixture("truncated-xls");
@@ -863,6 +917,15 @@ fn ac23_the_commands_log_nothing_of_a_file() {
         "Ficticia",
         "Hoja1",
         "Movimientos",
+        "Fecha",
+        "Detalle",
+        "Descrip",
+        "Monto",
+        "01/11/2026",
+        "2026-11-01",
+        "-990",
+        "1500",
+        "1.500",
     ] {
         assert!(!log.contains(word), "{word}");
     }
