@@ -10,11 +10,10 @@ import { SearchSelect } from "@/components/form/SearchSelect";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/features/recurring/LockedButton";
-import { fieldMessage } from "@/lib/api-errors";
 
 import { ConditionRow, type ConditionPart } from "./ConditionRow";
 import { categoryChoices, withCurrent, type RuleNames } from "./names";
-import { formOf, namedAccounts, newCondition, refusal, toRuleInput, type ConditionForm, type RuleForm, type RuleStart } from "./ruleForm";
+import { formOf, namedAccounts, newCondition, refusal, ruleFieldMessage, toRuleInput, type ConditionForm, type RuleForm, type RuleStart } from "./ruleForm";
 
 export interface RuleDialogProps {
   start: RuleStart;
@@ -35,21 +34,6 @@ export interface RuleDialogProps {
 
 /** The select needs a value for "No cambiar": an empty one can't be searched. */
 const NO_CATEGORY = "none";
-
-/** This page's own copy for what Rust refuses; the rest is the shared field copy. */
-function ownCopy(path: string, key: string) {
-  const code = key.replace("errors.field.", "");
-  if (code === "required") {
-    if (path === "root.conditions") return "rules.error.noCondition";
-    if (path === "root.actions") return "rules.error.noResult";
-    if (/\.texts?$/.test(path)) return "rules.error.text";
-  }
-  if (code === "invalid" && path.endsWith(".text")) return "rules.error.pattern";
-  if (code === "tooMany") return path === "root.conditions" ? "rules.error.tooManyConditions" : "rules.error.tooManyValues";
-  if (code === "rangeOrder") return "rules.error.range";
-  if (code === "invalidRange") return "rules.error.dates";
-  return undefined;
-}
 
 /**
  * pages/reglas.md "Rule dialog": new, edited, or proposed by "Crear regla". It has no queries;
@@ -82,8 +66,7 @@ export function RuleDialog({
   const messageAt = (path: string) => {
     const key = getFieldState(path as Path<RuleForm>, formState).error?.message;
     if (!key) return undefined;
-    const own = ownCopy(path, key);
-    return own ? t(own) : fieldMessage(t, key);
+    return ruleFieldMessage(t, path, key);
   };
 
   // While a save is in flight nothing changes (MASTER §7.3 R4).

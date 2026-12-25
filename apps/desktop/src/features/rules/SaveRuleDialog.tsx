@@ -9,6 +9,7 @@ import { errorCopyKey } from "@/lib/api-errors";
 
 import { rulesQuery, useRewriteRule, useRuleData } from "./queries";
 import { RuleDialog, type RuleDialogProps } from "./RuleDialog";
+import { ruleFieldMessage } from "./ruleForm";
 import { useDialogWrite } from "./useActionError";
 
 export interface SaveRuleDialogProps extends Pick<RuleDialogProps, "start" | "reviewId" | "focusTitle" | "onClose" | "onCloseAutoFocus"> {
@@ -30,7 +31,7 @@ export function SaveRuleDialog({ onSaved, ...dialog }: SaveRuleDialogProps) {
   const { start, onClose } = dialog;
   const qc = useQueryClient();
   const rewrite = useRewriteRule();
-  const write = useDialogWrite();
+  const write = useDialogWrite(ruleFieldMessage);
   const save = async (input: RuleInput) => {
     if (start.type === "new") return api.rule.save(input);
     try {

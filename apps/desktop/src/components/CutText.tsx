@@ -25,7 +25,7 @@ const isCut = (el: Element) =>
 
 /**
  * A name that truncates with "…" and, when cut, shows its full text in a tooltip (MASTER §5.1,
- * DEC-247) above it:
+ * DEC-247) above it, or below it when it takes two `lines`:
  * - the pointer shows only the tooltip of the name under it; in a row with a single name, anywhere
  *   on the row counts (DEC-256);
  * - keyboard focus anywhere in its row shows one tooltip above the first cut name, listing every

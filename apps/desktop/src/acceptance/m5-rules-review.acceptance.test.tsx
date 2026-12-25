@@ -86,6 +86,22 @@ describe("links and Back", () => {
     expect(within(screen.getByRole("dialog", { name: "Nueva regla" })).getByLabelText("Nombre")).toHaveValue("Otra");
   });
 
+  it.each([
+    [{ conditions: "errors.field.required" }, "Agrega al menos una condición."],
+    [{ actions: "errors.field.required" }, "Elige al menos una cosa que cambiar."],
+    [{ conditions: "errors.field.tooMany" }, "Una regla admite hasta 20 condiciones."],
+    [{ "conditions.0.text": "errors.field.invalid" }, "La expresión no es válida."],
+  ])("F29: a late refusal of %o reads as in the dialog", async (fields, message) => {
+    const history = at("/categories", "/rules");
+    const late = deferred<never>();
+    api.rule.save.mockReturnValueOnce(late.promise);
+    save(await newRule());
+    await waitFor(() => expect(api.rule.save).toHaveBeenCalled());
+    await back(history);
+    await act(async () => late.reject(invalid(fields)));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it("F25: an apply refused as gone after leaving says so once", async () => {
     const history = at("/categories", "/rules");
     await choose("Supermercados", "Aplicar a movimientos…");

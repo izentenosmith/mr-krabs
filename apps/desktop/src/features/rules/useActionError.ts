@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { toast } from "sonner";
 import { ApiError } from "@mr-krabs/api-client";
 
@@ -26,7 +27,7 @@ export function useIsShown() {
 }
 
 /** Runs a dialog's write: refused once the dialog is gone, a toast says why, by its field if any (MASTER §7.3 R7). */
-export function useDialogWrite() {
+export function useDialogWrite(messageOf: (t: TFunction, path: string, key: string) => string | undefined = (t, _, key) => fieldMessage(t, key)) {
   const shown = useIsShown();
   const { t } = useTranslation();
   const actionError = useActionError();
@@ -36,8 +37,8 @@ export function useDialogWrite() {
     } catch (raw) {
       if (!shown.current) {
         const error = ApiError.from(raw);
-        const field = error.code === "VALIDATION" ? Object.values(error.fields ?? {})[0] : undefined;
-        if (field) toast.error(fieldMessage(t, field));
+        const field = error.code === "VALIDATION" ? Object.entries(error.fields ?? {}).find((f): f is [string, string] => !!f[1]) : undefined;
+        if (field) toast.error(messageOf(t, ...field));
         else actionError(raw);
       }
       throw raw;

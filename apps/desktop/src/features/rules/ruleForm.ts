@@ -12,8 +12,10 @@ import {
   type RuleTextOp,
   type ShareScope,
 } from "@mr-krabs/api-client";
+import type { TFunction } from "i18next";
 
 import { filled } from "@/components/form/required";
+import { fieldMessage } from "@/lib/api-errors";
 
 import { sameAmount } from "./names";
 
@@ -225,4 +227,25 @@ export function refusal(raw: unknown, input: RuleInput): { fields: [string, stri
     else unplaced = true;
   }
   return { fields, code: unplaced || fields.length === 0 ? error.code : undefined };
+}
+
+/** This page's own copy for what Rust refuses; the rest is the shared field copy. */
+function ownCopy(path: string, key: string) {
+  const code = key.replace("errors.field.", "");
+  if (code === "required") {
+    if (path === "conditions") return "rules.error.noCondition";
+    if (path === "actions") return "rules.error.noResult";
+    if (/\.texts?$/.test(path)) return "rules.error.text";
+  }
+  if (code === "invalid" && path.endsWith(".text")) return "rules.error.pattern";
+  if (code === "tooMany") return path === "conditions" ? "rules.error.tooManyConditions" : "rules.error.tooManyValues";
+  if (code === "rangeOrder") return "rules.error.range";
+  if (code === "invalidRange") return "rules.error.dates";
+  return undefined;
+}
+
+/** What a refused field of `rule_save` reads, by its wire path or the form's (`root.conditions`). */
+export function ruleFieldMessage(t: TFunction, path: string, key: string) {
+  const own = ownCopy(path.replace(/^root\./, ""), key);
+  return own ? t(own) : fieldMessage(t, key);
 }
