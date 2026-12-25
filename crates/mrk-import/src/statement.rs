@@ -36,6 +36,8 @@ pub const MAX_ROWS: u32 = 20_000;
 pub const MAX_OTHER_BYTES: u64 = 20 * 1024 * 1024;
 /// Most bytes that the library may keep of an XLSX's styles (N-535).
 pub const MAX_STYLE_BYTES: u64 = 200 * 1024 * 1024;
+/// Most shared texts of an XLSX: every cell of a full sheet with one of its own (N-536).
+pub const MAX_SHARED_TEXTS: u64 = MAX_ROWS as u64 * grid::MAX_COLUMNS as u64;
 /// Why a file with too much of something that no statement has is refused, until the reason of its
 /// own that Q-m5-reader-5 asks for.
 const OVERLOADED: Refusal = Refusal::Damaged;
@@ -116,6 +118,8 @@ pub struct Spent {
     pub cells: u64,
     /// What the library keeps of an XLSX's styles, as an upper estimate.
     pub style_bytes: u64,
+    /// Texts that an XLSX lists for its cells to share, used or not.
+    pub shared_texts: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

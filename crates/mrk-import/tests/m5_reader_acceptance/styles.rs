@@ -21,7 +21,7 @@ fn with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
     for index in 0..archive.len() {
         let mut part = archive.by_index(index).unwrap();
         let name = part.name().unwrap().into_owned();
-        if name != STYLES {
+        if parts.iter().all(|(replaced, _)| *replaced != name) && name != STYLES {
             let mut content = Vec::new();
             part.read_to_end(&mut content).unwrap();
             out.start_file(name, options).unwrap();
@@ -147,6 +147,30 @@ fn ac20_a_file_with_65_000_ordinary_styles_is_read() {
     let file = with_parts(&[(STYLES, &styles)]);
     let statement = read(&file, "xlsx", &mapping(layout), layout.currency).unwrap();
     assert_eq!(seen(&statement), expected(&account));
+}
+
+#[test]
+fn ac20_no_more_shared_texts_than_a_full_sheet_uses() {
+    assert_eq!(MAX_SHARED_TEXTS, 5_120_000);
+    let name = "xl/sharedStrings.xml";
+    let part = |count: usize| {
+        let texts = "<si/>".repeat(count);
+        format!(
+            "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">{texts}</sst>"
+        )
+    };
+    let limit = usize::try_from(MAX_SHARED_TEXTS).unwrap();
+    let styles = original_styles();
+    let with_texts = |count| with_parts(&[(STYLES, &styles), (name, &part(count))]);
+
+    let (_, spent) = open_xlsx(&with_texts(limit));
+    assert_eq!(spent.shared_texts, MAX_SHARED_TEXTS);
+    assert!(spent.cells > 0, "its sheet was read");
+
+    let (refusal, spent) = open_xlsx(&with_texts(2 * limit));
+    assert_eq!(refusal, Some(Refusal::Damaged));
+    assert_eq!((spent.shared_texts, spent.cells), (MAX_SHARED_TEXTS + 1, 0));
+    assert_eq!(open_xlsx(&with_texts(limit + 1)).0, Some(Refusal::Damaged));
 }
 
 #[test]

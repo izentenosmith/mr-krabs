@@ -12,10 +12,11 @@ use zip::ZipArchive;
 use super::grid::{Builder, Cell, Grid};
 use super::spreadsheet::{Opened, container, date, is_zip, worksheets};
 use super::{
-    DateFormat, MAX_OTHER_BYTES, MAX_STYLE_BYTES, MAX_UNPACKED_BYTES, OVERLOADED, Refusal, Spent,
-    cells,
+    DateFormat, MAX_OTHER_BYTES, MAX_SHARED_TEXTS, MAX_STYLE_BYTES, MAX_UNPACKED_BYTES, OVERLOADED,
+    Refusal, Spent, cells,
 };
 
+const SHARED_TEXTS: &[u8] = b"sharedstrings.xml";
 const BUFFER: usize = 64 * 1024;
 /// How much XML may be gone through to find the first sheet that isn't empty. Many sheets can
 /// be the same large part.
@@ -111,6 +112,10 @@ fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
             let part = archive.by_index(index).map_err(damaged)?;
             count_styles(BufReader::new(part), spent)?;
         }
+        if name.ends_with(SHARED_TEXTS) {
+            let part = archive.by_index(index).map_err(damaged)?;
+            count_shared_texts(BufReader::new(part), spent)?;
+        }
     }
     check_others(&parts, &roots)?;
     Ok(largest)
@@ -123,7 +128,7 @@ fn check_others(parts: &[(Vec<u8>, u64)], roots: &Roots) -> Result<(), Refusal> 
         let is_sheet = name.windows(11).any(|w| w == b"worksheets/")
             && !name.ends_with(b".rels")
             && !roots.folders.contains(folder(name));
-        let is_texts = name.ends_with(b"sharedstrings.xml") && !roots.names.contains(name);
+        let is_texts = name.ends_with(SHARED_TEXTS) && !roots.names.contains(name);
         !is_sheet && !is_texts
     });
     if others.map(|(_, size)| size).sum::<u64>() > MAX_OTHER_BYTES {
@@ -210,6 +215,26 @@ fn count_styles(part: impl BufRead, spent: &mut Spent) -> Result<(), Refusal> {
                     }
                 }
                 longest = Some(longest.map_or(0, |longest: u64| longest.max(tag.len() as u64)));
+            }
+            Ok(Event::Eof) => return Ok(()),
+            Ok(_) => {}
+            Err(_) => return Err(Refusal::Damaged),
+        }
+    }
+}
+
+/// The library keeps one for each `<si>`, even an empty one.
+fn count_shared_texts(part: impl BufRead, spent: &mut Spent) -> Result<(), Refusal> {
+    let mut xml = xml_reader(part);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match xml.read_event_into(&mut buffer) {
+            Ok(Event::Start(tag)) if tag.local_name().as_ref() == "si" => {
+                spent.shared_texts += 1;
+                if spent.shared_texts > MAX_SHARED_TEXTS {
+                    return Err(OVERLOADED);
+                }
             }
             Ok(Event::Eof) => return Ok(()),
             Ok(_) => {}

@@ -5,7 +5,7 @@ use mrk_domain::recurring::Date;
 use super::{MAX_ROWS, MAX_UNPACKED_BYTES, OVERLOADED, Refusal, Spent};
 
 /// Most columns, and most characters in a cell (N-533).
-const MAX_COLUMNS: u32 = 256;
+pub(super) const MAX_COLUMNS: u32 = 256;
 const MAX_CELL_CHARS: usize = 100_000;
 /// Lines with something in them that may come before the first movement, on top of
 /// [`MAX_ROWS`]. Where the titles are isn't known yet while the lines are read.
