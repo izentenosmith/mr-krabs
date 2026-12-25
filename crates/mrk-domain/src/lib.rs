@@ -12,6 +12,7 @@ mod date;
 pub mod entry;
 pub mod fx;
 mod fx_exchange;
+pub mod import_match;
 pub mod ledger;
 pub mod recurring;
 pub mod report;

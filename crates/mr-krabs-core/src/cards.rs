@@ -945,7 +945,7 @@ impl CardBook {
 
 /// The card whose page and days an account goes by: the CLP card a linked section belongs
 /// to, else the account itself.
-fn card_owner<'a>(card: &'a AccountRow, accounts: &'a [AccountRow]) -> &'a AccountRow {
+pub(crate) fn card_owner<'a>(card: &'a AccountRow, accounts: &'a [AccountRow]) -> &'a AccountRow {
     accounts
         .iter()
         .find(|a| a.linked_account_id.as_deref() == Some(card.id.as_str()))
@@ -953,7 +953,7 @@ fn card_owner<'a>(card: &'a AccountRow, accounts: &'a [AccountRow]) -> &'a Accou
 }
 
 /// A card's statement and due days, if both are set.
-fn days_of(owner: &AccountRow) -> Result<Option<CardDays>, ApiError> {
+pub(crate) fn days_of(owner: &AccountRow) -> Result<Option<CardDays>, ApiError> {
     match (owner.statement_day, owner.due_day) {
         (Some(s), Some(d)) => Ok(Some(CardDays::new(s, d).map_err(ApiError::internal)?)),
         _ => Ok(None),
