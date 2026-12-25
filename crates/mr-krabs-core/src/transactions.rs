@@ -901,12 +901,11 @@ impl App {
     /// account, otherwise household.
     pub(crate) fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
         for p in postings {
-            if let Leg::Account(id) = &p.leg {
-                if let Some(a) = self.store.account(id)? {
-                    if a.log_visibility() == Visibility::Private {
-                        return Ok(Visibility::Private);
-                    }
-                }
+            if let Leg::Account(id) = &p.leg
+                && let Some(a) = self.store.account(id)?
+                && a.log_visibility() == Visibility::Private
+            {
+                return Ok(Visibility::Private);
             }
         }
         Ok(Visibility::Household)

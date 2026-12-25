@@ -634,15 +634,15 @@ impl App {
         let plan = card::installment_plan(price, input.installments, installment, &first_due_month)
             .map_err(plan_error)?;
         // A plan never owes an installment due before it was bought (F2): checked once the month is.
-        if let Some(date) = input.date {
-            if first_due_month.as_str() < date.get(..7).unwrap_or_default() {
-                return Err(field_error(
-                    ErrorCode::Validation,
-                    "firstDueMonth",
-                    "beforePurchase",
-                    "the first installment is due before the purchase",
-                ));
-            }
+        if let Some(date) = input.date
+            && first_due_month.as_str() < date.get(..7).unwrap_or_default()
+        {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "firstDueMonth",
+                "beforePurchase",
+                "the first installment is due before the purchase",
+            ));
         }
         Ok(CheckedPlan {
             card,
@@ -706,10 +706,10 @@ impl App {
             by_entry.entry(p.entry_id.clone()).or_default().push(p);
         }
         for id in &ids {
-            if let Some(legs) = by_entry.get(id) {
-                if let Some(i) = InstallmentLegs::of(legs)?.interest {
-                    return Ok(i.category_id.clone());
-                }
+            if let Some(legs) = by_entry.get(id)
+                && let Some(i) = InstallmentLegs::of(legs)?.interest
+            {
+                return Ok(i.category_id.clone());
             }
         }
         Ok(None)
