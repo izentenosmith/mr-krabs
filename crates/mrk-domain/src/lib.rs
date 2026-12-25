@@ -16,8 +16,11 @@ pub mod import_match;
 pub mod ledger;
 pub mod recurring;
 pub mod report;
+pub mod rules;
 pub mod share;
+pub mod suggest;
 pub mod upcoming;
+pub mod words;
 
 pub use balance::{BalanceRow, account_balances};
 pub use budget::{

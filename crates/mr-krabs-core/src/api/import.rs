@@ -6,7 +6,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
-use super::{BudgetScope, CategoryKind, LegStatus, MoneyDto, MoneyInput, SplitInput};
+use super::{BudgetScope, CategoryKind, LegStatus, Locale, MoneyDto, MoneyInput, SplitInput};
 
 /// `Debug` that shows only the type's name.
 macro_rules! redacted {
@@ -1238,9 +1238,14 @@ pub enum RuleActionInput {
 pub struct RuleInput {
     #[specta(optional)]
     pub id: Option<String>,
-    /// Empty or omitted: Rust names it from its first condition.
+    /// Empty or omitted: Rust names it from its first condition, or from all its "contiene" ones
+    /// when the first is one (DEC-538).
     #[specta(optional)]
     pub name: Option<String>,
+    /// The language Rust names it in: the app's now, which only this device knows. Omitted: the
+    /// household's.
+    #[specta(optional)]
+    pub language: Option<Locale>,
     pub is_enabled: bool,
     pub scope: ShareScope,
     pub conditions: Vec<RuleConditionInput>,
@@ -1396,11 +1401,11 @@ pub enum RuleProposeInput {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleProposalDto {
-    /// The description without its numbers and dates.
-    pub text: String,
+    /// One "contains" condition each, all of which must hold (DEC-537).
+    pub texts: Vec<String>,
     pub category_id: Option<String>,
     pub scope: ShareScope,
-    /// A rule already gives that category for that text.
+    /// A rule already gives that category to that row or transaction.
     pub is_covered: bool,
 }
 

@@ -57,7 +57,7 @@ Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemente
 
 M5 (Import I, DEC-501–506) adds 36 more, which C0 (`feat/m5-contract`, REQ-500) registers as contract stubs: the Import and Rules rows of the
 table below. They answer `NOT_IMPLEMENTED` until their slice lands, except `import_progress` and `import_cancel`, which work from the
-start. `tx_create` and `tx_update` take a `refund` type, built by F1: an expense category only (`VALIDATION`, `wrongKind`), never `split` or `attributedMemberId`. `tx_get` and `tx_list` answer `TxKind` `refund` for money in on an expense category, also when it was written before M5. `recurring_detect` ignores refunds. An expense that paid a recurring item and becomes a refund stops paying it, and `tx_update` moves the item's next date back to the one it paid when that is the date just before; `TxDetailDto.refundReopensDate` says so beforehand (DEC-523). A shared expense that becomes a refund stops being shared in the same `tx_update`, or is `CONFLICT` once a friend has reimbursed their share (DEC-524). `ErrorCode` gains `IMPORT_CANCELLED` and
+start, and the 13 of the Rules rows, which L1 built ([below](#rules-m5)). `tx_create` and `tx_update` take a `refund` type, built by F1: an expense category only (`VALIDATION`, `wrongKind`), never `split` or `attributedMemberId`. `tx_get` and `tx_list` answer `TxKind` `refund` for money in on an expense category, also when it was written before M5. `recurring_detect` ignores refunds. An expense that paid a recurring item and becomes a refund stops paying it, and `tx_update` moves the item's next date back to the one it paid when that is the date just before; `TxDetailDto.refundReopensDate` says so beforehand (DEC-523). A shared expense that becomes a refund stops being shared in the same `tx_update`, or is `CONFLICT` once a friend has reimbursed their share (DEC-524). `ErrorCode` gains `IMPORT_CANCELLED` and
 uses `IMPORT_PARSE`. Over HTTP they are 409 and 422. A refused file's `fields` hold `file: errors.import.<reason>`: `tooLarge`, `tooLargeUnpacked`, `tooManyRows`, `damaged`, `password`, `typeMismatch`, `oldExcel`, `noRows`, `cannotOpen`, and for the workbook `sheetsMissing` and `yearEmpty`. A bad row's issue is one of `date_unreadable`, `date_missing`, `amount_unreadable`, `amount_missing`, `both_amounts`, `formula_no_result`, `installment_unreadable`.
 
 M3 (household features, DEC-200–204) added 8 commands, first as contract stubs (REQ-200, C0)
@@ -163,8 +163,8 @@ M1/DEC-6 from C0's brief.)*
 | | `import_workbook_stage` / `import_workbook_get` / `import_workbook_update` | path, year, default account, budget scope and, read again, the review it replaces / batch / changes: rows, months, budget scope, budget choices, default account, whether the review was opened | labels, each with its part of the sheet (`part`: `income`, `expense` or `savings`), months, balances before and after, budget conflicts, categories whose planned amounts are added up (their labels, months and total), planned savings |
 | | `import_progress` / `import_cancel` | – | step, done, total, `cancellable` / whether it was cancelled. Both answer while an import holds the app |
 | **Rules** (M5) | `rule_list` / `rule_save` / `rule_move` / `rule_delete` | – / rule and, from a review, its batch / id and place / id | rules in order, a new one first; saving from a review also says how many of its rows changed |
-| | `rule_propose` | a review row or a transaction | the text, category and scope a new rule would start with, and whether a rule already covers it |
-| | `rule_apply_preview` / `rule_apply` | rule / rule, the entry ids listed and the preview's token | what would change, a token / how many `changed` and were `skipped`; refused with `CONFLICT` when the rule changed since the preview (X-505) |
+| | `rule_propose` | a review row or a transaction | the texts, category and scope a new rule would start with, and whether a rule already covers it |
+| | `rule_apply_preview` / `rule_apply` | rule / rule, the entry ids listed and the preview's token | what would change, how many are left out as reconciled or in installments, a token / `applied` with how many `changed` and were `skipped`, or `rule_changed` with nothing written when the rules changed since the preview (X-505) |
 | | `import_mapping_list` / `import_mapping_update` / `import_mapping_delete` | – / id and target / id | remembered categories, each with the side it is for and, for a workbook's, its part of the sheet |
 | | `suggestion_ignore` / `suggestion_ignored_list` / `suggestion_restore` | text and category / – / id | ignored suggestions |
 | **AI** | `ai_status` | – | `{ enabled, provider, model, reachable }` |
@@ -179,6 +179,45 @@ M1/DEC-6 from C0's brief.)*
 | | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
 | | `export_csv` | `{ path, query }` | `()` |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
+
+### Rules (M5)
+
+Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.md).
+
+- **`rule_save`** puts a new rule first and leaves an edited one in its place. Refusals name the field (`conditions`,
+  `conditions.0.from`, `actions.0.categoryId`…). Limits: 20 conditions, 50 values in an "es una de" and one of those per
+  field, 500 characters a text, 2,000 a note, 80 a name. A `matches` expression is at most 200 characters and is refused
+  when it is invalid or too large once compiled.
+- **Suspended:** a rule that names an archived category or account has `isSuspended` and isn't applied. It can still be
+  turned on or off when nothing else about it changes; any other edit must replace what is archived.
+- **`reviewId`** is for a new rule and an open review (`VALIDATION` when editing, `NOT_FOUND` for any other batch). The
+  rule is used at once on that review, in the same transaction: the category on rows that have none or a suggested one, the
+  note and the status where neither a rule nor the user set them. Rows to skip, merged ones and those already recorded take
+  nothing; a transfer takes the note and the status only. A row counts once in `reviewRowsChanged`.
+- **`rule_propose`** answers one text for each piece of the description without a number (DEC-537), each a "contiene" condition, so that together they still find that description: "COMPRA 1234 LIDER" gives "COMPRA" and "LIDER".
+  A piece without a letter is left out and equal pieces count once. When no piece could tell the movement from others, or there are more than the 20 conditions a rule takes, it answers the whole description (an empty text when there is none). The scope is "Solo en este Mac" for a personal or private account, or while a row's isn't known. It writes nothing.
+- **`rule_apply_preview`** lists only the values this rule decides and that would change, replacing what is there. Transfers,
+  settlements, reimbursements, exchanges and opening balances are left out. Transactions with any part reconciled and purchases in
+  installments that would have changed are counted, not listed.
+- **The token** is opaque. It holds the rule tried, the change log's clock and which rules were being applied. For another rule it is
+  refused (`VALIDATION` on `token`). On `rule_apply`, a listed
+  transaction stamped after that clock is skipped, as is one the rule would no longer change; if any rule was added, edited, moved, deleted, suspended or
+  brought back, or a backup from before the preview was restored, the answer is `rule_changed`. A rule that was deleted is `NOT_FOUND`. Everything is written in one transaction
+  or nothing is. Sync (M7) must look at this again: an edit made on another device can arrive with an older stamp.
+- **`import_mapping_update`** takes an expense category for a statement's name, or either kind when its side is `credits`.
+  A workbook's name keeps the kind it has: income, expense, or a savings or investment account, which must be `shared_full`
+  in a "Hogar" format. Archived targets are refused. Forgetting a name changes no transaction and no row under review.
+- **A rule saved without a name** is named from its first condition, or from all its "contiene" ones when the first is "contiene" (DEC-538), with the texts of `reglas.md` in `RuleInput.language` (the app's, which only the device knows; omitted, the household's), cut at 80 characters
+  (DEC-528). It is written once: the name does not follow a later change of language or of the account's name.
+- **What a rule's category leaves alone** when applied to saved transactions (DEC-528): income never becomes a refund, nor a
+  refund income, and a transaction that pays a recurring item keeps the item's category. A shared one does change category, and
+  its split stays. The note and the status still apply to all of them. The preview does not say which categories it left out.
+  A payment whose item was deleted after the preview is skipped.
+- **An expression** ("coincide con") keeps the spaces it starts or ends with; every other text is trimmed.
+- **Using a new rule on a review** leaves the category of a row that pays a recurring item (N-531): it takes the note and status.
+- **`suggestion_ignore`** takes the file's text, not the user's edit of it. One with no word to compare is refused (`VALIDATION`, `description`). That category is not suggested again for the same
+  text, whatever its numbers, and no second guess takes its place. It is also taken off the open review rows that had it as a
+  suggestion, in the same transaction; a category from the file, a rule or the user stays.
 
 ### Events (Rust → React)
 

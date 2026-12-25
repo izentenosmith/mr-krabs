@@ -51,6 +51,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 thiserror = "2"
+# Expressions a user writes in a rule: matching time is linear in the text, so none can hang.
+regex = "1"
 # Exact decimal FX rates (ADR-0003); std only: no serde, no float conversions used.
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 # Declared here so M1 crates share one version: UUIDv7 ids, civil dates (docs/02-architecture.md).

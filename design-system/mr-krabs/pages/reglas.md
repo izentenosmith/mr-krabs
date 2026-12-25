@@ -7,7 +7,7 @@
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,
 `rule_save`, `rule_move`, `rule_delete`, `rule_apply_preview`, `rule_apply`, `import_mapping_list`,
 `import_mapping_update`, `import_mapping_delete`, `suggestion_ignored_list`, `suggestion_restore`,
-`rule_propose` (the text, category and scope a new rule starts with, and whether a rule already covers it, N-506).
+`rule_propose` (the texts, category and scope a new rule starts with, and whether a rule already covers it, N-506).
 
 **Lens (M3):** lens-independent.
 
@@ -78,12 +78,12 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 - **Condiciones** — at least one; all must hold. Descripción: contiene, empieza con, es, es una de, coincide con (expresión
   regular). Monto: es, entre; without sign (N-500), with a currency `<select>` after the value: the app's currencies, preset to the
   currency of a Cuenta condition when there is one, else the base currency. Cuenta: es, es una de. Fecha: es, entre.
-  Text is compared ignoring case and accents, except "coincide con". "Es una de" takes values separated with Enter as
+  Text is compared ignoring case and accents, with ñ as n *(DEC-532)*, except "coincide con". "Es una de" takes values separated with Enter as
   removable chips.
 - **Entonces** — at least one of Categoría, Nota and Estado (DEC-503: no payees or tags). Estado: "No cambiar", "Liquidado",
   "Pendiente". Categoría offers both kinds under "Gastos" and "Ingresos". An expense category also fits money coming in,
   which becomes a refund; a rule with an income category does not match money going out.
-- **Nombre** — optional; empty, Rust names it from its first condition *(DEC-513)*.
+- **Nombre** — optional; empty, Rust names it from its first condition *(DEC-513)*, or from all its "contiene" ones when the first is "contiene" *(DEC-538)*, with the copy table's "default name" texts, cut at 80 characters with "…" (DEC-528).
 - **Place** — for a new rule, the dialog's footer says on its left, always in view, "Quedará primera en la lista: se usa antes que las demás."
   (`text-xs text-muted-foreground`); "Editar…" has no such line.
 - **Alcance** — "Hogar" syncs, "Solo en este Mac" does not. Preset to "Solo en este Mac" when the rule comes from a row or a
@@ -99,7 +99,7 @@ Alcance      (•) Hogar  ( ) Solo en este Mac
 ### "Crear regla"
 
 A rule is only made when the user says so (DEC-503). There are two ways in, both opening the dialog filled in with
-"Descripción contiene «{texto}»" and the category chosen; nothing is saved until Guardar.
+one "Descripción contiene «{texto}»" condition for each text and the category chosen; nothing is saved until Guardar.
 
 - **In the review:** the row menu's "Crear regla…" (importar.md). Once saved, the rule is used at once on that review's rows,
   separately for category, note and status (DEC-508): the category on rows that have none or only a suggested one, the note and the
@@ -108,8 +108,9 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
   change, and a row counts once.
 - **In Transacciones:** after saving an expense, income or refund whose category was changed, a toast says "Categoría cambiada a
   {categoría}" with "Crear regla" *(DEC-513)*. It is not an undo toast, so ⌘Z ignores it.
-  It shows only when no rule already gives that category for that text.
-- {texto} is `rule_propose`'s: the description without its numbers and dates.
+  It shows only when no rule already gives that category to that transaction.
+- The texts are `rule_propose`'s: one for each piece of the description without a number, and all must hold *(DEC-537)*. "COMPRA 1234 LIDER"
+  opens with contiene «COMPRA» and contiene «LIDER».
 
 ### Aplicar a movimientos
 
@@ -203,7 +204,11 @@ A rule is only made when the user says so (DEC-503). There are two ways in, both
 | bad dates | La primera fecha debe ser anterior. | The first date must be earlier. |
 | no condition | Agrega al menos una condición. | Add at least one condition. |
 | no result | Elige al menos una cosa que cambiar. | Choose at least one thing to change. |
-| default name | Contiene «{texto}» | Contains “{text}” |
+| default name | Contiene «{texto}» / Contiene «{texto}» y «{texto2}» / Contiene «{texto}», «{texto2}» y «{texto3}» | Contains “{text}” / Contains “{text}” and “{text2}” / Contains “{text}”, “{text2}” and “{text3}” |
+| default name, other text conditions (DEC-528) | Empieza con «{texto}» / Es «{texto}» / Coincide con «{texto}» / Es una de «{texto}», «{texto2}» | Starts with “{text}” / Is “{text}” / Matches “{text}” / Is one of “{text}”, “{text2}” |
+| default name, amount (DEC-528) | Monto {monto} / Monto de {a} a {b} | Amount {amount} / Amount from {a} to {b} |
+| default name, account (DEC-528) | Cuenta {cuenta} / Cuenta es una de {cuenta}, {cuenta2} | Account {account} / Account is one of {account}, {account2} |
+| default name, date (DEC-528) | Fecha {fecha} / Fecha del {a} al {b} | Date {date} / Date from {a} to {b} |
 | created in review | Regla creada. Se usó en {n} filas de esta revisión. | Rule created. Used on {n} rows of this review. |
 | created | Regla creada. | Rule created. |
 | category changed | Categoría cambiada a {categoría} | Category changed to {category} |

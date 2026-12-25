@@ -94,6 +94,8 @@ pub struct CategoryMergeWrite {
     pub move_budget_lines: Vec<String>,
     /// `(target line id, new amount in minor units, absorbed line id)`.
     pub sum_budget_lines: Vec<(String, i64, String)>,
+    /// Rows under review whose suggestion is, once merged, one the user turned off.
+    pub clear_suggestions: Vec<String>,
 }
 
 const CATEGORY_COLS: &str =
@@ -293,6 +295,12 @@ impl Store {
             for (id, private) in ids_where(&tx, table, column, only_here, &m.from)? {
                 set_as(visibility_of(private), &tx, table, column, &id, &m.into)?;
             }
+        }
+        for row in &m.clear_suggestions {
+            tx.execute(
+                "UPDATE import_row SET category_id = NULL, category_source = NULL WHERE id = ?1",
+                [row],
+            )?;
         }
         // The tables of an import under review and the ignored suggestions are local-only and
         // carry no sync columns: not logged.

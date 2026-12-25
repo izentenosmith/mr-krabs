@@ -2080,8 +2080,16 @@ export type RuleDto = {
 /**  Creates a rule, first in the order, or edits one in its place when `id` is given. */
 export type RuleInput = {
 	id?: string | null,
-	/**  Empty or omitted: Rust names it from its first condition. */
+	/**
+	 *  Empty or omitted: Rust names it from its first condition, or from all its "contiene" ones
+	 *  when the first is one (DEC-538).
+	 */
 	name?: string | null,
+	/**
+	 *  The language Rust names it in: the app's now, which only this device knows. Omitted: the
+	 *  household's.
+	 */
+	language?: Locale | null,
 	isEnabled: boolean,
 	scope: ShareScope,
 	conditions: RuleConditionInput[],
@@ -2100,11 +2108,11 @@ export type RuleMoveInput = {
 };
 
 export type RuleProposalDto = {
-	/**  The description without its numbers and dates. */
-	text: string,
+	/**  One "contains" condition each, all of which must hold (DEC-537). */
+	texts: string[],
 	categoryId: string | null,
 	scope: ShareScope,
-	/**  A rule already gives that category for that text. */
+	/**  A rule already gives that category to that row or transaction. */
 	isCovered: boolean,
 };
 
