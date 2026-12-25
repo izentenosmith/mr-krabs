@@ -2,11 +2,11 @@
 //! plan, through `mrk_import::statement` and the generator's files.
 
 mod hostile;
-mod known;
 mod privacy;
 mod sheets;
 mod styles;
 mod support;
+mod tables;
 mod unusual;
 mod xls;
 
@@ -355,35 +355,24 @@ fn ac13_what_follows_the_last_date_is_a_closing_line() {
 
 // --- Suggesting a mapping ------------------------------------------------------------------
 
-/// Files whose content can't tell how to read them, and why.
-const UNTELLABLE: [(&str, &str); 5] = [
-    (
-        "account-no-titles-csv",
-        "its columns have no titles (DEC-539)",
-    ),
-    ("decimals-pesos-xlsx", CONTRADICTED),
-    ("decimals-dollars-xlsx", CONTRADICTED),
-    ("decimals-pesos-xls", CONTRADICTED),
-    ("decimals-dollars-xls", CONTRADICTED),
-];
-const CONTRADICTED: &str = "some amounts were changed and their balances weren't (DEC-537)";
-
 #[test]
-fn ac14_the_suggestion_reads_every_statement() {
+fn ac14_the_suggestion_reads_every_statement_once_the_user_says_the_amount() {
     for format in [FileFormat::Csv, FileFormat::Xlsx, FileFormat::Xls] {
         for file in accepted(format) {
             let bytes = file.bytes();
             let source = open_bytes(&bytes, extension(&file), &mut Spent::default()).unwrap();
-            if let Some((name, why)) = UNTELLABLE.iter().find(|(name, _)| *name == file.name) {
-                let amount = source.suggest().unwrap().amount;
-                assert_eq!(amount, None, "{name}: {why}");
-                continue;
-            }
-            let suggested = source.suggest().and_then(|s| s.complete());
-            let suggested = suggested.unwrap_or_else(|| panic!("{}: not complete", file.name));
+            let draft = source.suggest().unwrap();
+            assert_eq!(draft.amount, None, "{}", file.name);
+            let truth = mapping(layout(&file));
+            let answered = answered(draft, truth.amount, truth.date_format).expect(file.name);
             let currency = layout(&file).currency;
-            let statement = read(&bytes, extension(&file), &suggested, currency).unwrap();
-            assert_eq!(seen(&statement), expected(&file), "{}", file.name);
+            let statement = read(&bytes, extension(&file), &answered, currency).unwrap();
+            let mut expected = expected(&file);
+            if !layout(&file).has_titles {
+                // Nothing but a title says which column is the balance.
+                expected.iter_mut().for_each(|row| row.balance = None);
+            }
+            assert_eq!(seen(&statement), expected, "{}", file.name);
         }
     }
 }
@@ -398,12 +387,8 @@ fn ac15_a_section_is_not_suggested_as_a_category() {
     let card = suggested("card-sections-xls");
     assert_eq!(card.sheet.as_deref(), Some("Hoja1"));
     assert_eq!(card.header_row, 18);
-    assert_eq!(card.date_format, DateFormat::DayMonthYear);
-    let charges = ChargeSign::Positive;
-    assert_eq!(
-        card.amount,
-        Some(AmountColumns::Single { column: 7, charges })
-    );
+    assert_eq!(card.date_format, Some(DateFormat::DayMonthYear));
+    assert_eq!(card.amount, None);
     assert_eq!(
         (card.date, card.description, card.installment, card.category),
         (Some(2), Some(3), Some(6), None)
@@ -841,7 +826,7 @@ fn ac33_a_reading_stops_when_told() {
     assert_eq!(told, 5);
 }
 
-/// The three downloads of one card, each read with its own suggestion.
+/// The three downloads of one card, each read with its own suggestion and the user's amount.
 #[test]
 fn journey_the_same_month_downloaded_in_three_formats_reads_the_same() {
     let formats: [(&str, &str); 3] = [
@@ -861,7 +846,8 @@ fn journey_the_same_month_downloaded_in_three_formats_reads_the_same() {
         ));
         let bytes = file.bytes();
         let source = open_bytes(&bytes, extension, &mut Spent::default()).unwrap();
-        let mapping = source.suggest().and_then(|s| s.complete()).unwrap();
+        let truth = mapping(layout);
+        let mapping = answered(source.suggest().unwrap(), truth.amount, truth.date_format).unwrap();
         let statement = read(&bytes, extension, &mapping, layout.currency).unwrap();
         read_with_suggestion.push(seen(&statement));
     }

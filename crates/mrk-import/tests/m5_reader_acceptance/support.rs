@@ -199,6 +199,28 @@ pub fn read_fixture(fixture: &Fixture) -> Result<Statement, ReadError> {
     )
 }
 
+/// What a suggestion leaves to the user, answered: the amount always, and the date's format when
+/// the file's dates fit more than one. `None` when more is missing.
+pub fn answered(
+    draft: MappingDraft,
+    amount: AmountColumns,
+    date_format: DateFormat,
+) -> Option<Mapping> {
+    MappingDraft {
+        amount: Some(amount),
+        date_format: draft.date_format.or(Some(date_format)),
+        ..draft
+    }
+    .complete()
+}
+
+/// The usual answers: the third column with its sign, and the day first.
+pub fn usual(draft: MappingDraft) -> Option<Mapping> {
+    let charges = ChargeSign::Negative;
+    let amount = AmountColumns::Single { column: 2, charges };
+    answered(draft, amount, DateFormat::DayMonthYear)
+}
+
 /// The rows the generator expects of `fixture`, read with its layout's columns.
 pub fn assert_reads(fixture: &Fixture) {
     let statement = read_fixture(fixture).unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
@@ -206,14 +228,14 @@ pub fn assert_reads(fixture: &Fixture) {
 }
 
 /// The reason for refusing a file, whether on opening or on reading it with `mapping`; without
-/// one, with its own suggestion.
+/// one, with its own suggestion and the usual answers.
 pub fn refusal(bytes: &[u8], extension: &str, with: Option<&Mapping>) -> Option<Refusal> {
     let mut spent = Spent::default();
     let file = match open_bytes(bytes, extension, &mut spent) {
         Err(reason) => return Some(reason),
         Ok(file) => file,
     };
-    let suggested = file.suggest().and_then(|s| s.complete());
+    let suggested = file.suggest().and_then(usual);
     let mapping = with.or(suggested.as_ref())?;
     let read = file.read(mapping, Currency::CLP, &mut spent, &mut |_| {
         ControlFlow::Continue(())

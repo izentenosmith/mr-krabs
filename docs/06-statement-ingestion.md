@@ -22,7 +22,7 @@ flowchart LR
 ```
 
 ### Stages
-1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). For a new one it suggests the columns. The amount is suggested only when the file leaves one way to read it; otherwise the user chooses it, once, since the format is saved ([Suggesting the amount](#suggesting-the-amount), DEC-539). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
+1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). For a new one it suggests the columns, but never the amount ([Suggesting the columns](#suggesting-the-columns), DEC-541). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
 2. **Extract**
    - *Mapping* (CSV with a parser of our own in `mrk-import`; XLSX and `.xls` via `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
@@ -54,33 +54,15 @@ Imported files are untrusted input.
 | What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history and undo need |
 | Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
 
-## Suggesting the amount
+## Suggesting the columns
 
-The reader never guesses an amount or its sign (DEC-537, DEC-539). For a file that no saved format recognises, it suggests the amount only when all of this holds. Otherwise the amount is empty and the user chooses it, once, since the format is saved:
+For a file that no saved format recognises, the reader suggests the date, description, cuota, category and balance. It never suggests the amount or its sign, cargo and abono included: the user chooses them once, since the format is saved *(DEC-541)*. The rows, and the limit of 20,000, come after that choice.
 
-- Every column has a title, and every title is in the list below, whole, whatever its case, accents and spaces. A column with something in it and no title counts as unknown.
-- No two titles mean the same, except those that say nothing about the amount.
-- There is a date, with its dates in that column, and either one amount, or cargo and abono.
-- With one amount, the file says how a charge is written: by its purchases in cuotas (`03/12`, `01/01`), when they are all there is or some other amount has the opposite sign, or by a balance that moves by each amount on every line. If both say it, they agree. A minus alone doesn't say it, since a month may have only payments.
-- The titles are right above the first movement. No movement is above them, and no other titles are below.
+- **Date format:** suggested when one reads more of the file's dates than any other. When two read as many and differ in some date, such as `11/05/2026`, it is left empty and the user chooses. Dates that Excel holds as dates never ask.
+- **Titles:** the ones with the most movements below them, so a summary with its own titles and a date doesn't take their place. If an earlier section has the same title over its dates and lines with a text and an amount, its titles are used instead, so a section whose dates can't be read shows as bad rows.
+- **Another table in the file:** below the titles, a line of three or more texts without an amount or a date is taken as the titles of another table. Every row after it is bad, "Esta fila parece ser de otra tabla.", and its amount and balance aren't read, until the file's own titles come again. This holds for saved formats too.
 
-| Known titles | Meaning |
-|---|---|
-| `Fecha`, `Date` | date |
-| `Descripción`, `Detalle`, `Glosa`, `Comercio`, `Concepto`, `Description`, `Details`, `Merchant` | description |
-| `Cargo`, `Cargos`, `Débito`, `Débitos`, `Egreso`, `Egresos`, `Giro`, `Giros`, `Retiro`, `Retiros`, `Debit`, `Debits`, `Withdrawal`, `Withdrawals` | cargo |
-| `Abono`, `Abonos`, `Crédito`, `Créditos`, `Depósito`, `Depósitos`, `Ingreso`, `Ingresos`, `Credit`, `Credits`, `Deposit`, `Deposits` | abono |
-| `Monto`, `Monto ($)`, `Monto $`, `Importe`, `Amount` | amount |
-| `Saldo`, `Balance` | balance |
-| `Cuota`, `Cuotas`, `Installment`, `Installments` | cuotas |
-| `Categoría`, `Category` | category |
-| `Sucursal`, `N° documento`, `Número de documento`, `Branch`, `Document number` | says nothing about the amount |
-
-A test compares this table with the code. A doubtful title stays out: that costs the user one question. `Monto operación`, `Valor`, `Total`, `Moneda`, `Tipo` and any title that names a currency are out on purpose.
-
-The titles of a file are those with the most movements below them, so a summary with its own titles and a date doesn't take their place.
-
-Two cases can still be read wrong. The preview shows both before anything is saved. An amount titled plainly `Monto` beside `Cuotas` is taken as the month's cuota, not the whole purchase (DEC-523). And a card without a column of cuotas that titles what is owed plainly `Saldo` gets the wrong sign: it goes up with each purchase, as an account's balance does with each deposit.
+Known limits: a second table with fewer than three titles, or with a number or a date in its titles, isn't noticed. A line without a readable date or an amount but with three texts is taken for titles, so the rows after it are bad too. What is above the titles isn't read, and shows only under "Archivo".
 
 ## Matching
 

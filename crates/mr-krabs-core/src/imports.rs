@@ -56,17 +56,25 @@ impl App {
     }
 
     /// The saved formats this file is in, the last one used first and the unused by name.
-    fn formats_that_fit(&self, file: &ImportFile) -> Result<Vec<ImportProfileDto>, ApiError> {
+    fn formats_that_fit(
+        &self,
+        file: &ImportFile,
+        run: &ImportRun,
+    ) -> Result<Vec<ImportProfileDto>, ApiError> {
         let used = self.last_uses()?;
         let mut rows = self.store.import_profiles()?;
         rows.sort_by_cached_key(|p| {
             let last = used.get(&p.id).map(|u| u.order);
             (Reverse(last), normalize_name(&p.name))
         });
-        let fits = rows.iter().filter_map(|p| Some((p, file.recognise(p)?)));
-        Ok(fits
-            .filter_map(|(p, mapping)| profile_dto(p, Some(mapping), &used))
-            .collect())
+        let mut fits = Vec::new();
+        for row in &rows {
+            // Each may read another sheet of the file.
+            run.advance(0)?;
+            let mapping = file.recognise(row);
+            fits.extend(mapping.and_then(|m| profile_dto(row, Some(m), &used)));
+        }
+        Ok(fits)
     }
 }
 
@@ -134,6 +142,7 @@ fn issue_dto(issue: CellIssue) -> ImportIssueDto {
             IssueCode::BothAmounts => ImportIssueCode::BothAmounts,
             IssueCode::FormulaNoResult => ImportIssueCode::FormulaNoResult,
             IssueCode::InstallmentUnreadable => ImportIssueCode::InstallmentUnreadable,
+            IssueCode::OtherTable => ImportIssueCode::OtherTable,
         },
         field: match issue.field {
             Field::Date => ImportField::Date,
@@ -168,15 +177,13 @@ impl App {
 
     fn detect(&self, path: &str, run: &ImportRun) -> Result<ImportDetectDto, ApiError> {
         let file = open_import_file(path)?;
+        run.advance(0)?;
         // Without a date anywhere, no columns would give a row.
         let suggested = file.suggest().filter(|s| s.date.is_some());
         let mapping = suggested.ok_or_else(|| file.without_dates())?;
         let currency = self.household_currency()?;
-        if let Some(complete) = mapping.complete() {
-            file.read(&complete, currency, run)?;
-        }
         let preview = preview_dto(preview_of(&file, &mapping, currency)?);
-        let profiles = self.formats_that_fit(&file)?;
+        let profiles = self.formats_that_fit(&file, run)?;
         let open_batch_id = self.store.open_import_of(file.sha256())?;
         Ok(ImportDetectDto {
             file_name: file.file_name().to_owned(),

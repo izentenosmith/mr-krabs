@@ -132,7 +132,7 @@ pub fn statement() -> Vec<u8> {
 pub fn assert_two_movements(file: &[u8]) {
     let mut spent = Spent::default();
     let source = open_bytes(file, "xls", &mut spent).unwrap();
-    let mapping = source.suggest().unwrap().complete().unwrap();
+    let mapping = usual(source.suggest().unwrap()).unwrap();
     let statement = read(file, "xls", &mapping, Currency::CLP).unwrap();
     let row = |line, text: &str, amount, balance| Row {
         line,

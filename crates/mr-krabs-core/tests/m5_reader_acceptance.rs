@@ -50,12 +50,9 @@ impl Env {
         self.call("import_profile_save", json!({ "input": input }))
     }
     /// A format named `name` for the file at `path`, read as Rust suggests, with the amount of
-    /// [`small_mapping`] when it leaves it to the user; gives its id.
+    /// [`answered`]; gives its id.
     fn saved(&mut self, name: &str, scope: &str, path: &str) -> String {
-        let mut mapping = self.detect(path)["mapping"].clone();
-        if mapping["amount"].is_null() {
-            mapping["amount"] = small_mapping()["amount"].clone();
-        }
+        let mapping = answered(&self.detect(path)["mapping"]);
         let input = json!({ "name": name, "scope": scope, "mapping": mapping, "path": path });
         text(&self.save(input).unwrap()["id"])
     }
@@ -131,6 +128,23 @@ fn small_mapping() -> Value {
     })
 }
 
+/// What the user adds to a suggestion: the amount, and the date's format when it is in doubt.
+fn answered(suggested: &Value) -> Value {
+    let mut mapping = suggested.clone();
+    assert_eq!(mapping["amount"], Value::Null);
+    // Where the titles are tells `card-xlsx` and `card-sections-xls` from the accounts.
+    let (column, charges) = match mapping["headerRow"].as_u64().unwrap() {
+        3 => (4, "positive"),
+        18 => (7, "positive"),
+        _ => (2, "negative"),
+    };
+    mapping["amount"] = json!({ "type": "single", "column": column, "charges": charges });
+    if mapping["dateFormat"].is_null() {
+        mapping["dateFormat"] = json!("dd/mm/yyyy");
+    }
+    mapping
+}
+
 /// The ids of the formats that fit, in order.
 fn formats(detected: &Value) -> Vec<String> {
     let formats = detected["profiles"].as_array().unwrap();
@@ -186,7 +200,7 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
             json!([3, "2026-11-02", "Tienda Inventada", "-150000", "USD"]),
         ]
     );
-    for missing in ["dateColumn", "descriptionColumn", "amount"] {
+    for missing in ["dateColumn", "dateFormat", "descriptionColumn", "amount"] {
         let mut mapping = small_mapping();
         mapping[missing] = Value::Null;
         let without = preview(&mapping, None);
@@ -261,7 +275,7 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
     let input = json!({ "path": path, "mapping": mapping });
     let shown = env.ok("import_preview", json!({ "input": input }));
     let detected = env.detect(&path);
-    // Detected, it has no rows yet: only the user can say how it writes a charge (DEC-539).
+    // Detected, it has no rows yet: the user chooses the amount first (DEC-541).
     assert_eq!(detected["mapping"]["amount"], Value::Null);
     for (preview, rows) in [(&shown, 20), (&detected["preview"], 0)] {
         let lines = preview["lines"].as_array().unwrap();
@@ -545,7 +559,7 @@ fn ac30_a_format_that_does_not_hold_is_refused_on_its_field() {
         input
     };
     let xls = env.fixture("card-sections-xls");
-    let xls_mapping = env.detect(&xls)["mapping"].clone();
+    let xls_mapping = answered(&env.detect(&xls)["mapping"]);
     let mut no_sheet = xls_mapping.clone();
     no_sheet["sheet"] = json!("Hoja9");
     let for_xls = |mapping: Value| {
@@ -826,37 +840,6 @@ fn ac33_a_cancelled_detection_writes_nothing() {
     assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
     assert!(control.progress().is_none());
     assert_eq!(env.writes(), writes);
-    // In the middle of its rows, which it counts and tells every hundred: before the one too many.
-    // Its cuotas say how it writes a charge, so its rows are read.
-    let rows = "01/11/2026;Tienda Ficticia;01/01;-990\n".repeat(20_001);
-    let long = env.write(
-        "largo.csv",
-        format!("Fecha;Detalle;Cuotas;Monto\n{rows}").as_bytes(),
-    );
-    let counted = Arc::new(Mutex::new(Vec::new()));
-    let (stop, count) = (control.clone(), Arc::clone(&counted));
-    control.on_progress(move |p| {
-        if let Some(p) = p {
-            count.lock().unwrap().push(p.done);
-            if p.done >= 200 {
-                stop.cancel();
-            }
-        }
-    });
-    let stopped = env.call("import_detect", json!({ "input": { "path": long } }));
-    assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
-    let counted = counted.lock().unwrap().clone();
-    assert_eq!(counted, [0, 100, 200]);
-    assert_eq!(env.writes(), writes);
-    // At the last row there may be, with one more to come.
-    let stop = control.clone();
-    control.on_progress(move |p| {
-        if p.is_some_and(|p| p.done == 20_000) {
-            assert!(stop.cancel());
-        }
-    });
-    let stopped = env.call("import_detect", json!({ "input": { "path": long } }));
-    assert_eq!(stopped.unwrap_err().code, ErrorCode::ImportCancelled);
     // Whatever the file is.
     let damaged = env.fixture("truncated-xls");
     let stop = control.clone();
@@ -902,7 +885,7 @@ fn ac23_the_commands_log_nothing_of_a_file() {
         for name in ["account-csv", "card-xlsx", "card-sections-xls"] {
             let path = env.fixture(name);
             let id = env.saved(&format!("Formato {name}"), "household", &path);
-            let mapping = env.detect(&path)["mapping"].clone();
+            let mapping = env.detect(&path)["profiles"][0]["mapping"].clone();
             let input = json!({ "path": path, "mapping": mapping });
             env.ok("import_preview", json!({ "input": input }));
             env.ok("import_profile_list", json!({}));
@@ -962,12 +945,15 @@ fn ac23_the_commands_log_nothing_of_a_file() {
     }
 }
 
-/// Criterion 34. A debug time says nothing. `import_detect` opens, hashes, suggests and reads, so
-/// it takes longer than reading a statement alone.
+/// Criterion 34. A debug time says nothing. `import_detect` opens, hashes and suggests; the rows
+/// are read once the user has chosen the amount, from the file opened again.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
 fn ac34_a_file_is_read_within_a_quarter_of_the_time_budget() {
     use mrk_fixtures::sized;
+    use mrk_import::statement::{self as read, MappingDraft, Spent};
+    use mrk_money::Currency;
+    use std::ops::ControlFlow;
     use std::time::Instant;
 
     let mut env = Env::new("time");
@@ -979,7 +965,20 @@ fn ac34_a_file_is_read_within_a_quarter_of_the_time_budget() {
         ] {
             let path = env.write(name, &file.bytes);
             let start = Instant::now();
-            env.detect(&path);
+            let mapping = env.detect(&path)["mapping"].clone();
+            let mut spent = Spent::default();
+            let extension = name.rsplit_once('.').unwrap().1;
+            let source = read::open(&mut &file.bytes[..], extension, &mut spent).unwrap();
+            let charges = read::ChargeSign::Negative;
+            let chosen = MappingDraft {
+                amount: Some(read::AmountColumns::Single { column: 2, charges }),
+                ..source.suggest().unwrap()
+            };
+            assert_eq!(mapping["dateColumn"], json!(chosen.date));
+            let chosen = chosen.complete().unwrap();
+            let go_on = &mut |_| ControlFlow::Continue(());
+            let read = source.read(&chosen, Currency::CLP, &mut spent, go_on);
+            assert_eq!(read.unwrap().rows.len(), rows);
             let took = start.elapsed().as_millis();
             println!("{name}, {rows} rows: {took} ms");
             assert!(took <= most, "{name}, {rows} rows: {took} ms");

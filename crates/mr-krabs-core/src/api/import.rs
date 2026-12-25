@@ -187,8 +187,8 @@ pub struct ColumnMapping {
     pub balance_column: Option<u32>,
 }
 
-/// A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
-/// `import_detect` suggests one and only `import_preview` takes one.
+/// A [`ColumnMapping`] still being chosen: its date, its date's format, description or amounts may
+/// be missing. `import_detect` suggests one and only `import_preview` takes one.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ColumnMappingDraft {
@@ -203,9 +203,12 @@ pub struct ColumnMappingDraft {
     pub header_row: u32,
     #[specta(optional)]
     pub date_column: Option<u32>,
-    pub date_format: DateFormat,
+    /// `null` when the file's dates fit more than one format: the user chooses it (DEC-541).
+    #[specta(optional)]
+    pub date_format: Option<DateFormat>,
     #[specta(optional)]
     pub description_column: Option<u32>,
+    /// Never suggested, nor its sign: the user chooses them once, and the format keeps them.
     #[specta(optional)]
     pub amount: Option<AmountColumns>,
     pub decimal_separator: DecimalSeparator,
@@ -294,6 +297,8 @@ pub enum ImportIssueCode {
     BothAmounts,
     FormulaNoResult,
     InstallmentUnreadable,
+    /// The row comes after other titles than the file's, so its amount isn't read (DEC-541).
+    OtherTable,
 }
 
 /// The field a failed cell was for.

@@ -22,6 +22,25 @@ fn titles(line: &Line) -> Vec<Option<String>> {
     titles.map(|t| (!t.is_empty()).then_some(t)).collect()
 }
 
+/// Titles to be found again, whatever their case, accents and spaces.
+pub(super) struct Titles(Vec<String>);
+
+impl Titles {
+    pub(super) fn of(titles: &[Option<String>]) -> Self {
+        let key = |title: &Option<String>| title.as_deref().map(normalize_name);
+        Self(titles.iter().map(|t| key(t).unwrap_or_default()).collect())
+    }
+
+    /// Up to the first that differs: a line may be long, and there may be many to look at.
+    pub(super) fn are_in(&self, line: &Line) -> bool {
+        let has = |(column, title): (u32, &String)| {
+            let text = line.cell(column).map(Cell::text).unwrap_or_default();
+            normalize_name(&text) == *title
+        };
+        line.width() as usize == self.0.len() && (0..).zip(&self.0).all(has)
+    }
+}
+
 /// The line with these titles, whatever their case, accents and spaces; 0 when they are none and
 /// neither has this file.
 pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) -> Option<u32> {
@@ -33,16 +52,8 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
         };
         return (is_as_wide && has_titles_where_it_says(grid, &untitled)).then_some(0);
     }
-    let key = |title: &Option<String>| title.as_deref().map(normalize_name).unwrap_or_default();
-    let wanted: Vec<String> = wanted.iter().map(key).collect();
-    // Up to the first that differs: a line may be long, and there may be many formats.
-    let is_it = |line: &&Line| {
-        let has = |(column, title): (u32, &String)| {
-            let text = line.cell(column).map(Cell::text).unwrap_or_default();
-            normalize_name(&text) == *title
-        };
-        line.width() as usize == wanted.len() && (0..).zip(&wanted).all(has)
-    };
+    let wanted = Titles::of(wanted);
+    let is_it = |line: &&Line| wanted.are_in(line);
     grid.lines.iter().find(is_it).map(|l| l.number)
 }
 
@@ -66,12 +77,13 @@ pub(super) fn head(
     let first = (1..=end.min(BLANK_LINES)).map(|number| (number, texts(number)));
     let shown = || grid.lines.iter().take_while(|l| l.number <= last);
     let others = shown().filter(|l| l.number > BLANK_LINES);
-    let below = shown().filter(|l| l.number > mapping.header_row);
     Ok(Head {
         titles,
         lines: first.chain(others.map(|l| (l.number, l.texts()))).collect(),
         rows: complete.map_or_else(Vec::new, |mapping| {
-            below.map(|l| rows::row(l, &mapping, currency)).collect()
+            rows::below(grid, &mapping, currency)
+                .take_while(|r| r.line <= last)
+                .collect()
         }),
     })
 }

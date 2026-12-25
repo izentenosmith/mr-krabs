@@ -18,7 +18,6 @@ use grid::Grid;
 mod cells;
 mod csv;
 mod grid;
-mod known;
 mod package;
 mod quiet;
 mod rows;
@@ -190,7 +189,7 @@ pub struct Mapping {
     pub balance: Option<u32>,
 }
 
-/// A [`Mapping`] whose date, description or amounts may be missing.
+/// A [`Mapping`] whose date, its format, description or amounts may be missing.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MappingDraft {
     pub sheet: Option<String>,
@@ -198,7 +197,8 @@ pub struct MappingDraft {
     pub delimiter: Option<char>,
     pub header_row: u32,
     pub date: Option<u32>,
-    pub date_format: DateFormat,
+    /// `None` when the file's dates fit more than one (DEC-541).
+    pub date_format: Option<DateFormat>,
     pub description: Option<u32>,
     pub amount: Option<AmountColumns>,
     pub decimal: char,
@@ -226,7 +226,7 @@ impl Mapping {
 }
 
 impl MappingDraft {
-    /// `None` while its date, description or amounts are missing.
+    /// `None` while its date, its format, description or amounts are missing.
     pub fn complete(&self) -> Option<Mapping> {
         Some(Mapping {
             sheet: self.sheet.clone(),
@@ -234,7 +234,7 @@ impl MappingDraft {
             delimiter: self.delimiter,
             header_row: self.header_row,
             date: self.date?,
-            date_format: self.date_format,
+            date_format: self.date_format?,
             description: self.description?,
             amount: self.amount?,
             decimal: self.decimal,
@@ -254,6 +254,9 @@ pub enum IssueCode {
     BothAmounts,
     FormulaNoResult,
     InstallmentUnreadable,
+    /// The row comes after other titles than the file's: its amount isn't read, since nothing says
+    /// that the column holds the same (DEC-541).
+    OtherTable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,7 +346,7 @@ pub struct Head {
     pub titles: Vec<Option<String>>,
     /// Each line's number, from 1, and its cells; a blank one has none.
     pub lines: Vec<(u32, Vec<String>)>,
-    /// Empty while the mapping lacks its date, description or amounts.
+    /// Empty while the mapping lacks its date, its format, description or amounts.
     pub rows: Vec<StatementRow>,
 }
 

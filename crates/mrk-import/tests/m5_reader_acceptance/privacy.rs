@@ -83,7 +83,7 @@ fn printed(file: &Fixture) -> String {
     said += &format!("{source:?} {suggested:?}");
     let mapping = match file.layout {
         Layout::Statement(layout) => Some(mapping(layout)),
-        _ => suggested.and_then(|s| s.complete()),
+        _ => suggested.and_then(usual),
     };
     if let Some(mapping) = mapping {
         said += &format!("{mapping:?}");

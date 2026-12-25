@@ -49,7 +49,7 @@ fn ac14_the_first_sheet_with_movements_is_suggested() {
         let (sheet, file, draft) = suggested(&xls_of(&sheets), "xls");
         assert_eq!(sheet.as_deref(), Some("Movimientos"));
         assert_eq!(file.sheets(), ["Portada", "Movimientos", "Otra"]);
-        let mapping = draft.complete().unwrap();
+        let mapping = usual(draft).unwrap();
         let statement = read(&xls_of(&sheets), "xls", &mapping, Currency::CLP).unwrap();
         assert_eq!(statement.rows.len(), 2);
 
@@ -94,7 +94,7 @@ fn ac27_a_statement_on_another_sheet_is_read_where_its_name_says() {
     assert_eq!(sheet.as_deref(), Some("Antes"));
     let now = Mapping {
         sheet: Some("Ahora".into()),
-        ..draft.complete().unwrap()
+        ..usual(draft).unwrap()
     };
     let statement = read(&bytes, "xls", &now, Currency::CLP).unwrap();
     let minor: Vec<_> = statement
@@ -121,16 +121,4 @@ fn ac14_a_sheet_that_is_no_table_hides_no_statement() {
         let file = xlsx_of(&[("Datos", wide), ("Cuenta", other)]);
         assert_eq!(refusal(&file, "xlsx", None), Some(Refusal::NotATable));
     }
-}
-
-#[test]
-fn ac14_a_sheet_whose_amount_is_asked_for_is_still_the_first_one() {
-    // A minus and no sign, and nothing that says which is a charge.
-    let asked = format!(
-        "{MOVEMENTS}{}",
-        MOVEMENTS.replace("-990", "500").replace("1\"", "2\"")
-    );
-    let file = xlsx_of(&[("Portada", DATED), ("Cuenta", &asked), ("Otra", MOVEMENTS)]);
-    let (sheet, _, draft) = suggested(&file, "xlsx");
-    assert_eq!((sheet.as_deref(), draft.amount), (Some("Cuenta"), None));
 }

@@ -232,14 +232,14 @@ come first in reading and tab order.
 - **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
   the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
   "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
-  category; a line that fails shows its reason (as Bad rows, below). While Fecha, Descripción or Montos has no column, "Archivo" still
+  category; a line that fails shows its reason (as Bad rows, below). While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
   follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
-  descripción y monto."; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
+  descripción y monto, y el formato de la fecha." *(DEC-541)*; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
   both axes.
 - **Preparar revisión** (primary) calls `import_stage`; the format is saved only once the review is ready, so a cancelled
   or refused reading leaves no format behind. "Actualizar «{nombre}»" sends the saved format's id with the changed columns, and a refused
   reading leaves that format as it was. Enter in a field presses it. A missing field gets "Elige una
-  columna." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
+  columna.", "Elige un formato." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
 
 ---
 
@@ -555,6 +555,7 @@ movimiento nuevo"; they are drawn here to place them.
 | both columns | tiene cargo y abono a la vez | it has both a charge and a credit |
 | formula | la fórmula no trae un resultado guardado | the formula has no saved result |
 | cuota | la cuota no se entiende | the installment can't be read |
+| other table | Esta fila parece ser de otra tabla. | This row seems to belong to another table. |
 
 ## The row menu
 
@@ -703,12 +704,13 @@ Strings already given in both languages above are not repeated.
 | not in file | No viene | Not in the file |
 | account | Cuenta | Account |
 | preview | Vista previa: Archivo / Resultado | Preview: File / Result |
-| no result yet | Elige las columnas de fecha, descripción y monto. | Choose the date, description and amount columns. |
+| no result yet | Elige las columnas de fecha, descripción y monto, y el formato de la fecha. | Choose the date, description and amount columns, and the date format. |
 | save format | Guardar este formato | Save this format |
 | name / scope | Nombre / Alcance | Name / Scope |
 | update format | Actualizar «{nombre}» | Update “{name}” |
 | save as other | Guardar como otro | Save as another |
 | pick column | Elige una columna. | Choose a column. |
+| pick date format | Elige un formato. | Choose a format. |
 | pick account | Elige una cuenta. | Choose an account. |
 | no accounts | Crea una cuenta para importar. | Create an account to import. |
 | review title | Revisar importación | Review import |

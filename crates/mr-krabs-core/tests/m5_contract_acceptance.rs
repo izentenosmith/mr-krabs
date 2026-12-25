@@ -1019,6 +1019,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "both_amounts",
                 "formula_no_result",
                 "installment_unreadable",
+                "other_table",
             ],
         ),
         ("ImportField", vec!["description"]),

@@ -1,0 +1,278 @@
+//! What a file leaves to the user, and which of its lines are read together (DEC-541).
+
+use mrk_fixtures as files;
+use mrk_import::statement::*;
+use mrk_money::Currency;
+use pretty_assertions::assert_eq;
+
+use crate::support::*;
+
+fn draft(csv: &str) -> MappingDraft {
+    let file = open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap();
+    file.suggest().expect(csv)
+}
+
+/// Cargo in the third column and abono in the fourth.
+const TWO: AmountColumns = AmountColumns::DebitCredit {
+    debit: 2,
+    credit: 3,
+};
+
+fn read_with(csv: &str, mapping: &Mapping) -> Statement {
+    read(csv.as_bytes(), "csv", mapping, Currency::CLP).expect(csv)
+}
+
+/// Line, amount and issues of each row, read as suggested with cargo and abono.
+fn rows(csv: &str) -> Vec<(u32, Option<i64>, Vec<IssueCode>)> {
+    let mapping = answered(draft(csv), TWO, DateFormat::DayMonthYear).expect(csv);
+    seen_in(&read_with(csv, &mapping))
+}
+
+fn seen_in(statement: &Statement) -> Vec<(u32, Option<i64>, Vec<IssueCode>)> {
+    let codes = |r: &StatementRow| r.issues.iter().map(|i| i.code).collect();
+    let rows = statement.rows.iter();
+    rows.map(|r| (r.line, r.amount.map(|m| m.minor), codes(r)))
+        .collect()
+}
+
+const TITLES: &str = "Fecha;Descripción;Cargo;Abono\n";
+const MOVEMENTS: &str = "13/12/2026;Tienda Ficticia;5.990;\n14/12/2026;Sueldo;;7.000\n";
+
+#[test]
+fn ac14_the_amount_and_its_sign_are_never_suggested() {
+    for csv in [
+        format!("{TITLES}{MOVEMENTS}"),
+        "Fecha;Descripción;Cuotas;Monto\n13/11/2026;Supermercado;;25.000\n\
+         14/11/2026;Farmacia;;8.000\n15/11/2026;Devolución tienda;01/03;-30.000\n"
+            .into(),
+        "Fecha;Descripción;Cuotas;Monto;Saldo\n13/11/2026;Tienda;03/12;10.000;110.000\n\
+         14/11/2026;Farmacia;;5.000;115.000\n"
+            .into(),
+        "Fecha;Descripción;Monto;Saldo\n13/11/2026;Tienda;-10;90\n14/11/2026;Cine;-20;70\n".into(),
+        "13/12/2026;Tienda Ficticia;-5.990;94.010\n14/12/2026;Cine Ficticio;-1.000;93.010\n".into(),
+    ] {
+        let draft = draft(&csv);
+        assert_eq!(draft.amount, None, "{csv}");
+        assert!(draft.complete().is_none());
+        assert!(draft.date.is_some() && draft.description.is_some(), "{csv}");
+    }
+}
+
+#[test]
+fn ac14_the_other_columns_are_suggested_by_their_titles() {
+    let columns = |csv: &str| {
+        let d = draft(csv);
+        (d.date, d.description, d.installment, d.category, d.balance)
+    };
+    assert_eq!(
+        columns(
+            "FECHA;Comercio;Categoría;Cuotas; Monto ;Saldo\n\
+             13/12/2026;Tienda Ficticia;Hogar;03/12;5.990;10\n"
+        ),
+        (Some(0), Some(1), Some(3), Some(2), Some(5))
+    );
+    assert_eq!(
+        columns("Date,Details,Amount,Balance\n12/13/2026,Fictional Shop,-12.50,87.50\n"),
+        (Some(0), Some(1), None, None, Some(3))
+    );
+    // Two of a kind say nothing, and a longer title says something else.
+    for title in ["Saldo;Saldo", "Saldo anterior;Saldo final"] {
+        let csv = format!("Fecha;Detalle;Monto;{title}\n13/12/2026;Tienda;-10;90;900\n");
+        assert_eq!(draft(&csv).balance, None, "{title}");
+    }
+}
+
+#[test]
+fn ac21_a_date_that_fits_two_formats_leaves_the_format_to_the_user() {
+    let format = |dates: &[&str]| {
+        let lines: String = dates.iter().map(|d| format!("{d};Tienda;-10\n")).collect();
+        draft(&format!("Fecha;Detalle;Monto\n{lines}")).date_format
+    };
+    assert_eq!(format(&["11/05/2026", "12/03/2026"]), None);
+    assert_eq!(format(&["11/05/2026", "11/11/2026"]), None);
+    // Two digits of a year are a day too.
+    assert_eq!(format(&["13/12/26"]), None);
+    // One date is enough to tell, and one that reads the same in both asks nothing.
+    let day_first = Some(DateFormat::DayMonthYear);
+    assert_eq!(format(&["11/05/2026", "13/05/2026"]), day_first);
+    assert_eq!(format(&["11/11/2026"]), day_first);
+    let month_first = Some(DateFormat::MonthDayYear);
+    assert_eq!(format(&["11/05/2026", "11/13/2026"]), month_first);
+    let year_first = Some(DateFormat::YearMonthDay);
+    assert_eq!(format(&["2026-05-11"]), year_first);
+    // As many read one way as the other, and none reads all of them.
+    assert_eq!(format(&["13/05/2026", "05/14/2026"]), None);
+    // A date above the titles is not one of the movements.
+    let heading = "30/11/2026;Cartola Ficticia\n";
+    let csv = format!("{heading}Fecha;Detalle;Monto\n11/05/2026;Tienda;-10\n");
+    assert_eq!(draft(&csv).date_format, None);
+}
+
+#[test]
+fn ac21_the_dates_of_a_spreadsheet_ask_nothing() {
+    let layout = layout(&fixture("account-xlsx"));
+    let movements: Vec<_> = files::movements(SEED, 40, layout.currency)
+        .into_iter()
+        .filter(|m| m.date.day() <= 12)
+        .collect();
+    assert!(movements.len() > 3);
+    let bytes = files::statement(layout, &movements).bytes;
+    let file = open_bytes(&bytes, "xlsx", &mut Spent::default()).unwrap();
+    let format = file.suggest().unwrap().date_format;
+    assert_eq!(format, Some(DateFormat::DayMonthYear));
+}
+
+#[test]
+fn ac13_a_section_whose_dates_cannot_be_read_stays_as_bad_rows() {
+    let pending = "Pendiente;Supermercado;12.000;\nPendiente;Farmacia;3.000;\n";
+    let csv = format!("Cartola Ficticia\n{TITLES}{pending}{TITLES}{MOVEMENTS}");
+    assert_eq!(draft(&csv).header_row, 2);
+    let unread = || vec![IssueCode::DateUnreadable];
+    let rows = rows(&csv);
+    assert_eq!(rows[0], (3, Some(-12_000), unread()));
+    assert_eq!(rows[1], (4, Some(-3_000), unread()));
+    assert_eq!(rows[2].0, 5);
+    assert_eq!(
+        rows[3..],
+        [(6, Some(-5_990), vec![]), (7, Some(7_000), vec![])]
+    );
+    // Its amounts under another title.
+    let csv = format!("Fecha;Descripción;Cargo US$;Abono US$\n{pending}{TITLES}{MOVEMENTS}");
+    assert_eq!(draft(&csv).header_row, 1);
+    // And with titles that nobody knows.
+    let titles = "Día;Lugar;Gasto;Ingreso\n";
+    let csv = format!("{titles}{pending}{titles}{MOVEMENTS}");
+    assert_eq!(draft(&csv).header_row, 1);
+    // The larger section may be the second.
+    let one = "13/12/2026;Tienda Ficticia;5.990;\n";
+    let csv = format!("{TITLES}{one}Fecha;Descripción;Cargo US$;Abono US$\n{MOVEMENTS}");
+    assert_eq!(draft(&csv).header_row, 1);
+    // With another title over its descriptions.
+    for section in [one, pending] {
+        let csv = format!("Fecha;Comercio;Cargo;Abono\n{section}{TITLES}{MOVEMENTS}");
+        assert_eq!(draft(&csv).header_row, 1, "{csv}");
+    }
+}
+
+#[test]
+fn ac14_the_titles_are_those_of_the_movements_and_not_of_a_summary() {
+    for (summary, header_row) in [
+        (
+            "Cartola Ficticia\nFecha corte;Cuenta;Total cargos;Total abonos\n\
+             31/12/2026;Cuenta Vista;6.990;7.000\n",
+            4,
+        ),
+        ("Fecha;Saldo;Total\n31/12/2026;100.010;6.990\n", 3),
+        ("Detalle;Saldo;Cupo\nNacional;100.010;500.000\n", 3),
+        ("Cartola Ficticia\n30/12/2026;Persona Imaginaria\n", 3),
+    ] {
+        let draft = draft(&format!("{summary}{TITLES}{MOVEMENTS}"));
+        assert_eq!(draft.header_row, header_row, "{summary}");
+        assert_eq!((draft.date, draft.description), (Some(0), Some(1)));
+    }
+}
+
+#[test]
+fn ac13_the_rows_of_another_table_are_bad_rows() {
+    let other = || vec![IssueCode::OtherTable];
+    // Its amount isn't read: the column may hold anything there.
+    let csv = format!(
+        "{TITLES}{MOVEMENTS}Fecha de pago;Detalle;Monto pagado\n\
+         15/12/2026;Transferencia;50.000\n16/12/2026;Otra;10;20\n17/12/2026;Vacía\n"
+    );
+    let seen = rows(&csv);
+    assert_eq!(
+        seen[..2],
+        [(2, Some(-5_990), vec![]), (3, Some(7_000), vec![])]
+    );
+    assert_eq!((seen[2].0, seen[2].1), (4, None));
+    assert_eq!(
+        seen[3..],
+        [(5, None, other()), (6, None, other()), (7, None, other())]
+    );
+    let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
+    let statement = read_with(&csv, &mapping);
+    let issue = &statement.rows[3].issues[0];
+    assert_eq!(
+        (issue.field, issue.cell.as_deref(), issue.is_charge),
+        (Field::Amount, Some("50.000"), None)
+    );
+    // The preview says the same.
+    let file = open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap();
+    let whole = MappingDraft {
+        amount: Some(TWO),
+        ..file.suggest().unwrap()
+    };
+    let head = file.head(&whole, Currency::CLP, 21, &mut Spent::default());
+    assert!(head.unwrap().rows == statement.rows);
+}
+
+#[test]
+fn ac13_the_same_titles_again_are_the_same_table() {
+    // In each page, whatever their case and spaces.
+    let again = TITLES.to_uppercase().replace(';', " ; ");
+    let csv = format!("{TITLES}{MOVEMENTS}{again}{MOVEMENTS}");
+    let seen = rows(&csv);
+    assert_eq!(seen.len(), 5);
+    assert!(seen.iter().all(|r| !r.2.contains(&IssueCode::OtherTable)));
+    // After another table, they are the file's own again.
+    let csv = format!("{TITLES}{MOVEMENTS}Fecha;Detalle;Pago\n{MOVEMENTS}{TITLES}{MOVEMENTS}");
+    let others: Vec<u32> = rows(&csv)
+        .iter()
+        .filter(|r| r.2.contains(&IssueCode::OtherTable))
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(others, [5, 6]);
+}
+
+#[test]
+fn ac13_what_is_no_titles_starts_no_table() {
+    for line in [
+        "Movimientos internacionales",
+        "Pendiente;Supermercado;12.000;",
+        ";Compra;sin fecha;",
+        "15/12/2026;Compra;sin monto;",
+        "Total;12.000",
+    ] {
+        let csv = format!("{TITLES}{MOVEMENTS}{line}\n{MOVEMENTS}");
+        let seen = rows(&csv);
+        let is_other = |r: &(u32, _, Vec<IssueCode>)| r.2.contains(&IssueCode::OtherTable);
+        assert!(!seen.iter().any(is_other), "{line}");
+    }
+}
+
+#[test]
+fn ac27_a_saved_format_marks_another_table_too() {
+    let first = format!("{TITLES}{MOVEMENTS}");
+    let file = open_bytes(first.as_bytes(), "csv", &mut Spent::default()).unwrap();
+    let saved = answered(draft(&first), TWO, DateFormat::DayMonthYear).unwrap();
+    let titles = file.titles(&saved, &mut Spent::default()).unwrap();
+    let next = format!("{first}Fecha;Detalle;Monto US$;\n15/12/2026;Hotel;45;\n");
+    let file = open_bytes(next.as_bytes(), "csv", &mut Spent::default()).unwrap();
+    let found = file.locate(&saved, &titles, &mut Spent::default()).unwrap();
+    let seen = seen_in(&read_with(&next, &found));
+    assert_eq!(seen[3], (5, None, vec![IssueCode::OtherTable]));
+}
+
+#[test]
+fn ac01_another_table_gives_no_closing_balance() {
+    let csv = "Fecha;Detalle;Monto;Saldo\n13/12/2026;Tienda Ficticia;-10;90\n\
+               Fecha;Detalle;Pago;Deuda\n14/12/2026;Pago;50;4.000\n";
+    let mapping = usual(draft(csv)).unwrap();
+    assert_eq!(read_with(csv, &mapping).closing_balance, None);
+}
+
+#[test]
+fn ac01_a_last_date_that_cannot_be_read_leaves_no_closing_balance() {
+    let closing = |last: &str| {
+        let text = format!(
+            "Fecha;Detalle;Monto;Saldo\n03/12/2026;Tienda Ficticia;-10;90\n\
+             04/12/2026;Cine Ficticio;-20;70\n{last}\n"
+        );
+        let mapping = usual(draft(&text)).unwrap();
+        read_with(&text, &mapping).closing_balance.map(|m| m.minor)
+    };
+    assert_eq!(closing("05-dic-2026;Sueldo;50;120"), None);
+    assert_eq!(closing("Total;;-30;70"), Some(70));
+    assert_eq!(closing(";Total;-30;70"), Some(70));
+}

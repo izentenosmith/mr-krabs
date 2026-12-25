@@ -7,6 +7,8 @@ use mrk_money::{Currency, Money};
 
 use super::cells;
 use super::grid::{Cell, Grid, Line};
+use super::suggest;
+use super::titles::Titles;
 use super::{
     AmountColumns, CellIssue, ChargeSign, Field, IssueCode, MAX_ROWS, Mapping, ReadError, Refusal,
     Statement, StatementRow,
@@ -19,12 +21,11 @@ pub(super) fn read(
     on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<Statement, ReadError> {
     let mut rows = Vec::new();
-    let below = grid.lines.iter().filter(|l| l.number > mapping.header_row);
-    for (count, line) in (1..).zip(below) {
+    for (count, row) in (1..).zip(below(grid, mapping, currency)) {
         if count > MAX_ROWS {
             return Err(Refusal::TooManyRows.into());
         }
-        rows.push(row(line, mapping, currency));
+        rows.push(row);
         if on_row(count).is_break() {
             return Err(ReadError::Stopped);
         }
@@ -43,6 +44,42 @@ pub(super) fn read(
     Ok(Statement {
         closing_balance: closing_balance(&rows[..=last]).filter(|_| !is_dated_below),
         rows,
+    })
+}
+
+/// The rows below the titles. Those after other titles are of another table, until the file's own
+/// come again: nothing says that a column holds the same there (DEC-541).
+pub(super) fn below<'a>(
+    grid: &'a Grid,
+    mapping: &'a Mapping,
+    currency: Currency,
+) -> impl Iterator<Item = StatementRow> + 'a {
+    let titles = grid.line(mapping.header_row);
+    let titles =
+        titles.map(|line| Titles::of(&line.texts().into_iter().map(Some).collect::<Vec<_>>()));
+    let mut is_other = false;
+    let lines = grid.lines.iter().filter(|l| l.number > mapping.header_row);
+    lines.map(move |line| {
+        let mut row = row(line, mapping, currency);
+        if titles.as_ref().is_some_and(|titles| titles.are_in(line)) {
+            is_other = false;
+        } else if suggest::is_like_titles(line, Some(mapping.date)) {
+            is_other = true;
+        } else if is_other {
+            let (required, credit) = mapping.required_columns();
+            let amounts = [Some(required[2]), credit].into_iter().flatten();
+            let mut texts = amounts.filter_map(|c| line.cell(c)).map(Cell::text);
+            row.issues.retain(|issue| issue.field != Field::Amount);
+            row.issues.push(CellIssue {
+                code: IssueCode::OtherTable,
+                field: Field::Amount,
+                cell: texts.find(|text| !text.is_empty()),
+                is_charge: None,
+            });
+            row.amount = None;
+            row.balance = None;
+        }
+        row
     })
 }
 
@@ -106,6 +143,7 @@ pub(super) fn without_dates<'a>(mut cells: impl Iterator<Item = &'a Cell>) -> Re
     }
 }
 
+/// One line, whatever table it is in.
 pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> StatementRow {
     let mut reading = Reading {
         line,

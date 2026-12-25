@@ -9,13 +9,10 @@ use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
-use std::ops::ControlFlow;
 use std::path::Path;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{
-    self as read, Misfit, ReadError, Refusal, SourceFile, Spent, Statement,
-};
+use mrk_import::statement::{self as read, Misfit, Refusal, SourceFile, Spent};
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 use serde::{Deserialize, Serialize};
@@ -27,7 +24,7 @@ use crate::api::{
 };
 use crate::household::NAME_MAX;
 use crate::support::{Fields, check_id, field_error, new_id, wire};
-use crate::{ApiError, App, ErrorCode, ImportRun};
+use crate::{ApiError, App, ErrorCode};
 
 pub(crate) struct ImportFile {
     file_name: String,
@@ -143,32 +140,6 @@ impl ImportFile {
 
     pub(crate) fn without_dates(&self) -> ApiError {
         refused(self.source.without_dates())
-    }
-
-    /// Reports each row with `run.advance(rows)`, so a cancel ends it with `IMPORT_CANCELLED`.
-    /// The caller begins the run and moves it on.
-    pub(crate) fn read(
-        &self,
-        mapping: &read::Mapping,
-        currency: Currency,
-        run: &ImportRun,
-    ) -> Result<Statement, ApiError> {
-        let mut stopped = Ok(());
-        let on_row = &mut |rows| {
-            stopped = run.advance(rows);
-            match stopped {
-                Ok(()) => ControlFlow::Continue(()),
-                Err(_) => ControlFlow::Break(()),
-            }
-        };
-        let read = self
-            .source
-            .read(mapping, currency, &mut Spent::default(), on_row);
-        stopped?;
-        read.map_err(|e| match e {
-            ReadError::Refused(reason) => refused(reason),
-            ReadError::Stopped => ApiError::internal("a reading nobody stopped"),
-        })
     }
 
     pub(crate) fn head(
@@ -368,7 +339,7 @@ pub(crate) fn draft_of(m: &ColumnMappingDraft) -> read::MappingDraft {
         delimiter: m.delimiter.map(delimiter_of),
         header_row: m.header_row,
         date: m.date_column,
-        date_format: date_format_of(m.date_format),
+        date_format: m.date_format.map(date_format_of),
         description: m.description_column,
         amount: m.amount.map(amount_of),
         decimal: decimal_of(m.decimal_separator),
@@ -386,11 +357,11 @@ pub(crate) fn draft_dto(format: ImportFormat, m: read::MappingDraft) -> ColumnMa
         delimiter: m.delimiter.and_then(delimiter_dto),
         header_row: m.header_row,
         date_column: m.date,
-        date_format: match m.date_format {
+        date_format: m.date_format.map(|f| match f {
             read::DateFormat::DayMonthYear => DateFormat::DayMonthYear,
             read::DateFormat::MonthDayYear => DateFormat::MonthDayYear,
             read::DateFormat::YearMonthDay => DateFormat::YearMonthDay,
-        },
+        }),
         description_column: m.description,
         amount: m.amount.map(|a| match a {
             read::AmountColumns::DebitCredit { debit, credit } => AmountColumns::DebitCredit {
