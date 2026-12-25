@@ -767,8 +767,23 @@ fn f92_an_impossible_date_stops_the_call_only_while_it_may_matter() {
     assert!(stops("2026-13-05", "NULL", "2026-12-29"));
     assert!(!stops("2026-11-31", "NULL", "2026-10-20"));
     assert!(!stops("2025-13-05", "NULL", "2026-11-28"));
+    // Only its month, or its year, is known: it may be any day of it.
+    assert!(stops("2026-13-05", "NULL", "2026-11-28"));
+    assert!(stops("2026-11-31", "NULL", "2026-11-20"));
+    // Near the file, but what it paid was over long ago.
+    assert!(!stops("2026-11-27", "'2026-02-30'", "2026-11-28"));
+    // The last day there is.
+    assert!(stops("9999-12-31", "'9999-12-32'", "9999-12-31"));
     // The day after the last one that matters is not read.
     assert!(!stops("2026-12-01", "NULL", "2026-11-28"));
+}
+
+#[test]
+fn f103_a_line_on_the_last_day_there_is_joins_its_transaction() {
+    let env = Env::new("f103");
+    env.record("last", "checking", "9999-12-31", "Pan", -900);
+    let row = env.put("file", "checking", "9999-12-31", "PAN", -900);
+    assert_eq!(env.matches()[&row].proposal, merge("last"));
 }
 
 /// F86: the day of a committed row is read back, by kind of file.

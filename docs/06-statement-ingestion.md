@@ -90,7 +90,9 @@ In the first case only that row waits, and a row on the other side that fits a s
 - One transfer's rows are in the bank's file and the other's in the workbook, since a transaction can match one of each *(DEC-526)*.
 - One row of each is in review, on opposite sides and at most 1 day apart.
 
-The rows of earlier imports count too: Commit keeps each row's day, and one without it can't show that the other side is near, so that side waits. A workbook's savings row that fits a recorded transfer waits like any other, although it only lists what is recorded. Two kinds of row put nothing in question: a line already imported that the user omits again, and an opposite row that the user already joined to something else.
+The rows of earlier imports count too: Commit keeps each row's day, and one without it can't show that the other side is near, so that side waits. A workbook's savings row that fits a recorded transfer waits like any other beside an opposite row in review, although it only lists what is recorded. Two kinds of row put nothing in question: a line already imported that the user omits again, and an opposite row that the user already joined to something else. One that converts another transaction this row fits does: it is one more transfer of that amount.
+
+A recurring payment whose stored date is a day that doesn't exist stops the proposals while it may be near the file, or its item may still have been open then. Only its month or its year is known, so it may be any day of it. Without the error, its line would be proposed as new and counted twice.
 
 A purchase and a transfer of the same amount also wait together when the transfer's other row is at most 1 day from the purchase's row, because that row could be a side of it. Ordinary purchases otherwise keep their clear best match.
 
@@ -105,7 +107,7 @@ A purchase and a transfer of the same amount also wait together when the transfe
 | Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
 | Fits an unpaid recurring item | Record it and mark the item paid |
 
-**A purchase recorded by hand as one expense (DEC-529).** Its first cuota would count it twice, so the row shows that expense and waits, whatever else it fits; the other matches stay listed. The expense is on the same card and currency, at most 2 days away, and differs from cuota × number of cuotas by at most 1 peso per cuota. Purchases with interest are not noticed. Known gap: its later cuotas ask what to do without naming the expense, and creating the remaining ones would count them twice.
+**A purchase recorded by hand as one expense (DEC-529).** Its first cuota would count it twice, so the row shows that expense and waits, whatever else it fits; the other matches stay listed. The expense is on the same card and currency, at most 2 days away, and differs from cuota × number of cuotas by at most 1 peso per cuota. Like any row, it lists at most 20 candidates, these expenses first. With more than 20 of them it still waits and never becomes a new purchase by itself, but the ones past the 20th, and any other match, are not listed. Purchases with interest are not noticed. Known gap: its later cuotas ask what to do without naming the expense, and creating the remaining ones would count them twice.
 
 **Which purchase a cuota is of (DEC-523).** A line marked 01/01 is not one: it is an ordinary purchase *(DEC-525)*. One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
 

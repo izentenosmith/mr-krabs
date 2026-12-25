@@ -242,15 +242,28 @@ impl App {
         let from_date = first.add_days(-DAYS_AROUND).unwrap_or(first);
         let from = from_date.to_string();
         // Up to the day before this one, also a day that its month doesn't have.
-        let end = last.add_days(DAYS_AROUND + 1).unwrap_or(last).to_string();
+        let end_date = last.add_days(DAYS_AROUND + 1);
+        // After the last day there is, this sorts after all of them.
+        let end = end_date.map_or_else(|| "9999-12-32".to_owned(), |end| end.to_string());
         let mut paid = self.paid_items()?;
         let is_still_open = |p: &Payment| {
             let end = window_end(p.item.occurrence_date, p.item.window_days);
-            p.date < from_date && end.is_none_or(|end| end >= from_date)
+            end.is_none_or(|end| end >= from_date)
         };
+        // Without its date, the line of a payment that may matter would be counted twice.
+        let is_unknown = |p: &Payment| {
+            let (first, last) = p.dates;
+            let is_open = is_still_open(p);
+            let may_matter =
+                end_date.is_none_or(|end| first < end) && (last >= from_date || is_open);
+            may_matter && (first != last || is_open && !p.is_item_readable)
+        };
+        if paid.values().any(is_unknown) {
+            return Err(unreadable_date());
+        }
         let earlier: Vec<String> = paid
             .iter()
-            .filter(|(_, p)| is_still_open(p))
+            .filter(|(_, p)| p.dates.1 < from_date && is_still_open(p))
             .map(|(id, _)| id.clone())
             .collect();
         let mut postings = self.store.postings_between(&from, &end)?;
@@ -283,9 +296,6 @@ impl App {
         for e in self.store.entries_of(&ids)? {
             let legs = legs.remove(&e.id).unwrap_or_default();
             let payment = paid.remove(&e.id);
-            if payment.as_ref().is_some_and(|p| !p.is_readable) {
-                return Err(unreadable_date());
-            }
             let mut entry = RecordedEntry {
                 // Without it, its bank line would be counted twice.
                 date: stored_date(&e.entry_date)?,
@@ -410,7 +420,7 @@ pub(crate) fn stored_date(text: &str) -> Result<Date, ApiError> {
     text.parse().map_err(|_| unreadable_date())
 }
 
-fn unreadable_date() -> ApiError {
+pub(crate) fn unreadable_date() -> ApiError {
     ApiError::internal("a stored date is not a civil date")
 }
 

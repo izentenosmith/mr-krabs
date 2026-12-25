@@ -2911,6 +2911,13 @@ fn x532_the_expense_is_shown_beside_whatever_else_the_line_may_be() {
     });
     let m = only(first_cuota(1, 5), many.collect());
     assert_eq!(targets(&m), [whole("e29")]);
+    // Past the 20 that a row keeps it still waits, whatever else it fits.
+    let free = |n| (0..n).map(|n| by_hand(&format!("e{n:02}"), 90_000));
+    for n in [19, 20, 21, 30] {
+        let same = entry("same", CARD, 5, "Tienda ficticia", -30_000);
+        let m = only(first_cuota(1, 5), free(n).chain([same]).collect());
+        assert_eq!((m.proposal, m.candidates.len()), (choose(), 20));
+    }
     // The user already said that another line is it.
     let held = Line {
         held: Some(Held::Entry("e".into())),
