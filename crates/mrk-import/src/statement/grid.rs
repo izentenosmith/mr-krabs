@@ -42,8 +42,7 @@ pub(super) struct Line {
 impl Grid {
     /// How many columns its widest line has.
     pub(super) fn width(&self) -> u32 {
-        let last = |line: &Line| line.cells.last().map_or(0, |(column, _)| column + 1);
-        self.lines.iter().map(last).max().unwrap_or(0)
+        self.lines.iter().map(Line::width).max().unwrap_or(0)
     }
 
     pub(super) fn line(&self, number: u32) -> Option<&Line> {
@@ -53,11 +52,14 @@ impl Grid {
 }
 
 impl Line {
+    fn width(&self) -> u32 {
+        self.cells.last().map_or(0, |(column, _)| column + 1)
+    }
+
     /// Its cells as text, up to its last one.
     pub(super) fn texts(&self) -> Vec<String> {
-        let last = self.cells.last().map_or(0, |(column, _)| column + 1);
         let text = |column| self.cell(column).map(Cell::text).unwrap_or_default();
-        (0..last).map(text).collect()
+        (0..self.width()).map(text).collect()
     }
 
     pub(super) fn cells(&self) -> impl Iterator<Item = (u32, &Cell)> {
