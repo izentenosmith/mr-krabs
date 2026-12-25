@@ -34,7 +34,6 @@ impl ImportProfileRow {
 pub struct ProfileUseRow {
     pub profile_id: String,
     pub account_id: Option<String>,
-    pub created_at: String,
 }
 
 impl Store {
@@ -62,7 +61,7 @@ impl Store {
     /// Every import with a saved format that wasn't discarded, oldest first.
     pub fn import_profile_uses(&self) -> Result<Vec<ProfileUseRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT profile_id, account_id, created_at FROM import_batch
+            "SELECT profile_id, account_id FROM import_batch
              WHERE deleted = 0 AND status <> 'discarded' AND profile_id IS NOT NULL
              ORDER BY created_at, id",
         )?;
@@ -71,7 +70,6 @@ impl Store {
                 Ok(ProfileUseRow {
                     profile_id: r.get(0)?,
                     account_id: r.get(1)?,
-                    created_at: r.get(2)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;
