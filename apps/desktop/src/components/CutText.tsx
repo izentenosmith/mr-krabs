@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -20,7 +20,8 @@ type Item = { label: string | null; text: string };
 type Hint = { hover: boolean; focus: boolean; cut: boolean; list: Item[] | null };
 const same = (a: Hint, b: Hint) =>
   a.hover === b.hover && a.focus === b.focus && a.cut === b.cut && JSON.stringify(a.list) === JSON.stringify(b.list);
-const isCut = (el: Element) => el.scrollWidth > el.clientWidth;
+const isCut = (el: Element) =>
+  el.scrollWidth > el.clientWidth || (el.hasAttribute("data-cut-lines") && el.scrollHeight > el.clientHeight);
 
 /**
  * A name that truncates with "…" and, when cut, shows its full text in a tooltip (MASTER §5.1,
@@ -36,12 +37,16 @@ const isCut = (el: Element) => el.scrollWidth > el.clientWidth;
 export function CutText({
   children,
   label,
+  lines: maxLines,
   className,
   ...rest
 }: {
-  children: string;
+  /** Text, or text with an icon in it (`lines`). */
+  children: ReactNode;
   /** The column's header ("Categoría"), for the keyboard-focus list of a row's cut names. */
   label?: string;
+  /** Wraps to two lines before it truncates (pages/reglas.md). */
+  lines?: 2;
 } & Omit<ComponentProps<"span">, "children">) {
   const ref = useRef<HTMLSpanElement>(null);
   const [hint, setHintState] = useState<Hint>({ hover: false, focus: false, cut: false, list: null });
@@ -107,7 +112,7 @@ export function CutText({
     // Driven by the row alone: Radix's own trigger closes would hide it while the row is hovered.
     <Tooltip open={open}>
       <TooltipTrigger asChild>
-        <span ref={ref} data-cut-text="" data-cut-label={label} className={cn("truncate", className)} {...rest}>
+        <span ref={ref} data-cut-text="" data-cut-label={label} data-cut-lines={maxLines} className={cn(maxLines ? "line-clamp-2" : "truncate", className)} {...rest}>
           {children}
         </span>
       </TooltipTrigger>

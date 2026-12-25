@@ -17,6 +17,7 @@ import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
 import { rulesQuery } from "@/features/recurring/queries";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { isNotImplemented } from "@/lib/api-errors";
@@ -31,6 +32,7 @@ import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
 import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
+import { useRuleOffer } from "./useRuleOffer";
 import { useTxDelete } from "./useTxDelete";
 
 /** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
@@ -285,6 +287,21 @@ export function TransactionsPage({
     focusAfter.arm(saved.id, focusNuevo);
     close(target.key, true);
     void refresh();
+    const before = target.mode === "edit" ? target.detail?.categoryId : undefined;
+    if (before && saved.categoryId && saved.categoryId !== before) {
+      const name =
+        categoryName(trees.expense.data ?? [], saved.categoryId) ?? categoryName(trees.income.data ?? [], saved.categoryId);
+      void ruleOffer.offer(saved.id, name ?? t("tx.unknownCategory"));
+    }
+  };
+
+  // "Crear regla" (pages/reglas.md): its toast takes focus when pressed, so the dialog gives it back
+  // to the page control that had it, else to Nuevo.
+  const ruleOffer = useRuleOffer();
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const closeRule = () => {
+    ruleOffer.close();
+    setTimeout(() => (lastFocus.current?.isConnected ? lastFocus.current.focus() : focusNuevo()), 0);
   };
 
   const remove = (key: number, detail: TxDetailDto) =>
@@ -298,7 +315,14 @@ export function TransactionsPage({
     );
 
   return (
-    <section ref={section} data-lens-region className="flex min-h-0 flex-1 flex-col gap-4">
+    <section
+      ref={section}
+      data-lens-region
+      className="flex min-h-0 flex-1 flex-col gap-4"
+      onFocus={(e) => {
+        if (e.currentTarget.contains(e.target)) lastFocus.current = e.target;
+      }}
+    >
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
@@ -405,6 +429,18 @@ export function TransactionsPage({
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
           onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
+        />
+      )}
+      {ruleOffer.start && (
+        <SaveRuleDialog
+          start={ruleOffer.start}
+          onSaved={() => {
+            toast(t("rules.created"));
+            void queryClient.invalidateQueries({ queryKey: ["rule"] });
+            closeRule();
+          }}
+          onClose={closeRule}
+          onCloseAutoFocus={focusAfter.onCloseAutoFocus}
         />
       )}
     </section>

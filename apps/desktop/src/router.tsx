@@ -8,6 +8,7 @@ import { homeRoute } from "@/routes/home";
 import { netWorthRoute } from "@/routes/net-worth";
 import { ratesRoute } from "@/routes/rates";
 import { recurringRoute } from "@/routes/recurring";
+import { rulesRoute } from "@/routes/rules";
 import { settingsRoute } from "@/routes/settings";
 import { settleUpRoute } from "@/routes/settle-up";
 import { transactionsRoute } from "@/routes/transactions";
@@ -23,6 +24,7 @@ const appChildRoutes = [
   budgetRoute,
   calendarRoute,
   categoriesRoute,
+  rulesRoute,
   recurringRoute,
   cardRoute,
   netWorthRoute,

@@ -12,8 +12,10 @@ const VIRTUALIZE_AFTER = 50;
  * says whether it scrolled (only a virtualized list does).
  * A row marked `data-window-index={i}` that holds focus stays rendered while the window scrolls
  * away from it (cards.md "Scrolling"); `items` then has a gap before the rows after it.
+ * With `measured`, `rowHeight` is only the first guess: each row passes `measureRow` as its `ref` and
+ * carries `data-window-index`, and takes the height it has.
  */
-export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: number) {
+export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: number, { measured = false } = {}) {
   const virtual = count > VIRTUALIZE_AFTER;
   const ref = useRef<T>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -40,7 +42,13 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     scrollMargin,
     rangeExtractor,
     enabled: virtual,
+    ...(measured && {
+      indexAttribute: "data-window-index",
+      // No layout yet: the guess, never a height of 0, which would render every row.
+      measureElement: (el: Element) => (el as HTMLElement).offsetHeight || rowHeight,
+    }),
   });
+  const measureRow = virtual && measured ? virtualizer.measureElement : undefined;
   const scrollToIndex = useCallback(
     (index: number) => {
       if (!virtual || count === 0) return false;
@@ -51,7 +59,7 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
   );
   if (!virtual) {
     const indices = Array.from({ length: count }, (_, i) => i);
-    return { ref, scrollToIndex, indices, items: indices.map((index) => ({ index, padBefore: 0 })), padTop: 0, padBottom: 0 };
+    return { ref, scrollToIndex, measureRow, indices, items: indices.map((index) => ({ index, padBefore: 0 })), padTop: 0, padBottom: 0 };
   }
   const virtualItems = virtualizer.getVirtualItems();
   let end = scrollMargin;
@@ -64,6 +72,7 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
   return {
     ref,
     scrollToIndex,
+    measureRow,
     indices: items.map((i) => i.index),
     items,
     padTop: items[0]?.padBefore ?? 0,
