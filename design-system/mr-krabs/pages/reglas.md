@@ -295,7 +295,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 
 - Window scroll (R1); each list virtualizes over 50 rows and keeps the focused row rendered (R3).
 - Widths at 1024×700 (704px inside the card): position 32 · name and sentence the rest · scope 152 · menu 36. The sentence
-  wraps to two lines, then truncates with its tooltip (DEC-247).
+  wraps to two lines, then truncates with its tooltip (DEC-247), which opens below it: above, it would hide
+  the rule's name, which has the focus *(proposed)*.
 - The dialogs are bounded to the window and scroll between header and footer; the apply list scrolls with the body and
   virtualizes over 50 rows (R3).
 

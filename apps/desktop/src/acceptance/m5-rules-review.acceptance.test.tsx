@@ -555,6 +555,20 @@ describe("F20: what the first tests let through", () => {
     },
   );
 
+  it("C2: the full sentence opens below it, so the focused name stays in sight", async () => {
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this.hasAttribute("data-cut-lines") ? 60 : 0;
+    });
+    await openRules();
+    const name = await ruleName("Arriendo");
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => name.focus());
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Descripción contiene «ARRIENDO» → Supermercado");
+    expect(tip.closest("[data-side]")).toHaveAttribute("data-side", "bottom");
+    vi.restoreAllMocks();
+  });
+
   it("C15: saving a rule opened by a link leaves the link and focuses its name", async () => {
     const history = at("/rules?rule=r-2");
     const d = await editing();

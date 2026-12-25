@@ -116,8 +116,9 @@ export function CutText({
           {children}
         </span>
       </TooltipTrigger>
-      {/* Above the text: beside it, it would cover the row's amount (DEC-247). */}
-      <TooltipContent side="top" align="start">
+      {/* Above the text: beside it, it would cover the row's amount (DEC-247). Below two lines,
+          which sit under the row's name: above them it would hide the focused name. */}
+      <TooltipContent side={maxLines ? "bottom" : "top"} align="start">
         {lines
           ? lines.map((item, i) => (
               <span key={i} className="block">
