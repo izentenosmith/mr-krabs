@@ -63,7 +63,7 @@ struct Reading<'a> {
     issues: Vec<CellIssue>,
 }
 
-fn row(line: &Line, mapping: &Mapping, currency: Currency) -> StatementRow {
+pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> StatementRow {
     let mut reading = Reading {
         line,
         mapping,

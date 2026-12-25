@@ -97,6 +97,15 @@ fn repo_file(path: &str) -> String {
 /// The commands that answer without the app: they read and stop a running import.
 const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
+/// The commands whose slice has landed: no longer stubs.
+const BUILT: [&str; 5] = [
+    "import_detect",
+    "import_preview",
+    "import_profile_list",
+    "import_profile_save",
+    "import_profile_delete",
+];
+
 /// Documented arguments for every M5 command that needs the app (stubs until their slice).
 fn stub_calls() -> Vec<(&'static str, Value)> {
     let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
@@ -243,6 +252,10 @@ fn the_catalogue_gains_the_36_m5_commands_and_each_dispatches() {
     }
     for (name, args) in calls {
         let r = dispatch(&mut app, name, args);
+        if BUILT.contains(&name) {
+            assert_ne!(code(&r), Some(ErrorCode::NotImplemented), "{name}");
+            continue;
+        }
         assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
         // Its own stub, not another command's.
         let message = r.unwrap_err().message;
@@ -286,7 +299,8 @@ fn m5_stubs_write_nothing_before_and_after_onboarding() {
         let before = db.contents();
         for (name, args) in stub_calls() {
             let r = dispatch(&mut app, name, args);
-            assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
+            let is_stub = code(&r) == Some(ErrorCode::NotImplemented);
+            assert_eq!(is_stub, !BUILT.contains(&name), "{name}: {r:?}");
             assert_eq!(db.contents(), before, "{name} wrote");
         }
     }
@@ -328,7 +342,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         }
     }
     // A card statement in a workbook sheet, and a rule used on the open review, are accepted
-    // shapes: past validation, they reach the stub.
+    // shapes: past validation, they reach the stub, or the file that isn't there.
     let with = |name: &str, pointer: &str, value: Value| {
         let (_, mut args) = stub_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         *args.pointer_mut(pointer).unwrap() = value;
@@ -369,7 +383,11 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ),
     ] {
         let r = dispatch(&mut app, name, args);
-        assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
+        let expected = match name {
+            "import_preview" => ErrorCode::ImportParse,
+            _ => ErrorCode::NotImplemented,
+        };
+        assert_eq!(code(&r), Some(expected), "{name}: {r:?}");
     }
     let mut refused = |name: &str, args: Value| {
         let r = dispatch(&mut app, name, args.clone());

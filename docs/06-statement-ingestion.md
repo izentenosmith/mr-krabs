@@ -22,9 +22,9 @@ flowchart LR
 ```
 
 ### Stages
-1. **Detect** — by extension and magic bytes; a CSV or XLSX is then recognised by its header against the saved profiles, never by bank (DEC-501). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
+1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
 2. **Extract**
-   - *Mapping* (CSV/XLSX via `csv`, `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
+   - *Mapping* (CSV with a parser of our own in `mrk-import`; XLSX and `.xls` via `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
    - *Built-in PDF* (`pdf-extract`/`lopdf` text layer): per-bank parsers with golden-file tests. Initial targets are decided by which banks the household uses.
    - *AI* (optional): see below.
@@ -41,7 +41,7 @@ Imported files are untrusted input.
 
 | Rule | Value |
 |---|---|
-| Formats | CSV and XLSX, through one mapping engine with user-made profiles and no bank-specific code (DEC-501). `.xls` is not read. |
+| Formats | CSV, XLSX and `.xls` (Excel 97 to 2003), through one mapping engine with user-made profiles and no bank-specific code (DEC-501, DEC-531). `.xls` is read for statements only; an older Excel file is refused |
 | Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows, and the bytes really unpacked, are counted as they are read, so a file that declares a smaller size is still stopped. Memory is never reserved from a size the file declares, and P1 sets a limit on columns and cell length |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad |

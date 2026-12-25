@@ -2511,6 +2511,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "specta",
  "specta-serde",
  "specta-typescript",

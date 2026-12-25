@@ -39,7 +39,27 @@ pub(super) struct Line {
     cells: Vec<(u32, Cell)>,
 }
 
+impl Grid {
+    /// How many columns its widest line has.
+    pub(super) fn width(&self) -> u32 {
+        let last = |line: &Line| line.cells.last().map_or(0, |(column, _)| column + 1);
+        self.lines.iter().map(last).max().unwrap_or(0)
+    }
+
+    pub(super) fn line(&self, number: u32) -> Option<&Line> {
+        let index = self.lines.binary_search_by_key(&number, |l| l.number);
+        index.ok().map(|i| &self.lines[i])
+    }
+}
+
 impl Line {
+    /// Its cells as text, up to its last one.
+    pub(super) fn texts(&self) -> Vec<String> {
+        let last = self.cells.last().map_or(0, |(column, _)| column + 1);
+        let text = |column| self.cell(column).map(Cell::text).unwrap_or_default();
+        (0..last).map(text).collect()
+    }
+
     pub(super) fn cells(&self) -> impl Iterator<Item = (u32, &Cell)> {
         self.cells.iter().map(|(column, cell)| (*column, cell))
     }

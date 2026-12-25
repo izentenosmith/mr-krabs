@@ -20,6 +20,7 @@ mod quiet;
 mod rows;
 mod spreadsheet;
 mod suggest;
+mod titles;
 mod xls;
 mod xlsx;
 
@@ -30,6 +31,15 @@ pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_UNPACKED_BYTES: u64 = 100 * 1024 * 1024;
 /// Most lines below the titles, blank ones aside.
 pub const MAX_ROWS: u32 = 20_000;
+
+/// Longest description of a transaction, in characters.
+const MAX_DESCRIPTION: usize = 500;
+
+/// A file's description as a transaction keeps it: cut to what one can hold (N-533, Q-m5-reader-6).
+pub fn recorded_description(text: &str) -> &str {
+    let end = text.char_indices().nth(MAX_DESCRIPTION);
+    end.map_or(text, |(end, _)| &text[..end])
+}
 
 /// `Debug` that shows only the type's name.
 macro_rules! redacted {
@@ -44,6 +54,7 @@ macro_rules! redacted {
 
 redacted!(
     SourceFile,
+    Head,
     Mapping,
     MappingDraft,
     Statement,
@@ -263,6 +274,16 @@ enum View {
     Sheet(usize),
 }
 
+/// The first lines of a file, as they come and as they are read.
+pub struct Head {
+    /// The title of each column, `None` where it has none.
+    pub titles: Vec<Option<String>>,
+    /// Each line's number, from 1, and its cells; a blank one has none.
+    pub lines: Vec<(u32, Vec<String>)>,
+    /// Empty while the mapping lacks its date, description or amounts.
+    pub rows: Vec<StatementRow>,
+}
+
 /// Reads a file named with `extension` (`csv`, `txt`, `xlsx` or `xls`, in any case), taking no
 /// more from `source` than it takes to know that it is too large.
 pub fn open(
@@ -362,22 +383,89 @@ impl SourceFile {
         spent: &mut Spent,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Statement, ReadError> {
-        let view = self.view(mapping)?;
-        let (first, grid) = &self.first;
-        if view == *first {
-            return rows::read(grid, mapping, currency, on_row);
-        }
-        let grid = self.source.lines(view, spent)?;
-        rows::read(&grid, mapping, currency, on_row)
+        let view = self.view(&mapping.sheet, mapping.encoding, mapping.delimiter)?;
+        self.with_lines(view, spent, |grid| {
+            rows::read(grid, mapping, currency, on_row)
+        })?
     }
 
-    /// What `mapping` leaves out is as it was found. A sheet that isn't there has no rows.
-    fn view(&self, mapping: &Mapping) -> Result<View, Refusal> {
-        Ok(match (self.first.0, &mapping.sheet) {
-            (View::Csv(encoding, delimiter), _) => View::Csv(
-                mapping.encoding.unwrap_or(encoding),
-                mapping.delimiter.unwrap_or(delimiter),
-            ),
+    /// The lines from 1 to `last`. Unlike [`Self::read`], it doesn't refuse a mapping that reads
+    /// no row: the user is still choosing it.
+    pub fn head(
+        &self,
+        mapping: &MappingDraft,
+        currency: Currency,
+        last: u32,
+        spent: &mut Spent,
+    ) -> Result<Head, Refusal> {
+        let view = self.view(&mapping.sheet, mapping.encoding, mapping.delimiter)?;
+        self.with_lines(view, spent, |grid| {
+            titles::head(grid, mapping, currency, last)
+        })
+    }
+
+    /// What recognises another file in this format: its titles, or as many `None` as it has
+    /// columns.
+    pub fn titles(
+        &self,
+        mapping: &Mapping,
+        spent: &mut Spent,
+    ) -> Result<Vec<Option<String>>, Refusal> {
+        let view = self.view(&mapping.sheet, mapping.encoding, mapping.delimiter)?;
+        self.with_lines(view, spent, |grid| titles::of(grid, mapping.header_row))
+    }
+
+    /// The same columns where this file has them, when it has the same `titles`. `None` when it
+    /// is in another format.
+    pub fn locate(
+        &self,
+        mapping: &Mapping,
+        titles: &[Option<String>],
+        spent: &mut Spent,
+    ) -> Option<Mapping> {
+        let is_there = |sheet: &String| self.sheets.contains(sheet);
+        let sheet = mapping.sheet.clone().filter(is_there);
+        // Its encoding is its own: a month without accents is UTF-8 whatever the bank writes.
+        let view = self.view(&sheet, None, mapping.delimiter).ok()?;
+        let header_row = self
+            .with_lines(view, spent, |grid| titles::find(grid, mapping, titles))
+            .ok()??;
+        let (sheet, encoding) = match view {
+            View::Csv(encoding, _) => (None, Some(encoding)),
+            View::Sheet(sheet) => (self.sheets.get(sheet).cloned(), None),
+        };
+        Some(Mapping {
+            sheet,
+            encoding,
+            header_row,
+            ..mapping.clone()
+        })
+    }
+
+    fn with_lines<T>(
+        &self,
+        view: View,
+        spent: &mut Spent,
+        read: impl FnOnce(&Grid) -> T,
+    ) -> Result<T, Refusal> {
+        let (first, grid) = &self.first;
+        if view == *first {
+            return Ok(read(grid));
+        }
+        Ok(read(&self.source.lines(view, spent)?))
+    }
+
+    /// What is left out is as it was found. A sheet that isn't there has no rows.
+    fn view(
+        &self,
+        sheet: &Option<String>,
+        encoding: Option<TextEncoding>,
+        delimiter: Option<char>,
+    ) -> Result<View, Refusal> {
+        Ok(match (self.first.0, sheet) {
+            (View::Csv(found, mark), _) => {
+                View::Csv(encoding.unwrap_or(found), delimiter.unwrap_or(mark))
+            }
             (found, None) => found,
             (_, Some(name)) => {
                 let sheet = self.sheets.iter().position(|s| s == name);
