@@ -293,6 +293,20 @@ impl Store {
         )
     }
 
+    /// The lines of open reviews that have `category_id` as a suggestion.
+    pub fn suggested_rows(&self, category_id: &str) -> Result<Vec<ReviewRow>> {
+        self.rows(
+            &format!(
+                "SELECT {REVIEW_ROW_COLS} FROM import_row r \
+                 JOIN import_batch b ON b.id = r.batch_id \
+                 WHERE b.status = 'staged' AND b.deleted = 0 \
+                   AND r.category_source = 'suggested' AND r.category_id = ?1 ORDER BY r.id"
+            ),
+            [category_id],
+            review_row,
+        )
+    }
+
     pub fn review_row(&self, id: &str) -> Result<Option<ReviewRow>> {
         Ok(self
             .conn

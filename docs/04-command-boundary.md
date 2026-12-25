@@ -182,7 +182,7 @@ M1/DEC-6 from C0's brief.)*
 
 ### Rules (M5)
 
-Built by L1, except the learned suggestions themselves (FR-TX-12).
+Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.md).
 
 - **`rule_save`** puts a new rule first and leaves an edited one in its place. Refusals name the field (`conditions`,
   `conditions.0.from`, `actions.0.categoryId`…). Limits: 20 conditions, 50 values in an "es una de" and one of those per
@@ -212,6 +212,9 @@ Built by L1, except the learned suggestions themselves (FR-TX-12).
   refund income, and a transaction that pays a recurring item keeps the item's category. A shared one does change category, and
   its split stays. The note and the status still apply to all of them. The preview does not say which categories it left out.
   A payment whose item was deleted after the preview is skipped.
+- **`suggestion_ignore`** takes the file's text, not the user's edit of it. That category is not suggested again for the same
+  text, whatever its numbers, and no second guess takes its place. It is also taken off the open review rows that had it as a
+  suggestion, in the same transaction; a category from the file, a rule or the user stays.
 
 ### Events (Rust → React)
 

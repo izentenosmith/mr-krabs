@@ -72,15 +72,21 @@ impl Token {
     }
 }
 
+/// A saved transaction with a category: what an account of the household paid or got. For a
+/// purchase in installments, the category is its price's.
+pub(crate) struct Categorized {
+    pub(crate) entry: EntryRow,
+    pub(crate) account_leg: PostingRow,
+    pub(crate) category_leg: PostingRow,
+    vis: Visibility,
+}
+
 /// A saved transaction a rule would change.
 struct Change {
-    entry: EntryRow,
-    account_leg: PostingRow,
-    category_leg: PostingRow,
+    tx: Categorized,
     category_id: Option<String>,
     memo: Option<String>,
     status: Option<RuleStatus>,
-    vis: Visibility,
 }
 
 /// What a rule would change, newest first, and how many it can't.
@@ -136,34 +142,36 @@ impl App {
                 .map(|(id, _)| id)
                 .collect();
             let mut rows = self.rule_changes(&book, &input.rule_id)?.rows;
-            rows.retain(|c| ticked.contains(&c.entry.id) && !changed_since.contains(&c.entry.id));
+            rows.retain(|c| {
+                ticked.contains(&c.tx.entry.id) && !changed_since.contains(&c.tx.entry.id)
+            });
             self.store.write(|w| {
                 for c in &rows {
                     if let Some(memo) = &c.memo {
                         w.update_entry(
                             &EntryRow {
                                 memo: memo.clone(),
-                                ..c.entry.clone()
+                                ..c.tx.entry.clone()
                             },
-                            c.vis,
+                            c.tx.vis,
                         )?;
                     }
                     if let Some(id) = &c.category_id {
                         w.update_posting(
                             &PostingRow {
                                 category_id: Some(id.clone()),
-                                ..c.category_leg.clone()
+                                ..c.tx.category_leg.clone()
                             },
-                            c.vis,
+                            c.tx.vis,
                         )?;
                     }
                     if let Some(status) = c.status {
                         w.update_posting(
                             &PostingRow {
                                 status: Some(wire(status)),
-                                ..c.account_leg.clone()
+                                ..c.tx.account_leg.clone()
                             },
-                            c.vis,
+                            c.tx.vis,
                         )?;
                     }
                 }
@@ -233,17 +241,17 @@ impl App {
         })
     }
 
-    fn accounts_by_id(&self) -> Result<BTreeMap<String, AccountRow>, ApiError> {
+    pub(crate) fn accounts_by_id(&self) -> Result<BTreeMap<String, AccountRow>, ApiError> {
         let accounts = self.store.accounts()?;
         Ok(accounts.into_iter().map(|a| (a.id.clone(), a)).collect())
     }
 
-    /// What `rule_id` decides on the saved transactions and would change. Transfers, settlements,
-    /// reimbursements, exchanges and opening balances have no category and are left out.
-    fn rule_changes(&self, book: &RuleBook, rule_id: &str) -> Result<Changes, ApiError> {
-        book.find(rule_id)?;
-        let set = book.set()?;
-        let accounts = self.accounts_by_id()?;
+    /// The saved transactions with a category, newest first. Transfers, settlements,
+    /// reimbursements, exchanges and opening balances have none and are left out.
+    pub(crate) fn categorized(
+        &self,
+        accounts: &BTreeMap<String, AccountRow>,
+    ) -> Result<Vec<Categorized>, ApiError> {
         let mut entries = self.store.live_entries_of_kind(REGULAR)?;
         entries.extend(self.store.live_entries_of_kind(INSTALLMENT_PURCHASE)?);
         entries.sort_by(|a, b| (&b.entry_date, &b.id).cmp(&(&a.entry_date, &a.id)));
@@ -254,51 +262,19 @@ impl App {
                 legs.entry(p.entry_id.clone()).or_default().push(p);
             }
         }
-        let items = self.store.recurring_rules()?;
-        let items: BTreeSet<&str> = items.iter().map(|r| r.id.as_str()).collect();
-
-        let mut changes = Changes::default();
+        let mut categorized = Vec::new();
         for entry in entries {
             let legs = legs.remove(&entry.id).unwrap_or_default();
-            let is_installment = entry.kind == INSTALLMENT_PURCHASE;
-            let category_leg = if is_installment {
+            let category_leg = if entry.kind == INSTALLMENT_PURCHASE {
                 Some(InstallmentLegs::of(&legs)?.price)
             } else {
                 legs.iter().find(|p| p.category_id.is_some())
             };
-            let own = own_accounts(&legs, &accounts);
+            let own = own_accounts(&legs, accounts);
             let (Some(category_leg), [(account_leg, _)]) = (category_leg, own.as_slice()) else {
                 continue;
             };
-            let decision = set.decide(&entry_movement(&entry, account_leg)?);
-            let status = account_leg.status.as_deref().unwrap_or_default();
-            let pays_item = entry
-                .recurring_rule_id
-                .as_deref()
-                .is_some_and(|id| items.contains(id));
-            let is_income = category_leg
-                .category_id
-                .as_deref()
-                .and_then(|id| book.categories().is_income(id));
-            let change = Change {
-                category_id: decision
-                    .category
-                    .filter(|d| d.rule_id == rule_id)
-                    .map(|d| d.value.to_owned())
-                    .filter(|id| Some(id) != category_leg.category_id.as_ref())
-                    // A payment keeps its item's category, and income never becomes a refund nor
-                    // a refund income (DEC-528).
-                    .filter(|id| !pays_item && book.categories().is_income(id) == is_income),
-                memo: decision
-                    .memo
-                    .filter(|d| d.rule_id == rule_id)
-                    .map(|d| d.value.to_owned())
-                    .filter(|memo| *memo != entry.memo),
-                status: decision
-                    .status
-                    .filter(|d| d.rule_id == rule_id)
-                    .map(|d| api_status(d.value))
-                    .filter(|s| wire(*s) != status),
+            categorized.push(Categorized {
                 vis: legs
                     .iter()
                     .filter_map(|p| accounts.get(p.account_id.as_deref()?))
@@ -308,16 +284,59 @@ impl App {
                 account_leg: (*account_leg).clone(),
                 category_leg: category_leg.clone(),
                 entry,
-            };
-            if change.category_id.is_none() && change.memo.is_none() && change.status.is_none() {
+            });
+        }
+        Ok(categorized)
+    }
+
+    /// What `rule_id` decides on the saved transactions and would change.
+    fn rule_changes(&self, book: &RuleBook, rule_id: &str) -> Result<Changes, ApiError> {
+        book.find(rule_id)?;
+        let set = book.set()?;
+        let items = self.store.recurring_rules()?;
+        let items: BTreeSet<&str> = items.iter().map(|r| r.id.as_str()).collect();
+
+        let mut changes = Changes::default();
+        for tx in self.categorized(&self.accounts_by_id()?)? {
+            let decision = set.decide(&entry_movement(&tx.entry, &tx.account_leg)?);
+            let before = tx.category_leg.category_id.as_deref();
+            let status = tx.account_leg.status.as_deref().unwrap_or_default();
+            let pays_item = tx
+                .entry
+                .recurring_rule_id
+                .as_deref()
+                .is_some_and(|id| items.contains(id));
+            let is_income = before.and_then(|id| book.categories().is_income(id));
+            let category_id = decision
+                .category
+                .filter(|d| d.rule_id == rule_id && Some(d.value) != before)
+                // A payment keeps its item's category, and income never becomes a refund nor a
+                // refund income (DEC-528).
+                .filter(|d| !pays_item && book.categories().is_income(d.value) == is_income)
+                .map(|d| d.value.to_owned());
+            let memo = decision
+                .memo
+                .filter(|d| d.rule_id == rule_id && d.value != tx.entry.memo)
+                .map(|d| d.value.to_owned());
+            let new_status = decision
+                .status
+                .filter(|d| d.rule_id == rule_id)
+                .map(|d| api_status(d.value))
+                .filter(|s| wire(*s) != status);
+            if category_id.is_none() && memo.is_none() && new_status.is_none() {
                 continue;
             }
-            if is_installment {
+            if tx.entry.kind == INSTALLMENT_PURCHASE {
                 changes.installments += 1;
             } else if status == RECONCILED {
                 changes.reconciled += 1;
             } else {
-                changes.rows.push(change);
+                changes.rows.push(Change {
+                    tx,
+                    category_id,
+                    memo,
+                    status: new_status,
+                });
             }
         }
         Ok(changes)
@@ -365,8 +384,8 @@ fn preset_scope(account: Option<&AccountRow>) -> ShareScope {
 
 fn change_dto(c: Change) -> Result<RuleApplyRowDto, ApiError> {
     let amount = Money::new(
-        c.account_leg.amount_minor,
-        currency_code(&c.account_leg.currency_code)?,
+        c.tx.account_leg.amount_minor,
+        currency_code(&c.tx.account_leg.currency_code)?,
     );
     // Only the sign is shown: a refund reads as an income.
     let kind = if amount.minor < 0 {
@@ -374,15 +393,15 @@ fn change_dto(c: Change) -> Result<RuleApplyRowDto, ApiError> {
     } else {
         TxKind::Income
     };
-    let before = c.account_leg.status.as_deref().unwrap_or_default();
+    let before = c.tx.account_leg.status.as_deref().unwrap_or_default();
     Ok(RuleApplyRowDto {
         amount: row_amount(kind, amount)?,
         category: c.category_id.map(|after_id| CategoryChangeDto {
-            before_id: c.category_leg.category_id,
+            before_id: c.tx.category_leg.category_id,
             after_id,
         }),
         memo: c.memo.map(|after| MemoChangeDto {
-            before: c.entry.memo,
+            before: c.tx.entry.memo,
             after,
         }),
         status: c
@@ -394,8 +413,8 @@ fn change_dto(c: Change) -> Result<RuleApplyRowDto, ApiError> {
                 })
             })
             .transpose()?,
-        entry_id: c.entry.id,
-        date: c.entry.entry_date,
-        description: c.entry.description,
+        entry_id: c.tx.entry.id,
+        date: c.tx.entry.entry_date,
+        description: c.tx.entry.description,
     })
 }

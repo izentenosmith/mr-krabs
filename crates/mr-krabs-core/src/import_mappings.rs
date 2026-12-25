@@ -1,9 +1,9 @@
 //! What the saved formats remember (FR-IM-08) and the learned suggestions the user turned off
 //! (FR-TX-12).
 
-use mrk_domain::normalize_name;
 use mrk_domain::rules::proposal_text;
-use mrk_store::{IgnoredSuggestionRow, ImportMappingRow};
+use mrk_domain::suggest::text_key;
+use mrk_store::{IgnoredSuggestionRow, ImportMappingRow, ReviewRow};
 
 use crate::api::{
     IgnoredSuggestionDto, ImportMappingDto, ImportMappingUpdateInput, ImportTarget,
@@ -50,7 +50,8 @@ impl App {
         })
     }
 
-    /// Stops suggesting a category for a description, whatever its numbers. Kept on this Mac.
+    /// Stops suggesting a category for a text, whatever its numbers, and takes it off the open
+    /// review rows that had it as a suggestion. Kept on this Mac.
     pub fn suggestion_ignore(&mut self, input: SuggestionIgnoreInput) -> Result<(), ApiError> {
         command("suggestion_ignore", || {
             let mut f = Fields::default();
@@ -64,14 +65,27 @@ impl App {
                     "no such category",
                 ));
             }
-            let text_shown = proposal_text(&description);
-            let row = IgnoredSuggestionRow {
+            let ignored = IgnoredSuggestionRow {
                 id: new_id(),
-                text_key: normalize_name(&text_shown),
-                text_shown,
+                text_key: text_key(&description),
+                text_shown: proposal_text(&description),
                 category_id: input.category_id,
             };
-            Ok(self.store.write(|w| w.insert_ignored_suggestion(&row))?)
+            let mut rows = self.store.suggested_rows(&ignored.category_id)?;
+            rows.retain(|r| {
+                text_key(r.description.as_deref().unwrap_or_default()) == ignored.text_key
+            });
+            self.store.write(|w| {
+                w.insert_ignored_suggestion(&ignored)?;
+                for row in rows {
+                    w.update_review_row(&ReviewRow {
+                        category_id: None,
+                        category_source: None,
+                        ..row
+                    })?;
+                }
+                Ok(())
+            })
         })
     }
 

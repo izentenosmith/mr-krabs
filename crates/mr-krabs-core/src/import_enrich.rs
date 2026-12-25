@@ -8,12 +8,15 @@
 //! - `import_row.memo` and `status` are NULL while neither a rule nor the user set them; a note
 //!   the user emptied is `''`.
 
+use std::collections::HashSet;
+
 use mrk_domain::recurring::Date;
 use mrk_domain::rules::{Movement, RuleSet};
+use mrk_domain::suggest::{Learned, Past, text_key};
 use mrk_money::Money;
 
 use crate::api::{CategorySource, RuleStatus};
-use crate::rules::api_status;
+use crate::rules::{Categories, api_status};
 use crate::{ApiError, App};
 
 /// A line of a file. No `Debug`: it holds the file's text (DEC-504).
@@ -58,15 +61,46 @@ pub struct RuleValue<T> {
     pub rule_id: String,
 }
 
-/// The rules, read once. What past transactions teach comes with the suggestions (REQ-510).
+/// The rules and what past transactions teach, read once.
 pub struct ImportEnricher {
     rules: RuleSet,
+    learned: Learned,
+    /// Text and category (`suggestion_ignore`).
+    ignored: HashSet<(String, String)>,
+    /// The accounts whose movements the household doesn't see in full.
+    hidden_accounts: HashSet<String>,
+    categories: Categories,
 }
 
 impl App {
     pub fn import_enricher(&self) -> Result<ImportEnricher, ApiError> {
+        let book = self.rule_book()?;
+        let accounts = self.accounts_by_id()?;
+        let hidden_accounts: HashSet<String> = accounts
+            .values()
+            .filter(|a| a.visibility != "shared_full")
+            .map(|a| a.id.clone())
+            .collect();
+        let past = self.categorized(&accounts)?;
+        let learned = Learned::new(past.iter().filter_map(|tx| {
+            Some(Past {
+                description: &tx.entry.description,
+                category_id: tx.category_leg.category_id.as_deref()?,
+                is_money_in: tx.account_leg.amount_minor > 0,
+                is_fully_shared: !hidden_accounts.contains(tx.account_leg.account_id.as_deref()?),
+            })
+        }));
         Ok(ImportEnricher {
-            rules: self.rule_book()?.set()?,
+            rules: book.set()?,
+            learned,
+            ignored: self
+                .store
+                .ignored_suggestions()?
+                .into_iter()
+                .map(|s| (s.text_key, s.category_id))
+                .collect(),
+            hidden_accounts,
+            categories: book.into_categories(),
         })
     }
 }
@@ -88,11 +122,14 @@ impl ImportEnricher {
             }),
             // It waits for the user to match the name (DEC-528).
             FileCategory::Unknown => None,
-            FileCategory::Absent => decision.category.map(|c| EnrichedCategory {
-                category_id: c.value.to_owned(),
-                source: CategorySource::Rule,
-                rule_id: Some(c.rule_id.to_owned()),
-            }),
+            FileCategory::Absent => decision
+                .category
+                .map(|c| EnrichedCategory {
+                    category_id: c.value.to_owned(),
+                    source: CategorySource::Rule,
+                    rule_id: Some(c.rule_id.to_owned()),
+                })
+                .or_else(|| self.suggestion(line)),
         };
         Enriched {
             category,
@@ -105,5 +142,26 @@ impl ImportEnricher {
                 rule_id: s.rule_id.to_owned(),
             }),
         }
+    }
+
+    /// Never an archived category nor one the user turned off for this text; no second guess
+    /// takes its place.
+    fn suggestion(&self, line: &EnrichLine<'_>) -> Option<EnrichedCategory> {
+        let is_fully_shared = !self.hidden_accounts.contains(line.account_id);
+        let is_money_in = line.amount.minor > 0;
+        let category_id = self
+            .learned
+            .suggest(line.description, is_money_in, is_fully_shared)
+            .filter(|id| self.categories.refusal(id).is_none())?
+            .to_owned();
+        let ignored = (text_key(line.description), category_id);
+        if self.ignored.contains(&ignored) {
+            return None;
+        }
+        Some(EnrichedCategory {
+            category_id: ignored.1,
+            source: CategorySource::Suggested,
+            rule_id: None,
+        })
     }
 }

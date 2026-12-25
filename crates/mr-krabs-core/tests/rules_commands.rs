@@ -102,13 +102,27 @@ impl Env {
         text(&self.ok("tx_get", json!({ "id": entry }))["categoryId"])
     }
     fn enrich(&self, text: &str, minor: i64, file: FileCategory<'_>) -> Enriched {
+        self.enrich_on(&self.joint, text, minor, file)
+    }
+    fn enrich_on(&self, account: &str, text: &str, minor: i64, file: FileCategory<'_>) -> Enriched {
         self.app.import_enricher().unwrap().enrich(&EnrichLine {
             description: text,
             amount: Money::new(minor, Currency::CLP.code),
-            account_id: &self.joint,
+            account_id: account,
             date: "2026-12-10".parse().unwrap(),
             file_category: file,
         })
+    }
+    /// The category learned for a charge to the household account, always marked as suggested.
+    fn suggested(&self, text: &str) -> Option<String> {
+        self.suggested_on(&self.joint, text, -5_000)
+    }
+    fn suggested_on(&self, account: &str, text: &str, minor: i64) -> Option<String> {
+        let category = self
+            .enrich_on(account, text, minor, FileCategory::Absent)
+            .category?;
+        assert!(category.source == CategorySource::Suggested && category.rule_id.is_none());
+        Some(category.category_id)
     }
     fn sql(&self, sql: &str) {
         self.raw().connection().execute_batch(sql).unwrap();
@@ -175,6 +189,9 @@ impl Drop for Env {
     }
 }
 
+fn wire_of(source: CategorySource) -> Value {
+    serde_json::to_value(source).unwrap()
+}
 fn clp(amount: &str) -> Value {
     json!({ "amount": amount, "currency": "CLP" })
 }
@@ -233,7 +250,6 @@ fn c01_a_saved_rule_gives_its_category_with_its_id() {
     assert_eq!((c.category_id, c.rule_id), (food(), Some(id)));
 }
 
-/// The suggestion's place in the order is tested with the suggestions.
 #[test]
 fn c02_the_files_category_beats_the_rule_but_not_its_note() {
     let mut env = Env::new("c02");
@@ -251,6 +267,24 @@ fn c02_the_files_category_beats_the_rule_but_not_its_note() {
     assert!(
         e.memo
             .is_some_and(|m| m.value == "receta" && m.rule_id == id)
+    );
+
+    let housing = seed_id("expense.fixed.housing");
+    env.spend(&housing, "FARMACIA");
+    env.spend(&housing, "FARMACIA");
+    let source = |env: &Env, file| {
+        let c = env.enrich("FARMACIA", -5_000, file).category.unwrap();
+        (c.category_id, wire_of(c.source))
+    };
+    assert_eq!(
+        source(&env, FileCategory::Known(&known)),
+        (known.clone(), json!("file"))
+    );
+    assert_eq!(source(&env, FileCategory::Absent), (food(), json!("rule")));
+    env.ok("rule_delete", json!({ "id": id }));
+    assert_eq!(
+        source(&env, FileCategory::Absent),
+        (housing, json!("suggested"))
     );
 }
 
@@ -329,6 +363,12 @@ fn c08_a_category_name_nobody_matched_yet_waits_for_the_user() {
     assert!(unknown.memo.is_some_and(|m| m.value == "receta"));
     let absent = env.enrich("FARMACIA", -5_000, FileCategory::Absent);
     assert!(absent.category.is_some());
+
+    env.spend(&food, "PANADERIA");
+    env.spend(&food, "PANADERIA");
+    assert_eq!(env.suggested("PANADERIA"), Some(food));
+    let unknown = env.enrich("PANADERIA", -5_000, FileCategory::Unknown);
+    assert!(unknown.category.is_none());
 }
 
 // ───────────────────────────── the list ─────────────────────────────
@@ -1084,6 +1124,221 @@ fn c29_a_failure_halfway_writes_nothing() {
 
 // ───────────────────────────── ignored suggestions ─────────────────────────────
 
+/// Past transactions whose texts share only `word`: "CADENA locala", "CADENA localb"…
+fn spend_at(env: &mut Env, word: &str, category: &str, branches: std::ops::Range<u8>) {
+    for n in branches {
+        env.spend(category, &format!("{word} local{}", char::from(b'a' + n)));
+    }
+}
+
+/// DEC-529: the last two with the same text decide.
+#[test]
+fn c30_the_last_two_with_the_same_text_decide() {
+    let mut env = Env::new("c30");
+    env.spend(&food(), "FARMACIA SUR 0123");
+    assert_eq!(env.suggested("FARMACIA SUR"), None, "one is not enough");
+    env.spend(&food(), "Súr farmacia 9");
+    // Numbers, case, accents and the order of the words don't matter.
+    assert_eq!(env.suggested("fármacia  sur 777"), Some(food()));
+    assert_eq!(env.suggested("PANADERIA"), None, "a new shop");
+    assert_eq!(env.suggested("FARMACIA NORTE"), None, "another text");
+    assert_eq!(env.suggested("0123 45"), None, "no words");
+
+    // Only the last two: an older one doesn't count, by date and not by when it was written.
+    let older = env.spend(&delivery(), "FARMACIA SUR");
+    env.sql(&format!(
+        "UPDATE journal_entry SET entry_date = '2026-01-01' WHERE id = '{older}'"
+    ));
+    assert_eq!(env.suggested("FARMACIA SUR"), Some(food()));
+    // They differ: nothing, though the word alone would say food.
+    spend_at(&mut env, "FARMACIA", &food(), 0..18);
+    env.spend(&delivery(), "FARMACIA SUR");
+    assert_eq!(env.suggested("FARMACIA OTRA"), Some(food()));
+    assert_eq!(env.suggested("FARMACIA SUR"), None);
+}
+
+/// DEC-529: with fewer than two of the same text, words seen in 5 or more, 90% in one category.
+#[test]
+fn c30_words_decide_when_the_text_is_new() {
+    let mut env = Env::new("c30b");
+    spend_at(&mut env, "CADENA", &food(), 0..4);
+    assert_eq!(env.suggested("CADENA NUEVA"), None, "four");
+    spend_at(&mut env, "CADENA", &food(), 4..5);
+    assert_eq!(env.suggested("CADENA NUEVA"), Some(food()), "five");
+    // One of the same text is still fewer than two.
+    assert_eq!(env.suggested("CADENA locala"), Some(food()));
+
+    spend_at(&mut env, "CADENA", &delivery(), 5..6);
+    assert_eq!(env.suggested("CADENA NUEVA"), None, "5 of 6");
+    spend_at(&mut env, "CADENA", &food(), 6..9);
+    assert_eq!(env.suggested("CADENA NUEVA"), None, "8 of 9");
+    spend_at(&mut env, "CADENA", &food(), 9..10);
+    assert_eq!(env.suggested("CADENA NUEVA"), Some(food()), "9 of 10");
+
+    // Every word that counts has to agree; one that doesn't count is no obstacle.
+    for n in 0..5 {
+        env.spend(
+            &delivery(),
+            &format!("REPARTO zona{}", char::from(b'a' + n)),
+        );
+    }
+    assert_eq!(env.suggested("REPARTO NUEVO"), Some(delivery()));
+    assert_eq!(env.suggested("CADENA REPARTO"), None);
+    for n in 0..6 {
+        let category = if n % 2 == 0 { food() } else { delivery() };
+        env.spend(&category, &format!("COMPRA tipo{}", char::from(b'a' + n)));
+    }
+    assert_eq!(env.suggested("COMPRA NUEVA"), None);
+    assert_eq!(env.suggested("COMPRA REPARTO"), Some(delivery()));
+}
+
+#[test]
+fn c31_a_correction_changes_later_suggestions() {
+    let mut env = Env::new("c31");
+    let first = env.spend(&food(), "FARMACIA SUR");
+    let second = env.spend(&food(), "FARMACIA SUR");
+    assert_eq!(env.suggested("FARMACIA SUR"), Some(food()));
+    let correct = |env: &mut Env, id: &str| {
+        let input = json!({ "type": "expense", "accountId": env.joint, "categoryId": delivery(),
+                            "amount": clp("5.000"), "date": "2026-12-10",
+                            "description": "FARMACIA SUR" });
+        env.ok("tx_update", json!({ "id": id, "input": input }));
+    };
+    correct(&mut env, &second);
+    assert_eq!(env.suggested("FARMACIA SUR"), None, "one stops it");
+    correct(&mut env, &first);
+    assert_eq!(
+        env.suggested("FARMACIA SUR"),
+        Some(delivery()),
+        "two change it"
+    );
+    env.ok("tx_delete", json!({ "id": second }));
+    assert_eq!(
+        env.suggested("FARMACIA SUR"),
+        None,
+        "a deleted one teaches nothing"
+    );
+}
+
+#[test]
+fn c32_each_direction_learns_from_its_own_and_nothing_archived_is_suggested() {
+    let mut env = Env::new("c32");
+    let joint = env.joint.clone();
+    let salary = seed_id("income.salary");
+    env.spend(&food(), "TIENDA SUR");
+    env.spend(&food(), "TIENDA SUR");
+    assert_eq!(env.suggested_on(&joint, "TIENDA SUR", 5_000), None);
+    // A refund is money in, under an expense category.
+    env.tx("refund", &joint, &delivery(), "TIENDA SUR", "1.000");
+    env.tx("refund", &joint, &delivery(), "TIENDA SUR", "1.000");
+    assert_eq!(
+        env.suggested_on(&joint, "TIENDA SUR", 5_000),
+        Some(delivery())
+    );
+    env.tx("income", &joint, &salary, "EMPRESA", "9.000");
+    env.tx("income", &joint, &salary, "EMPRESA", "9.000");
+    assert_eq!(env.suggested_on(&joint, "EMPRESA", 9_000), Some(salary));
+    assert_eq!(env.suggested("EMPRESA"), None);
+    assert_eq!(env.suggested("TIENDA SUR"), Some(food()));
+
+    env.ok(
+        "category_archive",
+        json!({ "input": { "id": food(), "archived": true } }),
+    );
+    assert_eq!(env.suggested("TIENDA SUR"), None);
+}
+
+/// DEC-529: what the partner can't see doesn't show up in what they can.
+#[test]
+fn c33_a_fully_shared_account_learns_only_from_fully_shared_ones() {
+    let mut env = Env::new("c33");
+    let joint = env.joint.clone();
+    let private = env.account("Mía", "personal", "private");
+    let summary = env.account("Resumen", "personal", "shared_summary");
+    let shared = env.account("Compartida", "personal", "shared_full");
+    let spend = |env: &mut Env, account: &str, category: &str, text: &str| {
+        env.tx("expense", account, category, text, "5.000");
+        env.tx("expense", account, category, text, "5.000");
+    };
+    spend(&mut env, &private, &food(), "VETERINARIA");
+    spend(&mut env, &summary, &food(), "LIBRERIA");
+    spend(&mut env, &shared, &food(), "FERRETERIA");
+    let on = |env: &Env, account: &str, text: &str| env.suggested_on(account, text, -5_000);
+    for hidden in ["VETERINARIA", "LIBRERIA"] {
+        for account in [&joint, &shared] {
+            assert_eq!(on(&env, account, hidden), None, "{hidden}");
+        }
+        for account in [&private, &summary] {
+            assert_eq!(on(&env, account, hidden), Some(food()), "{hidden}");
+        }
+    }
+    for account in [&joint, &shared, &private, &summary] {
+        assert_eq!(on(&env, account, "FERRETERIA"), Some(food()));
+    }
+    // Nor does a hidden one take a suggestion away.
+    env.tx("expense", &private, &delivery(), "FERRETERIA", "5.000");
+    assert_eq!(on(&env, &joint, "FERRETERIA"), Some(food()));
+    assert_eq!(on(&env, &private, "FERRETERIA"), None);
+}
+
+#[test]
+fn c34_an_ignored_suggestion_is_not_made_again_for_that_text() {
+    let mut env = Env::new("c34");
+    env.spend(&food(), "FARMACIA SUR");
+    env.spend(&food(), "FARMACIA SUR");
+    // By its words it would be delivery: 18 of 20.
+    spend_at(&mut env, "FARMACIA", &delivery(), 0..18);
+    assert_eq!(env.suggested("FARMACIA SUR 12"), Some(food()));
+    assert_eq!(env.suggested("FARMACIA NORTE"), Some(delivery()));
+
+    env.review(&env.joint.clone());
+    let from = |category: &str, source: &str| {
+        format!(", category_id = '{category}', category_source = '{source}'")
+    };
+    env.row(1, "FARMACIA SUR 1", &from(&food(), "suggested"));
+    env.row(2, "Farmacia Súr 22", &from(&food(), "suggested"));
+    env.row(3, "FARMACIA SUR 3", &from(&food(), "user"));
+    env.row(4, "FARMACIA SUR 4", &from(&delivery(), "suggested"));
+    env.row(5, "FARMACIA NORTE", &from(&food(), "suggested"));
+    // A review that is no longer open keeps what it says.
+    let closed = "00000000-0000-7000-8000-0000000000b2";
+    env.sql(&format!(
+        "INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
+             VALUES ('{closed}','{}','y.csv','01','mapping','discarded','2026-12-11',0,'');
+         INSERT INTO import_row (id,batch_id,row_no,txn_date,description,amount_minor,currency_code,category_id,category_source)
+             VALUES ('closed','{closed}',9,'2026-12-10','FARMACIA SUR',-5000,'CLP','{}','suggested');",
+        env.joint,
+        food()
+    ));
+    let ignore = json!({ "input": { "description": "FARMACIA SUR 1", "categoryId": food() } });
+    env.ok("suggestion_ignore", ignore);
+    let (food, delivery) = (food(), delivery());
+    assert_eq!(
+        env.rows(),
+        [
+            "-|-|-|-|-".to_owned(),
+            "-|-|-|-|-".to_owned(),
+            format!("{food}|user|-|-|-"),
+            format!("{delivery}|suggested|-|-|-"),
+            format!("{food}|suggested|-|-|-"),
+            format!("{food}|suggested|-|-|-"),
+        ]
+    );
+
+    for text in [
+        "FARMACIA SUR",
+        "FARMACIA SUR 999",
+        "fármacia súr",
+        "SUR FARMACIA",
+    ] {
+        assert_eq!(env.suggested(text), None, "{text}");
+    }
+    assert_eq!(env.suggested("FARMACIA NORTE"), Some(delivery));
+    let id = id_of(&env.ok("suggestion_ignored_list", json!({}))[0]);
+    env.ok("suggestion_restore", json!({ "id": id }));
+    assert_eq!(env.suggested("FARMACIA SUR"), Some(food));
+}
+
 #[test]
 fn c35_an_ignored_suggestion_is_listed_and_can_be_allowed_again() {
     let mut env = Env::new("c35");
@@ -1344,6 +1599,16 @@ fn c42_long_lists_and_texts_are_refused() {
     }
 }
 
+/// A word without numbers for each `i`.
+fn shop(mut i: usize) -> String {
+    let mut word = String::from("local");
+    for _ in 0..4 {
+        word.push(char::from(b'a' + u8::try_from(i % 26).unwrap()));
+        i /= 26;
+    }
+    word
+}
+
 /// Criterion 43, measured and not asserted: no budget exists for the preview or the apply, and
 /// the 1 s and 10 s of DEC-505 are the whole preparation's.
 /// `cargo test --release -p mr-krabs-core --test rules_commands -- --ignored --nocapture timing`
@@ -1356,9 +1621,10 @@ fn timing_of_100_rules_on_20_000_transactions() {
     let mut sql = String::from("BEGIN;");
     for i in 0..N {
         let day = i % 28 + 1;
+        let shop = shop(i % 5_000);
         sql.push_str(&format!(
             "INSERT INTO journal_entry (id,entry_date,kind,description,memo,hlc,hlc_device)
-                 VALUES ('e{i}','2026-11-{day:02}','regular','COMERCIO {i} SUR','',0,'');
+                 VALUES ('e{i}','2026-11-{day:02}','regular','COMERCIO {shop} SUR','',0,'');
              INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,hlc,hlc_device)
                  VALUES ('a{i}','e{i}','account','{joint}',-5000,'CLP','cleared',0,'');
              INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,hlc_device)
@@ -1366,18 +1632,19 @@ fn timing_of_100_rules_on_20_000_transactions() {
         ));
     }
     env.sql(&(sql + "COMMIT;"));
-    let last = env.rule("comercio", to(&delivery()));
-    for i in 0..99 {
+    for i in 0..100 {
         env.rule(&format!("tienda {i}"), to(&food));
     }
     let timed = |what: &str, started: std::time::Instant| {
         println!("{what}: {} ms", started.elapsed().as_millis());
     };
+    // No rule matches, so every line goes through all of them and the suggestions.
     for n in [500, N] {
         let started = std::time::Instant::now();
         let enricher = env.app.import_enricher().unwrap();
+        timed("read the rules and 20,000 transactions", started);
         for i in 0..n {
-            let description = format!("COMERCIO {i} SUR");
+            let description = format!("COMERCIO {} SUR {i}", shop(i));
             let enriched = enricher.enrich(&EnrichLine {
                 description: &description,
                 amount: Money::new(-5_000, Currency::CLP.code),
@@ -1385,10 +1652,11 @@ fn timing_of_100_rules_on_20_000_transactions() {
                 date: "2026-12-10".parse().unwrap(),
                 file_category: FileCategory::Absent,
             });
-            assert!(enriched.category.is_some());
+            assert!(enriched.category.unwrap().source == CategorySource::Suggested);
         }
-        timed(&format!("enrich {n} lines"), started);
+        timed(&format!("with {n} lines enriched"), started);
     }
+    let last = env.rule("comercio", to(&delivery()));
     let started = std::time::Instant::now();
     let p = env.preview(&last);
     timed("preview 20,000", started);

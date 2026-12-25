@@ -542,6 +542,10 @@ impl RuleBook {
         &self.categories
     }
 
+    pub(crate) fn into_categories(self) -> Categories {
+        self.categories
+    }
+
     /// Every rule, ready to run.
     pub(crate) fn set(&self) -> Result<RuleSet, ApiError> {
         let rules = self.rules.iter().map(|r| self.rule(r));
