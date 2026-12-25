@@ -262,11 +262,19 @@ fn c17_the_proposed_text_leaves_out_months_and_lone_letters() {
         ("ARRIENDO MAYO DEL 2026", "ARRIENDO"),
         ("ENEL 12 DIC", "ENEL"),
         ("GYM DEC 2026", "GYM"),
-        // A month is one only beside a number: it can be a name, or an ordinary word.
+        // Neither more spaces nor a lone dash come between.
+        ("GYM 12  DICIEMBRE", "GYM"),
+        ("ENEL DICIEMBRE   2026", "ENEL"),
+        ("ENEL 12 - DICIEMBRE - 2026", "ENEL"),
+        ("ENEL  DICIEMBRE 12/2026", "ENEL"),
+        // A month is one only beside a day or a year: it can be a name, or an ordinary word.
+        ("TRANSFERENCIA 12345678 JULIO PEREZ", "JULIO PEREZ"),
+        ("COMPRA 1234 ABRIL MODA", "ABRIL MODA"),
+        ("TRANSFERENCIA 12345678-9 JULIO", "JULIO"),
         ("TRANSFERENCIA A JULIO PEREZ", "TRANSFERENCIA A JULIO PEREZ"),
         ("PANADERIA ABRIL", "PANADERIA ABRIL"),
         ("Pago tarjeta, septiembre", "Pago tarjeta, septiembre"),
-        // The longest by its letters, not by its bytes.
+        // The longest by its characters, not by its bytes.
         ("ÑUÑOA 12 MERCADO", "MERCADO"),
         ("RESTAURANTE EL MAR", "RESTAURANTE EL MAR"),
         ("FERIA DE MAYO", "FERIA DE MAYO"),
@@ -290,6 +298,11 @@ fn c17_the_proposed_text_is_never_only_words_of_the_bank() {
         ("Débito automático 123 VTR", "VTR"),
         ("PAGO CON TARJETA 1234 ENEL", "ENEL"),
         ("CARD PURCHASE 1234 IKEA", "IKEA"),
+        ("COMPRA INTERNACIONAL 4412 NETFLIX", "NETFLIX"),
+        ("TRASPASO A CUENTA CORRIENTE 1234 JUAN PEREZ", "JUAN PEREZ"),
+        ("COMPRA/DÉBITO 1234 LIDER", "LIDER"),
+        ("PAGO-TARJETA 1234 ENEL", "ENEL"),
+        ("ABONO C.M.R. 1234 SUR", "ABONO C.M.R"),
         // Beside another word they stay.
         ("COMPRA LIDER 1234", "COMPRA LIDER"),
         ("COMPRAVENTA 1234 SUR", "COMPRAVENTA"),

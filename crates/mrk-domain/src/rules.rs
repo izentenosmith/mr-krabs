@@ -232,7 +232,7 @@ fn compile(pattern: &str) -> Result<Regex, PatternError> {
 }
 
 /// Months as a file writes them, in Spanish and English. Some are also words
-/// ("mar", "set"), so the short ones only count beside a number.
+/// ("mar", "set") or names ("Julio"), so they only count beside a day or a year.
 const MONTHS: [&str; 42] = [
     "enero",
     "febrero",
@@ -281,7 +281,7 @@ const MONTHS: [&str; 42] = [
 const OF: [&str; 2] = ["de", "del"];
 /// What a bank writes on any movement, and the words that join it to the rest, in Spanish and
 /// English: a text of only these would fit them all (N-536). Listed in docs/06.
-const BANK_WORDS: [&str; 40] = [
+const BANK_WORDS: [&str; 54] = [
     "compra",
     "compras",
     "pago",
@@ -308,6 +308,15 @@ const BANK_WORDS: [&str; 40] = [
     "por",
     "del",
     "para",
+    "internacional",
+    "nacional",
+    "corriente",
+    "vista",
+    "linea",
+    "electronica",
+    "electronico",
+    "banco",
+    "cajero",
     "purchase",
     "payment",
     "transfer",
@@ -322,56 +331,81 @@ const BANK_WORDS: [&str; 40] = [
     "from",
     "for",
     "the",
+    "international",
+    "national",
+    "online",
+    "bank",
+    "atm",
 ];
 /// Letters a word needs for a text to tell a movement from the others.
 const WORD_LETTERS: usize = 3;
 
 /// The text "Crear regla" starts from: the longest stretch of the description without numbers
-/// or the months beside them, so that "contains" it still finds the description. The whole
+/// or the months of a date, so that "contains" it still finds the description. The whole
 /// description when no stretch has a word of three letters that isn't one of the bank's.
 pub fn proposal_text(description: &str) -> String {
     let whole = description.trim();
-    let words: Vec<&str> = whole.split_inclusive(char::is_whitespace).collect();
-    let has_number = |i: usize| words.get(i).is_some_and(|w| w.contains(char::is_numeric));
-    let is_word = |i: usize, options: &[&str]| {
-        words.get(i).is_some_and(|w| {
-            let word = description_key(w.trim_matches(|c: char| !c.is_alphanumeric()));
-            options.contains(&word.as_str())
+    // Where each word ends, and its key. A lone dash or a second space is not a word.
+    let mut end = 0;
+    let words: Vec<(usize, String)> = whole
+        .split_inclusive(char::is_whitespace)
+        .filter_map(|w| {
+            end += w.len();
+            let word = w.trim_matches(|c: char| !c.is_alphanumeric());
+            (!word.is_empty()).then(|| (end, description_key(word)))
         })
-    };
+        .collect();
+    let key = |i: usize| words.get(i).map_or("", |(_, key)| key.as_str());
     // "12 DE MAYO DE 2026" too.
-    let is_beside_number = |i: usize| {
-        let after = if is_word(i + 1, &OF) { i + 2 } else { i + 1 };
-        let before = i.checked_sub(1).and_then(|b| {
-            if is_word(b, &OF) {
-                b.checked_sub(1)
-            } else {
-                Some(b)
-            }
-        });
-        has_number(after) || before.is_some_and(has_number)
+    let is_date = |i: usize| {
+        let after = if OF.contains(&key(i + 1)) {
+            i + 2
+        } else {
+            i + 1
+        };
+        let before = match i.checked_sub(1) {
+            Some(b) if OF.contains(&key(b)) => b.checked_sub(1),
+            b => b,
+        };
+        MONTHS.contains(&key(i))
+            && (is_day_or_year(key(after)) || before.is_some_and(|b| is_day_or_year(key(b))))
     };
-    let letters = |text: &str| text.chars().count();
+    let length = |text: &str| text.chars().count();
     let mut longest = "";
-    let (mut start, mut end) = (0, 0);
-    for (i, word) in words.iter().enumerate() {
-        end += word.len();
-        if has_number(i) || is_word(i, &MONTHS) && is_beside_number(i) {
-            start = end;
+    let mut start = 0;
+    for (i, (end, word)) in words.iter().enumerate() {
+        if word.contains(char::is_numeric) || is_date(i) {
+            start = *end;
         }
-        let stretch = whole[start..end].trim_matches(|c: char| !c.is_alphanumeric());
-        if letters(stretch) > letters(longest) && is_telling(stretch) {
+        let stretch = whole[start..*end].trim_matches(|c: char| !c.is_alphanumeric());
+        if length(stretch) > length(longest) && is_telling(stretch) {
             longest = stretch;
         }
     }
     if !longest.is_empty() { longest } else { whole }.to_owned()
 }
 
-/// Whether a text has a word that can tell a movement from the others.
+/// "12", "2026" or "12/2026", not the number of an operation or a card.
+fn is_day_or_year(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .split(|c: char| !c.is_alphanumeric())
+            .all(|n| match n.parse::<u16>() {
+                Ok(n) => (1..=31).contains(&n) || (1900..2100).contains(&n),
+                Err(_) => false,
+            })
+}
+
+/// Whether a text has a word that can tell a movement from the others. "COMPRA/DEBITO" is two
+/// words of the bank; "C.M.R." is one name.
 fn is_telling(text: &str) -> bool {
     text.split_whitespace().any(|w| {
-        let word = description_key(w.trim_matches(|c: char| !c.is_alphanumeric()));
-        w.chars().filter(|c| c.is_alphabetic()).count() >= WORD_LETTERS
-            && !BANK_WORDS.contains(&word.as_str())
+        let word = description_key(w);
+        let parts = word.split(|c: char| !c.is_alphanumeric());
+        let letters = parts
+            .filter(|part| !BANK_WORDS.contains(part))
+            .flat_map(str::chars)
+            .filter(|c| c.is_alphabetic());
+        letters.count() >= WORD_LETTERS
     })
 }

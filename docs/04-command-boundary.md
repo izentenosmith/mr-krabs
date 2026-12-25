@@ -194,7 +194,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
   rule is used at once on that review, in the same transaction: the category on rows that have none or a suggested one, the
   note and the status where neither a rule nor the user set them. Rows to skip, merged ones and those already recorded take
   nothing; a transfer takes the note and the status only. A row counts once in `reviewRowsChanged`.
-- **`rule_propose`** answers the longest stretch of the description without numbers or dates (a month counts as one only beside a number: it can also be a name), so that "contiene" it still finds
+- **`rule_propose`** answers the longest stretch of the description without numbers or dates (a month counts as one only beside a day or a year: it can also be a name), so that "contiene" it still finds
   that description, and "Solo en este Mac" for a personal or private account, or while a row's isn't known. It writes nothing.
 - **`rule_apply_preview`** lists only the values this rule decides and that would change, replacing what is there. Transfers,
   settlements, reimbursements, exchanges and opening balances are left out. Transactions with any part reconciled and purchases in
@@ -202,7 +202,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 - **The token** is opaque. It holds the rule tried, the change log's clock and which rules were being applied. For another rule it is
   refused (`VALIDATION` on `token`). On `rule_apply`, a listed
   transaction stamped after that clock is skipped, as is one the rule would no longer change; if any rule was added, edited, moved, deleted, suspended or
-  brought back, or a backup was restored, the answer is `rule_changed`. A rule that was deleted is `NOT_FOUND`. Everything is written in one transaction
+  brought back, or a backup from before the preview was restored, the answer is `rule_changed`. A rule that was deleted is `NOT_FOUND`. Everything is written in one transaction
   or nothing is. Sync (M7) must look at this again: an edit made on another device can arrive with an older stamp.
 - **`import_mapping_update`** takes an expense category for a statement's name, or either kind when its side is `credits`.
   A workbook's name keeps the kind it has: income, expense, or a savings or investment account, which must be `shared_full`
@@ -215,7 +215,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
   A payment whose item was deleted after the preview is skipped.
 - **An expression** ("coincide con") keeps the spaces it starts or ends with; every other text is trimmed.
 - **Using a new rule on a review** leaves the category of a row that pays a recurring item (N-531): it takes the note and status.
-- **`suggestion_ignore`** takes the file's text, not the user's edit of it. That category is not suggested again for the same
+- **`suggestion_ignore`** takes the file's text, not the user's edit of it. One with no word to compare is refused (`VALIDATION`, `description`). That category is not suggested again for the same
   text, whatever its numbers, and no second guess takes its place. It is also taken off the open review rows that had it as a
   suggestion, in the same transaction; a category from the file, a rule or the user stays.
 
