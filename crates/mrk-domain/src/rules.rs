@@ -231,25 +231,93 @@ fn compile(pattern: &str) -> Result<Regex, PatternError> {
         })
 }
 
+/// Months as a file writes them, in Spanish and English. Some are also words
+/// ("mar", "set"), so the short ones only count beside a number.
+const MONTHS: [&str; 42] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "setiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+    "january",
+    "february",
+    "march",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "ene",
+    "feb",
+    "mar",
+    "abr",
+    "may",
+    "jun",
+    "jul",
+    "ago",
+    "sep",
+    "set",
+    "oct",
+    "nov",
+    "dic",
+    "jan",
+    "apr",
+    "aug",
+    "dec",
+    "sept",
+];
+const SHORT_MONTH: usize = 4;
+/// Letters a word needs for a text to tell a movement from the others.
+const WORD_LETTERS: usize = 3;
+
 /// The text "Crear regla" starts from: the longest stretch of the description without numbers
-/// or dates, so that "contains" it still finds the description. The whole description when no
-/// stretch has a letter.
+/// or months, so that "contains" it still finds the description. The whole description when no
+/// stretch has a word of three letters.
 pub fn proposal_text(description: &str) -> String {
     let whole = description.trim();
+    let words: Vec<&str> = whole.split_inclusive(char::is_whitespace).collect();
+    let has_number = |i: usize| words.get(i).is_some_and(|w| w.contains(char::is_numeric));
+    let is_month = |i: usize| {
+        let word = normalize_name(words[i].trim_matches(|c: char| !c.is_alphanumeric()));
+        MONTHS.contains(&word.as_str())
+            && (word.len() > SHORT_MONTH
+                || has_number(i + 1)
+                || i.checked_sub(1).is_some_and(has_number))
+    };
     let mut longest = "";
     let (mut start, mut end) = (0, 0);
-    for word in whole.split_inclusive(char::is_whitespace) {
+    for (i, word) in words.iter().enumerate() {
         end += word.len();
-        if word.contains(char::is_numeric) {
+        if has_number(i) || is_month(i) {
             start = end;
         }
         let stretch = whole[start..end].trim_matches(|c: char| !c.is_alphanumeric());
-        if stretch.len() > longest.len() {
+        if stretch.len() > longest.len() && is_telling(stretch) {
             longest = stretch;
         }
     }
     // Cutting next to a combining accent can change the letter before it.
     let is_found = normalize_name(whole).contains(&normalize_name(longest));
-    let is_text = longest.contains(char::is_alphabetic);
-    if is_found && is_text { longest } else { whole }.to_owned()
+    if is_found && !longest.is_empty() {
+        longest
+    } else {
+        whole
+    }
+    .to_owned()
+}
+
+fn is_telling(text: &str) -> bool {
+    text.split_whitespace()
+        .any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= WORD_LETTERS)
 }

@@ -233,3 +233,32 @@ proptest! {
         prop_assert_eq!(holds(range(), &paid("X", -minor)), expected);
     }
 }
+
+#[test]
+fn c17_the_proposed_text_leaves_out_months_and_lone_letters() {
+    for (description, proposed) in [
+        ("ENEL 12 DICIEMBRE 2026", "ENEL"),
+        ("PAC ENEL DICIEMBRE 2026", "PAC ENEL"),
+        ("Pago tarjeta, septiembre", "Pago tarjeta"),
+        ("ENEL 12 DIC", "ENEL"),
+        ("GYM DEC 2026", "GYM"),
+        // Three letters name a month only beside a number.
+        ("RESTAURANTE EL MAR", "RESTAURANTE EL MAR"),
+        ("FERIA DE MAYO", "FERIA DE MAYO"),
+        // Cut after its "n", the text would no longer be in the description.
+        ("MACHIN\u{303} 12", "MACHIN\u{303} 12"),
+        // Nothing left is long enough to tell a movement from the others.
+        ("T 4412 889", "T 4412 889"),
+        ("DE 12 MAYO", "DE 12 MAYO"),
+        ("DICIEMBRE", "DICIEMBRE"),
+    ] {
+        assert_eq!(proposal_text(description), proposed, "{description}");
+    }
+}
+
+#[test]
+fn c10_a_text_with_nothing_to_compare_matches_nothing() {
+    for op in [TextOp::Contains, TextOp::StartsWith, TextOp::Is] {
+        assert!(!holds(text(op, "\u{301}"), &paid("FARMACIA SUR", -1)));
+    }
+}
