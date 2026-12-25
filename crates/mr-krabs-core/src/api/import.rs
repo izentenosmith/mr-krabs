@@ -1238,7 +1238,8 @@ pub enum RuleActionInput {
 pub struct RuleInput {
     #[specta(optional)]
     pub id: Option<String>,
-    /// Empty or omitted: Rust names it from its first condition.
+    /// Empty or omitted: Rust names it from its first condition, or from all its "contiene" ones
+    /// when the first is one (DEC-538).
     #[specta(optional)]
     pub name: Option<String>,
     /// The language Rust names it in: the app's now, which only this device knows. Omitted: the

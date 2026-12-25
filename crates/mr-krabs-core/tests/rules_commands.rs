@@ -718,8 +718,13 @@ fn c12_a_rule_with_no_name_is_named_after_its_first_condition() {
         ),
     ];
     let unnamed = |first: &Value| {
-        let last = json!({ "type": "description", "op": "starts_with", "text": "otra" });
-        let input = with(rule("x", to(&food())), "conditions", json!([first, last]));
+        let last = json!({ "type": "description", "op": "contains", "text": "otra" });
+        let conditions = if first["op"] == "contains" {
+            json!([first])
+        } else {
+            json!([first, last])
+        };
+        let input = with(rule("x", to(&food())), "conditions", conditions);
         with(input, "name", json!("  "))
     };
     for (first, es, _) in &cases {
