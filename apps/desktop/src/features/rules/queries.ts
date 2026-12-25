@@ -15,7 +15,7 @@ export const ignoredQuery = { queryKey: ["suggestion", "ignored"] as const, quer
 
 /**
  * `rule_save` replaces the whole rule, so a write of a stored one waits for the one before and
- * starts from the rule as Rust has it now, never from an older list.
+ * is given the rule as Rust has it now, for what the user didn't set.
  */
 export function useRewriteRule() {
   return useMutation({

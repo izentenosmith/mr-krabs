@@ -108,14 +108,21 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
     setBusy(true);
     setFailure(undefined);
     try {
-      if (await write(() => onApply({ ruleId, entryIds: ticked.map((r) => r.id), token: data.token }))) return;
+      const isDone = await write(async () => {
+        try {
+          return await onApply({ ruleId, entryIds: ticked.map((r) => r.id), token: data.token });
+        } catch (raw) {
+          if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
+          onGone(); // it says so itself, also once this dialog is gone
+          return true;
+        }
+      });
+      if (isDone) return;
       setUnticked(new Set());
       setAsked((n) => n + 1);
       title.current?.focus();
     } catch (raw) {
-      const { code } = ApiError.from(raw);
-      if (code === "NOT_FOUND") onGone();
-      else setFailure({ code, messageKey: answerCopyKey(raw) });
+      setFailure({ code: ApiError.from(raw).code, messageKey: answerCopyKey(raw) });
     } finally {
       setBusy(false);
     }

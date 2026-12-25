@@ -68,7 +68,7 @@ describe("links and Back", () => {
     const d = await newRule();
     type(d.getByLabelText("Nombre"), "Mía");
     await act(async () => late.reject(invalid({ name: "errors.field.tooLong" })));
-    expect(await screen.findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(await screen.findByText(/demasiado largo/i)).toBeInTheDocument();
     expect(d.getByLabelText("Nombre")).toHaveValue("Mía");
     fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
     await dialogGone();
@@ -84,6 +84,20 @@ describe("links and Back", () => {
     await act(async () => saved.resolve({ rule: db.rules[1], reviewRowsChanged: null }));
     await settle();
     expect(within(screen.getByRole("dialog", { name: "Nueva regla" })).getByLabelText("Nombre")).toHaveValue("Otra");
+  });
+
+  it("F25: an apply refused as gone after leaving says so once", async () => {
+    const history = at("/categories", "/rules");
+    await choose("Supermercados", "Aplicar a movimientos…");
+    const late = deferred<never>();
+    api.rule.apply.mockReturnValueOnce(late.promise);
+    fireEvent.click(await screen.findByRole("button", { name: /^Aplicar a 2/ }));
+    await waitFor(() => expect(api.rule.apply).toHaveBeenCalled());
+    await back(history);
+    await act(async () => late.reject(new ApiError("NOT_FOUND", "gone")));
+    expect(await screen.findByText("Esa regla ya no existe.")).toBeInTheDocument();
+    await settle();
+    expect(screen.queryByText(/No encontramos lo que buscabas/)).not.toBeInTheDocument();
   });
 
   it("F7: a link still opens its rule when only the refetch fails", async () => {
@@ -139,8 +153,7 @@ describe("links and Back", () => {
     await back(history);
     await dialogGone();
     await act(async () => late.reject(invalid({ "target.categoryId": "errors.field.archived" })));
-    // Field copy needs its field beside it; a toast says it with the answer's own (DEC-127).
-    expect(await screen.findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(await screen.findByText("Está archivada; elige otra opción")).toBeInTheDocument();
   });
 });
 
@@ -255,6 +268,24 @@ describe("the offer in Transacciones", () => {
     await waitFor(() => expect(offer()).not.toBeInTheDocument());
   });
 
+  // sonner drops a dismissed toast some frames later, and with it one shown meanwhile under its id.
+  it.each([25, 60, 150])("F24: a second change gets its own offer, answered %i ms after the first is taken away", async (ms) => {
+    renderApp("/transactions");
+    await change("c-food");
+    await screen.findByText("Categoría cambiada a Supermercado");
+    await dialogGone();
+    api.tx.update.mockResolvedValueOnce({ ...txDetail, categoryId: "c-pharma" });
+    api.rule.propose.mockImplementationOnce(async () => {
+      await new Promise((r) => setTimeout(r, ms));
+      return { texts: ["LIDER"], categoryId: "c-pharma", scope: "household", isCovered: false };
+    });
+    await change("c-pharma");
+    await new Promise((r) => setTimeout(r, ms + 500));
+    expect(screen.getByText("Categoría cambiada a Farmacia")).toBeInTheDocument();
+    expect(offer()).toBeInTheDocument();
+    expect(screen.queryByText("Categoría cambiada a Supermercado")).not.toBeInTheDocument();
+  });
+
   it.each(["Guardar", "Eliminar"])("F10: %s without another category takes it away too", async (button) => {
     api.tx.delete.mockResolvedValue(null);
     renderApp("/transactions");
@@ -268,7 +299,7 @@ describe("the offer in Transacciones", () => {
     expect(api.rule.propose).toHaveBeenCalledTimes(1);
   });
 
-  it("F16: opening something else drops a rule dialog still loading; focus returns where it was", async () => {
+  it("F16: opening something else drops a rule dialog still loading", async () => {
     const accounts = deferred<unknown>();
     renderApp("/transactions");
     await change("c-food");

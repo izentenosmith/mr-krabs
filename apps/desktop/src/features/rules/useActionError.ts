@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { ApiError } from "@mr-krabs/api-client";
 
 import { notAvailableToast } from "@/components/report/notAvailableToast";
-import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { answerCopyKey, fieldMessage, isNotImplemented } from "@/lib/api-errors";
 
 /** An action outside a form failed (MASTER §7.2): the not-available toast, else its error copy. */
 export function useActionError() {
@@ -24,15 +25,21 @@ export function useIsShown() {
   return shown;
 }
 
-/** Runs a dialog's write: refused once the dialog is gone, it says so in a toast (MASTER §7.3 R7). */
+/** Runs a dialog's write: refused once the dialog is gone, a toast says why, by its field if any (MASTER §7.3 R7). */
 export function useDialogWrite() {
   const shown = useIsShown();
+  const { t } = useTranslation();
   const actionError = useActionError();
   return async <T,>(write: () => Promise<T>) => {
     try {
       return await write();
     } catch (raw) {
-      if (!shown.current) actionError(raw);
+      if (!shown.current) {
+        const error = ApiError.from(raw);
+        const field = error.code === "VALIDATION" ? Object.values(error.fields ?? {})[0] : undefined;
+        if (field) toast.error(fieldMessage(t, field));
+        else actionError(raw);
+      }
       throw raw;
     }
   };

@@ -7,7 +7,6 @@ import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
 import { useIsShown } from "@/features/rules/useActionError";
 
 const OFFER_MS = 8000; // as the undo toast (MASTER §7.2)
-const OFFER_ID = "rule-offer";
 
 /**
  * "Crear regla" after a transaction's category changed (pages/reglas.md). Rust says what the rule
@@ -19,10 +18,15 @@ export function useRuleOffer() {
   const [start, setStart] = useState<RuleStart | null>(null);
   const shown = useIsShown();
   const lastAsked = useRef(0);
+  // Each offer is a toast of its own: sonner removes a dismissed one some frames later, along with
+  // any shown meanwhile under the same id.
+  const shownOffer = useRef<string | number | undefined>(undefined);
   /** Takes the offer away: the transaction changed again, was deleted, or the page is left. */
   const withdraw = useCallback(() => {
     lastAsked.current += 1; // an answer still on its way offers nothing
-    toast.dismiss(OFFER_ID);
+    // Without an id sonner would dismiss every toast.
+    if (shownOffer.current !== undefined) toast.dismiss(shownOffer.current);
+    shownOffer.current = undefined;
   }, []);
   useEffect(() => withdraw, [withdraw]);
   const offer = async (entryId: string, category: string) => {
@@ -31,8 +35,7 @@ export function useRuleOffer() {
     const asked = lastAsked.current;
     const proposal = await api.rule.propose({ type: "entry", entryId }).catch(() => null);
     if (!proposal || proposal.isCovered || asked !== lastAsked.current) return;
-    toast(t("rules.offer.changed", { category }), {
-      id: OFFER_ID,
+    shownOffer.current = toast(t("rules.offer.changed", { category }), {
       duration: OFFER_MS,
       action: { label: t("rules.offer.create"), onClick: () => setStart(ruleStartOf(proposal)) },
     });
