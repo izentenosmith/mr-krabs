@@ -490,6 +490,19 @@ fn c09_a_new_rule_goes_first_an_edited_one_stays_and_moving_reorders() {
 }
 
 #[test]
+fn c09_an_action_taken_off_a_rule_is_no_longer_applied() {
+    let mut env = Env::new("c09b");
+    let both =
+        json!([{ "type": "category", "categoryId": food() }, { "type": "memo", "text": "receta" }]);
+    let id = env.rule("farmacia", both);
+    let edited = with(rule("farmacia", note("receta")), "id", json!(id));
+    let saved = env.ok("rule_save", json!({ "input": edited }));
+    assert_eq!(saved["rule"]["actions"], note("receta"));
+    let e = env.enrich("FARMACIA", -5_000, FileCategory::Absent);
+    assert!(e.category.is_none() && e.memo.is_some());
+}
+
+#[test]
 fn c10_a_rule_that_cannot_work_is_refused_on_its_field() {
     let mut env = Env::new("c10");
     let archived = env.account("Vieja", "household", "shared_full");
@@ -501,6 +514,43 @@ fn c10_a_rule_that_cannot_work_is_refused_on_its_field() {
     let usd = json!({ "amount": "10", "currency": "USD" });
     let cases = [
         (conditions(json!([])), "conditions", "required"),
+        (
+            conditions(
+                json!([{ "type": "description", "op": "contains", "text": "x" },
+                              { "type": "account_one_of", "accountIds": [] }]),
+            ),
+            "conditions.1.accountIds",
+            "required",
+        ),
+        (
+            conditions(json!([{ "type": "description_one_of", "texts": [] }])),
+            "conditions.0.texts",
+            "required",
+        ),
+        (
+            conditions(json!([{ "type": "account_one_of", "accountIds": [joint, archived] }])),
+            "conditions.0.accountIds",
+            "archived",
+        ),
+        (
+            with(
+                rule("x", json!([{ "type": "memo", "text": " " }])),
+                "actions",
+                json!([{ "type": "memo", "text": " " }]),
+            ),
+            "actions.0.text",
+            "required",
+        ),
+        (
+            with(
+                rule("x", to(&food())),
+                "actions",
+                json!([{ "type": "category", "categoryId": food() },
+                       { "type": "category", "categoryId": delivery() }]),
+            ),
+            "actions.1",
+            "notAllowed",
+        ),
         (
             with(rule("x", to(&food())), "actions", json!([])),
             "actions",
@@ -845,6 +895,26 @@ fn c16_a_rows_own_account_or_its_labels_comes_before_the_reviews() {
     assert_eq!(env.ok("rule_propose", input)["scope"], "device");
 }
 
+/// Either side of a transfer may be the one that is private.
+#[test]
+fn c16_a_transfer_with_a_private_side_starts_on_this_mac_only() {
+    let mut env = Env::new("c16c");
+    let private = env.account("Privada", "personal", "private");
+    let other = env.account("Otra", "household", "shared_full");
+    let joint = env.joint.clone();
+    for (from, to, scope) in [
+        (&joint, &private, "device"),
+        (&private, &joint, "device"),
+        (&joint, &other, "household"),
+    ] {
+        let input = json!({ "type": "transfer", "fromAccountId": from, "toAccountId": to,
+                            "amount": clp("1.000"), "date": "2026-12-10", "description": "TRASPASO" });
+        let entry = id_of(&env.ok("tx_create", json!({ "input": input })));
+        let input = json!({ "input": { "type": "entry", "entryId": entry } });
+        assert_eq!(env.ok("rule_propose", input)["scope"], scope);
+    }
+}
+
 #[test]
 fn c18_covered_only_when_the_rules_already_give_that_category() {
     let mut env = Env::new("c18");
@@ -860,6 +930,22 @@ fn c18_covered_only_when_the_rules_already_give_that_category() {
     assert!(covered(&mut env));
     env.rule("sur", to(&delivery()));
     assert!(!covered(&mut env));
+
+    // A row under review answers with its own category; with none, nothing is covered.
+    env.review(&env.joint.clone());
+    let set = |category: String| format!(", category_id = '{category}', category_source = 'user'");
+    for (n, text, set, category, is_covered) in [
+        (1, "SUR", set(delivery()), json!(delivery()), true),
+        (2, "SUR", set(food()), json!(food()), false),
+        (3, "SUR", String::new(), Value::Null, false),
+        (4, "OTRA", String::new(), Value::Null, false),
+    ] {
+        let row = env.row(n, text, &set);
+        let input = json!({ "input": { "type": "row", "rowId": row } });
+        let p = env.ok("rule_propose", input);
+        assert_eq!(p["categoryId"], category, "{n}");
+        assert_eq!(p["isCovered"], is_covered, "{n}");
+    }
 }
 
 #[test]
@@ -958,6 +1044,23 @@ fn c20_rows_that_take_no_category_are_left_alone() {
         } }),
     ));
     env.row(8, "FARMACIA", &format!(", recurring_rule_id = '{item}'"));
+    env.row(9, "FARMACIA", ", decision = 'installment_purchase'");
+    env.row(10, "FARMACIA", ", decision = 'installment_rest'");
+    // One whose item was deleted pays none.
+    let deleted = id_of(&env.ok(
+        "recurring_upsert",
+        json!({ "input": {
+            "name": "Vieja", "kind": "bill", "startDate": "2026-12-05", "amount": null,
+            "template": { "type": "expense", "accountId": env.joint, "categoryId": food() },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 }
+        } }),
+    ));
+    env.row(
+        11,
+        "FARMACIA",
+        &format!(", recurring_rule_id = '{deleted}'"),
+    );
+    env.ok("recurring_delete", json!({ "id": deleted }));
     let mut actions = to(&food());
     actions
         .as_array_mut()
@@ -966,7 +1069,7 @@ fn c20_rows_that_take_no_category_are_left_alone() {
     let input = with(rule("farmacia", actions), "reviewId", json!(REVIEW));
     let saved = env.ok("rule_save", json!({ "input": input }));
     let id = id_of(&saved["rule"]);
-    assert_eq!(saved["reviewRowsChanged"], 3);
+    assert_eq!(saved["reviewRowsChanged"], 6);
     let filled = format!("{}|rule|{id}|receta|-", food());
     let (none, only_note) = ("-|-|-|-|-", "-|-|-|receta|-");
     assert_eq!(
@@ -979,7 +1082,10 @@ fn c20_rows_that_take_no_category_are_left_alone() {
             none,
             none,
             none,
-            only_note
+            only_note,
+            filled.as_str(),
+            filled.as_str(),
+            filled.as_str()
         ]
     );
 }
@@ -1064,6 +1170,47 @@ fn c23_the_preview_lists_only_what_this_rule_decides_and_would_change() {
     let row = row.unwrap();
     assert_eq!(row["category"], Value::Null);
     assert_eq!(row["memo"], json!({ "before": "", "after": "receta" }));
+}
+
+#[test]
+fn c23_the_preview_shows_the_note_it_would_replace_and_each_kinds_sign() {
+    let mut env = Env::new("c23b");
+    let joint = env.joint.clone();
+    let salary = seed_id("income.salary");
+    let expected = [
+        (env.spend(&food(), "FARMACIA"), "−$5.000"),
+        (
+            env.tx("refund", &joint, &food(), "FARMACIA", "3.000"),
+            "+$3.000",
+        ),
+        (
+            env.tx("income", &joint, &salary, "FARMACIA", "9.000"),
+            "+$9.000",
+        ),
+    ];
+    let first = env.rule("farmacia", note("regalo"));
+    let token = env.preview(&first)["token"].clone();
+    let ids = expected.each_ref().map(|(id, _)| id.as_str());
+    assert_eq!(env.apply(&first, &ids, &token)["changed"], 3);
+    env.ok("rule_delete", json!({ "id": first }));
+
+    let id = env.rule("farmacia", note("receta"));
+    let p = env.preview(&id);
+    let rows = p["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for (entry, amount) in &expected {
+        let row = rows.iter().find(|r| r["entryId"] == json!(entry)).unwrap();
+        assert_eq!(
+            row["memo"],
+            json!({ "before": "regalo", "after": "receta" })
+        );
+        assert_eq!(row["amount"]["display"], *amount);
+    }
+    assert_eq!(env.apply(&id, &ids, &p["token"])["changed"], 3);
+    let memo = env.ok("tx_get", json!({ "id": ids[0] }))["memo"].clone();
+    assert_eq!(memo, "receta");
+    // The only value it sets is already there.
+    assert!(listed(&env.preview(&id)).is_empty());
 }
 
 #[test]
@@ -1390,6 +1537,47 @@ fn c28_any_change_in_the_rules_since_the_preview_refuses_the_whole_request() {
     assert_eq!(env.category_of(&tx), food());
 }
 
+/// The usual edit keeps the name: only a part of the rule is written.
+#[test]
+fn c28_an_edit_of_only_an_action_or_a_condition_refuses_the_request() {
+    let mut env = Env::new("c28b");
+    let tx = env.spend(&food(), "FARMACIA SUR");
+    let id = env.rule("farmacia", to(&delivery()));
+    let housing = seed_id("expense.fixed.housing");
+    let action = with(rule("farmacia", to(&housing)), "id", json!(id));
+    let mut condition = action.clone();
+    condition["conditions"][0]["text"] = json!("sur");
+    for edit in [action, condition] {
+        let token = env.preview(&id)["token"].clone();
+        env.save(edit);
+        let out = env.apply(&id, &[&tx], &token);
+        assert_eq!(out, json!({ "type": "rule_changed" }));
+    }
+    assert_eq!(env.category_of(&tx), food());
+}
+
+/// The first change after restoring a backup is newer than the preview; the restored rule is not.
+#[test]
+fn c28_a_preview_from_before_restoring_a_backup_applies_nothing() {
+    let mut env = Env::new("c28c");
+    let tx = env.spend(&food(), "FARMACIA");
+    let id = env.rule("farmacia", to(&seed_id("expense.fixed.housing")));
+    let folder = env.dir.join("respaldo");
+    std::fs::create_dir(&folder).unwrap();
+    let passphrase = "una frase larga inventada";
+    let input = json!({ "folder": folder, "passphrase": passphrase });
+    let made = env.ok("backup_create", json!({ "input": input }));
+    env.save(with(rule("farmacia", to(&delivery())), "id", json!(id)));
+    let token = env.preview(&id)["token"].clone();
+    let path = folder.join(text(&made["fileName"]));
+    let input = json!({ "path": path, "passphrase": passphrase });
+    env.ok("backup_restore", json!({ "input": input }));
+    env.spend(&food(), "OTRA");
+    let out = env.apply(&id, &[&tx], &token);
+    assert_eq!(out, json!({ "type": "rule_changed" }));
+    assert_eq!(env.category_of(&tx), food());
+}
+
 #[test]
 fn c29_a_failure_halfway_writes_nothing() {
     let mut env = Env::new("c29");
@@ -1647,6 +1835,85 @@ fn c34_enye_and_n_are_the_same_letter_in_a_description() {
 }
 
 #[test]
+fn c30_a_purchase_with_interest_teaches_and_proposes_its_prices_category() {
+    let mut env = Env::new("c30b");
+    let card = id_of(&env.ok(
+        "account_create",
+        json!({ "input": { "name": "Tarjeta", "kind": "credit_card", "currency": "CLP",
+                "scope": "household", "visibility": "shared_full", "statementDay": 10, "dueDay": 25 } }),
+    ));
+    let mut buy = || {
+        let input = json!({ "type": "installment_purchase", "accountId": card, "categoryId": food(),
+            "price": clp("30.000"), "installments": 3, "installmentAmount": clp("11.000"),
+            "interestCategoryId": delivery(), "date": "2026-12-10", "description": "MUEBLERIA" });
+        id_of(&env.ok("tx_create", json!({ "input": input })))
+    };
+    let entry = buy();
+    buy();
+    assert_eq!(env.suggested("MUEBLERIA"), Some(food()));
+    let input = json!({ "input": { "type": "entry", "entryId": entry } });
+    assert_eq!(env.ok("rule_propose", input)["categoryId"], json!(food()));
+}
+
+/// Merging moves what was ignored too (docs/03), and no open row keeps showing it.
+#[test]
+fn c34_after_a_merge_no_open_row_shows_an_ignored_suggestion() {
+    let mut env = Env::new("c34c");
+    env.review(&env.joint.clone());
+    let new = |env: &mut Env, name: &str| {
+        let input = json!({ "kind": "expense", "name": name });
+        id_of(&env.ok("category_create", json!({ "input": input })))
+    };
+    let (from, into) = (new(&mut env, "Desde"), new(&mut env, "Hasta"));
+    let set = |category: &str, source: &str| {
+        format!(", category_id = '{category}', category_source = '{source}'")
+    };
+    for (text, category) in [("FARMACIA SUR", &into), ("LUZ", &from)] {
+        let input = json!({ "description": text, "categoryId": category });
+        env.ok("suggestion_ignore", json!({ "input": input }));
+    }
+    env.row(1, "FARMACIA SUR 12", &set(&from, "suggested"));
+    env.row(2, "LUZ 3", &set(&into, "suggested"));
+    env.row(3, "FARMACIA SUR 12", &set(&from, "user"));
+    env.row(4, "PANADERIA", &set(&from, "suggested"));
+    env.ok(
+        "category_delete",
+        json!({ "input": { "id": from, "mergeIntoId": into } }),
+    );
+    assert_eq!(
+        env.rows(),
+        [
+            "-|-|-|-|-".to_owned(),
+            "-|-|-|-|-".to_owned(),
+            format!("{into}|user|-|-|-"),
+            format!("{into}|suggested|-|-|-"),
+        ]
+    );
+}
+
+#[test]
+fn c35_an_ignored_text_is_shown_with_every_word_compared() {
+    let mut env = Env::new("c35b");
+    for text in ["ARRIENDO 5 MARZO 2026", "ARRIENDO 5 ABRIL 2026"] {
+        let input = json!({ "description": text, "categoryId": food() });
+        env.ok("suggestion_ignore", json!({ "input": input }));
+    }
+    let list = env.ok("suggestion_ignored_list", json!({}));
+    let mut shown: Vec<String> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| text(&i["text"]))
+        .collect();
+    shown.sort();
+    assert_eq!(shown, ["ARRIENDO ABRIL", "ARRIENDO MARZO"]);
+    // Nothing is ever suggested for a text without words.
+    let input = json!({ "description": "0012345678", "categoryId": food() });
+    let e = env.refused("suggestion_ignore", json!({ "input": input }));
+    assert_eq!(e.fields.unwrap()["description"], "errors.field.required");
+}
+
+#[test]
 fn c35_an_ignored_suggestion_is_listed_and_can_be_allowed_again() {
     let mut env = Env::new("c35");
     let ignore = json!({ "input": { "description": "FARMACIA SUR 12", "categoryId": food() } });
@@ -1736,6 +2003,7 @@ fn c38_a_remembered_name_takes_only_what_fits_it() {
     let another = savings(&mut env, "Otro ahorro", "household", "shared_full");
     let private = savings(&mut env, "Secreto", "personal", "private");
     let archived = savings(&mut env, "Vieja", "household", "shared_full");
+    let summary = savings(&mut env, "Resumen", "personal", "shared_summary");
     let fund = savings(&mut env, "Fondo", "household", "shared_full");
     env.sql(&format!(
         "UPDATE account SET is_archived = 1 WHERE id = '{archived}';
@@ -1759,6 +2027,7 @@ fn c38_a_remembered_name_takes_only_what_fits_it() {
         (5, account(&archived), false),
         (5, account(&checking), false),
         (5, account(&private), false),
+        (5, account(&summary), false),
         (5, category(&food()), false),
         (6, account(&private), true),
     ] {
@@ -1784,6 +2053,16 @@ fn c38_a_remembered_name_takes_only_what_fits_it() {
     );
     let args = json!({ "input": { "id": id(1), "target": category(&food()) } });
     env.refused("import_mapping_update", args);
+
+    // What is remembered for a format of this Mac stays private.
+    env.ok("import_mapping_delete", json!({ "id": id(6) }));
+    for (n, label) in [(1, "household"), (6, "private")] {
+        let logged = env.lines(&format!(
+            "SELECT DISTINCT visibility FROM change_log WHERE entity_id = '{}'",
+            id(n)
+        ));
+        assert_eq!(logged, [label], "{n}");
+    }
 }
 
 #[test]

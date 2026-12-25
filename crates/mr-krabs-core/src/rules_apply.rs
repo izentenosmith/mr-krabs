@@ -137,8 +137,8 @@ impl App {
             book.find(&input.rule_id)?;
             let seen = Token::parse(&input.token, &input.rule_id)?;
             let now = Token::now(self, &book, &input.rule_id)?;
-            // A backup restored since is older than the preview.
-            if now.clock < seen.clock
+            // Restoring a backup from before the preview takes its last change out of the log.
+            if !self.store.is_logged(seen.clock)?
                 || self.store.rules_clock()? > seen.clock
                 || now.active != seen.active
             {

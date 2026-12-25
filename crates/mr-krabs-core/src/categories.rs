@@ -7,6 +7,7 @@
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
+use mrk_domain::suggest::text_key;
 use mrk_domain::{
     BudgetLineRow, CategoryError, CategoryNode, CategoryTree, ReportCategory, move_position,
     normalize_name, plan_merge, sibling_key, tree_parents, validate_parent,
@@ -247,6 +248,7 @@ impl App {
                 .cloned()
                 .collect();
             let write = CategoryMergeWrite {
+                clear_suggestions: self.suggestions_ignored_once_merged(&plan.from, &plan.into)?,
                 from: plan.from,
                 into: plan.into,
                 reparent: plan.reparent,
@@ -260,6 +262,23 @@ impl App {
             };
             Ok(self.store.apply_category_merge(&write)?)
         })
+    }
+
+    /// What is ignored for either category is ignored for the merged one.
+    fn suggestions_ignored_once_merged(
+        &self,
+        from: &str,
+        into: &str,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut ignored = self.store.ignored_suggestions()?;
+        ignored.retain(|s| s.category_id == from || s.category_id == into);
+        let mut rows = self.store.suggested_rows(from)?;
+        rows.extend(self.store.suggested_rows(into)?);
+        rows.retain(|r| {
+            let key = text_key(r.description.as_deref().unwrap_or_default());
+            ignored.iter().any(|s| s.text_key == key)
+        });
+        Ok(rows.into_iter().map(|r| r.id).collect())
     }
 
     /// Whether `id` is archived in effect: it or one of its ancestors is (REQ-18).

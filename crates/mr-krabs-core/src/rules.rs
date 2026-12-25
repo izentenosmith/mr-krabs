@@ -445,13 +445,18 @@ impl App {
     ) -> Result<u32, ApiError> {
         let book = self.rule_book()?;
         let set = RuleSet::new(vec![book.rule(book.find(rule_id)?)?]);
+        let items = self.store.recurring_rules()?;
+        let pays = |row: &ReviewRow| {
+            let id = row.recurring_rule_id.as_deref();
+            items.iter().any(|item| Some(item.id.as_str()) == id)
+        };
         let mut changed = 0;
         for row in &self.store.review_rows(review_id)? {
             // One that writes nothing, or changes a recorded transaction, takes nothing. A
             // payment has its recurring item's category (N-531).
             let (takes_category, takes_rest) = match row.decision.as_str() {
                 "pending" | "create" | "installment_purchase" | "installment_rest" => {
-                    (row.recurring_rule_id.is_none(), true)
+                    (!pays(row), true)
                 }
                 "transfer" => (false, true),
                 _ => (false, false),

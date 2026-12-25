@@ -1,8 +1,7 @@
 //! What the saved formats remember (FR-IM-08) and the learned suggestions the user turned off
 //! (FR-TX-12).
 
-use mrk_domain::rules::proposal_text;
-use mrk_domain::suggest::text_key;
+use mrk_domain::suggest::{text_key, text_without_numbers};
 use mrk_store::{IgnoredSuggestionRow, ImportMappingRow, ReviewRow};
 
 use crate::api::{
@@ -56,6 +55,10 @@ impl App {
         command("suggestion_ignore", || {
             let mut f = Fields::default();
             let description = f.name("description", &input.description, DESCRIPTION_MAX);
+            let key = text_key(&description);
+            if !description.is_empty() && key.is_empty() {
+                f.add("description", "required");
+            }
             f.finish()?;
             if self.categories()?.is_income(&input.category_id).is_none() {
                 return Err(field_error(
@@ -67,8 +70,8 @@ impl App {
             }
             let ignored = IgnoredSuggestionRow {
                 id: new_id(),
-                text_key: text_key(&description),
-                text_shown: proposal_text(&description),
+                text_key: key,
+                text_shown: text_without_numbers(&description),
                 category_id: input.category_id,
             };
             let mut rows = self.store.suggested_rows(&ignored.category_id)?;

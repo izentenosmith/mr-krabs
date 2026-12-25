@@ -237,6 +237,15 @@ impl Store {
         Ok(i64::try_from(max_logged_hlc(&self.conn)?.as_u64()).unwrap_or(i64::MAX))
     }
 
+    /// Whether the log has a change with this stamp. Restoring a backup takes later ones out.
+    pub fn is_logged(&self, hlc: i64) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM change_log WHERE hlc = ?1)",
+            [hlc],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The latest stamp of any rule, condition or action, deleted ones included.
     pub fn rules_clock(&self) -> Result<i64> {
         Ok(self.conn.query_row(
