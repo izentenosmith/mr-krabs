@@ -31,20 +31,126 @@ fn row(line: u32, text: &str, amount: i64, balance: impl Into<Option<i64>>) -> S
     (line, text.into(), Some(amount), balance.into())
 }
 
+/// The file doesn't say which its amount is, or how it writes a charge.
+fn asks(csv: &str) {
+    let file = open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap();
+    assert_eq!(file.suggest().unwrap().amount, None, "{csv}");
+}
+
 #[test]
-fn ac14_a_number_after_the_amount_of_a_card_is_no_balance() {
+fn ac14_the_signs_are_suggested_only_when_the_file_says_them() {
     for title in ["Cuotas", "N° documento"] {
         let csv = format!(
             "Fecha;Comercio;Monto;{title}\n03/12/2026;Tienda Ficticia;5.990;1\n\
-             04/12/2026;Cine Ficticio;7.000;3\n05/12/2026;Pago;-100.000;1\n"
+             04/12/2026;Cine Ficticio;7.000;3\n"
         );
-        let amounts: Vec<_> = rows(&csv).into_iter().map(|r| r.2).collect();
-        assert_eq!(
-            amounts,
-            [Some(-5_990), Some(-7_000), Some(100_000)],
-            "{title}"
-        );
+        assert_eq!(amounts(&csv), [Some(-5_990), Some(-7_000)], "{title}");
+        // Some with a minus and some without a sign: a card's payment, or an account's charge.
+        asks(&format!("{csv}05/12/2026;Pago;-100.000;1\n"));
     }
+    // What is in cuotas is a purchase, so it says how a charge is written.
+    let card = "Fecha;Comercio;Cuotas;Monto\n03/12/2026;Tienda Ficticia;03/12;5.990\n";
+    let csv = format!("{card}04/12/2026;Pago;;-100.000\n");
+    assert_eq!(amounts(&csv), [Some(-5_990), Some(100_000)]);
+    let csv = csv
+        .replace("5.990", "-5.990")
+        .replace("-100.000", "100.000");
+    assert_eq!(amounts(&csv), [Some(-5_990), Some(100_000)]);
+    asks(&format!("{card}04/12/2026;Cine Ficticio;01/03;-1.000\n"));
+    // Another date is no cuota.
+    let csv = "Fecha;Detalle;Fecha contable;Monto\n03/12/2026;Sueldo;03/12;+5.990\n";
+    assert_eq!(suggested(csv).1.installment, None);
+    // One line with a balance doesn't say whether it went up or down.
+    let line = "03/12/2026;Sueldo;1.000;1.500\n";
+    for title in ["Saldo", "Disponible"] {
+        asks(&format!("Fecha;Detalle;Monto;{title}\n{line}"));
+    }
+    // A balance that some line contradicts says nothing.
+    asks(&format!(
+        "Fecha;Detalle;Monto;Saldo\n{line}04/12/2026;Otro;70;1.570\n05/12/2026;Cine;10;1.560\n"
+    ));
+    // A line that is called a deposit isn't a charge.
+    asks("Fecha;Detalle;Monto;Tipo\n03/12/2026;Tienda;1.000;Cargo\n04/12/2026;Sueldo;70;Abono\n");
+}
+
+#[test]
+fn ac14_the_signs_are_those_of_every_line() {
+    let many = "03/12/2026;Tienda Ficticia;5.990\n".repeat(19_999);
+    let csv = format!("Fecha;Comercio;Monto\n{many}");
+    let charges = ChargeSign::Positive;
+    let wanted = AmountColumns::Single { column: 2, charges };
+    assert_eq!(suggested(&csv).1.amount, wanted);
+    asks(&format!("{csv}04/12/2026;Pago;-100.000\n"));
+}
+
+#[test]
+fn ac14_two_equal_deposits_are_told_by_their_dates() {
+    let csv = |second: &str| {
+        format!(
+            "Fecha;Detalle;Monto;Saldo\n15/12/2026;Sueldo;1.000;1.500\n\
+             {second}/12/2026;Sueldo;1.000;2.500\n"
+        )
+    };
+    assert_eq!(amounts(&csv("16")), [Some(1_000), Some(1_000)]);
+    assert_eq!(amounts(&csv("14")), [Some(-1_000), Some(-1_000)]);
+    asks(&csv("15"));
+}
+
+#[test]
+fn ac14_the_amount_is_suggested_only_when_there_is_no_other() {
+    for (titles, line) in [
+        ("Monto US$;Monto $", "12,00;11.400"),
+        ("Monto moneda origen;Monto US$", "45,00;52,30"),
+        ("Monto total;N° cuotas;Valor cuota", "120.000;12;10.000"),
+        (
+            "Monto operación;Cuota;Valor cuota mensual",
+            "120.000;03/12;10.000",
+        ),
+        ("N° documento;Pesos", "123456;-5.990"),
+        ("N° documento;Monto", "123456;sin monto"),
+        ("Cargo;Cargo US$;Abono", "5.990;;"),
+        ("Monto;Abono", "5.990;"),
+        ("Pesos", "-5.990"),
+        ("Cupo utilizado", "5.990"),
+    ] {
+        asks(&format!(
+            "Fecha;Comercio;{titles}\n03/12/2026;Tienda Ficticia;{line}\n"
+        ));
+    }
+    // Without titles: a document beside a deposit only, and more than one number on one line.
+    asks("03/12/2026;Tienda Ficticia;123456;-5.990;94.010\n");
+    asks("03/12/2026;Tienda Ficticia;-5.990;94.010\n");
+    let csv = "03/12/2026;Tienda;;5.990;;94.010\n04/12/2026;Transferencia;123456;;7.000;101.010\n\
+               05/12/2026;Cine;;1.000;;100.010\n06/12/2026;Kiosco;;500;;99.510\n";
+    let wanted = [-5_990, 7_000, -1_000, -500].map(Some);
+    assert_eq!(amounts(csv), wanted);
+    // The balance to start from has neither.
+    let csv = "01/12/2026;Saldo inicial;0;0;100.000\n03/12/2026;Tienda;5.990;0;94.010\n\
+               04/12/2026;Cine;1.000;0;93.010\n05/12/2026;Sueldo;0;7.000;100.010\n";
+    assert_eq!(
+        amounts(csv),
+        [None, Some(-5_990), Some(-1_000), Some(7_000)]
+    );
+}
+
+#[test]
+fn ac14_what_is_suggested_can_be_saved() {
+    let suits = |csv: &str| {
+        let file = open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap();
+        let draft = file.suggest().unwrap();
+        if let Some(mapping) = draft.complete() {
+            let misfit = file.misfit(&mapping, &mut Spent::default()).unwrap();
+            assert_eq!(misfit, None, "{csv}");
+        }
+        draft
+    };
+    let untitled = suits("Fecha;;Monto;Saldo\n03/12/2026;Tienda;-5.990;94.010\n");
+    assert_eq!(untitled.description, None);
+    suits("Fecha;Descripción;;Saldo\n03/12/2026;Tienda;-990;9010\n");
+    let unknown =
+        suits("Día;Lugar;Plata\n03/12/2026;Tienda;-990;9010\n04/12/2026;Cine;-500;8510\n");
+    assert_eq!((unknown.header_row, unknown.amount), (1, None));
+    suits("Banco;Cuenta;Titular;123\n03/12/2026;Tienda;-990\n04/12/2026;Cine;-500\n");
 }
 
 #[test]
@@ -103,21 +209,6 @@ fn ac14_the_balance_or_a_plus_says_which_amounts_came_in() {
                17/12/2026;Sueldo;+30\n";
     let amounts: Vec<_> = rows(csv).into_iter().map(|r| r.2).collect();
     assert_eq!(amounts, [Some(-10), Some(20), Some(30)]);
-}
-
-#[test]
-fn ac14_a_cuota_s_own_amount_comes_before_the_total() {
-    let csv = "Fecha;Descripción;Monto operación;Cuota;Valor cuota mensual\n\
-               03/12/2026;Tienda Ficticia;120.000;3/12;10.000\n";
-    assert_eq!(rows(csv), [row(2, "Tienda Ficticia", -10_000, None)]);
-    // On some lines only, neither is right for all, and the user is asked.
-    for none in ["", "0"] {
-        let csv = format!("{csv}04/12/2026;Cine Ficticio;7.000;01/01;{none}\n");
-        let file = open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap();
-        assert!(file.suggest().unwrap().amount.is_none(), "{none:?}");
-    }
-    let csv = csv.replace("10.000", "0");
-    assert_eq!(rows(&csv), [row(2, "Tienda Ficticia", -120_000, None)]);
 }
 
 #[test]
@@ -249,7 +340,7 @@ fn ac01_the_closing_balance_is_the_last_one_in_time() {
                 column: 2,
                 charges: ChargeSign::Negative,
             },
-            ..suggested(&csv).1
+            ..suggested("Fecha;Detalle;Monto;Saldo\n03/12/2026;Tienda Ficticia;-10;90\n").1
         };
         let read = read(csv.as_bytes(), "csv", &mapping, Currency::CLP).unwrap();
         read.closing_balance.map(|m| m.minor)
@@ -442,51 +533,38 @@ fn ac14_the_balance_adds_up_whatever_the_mark_of_the_currency() {
 
 #[test]
 fn ac14_a_count_beside_a_number_is_no_amount_and_balance() {
-    let csv = "03/12/2026;Tienda Ficticia;5.990;1;1001\n04/12/2026;Cine Ficticio;7.000;1;1002\n\
-               05/12/2026;Kiosco Ficticio;500;1;1003\n";
-    let wanted = [
-        row(1, "Tienda Ficticia", -5_990, None),
-        row(2, "Cine Ficticio", -7_000, None),
-        row(3, "Kiosco Ficticio", -500, None),
-    ];
-    assert_eq!(rows(csv), wanted);
-    let csv = "03/12/2026;Tienda Ficticia;5.990;1\n04/12/2026;Cine Ficticio;7.000;3\n\
-               05/12/2026;Pago;-100.000;1\n";
-    let wanted = [
-        row(1, "Tienda Ficticia", -5_990, None),
-        row(2, "Cine Ficticio", -7_000, None),
-        row(3, "Pago", 100_000, None),
-    ];
-    assert_eq!(rows(csv), wanted);
+    asks(
+        "03/12/2026;Tienda Ficticia;5.990;1;1001\n04/12/2026;Cine Ficticio;7.000;1;1002\n\
+         05/12/2026;Kiosco Ficticio;500;1;1003\n",
+    );
+    asks(
+        "03/12/2026;Tienda Ficticia;5.990;1\n04/12/2026;Cine Ficticio;7.000;3\n\
+         05/12/2026;Pago;-100.000;1\n",
+    );
 }
 
 #[test]
-fn ac14_a_balance_under_another_title_says_the_signs_and_a_debt_does_not() {
-    let csv = "Fecha;Descripción;Monto;Disponible\n03/12/2026;Sueldo;1.000;1.500\n\
-               04/12/2026;Abono;200;1.700\n05/12/2026;Tienda Ficticia;-100;1.600\n";
-    assert_eq!(amounts(csv), [Some(1_000), Some(200), Some(-100)]);
-    let csv = "Fecha;Comercio;Monto;Saldo deuda\n03/12/2026;Tienda Ficticia;5.990;5.990\n\
-               04/12/2026;Cine Ficticio;7.000;12.990\n";
-    assert_eq!(amounts(csv), [Some(-5_990), Some(-7_000)]);
-}
-
-#[test]
-fn ac14_the_amount_in_pesos_comes_before_the_one_in_another_currency() {
-    for other in ["Monto US$", "Monto USD", "Monto moneda origen"] {
-        let csv = format!(
-            "Fecha;Comercio;{other};Monto $\n03/12/2026;Tienda Ficticia;12,00;11.400\n\
-             04/12/2026;Cine Ficticio;12,50;11.875\n"
-        );
-        assert_eq!(amounts(&csv), [Some(-11_400), Some(-11_875)], "{other}");
+fn ac14_a_number_that_follows_the_amount_is_asked_about() {
+    // The same numbers mean the opposite under each title.
+    for title in ["Disponible", "Cupo utilizado", "Saldo deuda"] {
+        asks(&format!(
+            "Fecha;Descripción;Monto;{title}\n03/12/2026;Tienda Ficticia;5.990;5.990\n\
+             04/12/2026;Cine Ficticio;7.000;12.990\n"
+        ));
     }
 }
 
 #[test]
 fn ac02_the_delimiter_is_the_one_that_leaves_a_date_alone() {
-    let csv = "03/12/2026;Tienda, Local 1, Santiago;-5,50;94,10\n";
-    let read = statement(csv, Currency::USD);
-    assert_eq!(read.rows[0].description, "Tienda, Local 1, Santiago");
-    assert_eq!(read.rows[0].amount.unwrap().minor, -550);
+    for time in ["", " 10:15"] {
+        let csv = format!(
+            "03/12/2026{time};Tienda, Local 1, Santiago;-5,50;94,10\n\
+             04/12/2026{time};Cine, Local 2, Santiago;-1,00;93,10\n"
+        );
+        let read = statement(&csv, Currency::USD);
+        assert_eq!(read.rows[0].description, "Tienda, Local 1, Santiago");
+        assert_eq!(read.rows[0].amount.unwrap().minor, -550);
+    }
 }
 
 #[test]
@@ -515,9 +593,9 @@ fn ac01_the_closing_balance_follows_the_sums_of_its_day_below_any_heading() {
     assert_eq!(closing(heading, &days), Some(120));
     let one_day = [
         "05/12/2026;Cine Ficticio;-20;70",
-        "05/12/2026;Sueldo;50;120",
+        "05/12/2026;Sueldo;40;110",
     ];
-    assert_eq!(closing(heading, &one_day), Some(120));
+    assert_eq!(closing(heading, &one_day), Some(110));
 }
 
 #[test]
@@ -532,9 +610,6 @@ fn ac14_a_heading_is_not_suggested_as_titles() {
     assert!(file.locate(&mapping, &titles, &mut spent).is_some());
     let titled = suggested("Fecha;Detalle;Monto\n03/12/2026;Tienda Ficticia;-990\n").0;
     assert!(titled.locate(&mapping, &titles, &mut spent).is_none());
-    // Titles that nobody knows are still titles.
-    let csv = "Día;Lugar;Plata\n03/12/2026;Tienda Ficticia;-990\n";
-    assert_eq!(suggested(csv).1.header_row, 1);
 }
 
 #[test]

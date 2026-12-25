@@ -1,7 +1,6 @@
 //! How a statement seems to be written: its titles in Spanish or English, and what its columns
 //! hold. No bank is known here (DEC-501 Q2).
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::category::normalize_name;
@@ -9,9 +8,9 @@ use mrk_money::Currency;
 
 use super::cells;
 use super::grid::{Cell, Grid, Line};
-use super::{AmountColumns, ChargeSign, DateFormat, MappingDraft};
+use super::{AmountColumns, ChargeSign, DateFormat, MAX_ROWS, MappingDraft, titles};
 
-/// How many lines the columns are told from.
+/// How many lines the column of dates is told from.
 const SAMPLE: usize = 1_000;
 /// How many columns of numbers are compared with each other.
 const MOST_NUMBERS: usize = 10;
@@ -73,11 +72,7 @@ mod words {
     pub(super) const INSTALLMENT: &[&str] = &["cuota", "cuotas", "installment", "installments"];
     pub(super) const CATEGORY: &[&str] = &["categoria", "rubro", "category"];
 
-    /// Of a column in another currency, which has its twin in the account's.
-    pub(super) const FOREIGN: &[&str] = &[
-        "us", "usd", "dolar", "dolares", "eur", "euro", "euros", "origen",
-    ];
-    /// Of a balance that is owed.
+    /// Of a balance that is owed, which goes up with each charge.
     pub(super) const DEBT: &[&str] = &["deuda", "adeudado", "utilizado"];
 
     pub(super) const ALL: [&[&str]; 8] = [
@@ -104,55 +99,74 @@ pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
         .position(|l| has_date(&l) && has_amount(l));
     let first = first.or_else(|| grid.lines.iter().position(|l| has_date(&l)));
     let (above, below) = grid.lines.split_at(first.unwrap_or(grid.lines.len()));
-    let titles = titles(above.iter().filter(|l| !has_date(l)), date, below.first());
-    let movements: Vec<&Line> = below.iter().filter(has_date).take(SAMPLE).collect();
+    let titles = titles(above, date);
+    // All that can be read: one that says something else changes what is suggested.
+    let movements: Vec<&Line> = below
+        .iter()
+        .filter(has_date)
+        .take(MAX_ROWS as usize)
+        .collect();
     let mut table = Table {
         titles: titles.map(words_of).unwrap_or_default(),
-        columns: grid
-            .lines
-            .iter()
-            .take(SAMPLE)
-            .flat_map(|l| l.cells().map(|(column, _)| column))
-            .collect(),
+        columns: (0..grid.width()).collect(),
         movements,
+        is_sorted: false,
     };
     let date = date.or_else(|| table.titled(words::DATE, |_| true));
     table.take(date);
+    let date_format = date.map_or(DateFormat::DayMonthYear, |c| date_format(&grid.lines, c));
+    table.sort(date, date_format);
 
-    let installment = table.installment();
+    let installment = table.titled(words::INSTALLMENT, |t| t.all_blank_or_some(is_installment));
     table.take(installment);
-    let balance = table.titled(words::BALANCE, |t| t.all_blank_or_some(is_amount));
+    let (amount, balance) = if table.titles.is_empty() {
+        table.untitled_amount()
+    } else {
+        let balance = table.balance();
+        table.take(balance);
+        (table.amount(balance, installment), balance)
+    };
     table.take(balance);
-    let amount = table.amount(balance, installment.is_some());
-    match amount {
-        Some(AmountColumns::Single { column, .. }) => table.take(Some(column)),
-        Some(AmountColumns::DebitCredit { debit, credit }) => {
-            table.take(Some(debit));
-            table.take(Some(credit));
-        }
-        None => {}
+    let decimal = match amount {
+        Some(amount) => decimal(&table.movements, columns_of(amount).chain(balance)),
+        None => decimal(&table.movements, table.numbers().into_iter().chain(balance)),
+    };
+    for column in amount.into_iter().flat_map(columns_of) {
+        table.take(Some(column));
     }
-    // Without titles, an account's other number is its balance.
-    let balance = balance.or_else(|| table.untitled_balance(amount));
-    table.take(balance);
     let category = table.titled(words::CATEGORY, |t| t.are_categories());
     table.take(category);
 
     grid.lines.first()?;
-    Some(MappingDraft {
+    let draft = MappingDraft {
         sheet: None,
         encoding: None,
         delimiter: None,
         header_row: titles.map_or(0, |l| l.number),
         date,
-        date_format: date.map_or(DateFormat::DayMonthYear, |c| date_format(&grid.lines, c)),
+        date_format,
         description: table.description(),
-        decimal: decimal(&table.movements, amount, balance),
+        decimal,
         amount,
         category,
         installment,
         balance,
+    };
+    // One that can't be saved isn't suggested.
+    let misfit = |mapping| titles::misfit(grid, &mapping).ok().flatten();
+    let is_unfit = draft.complete().and_then(misfit).is_some();
+    Some(MappingDraft {
+        amount: amount.filter(|_| !is_unfit),
+        ..draft
     })
+}
+
+fn columns_of(amount: AmountColumns) -> impl Iterator<Item = u32> {
+    let (one, two) = match amount {
+        AmountColumns::Single { column, .. } => (column, None),
+        AmountColumns::DebitCredit { debit, credit } => (debit, Some(credit)),
+    };
+    std::iter::once(one).chain(two)
 }
 
 pub(super) fn is_date(cell: Option<&Cell>) -> bool {
@@ -188,16 +202,11 @@ fn date_format(lines: &[Line], column: u32) -> DateFormat {
 
 /// Of the lines above the first movement, the one with the most known titles; the last of them
 /// on a tie. A row whose date can't be read has an amount, and titles don't; a heading has fewer
-/// cells, or none over the dates. Titles that nobody knows are over each cell of the `first`
-/// movement.
-fn titles<'a>(
-    above: impl Iterator<Item = &'a Line>,
-    date: Option<u32>,
-    first: Option<&Line>,
-) -> Option<&'a Line> {
+/// cells, or none over the dates. Titles that nobody knows are right above the first movement.
+fn titles(above: &[Line], date: Option<u32>) -> Option<&Line> {
     let are_titles = |line: &&Line| {
         line.cells().count() > 2
-            && date.is_none_or(|date| line.cell(date).is_some())
+            && date.is_none_or(|date| line.cell(date).is_some_and(|c| !is_date(Some(c))))
             && line
                 .cells()
                 .all(|(_, cell)| matches!(cell, Cell::Text(_)) && !is_amount(cell))
@@ -208,11 +217,10 @@ fn titles<'a>(
             |words: &&&[&str]| titles.iter().any(|(_, title)| rank(title, words).is_some());
         words::ALL.iter().filter(is_known).count()
     };
-    let is_over = |line: &Line| {
-        first.is_some_and(|first| first.cells().all(|(column, _)| line.cell(column).is_some()))
-    };
-    let are_known = |line: &&Line| known(line) > 0 || is_over(line);
-    above.filter(are_titles).filter(are_known).max_by_key(known)
+    let last = above.last().map(|l| l.number);
+    let are_known = |line: &&Line| known(line) > 0 || Some(line.number) == last;
+    let titles = above.iter().filter(are_titles).filter(are_known);
+    titles.max_by_key(known)
 }
 
 type Title = (u32, Vec<String>);
@@ -235,11 +243,51 @@ fn rank(title: &[String], words: &[&str]) -> Option<usize> {
         .position(|word| title.iter().any(|t| t == word))
 }
 
-/// The movements, and the columns nobody has taken yet.
+/// The movements, the oldest first where their dates say it, and the columns nobody has taken yet.
 struct Table<'a> {
     titles: Vec<Title>,
     columns: BTreeSet<u32>,
     movements: Vec<&'a Line>,
+    /// Whether the dates say it.
+    is_sorted: bool,
+}
+
+/// How some amounts add up to a balance.
+#[derive(Default)]
+struct Sums {
+    /// Every line does, with charges as negative amounts.
+    are_signed: bool,
+    /// Every line does, with charges as positive ones.
+    are_unsigned: bool,
+    /// Some line does, or no two lines tell.
+    is_any: bool,
+}
+
+impl Sums {
+    fn sign(&self) -> Option<ChargeSign> {
+        match (self.are_signed, self.are_unsigned) {
+            (true, false) => Some(ChargeSign::Negative),
+            (false, true) => Some(ChargeSign::Positive),
+            _ => None,
+        }
+    }
+
+    fn are_none(&self) -> bool {
+        !self.is_any
+    }
+}
+
+/// Cargo and abono as one amount, when no line has both and each has some.
+fn both(debits: &[Option<i64>], credits: &[Option<i64>]) -> Option<Vec<Option<i64>>> {
+    let is_used = |amounts: &[Option<i64>]| amounts.iter().flatten().any(|a| *a != 0);
+    if !is_used(debits) || !is_used(credits) {
+        return None;
+    }
+    let one = |(debit, credit): (&Option<i64>, &Option<i64>)| {
+        let (debit, credit) = ((*debit)?.checked_abs()?, (*credit)?);
+        (debit == 0 || credit == 0).then(|| Some(credit - debit))
+    };
+    debits.iter().zip(credits).map(one).collect()
 }
 
 /// The cells of one column that aren't empty, in the movements.
@@ -280,201 +328,236 @@ impl Table<'_> {
         Column(cells.filter(is_something).collect())
     }
 
-    /// The free column with the surest title whose cells suit it, in the account's currency if
-    /// there is one.
-    fn titled(&self, words: &[&str], suits: impl Fn(&Column) -> bool) -> Option<u32> {
+    fn sort(&mut self, date: Option<u32>, format: DateFormat) {
+        let read = |line: &&Line| cells::date(line.cell(date?)?, format);
+        let dates: Vec<_> = self.movements.iter().map(read).collect();
+        let is_newest_first = dates.is_sorted_by(|a, b| a >= b);
+        self.is_sorted = is_newest_first != dates.is_sorted();
+        if self.is_sorted && is_newest_first {
+            self.movements.reverse();
+        }
+    }
+
+    /// The free columns with one of these words in their title.
+    fn all_titled(&self, words: &[&str]) -> Vec<(usize, u32)> {
         let free = self.titles.iter().filter(|(c, _)| self.columns.contains(c));
-        let ranked = free.filter_map(|(column, title)| {
-            let is_foreign = rank(title, words::FOREIGN).is_some();
-            Some((is_foreign, rank(title, words)?, *column))
-        });
-        let suited = ranked.filter(|(.., column)| suits(&self.column(*column)));
-        suited.min().map(|(.., column)| column)
+        let ranked = free.filter_map(|(column, title)| Some((rank(title, words)?, *column)));
+        ranked.collect()
+    }
+
+    /// The one of them with the surest title whose cells suit it.
+    fn titled(&self, words: &[&str], suits: impl Fn(&Column) -> bool) -> Option<u32> {
+        let ranked = self.all_titled(words).into_iter();
+        let suited = ranked.filter(|(_, column)| suits(&self.column(*column)));
+        suited.min().map(|(_, column)| column)
     }
 
     fn free(&self) -> impl Iterator<Item = (u32, Column<'_>)> {
         self.columns.iter().map(|c| (*c, self.column(*c)))
     }
 
-    fn installment(&self) -> Option<u32> {
-        self.titled(words::INSTALLMENT, |t| t.all_blank_or_some(is_installment))
-            .or_else(|| {
-                let mut free = self.free();
-                free.find(|(_, c)| c.mostly(is_installment)).map(|(c, _)| c)
-            })
+    fn balance(&self) -> Option<u32> {
+        let debts = self.all_titled(words::DEBT);
+        let is_debt = |column| debts.iter().any(|(_, debt)| *debt == column);
+        let titled = self.all_titled(words::BALANCE).into_iter();
+        let suited = titled.filter(|(_, column)| {
+            !is_debt(*column) && self.column(*column).all_blank_or_some(is_amount)
+        });
+        suited.min().map(|(_, column)| column)
     }
 
-    /// Of a purchase in cuotas, what this month brings (DEC-523), and whether every line has it.
-    fn amount_of_cuota(&self) -> Option<(u32, bool)> {
-        let mut free = self.titles.iter().filter(|(c, _)| self.columns.contains(c));
-        let is_it = |(_, title): &&Title| {
-            rank(title, words::AMOUNT).is_some() && rank(title, words::INSTALLMENT).is_some()
+    fn numbers(&self) -> Vec<u32> {
+        let numbers = self.free().filter(|(_, c)| c.count(is_amount) > 0);
+        numbers.map(|(column, _)| column).collect()
+    }
+
+    /// Cargo and abono, or one amount whose signs the file tells. With another that could be it,
+    /// such as one in another currency or the total of a purchase in cuotas, nobody but the user
+    /// can choose (DEC-537).
+    fn amount(&self, balance: Option<u32>, cuotas: Option<u32>) -> Option<AmountColumns> {
+        let titled = |words| -> Vec<u32> {
+            let titled = self.all_titled(words).into_iter().map(|(_, column)| column);
+            let suited = titled.filter(|c| self.column(*c).all_blank_or_some(is_amount));
+            suited.collect()
         };
-        let (column, _) = free.find(is_it)?;
-        let filled = self.column(*column).count(is_filled);
-        (filled > 0).then_some((*column, filled == self.movements.len()))
-    }
-
-    fn amount(&self, balance: Option<u32>, has_cuotas: bool) -> Option<AmountColumns> {
-        let titled = |words| self.titled(words, |t| t.all_blank_or_some(is_amount));
-        let two = titled(words::CHARGE).zip(titled(words::CREDIT));
-        if let Some((debit, credit)) = two.filter(|(debit, credit)| debit != credit) {
-            return Some(AmountColumns::DebitCredit { debit, credit });
-        }
-        if self.titles.is_empty()
-            && let Some(amount) = self.two_halves().or_else(|| self.sums())
-        {
-            return Some(amount);
-        }
-        let of_cuota = self.amount_of_cuota().filter(|_| has_cuotas);
-        // The total is wrong for some lines and the cuota for the others: nobody can choose both.
-        if let Some((_, false)) = of_cuota {
-            return None;
-        }
-        let column = of_cuota
-            .map(|(column, _)| column)
-            .or_else(|| titled(words::AMOUNT))
-            .or_else(|| titled(words::CHARGE))
-            .or_else(|| self.numbers().next())?;
-        let charges = self.charges(column, balance);
-        Some(AmountColumns::Single { column, charges })
-    }
-
-    /// Two neighbours of which each movement fills one, and both are filled at some time.
-    fn two_halves(&self) -> Option<AmountColumns> {
-        let numbers: Vec<u32> = self.numbers().collect();
-        let fills = |line: &Line, column| line.cell(column).is_some_and(is_filled);
-        let are_halves = |pair: &&[u32]| {
-            let lines = || {
-                self.movements
-                    .iter()
-                    .map(|l| (fills(l, pair[0]), fills(l, pair[1])))
-            };
-            lines().all(|(debit, credit)| debit != credit)
-                && lines().any(|(debit, _)| debit)
-                && lines().any(|(_, credit)| credit)
-        };
-        let halves = numbers.windows(2).find(are_halves)?;
-        Some(AmountColumns::DebitCredit {
-            debit: halves[0],
-            credit: halves[1],
-        })
-    }
-
-    fn numbers(&self) -> impl Iterator<Item = u32> {
-        self.free()
-            .filter(|(_, c)| c.mostly(is_amount))
-            .map(|(c, _)| c)
-    }
-
-    /// The first amount that adds up to a balance, without titles to say which they are.
-    fn sums(&self) -> Option<AmountColumns> {
-        let mut numbers = self.numbers().take(MOST_NUMBERS);
-        numbers.find_map(|column| {
-            let charges = self.any_balance_says(column)?;
-            Some(AmountColumns::Single { column, charges })
-        })
-    }
-
-    /// How charges are written in `column`, when it adds up to some other column of numbers. One
-    /// that only counts lines adds up to any other that grows by one.
-    fn any_balance_says(&self, column: u32) -> Option<ChargeSign> {
-        if self.column(column).0.iter().all(|c| c.text() == "1") {
-            return None;
-        }
-        let mut others = self.numbers().filter(|c| *c != column).take(MOST_NUMBERS);
-        let amount = AmountColumns::Single {
-            column,
-            charges: ChargeSign::Negative,
-        };
-        others.find_map(|balance| self.adds_up(amount, balance))
-    }
-
-    fn untitled_balance(&self, amount: Option<AmountColumns>) -> Option<u32> {
-        if !self.titles.is_empty() {
-            return None;
-        }
-        let amount = amount?;
-        self.numbers().find(|b| self.adds_up(amount, *b).is_some())
-    }
-
-    /// How charges are written, when the balance goes up or down by most of the amounts. The
-    /// movements may be in either order. Two columns say it themselves: a charge is negative.
-    fn adds_up(&self, amount: AmountColumns, balance: u32) -> Option<ChargeSign> {
-        let decimal = decimal(&self.movements, Some(amount), Some(balance));
-        let read = |line: &Line, column| value(line.cell(column)?, decimal);
-        let moved = |line: &Line| match amount {
-            AmountColumns::Single { column, .. } => read(line, column),
-            AmountColumns::DebitCredit { debit, credit } => {
-                let charged = read(line, debit).unwrap_or(0).checked_abs()?;
-                read(line, credit).unwrap_or(0).checked_sub(charged)
+        let (debits, credits) = (titled(words::CHARGE), titled(words::CREDIT));
+        match (&debits[..], &credits[..], &titled(words::AMOUNT)[..]) {
+            ([debit], [credit], _) if debit != credit => Some(AmountColumns::DebitCredit {
+                debit: *debit,
+                credit: *credit,
+            }),
+            ([], [], [column]) => {
+                let charges = self.charges(*column, balance, cuotas)?;
+                Some(AmountColumns::Single {
+                    column: *column,
+                    charges,
+                })
             }
-        };
-        let read = |line: &&Line| moved(line).zip(read(line, balance));
-        let read: Vec<Option<(i64, i64)>> = self.movements.iter().map(read).collect();
-        // Only movements next to each other.
-        let pairs = || {
-            let pairs = read.iter().zip(read.iter().skip(1));
-            pairs.filter_map(|(first, second)| Some((first.as_ref()?, second.as_ref()?)))
-        };
-        // How many agree, by the order of the movements and by the sign of a charge.
-        let agree = |is_newest_first: bool, sign: i64| {
-            let is_sum = |(first, second): &(&(i64, i64), &(i64, i64))| {
-                let (from, to) = match is_newest_first {
-                    true => (second, first),
-                    false => (first, second),
-                };
-                let moved = to.1.checked_sub(from.1);
-                to.0 != 0 && moved.is_some() && moved == to.0.checked_mul(sign)
-            };
-            pairs().filter(is_sum).count()
-        };
-        let negative = agree(false, 1).max(agree(true, 1));
-        let positive = agree(false, -1).max(agree(true, -1));
-        let is_most = |count: usize| 2 * count > pairs().count();
-        match negative.cmp(&positive) {
-            Ordering::Greater if is_most(negative) => Some(ChargeSign::Negative),
-            Ordering::Less if is_most(positive) => Some(ChargeSign::Positive),
             _ => None,
         }
     }
 
-    /// What the balance says, or else a written `+`. Without a minus anywhere, charges have none.
-    /// In an account, which has a balance, a minus is a charge; in a card there are more charges
-    /// than refunds.
-    fn charges(&self, column: u32, balance: Option<u32>) -> ChargeSign {
-        let cells = self.column(column);
-        // What is owed goes up with each charge.
-        let is_debt =
-            |(c, title): &Title| Some(*c) == balance && rank(title, words::DEBT).is_some();
-        let balance = balance.filter(|_| !self.titles.iter().any(is_debt));
-        let amount = AmountColumns::Single {
-            column,
-            charges: ChargeSign::Negative,
+    /// How charges are written in `column`: as the purchases in cuotas are, as its balance says,
+    /// or all with their sign. Without any sign, all are charges, when nothing else says anything.
+    fn charges(
+        &self,
+        column: u32,
+        balance: Option<u32>,
+        cuotas: Option<u32>,
+    ) -> Option<ChargeSign> {
+        let is_purchase = |line: &Line| {
+            let cuota = cuotas.and_then(|c| line.cell(c));
+            cuota.is_some_and(is_installment)
         };
-        let said = balance.and_then(|b| self.adds_up(amount, b));
-        if let Some(sign) = said.or_else(|| self.any_balance_says(column)) {
-            return sign;
+        let purchases = self.movements.iter().filter(|l| is_purchase(l));
+        let purchases = purchases.filter_map(|l| l.cell(column));
+        let purchases = Column(purchases.filter(|c| is_filled(c)).collect());
+        if !purchases.0.is_empty() {
+            return match purchases.count(is_negative) {
+                0 => Some(ChargeSign::Positive),
+                all if all == purchases.0.len() => Some(ChargeSign::Negative),
+                _ => None,
+            };
         }
-        if cells.count(|c| is_amount(c) && c.text().contains('+')) > 0 {
-            return ChargeSign::Negative;
+        let sums = |other: u32| {
+            let decimal = decimal(&self.movements, [column, other]);
+            let amounts = self.amounts(column, decimal);
+            self.sums(&amounts, &self.balances(other, decimal))
+        };
+        if let Some(sign) = balance.and_then(|b| sums(b).sign()) {
+            return Some(sign);
         }
-        let negative = cells.count(is_negative);
-        let positive = cells.count(is_amount) - negative;
-        if negative > 0 && (balance.is_some() || negative > positive) {
-            ChargeSign::Negative
-        } else {
-            ChargeSign::Positive
+        let cells = self.column(column);
+        let is_signed = |c: &Cell| is_filled(c) && (is_negative(c) || c.text().contains('+'));
+        match cells.count(is_signed) {
+            0 if balance.is_none() && !self.has_abono() => {
+                let mut others = self.numbers().into_iter().filter(|c| *c != column);
+                let is_alone = others.all(|other| sums(other).are_none());
+                is_alone.then_some(ChargeSign::Positive)
+            }
+            signed if signed > 0 && signed == cells.count(is_filled) => Some(ChargeSign::Negative),
+            _ => None,
         }
     }
 
-    /// By its title, or the column with the most text.
+    /// Whether some cell only says that its movement came in.
+    fn has_abono(&self) -> bool {
+        let is_abono = |cell: &Cell| words::CREDIT.contains(&&*normalize_name(&cell.text()));
+        self.free().any(|(_, c)| c.count(is_abono) > 0)
+    }
+
+    /// The only number there is, or else the only one, or the only pair, that adds up to a balance
+    /// on every line; and that balance.
+    fn untitled_amount(&self) -> (Option<AmountColumns>, Option<u32>) {
+        let numbers = self.numbers();
+        if let [column] = numbers[..] {
+            let charges = self.charges(column, None, None);
+            let amount = charges.map(|charges| AmountColumns::Single { column, charges });
+            return (amount, None);
+        }
+        if numbers.len() > MOST_NUMBERS {
+            return (None, None);
+        }
+        let decimal = decimal(&self.movements, numbers.iter().copied());
+        let amounts: Vec<_> = numbers.iter().map(|c| self.amounts(*c, decimal)).collect();
+        let columns = || numbers.iter().copied().zip(&amounts);
+        let mut found = Vec::new();
+        for balance in numbers.iter().copied() {
+            let balances = self.balances(balance, decimal);
+            if balances.contains(&None) {
+                continue;
+            }
+            let others = || columns().filter(|(column, _)| *column != balance);
+            for (column, amounts) in others() {
+                // One that is always the same may only count the lines.
+                let is_count = amounts.iter().all(|a| *a == amounts[0]);
+                let sign = self.sums(amounts, &balances).sign();
+                if let Some(charges) = sign.filter(|_| !is_count && !amounts.contains(&None)) {
+                    found.push((AmountColumns::Single { column, charges }, balance));
+                }
+                for (credit, credits) in others().filter(|(credit, _)| *credit != column) {
+                    let Some(both) = both(amounts, credits) else {
+                        continue;
+                    };
+                    if self.sums(&both, &balances).sign() == Some(ChargeSign::Negative) {
+                        let debit = column;
+                        found.push((AmountColumns::DebitCredit { debit, credit }, balance));
+                    }
+                }
+            }
+        }
+        match found[..] {
+            [(amount, balance), ref others @ ..] if others.iter().all(|(a, _)| *a == amount) => {
+                (Some(amount), Some(balance))
+            }
+            _ => (None, None),
+        }
+    }
+
+    /// What each movement moves, an empty cell being nothing; `None` when it can't be read.
+    fn amounts(&self, column: u32, decimal: char) -> Vec<Option<i64>> {
+        let read = |line: &&Line| match line.cell(column).filter(|c| !cells::is_dash(c)) {
+            Some(cell) => value(cell, decimal),
+            None => Some(0),
+        };
+        self.movements.iter().map(read).collect()
+    }
+
+    fn balances(&self, column: u32, decimal: char) -> Vec<Option<i64>> {
+        let read = |line: &&Line| value(line.cell(column)?, decimal);
+        self.movements.iter().map(read).collect()
+    }
+
+    /// Compares each amount with what the balance moved, between lines next to each other.
+    fn sums(&self, amounts: &[Option<i64>], balances: &[Option<i64>]) -> Sums {
+        let read = || amounts.iter().zip(balances).map(|(a, b)| (*a).zip(*b));
+        let pairs = read().zip(read().skip(1));
+        let pairs: Vec<_> = pairs.filter_map(|(a, b)| a.zip(b)).collect();
+        let ways = [(true, 1), (true, -1), (false, 1), (false, -1)];
+        let ways = ways
+            .into_iter()
+            .filter(|(is_oldest_first, _)| *is_oldest_first || !self.is_sorted);
+        let mut sums = Sums::default();
+        for (is_oldest_first, sign) in ways {
+            let moved = pairs.iter().map(|(first, second)| {
+                let (from, to) = if is_oldest_first {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                (to.0, to.1.checked_sub(from.1))
+            });
+            let is_sum = |(amount, moved): &(i64, Option<i64>)| {
+                moved.is_some() && *moved == amount.checked_mul(sign)
+            };
+            let agree = moved
+                .clone()
+                .filter(is_sum)
+                .filter(|(amount, _)| *amount != 0)
+                .count();
+            sums.is_any |= agree > 0 || pairs.is_empty();
+            if agree > 0 && moved.clone().all(|step| is_sum(&step)) {
+                match sign {
+                    1 => sums.are_signed = true,
+                    _ => sums.are_unsigned = true,
+                }
+            }
+        }
+        sums
+    }
+
+    /// By its title, or the titled column with the most text; without titles, any.
     fn description(&self) -> Option<u32> {
         let is_text =
             |cell: &Cell| matches!(cell, Cell::Text(_)) && !is_amount(cell) && !is_date(Some(cell));
         self.titled(words::DESCRIPTION, |t| t.all_blank_or_some(is_text))
             .or_else(|| {
-                let texts = self.free().filter(|(_, c)| c.mostly(is_text));
+                let is_titled = |column: u32| {
+                    self.titles.is_empty() || self.titles.iter().any(|(c, _)| *c == column)
+                };
+                let texts = self
+                    .free()
+                    .filter(|(c, t)| is_titled(*c) && t.mostly(is_text));
                 let length = |c: &Column| c.0.iter().map(|c| c.text().len()).sum::<usize>();
                 // The first of them on a tie.
                 let sized = texts.map(|(column, c)| (length(&c), std::cmp::Reverse(column)));
@@ -542,16 +625,11 @@ fn is_negative(cell: &Cell) -> bool {
 }
 
 /// What most amounts written as text say; `,` when they don't.
-fn decimal(movements: &[&Line], amount: Option<AmountColumns>, balance: Option<u32>) -> char {
-    let (one, two) = match amount {
-        Some(AmountColumns::Single { column, .. }) => (Some(column), None),
-        Some(AmountColumns::DebitCredit { debit, credit }) => (Some(debit), Some(credit)),
-        None => (None, None),
-    };
-    let columns = [one, two, balance];
+fn decimal(movements: &[&Line], columns: impl IntoIterator<Item = u32>) -> char {
+    let columns: Vec<u32> = columns.into_iter().collect();
     let (mut points, mut commas) = (0, 0);
     for line in movements {
-        for cell in columns.iter().flatten().filter_map(|c| line.cell(*c)) {
+        for cell in columns.iter().filter_map(|c| line.cell(*c)) {
             match cell {
                 Cell::Text(text) => match digits(text).and_then(decimal_of) {
                     Some('.') => points += 1,

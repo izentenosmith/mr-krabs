@@ -47,6 +47,8 @@ fn decode(bytes: &[u8], encoding: TextEncoding) -> Cow<'_, str> {
 /// The one that leaves a date alone in the most records, or else cuts the most of them into the
 /// same number of fields.
 fn delimiter(text: &str) -> char {
+    // Its time may follow it, but no other field.
+    let is_date = |field: &str| is_text_date(field) && !field.contains(DELIMITERS);
     let agreeing = |delimiter: char| {
         let mut widths: Vec<u32> = Vec::new();
         // Records with a date, the last of them perhaps in one piece so far.
@@ -61,8 +63,8 @@ fn delimiter(text: &str) -> char {
             }
             // A line that isn't cut may start with its date too.
             if column == 0 {
-                whole = is_text_date(field).then_some(record);
-            } else if is_text_date(field) || whole.take().is_some() {
+                whole = is_date(field).then_some(record);
+            } else if is_date(field) || whole.take().is_some() {
                 dated.insert(record);
             }
             if record as usize > SAMPLE_RECORDS {

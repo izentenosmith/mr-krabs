@@ -355,17 +355,25 @@ fn ac13_what_follows_the_last_date_is_a_closing_line() {
 // --- Suggesting a mapping ------------------------------------------------------------------
 
 /// Files whose content can't tell how to read them, and why.
-const UNTELLABLE: [(&str, &str); 0] = [];
+const UNTELLABLE: [(&str, &str); 4] = [
+    ("decimals-pesos-xlsx", CONTRADICTED),
+    ("decimals-dollars-xlsx", CONTRADICTED),
+    ("decimals-pesos-xls", CONTRADICTED),
+    ("decimals-dollars-xls", CONTRADICTED),
+];
+const CONTRADICTED: &str = "some amounts were changed and their balances weren't (DEC-537)";
 
 #[test]
 fn ac14_the_suggestion_reads_every_statement() {
     for format in [FileFormat::Csv, FileFormat::Xlsx, FileFormat::Xls] {
         for file in accepted(format) {
-            if UNTELLABLE.iter().any(|(name, _)| *name == file.name) {
-                continue;
-            }
             let bytes = file.bytes();
             let source = open_bytes(&bytes, extension(&file), &mut Spent::default()).unwrap();
+            if let Some((name, why)) = UNTELLABLE.iter().find(|(name, _)| *name == file.name) {
+                let amount = source.suggest().unwrap().amount;
+                assert_eq!(amount, None, "{name}: {why}");
+                continue;
+            }
             let suggested = source.suggest().and_then(|s| s.complete());
             let suggested = suggested.unwrap_or_else(|| panic!("{}: not complete", file.name));
             let currency = layout(&file).currency;
