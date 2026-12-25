@@ -68,10 +68,11 @@ specta-typescript = "=0.0.15"
 proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
-# mrk-fixtures only. The first two write XLSX files; the last two read them back independently.
+# mrk-fixtures only. The first two write XLSX files; the others read them back independently.
 miniz_oxide = "0.9.1"
 crc32fast = "1.5"
 calamine = "0.40"
+cfb = "0.17"
 zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]

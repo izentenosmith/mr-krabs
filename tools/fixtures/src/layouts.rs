@@ -18,6 +18,13 @@ pub static STATEMENTS: &[(&str, &StatementLayout)] = &[
     ("account-cargo-abono-xlsx", &ACCOUNT_CARGO_ABONO_XLSX),
     ("card-xlsx", &CARD_XLSX),
     ("card-dollars-xlsx", &CARD_DOLLARS_XLSX),
+    ("account-xls", &ACCOUNT_XLS),
+    ("account-text-dates-xls", &ACCOUNT_TEXT_DATES_XLS),
+    ("account-1904-xls", &ACCOUNT_1904_XLS),
+    ("account-cargo-abono-xls", &ACCOUNT_CARGO_ABONO_XLS),
+    ("card-xls", &CARD_XLS),
+    ("card-dollars-xls", &CARD_DOLLARS_XLS),
+    ("card-sections-xls", &CARD_SECTIONS_XLS),
 ];
 pub static WORKBOOKS: &[(&str, &WorkbookLayout)] = &[
     ("workbook-sheet-per-month-xlsx", &SHEET_PER_MONTH),
@@ -177,6 +184,100 @@ pub(crate) static CARD_DOLLARS_XLSX: StatementLayout = StatementLayout {
     ..CARD_DOLLARS
 };
 
+const fn xls(dates: DateCells) -> Format {
+    Format::Xls {
+        sheet: "Movimientos",
+        dates,
+        empty_sheets: &[],
+        merged: &[],
+    }
+}
+
+pub(crate) static ACCOUNT_XLS: StatementLayout = StatementLayout {
+    format: xls(DateCells::From1900),
+    ..ACCOUNT
+};
+
+pub(crate) static ACCOUNT_DOLLARS_XLS: StatementLayout = StatementLayout {
+    currency: Currency::USD,
+    ..ACCOUNT_XLS
+};
+
+pub(crate) static ACCOUNT_TEXT_DATES_XLS: StatementLayout = StatementLayout {
+    format: xls(DateCells::Text),
+    ..ACCOUNT
+};
+
+pub(crate) static ACCOUNT_1904_XLS: StatementLayout = StatementLayout {
+    format: xls(DateCells::From1904),
+    ..ACCOUNT
+};
+
+pub(crate) static ACCOUNT_CARGO_ABONO_XLS: StatementLayout = StatementLayout {
+    format: xls(DateCells::From1900),
+    ..ACCOUNT_CARGO_ABONO
+};
+
+pub(crate) static CARD_XLS: StatementLayout = StatementLayout {
+    format: xls(DateCells::From1900),
+    ..CARD
+};
+
+pub(crate) static CARD_DOLLARS_XLS: StatementLayout = StatementLayout {
+    format: xls(DateCells::From1900),
+    ..CARD_DOLLARS
+};
+
+/// Made to be printed: an empty first column, the titles on line 18, descriptions over three
+/// merged columns, and a "Categoría" that names the section of the statement, not a category.
+pub(crate) static CARD_SECTIONS_XLS: StatementLayout = StatementLayout {
+    format: Format::Xls {
+        sheet: "Hoja1",
+        dates: DateCells::Text,
+        empty_sheets: &["Hoja2", "Hoja3"],
+        merged: &[(3, 5)],
+    },
+    currency: Currency::CLP,
+    above: &[
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &["", "Titular", "", "Persona Imaginaria"],
+        &["", "Tarjeta Ficticia", "", "XXXX-0000"],
+        &[],
+        &["", "Resumen ficticio"],
+        &["", "Cupo total", "", "", "", "", "", "1.000.000"],
+        &["", "Cupo utilizado", "", "", "", "", "", "250.000"],
+        &["", "Cupo disponible", "", "", "", "", "", "750.000"],
+        &["", "Pagar hasta", "", "15/12/2026"],
+        &[],
+        &["", "Movimientos inventados"],
+    ],
+    has_titles: true,
+    columns: &[
+        column("", Holds::Other("")),
+        column(
+            "Categoría",
+            Holds::Other("Total de Compras, Cuotas y Avances"),
+        ),
+        column("Fecha", Holds::Date),
+        column("Descripción", Holds::Text),
+        column("", Holds::Other("")),
+        column("", Holds::Other("")),
+        column("Cuotas", Holds::Installment),
+        column("Monto ($)", Holds::Amount(ChargeSign::Positive)),
+    ],
+    decimal: ',',
+    thousands: Some('.'),
+    date: DateStyle::DayMonthYear,
+    installments: InstallmentStyle::Short,
+    below: &[],
+};
+
 /// "Otros" is under income and under expenses on purpose (DEC-511).
 const PARTS: &[PartLayout] = &[
     PartLayout {
@@ -246,6 +347,16 @@ pub(crate) fn purpose(name: &str) -> &'static str {
         "account-cargo-abono-xlsx" => "Account: cargo and abono columns, totals",
         "card-xlsx" => "Card: charges without a sign, categories, cuotas, totals",
         "card-dollars-xlsx" => "Card in dollars: number cells with cents",
+        "account-xls" => "The same statement as `account-csv`, in the old Excel format",
+        "account-text-dates-xls" => "The same statement as `account-xls`, with dates as text",
+        "account-1904-xls" => "The same statement as `account-xls`, with dates counted from 1904",
+        "account-cargo-abono-xls" => "Account in .xls: cargo and abono columns, totals",
+        "card-xls" => "Card in .xls: charges without a sign, categories, cuotas, totals",
+        "card-dollars-xls" => "Card in dollars in .xls: number cells with cents",
+        "card-sections-xls" => {
+            "Card in .xls made to be printed: empty first column and sheets, titles on line 18, \
+             merged descriptions, a section named as if it were a category, 21 charges in no order"
+        }
         "workbook-sheet-per-month-xlsx" => {
             "Household workbook: a sheet per month with a column per day, planned amounts in a \
              summary, one label in two parts, one total that doesn't match"

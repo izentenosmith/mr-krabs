@@ -2,7 +2,7 @@
 
 use crate::layout::*;
 use crate::xlsx::{self, Options, Part, Sheet};
-use crate::{Date, ExpectedRow, Movement, RowIssue, StatementFile, csv, text};
+use crate::{Date, ExpectedRow, Movement, RowIssue, StatementFile, compound, csv, text, xls};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
@@ -11,9 +11,14 @@ pub(crate) enum Value {
     /// Minor units of the layout's currency.
     Amount(i64),
     Date(Date),
-    /// Only in an XLSX: a number cell with exactly this text.
+    /// Only in a spreadsheet: `text` this many times over.
+    Repeated {
+        text: &'static str,
+        times: usize,
+    },
+    /// Only in a spreadsheet: a number cell with exactly this text.
     Number(&'static str),
-    /// Only in an XLSX. `saved` is the amount the file keeps as its result.
+    /// Only in a spreadsheet. `saved` is the amount the file keeps as its result.
     Formula {
         formula: String,
         saved: Option<i64>,
@@ -85,7 +90,51 @@ impl Table {
                 encoding,
             } => csv::write(&self.records(layout), separator, encoding),
             Format::Xlsx { .. } => xlsx::zip(&self.parts(layout, None)),
+            Format::Xls { .. } => compound::write(&[("Workbook", &self.workbook(layout, &[]))]),
         }
+    }
+
+    /// The records of the `.xls`, with `extra` right after the first one.
+    pub(crate) fn workbook(&self, layout: &StatementLayout, extra: &[u8]) -> Vec<u8> {
+        let Format::Xls {
+            sheet,
+            dates,
+            empty_sheets,
+            merged,
+        } = layout.format
+        else {
+            panic!("a layout for .xls");
+        };
+        let lines = self.sheet_lines(layout, dates);
+        let options = xls::Options {
+            decimals: layout.currency.minor_units,
+            dates_from_1904: dates == DateCells::From1904,
+        };
+        let empty = empty_sheets.iter().map(|name| xls::Sheet {
+            name,
+            lines: &[],
+            merged: &[],
+        });
+        let mut sheets = vec![xls::Sheet {
+            name: sheet,
+            lines: &lines,
+            merged,
+        }];
+        sheets.extend(empty);
+        xls::workbook(&sheets, options, extra)
+    }
+
+    /// The lines as a spreadsheet holds them.
+    fn sheet_lines(&self, layout: &StatementLayout, dates: DateCells) -> Vec<Vec<Value>> {
+        let mut lines = self.lines.clone();
+        if dates == DateCells::Text {
+            for value in lines.iter_mut().flatten() {
+                if let Value::Date(date) = value {
+                    *value = Value::Text(text::date(*date, layout.date));
+                }
+            }
+        }
+        lines
     }
 
     /// The files inside the XLSX. `external_link` is the workbook that formulas call `[1]`.
@@ -97,14 +146,7 @@ impl Table {
         let Format::Xlsx { sheet, dates } = layout.format else {
             panic!("a layout for XLSX");
         };
-        let mut lines = self.lines.clone();
-        if dates == DateCells::Text {
-            for value in lines.iter_mut().flatten() {
-                if let Value::Date(date) = value {
-                    *value = Value::Text(text::date(*date, layout.date));
-                }
-            }
-        }
+        let lines = self.sheet_lines(layout, dates);
         let options = Options {
             decimals: layout.currency.minor_units,
             dates_from_1904: dates == DateCells::From1904,
@@ -207,7 +249,9 @@ fn written(layout: &StatementLayout, value: &Value) -> String {
             layout.thousands,
         ),
         Value::Date(date) => text::date(*date, layout.date),
-        Value::Number(_) | Value::Formula { .. } => panic!("only an XLSX has these cells"),
+        Value::Repeated { .. } | Value::Number(_) | Value::Formula { .. } => {
+            panic!("only a spreadsheet has these cells")
+        }
     }
 }
 
@@ -232,6 +276,7 @@ fn value(layout: &StatementLayout, holds: Holds, movement: &Movement) -> Value {
             Value::Text(text::installment(cuota, layout.installments))
         }),
         Holds::Category => movement.category.clone().map_or(Value::Empty, Value::Text),
+        Holds::Other("") => Value::Empty,
         Holds::Other(text) => Value::Text(text.into()),
     }
 }

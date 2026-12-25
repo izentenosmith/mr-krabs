@@ -210,6 +210,10 @@ fn cell(at: &str, value: &Value, options: Options, strings: &mut Strings) -> Str
             let index = strings.index(text);
             format!("<c r=\"{at}\" t=\"s\"><v>{index}</v></c>")
         }
+        Value::Repeated { text, times } => {
+            let index = strings.index(&text.repeat(*times));
+            format!("<c r=\"{at}\" t=\"s\"><v>{index}</v></c>")
+        }
         Value::Amount(minor) => {
             let number = number(*minor, options.decimals);
             format!("<c r=\"{at}\"><v>{number}</v></c>")
@@ -230,7 +234,7 @@ fn cell(at: &str, value: &Value, options: Options, strings: &mut Strings) -> Str
 }
 
 /// As a spreadsheet saves it: a decimal point and no zeros at the end.
-fn number(minor: i64, decimals: u8) -> String {
+pub(crate) fn number(minor: i64, decimals: u8) -> String {
     let text = text::amount(minor, decimals, '.', None);
     if decimals == 0 {
         return text;
@@ -239,7 +243,7 @@ fn number(minor: i64, decimals: u8) -> String {
 }
 
 /// Days since the calendar's start. Good from March 1900.
-fn serial(date: Date, from_1904: bool) -> i32 {
+pub(crate) fn serial(date: Date, from_1904: bool) -> i32 {
     let start = if from_1904 {
         Date::constant(1904, 1, 1)
     } else {

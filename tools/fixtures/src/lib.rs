@@ -20,6 +20,7 @@ mod random;
 mod spoiled;
 mod statement;
 mod text;
+mod xls;
 mod xlsx;
 
 use std::io;

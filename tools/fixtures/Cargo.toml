@@ -17,6 +17,7 @@ mrk-money.workspace = true
 
 [dev-dependencies]
 calamine.workspace = true
+cfb.workspace = true
 insta.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true

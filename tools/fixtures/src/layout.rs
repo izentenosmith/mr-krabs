@@ -11,7 +11,7 @@ pub struct StatementLayout {
     pub above: &'static [&'static [&'static str]],
     pub has_titles: bool,
     pub columns: &'static [Column],
-    /// Decimal mark of amounts written as text; number cells in an XLSX ignore it.
+    /// Decimal mark of amounts written as text; a spreadsheet's number cells ignore it.
     pub decimal: char,
     pub thousands: Option<char>,
     pub date: DateStyle,
@@ -30,6 +30,15 @@ pub enum Format {
         sheet: &'static str,
         dates: DateCells,
     },
+    /// Excel 97 to 2003.
+    Xls {
+        sheet: &'static str,
+        dates: DateCells,
+        /// Sheets with nothing in them, after the first one.
+        empty_sheets: &'static [&'static str],
+        /// Columns merged into one in every line, first and last.
+        merged: &'static [(u8, u8)],
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +48,7 @@ pub enum Encoding {
     Windows1252,
 }
 
-/// How an XLSX holds its dates.
+/// How a spreadsheet holds its dates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateCells {
     /// Date cells counted from 1900, as usual.
@@ -69,7 +78,7 @@ pub enum Holds {
     Balance,
     Installment,
     Category,
-    /// The same value in every row, of no interest to a reader.
+    /// The same value in every row, of no interest to a reader; nothing when it is `""`.
     Other(&'static str),
 }
 

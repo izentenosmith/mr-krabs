@@ -1,7 +1,7 @@
 //! Files of an exact size, for testing just below and just above a limit.
 
 use crate::archive::{self, Entry};
-use crate::layouts::{ACCOUNT, ACCOUNT_XLSX};
+use crate::layouts::{ACCOUNT, ACCOUNT_XLS, ACCOUNT_XLSX};
 use crate::statement::Table;
 use crate::xlsx::{self, FIRST_SHEET};
 use crate::{Currency, StatementFile, StatementLayout, movements, statement};
@@ -28,6 +28,11 @@ pub fn csv_of_movements(seed: u64, count: usize) -> StatementFile {
 /// An XLSX statement of exactly `count` movements, laid out as `account-xlsx`.
 pub fn xlsx_of_movements(seed: u64, count: usize) -> StatementFile {
     of_movements(seed, count, &ACCOUNT_XLSX)
+}
+
+/// An `.xls` statement of exactly `count` movements, laid out as `account-xls`.
+pub fn xls_of_movements(seed: u64, count: usize) -> StatementFile {
+    of_movements(seed, count, &ACCOUNT_XLS)
 }
 
 fn of_movements(seed: u64, count: usize, layout: &StatementLayout) -> StatementFile {

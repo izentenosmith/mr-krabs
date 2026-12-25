@@ -2571,6 +2571,7 @@ name = "mrk-fixtures"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "cfb 0.17.0",
  "crc32fast",
  "insta",
  "jiff",
