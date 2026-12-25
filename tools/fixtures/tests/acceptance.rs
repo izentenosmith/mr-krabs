@@ -1046,7 +1046,7 @@ fn ac17_everything_is_visibly_invented() {
             for row in movement_rows(rows) {
                 let text = row.text.to_lowercase();
                 assert!(
-                    marks.iter().any(|m| text.contains(m)),
+                    text.is_empty() || marks.iter().any(|m| text.contains(m)),
                     "{} row {}: {}",
                     file.name,
                     row.row,
@@ -1331,6 +1331,7 @@ fn ac22_xls_reads_back_like_its_csv_and_its_xlsx() {
         ("card-dollars-xls", "card-dollars-csv"),
         ("bad-rows-xls", "bad-rows-xlsx"),
         ("formulas-xls", "formulas-xlsx"),
+        ("no-results-xls", "no-results-xlsx"),
     ] {
         let file = fixture(xls);
         assert!(file.file_name.ends_with(".xls"));

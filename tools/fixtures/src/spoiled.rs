@@ -23,6 +23,8 @@ pub(crate) fn accepted(seed: u64) -> Vec<Fixture> {
         bad_spreadsheet_rows(seed, "bad-rows-xls", &CARD_XLS),
         formulas(seed, "formulas-xlsx", &ACCOUNT_XLSX),
         formulas(seed, "formulas-xls", &ACCOUNT_XLS),
+        no_results(seed, "no-results-xlsx", &CARD_XLSX),
+        no_results(seed, "no-results-xls", &CARD_XLS),
         external_link(seed),
         text_like_formulas(seed, "formula-text-csv", &ACCOUNT),
         text_like_formulas(seed, "formula-text-xlsx", &ACCOUNT_XLSX),
@@ -175,6 +177,32 @@ fn formulas(seed: u64, name: &'static str, layout: &'static StatementLayout) -> 
     Fixture::statement(
         name,
         "Account whose amounts are formulas with their saved result, every other row",
+        layout,
+        &table,
+    )
+}
+
+/// Rows 1, 3 and 5: a date, a description and a cuota that are formulas nobody calculated.
+fn no_results(seed: u64, name: &'static str, layout: &'static StatementLayout) -> Fixture {
+    let mut table = Table::new(layout, &eight(seed, layout));
+    for (row, holds) in [(1, Holds::Date), (3, Holds::Text), (5, Holds::Installment)] {
+        let formula = "A1&A2".into();
+        let value = Value::Formula {
+            formula,
+            saved: None,
+        };
+        set(&mut table, layout, row, holds, value);
+        let expected = &mut table.rows[row];
+        expected.issues.push(RowIssue::FormulaNoResult);
+        match holds {
+            Holds::Date => expected.date = None,
+            Holds::Text => expected.text = String::new(),
+            _ => expected.installment = None,
+        }
+    }
+    Fixture::statement(
+        name,
+        "Card with a date, a description and a cuota that are formulas with no saved result",
         layout,
         &table,
     )

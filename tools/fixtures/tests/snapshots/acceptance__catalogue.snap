@@ -35,6 +35,8 @@ bad-rows-xlsx | bad-rows.xlsx | 2927 bytes | 0aec1dbc | Card with a date and an 
 bad-rows-xls | bad-rows.xls | 5632 bytes | ea79e765 | Card with a date and an amount that are words, and a formula with no saved result
 formulas-xlsx | formulas.xlsx | 2917 bytes | 3530d0e6 | Account whose amounts are formulas with their saved result, every other row
 formulas-xls | formulas.xls | 5632 bytes | fc3a6a78 | Account whose amounts are formulas with their saved result, every other row
+no-results-xlsx | no-results.xlsx | 2909 bytes | e5bc9b61 | Card with a date, a description and a cuota that are formulas with no saved result
+no-results-xls | no-results.xls | 5632 bytes | ab0fc1d6 | Card with a date, a description and a cuota that are formulas with no saved result
 external-link-xlsx | external-link.xlsx | 3697 bytes | e81d715d | Account with an amount taken from another workbook: the saved result counts, and the link is never followed
 formula-text-csv | formula-text.csv | 612 bytes | aeec2fbe | Account with descriptions that begin with =, +, - and @: they are text and stay as they are
 formula-text-xlsx | formula-text.xlsx | 2889 bytes | 36039aae | Account with descriptions that begin with =, +, - and @: they are text and stay as they are
