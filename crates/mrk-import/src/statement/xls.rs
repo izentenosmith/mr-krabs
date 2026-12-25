@@ -385,7 +385,7 @@ impl Copy {
             // From one column on, each with its format; the last column at the end.
             kind::SMALL_NUMBERS => {
                 let numbers = content.len().checked_sub(2).ok_or(Refusal::Damaged)?;
-                for (column, number) in (column..).zip(content[..numbers].chunks_exact(6)) {
+                for (column, number) in (column..).zip(content[..numbers].as_chunks::<6>().0) {
                     let holds = self.cell(kind::SMALL_NUMBER, &[number])?;
                     self.places.push(Place { row, column, holds });
                 }
