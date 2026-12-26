@@ -154,7 +154,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
   - P1, the reader, answers `import_detect`, `import_preview` and the three `import_profile_*` commands. ✅
   - In progress on their branches: M1 (`feat/m5-matching`) and L1 (`feat/m5-rules`).
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
-  - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1. Its sums aren't shown in the review yet.
+  - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); showing them is U2's.
   - Not started: K2, W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
 
 ### Reconciliation (after M5, not scheduled)

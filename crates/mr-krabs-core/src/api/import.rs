@@ -545,6 +545,10 @@ pub struct ImportBatchDto {
     pub skipped_count: u32,
     /// `null` when the file has no closing balance; always `null` in `import_list`.
     pub closing: Option<ImportClosingDto>,
+    /// A PDF's own sums beside those of the rows read from it, whatever the user changed since:
+    /// `null` when they were not found, empty for another file. Always empty in `import_list` and
+    /// once it is no longer under review.
+    pub checks: Option<Vec<ImportCheckDto>>,
     /// Always empty in `import_list`.
     pub warnings: Vec<ImportWarningDto>,
 }

@@ -6,21 +6,21 @@ use std::collections::HashMap;
 
 use mrk_domain::category::normalize_name;
 use mrk_import::statement::{
-    CellIssue, Check, CheckKind, Field, Head, IssueCode, MappingDraft, Statement, StatementRow,
-    Totals,
+    CellIssue, Field, Head, IssueCode, MappingDraft, Statement, StatementRow,
 };
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 
 use crate::api::{
     ColumnMapping, ImportAccountSetInput, ImportBatchDto, ImportCategoryResolveInput,
-    ImportCheckDto, ImportCheckKind, ImportCommitDto, ImportDetectDto, ImportDetectInput,
-    ImportField, ImportIssueCode, ImportIssueDto, ImportKind, ImportPreviewDto, ImportPreviewInput,
-    ImportPreviewLineDto, ImportPreviewRowDto, ImportProfileDto, ImportProfileSaveInput,
-    ImportRowDto, ImportRowsChangeDto, ImportRowsQuery, ImportRowsShareInput,
-    ImportRowsUpdateInput, ImportStageInput, ImportStep, ImportUndoDto, ImportUndoInput,
-    ImportUndoPreviewDto, MoneyDto, Page, UnknownCategoryDto,
+    ImportCommitDto, ImportDetectDto, ImportDetectInput, ImportField, ImportIssueCode,
+    ImportIssueDto, ImportKind, ImportPreviewDto, ImportPreviewInput, ImportPreviewLineDto,
+    ImportPreviewRowDto, ImportProfileDto, ImportProfileSaveInput, ImportRowDto,
+    ImportRowsChangeDto, ImportRowsQuery, ImportRowsShareInput, ImportRowsUpdateInput,
+    ImportStageInput, ImportStep, ImportUndoDto, ImportUndoInput, ImportUndoPreviewDto, MoneyDto,
+    Page, UnknownCategoryDto,
 };
+use crate::import_checks::checks_dto;
 use crate::import_read::{
     ImportFile, check_mapping, draft_dto, draft_of, no_format, open_import_file, stored_layout,
     stored_mapping,
@@ -159,33 +159,13 @@ fn preview_dto(head: Head) -> ImportPreviewDto {
 
 /// The first movements of a PDF, and its sums: it has no columns or lines to show.
 fn pdf_preview_dto(statement: Statement) -> ImportPreviewDto {
+    let checks = checks_dto(&statement.totals, Currency::CLP.code);
     let rows = statement.rows.into_iter().take(PREVIEW_LINES as usize);
     ImportPreviewDto {
         columns: Vec::new(),
         lines: Vec::new(),
         rows: rows.map(preview_row_dto).collect(),
-        checks: match statement.totals {
-            Totals::NotFound => None,
-            Totals::Unchecked => Some(Vec::new()),
-            Totals::Compared(checks) => Some(checks.into_iter().map(check_dto).collect()),
-        },
-    }
-}
-
-fn check_dto(check: Check) -> ImportCheckDto {
-    let (kind, date) = match check.kind {
-        CheckKind::Billed => (ImportCheckKind::Billed, None),
-        CheckKind::Charges => (ImportCheckKind::Charges, None),
-        CheckKind::Credits => (ImportCheckKind::Credits, None),
-        CheckKind::Closing => (ImportCheckKind::Closing, None),
-        CheckKind::DayBalance(day) => (ImportCheckKind::DayBalance, Some(day.to_string())),
-    };
-    ImportCheckDto {
-        kind,
-        date,
-        matches: check.matches(),
-        file: MoneyDto::from_money(check.file),
-        read: MoneyDto::from_money(check.read),
+        checks,
     }
 }
 

@@ -554,3 +554,89 @@ fn ac27_the_password_is_in_no_error_log_or_table() {
         assert!(!said.contains(word), "{word}");
     }
 }
+
+/// DEC-548: the review shows the same sums as the preview, also after it is moved or edited, and
+/// they go with it.
+#[test]
+fn ac17_a_review_keeps_the_files_sums_until_it_is_discarded() {
+    let mut env = Env::new("kept-sums");
+    let (one, two) = (env.account("Una", "CLP"), env.account("Otra", "CLP"));
+    let options = |without, has_no_totals| PdfOptions {
+        without,
+        has_no_totals,
+        ..PdfOptions::default()
+    };
+    for layout in PdfLayout::ALL {
+        for options in [
+            options(None, false),
+            options(Some(1), false),
+            options(None, true),
+        ] {
+            let bytes = pdf_statement(layout, &options).bytes;
+            let path = env.write("cartola.pdf", &bytes);
+            let preview = env.call("import_preview", json!({ "path": path })).unwrap();
+            let wanted = &preview["checks"];
+            assert_eq!(wanted.is_null(), options.has_no_totals, "{layout:?}");
+
+            let staged = env
+                .stage(&bytes, &one, json!({ "type": "built_in" }))
+                .unwrap();
+            assert_eq!(staged.get("checks"), Some(wanted), "{layout:?}");
+            let id = staged["id"].as_str().unwrap().to_owned();
+            let query = json!({ "query": { "batchId": id, "filter": "all" } });
+            let page = dispatch(&mut env.app, "import_rows", query).unwrap();
+            let skip = json!({ "batchId": id, "rows": { "type": "ids", "ids": [page["items"][0]["id"]] },
+                "patch": { "choice": { "type": "skip" } } });
+            env.call("import_rows_update", skip).unwrap();
+            let moved = json!({ "batchId": id, "accountId": two });
+            let moved = env.call("import_account_set", moved).unwrap();
+            assert_eq!(moved.get("checks"), Some(wanted), "{layout:?}");
+            // As its warnings, only the review itself says them.
+            assert_eq!(env.imports()[0]["checks"], json!([]));
+
+            dispatch(&mut env.app, "import_discard", json!({ "id": id })).unwrap();
+            let store = Store::open(&env.dir.join("mrkrabs.sqlite")).unwrap();
+            let left = "SELECT count(*) FROM import_batch_local";
+            let left = store
+                .connection()
+                .query_row(left, [], |r| r.get::<_, i64>(0));
+            assert_eq!(left.unwrap(), 0);
+        }
+    }
+}
+
+#[test]
+fn ac17_a_review_of_another_file_has_no_sums_to_compare() {
+    let mut env = Env::new("other-sums");
+    let account = env.account("Una", "CLP");
+    let csv = "Fecha;Detalle;Monto\n03/12/2026;Tienda Ficticia;-1.000\n";
+    let path = env.write("cartola.csv", csv.as_bytes());
+    let mapping = json!({
+        "format": "csv", "sheet": null, "encoding": "utf8", "delimiter": ";", "headerRow": 1,
+        "dateColumn": 0, "dateFormat": "dd/mm/yyyy", "descriptionColumn": 1,
+        "amount": { "type": "single", "column": 2, "charges": "negative" },
+        "decimalSeparator": ",", "categoryColumn": null, "installmentColumn": null,
+        "balanceColumn": null
+    });
+    let profile = json!({ "type": "new", "name": "banco", "scope": "device", "mapping": mapping });
+    let input = json!({ "path": path, "accountId": account, "profile": profile });
+    let staged = env.call("import_stage", input).unwrap();
+    assert_eq!(staged.get("checks"), Some(&json!([])));
+}
+
+/// What is stored is a file's, so an error never repeats it.
+#[test]
+fn ac27_sums_that_cannot_be_read_are_never_repeated() {
+    let mut env = Env::new("bad-sums");
+    let account = env.account("Una", "CLP");
+    let bytes = statement(PdfLayout::AccountTwo, false).bytes;
+    let staged = env
+        .stage(&bytes, &account, json!({ "type": "built_in" }))
+        .unwrap();
+    let store = Store::open(&env.dir.join("mrkrabs.sqlite")).unwrap();
+    let broken = "UPDATE import_batch_local SET checks_json = '[{\"kind\":\"RESERVADO\"}]'";
+    store.connection().execute(broken, []).unwrap();
+    let error = dispatch(&mut env.app, "import_get", json!({ "id": staged["id"] })).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Internal);
+    assert!(!format!("{error:?}").contains("RESERVADO"));
+}

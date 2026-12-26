@@ -13,6 +13,7 @@ use crate::api::{
     ImportAccountSetInput, ImportBatchDto, ImportCandidateKind, ImportDecision, ImportIssueDto,
     ImportNotConvertible, ImportPendingReason, ImportStageInput, ImportStatus, ImportStep,
 };
+use crate::import_checks::checks_json;
 use crate::import_match::{
     ImportMatch, MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
 };
@@ -48,6 +49,7 @@ impl App {
             extractor: format.extractor().to_owned(),
             status: wire(ImportStatus::Staged),
             closing_minor: statement.closing_balance.map(|b| b.minor),
+            checks_json: checks_json(&statement.totals)?,
             // Always as long, so that it sorts as text.
             created_at: format!("{:.6}", jiff::Timestamp::now()),
             ..ImportBatchRow::default()

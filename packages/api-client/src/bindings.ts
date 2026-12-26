@@ -887,6 +887,12 @@ export type ImportBatchDto = {
 	skippedCount: number,
 	/**  `null` when the file has no closing balance; always `null` in `import_list`. */
 	closing: ImportClosingDto | null,
+	/**
+	 *  A PDF's own sums beside those of the rows read from it, whatever the user changed since:
+	 *  `null` when they were not found, empty for another file. Always empty in `import_list` and
+	 *  once it is no longer under review.
+	 */
+	checks: ImportCheckDto[] | null,
 	/**  Always empty in `import_list`. */
 	warnings: ImportWarningDto[],
 };

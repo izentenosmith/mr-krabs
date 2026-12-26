@@ -39,6 +39,8 @@ pub struct ImportBatchRow {
     pub has_choices: bool,
     /// How its purchases arrived shared, as JSON (DEC-550).
     pub arrived_split_json: Option<String>,
+    /// A PDF's own sums beside those of its rows, as JSON; `None` for another file.
+    pub checks_json: Option<String>,
 }
 
 /// A line of a file under review.
@@ -147,7 +149,7 @@ const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_
                           b.created_count, b.merged_count, b.skipped_count, b.budget_count, \
                           l.batch_id IS NOT NULL, l.workbook_year, ifnull(l.is_prepared, 0), \
                           ifnull(l.has_choices, 0), l.arrived_split_json, \
-                          b.extractor";
+                          b.extractor, l.checks_json";
 const BATCHES: &str = "import_batch b LEFT JOIN import_batch_local l ON l.batch_id = b.id";
 
 fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
@@ -174,6 +176,7 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
         has_choices: r.get(19)?,
         arrived_split_json: r.get(20)?,
         extractor: r.get(21)?,
+        checks_json: r.get(22)?,
     })
 }
 
@@ -372,8 +375,9 @@ impl Write<'_> {
             ],
         )?;
         self.tx().execute(
-            "INSERT INTO import_batch_local (batch_id, arrived_split_json) VALUES (?1, ?2)",
-            params![b.id, b.arrived_split_json],
+            "INSERT INTO import_batch_local (batch_id, arrived_split_json, checks_json) \
+             VALUES (?1, ?2, ?3)",
+            params![b.id, b.arrived_split_json, b.checks_json],
         )?;
         Ok(())
     }
