@@ -160,6 +160,62 @@ fn ac17_the_preview_says_which_sum_differs_and_when_there_are_none() {
     assert_eq!(rows(&preview).len(), 11);
 }
 
+/// Each sum under its own name, for every movement, though only the first ones are shown.
+#[test]
+fn ac17_a_long_file_shows_its_first_rows_and_the_sums_of_all() {
+    use mrk_fixtures::PdfCheckKind::*;
+    let mut env = Env::new("long");
+    let many = PdfOptions {
+        many: Some(45),
+        ..PdfOptions::default()
+    };
+    let missing = PdfOptions {
+        without: Some(1),
+        ..PdfOptions::default()
+    };
+    for (layout, options) in [
+        (PdfLayout::AccountOne, many),
+        (PdfLayout::AccountTwo, missing.clone()),
+        (PdfLayout::CardOne, missing),
+    ] {
+        let file = pdf_statement(layout, &options);
+        let path = env.write("cartola.pdf", &file.bytes);
+        let preview = env.call("import_preview", json!({ "path": path })).unwrap();
+        assert_eq!(rows(&preview).len(), file.rows.len().min(20), "{layout:?}");
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let said: Vec<_> = preview["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    text(&c["kind"]),
+                    text(&c["file"]["minor"]),
+                    text(&c["read"]["minor"]),
+                )
+            })
+            .collect();
+        let wanted = file.checks.iter().map(|c| {
+            let kind = match c.kind {
+                Billed => "billed",
+                Charges => "charges",
+                Credits => "credits",
+                Closing => "closing",
+                DayBalance(_) => "day_balance",
+            };
+            (
+                kind.to_owned(),
+                c.file_minor.to_string(),
+                c.read_minor.to_string(),
+            )
+        });
+        let (mut said, mut wanted) = (said, wanted.collect::<Vec<_>>());
+        said.sort();
+        wanted.sort();
+        assert_eq!(said, wanted, "{layout:?}");
+    }
+}
+
 #[test]
 fn ac18_another_file_answers_as_before_and_asks_for_its_mapping() {
     let mut env = Env::new("others");
@@ -248,6 +304,39 @@ fn ac19_a_layout_already_used_answers_its_last_account() {
     env.stage(&month, &second, built_in).unwrap();
     let formats = env.formats(&month);
     assert_eq!((formats.len(), &formats[0]["id"]), (1, &id));
+}
+
+/// DEC-549 and DEC-550: the latest choice wins, and stays when its review is gone.
+#[test]
+fn ac19_the_account_last_chosen_for_a_layout_is_kept() {
+    let mut env = Env::new("last");
+    let layout = PdfLayout::CardTwo;
+    let accounts = ["Una", "Dos", "Tres"].map(|name| env.account(name, "CLP"));
+    let built_in = json!({ "type": "built_in" });
+    let (file, month) = (statement(layout, false).bytes, next_month(layout).bytes);
+    let last = |env: &mut Env| env.formats(&month)[0]["lastAccountId"].clone();
+
+    let older = env.stage(&file, &accounts[0], built_in.clone()).unwrap();
+    let newer = env.stage(&month, &accounts[1], built_in.clone()).unwrap();
+    assert_eq!(last(&mut env), json!(accounts[1]));
+    let moved = json!({ "batchId": older["id"], "accountId": accounts[2] });
+    env.call("import_account_set", moved).unwrap();
+    assert_eq!(last(&mut env), json!(accounts[2]), "an older review moved");
+
+    env.stage(&month, &accounts[1], built_in).unwrap();
+    for review in env.imports() {
+        let id = json!({ "id": review["id"] });
+        dispatch(&mut env.app, "import_discard", id).unwrap();
+    }
+    assert_eq!(env.imports(), [] as [Value; 0], "{}", newer["id"]);
+    assert_eq!(last(&mut env), json!(accounts[1]), "every review discarded");
+    let listed = dispatch(&mut env.app, "import_profile_list", json!({})).unwrap();
+    assert_eq!(listed[0]["lastAccountId"], json!(accounts[1]));
+
+    // One that can't take an import isn't offered.
+    let archive = json!({ "id": accounts[1] });
+    dispatch(&mut env.app, "account_archive", archive).unwrap();
+    assert_eq!(last(&mut env), json!(null));
 }
 
 #[test]
@@ -355,6 +444,26 @@ fn ac19_a_format_goes_only_with_its_own_files() {
         refused(error),
         (ErrorCode::Validation, one("profile", "notAllowed"))
     );
+    // Columns are refused, not ignored, and a preview says as much of an account as staging.
+    let path = env.write("cartola.pdf", &card);
+    let columns = json!({ "format": "csv", "sheet": null, "encoding": "utf8",
+        "delimiter": ";", "headerRow": 1, "dateColumn": 0, "dateFormat": "dd/mm/yyyy",
+        "descriptionColumn": 1, "amount": { "type": "single", "column": 2, "charges": "negative" },
+        "decimalSeparator": ",", "categoryColumn": null, "installmentColumn": null,
+        "balanceColumn": null });
+    let changed = json!({ "type": "saved", "id": batch["profileId"], "mapping": columns });
+    let error = env.stage(&card, &pesos, changed).unwrap_err();
+    let not_allowed = (ErrorCode::Validation, one("mapping", "notAllowed"));
+    assert_eq!(refused(error), not_allowed);
+    let input = json!({ "path": path, "mapping": columns });
+    let error = env.call("import_preview", input).unwrap_err();
+    assert_eq!(refused(error), not_allowed);
+    let input = json!({ "path": path, "accountId": dollars });
+    let error = env.call("import_preview", input).unwrap_err();
+    let currency = one("accountId", "currencyMismatch");
+    assert_eq!(refused(error), (ErrorCode::CurrencyMismatch, currency));
+    let input = json!({ "path": path, "accountId": pesos });
+    assert!(env.call("import_preview", input).is_ok());
     assert_eq!(env.imports().len(), 1);
 }
 

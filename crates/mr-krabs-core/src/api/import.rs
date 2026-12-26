@@ -221,8 +221,17 @@ pub struct ColumnMappingDraft {
 }
 
 /// Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown.
-#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Type)]
 pub struct ImportPassword(pub(crate) String);
+
+/// Of another type, it isn't repeated: serde's own error would, and the desktop shell answers it.
+impl<'de> Deserialize<'de> for ImportPassword {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(from);
+        text.map(Self)
+            .map_err(|_| serde::de::Error::custom("the password is not a text"))
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1583,6 +1592,32 @@ mod tests {
     }
 
     /// DEC-504 Q12: what a user's file says, or where it is, can't reach a log through `{:?}`.
+    /// The desktop shell answers what serde says, before any of our code runs.
+    #[test]
+    fn a_password_of_another_type_is_never_repeated() {
+        for password in [
+            "481352",
+            "4813.52",
+            "true",
+            "[481352]",
+            r#"{"a":481352}"#,
+            "-481352",
+        ] {
+            let more = r#""accountId":"a","profile":{"type":"built_in"}"#;
+            let short = format!(r#"{{"path":"a.pdf","password":{password}}}"#);
+            let long = format!(r#"{{"path":"a.pdf","password":{password},{more}}}"#);
+            let said = [
+                serde_json::from_str::<ImportDetectInput>(&short).err(),
+                serde_json::from_str::<ImportPreviewInput>(&short).err(),
+                serde_json::from_str::<ImportStageInput>(&long).err(),
+            ];
+            for error in said {
+                let error = error.expect("it is no text").to_string();
+                assert!(error.starts_with("the password is not a text"), "{error}");
+            }
+        }
+    }
+
     #[test]
     fn debug_of_a_type_with_a_path_or_bank_text_shows_none_of_it() {
         let s = "SECRETO";

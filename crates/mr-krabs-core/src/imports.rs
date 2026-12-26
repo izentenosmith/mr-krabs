@@ -41,6 +41,12 @@ struct Use {
     account_id: Option<String>,
 }
 
+/// Where this Mac keeps the account last chosen for a PDF layout, whatever happens to its reviews
+/// (DEC-549, DEC-550).
+pub(crate) fn last_account_key(profile_id: &str) -> String {
+    format!("import_last_account.{profile_id}")
+}
+
 impl App {
     fn household_currency(&self) -> Result<Currency, ApiError> {
         built_in(&self.household_row()?.base_currency_code)
@@ -51,12 +57,24 @@ impl App {
         let is_open = |id: &String| accounts.iter().any(|a| a.id == *id && !a.is_archived);
         let uses = self.store.import_profile_uses()?.into_iter().enumerate();
         // The oldest come first, so the last one stays.
-        Ok(uses
+        let mut uses: Uses = uses
             .map(|(order, used)| {
                 let account_id = used.account_id.filter(is_open);
                 (used.profile_id, Use { order, account_id })
             })
-            .collect())
+            .collect();
+        for format in self.store.import_profiles()? {
+            if stored_layout(&format).is_some()
+                && let Some(id) = self.store.local_setting(&last_account_key(&format.id))?
+            {
+                let used = uses.entry(format.id).or_insert(Use {
+                    order: 0,
+                    account_id: None,
+                });
+                used.account_id = Some(id).filter(is_open);
+            }
+        }
+        Ok(uses)
     }
 
     /// The saved formats this file is in, the last one used first and the unused by name.
@@ -83,6 +101,15 @@ impl App {
         }
         Ok(fits)
     }
+}
+
+pub(crate) fn check_currency(file: &ImportFile, currency: Currency) -> Result<(), ApiError> {
+    if file.layout().is_none() || currency == Currency::CLP {
+        return Ok(());
+    }
+    let message = "a PDF's amounts are pesos";
+    let code = ErrorCode::CurrencyMismatch;
+    Err(field_error(code, "accountId", "currencyMismatch", message))
 }
 
 pub(crate) fn built_in(code: &str) -> Result<Currency, ApiError> {
@@ -253,11 +280,25 @@ impl App {
     pub fn import_preview(&self, input: ImportPreviewInput) -> Result<ImportPreviewDto, ApiError> {
         command("import_preview", || {
             let file = open_import_file(&input.path, input.password.as_ref())?;
+            let currency = match &input.account_id {
+                None => None,
+                Some(id) => {
+                    check_id(id)?;
+                    let account = self.store.account(id)?;
+                    let account = account.ok_or_else(|| {
+                        ApiError::new(ErrorCode::NotFound, format!("no account {id}"))
+                    })?;
+                    Some(built_in(&account.currency_code)?)
+                }
+            };
             if file.layout().is_some() {
                 if input.mapping.is_some() {
                     let message = "a PDF has no columns to choose";
                     let code = ErrorCode::Validation;
                     return Err(field_error(code, "mapping", "notAllowed", message));
+                }
+                if let Some(currency) = currency {
+                    check_currency(&file, currency)?;
                 }
                 return Ok(pdf_preview_dto(file.read_pdf(&mut |_| Ok(()))?));
             }
@@ -275,16 +316,9 @@ impl App {
                     message,
                 ));
             }
-            let currency = match &input.account_id {
+            let currency = match currency {
                 None => self.household_currency()?,
-                Some(id) => {
-                    check_id(id)?;
-                    let account = self.store.account(id)?;
-                    let account = account.ok_or_else(|| {
-                        ApiError::new(ErrorCode::NotFound, format!("no account {id}"))
-                    })?;
-                    built_in(&account.currency_code)?
-                }
+                Some(currency) => currency,
             };
             let head = preview_of(&file, &draft_of(mapping), currency)?;
             Ok(preview_dto(head))

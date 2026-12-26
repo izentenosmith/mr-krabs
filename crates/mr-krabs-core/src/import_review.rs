@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use mrk_domain::normalize_name;
 use mrk_import::statement::{Statement, StatementRow, recorded_description};
-use mrk_money::{Currency, Money};
+use mrk_money::Money;
 use mrk_store::{
     AccountRow, ImportBatchRow, ImportCandidateRow, ImportMappingRow, ImportOutcome, ImportRowRow,
     Write,
@@ -21,7 +21,7 @@ use crate::import_match::{
     ImportMatch, MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
 };
 use crate::import_read::open_import_file;
-use crate::imports::{built_in, issue_dto};
+use crate::imports::{built_in, check_currency, issue_dto, last_account_key};
 use crate::support::{check_id, currency_code, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
@@ -32,14 +32,7 @@ impl App {
         let account = self.importable_account(&input.account_id)?;
         let currency = built_in(&account.currency_code)?;
         let file = open_import_file(&input.path, input.password.as_ref())?;
-        if file.layout().is_some() && currency != Currency::CLP {
-            return Err(field_error(
-                ErrorCode::CurrencyMismatch,
-                "accountId",
-                "currencyMismatch",
-                "a PDF's amounts are pesos",
-            ));
-        }
+        check_currency(&file, currency)?;
         if let Some(id) = &input.replaces_batch_id {
             self.check_same_file(id, file.sha256())?;
         }
@@ -69,7 +62,11 @@ impl App {
             rows.push(staged_row(line, &batch.id, &account, &names, &enricher)?);
         }
         self.store.write(|w| {
-            batch.profile_id = Some(App::keep_import_format(w, &format)?);
+            let profile_id = App::keep_import_format(w, &format)?;
+            if file.layout().is_some() {
+                w.set_local_setting(&last_account_key(&profile_id), &account.id)?;
+            }
+            batch.profile_id = Some(profile_id);
             if let Some(id) = &input.replaces_batch_id {
                 w.delete_import_review(id)?;
             }
@@ -170,6 +167,11 @@ impl App {
         let names = self.names_of(batch.profile_id.as_deref().unwrap_or_default())?;
         self.store.write(|w| {
             w.move_import_batch(&batch.id, &account.id)?;
+            if let Some(id) = &batch.profile_id
+                && batch.extractor == "builtin"
+            {
+                w.set_local_setting(&last_account_key(id), &account.id)?;
+            }
             for mut row in rows {
                 prepare(&mut row, &account.id, &names, &enricher)?;
                 w.reset_import_row(&row)?;
