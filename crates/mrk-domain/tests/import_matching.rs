@@ -1071,11 +1071,11 @@ proptest! {
             // A row that the user paired from the other side is that transfer. Two choices
             // that contradict each other are left to them.
             let mut holders = lines.iter().filter(|o| o.held == Some(Held::Row(l.row_id.clone())));
-            if let (Some(o), None, None, None) = (holders.next(), holders.next(), &l.held, l.seen) {
-                if !is_paired(&o.row_id) {
-prop_assert_eq!(&m.proposal, &transfer_with(&o.account_id, &o.row_id));
+            if let (Some(o), None, None, None) = (holders.next(), holders.next(), &l.held, l.seen)
+                && !is_paired(&o.row_id)
+            {
+                prop_assert_eq!(&m.proposal, &transfer_with(&o.account_id, &o.row_id));
             }
-}
             match &m.proposal {
                 // Never new while it may be something else.
                 Some(
