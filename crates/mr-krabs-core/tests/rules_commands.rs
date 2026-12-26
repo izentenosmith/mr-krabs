@@ -1331,7 +1331,15 @@ fn c24_transfers_reconciled_and_cuotas_are_left_out() {
     let reconciled = env.spend(&food(), "FARMACIA");
     // Already as the rule leaves it: not counted.
     let equal = env.spend(&delivery(), "FARMACIA");
-    env.reconcile(&[&reconciled, &equal]);
+    // Its category would stay anyway, but it is reconciled: not counted as kept.
+    let income = env.tx(
+        "income",
+        &joint,
+        &seed_id("income.salary"),
+        "FARMACIA",
+        "9.000",
+    );
+    env.reconcile(&[&reconciled, &equal, &income]);
     let changes = env.spend(&food(), "FARMACIA");
     let id = env.rule("farmacia", to(&delivery()));
     let p = env.preview(&id);
@@ -1340,6 +1348,7 @@ fn c24_transfers_reconciled_and_cuotas_are_left_out() {
         (&p["reconciledCount"], &p["installmentCount"]),
         (&json!(1), &json!(1))
     );
+    assert_eq!(p["categoryKeptCount"], 0);
 }
 
 /// Editing one by hand is refused too: any of its parts locks it.
@@ -1419,6 +1428,7 @@ fn c25_income_recurring_and_shared_transactions_keep_what_they_mean() {
     let p = env.preview(&id);
     let all = [&income, &refund, &plain, &shared, &paid, &paid_before].map(String::as_str);
     assert_eq!(listed(&p), sorted(&all));
+    assert_eq!(p["categoryKeptCount"], 2);
     for row in p["rows"].as_array().unwrap() {
         let keeps = [&income, &paid].contains(&&text(&row["entryId"]));
         assert_eq!(row["category"].is_null(), keeps, "{row}");
@@ -1438,7 +1448,10 @@ fn c25_income_recurring_and_shared_transactions_keep_what_they_mean() {
     // An income category doesn't make a refund an income either.
     let other = seed_id("income.other");
     let to_income = env.rule("farmacia", to(&other));
-    assert_eq!(listed(&env.preview(&to_income)), [income]);
+    let p = env.preview(&to_income);
+    assert_eq!(listed(&p), [income]);
+    // Only the refund: a rule that sets an income category never matches money going out.
+    assert_eq!(p["categoryKeptCount"], 1);
 }
 
 /// Deleting the item frees its payments' category, which the preview never showed.
@@ -2290,33 +2303,42 @@ fn c42_long_lists_and_texts_are_refused() {
     let accounts = |n: usize| {
         conditions(json!([{ "type": "account_one_of", "accountIds": vec![joint.clone(); n] }]))
     };
-    for (field, fits, too_much) in [
+    for (field, reason, fits, too_much) in [
         (
             "conditions",
+            "tooMany",
             conditions(json!(vec![condition("a"); 20])),
             conditions(json!(vec![condition("a"); 21])),
         ),
-        ("conditions.0.texts", one_of(50), one_of(51)),
-        ("conditions.0.accountIds", accounts(50), accounts(51)),
+        ("conditions.0.texts", "tooMany", one_of(50), one_of(51)),
+        (
+            "conditions.0.accountIds",
+            "tooMany",
+            accounts(50),
+            accounts(51),
+        ),
         (
             "conditions.0.text",
+            "tooLong",
             conditions(json!([condition(&"a".repeat(500))])),
             conditions(json!([condition(&"a".repeat(501))])),
         ),
         (
             "actions.0.text",
+            "tooLong",
             rule("x", note(&"a".repeat(2_000))),
             rule("x", note(&"a".repeat(2_001))),
         ),
         (
             "name",
+            "tooLong",
             with(rule("x", to(&food())), "name", json!("a".repeat(80))),
             with(rule("x", to(&food())), "name", json!("a".repeat(81))),
         ),
     ] {
         env.save(fits);
         let e = env.refused("rule_save", json!({ "input": too_much }));
-        assert_eq!(e.fields.unwrap()[field], "errors.field.tooLong");
+        assert_eq!(e.fields.unwrap()[field], format!("errors.field.{reason}"));
     }
 }
 

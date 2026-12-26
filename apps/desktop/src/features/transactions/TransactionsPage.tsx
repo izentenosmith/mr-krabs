@@ -17,6 +17,7 @@ import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
 import { rulesQuery } from "@/features/recurring/queries";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { isNotImplemented } from "@/lib/api-errors";
@@ -31,6 +32,7 @@ import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
 import { AccountOptions, TxDialog } from "./TxDialog";
 import { firstLoad, treeQuery, useTxDialogData } from "./useTxDialogData";
+import { useRuleOffer } from "./useRuleOffer";
 import { useTxDelete } from "./useTxDelete";
 
 /** A report drill-down (budget.md "Drill-down"): category with descendants and a date range. */
@@ -95,6 +97,7 @@ export function TransactionsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   // Bumped by every request to open a dialog; an answer for an older request is dropped (F1).
   const lastOpen = useRef(0);
+  const ruleOffer = useRuleOffer();
   // The lens is part of the key: an answer for a previous lens lands in its own entry and is
   // never rendered here (MASTER §5.1 Late results).
   const view = useLens();
@@ -249,11 +252,13 @@ export function TransactionsPage({
   }, [entryId]);
 
   const openCreate = () => {
+    ruleOffer.close();
     focusAfter.opened();
     setDialog({ mode: "create", key: ++lastOpen.current });
   };
 
   const open = async (row: TxRowDto) => {
+    ruleOffer.close();
     focusAfter.opened();
     const key = ++lastOpen.current;
     try {
@@ -285,12 +290,28 @@ export function TransactionsPage({
     focusAfter.arm(saved.id, focusNuevo);
     close(target.key, true);
     void refresh();
+    ruleOffer.withdraw();
+    const before = target.mode === "edit" ? target.detail?.categoryId : undefined;
+    if (before && saved.categoryId && saved.categoryId !== before) {
+      const name =
+        categoryName(trees.expense.data ?? [], saved.categoryId) ?? categoryName(trees.income.data ?? [], saved.categoryId);
+      void ruleOffer.offer(saved.id, name ?? t("tx.unknownCategory"));
+    }
+  };
+
+  // "Crear regla" (pages/reglas.md): its toast takes focus when pressed, so the dialog gives it back
+  // to the page control that had it, else to Nuevo.
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const closeRule = () => {
+    ruleOffer.close();
+    setTimeout(() => (lastFocus.current?.isConnected ? lastFocus.current.focus() : focusNuevo()), 0);
   };
 
   const remove = (key: number, detail: TxDetailDto) =>
     txDelete.remove(
       detail.id,
       () => {
+        ruleOffer.withdraw();
         focusAfter.arm(detail.id, focusNuevo);
         close(key, true);
       },
@@ -298,7 +319,14 @@ export function TransactionsPage({
     );
 
   return (
-    <section ref={section} data-lens-region className="flex min-h-0 flex-1 flex-col gap-4">
+    <section
+      ref={section}
+      data-lens-region
+      className="flex min-h-0 flex-1 flex-col gap-4"
+      onFocus={(e) => {
+        if (e.currentTarget.contains(e.target)) lastFocus.current = e.target;
+      }}
+    >
       <header className="flex h-11 items-center gap-3">
         <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
@@ -405,6 +433,18 @@ export function TransactionsPage({
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
           onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
+        />
+      )}
+      {ruleOffer.start && (
+        <SaveRuleDialog
+          start={ruleOffer.start}
+          onSaved={() => {
+            toast(t("rules.created"));
+            void queryClient.invalidateQueries({ queryKey: ["rule"] });
+            closeRule();
+          }}
+          onClose={closeRule}
+          onCloseAutoFocus={focusAfter.onCloseAutoFocus}
         />
       )}
     </section>

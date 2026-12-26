@@ -5,13 +5,14 @@
 //! Call it inside the `write` that uses its answer. What it needs from that caller:
 //! - A row's category from the file, a rule or the user is set before.
 //! - Commit sets `matched_entry_id` on every row that wrote or joined a transaction and
-//!   `installment_id` on a recognised cuota, and keeps `account_id` and `decision`; without them
-//!   a line is not recognised the next time (X-518).
+//!   `installment_id` on a recognised cuota, and keeps `account_id`, `decision` and `txn_date`;
+//!   without them a line is not recognised the next time (X-518), or the other side of its
+//!   transfer always waits (N-539).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_domain::import_match::{
-    AccountFacts, EarlierLine, EntryType, FileKind, Held, Line, MatchInput, PaidItem,
+    AccountFacts, EarlierLine, EarlierUse, EntryType, FileKind, Held, Line, MatchInput,
     RecordedCategory, RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel,
     line_identities, match_lines, seen_before,
 };
@@ -24,6 +25,7 @@ use uuid::Uuid;
 use crate::api::ImportSeenBefore;
 use crate::cards::{card_owner, days_of};
 use crate::categories::domain_kind;
+use crate::recurring::Payment;
 use crate::shares::RECEIVABLE;
 use crate::support::currency_code;
 use crate::{ApiError, App};
@@ -239,18 +241,33 @@ impl App {
         };
         let from_date = first.add_days(-DAYS_AROUND).unwrap_or(first);
         let from = from_date.to_string();
-        let to = last.add_days(DAYS_AROUND).unwrap_or(last).to_string();
+        // Up to the day before this one, also a day that its month doesn't have.
+        let end_date = last.add_days(DAYS_AROUND + 1);
+        // After the last day there is, this sorts after all of them.
+        let end = end_date.map_or_else(|| "9999-12-32".to_owned(), |end| end.to_string());
         let mut paid = self.paid_items()?;
-        let is_still_open = |date: Date, p: &PaidItem| {
-            let end = window_end(p.occurrence_date, p.window_days);
-            date < from_date && end.is_none_or(|end| end >= from_date)
+        let is_still_open = |p: &Payment| {
+            let end = window_end(p.item.occurrence_date, p.item.window_days);
+            end.is_none_or(|end| end >= from_date)
         };
+        // Without its date, the line of a payment that may matter would be counted twice.
+        let is_unknown = |p: &Payment| {
+            let (first, last) = p.dates;
+            let is_open = is_still_open(p);
+            let may_matter =
+                end_date.is_none_or(|end| first < end) && (last >= from_date || is_open);
+            may_matter && (first != last || is_open && !p.is_item_readable)
+        };
+        if paid.values().any(is_unknown) {
+            return Err(unreadable_date());
+        }
         let earlier: Vec<String> = paid
             .iter()
-            .filter(|(_, (date, p))| is_still_open(*date, p))
+            .filter(|(_, p)| p.dates.1 < from_date && is_still_open(p))
             .map(|(id, _)| id.clone())
             .collect();
-        let mut postings = self.store.postings_between(&from, &to)?;
+        let mut postings = self.store.postings_between(&from, &end)?;
+        postings.retain(|p| p.entry_date < end);
         postings.extend(self.store.postings_of_entries(&earlier)?);
         let mut legs: BTreeMap<String, Vec<DatedPosting>> = BTreeMap::new();
         for p in postings {
@@ -278,6 +295,7 @@ impl App {
         let mut out = Vec::with_capacity(ids.len());
         for e in self.store.entries_of(&ids)? {
             let legs = legs.remove(&e.id).unwrap_or_default();
+            let payment = paid.remove(&e.id);
             let mut entry = RecordedEntry {
                 // Without it, its bank line would be counted twice.
                 date: stored_date(&e.entry_date)?,
@@ -286,7 +304,7 @@ impl App {
                 categories: Vec::new(),
                 is_shared: shared.contains(&e.id),
                 is_reconciled: false,
-                paid: paid.remove(&e.id).map(|(_, item)| item),
+                paid: payment.map(|p| p.item),
                 text: e.description,
                 id: e.id,
             };
@@ -300,12 +318,13 @@ impl App {
                         uses.filter(|u| u.account_id.as_ref().is_none_or(|a| *a == account_id));
                     entry.sides.push(RecordedSide {
                         used_by: uses
-                            .map(|u| {
-                                if u.is_workbook {
+                            .map(|u| EarlierUse {
+                                kind: if u.is_workbook {
                                     FileKind::Workbook
                                 } else {
                                     FileKind::Statement
-                                }
+                                },
+                                date: u.txn_date.as_ref().and_then(|d| d.parse().ok()),
                             })
                             .collect(),
                         account_id,
@@ -336,6 +355,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
         "transfer" => row.paired_row_id.map_or(Held::Nothing, Held::Row),
         "installment_known" => row.installment_id.map_or(Held::Nothing, Held::Installment),
         "create" => row.recurring_rule_id.map_or(Held::Nothing, Held::Recurring),
+        "skip" => Held::Omitted,
         _ => Held::Nothing,
     });
     let small = |n: i64| u8::try_from(n).ok();
@@ -397,8 +417,11 @@ fn entry_type(kind: &str) -> Result<EntryType, ApiError> {
 
 /// A stored date. The error doesn't repeat it.
 pub(crate) fn stored_date(text: &str) -> Result<Date, ApiError> {
-    text.parse()
-        .map_err(|_| ApiError::internal("a stored date is not a civil date"))
+    text.parse().map_err(|_| unreadable_date())
+}
+
+pub(crate) fn unreadable_date() -> ApiError {
+    ApiError::internal("a stored date is not a civil date")
 }
 
 #[cfg(test)]

@@ -540,8 +540,8 @@ CREATE INDEX ix_savings_goal_account ON savings_goal(account_id);
 
 -- ───────────────────────── Import staging (local-only) & attachments ─────────────────────────
 
--- [D-20] One line of a file under review (FR-TX-07, FR-IM-06, FR-IM-07). After Commit only line_key, the
--- decision and its links stay; text from the file is cleared (DEC-504).
+-- [D-20] One line of a file under review (FR-TX-07, FR-IM-06, FR-IM-07). After Commit only line_key,
+-- txn_date, the decision and its links stay; text from the file is cleared (DEC-504).
 CREATE TABLE import_row (
     id                   TEXT PRIMARY KEY,
     batch_id             TEXT NOT NULL REFERENCES import_batch(id),

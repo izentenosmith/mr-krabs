@@ -143,7 +143,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
 - CSV/XLSX mapping profiles (with optional category column), staging tables, review UI, dedup with match scores, transfer matching, batch revert.
 - Category resolution by name with the unknown-categories panel (FR-IM-07).
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history and planned budgets in through staging.
-- Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08).
+- Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08). The Reglas page (rules, remembered categories, ignored suggestions; REQ-517) ✅
 - Synthetic fixtures generator (statements and a synthetic workbook).
 - Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; F1, closes X-30). ✅
 - **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), a file whose amounts have no sign and whose own column says "Cargo" or "Abono" (DEC-501 has two ways of giving amounts), PDF and AI (M6), sync (M7).

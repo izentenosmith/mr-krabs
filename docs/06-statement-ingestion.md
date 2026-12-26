@@ -53,7 +53,7 @@ Imported files are untrusted input.
 | Refused | Damaged, password-protected, over a limit, from an Excel older than 97, with content that does not match the file type, that is not a list of movements, without a date that can be read, or without movements. A sheet that can't be read doesn't refuse a file whose movements are in another; without movements in another, its reason is given |
 | Bad rows | Marked; each is fixed or skipped before Commit |
 | Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. The rows of another table never do (DEC-543). Nor does a line with an amount and a balance other than the last one, whether its date is empty or can't be read: it is a movement, so it is a bad row, and the closing balance is empty (DEC-545, DEC-546). A file with closing lines and no movements is refused as having no rows (DEC-519) |
-| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history and undo need |
+| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history, undo and later matching need, each row's day included |
 | Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
 
 ## Suggesting the columns
@@ -120,7 +120,9 @@ In the first case only that row waits, and a row on the other side that fits a s
 - One transfer's rows are in the bank's file and the other's in the workbook, since a transaction can match one of each *(DEC-526)*.
 - One row of each is in review, on opposite sides and at most 1 day apart.
 
-Known gaps, to be fixed before Commit is built: the day of a row that an earlier import committed is not compared yet, so a row on the other side can be joined although the two are more than 1 day apart. A workbook's savings row doesn't see an opposite row that would make an ordinary one wait. Some rows wait without need: one beside a repeated line that the user omitted by hand, or beside an opposite row on a third account that the user already decided.
+The rows of earlier imports count too: Commit keeps each row's day, and one without it can't show that the other side is near, so that side waits. A workbook's savings row that fits a recorded transfer waits like any other beside an opposite row in review, although it only lists what is recorded. Two kinds of row put nothing in question: a line already imported that the user omits again, and an opposite row that the user already joined to something else. One that converts another transaction this row fits does, unless that one is already taken by another row or an earlier import: it is one more transfer of that amount.
+
+A recurring payment whose stored date is a day that doesn't exist stops the proposals while it may be near the file, or its item may still have been open then. Only its month or its year is known, so it may be any day of it. Without the error, its line would be proposed as new and counted twice.
 
 A purchase and a transfer of the same amount also wait together when the transfer's other row is at most 1 day from the purchase's row, because that row could be a side of it. Ordinary purchases otherwise keep their clear best match.
 
@@ -130,11 +132,12 @@ A purchase and a transfer of the same amount also wait together when the transfe
 |---|---|
 | Cuota of a recorded purchase | Recognised; writes nothing |
 | Cuota 1 of an unknown purchase | Create the purchase in cuotas |
+| Cuota 1 of a purchase recorded by hand as one expense | The user chooses, with that expense shown |
 | Later cuota of an unknown purchase | The user chooses: create the remaining ones (counted from 1), or "already in the opening balance", which writes nothing |
 | Card payment | Merge with the recorded transfer, or a transfer once the user says which account paid |
 | Fits an unpaid recurring item | Record it and mark the item paid |
 
-A purchase recorded by hand as one expense, not in cuotas, is not recognised yet: its first cuota is proposed as a new purchase, which would count it twice *(DEC-529: to be shown, leaving the line to the user)*.
+**A purchase recorded by hand as one expense (DEC-529).** Its first cuota would count it twice, so the row shows that expense and waits, whatever else it fits; the other matches stay listed. The expense is on the same card and currency, at most 2 days away, and differs from cuota × number of cuotas by at most 1 peso per cuota. Like any row, it lists at most 20 candidates, these expenses first. With 20 or more of them it still waits and never becomes a new purchase by itself, but nothing past the 20th is listed, other matches included, except a row the user paired with it. Purchases with interest are not noticed. Known gap: its later cuotas ask what to do without naming the expense, and creating the remaining ones would count them twice.
 
 **Which purchase a cuota is of (DEC-523).** A line marked 01/01 is not one: it is an ordinary purchase *(DEC-525)*. One on the same card with the same cuota amount, number and total. A purchase recorded partway through has fewer cuotas than the bank says: it is found by the same amount and number of cuotas left, plus a shared word or the same due month. When several fit, the only one that shares a word is taken; otherwise the user chooses. Two lines never take the same cuota: both are left to the user. A line that created a purchase stands for its first cuota.
 

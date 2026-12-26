@@ -467,6 +467,7 @@ movimiento nuevo"; they are drawn here to place them.
 |---|---|
 | A cuota of a recorded purchase | "Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada." |
 | Cuota 1 of an unknown purchase | "Crear la compra en {total} cuotas" |
+| Cuota 1 of a purchase recorded by hand as one expense | **none chosen**, and any other match stays listed: "Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces." *(DEC-529, DEC-544)* |
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
@@ -794,6 +795,7 @@ Strings already given in both languages above are not repeated.
 | partner transfer | No salda cuentas entre ustedes; para eso está Liquidar cuentas. | It doesn't settle what you owe each other; use Settle up for that. |
 | known cuota | Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada. | Already recorded: {purchase}, installment {n} of {total}. Nothing is written. |
 | do purchase | Crear la compra en {total} cuotas | Create the purchase in {total} installments |
+| purchase by hand | Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces. | This looks like the first installment of "{description}" ({amount}, {date}), which you already recorded as a single expense. If you create the purchase, it will count twice. |
 | do rest | Crear las {n} cuotas que faltan | Create the {n} remaining installments |
 | rest hint | En Mr Krabs se cuentan desde la 1: «1 de {n}». | In Mr Krabs they count from 1: “1 of {n}”. |
 | writes nothing | No se escribe nada. | Nothing is written. |

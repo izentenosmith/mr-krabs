@@ -2051,6 +2051,11 @@ export type RuleApplyPreviewDto = {
 	reconciledCount: number,
 	/**  Matching ones left out because they are purchases in installments. */
 	installmentCount: number,
+	/**
+	 *  Matching ones whose category the rule leaves alone: they pay a recurring item, or income
+	 *  would become a refund or a refund income. One can still be in `rows` for its note or status.
+	 */
+	categoryKeptCount: number,
 };
 
 export type RuleApplyPreviewInput = {
