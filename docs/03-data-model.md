@@ -255,7 +255,7 @@ already held these tables; M3 added one column (`account.system_role`, migration
 
 ## Import and rules (M5)
 
-Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
+Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
 
 | Table | | Holds |
 |---|---|---|
