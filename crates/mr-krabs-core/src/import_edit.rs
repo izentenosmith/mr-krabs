@@ -407,10 +407,10 @@ impl Editor<'_> {
                     true => by_the_user(ImportDecision::Pending),
                     false => undecided(ImportDecision::Pending),
                 });
-                let was_nothing_new = NOTHING_NEW.map(wire).contains(&old.outcome.decision);
+                let had_the_rules = TAKES_RULES.map(wire).contains(&old.outcome.decision);
                 decide(&mut row, outcome);
-                // The rules may have changed while it was going to be nothing new.
-                if was_nothing_new {
+                // Another one may have missed a rule that was saved meanwhile.
+                if !had_the_rules {
                     self.preparer.refresh(&mut row, old)?;
                 }
             }
@@ -475,6 +475,7 @@ impl Editor<'_> {
         if let Some(text) = &patch.description {
             let unread = issues.iter_mut();
             for issue in unread.filter(|i| i.field == ImportField::Description) {
+                is_changed |= !text.is_empty() && !issue.is_corrected;
                 issue.is_corrected = !text.is_empty();
             }
         }
@@ -725,11 +726,12 @@ const ENTERED: [Dropped; 4] = [
     Dropped::FirstDueMonth,
 ];
 
-/// What takes no category from a rule that is saved meanwhile.
-const NOTHING_NEW: [ImportDecision; 3] = [
-    ImportDecision::Skip,
-    ImportDecision::Merge,
-    ImportDecision::Convert,
+/// What takes its category from a rule as soon as it is saved.
+const TAKES_RULES: [ImportDecision; 4] = [
+    ImportDecision::Pending,
+    ImportDecision::Create,
+    ImportDecision::InstallmentPurchase,
+    ImportDecision::InstallmentRest,
 ];
 
 fn clear(field: Dropped, row: &mut ImportRowRow) {

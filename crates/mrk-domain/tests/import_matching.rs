@@ -3206,7 +3206,6 @@ fn f91_a_transfer_told_by_a_bank_and_a_workbook_is_joined_by_all_its_rows() {
     }
 }
 
-/// DEC-550: a later cuota names the expense too, as far back as months it has.
 #[test]
 fn x544_a_later_cuota_names_the_expense_that_an_earlier_file_brought() {
     let mut e = by_hand("e", 90_000);
@@ -3221,6 +3220,7 @@ fn x544_a_later_cuota_names_the_expense_that_an_earlier_file_brought() {
     assert_eq!(targets(&only(line(1), vec![e])), []);
 }
 
+/// DEC-550: a later cuota names the expense too, as far back as months it has.
 #[test]
 fn x544_a_later_cuota_of_a_purchase_recorded_by_hand_is_left_to_the_user() {
     let cuota = |number| Line {

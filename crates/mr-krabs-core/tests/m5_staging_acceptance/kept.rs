@@ -115,6 +115,26 @@ fn c21_the_other_side_of_an_undone_transfer_waits_even_with_a_category() {
 }
 
 #[test]
+fn c21_a_chosen_transfer_waits_when_its_other_file_goes_and_keeps_waiting() {
+    let mut env = Env::new("c21-gone-rule");
+    env.category_rule("traspaso");
+    env.account("other", json!({ "kind": "savings" }));
+    let (from, to) = unclear_transfer(&mut env);
+    pair(&mut env, &from, &to, 2);
+    env.ok("import_discard", json!({ "id": to["id"] }));
+    let row = env.row(&from, 2);
+    assert_eq!(row["categoryId"], json!(pharmacy()));
+    assert_eq!(decision(&row), json!(["pending", null]));
+    // Two that fit it come and go, and it still waits.
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;UNO;5.000\n10/11/2026;DOS;5.000\n";
+    let other = env.stage_csv("otra.csv", "other", csv);
+    let asks = json!(["pending", "choose_match"]);
+    assert_eq!(decision(&env.row(&from, 2)), asks);
+    env.ok("import_discard", json!({ "id": other["id"] }));
+    assert_eq!(decision(&env.row(&from, 2)), json!(["pending", null]));
+}
+
+#[test]
 fn c21_a_transfer_the_app_found_and_the_user_undid_waits_too() {
     let mut env = Env::new("c21-found");
     env.category_rule("abono");
@@ -162,7 +182,11 @@ fn c23_a_description_that_could_not_be_read_can_be_typed() {
     );
     assert_eq!(env.row(&batch, 2)["options"], json!(["skip"]));
     let patch = json!({ "description": "Arriendo", "categoryId": food() });
-    env.change(&batch, &[2], json!({ "description": "Arriendo" }));
+    // Like any cell that couldn't be read, the row starts again with it, and ends as it was sent.
+    let both = json!({ "description": "Arriendo", "choice": { "type": "create" } });
+    let change = env.change(&batch, &[2], both);
+    assert_eq!(change["askedAgain"][0]["dropped"], json!([]));
+    assert_eq!(env.row(&batch, 2)["pendingReason"], "category_missing");
     env.change(&batch, &[2], patch);
     let row = env.row(&batch, 2);
     assert_eq!(
@@ -265,6 +289,18 @@ fn c30_a_row_that_goes_back_to_new_takes_what_the_rules_give_now() {
     env.category_rule("farmacia");
     let row = env.choose(&batch, 2, json!({ "type": "create" }));
     assert_eq!(category_of(&row), json!([pharmacy(), "rule"]));
+
+    // Also one that was a transfer; but the one it has doesn't change by choosing it.
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-700\n";
+    let batch = env.stage_csv("dic.csv", "checking", csv);
+    let account = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+    env.choose(&batch, 2, account);
+    let rule = env.category_rule("kiosco");
+    let create = json!({ "type": "create" });
+    let shown = category_of(&env.choose(&batch, 2, create.clone()));
+    assert_eq!(shown, json!([pharmacy(), "rule"]));
+    env.ok("rule_delete", json!({ "id": rule }));
+    assert_eq!(category_of(&env.choose(&batch, 2, create)), shown);
 }
 
 #[test]
