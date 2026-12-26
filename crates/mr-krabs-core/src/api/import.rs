@@ -770,6 +770,14 @@ pub enum ImportRowChoice {
     InOpeningBalance {},
 }
 
+/// Which way a line's money goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportDirection {
+    Charge,
+    Credit,
+}
+
 /// Omitted fields are left as they are; `null` is refused. Empty text clears `memo` and
 /// `cashPrice`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -807,6 +815,11 @@ pub struct ImportRowPatch {
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = String)]
     pub installment: Option<String>,
+    /// What the line is, whatever sign the file gives it: sending the same one twice changes
+    /// nothing. The row starts again when it changes.
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = ImportDirection)]
+    pub direction: Option<ImportDirection>,
     /// `YYYY-MM`.
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = String)]

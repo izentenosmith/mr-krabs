@@ -59,6 +59,8 @@ pub struct ImportRowRow {
     pub status: Option<String>,
     pub installment_no: Option<i64>,
     pub installment_total: Option<i64>,
+    /// `YYYY-MM`, as the user typed it.
+    pub first_due_month: Option<String>,
     pub issues_json: String,
     /// The reader took it for no movement (DEC-519): it isn't matched unless the user decides so.
     pub is_set_aside: bool,
@@ -139,7 +141,8 @@ const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
                         category_id, category_source, rule_id, memo, status, installment_no, \
                         installment_total, issues_json, is_set_aside, line_key, seen_before, \
                         decision, pending_reason, decided_by, matched_entry_id, \
-                        transfer_account_id, paired_row_id, installment_id, recurring_rule_id";
+                        transfer_account_id, paired_row_id, installment_id, recurring_rule_id, \
+                        first_due_month";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
     Ok(ImportRowRow {
@@ -158,6 +161,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
         status: r.get(12)?,
         installment_no: r.get(13)?,
         installment_total: r.get(14)?,
+        first_due_month: r.get(27)?,
         issues_json: r.get(15)?,
         is_set_aside: r.get(16)?,
         outcome: ImportOutcome {

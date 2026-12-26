@@ -401,6 +401,7 @@ fn staged_row(
         status: None,
         installment_no: line.installment.map(|(number, _)| i64::from(number)),
         installment_total: line.installment.map(|(_, total)| i64::from(total)),
+        first_due_month: None,
         issues_json: serde_json::to_string(&issues).map_err(ApiError::internal)?,
         is_set_aside: line.is_skipped,
         outcome: undecided(ImportDecision::Pending),
@@ -426,7 +427,7 @@ fn prepare(
         undecided(ImportDecision::Pending)
     };
     (row.category_id, row.category_source, row.rule_id) = (None, None, None);
-    (row.memo, row.status) = (None, None);
+    (row.memo, row.status, row.first_due_month) = (None, None, None);
     let (Some(date), Some(minor)) = (&row.txn_date, row.amount_minor) else {
         return Ok(());
     };

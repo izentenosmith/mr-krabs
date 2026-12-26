@@ -153,7 +153,8 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
   - Merged: D0 (#102), C0 with migration `0005_import` (#104), G1 (#105), F1 with migration `0006_entry_recurring_date` (#107). ✅
   - P1, the reader, answers `import_detect`, `import_preview` and the three `import_profile_*` commands. ✅
   - In progress on their branches: M1 (`feat/m5-matching`) and L1 (`feat/m5-rules`).
-  - Not started: K1, K2, W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
+  - K1, first of two PRs, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows` and `import_discard`. The second adds deciding, correcting, sharing and matching names.
+  - Not started: K2, W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).

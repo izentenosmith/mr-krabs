@@ -34,32 +34,42 @@ struct Shown<'a> {
     category_source: Option<CategorySource>,
     decision: ImportDecision,
     pending_reason: Option<ImportPendingReason>,
+    needs_first_due_month: bool,
 }
 
 type Items = HashMap<String, ItemFacts>;
 
-fn show<'a>(row: &'a ImportRowRow, items: &'a Items) -> Result<Shown<'a>, ApiError> {
+/// What the rows of a review need to be shown, besides themselves.
+struct Context {
+    /// The recurring items they pay.
+    items: Items,
+    /// The first month of a purchase can be worked out from the card's days.
+    has_card_days: bool,
+}
+
+fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
     use ImportDecision as D;
     let source: Option<CategorySource> =
         row.category_source.as_deref().map(from_wire).transpose()?;
     let paid = row.outcome.recurring_rule_id.as_ref();
-    let item = paid.and_then(|id| items.get(id));
+    let item = paid.and_then(|id| context.items.get(id));
     // The item's, unless the user chose another.
     let (category_id, category_source) = match item.and_then(|i| i.category_id.as_deref()) {
         Some(id) if source != Some(CategorySource::User) => (Some(id), None),
         _ => (row.category_id.as_deref(), source),
     };
     let stored = from_wire(&row.outcome.decision)?;
-    let needs_category = matches!(
-        stored,
-        D::Create | D::InstallmentPurchase | D::InstallmentRest
-    );
-    let (decision, pending_reason) = if needs_category && category_id.is_none() {
-        (D::Pending, Some(ImportPendingReason::CategoryMissing))
-    } else {
-        let reason = row.outcome.pending_reason.as_deref();
-        (stored, reason.map(from_wire).transpose()?)
-    };
+    let is_purchase = matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
+    let needs_first_due_month = is_purchase && !context.has_card_days;
+    let (decision, pending_reason) =
+        if (is_purchase || stored == D::Create) && category_id.is_none() {
+            (D::Pending, Some(ImportPendingReason::CategoryMissing))
+        } else if needs_first_due_month && row.first_due_month.is_none() {
+            (D::Pending, Some(ImportPendingReason::FirstDueMissing))
+        } else {
+            let reason = row.outcome.pending_reason.as_deref();
+            (stored, reason.map(from_wire).transpose()?)
+        };
     Ok(Shown {
         row,
         item,
@@ -67,11 +77,15 @@ fn show<'a>(row: &'a ImportRowRow, items: &'a Items) -> Result<Shown<'a>, ApiErr
         category_source,
         decision,
         pending_reason,
+        needs_first_due_month,
     })
 }
 
-fn show_all<'a>(rows: &'a [ImportRowRow], items: &'a Items) -> Result<Vec<Shown<'a>>, ApiError> {
-    rows.iter().map(|r| show(r, items)).collect()
+fn show_all<'a>(
+    rows: &'a [ImportRowRow],
+    context: &'a Context,
+) -> Result<Vec<Shown<'a>>, ApiError> {
+    rows.iter().map(|r| show(r, context)).collect()
 }
 
 fn warning(code: ImportWarningCode) -> ImportWarningDto {
@@ -89,8 +103,8 @@ impl App {
     pub(crate) fn import_batch_dto(&self, id: &str) -> Result<ImportBatchDto, ApiError> {
         let batch = self.batch(id)?;
         let rows = self.store.import_rows(id)?;
-        let items = self.items_paid_by(&rows)?;
-        let shown = show_all(&rows, &items)?;
+        let context = self.context(&batch, &rows)?;
+        let shown = show_all(&rows, &context)?;
         let mut dto = batch_dto(&batch, &shown)?;
         if dto.status == ImportStatus::Staged {
             dto.closing = self.closing(&batch, &shown)?;
@@ -106,8 +120,8 @@ impl App {
         let batches = self.store.import_batches()?;
         let dtos = batches.iter().map(|batch| {
             let rows = self.store.import_rows(&batch.id)?;
-            let items = self.items_paid_by(&rows)?;
-            batch_dto(batch, &show_all(&rows, &items)?)
+            let context = self.context(batch, &rows)?;
+            batch_dto(batch, &show_all(&rows, &context)?)
         });
         dtos.collect()
     }
@@ -216,11 +230,17 @@ impl App {
         Ok(warnings)
     }
 
-    fn items_paid_by(&self, rows: &[ImportRowRow]) -> Result<Items, ApiError> {
+    fn context(&self, batch: &ImportBatchRow, rows: &[ImportRowRow]) -> Result<Context, ApiError> {
         let ids = rows
             .iter()
             .filter_map(|r| r.outcome.recurring_rule_id.as_deref());
-        self.item_facts(&ids.collect())
+        let account = batch.account_id.as_deref();
+        let account = account.map(|id| self.store.account(id)).transpose()?;
+        let days = account.flatten().map(|a| self.card_days(&a)).transpose()?;
+        Ok(Context {
+            items: self.item_facts(&ids.collect())?,
+            has_card_days: days.flatten().is_some(),
+        })
     }
 
     pub(crate) fn review_page(
@@ -241,10 +261,10 @@ impl App {
         let after = after.and_then(Result::ok);
         let batch = self.batch(&query.batch_id)?;
         let rows = self.store.import_rows(&batch.id)?;
-        let items = self.items_paid_by(&rows)?;
+        let context = self.context(&batch, &rows)?;
         let mut page = Vec::new();
         for row in rows.iter().filter(|r| after.is_none_or(|a| r.row_no > a)) {
-            let shown = show(row, &items)?;
+            let shown = show(row, &context)?;
             if shown.is_in(query.filter) {
                 page.push(shown);
             }
@@ -609,8 +629,8 @@ fn row_dto(
         memo: row.memo.clone().unwrap_or_default(),
         status: status.unwrap_or(LegStatus::Cleared),
         installment,
-        first_due_month: None,
-        needs_first_due_month: false,
+        first_due_month: row.first_due_month.clone(),
+        needs_first_due_month: shown.needs_first_due_month,
         cash_price: None,
         has_interest: false,
         interest_category_id: None,

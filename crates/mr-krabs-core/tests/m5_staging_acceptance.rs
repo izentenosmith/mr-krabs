@@ -1021,6 +1021,24 @@ fn c09_what_commit_would_do_follows_the_rows() {
 }
 
 #[test]
+fn c09_a_purchase_on_a_card_without_days_waits_for_its_first_month() {
+    let mut env = Env::new("c09-month");
+    env.account("plain", json!({ "kind": "credit_card" }));
+    env.category_rule("tienda");
+    let csv = "Fecha;Detalle;Monto;Cuota\n07/11/2026;TIENDA FICTICIA;-30.000;1/3\n";
+    let mut shown = |account: &str| {
+        let batch = env.stage_csv(&format!("{account}.csv"), account, csv);
+        let row = env.rows(&batch)[0].clone();
+        let waits = row["needsFirstDueMonth"].clone();
+        json!([decision(&row), waits, batch["canCommit"]])
+    };
+    let expected = json!([["pending", "first_due_missing"], true, false]);
+    assert_eq!(shown("plain"), expected);
+    let expected = json!([["installment_purchase", null], false, true]);
+    assert_eq!(shown("card"), expected);
+}
+
+#[test]
 fn c10_the_closing_balance_is_compared_with_this_import_counted() {
     let mut env = Env::new("c10");
     let opening = json!({ "amount": clp(100_000), "date": "2026-10-01" });

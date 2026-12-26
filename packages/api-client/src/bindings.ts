@@ -1017,6 +1017,9 @@ export type ImportDetectInput = {
 	path: string,
 };
 
+/**  Which way a line's money goes. */
+export type ImportDirection = "charge" | "credit";
+
 /**
  *  What a correction can drop, listed in this order. The choice and the split always go, and count
  *  as dropped when the row does not end up with them, a split the user removed and the row has
@@ -1313,6 +1316,11 @@ export type ImportRowPatch = {
 	amount?: string,
 	/**  Only for a cell that could not be read; as in "3/12", empty = not an installment. */
 	installment?: string,
+	/**
+	 *  What the line is, whatever sign the file gives it: sending the same one twice changes
+	 *  nothing. The row starts again when it changes.
+	 */
+	direction?: ImportDirection,
 	/**  `YYYY-MM`. */
 	firstDueMonth?: string,
 	/**  es-CL text, in the row's currency. */
