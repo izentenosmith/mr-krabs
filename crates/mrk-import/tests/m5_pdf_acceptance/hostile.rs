@@ -214,6 +214,32 @@ fn packed_inside_each_other(count: usize, letters: usize) -> Vec<u8> {
     file
 }
 
+/// Rows of more than a byte to a column would be cut in the wrong places.
+#[test]
+fn differences_of_another_kind_are_refused() {
+    for kind in ["/Colors 2", "/BitsPerComponent 16"] {
+        let how = format!("/DecodeParms <</Predictor 12 /Columns 4 {kind}>>");
+        let mut objects = [
+            "<</Pages 2 0 R>>",
+            "<</Kids [3 0 R]>>",
+            "<</Contents 4 0 R>>",
+        ]
+        .map(PdfObject::plain)
+        .to_vec();
+        objects.push(PdfObject::stream(how, [0; 10]));
+        let reason = refusal(&pdf_of(&objects, None), None);
+        assert_eq!(reason, Some(Refusal::NotATable), "{kind}");
+    }
+}
+
+/// After every number a `0 R` may come. Looked for past all the spaces, this would take minutes.
+#[test]
+fn what_follows_a_number_is_looked_for_only_nearby() {
+    let far = format!("7 0 obj 1 2 {}x\n", " ".repeat(1_000_000));
+    let far = padded(&far, &[0; 50_000]);
+    assert_eq!(refusal(&far, None), Some(Refusal::NoText));
+}
+
 #[test]
 fn what_is_read_many_times_counts_each_time() {
     const ONE_PAGE: &str = "<</Type /Pages /Count 1 /Kids [3 0 R]>>";
@@ -246,7 +272,31 @@ fn what_is_read_many_times_counts_each_time() {
         "",
     );
 
+    // Each index is read from the one before to the end of the last.
+    let head = "%PDF-1.4\n";
+    let index = |i: usize| format!("xref trailer<</Prev {:07}%", head.len() + 28 * (i + 1));
+    let chain: String = (0..10_000).map(index).collect();
+    let chain = format!("{head}{chain}\n>>\nstartxref\n{}\n%%EOF", head.len());
+    // Every font has the widths of one list, with a range for each code.
+    let widths: String = (0..1_000).map(|i| format!("{i} {i} 1 ")).collect();
+    let fonts = |object: fn(usize) -> String| (0..400).map(object).collect::<String>();
+    let kids = fonts(|i| format!("/F{i} {} 0 R ", 8 + i));
+    let mut shared = vec![
+        PdfObject::plain("<</Type /Catalog /Pages 2 0 R>>"),
+        PdfObject::plain(ONE_PAGE),
+        PdfObject::plain(format!(
+            "<</Type /Page /Contents 4 0 R /Resources <</Font <<{kids}>>>>>>"
+        )),
+        PdfObject::stream("", fonts(|i| format!("/F{i} 1 Tf "))),
+        PdfObject::plain("<</Subtype /Type0 /Encoding /Identity-H /DescendantFonts [6 0 R]>>"),
+        PdfObject::plain("<</W 7 0 R>>"),
+        PdfObject::plain(format!("[{widths}]")),
+    ];
+    shared.extend(vec![PdfObject::plain("5 0 R"); 400]);
+
     let files = [
+        ("indexes inside each other", chain.into_bytes()),
+        ("fonts that share their widths", pdf_of(&shared, None)),
         ("one long word", padded(&format!("{long}\n"), &[0; 100])),
         ("texts inside each other", padded(&inside, &starts)),
         (

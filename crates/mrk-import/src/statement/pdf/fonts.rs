@@ -110,6 +110,8 @@ impl Font {
             code.and_then(|n| u32::try_from(n).ok())
                 .ok_or(Refusal::Damaged)
         };
+        // Many fonts can have one list.
+        budget.values(widths.len())?;
         let mut parts = widths.iter();
         while let Some(first) = parts.next() {
             let first = code(Some(first))?;
@@ -217,8 +219,9 @@ fn codes(
     budget: &mut Budget,
 ) -> Result<std::ops::RangeInclusive<u32>, Refusal> {
     let last = last.min(u16::MAX.into());
-    budget.values(usize::try_from(last.saturating_sub(first)).map_err(|_| Refusal::Damaged)?)?;
-    Ok(first..=last)
+    let codes = first..=last;
+    budget.values(codes.clone().count())?;
+    Ok(codes)
 }
 
 /// Codes have one or two bytes: of a longer one, the last four tell.

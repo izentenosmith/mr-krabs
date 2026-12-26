@@ -13,7 +13,7 @@ use super::super::{
     AmountColumns, ChargeSign, DateFormat, MAX_ROWS, Mapping, ReadError, Refusal, Spent, Statement,
     StatementRow,
 };
-use super::text::{POINT, Page, Text};
+use super::text::{Letter, POINT, Page, Text};
 use super::{Check, CheckKind, PdfLayout, Totals};
 
 const PESOS: Currency = Currency::CLP;
@@ -298,6 +298,8 @@ enum Balance {
 struct Movement {
     cells: Vec<(u32, Cell)>,
     is_payment: bool,
+    /// A card's, with something in every column that a movement needs, readable or not.
+    is_full: bool,
 }
 
 struct Reading {
@@ -450,9 +452,16 @@ impl Reading {
             // No sum would tell that a payment is missing.
             let is_paid =
                 movement.is_payment && row.amount.is_some() && !row.description.is_empty();
+            let is_inside = self.table == Table::Inside;
+            let is_likely = is_paid
+                || movement.is_full && (is_inside || row.date.is_some() || row.amount.is_some());
             // Whole, it is a movement whatever its words say.
-            let is_movement =
-                row.issues.is_empty() || mark.is_none() && (self.table == Table::Inside || is_paid);
+            let is_movement = row.issues.is_empty()
+                || match mark {
+                    None => is_inside || is_likely,
+                    Some(Mark::Between) => is_likely,
+                    _ => false,
+                };
             if is_movement {
                 self.goes_on(y);
                 return self.add(row, movement.is_payment, on_row);
@@ -545,6 +554,13 @@ impl Reading {
             }
             Columns::Account { .. } => false,
         };
+        let is_full = self.is_card()
+            && found[DATE as usize]
+                .concat()
+                .contains(|c: char| c.is_ascii_digit())
+            && [DESCRIPTION, CHARGE]
+                .iter()
+                .all(|at| !found[*at as usize].is_empty());
         let cells = (0..).zip(found).filter(|(_, texts)| !texts.is_empty());
         let cells = cells.map(|(column, texts)| {
             let text = texts.join(" ");
@@ -555,38 +571,49 @@ impl Reading {
         Movement {
             cells: cells.collect(),
             is_payment,
+            is_full,
         }
     }
 
-    /// A line's texts, cut where a column ends without a space.
+    /// A line's texts, cut where a column starts without a space before it.
     fn parts<'a>(&self, texts: &[Text<'a>], moved: i64) -> Vec<Text<'a>> {
         let at = |points: i64| points * POINT + moved;
         let date = at(self.places.date);
-        let cuts = match self.places.columns {
+        let (from, to) = self.places.description;
+        // Unless one text can hold several columns, a longer one only goes into the next.
+        let (cuts, do_touch) = match self.places.columns {
             Columns::Card {
                 origin,
                 cuota,
                 month,
-                do_touch: true,
+                do_touch,
                 ..
-            } => vec![date - NEAR, at(origin), at(cuota), at(month)],
-            _ => Vec::new(),
+            } if do_touch => (vec![date - NEAR, at(origin), at(cuota), at(month)], true),
+            Columns::Card {
+                origin,
+                cuota,
+                month,
+                ..
+            } => (
+                vec![at(from), at(to), at(origin), at(cuota), at(month)],
+                false,
+            ),
+            Columns::Account { from: amounts, .. } => (vec![at(from), at(to), at(amounts)], false),
         };
         let mut parts = Vec::new();
         for text in texts {
             let mut rest = *text;
-            for cut in &cuts {
-                let is_past = |x: i32| i64::from(x) >= *cut;
-                let past = rest.letters.iter().position(|l| is_past(l.x));
+            for cut in cuts.iter().filter(|cut| text.x() < **cut) {
+                let starts = |l: &Letter| i64::from(l.x) >= *cut && (do_touch || l.is_placed);
+                let past = rest.letters.iter().position(starts);
                 let (before, after) = rest.split_at(past.unwrap_or(rest.letters.len()));
                 parts.push(before);
                 rest = after;
             }
             parts.push(rest);
         }
-        parts.retain(|part| !part.letters.is_empty());
         let mut whole = Vec::with_capacity(parts.len() + 1);
-        for part in parts {
+        for part in parts.into_iter().filter_map(Text::trimmed) {
             if (part.x() - date).abs() <= NEAR {
                 let (date, rest) = part.split_at(self.places.date_letters.min(part.letters.len()));
                 whole.extend([date, rest]);

@@ -14,6 +14,10 @@ use super::objects::{Dict, Lexer, ONE, Object};
 pub(super) const POINT: i64 = 1_000;
 /// How far from the first letter of a line another may be, up or down.
 const LINE: i64 = 1_500;
+/// The same between two letters drawn one after the other.
+const SAME_HEIGHT: i32 = 100;
+/// Text is level when it rises at most one part in this many.
+const LEVEL: i64 = 10_000;
 /// The gap that parts two texts, and the one that parts two words, in hundredths of the size.
 const TEXT_GAP: i64 = 35;
 const WORD_GAP: i64 = 20;
@@ -25,6 +29,8 @@ pub(super) struct Letter {
     pub(super) letter: char,
     pub(super) x: i32,
     end: i32,
+    /// The first one drawn after the file says where to go on.
+    pub(super) is_placed: bool,
 }
 
 /// Letters drawn one after the other on one line.
@@ -56,13 +62,8 @@ impl Page {
             let pieces = &self.pieces[line.clone()];
             let texts = pieces.iter().filter_map(|piece| {
                 let letters = &self.letters[piece.letters.clone()];
-                let is_ink = |l: &Letter| !l.letter.is_whitespace();
-                let start = letters.iter().position(is_ink)?;
-                let end = letters.iter().rposition(is_ink)?;
-                Some(Text {
-                    letters: &letters[start..=end],
-                    size: piece.size,
-                })
+                let size = piece.size;
+                Text { letters, size }.trimmed()
             });
             let mut texts: Vec<Text> = texts.collect();
             texts.sort_by_key(Text::x);
@@ -79,7 +80,8 @@ impl Page {
         let last = self.pieces.last_mut().zip(self.letters.last());
         let goes_on = last.filter(|(piece, last)| {
             let gap = i64::from(letter.x) - i64::from(last.end);
-            piece.y == y && gap.abs() * 100 <= i64::from(piece.size) * TEXT_GAP
+            (piece.y - y).abs() <= SAME_HEIGHT
+                && gap.abs() * 100 <= i64::from(piece.size) * TEXT_GAP
         });
         match goes_on {
             Some((piece, _)) => piece.letters.end = at + 1,
@@ -106,6 +108,15 @@ impl Page {
 }
 
 impl Text<'_> {
+    /// Without the spaces around it; `None` when it has nothing else.
+    pub(super) fn trimmed(self) -> Option<Self> {
+        let is_ink = |l: &Letter| !l.letter.is_whitespace();
+        let start = self.letters.iter().position(is_ink)?;
+        let end = self.letters.iter().rposition(is_ink)?;
+        let letters = &self.letters[start..=end];
+        Some(Self { letters, ..self })
+    }
+
     pub(super) fn x(&self) -> i64 {
         self.letters.first().map_or(0, |l| l.x.into())
     }
@@ -159,6 +170,7 @@ pub(super) fn read(file: &File, budget: &mut Budget) -> Result<Vec<Page>, Refusa
             states: Vec::new(),
             line: START,
             at: START,
+            is_placed: true,
         };
         drawing.run(&content, budget)?;
         drawing.page.sort();
@@ -230,6 +242,9 @@ struct State {
     /// How wide the letters are drawn; `ONE` is as they are.
     stretch: i64,
     leading: i64,
+    /// How far above its line the text is.
+    rise: i64,
+    is_seen: bool,
 }
 
 impl State {
@@ -242,6 +257,8 @@ impl State {
             between_words: 0,
             stretch: ONE,
             leading: 0,
+            rise: 0,
+            is_seen: true,
         }
     }
 }
@@ -258,6 +275,8 @@ struct Drawing<'a> {
     /// Where the line starts, and where the next letter goes.
     line: Matrix,
     at: Matrix,
+    /// Whether nothing was drawn since the file said where to go on.
+    is_placed: bool,
 }
 
 impl Drawing<'_> {
@@ -318,6 +337,9 @@ impl Drawing<'_> {
             (b"Tw", [Number(n)]) => self.state.between_words = *n,
             (b"Tz", [Number(n)]) => self.state.stretch = n / 100,
             (b"TL", [Number(n)]) => self.state.leading = *n,
+            (b"Ts", [Number(n)]) => self.state.rise = *n,
+            // Neither filled nor outlined.
+            (b"Tr", [Number(n)]) => self.state.is_seen = ![3 * ONE, 7 * ONE].contains(n),
             (b"Tj", [Text(text)]) => self.show(text, budget)?,
             (b"'", [Text(text)]) => {
                 self.next_line(0, self.state.leading.saturating_neg());
@@ -350,6 +372,7 @@ impl Drawing<'_> {
     fn start_line(&mut self, at: Matrix) {
         self.line = at;
         self.at = at;
+        self.is_placed = true;
     }
 
     fn next_line(&mut self, x: i64, y: i64) {
@@ -387,23 +410,26 @@ impl Drawing<'_> {
         let (letters, words) = (state.between_letters, state.between_words);
         for shown in font.show(text) {
             let width = times(shown.width / 1_000, size);
-            let place = both(&self.at, &self.state.page);
+            let raised = both(&[ONE, 0, 0, ONE, 0, self.state.rise], &self.at);
+            let place = both(&raised, &self.state.page);
             let end = both(&[ONE, 0, 0, ONE, times(width, stretch), 0], &place);
             let height = times(size, place[3]).saturating_abs();
             // Text that is turned is in no table.
-            let is_level = place[0] > 0 && place[1] == 0;
+            let is_level = place[0] > 0 && place[1].saturating_abs() <= place[0] / LEVEL;
+            let is_drawn = is_level && self.state.is_seen;
             let place = (on_page(place[4]), on_page(end[4]), on_page(place[5]));
             budget.letters(shown.letters.chars().count().max(1))?;
             let mut is_first = true;
             for letter in shown.letters.chars() {
                 if let (Some(x), Some(end), Some(y)) = place
                     && let Some(height) = on_page(height)
-                    && is_level
+                    && is_drawn
                 {
                     let letter = Letter {
                         letter: if letter.is_control() { ' ' } else { letter },
                         x: if is_first { x } else { end },
                         end,
+                        is_placed: std::mem::take(&mut self.is_placed),
                     };
                     self.page.add(letter, y, height);
                 }

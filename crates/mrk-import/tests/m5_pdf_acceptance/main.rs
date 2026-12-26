@@ -280,14 +280,188 @@ fn a_cards_payment_is_never_lost() {
         + &payment(640, "05/11/2026", "MONTO CANCELADO", "$ -200");
     let second = payment(750, "06/11/2026", "MONTO CANCELADO", "$ -300");
     let third = payment(750, "0Z/11/2026", "MONTO CANCELADO", "$ -400");
-    let font = "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
-    let file = pages(&[&first, &second, &third], font);
+    let file = pages(&[&first, &second, &third], FONT);
     let (_, statement) = read_with(&file, None).0.unwrap();
     let rows = seen(&statement);
     let said: Vec<_> = rows.iter().map(|r| (r.date.is_some(), r.amount)).collect();
     let paid = [(true, 100), (true, 200), (true, 300), (false, 400)];
     let paid = paid.map(|(is_dated, amount)| (is_dated, Some(amount)));
     assert_eq!(said, [&[(true, Some(-1_000))][..], &paid].concat());
+}
+
+const FONT: &str = "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
+
+/// Each text at its place, in 6 points.
+fn small(texts: &[(&str, &str, &str)]) -> String {
+    let text = |(x, y, text): &(&str, &str, &str)| {
+        format!("/F1 6 Tf BT 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n")
+    };
+    texts.iter().map(text).collect()
+}
+
+/// The titles of a card's page.
+fn card(layout: usize) -> String {
+    let (name, x) = match layout {
+        CARD_ONE => (
+            "ESTADO DE CUENTA EN MONEDA NACIONAL DE TARJETA DE CREDITO",
+            "103",
+        ),
+        _ => ("ESTADO DE CUENTA", "99"),
+    };
+    small(&[
+        ("40", "750", name),
+        ("40", "720", "LUGAR DE"),
+        (x, "720", "FECHA DE"),
+        ("40", "710", "1.TOTAL OPERACIONES NACIONALES"),
+    ])
+}
+
+/// What was read of each row.
+type Said = (Option<String>, String, Option<i64>);
+
+fn said(contents: &[&str]) -> Vec<Said> {
+    let (_, statement) = read_with(&pages(contents, FONT), None).0.unwrap();
+    let rows = seen(&statement).into_iter();
+    rows.map(|r| (r.date, r.text, r.amount)).collect()
+}
+
+fn good(date: &str, text: &str, amount: i64) -> Said {
+    (Some(date.into()), text.into(), Some(amount))
+}
+
+/// A place filled up to the date with spaces, and a cuota that ends where the amount starts.
+#[test]
+fn columns_in_one_text_are_cut_where_each_starts() {
+    let content = card(CARD_TWO)
+        + &small(&[
+            ("55.5", "700", "SANTIAGO       03/11/2026COMPRA FICTICIA"),
+            ("507.2", "700", "12/12"),
+            ("522.3", "700", "1.000"),
+        ]);
+    let (_, statement) = read_with(&pages(&[&content], FONT), None).0.unwrap();
+    let row = &seen(&statement)[0];
+    assert_eq!(row.issues, [] as [String; 0]);
+    let wanted = (Some("2026-11-03"), "COMPRA FICTICIA", Some(-1_000));
+    assert_eq!((row.date.as_deref(), row.text.as_str(), row.amount), wanted);
+    assert_eq!(row.installment, Some((12, 12)));
+}
+
+/// Drawn apart, two texts are two columns, however near they are.
+#[test]
+fn a_text_does_not_take_in_the_next_column() {
+    let content = card(CARD_ONE)
+        + &small(&[
+            ("111", "700", "03/11/2026"),
+            ("149", "700", "SUPERMERCADO IMAGINARIO SANTIAGO"),
+            ("272", "700", "CUOTA COMERCIO"),
+            ("580", "700", "$1.000"),
+        ]);
+    let wanted = good("2026-11-03", "SUPERMERCADO IMAGINARIO SANTIAGO", -1_000);
+    assert_eq!(said(&[&content]), [wanted]);
+
+    let content = small(&[
+        ("34", "780", "DETALLE DE MOVIMIENTOS SALDOS DIARIOS"),
+        ("34", "770", "DESDE 02/11/2026 HASTA 01/12/2026"),
+        ("34", "750", "FECHA"),
+        ("70", "750", "SUCURSAL"),
+        ("34", "740", "03/11"),
+        ("70", "740", "PROVIDENCIA"),
+        ("112", "740", "PAGO CUENTA LUZ"),
+        ("425", "740", "1.000"),
+    ]);
+    let wanted = good("2026-11-03", "PAGO CUENTA LUZ", -1_000);
+    assert_eq!(said(&[&content]), [wanted]);
+}
+
+/// Its date or its amount can't be read, in the places where a line may be no movement.
+#[test]
+fn a_cards_movement_with_an_issue_is_never_lost() {
+    let line =
+        |y, date, text, x, amount| small(&[("111", y, date), ("149", y, text), (x, y, amount)]);
+    let masked = "MONTO CANCELADO ****0000";
+    let first = card(CARD_ONE)
+        + &line("700", "03/11/2026", "COMPRA FICTICIA", "580", "$1.000")
+        + &line("690", "0Z/11/2026", masked, "408", "$ -100")
+        + &line("680", "04/11/2026", masked, "408", "$ -Z00")
+        + &line("670", "0Z/11/2026", "COMPRA ****0000", "580", "$2.000");
+    let second = line("750", "05/11/2026", "MONTO CANCELADO", "408", "$ -Z00");
+    let third = line("750", "0Z/11/2026", "COMPRA FICTICIA", "580", "$3.000");
+    let dated = |day: &str, text: &str| (Some(day.to_owned()), text.to_owned(), None);
+    let undated = |text: &str, amount| (None, text.to_owned(), Some(amount));
+    assert_eq!(
+        said(&[&first, &second, &third]),
+        [
+            good("2026-11-03", "COMPRA FICTICIA", -1_000),
+            undated(masked, 100),
+            dated("2026-11-04", masked),
+            undated("COMPRA ****0000", -2_000),
+            dated("2026-11-05", "MONTO CANCELADO"),
+            undated("COMPRA FICTICIA", -3_000),
+        ]
+    );
+}
+
+#[test]
+fn a_cards_refund_and_what_is_far_below_or_a_little_aside() {
+    let content = card(CARD_ONE)
+        + &small(&[
+            // On one line, though not at one height.
+            ("111", "700", "03/11/2026"),
+            ("149", "701", "DEVOLUCION FICTICIA"),
+            ("580", "699.6", "$-1.000"),
+            // A minus in the origin is of no payment when the month has an amount.
+            ("111", "690", "04/11/2026"),
+            ("149", "690", "OTRA DEVOLUCION"),
+            ("396", "690", "US"),
+            ("414", "690", "-10,00"),
+            ("580", "690", "$-9.000"),
+            ("149", "620", "TEXTO FICTICIO QUE NO ES DE LA TABLA"),
+        ]);
+    let wanted = [
+        good("2026-11-03", "DEVOLUCION FICTICIA", 1_000),
+        good("2026-11-04", "OTRA DEVOLUCION", 9_000),
+    ];
+    assert_eq!(said(&[&content]), wanted);
+}
+
+/// What a viewer shows is what is read.
+#[test]
+fn text_is_read_where_it_is_seen() {
+    let account = |movement: &str| {
+        let period = "DESDE 02/11/2026 HASTA 01/12/2026";
+        account(period, "03/11", "COMPRA FICTICIA", "300") + movement
+    };
+    let one = good("2026-11-03", "COMPRA FICTICIA", -300);
+    let two = good("2026-11-04", "OTRA FICTICIA", -500);
+    let line = |before: &str, matrix: &str, y: i64| {
+        let text =
+            |x, text: &str| format!("/F1 7 Tf BT {before} {matrix} {x} {y} Tm ({text}) Tj ET\n");
+        text(21, "04/11") + &text(58, "OTRA FICTICIA") + &text(410, "500")
+    };
+    for (name, line, is_seen) in [
+        ("plain", line("", "1 0 0 1", 690), true),
+        ("not drawn", line("3 Tr", "1 0 0 1", 690), false),
+        ("only to cut with", line("7 Tr", "1 0 0 1", 690), false),
+        ("drawn again", line("3 Tr 0 Tr", "1 0 0 1", 690), true),
+        (
+            "tilted by a rounding",
+            line("", "1 0.000001 0 1", 690),
+            true,
+        ),
+        ("rising a little", line("", "1 0.0001 0 1", 690), true),
+        ("on its side", line("", "0 1 -1 0", 690), false),
+    ] {
+        let wanted = if is_seen {
+            vec![one.clone(), two.clone()]
+        } else {
+            vec![one.clone()]
+        };
+        assert_eq!(said(&[&account(&line)]), wanted, "{name}");
+    }
+    // Raised to the line above, it is that line's.
+    let raised = small(&[("21", "690", "04/11"), ("58", "690", "OTRA FICTICIA")])
+        + "/F1 6 Tf BT 10 Ts 1 0 0 1 410 680 Tm (500) Tj ET";
+    assert_eq!(said(&[&account(&raised)]), [one, two]);
 }
 
 /// An account with one movement, whose period, date and text are given.
@@ -330,15 +504,14 @@ fn a_date_outside_the_period_is_of_the_nearest_year() {
 fn a_font_that_no_layout_has_says_nothing() {
     let period = "DESDE 02/11/2026 HASTA 01/12/2026";
     let content = account(period, "03/11", "COMPRA FICTICIA", "300");
-    let known = "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
-    assert_eq!(refusal(&pages(&[&content], known), None), None);
+    assert_eq!(refusal(&pages(&[&content], FONT), None), None);
     for other in [
         "/Subtype /Type1 /BaseFont /Helvetica /Encoding <</Differences [66 /cinco]>>",
         "/Subtype /Type1 /BaseFont /Helvetica",
         "/Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding",
         "/Subtype /TrueType /BaseFont /Helvetica /Encoding /WinAnsiEncoding",
-        &format!("{known} /ToUnicode 4 0 R"),
-        &format!("{known} /FirstChar 32 /Widths [500]"),
+        &format!("{FONT} /ToUnicode 4 0 R"),
+        &format!("{FONT} /FirstChar 32 /Widths [500]"),
     ] {
         let reason = refusal(&pages(&[&content], other), None);
         assert_eq!(reason, Some(Refusal::UnknownLayout), "{other}");
@@ -487,10 +660,7 @@ fn ac21_a_missing_password_is_not_a_wrong_one() {
 
 /// A page that shows `content`, in a standard font.
 fn page(content: &str) -> Vec<u8> {
-    pages(
-        &[content],
-        "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding",
-    )
+    pages(&[content], FONT)
 }
 
 /// A page for each of `contents`, all with one font. `4 0 R` is an empty map.

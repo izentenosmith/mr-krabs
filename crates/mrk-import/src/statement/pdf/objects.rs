@@ -297,8 +297,7 @@ impl<'a> Lexer<'a> {
         let mut ahead = Lexer::new(self.bytes, self.at);
         let id = number.whole().and_then(|n| u32::try_from(n).ok());
         if let Some(id) = id
-            && ahead.short_number()
-            && ahead.word() == b"R"
+            && ahead.ends_reference()
         {
             self.at = ahead.at;
             return Object::Ref(id);
@@ -306,15 +305,28 @@ impl<'a> Lexer<'a> {
         number
     }
 
-    /// Whether spaces and up to five digits come next. It looks no further, since it runs after
-    /// every number.
-    fn short_number(&mut self) -> bool {
+    /// Whether up to five digits and an `R` come next, each after a few spaces. It looks no
+    /// further, since it runs after every number.
+    fn ends_reference(&mut self) -> bool {
+        let is_generation = self.few_spaces() && {
+            let ahead = self.bytes.get(self.at..).unwrap_or_default();
+            let digits = ahead.iter().take(6);
+            let digits = digits.take_while(|b| b.is_ascii_digit()).count();
+            self.at += digits;
+            (1..=5).contains(&digits)
+        };
+        if !is_generation || !self.few_spaces() || !self.has(b"R") {
+            return false;
+        }
+        self.at += 1;
+        self.peek().is_none_or(|b| is_space(b) || is_mark(b))
+    }
+
+    fn few_spaces(&mut self) -> bool {
         let ahead = self.bytes.get(self.at..).unwrap_or_default();
         let spaces = ahead.iter().take(3).take_while(|b| is_space(**b)).count();
-        let digits = ahead[spaces..].iter().take(6);
-        let digits = digits.take_while(|b| b.is_ascii_digit()).count();
-        self.at += spaces + digits;
-        spaces > 0 && (1..=5).contains(&digits) && self.peek().is_some_and(is_space)
+        self.at += spaces;
+        spaces > 0
     }
 }
 
