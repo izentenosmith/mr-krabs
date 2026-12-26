@@ -68,10 +68,9 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0006_entry_recurring_date",
         include_str!("../migrations/0006_entry_recurring_date.sql"),
     ),
-    // The nexus gives the number when it merges.
     (
-        "pending_m5-staging__review",
-        include_str!("../migrations/pending_m5-staging__review.sql"),
+        "0007_import_review",
+        include_str!("../migrations/0007_import_review.sql"),
     ),
 ];
 

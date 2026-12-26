@@ -1,6 +1,6 @@
 # 03 · Data Model
 
-The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0006_entry_recurring_date.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v6) and the Rust domain types that sit on top.
+The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0007_import_review.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v7) and the Rust domain types that sit on top.
 
 ## Principles
 
@@ -255,7 +255,7 @@ already held these tables; M3 added one column (`account.system_role`, migration
 
 ## Import and rules (M5)
 
-Migration `0005_import`, and the review's (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
+Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
 
 | Table | | Holds |
 |---|---|---|
