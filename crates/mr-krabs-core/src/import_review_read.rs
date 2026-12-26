@@ -155,8 +155,7 @@ fn warning(code: ImportWarningCode) -> ImportWarningDto {
 impl App {
     pub(crate) fn import_batch_dto(&self, id: &str) -> Result<ImportBatchDto, ApiError> {
         let batch = self.batch(id)?;
-        let rows = self.store.import_rows(id)?;
-        let context = self.context(&batch, &rows)?;
+        let (rows, context) = self.rows_in_context(&batch)?;
         let shown = show_all(&rows, &context)?;
         let mut dto = batch_dto(&batch, &context, &shown)?;
         if dto.status == ImportStatus::Staged {
@@ -172,8 +171,7 @@ impl App {
     pub(crate) fn import_batch_dtos(&self) -> Result<Vec<ImportBatchDto>, ApiError> {
         let batches = self.store.import_batches()?;
         let dtos = batches.iter().map(|batch| {
-            let rows = self.store.import_rows(&batch.id)?;
-            let context = self.context(batch, &rows)?;
+            let (rows, context) = self.rows_in_context(batch)?;
             let shown = show_all(&rows, &context)?;
             let mut dto = batch_dto(batch, &context, &shown)?;
             if let Some(account_id) = batch.account_id.as_ref().filter(|_| dto.can_commit) {
@@ -310,11 +308,17 @@ impl App {
         }))
     }
 
-    pub(crate) fn context(
+    /// Every row of a review, with what it takes to show them.
+    pub(crate) fn rows_in_context(
         &self,
         batch: &ImportBatchRow,
-        rows: &[ImportRowRow],
-    ) -> Result<Context, ApiError> {
+    ) -> Result<(Vec<ImportRowRow>, Context), ApiError> {
+        let rows = self.store.import_rows(&batch.id)?;
+        let context = self.context(batch, &rows)?;
+        Ok((rows, context))
+    }
+
+    fn context(&self, batch: &ImportBatchRow, rows: &[ImportRowRow]) -> Result<Context, ApiError> {
         let ids = rows
             .iter()
             .filter_map(|r| r.outcome.recurring_rule_id.as_deref());
@@ -384,8 +388,7 @@ impl App {
         f.finish()?;
         let after = after.and_then(Result::ok);
         let batch = self.batch(&query.batch_id)?;
-        let rows = self.store.import_rows(&batch.id)?;
-        let context = self.context(&batch, &rows)?;
+        let (rows, context) = self.rows_in_context(&batch)?;
         let mut page = Vec::new();
         for row in rows.iter().filter(|r| after.is_none_or(|a| r.row_no > a)) {
             let shown = show(row, &context)?;

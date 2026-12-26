@@ -7,20 +7,18 @@ use mrk_domain::card::INSTALLMENTS;
 use mrk_domain::recurring::Date;
 use mrk_domain::report::Month;
 use mrk_import::statement::installment;
-use mrk_store::{AccountRow, ImportBatchRow, ImportOutcome, ImportRowRow, ImportRowShareRow};
+use mrk_store::{AccountRow, ImportBatchRow, ImportOutcome, ImportRowRow};
 
 use crate::api::{
     CategorySource, ImportAskedAgainDto, ImportCandidateDto, ImportCandidateKind as Kind,
     ImportDecision, ImportDirection, ImportDroppedField as Dropped, ImportField,
     ImportRowChoice as Choice, ImportRowDto, ImportRowPatch, ImportRowSelection,
-    ImportRowsChangeDto, ImportRowsShareInput, ImportRowsUpdateInput, RuleStatus, ShareMode,
-    SplitInput,
+    ImportRowsChangeDto, ImportRowsUpdateInput, RuleStatus, SplitInput,
 };
 use crate::import_prepare::{Preparer, is_left_out, undecided};
 use crate::import_review_read::Context;
 use crate::import_row::{RowPurchase, has_interest, is_taken};
 use crate::imports::built_in;
-use crate::shares::split_error;
 use crate::support::{Fields, field_error, parse_amount, wire};
 use crate::{ApiError, App, ErrorCode};
 
@@ -102,8 +100,7 @@ impl App {
         let account = batch.account_id.as_deref();
         let account = account.map(|id| self.store.account(id)).transpose()?;
         let account = account.flatten();
-        let rows = self.store.import_rows(&batch.id)?;
-        let context = self.context(&batch, &rows)?;
+        let (rows, context) = self.rows_in_context(&batch)?;
         Ok(OpenReview {
             account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
             batch,
@@ -306,70 +303,14 @@ impl App {
             interest_category_id: patch.interest_category_id.as_ref(),
         })
     }
-
-    pub(crate) fn share_rows(
-        &mut self,
-        input: &ImportRowsShareInput,
-    ) -> Result<ImportRowsChangeDto, ApiError> {
-        let review = self.review_to_change(&input.batch_id)?;
-        let chosen = self.select_rows(&review, &input.rows)?;
-        let split = input.split.as_ref();
-        let account = &review.account;
-        if let Some(split) = split.filter(|_| !is_one(&input.rows)) {
-            if split.mode == ShareMode::Fixed {
-                return Err(split_error("notAllowed", "each row has its own amount"));
-            }
-            // Wrong for all of them, not for a row.
-            if review.context.has_payer {
-                self.check_split_of_any(account, split)?;
-            }
-        }
-        let account_after = self.with_usual_split(account, split, input.is_usual)?;
-        let (changes, skipped) = each_row(&review, &input.rows, &chosen, |row, dto| {
-            if !dto.can_share {
-                let reason = match review.context.has_payer {
-                    true => "notAnExpense",
-                    false => "householdAccount",
-                };
-                return Err(split_error(reason, "the row can't be shared"));
-            }
-            split.map_or(Ok(()), |split| self.check_row_split(row, account, split))
-        })?;
-        self.store.write(|w| {
-            for (row, ()) in &changes {
-                w.update_import_row(&ImportRowRow {
-                    is_share_edited: true,
-                    share_mode: split.map(|s| wire(s.mode)),
-                    ..(*row).clone()
-                })?;
-                let parts = split.map(|s| s.parts.as_slice()).unwrap_or_default();
-                let parts = parts.iter().map(|p| ImportRowShareRow {
-                    row_id: row.id.clone(),
-                    member_id: p.member_id.clone(),
-                    participant_id: p.participant_id.clone(),
-                    new_participant_name: p.new_participant_name.clone(),
-                    value: p.value.clone(),
-                });
-                w.set_import_row_shares(&row.id, &parts.collect::<Vec<_>>())?;
-            }
-            if !changes.is_empty() {
-                w.mark_import_choices(&review.batch.id)?;
-            }
-            if let Some(account) = &account_after {
-                w.update_account(account)?;
-            }
-            Ok::<_, ApiError>(())
-        })?;
-        self.rows_change(&review.batch.id, changes.len(), skipped, Vec::new())
-    }
 }
 
-fn is_one(rows: &ImportRowSelection) -> bool {
+pub(crate) fn is_one(rows: &ImportRowSelection) -> bool {
     matches!(rows, ImportRowSelection::Ids { ids } if ids.len() == 1)
 }
 
 /// Changes each chosen row. One alone says why it can't; of several, those are left and counted.
-fn each_row<'a, T>(
+pub(crate) fn each_row<'a, T>(
     review: &'a OpenReview,
     selection: &ImportRowSelection,
     chosen: &[ImportRowDto],
