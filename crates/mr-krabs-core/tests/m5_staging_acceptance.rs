@@ -1601,6 +1601,7 @@ fn c33_only_the_format_enters_the_change_log() {
 fn c35_a_review_is_prepared_and_read_within_its_budget() {
     let mut env = Env::new("c35");
     let (checking, food) = (env.accounts["checking"].clone(), food());
+    let savings = env.accounts["savings"].clone();
     env.sql(&format!(
         "BEGIN;
          CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS
@@ -1637,5 +1638,9 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             let query = json!({ "batchId": batch["id"], "filter": filter, "limit": 500 });
             time("import_rows", json!({ "query": query }), 1_000);
         }
+        // Every row is prepared again.
+        let input = json!({ "batchId": batch["id"], "accountId": savings });
+        time("import_account_set", json!({ "input": input }), most);
+        time("import_discard", json!({ "id": batch["id"] }), 1_000);
     }
 }
