@@ -217,8 +217,8 @@ pub enum MatchTarget {
     Convertible {
         entry_id: String,
     },
-    /// An expense that may be the whole purchase of which the line is the first cuota
-    /// (DEC-529). It is only shown.
+    /// An expense that may be the whole purchase of which the line is a cuota (DEC-529,
+    /// DEC-550). It is only shown.
     WholePurchase {
         entry_id: String,
     },

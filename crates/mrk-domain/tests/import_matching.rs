@@ -1289,22 +1289,26 @@ fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
     let (hostile, out) = time(&spread);
     assert!(out.iter().all(|m| m.candidates.len() == 20));
     assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
-    // First cuotas of 72, each with thousands of expenses that could be its purchase.
+    // Cuotas of 72, the first or a late one, each with thousands of expenses that could be its purchase.
     let mut cuotas = build(true, false);
     for l in &mut cuotas.lines {
         (l.account_id, l.amount) = (CARD.into(), clp(-5_000));
-        l.installment = Some((1, 72));
     }
     for (i, e) in (0..).zip(&mut cuotas.entries) {
         e.date = day(8 + u32::try_from(i % 5).unwrap());
         e.sides[0] = side(CARD, -360_072 + i % 145);
     }
-    let (hostile, out) = time(&cuotas);
-    assert!(
-        out.iter()
-            .all(|m| m.candidates.len() == 20 && m.proposal == choose())
-    );
-    assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    for number in [1, 71] {
+        for l in &mut cuotas.lines {
+            l.installment = Some((number, 72));
+        }
+        let (hostile, out) = time(&cuotas);
+        assert!(
+            out.iter()
+                .all(|m| m.candidates.len() == 20 && m.proposal == choose())
+        );
+        assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    }
 }
 
 #[test]
@@ -2935,7 +2939,6 @@ fn x532_any_other_expense_leaves_the_first_cuota_as_a_new_purchase() {
         };
         targets(&only(l, vec![by_hand("e", 90_000)]))
     };
-    assert_eq!(as_is(Some((2, 3)), -30_000, false), []);
     assert_eq!(as_is(Some((1, 1)), -30_000, false), []);
     assert_eq!(as_is(None, -30_000, false), []);
     assert_eq!(as_is(Some((1, 3)), 30_000, false), []);
@@ -3201,4 +3204,62 @@ fn f91_a_transfer_told_by_a_bank_and_a_workbook_is_joined_by_all_its_rows() {
     for m in run(lines, t).values() {
         assert_eq!(m.proposal, merge("t"), "{}", m.row_id);
     }
+}
+
+/// DEC-550: a later cuota names the expense too, as far back as months it has.
+#[test]
+fn x544_a_later_cuota_of_a_purchase_recorded_by_hand_is_left_to_the_user() {
+    let cuota = |number| Line {
+        installment: Some((number, 3)),
+        ..first_cuota(1, 5)
+    };
+    let bought = |year, month, day| {
+        let mut e = by_hand("e", 90_000);
+        e.date = Date::new(year, month, day).unwrap();
+        vec![e]
+    };
+    // The file may give the day of the purchase or the cuota's own.
+    for (number, (year, month, day)) in [
+        (2, (2026, 11, 7)),
+        (2, (2026, 11, 5)),
+        (2, (2026, 10, 5)),
+        (2, (2026, 9, 5)),
+        (3, (2026, 8, 5)),
+    ] {
+        let m = only(cuota(number), bought(year, month, day));
+        assert_eq!(targets(&m), [whole("e")], "{number}: {year}-{month}-{day}");
+        assert_eq!(m.proposal, choose());
+    }
+    let waits = Some(Proposal::Pending(Pending::ChooseInstallment));
+    for (number, (year, month, day)) in [
+        (2, (2026, 11, 8)),
+        (2, (2026, 9, 4)),
+        (3, (2026, 8, 4)),
+        (2, (2025, 11, 5)),
+    ] {
+        let m = only(cuota(number), bought(year, month, day));
+        assert_eq!((targets(&m), m.proposal), (vec![], waits.clone()), "{day}");
+    }
+    // Back into a shorter month of another year.
+    let in_january = |e| {
+        let l = Line {
+            date: Date::new(2027, 1, 31).unwrap(),
+            ..cuota(2)
+        };
+        targets(&only(l, e))
+    };
+    assert_eq!(in_january(bought(2026, 11, 30)), [whole("e")]);
+    assert_eq!(in_january(bought(2026, 11, 29)), []);
+    // All the cuotas, not the ones that are left.
+    let left = only(cuota(2), vec![by_hand("e", 60_000)]);
+    assert_eq!((targets(&left), left.proposal), (vec![], waits));
+    // The nearest ones, when there are more than a row keeps.
+    let many = (0..30).map(|n| {
+        let mut e = by_hand(&format!("e{n:02}"), 90_000 - n % 3);
+        e.date = day(5).add_days(n - 29).unwrap();
+        e
+    });
+    let m = only(cuota(2), many.collect());
+    let nearest: Vec<_> = (10..30).rev().map(|n| whole(&format!("e{n}"))).collect();
+    assert_eq!(targets(&m), nearest);
 }

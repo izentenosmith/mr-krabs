@@ -282,13 +282,13 @@ impl Review<'_> {
         recorded.chain(staged).chain(convertible).collect()
     }
 
-    /// The expenses recorded by hand that may be the whole purchase of which the line is the
-    /// first cuota, and would count twice (DEC-529).
+    /// The expenses recorded by hand that may be the whole purchase of which the line is a cuota,
+    /// and would count twice (DEC-529, DEC-550).
     fn find_whole(&self, l: &Line) -> Vec<Found> {
-        let Some((1, total)) = self.cuota_of(l) else {
+        let Some(cuota) = self.cuota_of(l) else {
             return Vec::new();
         };
-        let whole = self.index.whole(l, total).into_iter().map(|e| Found {
+        let whole = self.index.whole(l, cuota).into_iter().map(|e| Found {
             what: What::Whole(e),
             score: None,
             taken: self.recorded_taken(l, e),
