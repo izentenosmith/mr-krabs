@@ -194,9 +194,13 @@ impl Env {
     fn contents(&self) -> Vec<String> {
         self.tables(|_| true)
     }
-    /// Everything but the imports and the log: what only Commit may change.
+    /// Everything but the imports and the log: what only Commit may change. A saved format is
+    /// logged (REQ-520), so its own clocks are left out; any other clock counts.
     fn ledger(&self) -> Vec<String> {
-        self.tables(|t| !t.starts_with("import_") && t != "change_log")
+        let format = format!("field_clock: Text({:?})", "import_profile".as_bytes());
+        let mut rows = self.tables(|t| !t.starts_with("import_") && t != "change_log");
+        rows.retain(|row| !row.starts_with(&format));
+        rows
     }
     /// `table|operation|visibility` of every logged change after the first `skip`.
     fn logged(&self, skip: usize) -> Vec<String> {
