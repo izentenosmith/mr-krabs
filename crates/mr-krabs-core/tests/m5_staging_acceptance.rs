@@ -1674,6 +1674,9 @@ fn c10_each_line_counts_once_whatever_it_becomes() {
     env.spend("main", "2026-11-01", "Farmacia uno", 990);
     env.spend("main", "2026-11-03", "Farmacia dos", 300);
     env.spend("main", "2026-11-04", "Farmacia tres", 1_500);
+    // One that was deleted counts nowhere.
+    let deleted = env.spend("main", "2026-11-02", "Borrada", 5_000);
+    env.ok("tx_delete", json!({ "id": deleted }));
     let savings = "Fecha;Detalle;Monto\n02/11/2026;TRASPASO DESDE CUENTA;2.000\n";
     env.stage_csv("ahorro.csv", "savings", savings);
     let csv = "Fecha;Detalle;Monto;Saldo\n\
@@ -1723,55 +1726,72 @@ fn c10_a_debt_written_without_a_sign_is_a_debt() {
 fn c10_the_files_sums_say_what_its_balance_is() {
     let mut env = Env::new("c10-sums");
     env.category_rule("farmacia");
-    let total = ";TOTAL;2.490;97.510";
-    for (name, account, lines, closing) in [
+    for (name, account, lines, total, closing) in [
         (
             "held",
             "savings",
             "01/11/2026;FARMACIA UNO;990;99.010\n03/11/2026;FARMACIA DOS;1.500;97.510",
+            "97.510",
             "97510",
+        ),
+        (
+            "held, same amounts",
+            "savings",
+            "01/11/2026;FARMACIA UNO;1.000;99.000\n02/11/2026;FARMACIA DOS;1.000;98.000",
+            "98.000",
+            "98000",
         ),
         (
             "held, one day",
             "savings",
             "02/11/2026;FARMACIA UNO;990;99.010\n02/11/2026;FARMACIA DOS;1.500;97.510",
+            "97.510",
             "97510",
         ),
         (
             "held, newest first",
             "savings",
             "03/11/2026;FARMACIA DOS;1.500;97.510\n01/11/2026;FARMACIA UNO;990;99.010",
+            "97.510",
             "97510",
         ),
         (
             "owed, one day",
             "card",
             "02/11/2026;FARMACIA UNO;990;990\n02/11/2026;FARMACIA DOS;1.500;2.490",
+            "2.490",
             "-2490",
         ),
         (
             "owed, newest first",
             "card",
             "02/11/2026;FARMACIA DOS;1.500;2.490\n02/11/2026;FARMACIA UNO;990;990",
+            "2.490",
             "-2490",
         ),
         (
             "owed, one line",
             "card",
             "02/11/2026;FARMACIA UNO;990;990",
+            "990",
             "-990",
         ),
     ] {
-        let mut csv = format!("Fecha;Detalle;Monto;Saldo\n{lines}\n");
-        if name.starts_with("held") {
-            csv += total;
-        }
+        let csv = format!("Fecha;Detalle;Monto;Saldo\n{lines}\n;TOTAL;1;{total}\n");
         let mut mapping = mapping_of(&csv);
         mapping["amount"]["charges"] = json!("positive");
-        let batch = env.stage(&format!("{name}.csv"), account, csv.as_bytes(), mapping);
-        assert_eq!(batch["closing"]["file"]["minor"], closing, "{name}");
-        // The total is no movement.
+        let file = format!("{name}.csv");
+        let preview = json!({ "path": env.write(&file, csv.as_bytes()), "mapping": mapping });
+        let preview = env.ok("import_preview", json!({ "input": preview }));
+        // The total is no movement, before and after.
+        assert_eq!(
+            array(&preview["rows"]).last().unwrap()["isSkipped"],
+            true,
+            "{name}"
+        );
+        let batch = env.stage(&file, account, csv.as_bytes(), mapping);
         assert_eq!(batch["counts"]["unresolved"], 0, "{name}");
+        assert_eq!(batch["closing"]["file"]["minor"], closing, "{name}");
         env.ok("import_discard", json!({ "id": batch["id"] }));
     }
 }
@@ -1781,7 +1801,11 @@ fn c10_the_files_sums_say_what_its_balance_is() {
 fn c10_a_ledger_too_large_to_add_up_does_not_break_a_review() {
     let mut env = Env::new("c10-ledger");
     env.category_rule("farmacia");
+    env.account("back", json!({ "kind": "checking" }));
     for (account, date, name) in [
+        ("back", "2026-11-01", "abajo"),
+        ("back", "2026-11-02", "seis"),
+        ("back", "2026-11-03", "arriba"),
         ("card", "2026-11-10", "uno"),
         ("card", "2026-11-01", "dos"),
         ("card", "2026-11-02", "tres"),
@@ -1793,13 +1817,18 @@ fn c10_a_ledger_too_large_to_add_up_does_not_break_a_review() {
     env.sql(
         "UPDATE posting SET amount_minor = CASE WHEN amount_minor < 0 THEN -9223372036854775807
              ELSE 9223372036854775807 END
-         WHERE entry_id IN (SELECT id FROM journal_entry WHERE description IN ('dos', 'cuatro'))",
+         WHERE entry_id IN (SELECT id FROM journal_entry WHERE description IN ('dos', 'cuatro', 'abajo'));
+         UPDATE posting SET amount_minor = CASE WHEN amount_minor < 0 THEN 9223372036854775807
+             ELSE -9223372036854775807 END
+         WHERE entry_id IN (SELECT id FROM journal_entry WHERE description = 'arriba')",
     );
     let csv = "Fecha;Detalle;Monto;Saldo\n05/11/2026;FARMACIA;-990;-990\n";
     let batch = env.stage_csv("nov.csv", "checking", csv);
     assert_eq!(batch["closing"]["agrees"], true);
     let batch = env.stage_csv("dic.csv", "savings", csv);
     assert_eq!(batch["closing"], Value::Null);
+    let batch = env.stage_csv("ene.csv", "back", csv);
+    assert_eq!(batch["closing"]["app"]["minor"], "-992");
 }
 
 /// F2: the rows are in the currency the account had.
