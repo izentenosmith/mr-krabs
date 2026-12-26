@@ -2511,6 +2511,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "specta",
  "specta-serde",
  "specta-typescript",
@@ -2573,6 +2574,7 @@ name = "mrk-fixtures"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "cfb 0.17.0",
  "crc32fast",
  "insta",
  "jiff",
@@ -2587,10 +2589,21 @@ dependencies = [
 name = "mrk-import"
 version = "0.1.0"
 dependencies = [
+ "calamine",
+ "cfb 0.17.0",
+ "encoding_rs",
+ "log",
  "mrk-domain",
+ "mrk-fixtures",
  "mrk-money",
+ "pretty_assertions",
  "proptest",
+ "quick-xml 0.42.0",
+ "rust_decimal",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

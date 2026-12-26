@@ -22,7 +22,7 @@ fn accepted(date: &str) {
 
 /// Test-side oracle: Gregorian month lengths, written independently of the crate.
 fn days_in(year: u32, month: u32) -> u32 {
-    let leap = (year % 400 == 0) || (year % 4 == 0 && year % 100 != 0);
+    let leap = year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100));
     match month {
         2 if leap => 29,
         2 => 28,

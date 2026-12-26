@@ -18,6 +18,7 @@ mrk-ai.workspace = true
 mrk-sync.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 jiff.workspace = true
 specta.workspace = true
 thiserror.workspace = true

@@ -97,8 +97,14 @@ fn repo_file(path: &str) -> String {
 /// The commands that answer without the app: they read and stop a running import.
 const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
-/// The commands whose slice has landed: `rules_commands.rs` proves what they do.
-const BUILT: [&str; 13] = [
+/// The commands whose slice has landed: `m5_reader_acceptance.rs` and `rules_commands.rs` prove
+/// what they do.
+const BUILT: [&str; 18] = [
+    "import_detect",
+    "import_preview",
+    "import_profile_list",
+    "import_profile_save",
+    "import_profile_delete",
     "rule_list",
     "rule_save",
     "rule_move",
@@ -352,7 +358,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         }
     }
     // A card statement in a workbook sheet is an accepted shape: past validation, it reaches the
-    // stub.
+    // stub, or the file that isn't there.
     let with = |name: &str, pointer: &str, value: Value| {
         let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         *args.pointer_mut(pointer).unwrap() = value;
@@ -386,7 +392,11 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ),
     ] {
         let r = dispatch(&mut app, name, args);
-        assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{name}: {r:?}");
+        let stub_or_file = match name {
+            "import_preview" => ErrorCode::ImportParse,
+            _ => ErrorCode::NotImplemented,
+        };
+        assert_eq!(code(&r), Some(stub_or_file), "{name}: {r:?}");
     }
     let mut refused = |name: &str, args: Value| {
         let r = dispatch(&mut app, name, args.clone());
@@ -1022,6 +1032,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "both_amounts",
                 "formula_no_result",
                 "installment_unreadable",
+                "other_table",
             ],
         ),
         ("ImportField", vec!["description"]),

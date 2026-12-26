@@ -89,6 +89,7 @@ pub enum ShareScope {
 pub enum ImportFormat {
     Csv,
     Xlsx,
+    Xls,
 }
 
 /// One account's statement, or the household's workbook of a whole year.
@@ -168,7 +169,7 @@ pub enum AmountColumns {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ColumnMapping {
     pub format: ImportFormat,
-    /// XLSX only.
+    /// Of a spreadsheet only.
     pub sheet: Option<String>,
     /// CSV only.
     pub encoding: Option<TextEncoding>,
@@ -186,13 +187,13 @@ pub struct ColumnMapping {
     pub balance_column: Option<u32>,
 }
 
-/// A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
-/// `import_detect` suggests one and only `import_preview` takes one.
+/// A [`ColumnMapping`] still being chosen: its date, its date's format, description or amounts may
+/// be missing. `import_detect` suggests one and only `import_preview` takes one.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ColumnMappingDraft {
     pub format: ImportFormat,
-    /// XLSX only.
+    /// Of a spreadsheet only.
     pub sheet: Option<String>,
     /// CSV only.
     pub encoding: Option<TextEncoding>,
@@ -202,9 +203,12 @@ pub struct ColumnMappingDraft {
     pub header_row: u32,
     #[specta(optional)]
     pub date_column: Option<u32>,
-    pub date_format: DateFormat,
+    /// `null` when the file's dates fit more than one format: the user chooses it (DEC-541).
+    #[specta(optional)]
+    pub date_format: Option<DateFormat>,
     #[specta(optional)]
     pub description_column: Option<u32>,
+    /// Never suggested, nor its sign: the user chooses them once, and the format keeps them.
     #[specta(optional)]
     pub amount: Option<AmountColumns>,
     pub decimal_separator: DecimalSeparator,
@@ -227,7 +231,7 @@ pub struct ImportDetectDto {
     pub file_name: String,
     pub kind: ImportKind,
     pub format: ImportFormat,
-    /// XLSX sheets in the file's order; empty for a CSV.
+    /// The sheets in the file's order; empty for a CSV.
     pub sheets: Vec<String>,
     /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook.
     pub mapping: Option<ColumnMappingDraft>,
@@ -280,6 +284,9 @@ pub struct ImportPreviewRowDto {
     pub amount: Option<MoneyDto>,
     pub category: Option<String>,
     pub issues: Vec<ImportIssueDto>,
+    /// It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
+    /// DEC-543).
+    pub is_skipped: bool,
 }
 
 /// Why a cell could not be read (DEC-504 Q12).
@@ -293,6 +300,8 @@ pub enum ImportIssueCode {
     BothAmounts,
     FormulaNoResult,
     InstallmentUnreadable,
+    /// The row comes after other titles than the file's, so its amount isn't read (DEC-541).
+    OtherTable,
 }
 
 /// The field a failed cell was for.
@@ -303,6 +312,8 @@ pub enum ImportField {
     Description,
     Amount,
     Installment,
+    /// Only a formula without a result.
+    Category,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -346,6 +357,9 @@ pub struct ImportProfileSaveInput {
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = ColumnMapping)]
     pub mapping: Option<ColumnMapping>,
+    /// A file in this format, whose titles recognise the next one. Required with a `mapping`.
+    #[specta(optional)]
+    pub path: Option<String>,
 }
 
 /// The format a file is read with. A new one, or a change to a saved one, is kept only once the

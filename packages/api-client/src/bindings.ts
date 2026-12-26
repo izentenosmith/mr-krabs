@@ -615,7 +615,7 @@ export type ChargeSign = "negative" | "positive";
 /**  How a statement is read. Columns count from 0; `null` = the file does not bring it. */
 export type ColumnMapping = {
 	format: ImportFormat,
-	/**  XLSX only. */
+	/**  Of a spreadsheet only. */
 	sheet: string | null,
 	/**  CSV only. */
 	encoding: TextEncoding | null,
@@ -634,12 +634,12 @@ export type ColumnMapping = {
 };
 
 /**
- *  A [`ColumnMapping`] still being chosen: its date, description or amounts may be missing.
- *  `import_detect` suggests one and only `import_preview` takes one.
+ *  A [`ColumnMapping`] still being chosen: its date, its date's format, description or amounts may
+ *  be missing. `import_detect` suggests one and only `import_preview` takes one.
  */
 export type ColumnMappingDraft = {
 	format: ImportFormat,
-	/**  XLSX only. */
+	/**  Of a spreadsheet only. */
 	sheet: string | null,
 	/**  CSV only. */
 	encoding: TextEncoding | null,
@@ -648,8 +648,10 @@ export type ColumnMappingDraft = {
 	/**  1-based line of the titles; what is above is ignored. 0 = the file has none. */
 	headerRow: number,
 	dateColumn?: number | null,
-	dateFormat: DateFormat,
+	/**  `null` when the file's dates fit more than one format: the user chooses it (DEC-541). */
+	dateFormat?: DateFormat | null,
 	descriptionColumn?: number | null,
+	/**  Never suggested, nor its sign: the user chooses them once, and the format keeps them. */
 	amount?: AmountColumns | null,
 	decimalSeparator: DecimalSeparator,
 	categoryColumn: number | null,
@@ -990,7 +992,7 @@ export type ImportDetectDto = {
 	fileName: string,
 	kind: ImportKind,
 	format: ImportFormat,
-	/**  XLSX sheets in the file's order; empty for a CSV. */
+	/**  The sheets in the file's order; empty for a CSV. */
 	sheets: string[],
 	/**  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook. */
 	mapping: ColumnMappingDraft | null,
@@ -1020,14 +1022,18 @@ export type ImportDroppedField = "choice" | "split" |
 "account" | "category" | "cash_price" | "interest_category" | "first_due_month";
 
 /**  The field a failed cell was for. */
-export type ImportField = "date" | "description" | "amount" | "installment";
+export type ImportField = "date" | "description" | "amount" | "installment" | 
+/**  Only a formula without a result. */
+"category";
 
 export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
 
-export type ImportFormat = "csv" | "xlsx";
+export type ImportFormat = "csv" | "xlsx" | "xls";
 
 /**  Why a cell could not be read (DEC-504 Q12). */
-export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable";
+export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable" | 
+/**  The row comes after other titles than the file's, so its amount isn't read (DEC-541). */
+"other_table";
 
 export type ImportIssueDto = {
 	code: ImportIssueCode,
@@ -1163,6 +1169,11 @@ export type ImportPreviewRowDto = {
 	amount: MoneyDto | null,
 	category: string | null,
 	issues: ImportIssueDto[],
+	/**
+	 *  It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
+	 *  DEC-543).
+	 */
+	isSkipped: boolean,
 };
 
 /**
@@ -1190,6 +1201,8 @@ export type ImportProfileSaveInput = {
 	name: string,
 	scope: ShareScope,
 	mapping?: ColumnMapping,
+	/**  A file in this format, whose titles recognise the next one. Required with a `mapping`. */
+	path?: string | null,
 };
 
 /**  Where the running import is: a step and numbers, nothing from its file (N-502, N-506). */

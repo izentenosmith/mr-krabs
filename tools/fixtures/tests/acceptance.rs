@@ -21,7 +21,7 @@ const BOMBS: [&str; 2] = ["over-100mb-unpacked-xlsx", "false-size-xlsx"];
 fn encoding(layout: &StatementLayout) -> Option<Encoding> {
     match layout.format {
         Format::Csv { encoding, .. } => Some(encoding),
-        Format::Xlsx { .. } => None,
+        Format::Xlsx { .. } | Format::Xls { .. } => None,
     }
 }
 
@@ -678,6 +678,7 @@ fn ac11_sized_files_are_exact() {
         for file in [
             sized::csv_of_movements(SEED, count),
             sized::xlsx_of_movements(SEED, count),
+            sized::xls_of_movements(SEED, count),
         ] {
             assert_eq!(file.rows.len(), count);
             assert!(file.rows.iter().all(|r| r.issues.is_empty()));
@@ -688,6 +689,7 @@ fn ac11_sized_files_are_exact() {
     for (name, file) in [
         ("rows-500-csv", sized::csv_of_movements(SEED, 500)),
         ("rows-500-xlsx", sized::xlsx_of_movements(SEED, 500)),
+        ("rows-500-xls", sized::xls_of_movements(SEED, 500)),
     ] {
         assert_reads_back(statement_layout(&fixture(name)), &file.bytes, &file.rows);
     }
@@ -718,7 +720,12 @@ fn ac11_sized_files_are_exact() {
 #[test]
 fn ac12_bad_rows_are_named() {
     let mut seen = Vec::new();
-    for name in ["bad-rows-csv", "bad-rows-cargo-abono-csv", "bad-rows-xlsx"] {
+    for name in [
+        "bad-rows-csv",
+        "bad-rows-cargo-abono-csv",
+        "bad-rows-xlsx",
+        "bad-rows-xls",
+    ] {
         let file = fixture(name);
         assert!(matches!(file.expected, Expected::RowsWithIssues(_)));
         let layout = statement_layout(&file);
@@ -753,13 +760,18 @@ fn ac12_bad_rows_are_named() {
                         !cuota.is_empty() && row.installment.is_none()
                     }
                     RowIssue::FormulaNoResult => {
-                        let Format::Xlsx { sheet, .. } = layout.format else {
-                            panic!("{name}: a formula in a CSV");
+                        let has_formula = match layout.format {
+                            Format::Csv { .. } => panic!("{name}: a formula in a CSV"),
+                            Format::Xlsx { sheet, .. } => {
+                                let formulas = open(&bytes).worksheet_formula(sheet).unwrap();
+                                let at = |c: usize| formulas.get_value((row.row - 1, c as u32));
+                                (0..line.len()).any(|c| at(c).is_some_and(|f| !f.is_empty()))
+                            }
+                            Format::Xls { .. } => {
+                                let formulas = read_xls(&bytes).formulas;
+                                formulas.iter().any(|(r, _)| u32::from(*r) == row.row - 1)
+                            }
                         };
-                        let formulas = open(&bytes).worksheet_formula(sheet).unwrap();
-                        let at = |c: usize| formulas.get_value((row.row - 1, c as u32));
-                        let has_formula =
-                            (0..line.len()).any(|c| at(c).is_some_and(|f| !f.is_empty()));
                         has_formula && filled == 0 && row.amount_minor.is_none()
                     }
                 };
@@ -921,7 +933,7 @@ fn ac16_damaged_and_mistyped_files() {
     let utf16 = refused("utf16-csv", ".csv", Refusal::TypeMismatch);
     assert!(utf16.starts_with(&[0xFF, 0xFE]) && utf16.len() % 2 == 0);
 
-    let old = refused("old-excel-xls", ".xls", Refusal::OldExcel);
+    let old = refused("old-excel-xls", ".xls", Refusal::Damaged);
     assert!(old.starts_with(OLD_OFFICE));
 
     let password = refused("password-xlsx", ".xlsx", Refusal::Password);
@@ -937,8 +949,7 @@ fn ac16_damaged_and_mistyped_files() {
         matches!(read, Err(calamine::XlsxError::Password)),
         "{read:?}"
     );
-    let read = calamine::Xls::new(std::io::Cursor::new(old)).map(|_| ());
-    assert!(!matches!(read, Err(calamine::XlsError::Cfb(_))), "{read:?}");
+    assert!(xls_stream(&old).is_empty());
 
     // Two encodings in one file: read whole as Windows-1252, wrong accents and all (N-518).
     let mixed = fixture("mixed-encoding-csv");
@@ -1035,7 +1046,7 @@ fn ac17_everything_is_visibly_invented() {
             for row in movement_rows(rows) {
                 let text = row.text.to_lowercase();
                 assert!(
-                    marks.iter().any(|m| text.contains(m)),
+                    text.is_empty() || marks.iter().any(|m| text.contains(m)),
                     "{} row {}: {}",
                     file.name,
                     row.row,
@@ -1054,6 +1065,16 @@ fn ac17_everything_is_visibly_invented() {
         "Cuenta corriente 000-000-1",
         "RUT 12.345.678-0",
         "XXXX-0000",
+        // Of `card-sections-xls`.
+        "Cupo total",
+        "Cupo utilizado",
+        "Cupo disponible",
+        "Pagar hasta",
+        "15/12/2026",
+        "1.000.000",
+        "250.000",
+        "750.000",
+        "Total de Compras, Cuotas y Avances",
     ];
     for (name, layout) in STATEMENTS {
         let below = layout.below.iter().flat_map(|line| match line {
@@ -1195,7 +1216,9 @@ fn ac21_closing_lines_arrive_skipped() {
         let last = read.iter().rposition(|r| r.date.is_some()).unwrap();
         for (index, row) in rows.iter().enumerate() {
             let label = format!("{} row {}", file.name, row.row);
-            assert_eq!(row.is_skipped, index > last, "{label}");
+            // Its last movement has its own balance (DEC-545).
+            let is_movement = file.name == "last-date-unreadable-csv" && row.amount_minor.is_some();
+            assert_eq!(row.is_skipped, index > last && !is_movement, "{label}");
             if row.is_skipped {
                 let is_date =
                     |i: &RowIssue| matches!(i, RowIssue::DateMissing | RowIssue::DateUnreadable);
@@ -1280,12 +1303,15 @@ fn ac21_closing_lines_arrive_skipped() {
         [DateMissing, AmountMissing, InstallmentUnreadable]
     );
 
-    // A real last movement whose date can't be read is skipped too.
+    // A real last movement whose date can't be read is a bad row, by its own balance (DEC-545).
     let file = fixture("last-date-unreadable-csv");
-    let first = expected_rows(&file).iter().find(|r| r.is_skipped).unwrap();
-    assert_eq!(first.issues, [DateUnreadable]);
-    assert!(first.amount_minor.is_some_and(|a| a != 0));
-    assert!(matches!(file.expected, Expected::Rows(_)));
+    let last = expected_rows(&file)
+        .iter()
+        .rfind(|r| r.amount_minor.is_some());
+    let last = last.unwrap();
+    assert_eq!(last.issues, [DateUnreadable]);
+    assert!(!last.is_skipped);
+    assert!(matches!(file.expected, Expected::RowsWithIssues(_)));
 
     let empty = fixture("closing-lines-only-csv");
     assert_eq!(empty.expected, Expected::Refused(Refusal::NoRows));
@@ -1296,4 +1322,162 @@ fn ac21_closing_lines_arrive_skipped() {
     assert_eq!(lines.len(), first + layout.below.len());
     let dated = |line: &Vec<Cell>| read_row(layout, line).date.is_some();
     assert!(!lines[first..].iter().any(dated));
+}
+
+// AC22 — DEC-531: the same statement as `.xls`, read record by record.
+#[test]
+fn ac22_xls_reads_back_like_its_csv_and_its_xlsx() {
+    for (xls, twin) in [
+        ("account-xls", "account-csv"),
+        ("account-text-dates-xls", "account-csv"),
+        ("account-1904-xls", "account-csv"),
+        ("account-cargo-abono-xls", "account-cargo-abono-csv"),
+        ("card-xls", "card-csv"),
+        ("card-dollars-xls", "card-dollars-csv"),
+        ("bad-rows-xls", "bad-rows-xlsx"),
+        ("formulas-xls", "formulas-xlsx"),
+        ("no-results-xls", "no-results-xlsx"),
+    ] {
+        let file = fixture(xls);
+        assert!(file.file_name.ends_with(".xls"));
+        let layout = statement_layout(&file);
+        assert!(matches!(layout.format, Format::Xls { .. }), "{xls}");
+        assert_reads_back(layout, &file.bytes(), expected_rows(&file));
+        assert_eq!(file.expected, fixture(twin).expected, "{xls}");
+    }
+    assert!(
+        !read_xls(&fixture("formulas-xls").bytes())
+            .formulas
+            .is_empty()
+    );
+
+    // Longer than one record, in letters of one byte and of two.
+    let long = fixture("long-texts-xls");
+    let rows = expected_rows(&long);
+    assert_reads_back(statement_layout(&long), &long.bytes(), rows);
+    let longest = rows.iter().map(|r| r.text.chars().count()).max();
+    assert_eq!(longest, Some(32_767));
+    let bytes = long.bytes();
+    let stream = xls_stream(&bytes);
+    let more = |(kind, _): &(u16, &[u8])| *kind == 0x003C;
+    assert!(xls_records(&stream, 0).iter().filter(|r| more(r)).count() >= 8);
+}
+
+// AC23 — a card made to be printed, as some banks have it.
+#[test]
+fn ac23_a_card_with_everything_out_of_place() {
+    let file = fixture("card-sections-xls");
+    let layout = statement_layout(&file);
+    let bytes = file.bytes();
+    let rows = expected_rows(&file);
+    assert_reads_back(layout, &bytes, rows);
+    assert_eq!((rows.len(), rows[0].row), (21, 19));
+    assert!(rows.iter().all(|r| r.amount_minor < Some(0)));
+    assert!(
+        rows.iter()
+            .all(|r| r.installment.is_some() && r.category.is_none())
+    );
+    let whole = Some(Installment { number: 1, of: 1 });
+    assert!(rows.iter().any(|r| r.installment == whole));
+    let ordered = |up: bool| rows.windows(2).all(|w| (w[0].date <= w[1].date) == up);
+    assert!(!ordered(true) && !ordered(false), "dates in no order");
+
+    let book = read_xls(&bytes);
+    let filled: Vec<bool> = book
+        .sheets
+        .iter()
+        .map(|(_, rows)| !rows.is_empty())
+        .collect();
+    assert_eq!(filled, [true, false, false]);
+    let sheet = &book.sheets[0].1;
+    assert!(
+        sheet
+            .iter()
+            .all(|line| line.first().is_none_or(Cell::is_empty))
+    );
+    assert!(
+        sheet[18..]
+            .iter()
+            .all(|line| { matches!(line[2], Cell::Text(_)) && matches!(line[7], Cell::Number(_)) })
+    );
+    assert!(book.merged.contains(&[18, 18, 3, 5]));
+}
+
+// AC24 — `.xls` files to refuse, each really wrong in the way it says.
+#[test]
+fn ac24_xls_files_to_refuse() {
+    let refused = |name: &str, extension: &str, reason: Refusal| {
+        let file = fixture(name);
+        assert_eq!(file.expected, Expected::Refused(reason), "{name}");
+        assert!(file.file_name.ends_with(extension), "{}", file.file_name);
+        file.bytes()
+    };
+    let opens = |bytes: &[u8]| -> std::io::Result<usize> {
+        let mut container = cfb::CompoundFile::open_strict(std::io::Cursor::new(bytes))?;
+        container
+            .open_stream("Workbook")?
+            .read_to_end(&mut Vec::new())
+    };
+
+    let password = refused("password-xls", ".xls", Refusal::Password);
+    let stream = xls_stream(&password);
+    assert!(
+        xls_records(&stream, 0)
+            .iter()
+            .any(|(kind, _)| *kind == 0x002F)
+    );
+
+    for name in ["truncated-xls", "sector-loop-xls", "false-size-xls"] {
+        assert!(
+            opens(&refused(name, ".xls", Refusal::Damaged)).is_err(),
+            "{name}"
+        );
+    }
+    let outside = xls_stream(&refused("sheet-outside-xls", ".xls", Refusal::Damaged));
+    let start = xls_records(&outside, 0);
+    let (_, sheet) = start.iter().find(|(kind, _)| *kind == 0x0085).unwrap();
+    let place = u32::from_le_bytes(sheet[..4].try_into().unwrap()) as usize;
+    assert!(place > outside.len());
+    let merge = refused("false-merge-xls", ".xls", Refusal::Damaged);
+    assert!(opens(&merge).is_ok());
+    assert!(std::panic::catch_unwind(|| read_xls(&merge)).is_err());
+
+    for name in ["text-named-xls", "page-named-xls"] {
+        let bytes = refused(name, ".xls", Refusal::TypeMismatch);
+        assert!(String::from_utf8(bytes).is_ok(), "{name}");
+    }
+    let xlsx = refused("xlsx-named-xls", ".xls", Refusal::TypeMismatch);
+    assert!(!open(&xlsx).sheet_names().is_empty());
+    for (name, extension) in [("xls-named-xlsx", ".xlsx"), ("xls-named-csv", ".csv")] {
+        let bytes = refused(name, extension, Refusal::TypeMismatch);
+        assert!(!read_xls(&bytes).sheets.is_empty(), "{name}");
+    }
+
+    // One text of 32,000 letters, told 4,000 times over.
+    for (name, extension) in [
+        ("repeated-text-xls", ".xls"),
+        ("repeated-text-xlsx", ".xlsx"),
+    ] {
+        let bytes = refused(name, extension, Refusal::UnpacksTooLarge);
+        assert!((bytes.len() as u64) < MIB, "{name}: {}", bytes.len());
+    }
+    let repeated = fixture("repeated-text-xls").bytes();
+    let stream = xls_stream(&repeated);
+    let start = xls_records(&stream, 0);
+    let texts: usize = start
+        .iter()
+        .filter(|(kind, _)| matches!(kind, 0x00FC | 0x003C))
+        .map(|(_, data)| data.len())
+        .sum();
+    assert!((32_000..40_000).contains(&texts), "{texts}");
+    let (_, sheet) = start.iter().find(|(kind, _)| *kind == 0x0085).unwrap();
+    let place = u32::from_le_bytes(sheet[..4].try_into().unwrap()) as usize;
+    let mut told = std::collections::HashMap::new();
+    for (_, cell) in xls_records(&stream, place)
+        .iter()
+        .filter(|(kind, _)| *kind == 0x00FD)
+    {
+        *told.entry(cell[6..].to_vec()).or_insert(0) += 1;
+    }
+    assert_eq!(told.values().max(), Some(&4_000));
 }

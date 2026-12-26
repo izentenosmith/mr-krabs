@@ -381,10 +381,10 @@ fn account_from_input(
     let currency = f.currency("currency", &input.currency);
     let institution = f.optional("institution", input.institution.as_deref(), INSTITUTION_MAX);
     let number_mask = f.optional("numberMask", input.number_mask.as_deref(), NUMBER_MASK_MAX);
-    if let Some(mask) = &number_mask {
-        if mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS {
-            f.add("numberMask", "fullNumber");
-        }
+    if let Some(mask) = &number_mask
+        && mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
+    {
+        f.add("numberMask", "fullNumber");
     }
     let scope = input.scope.unwrap_or(AccountScope::Household);
     if scope == AccountScope::Household && input.owner_member_id.is_some() {

@@ -1055,12 +1055,11 @@ impl App {
     /// Change-log visibility of a rule: private when its template touches a private account.
     fn legs_visibility(&self, legs: &[TemplateLegRow]) -> Result<Visibility, ApiError> {
         for l in legs {
-            if let Some(a) = &l.account_id {
-                if let Some(a) = self.store.account(a)? {
-                    if a.log_visibility() == Visibility::Private {
-                        return Ok(Visibility::Private);
-                    }
-                }
+            if let Some(a) = &l.account_id
+                && let Some(a) = self.store.account(a)?
+                && a.log_visibility() == Visibility::Private
+            {
+                return Ok(Visibility::Private);
             }
         }
         Ok(Visibility::Household)

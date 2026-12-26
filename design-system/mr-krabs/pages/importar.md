@@ -73,7 +73,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 
 ## Choosing a file
 
-- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`; in the browser, the dev path
+- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`, `.xls`; in the browser, the dev path
   prompt of `pages/settings.md`). Cancelling it does nothing.
 - Then `import_detect` runs with the progress block (below), and leads to one of:
 
@@ -119,8 +119,10 @@ The text says what is wrong and what to do; it never quotes the file (DEC-504 Q1
 | over 20,000 rows | El archivo tiene más de 20.000 filas. Exporta un período más corto. | The file has over 20,000 rows. Export a shorter period. |
 | damaged | El archivo está dañado y no se puede leer. Descárgalo de nuevo. | The file is damaged and can't be read. Download it again. |
 | password | El archivo tiene contraseña. Guarda una copia sin contraseña y elígela. | The file has a password. Save a copy without one and choose it. |
-| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV o XLSX. | The content doesn't match the file type. Download it again as CSV or XLSX. |
-| old Excel | Los archivos .xls no se pueden leer. Guárdalo como .xlsx. | .xls files can't be read. Save it as .xlsx. |
+| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV, XLSX o XLS. | The content doesn't match the file type. Download it again as CSV, XLSX or XLS. |
+| old Excel | El archivo es de una versión muy antigua de Excel. Ábrelo y guárdalo como .xlsx. | The file is from a very old version of Excel. Open it and save it as .xlsx. |
+| not a list | El archivo no parece una lista de movimientos. Revisa que sea el correcto. | The file doesn't look like a list of transactions. Check that it's the right one. |
+| no dates | No pudimos leer ninguna fecha. Revisa la columna y el formato de la fecha. | We couldn't read any date. Check the date column and its format. |
 | no rows | No encontramos movimientos en el archivo. | We found no transactions in the file. |
 | can't open | No se pudo abrir el archivo. Elige otro. | The file couldn't be opened. Choose another. |
 
@@ -227,17 +229,17 @@ come first in reading and tab order.
   una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas." (`TriangleAlert`, `warning`,
   `role="status"`). It does not block (DEC-509). For a saved format whose fields were changed, two radios: "Actualizar
   «{nombre}»" (preset) or "Guardar como otro".
-- **Vista previa**: "Archivo" shows the first 20 lines as they come, in `font-mono`, with their line numbers;
+- **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
   the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
   "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
-  category; a line that fails shows its reason (as Bad rows, below). While Fecha, Descripción or Montos has no column, "Archivo" still
+  category; a line that fails shows its reason (as Bad rows, below). While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
   follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
-  descripción y monto."; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
+  descripción y monto, y el formato de la fecha." *(DEC-541)*; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
   both axes.
 - **Preparar revisión** (primary) calls `import_stage`; the format is saved only once the review is ready, so a cancelled
   or refused reading leaves no format behind. "Actualizar «{nombre}»" sends the saved format's id with the changed columns, and a refused
   reading leaves that format as it was. Enter in a field presses it. A missing field gets "Elige una
-  columna." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
+  columna.", "Elige un formato." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
 
 ---
 
@@ -554,6 +556,7 @@ movimiento nuevo"; they are drawn here to place them.
 | both columns | tiene cargo y abono a la vez | it has both a charge and a credit |
 | formula | la fórmula no trae un resultado guardado | the formula has no saved result |
 | cuota | la cuota no se entiende | the installment can't be read |
+| other table | Esta fila parece ser de otra tabla. | This row seems to belong to another table. |
 
 ## The row menu
 
@@ -702,12 +705,13 @@ Strings already given in both languages above are not repeated.
 | not in file | No viene | Not in the file |
 | account | Cuenta | Account |
 | preview | Vista previa: Archivo / Resultado | Preview: File / Result |
-| no result yet | Elige las columnas de fecha, descripción y monto. | Choose the date, description and amount columns. |
+| no result yet | Elige las columnas de fecha, descripción y monto, y el formato de la fecha. | Choose the date, description and amount columns, and the date format. |
 | save format | Guardar este formato | Save this format |
 | name / scope | Nombre / Alcance | Name / Scope |
 | update format | Actualizar «{nombre}» | Update “{name}” |
 | save as other | Guardar como otro | Save as another |
 | pick column | Elige una columna. | Choose a column. |
+| pick date format | Elige un formato. | Choose a format. |
 | pick account | Elige una cuenta. | Choose an account. |
 | no accounts | Crea una cuenta para importar. | Create an account to import. |
 | review title | Revisar importación | Review import |

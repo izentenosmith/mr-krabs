@@ -28,7 +28,7 @@ default-members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/izentenosmith/mr-krabs"
 
@@ -40,6 +40,8 @@ mrk-import = { path = "crates/mrk-import" }
 mrk-ai = { path = "crates/mrk-ai" }
 mrk-sync = { path = "crates/mrk-sync" }
 mr-krabs-core = { path = "crates/mr-krabs-core" }
+# Synthetic files, for [dev-dependencies] only.
+mrk-fixtures = { path = "tools/fixtures" }
 
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -51,6 +53,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 thiserror = "2"
+# Bank files (docs/06). mrk-fixtures reads its own back with them too.
+calamine = "0.40"
+cfb = "0.17"
+encoding_rs = "0.8"
+sha2 = "0.10"
+# The version calamine uses, to count an XLSX's styles as it will read them.
+quick-xml = { version = "0.42", features = ["encoding"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 # Expressions a user writes in a rule: matching time is linear in the text, so none can hang.
 regex = "1"
 # Exact decimal FX rates (ADR-0003); std only: no serde, no float conversions used.
@@ -67,15 +77,13 @@ specta-serde = "=0.0.15"
 specta-typescript = "=0.0.15"
 
 # Test-only
-mrk-fixtures = { path = "tools/fixtures" }
 proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
-# mrk-fixtures only. The first two write XLSX files; the last two read them back independently.
+log = "0.4"
+# mrk-fixtures only: they write XLSX files.
 miniz_oxide = "0.9.1"
 crc32fast = "1.5"
-calamine = "0.40"
-zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

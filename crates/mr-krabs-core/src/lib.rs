@@ -18,6 +18,7 @@ mod import_control;
 pub mod import_enrich;
 mod import_mappings;
 pub mod import_match;
+mod import_read;
 mod import_workbook;
 mod imports;
 mod members;

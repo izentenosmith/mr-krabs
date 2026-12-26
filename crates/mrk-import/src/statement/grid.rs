@@ -1,0 +1,148 @@
+//! The lines of a file, whatever its format, and the limits on what they hold.
+
+use mrk_domain::recurring::Date;
+
+use super::{MAX_CELLS, MAX_ROWS, MAX_UNPACKED_BYTES, Refusal, Spent};
+
+/// Most columns, and most characters in a cell (N-533).
+pub(super) const MAX_COLUMNS: u32 = 256;
+const MAX_CELL_CHARS: usize = 100_000;
+/// Lines with something in them that may come before the first movement, on top of
+/// [`MAX_ROWS`]. Where the titles are isn't known yet while the lines are read.
+const MAX_LINES_ABOVE: u32 = 1_000;
+
+pub(super) enum Cell {
+    Text(Box<str>),
+    /// A spreadsheet's number, in digits: `-45990.5`.
+    Number(Box<str>),
+    /// A spreadsheet's date cell.
+    Date(Date),
+    /// A formula that nobody calculated, or whose result is an error.
+    NoResult,
+}
+
+impl Cell {
+    /// As text, without the spaces around it. A formula without a result has none.
+    pub(super) fn text(&self) -> String {
+        match self {
+            Self::Text(text) | Self::Number(text) => text.trim().to_owned(),
+            Self::Date(date) => date.to_string(),
+            Self::NoResult => String::new(),
+        }
+    }
+}
+
+pub(super) struct Line {
+    /// Counted from 1.
+    pub(super) number: u32,
+    /// Those that aren't empty, by column.
+    cells: Vec<(u32, Cell)>,
+}
+
+impl Grid {
+    /// How many columns its widest line has.
+    pub(super) fn width(&self) -> u32 {
+        self.lines.iter().map(Line::width).max().unwrap_or(0)
+    }
+
+    pub(super) fn line(&self, number: u32) -> Option<&Line> {
+        let index = self.lines.binary_search_by_key(&number, |l| l.number);
+        index.ok().map(|i| &self.lines[i])
+    }
+}
+
+impl Line {
+    pub(super) fn width(&self) -> u32 {
+        self.cells.last().map_or(0, |(column, _)| column + 1)
+    }
+
+    /// Its cells as text, up to its last one.
+    pub(super) fn texts(&self) -> Vec<String> {
+        let text = |column| self.cell(column).map(Cell::text).unwrap_or_default();
+        (0..self.width()).map(text).collect()
+    }
+
+    pub(super) fn cells(&self) -> impl Iterator<Item = (u32, &Cell)> {
+        self.cells.iter().map(|(column, cell)| (*column, cell))
+    }
+
+    pub(super) fn cell(&self, column: u32) -> Option<&Cell> {
+        let index = self.cells.binary_search_by_key(&column, |(at, _)| *at);
+        index.ok().map(|i| &self.cells[i].1)
+    }
+}
+
+/// The lines that aren't blank, in order.
+#[derive(Default)]
+pub(super) struct Grid {
+    pub(super) lines: Vec<Line>,
+}
+
+/// Takes cells in the file's order and stops at the first one over a limit.
+pub(super) struct Builder<'a> {
+    cells: Vec<(u32, u32, Cell)>,
+    lines: u32,
+    spent: &'a mut Spent,
+}
+
+impl<'a> Builder<'a> {
+    pub(super) fn new(spent: &'a mut Spent) -> Self {
+        Self {
+            cells: Vec::new(),
+            lines: 0,
+            spent,
+        }
+    }
+
+    /// `line` counts from 1 and `column` from 0. An empty cell is not kept.
+    pub(super) fn add(&mut self, line: u32, column: u32, cell: Cell) -> Result<(), Refusal> {
+        if let Cell::Text(text) | Cell::Number(text) = &cell {
+            // A blank one too: it was copied to get here.
+            self.spent.text_bytes += text.len() as u64;
+            if self.spent.text_bytes > MAX_UNPACKED_BYTES {
+                return Err(Refusal::TooLargeUnpacked);
+            }
+            if text.trim().is_empty() {
+                return Ok(());
+            }
+            if text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
+                return Err(Refusal::NotATable);
+            }
+        }
+        if column >= MAX_COLUMNS {
+            return Err(Refusal::NotATable);
+        }
+        self.spent.cells += 1;
+        if self.spent.cells > MAX_CELLS {
+            return Err(Refusal::NotATable);
+        }
+        if self.cells.last().is_none_or(|(last, ..)| *last != line) {
+            self.lines += 1;
+            if self.lines > MAX_ROWS + MAX_LINES_ABOVE {
+                return Err(Refusal::TooManyRows);
+            }
+        }
+        self.cells.push((line, column, cell));
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> Grid {
+        let mut cells = self.cells;
+        // Stable: of two cells in one place, the later one counts.
+        cells.sort_by_key(|(line, column, _)| (*line, *column));
+        let mut grid = Grid::default();
+        for (number, column, cell) in cells {
+            match grid.lines.last_mut() {
+                Some(line) if line.number == number => match line.cells.last_mut() {
+                    Some((last, same)) if *last == column => *same = cell,
+                    _ => line.cells.push((column, cell)),
+                },
+                _ => grid.lines.push(Line {
+                    number,
+                    cells: vec![(column, cell)],
+                }),
+            }
+        }
+        grid
+    }
+}

@@ -1,15 +1,162 @@
 //! Importing statements (M5): formats, the review, commit and undo.
-//! The contract only (REQ-500): each command answers `NOT_IMPLEMENTED` until its slice lands.
+//! The commands from `import_stage` on answer `NOT_IMPLEMENTED` until their slice lands (REQ-500).
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use mrk_domain::category::normalize_name;
+use mrk_import::statement::{CellIssue, Field, Head, IssueCode, MappingDraft, StatementRow};
+use mrk_money::Currency;
+use mrk_store::ImportProfileRow;
 
 use crate::api::{
-    ImportAccountSetInput, ImportBatchDto, ImportCategoryResolveInput, ImportCommitDto,
-    ImportDetectDto, ImportDetectInput, ImportPreviewDto, ImportPreviewInput, ImportProfileDto,
-    ImportProfileSaveInput, ImportRowDto, ImportRowsChangeDto, ImportRowsQuery,
-    ImportRowsShareInput, ImportRowsUpdateInput, ImportStageInput, ImportUndoDto, ImportUndoInput,
-    ImportUndoPreviewDto, Page, UnknownCategoryDto,
+    ColumnMapping, ImportAccountSetInput, ImportBatchDto, ImportCategoryResolveInput,
+    ImportCommitDto, ImportDetectDto, ImportDetectInput, ImportField, ImportIssueCode,
+    ImportIssueDto, ImportKind, ImportPreviewDto, ImportPreviewInput, ImportPreviewLineDto,
+    ImportPreviewRowDto, ImportProfileDto, ImportProfileSaveInput, ImportRowDto,
+    ImportRowsChangeDto, ImportRowsQuery, ImportRowsShareInput, ImportRowsUpdateInput,
+    ImportStageInput, ImportStep, ImportUndoDto, ImportUndoInput, ImportUndoPreviewDto, MoneyDto,
+    Page, UnknownCategoryDto,
 };
-use crate::support::command;
-use crate::{ApiError, App, ImportControl};
+use crate::import_read::{
+    ImportFile, check_mapping, draft_dto, draft_of, no_format, open_import_file, stored_mapping,
+};
+use crate::support::{Fields, check_id, command, field_error, from_wire};
+use crate::{ApiError, App, ErrorCode, ImportControl, ImportRun};
+
+/// How many lines the preview shows after the titles (DEC-534).
+const PREVIEW_LINES: u32 = 20;
+
+/// The last import with each format, by its id.
+type Uses = HashMap<String, Use>;
+
+struct Use {
+    /// The more recent, the higher.
+    order: usize,
+    /// While it is live and not archived.
+    account_id: Option<String>,
+}
+
+impl App {
+    fn household_currency(&self) -> Result<Currency, ApiError> {
+        built_in(&self.household_row()?.base_currency_code)
+    }
+
+    fn last_uses(&self) -> Result<Uses, ApiError> {
+        let accounts = self.store.accounts()?;
+        let is_open = |id: &String| accounts.iter().any(|a| a.id == *id && !a.is_archived);
+        let uses = self.store.import_profile_uses()?.into_iter().enumerate();
+        // The oldest come first, so the last one stays.
+        Ok(uses
+            .map(|(order, used)| {
+                let account_id = used.account_id.filter(is_open);
+                (used.profile_id, Use { order, account_id })
+            })
+            .collect())
+    }
+
+    /// The saved formats this file is in, the last one used first and the unused by name.
+    fn formats_that_fit(
+        &self,
+        file: &ImportFile,
+        run: &ImportRun,
+    ) -> Result<Vec<ImportProfileDto>, ApiError> {
+        let used = self.last_uses()?;
+        let mut rows = self.store.import_profiles()?;
+        rows.sort_by_cached_key(|p| {
+            let last = used.get(&p.id).map(|u| u.order);
+            (Reverse(last), normalize_name(&p.name))
+        });
+        let mut fits = Vec::new();
+        for row in &rows {
+            // Each may read another sheet of the file.
+            run.advance(0)?;
+            let mapping = file.recognise(row);
+            fits.extend(mapping.and_then(|m| profile_dto(row, Some(m), &used)));
+        }
+        Ok(fits)
+    }
+}
+
+fn built_in(code: &str) -> Result<Currency, ApiError> {
+    Currency::built_in(code).ok_or_else(|| ApiError::internal("a stored currency is unknown"))
+}
+
+/// `None` for one that this version can't read (its columns are missing).
+fn profile_dto(
+    row: &ImportProfileRow,
+    mapping: Option<ColumnMapping>,
+    used: &Uses,
+) -> Option<ImportProfileDto> {
+    let kind = match row.parser_kind.as_str() {
+        "mapping" if mapping.is_some() => ImportKind::Statement,
+        "workbook" => ImportKind::Workbook,
+        _ => return None,
+    };
+    Some(ImportProfileDto {
+        id: row.id.clone(),
+        name: row.name.clone(),
+        scope: from_wire(&row.scope).ok()?,
+        kind,
+        mapping,
+        last_account_id: used.get(&row.id).and_then(|u| u.account_id.clone()),
+    })
+}
+
+fn preview_of(
+    file: &ImportFile,
+    mapping: &MappingDraft,
+    currency: Currency,
+) -> Result<Head, ApiError> {
+    let last = mapping.header_row.saturating_add(PREVIEW_LINES);
+    file.head(mapping, currency, last)
+}
+
+fn preview_dto(head: Head) -> ImportPreviewDto {
+    let line = |(line, cells)| ImportPreviewLineDto { line, cells };
+    ImportPreviewDto {
+        columns: head.titles,
+        lines: head.lines.into_iter().map(line).collect(),
+        rows: head.rows.into_iter().map(preview_row_dto).collect(),
+    }
+}
+
+fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
+    ImportPreviewRowDto {
+        line: row.line,
+        date: row.date.map(|d| d.to_string()),
+        description: row.description,
+        amount: row.amount.map(MoneyDto::from_money),
+        category: row.category,
+        issues: row.issues.into_iter().map(issue_dto).collect(),
+        is_skipped: row.is_skipped,
+    }
+}
+
+fn issue_dto(issue: CellIssue) -> ImportIssueDto {
+    ImportIssueDto {
+        code: match issue.code {
+            IssueCode::DateUnreadable => ImportIssueCode::DateUnreadable,
+            IssueCode::DateMissing => ImportIssueCode::DateMissing,
+            IssueCode::AmountUnreadable => ImportIssueCode::AmountUnreadable,
+            IssueCode::AmountMissing => ImportIssueCode::AmountMissing,
+            IssueCode::BothAmounts => ImportIssueCode::BothAmounts,
+            IssueCode::FormulaNoResult => ImportIssueCode::FormulaNoResult,
+            IssueCode::InstallmentUnreadable => ImportIssueCode::InstallmentUnreadable,
+            IssueCode::OtherTable => ImportIssueCode::OtherTable,
+        },
+        field: match issue.field {
+            Field::Date => ImportField::Date,
+            Field::Description => ImportField::Description,
+            Field::Amount => ImportField::Amount,
+            Field::Installment => ImportField::Installment,
+            Field::Category => ImportField::Category,
+        },
+        cell: issue.cell,
+        is_charge: issue.is_charge,
+        is_corrected: false,
+    }
+}
 
 impl App {
     /// The progress and cancel of this app's imports, for the shells to keep beside it: they
@@ -19,40 +166,138 @@ impl App {
     }
 
     /// Reads a file and says what it is, without keeping anything.
-    pub fn import_detect(&self, _input: ImportDetectInput) -> Result<ImportDetectDto, ApiError> {
+    pub fn import_detect(&self, input: ImportDetectInput) -> Result<ImportDetectDto, ApiError> {
         command("import_detect", || {
-            Err(ApiError::not_implemented("import_detect"))
+            let run = self.imports.begin(ImportStep::Reading, None);
+            let detected = self.detect(&input.path, &run);
+            // Before any reason: a cancel that was accepted ends as one.
+            run.finish()?;
+            detected
+        })
+    }
+
+    fn detect(&self, path: &str, run: &ImportRun) -> Result<ImportDetectDto, ApiError> {
+        let file = open_import_file(path)?;
+        run.advance(0)?;
+        // Without a date anywhere, no columns would give a row.
+        let suggested = file.suggest().filter(|s| s.date.is_some());
+        let mapping = suggested.ok_or_else(|| file.without_dates())?;
+        let currency = self.household_currency()?;
+        let preview = preview_dto(preview_of(&file, &mapping, currency)?);
+        let profiles = self.formats_that_fit(&file, run)?;
+        let open_batch_id = self.store.open_import_of(file.sha256())?;
+        Ok(ImportDetectDto {
+            file_name: file.file_name().to_owned(),
+            kind: ImportKind::Statement,
+            format: file.format(),
+            sheets: file.sheets().to_vec(),
+            mapping: Some(draft_dto(file.format(), mapping)),
+            preview,
+            profiles,
+            year: None,
+            open_batch_id,
         })
     }
 
     /// Reads the file again with a changed mapping.
-    pub fn import_preview(&self, _input: ImportPreviewInput) -> Result<ImportPreviewDto, ApiError> {
+    pub fn import_preview(&self, input: ImportPreviewInput) -> Result<ImportPreviewDto, ApiError> {
         command("import_preview", || {
-            Err(ApiError::not_implemented("import_preview"))
+            let file = open_import_file(&input.path)?;
+            if file.format() != input.mapping.format {
+                let message = "the file has another format";
+                let field = "mapping.format";
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    field,
+                    "notAllowed",
+                    message,
+                ));
+            }
+            let currency = match &input.account_id {
+                None => self.household_currency()?,
+                Some(id) => {
+                    check_id(id)?;
+                    let account = self.store.account(id)?;
+                    let account = account.ok_or_else(|| {
+                        ApiError::new(ErrorCode::NotFound, format!("no account {id}"))
+                    })?;
+                    built_in(&account.currency_code)?
+                }
+            };
+            let head = preview_of(&file, &draft_of(&input.mapping), currency)?;
+            Ok(preview_dto(head))
         })
     }
 
     /// The saved formats, by name.
     pub fn import_profile_list(&self) -> Result<Vec<ImportProfileDto>, ApiError> {
         command("import_profile_list", || {
-            Err(ApiError::not_implemented("import_profile_list"))
+            let used = self.last_uses()?;
+            let mut rows = self.store.import_profiles()?;
+            rows.sort_by_cached_key(|p| normalize_name(&p.name));
+            Ok(rows
+                .iter()
+                .filter_map(|p| profile_dto(p, stored_mapping(p), &used))
+                .collect())
         })
     }
 
     /// Creates or edits a saved format.
     pub fn import_profile_save(
         &mut self,
-        _input: ImportProfileSaveInput,
+        input: ImportProfileSaveInput,
     ) -> Result<ImportProfileDto, ApiError> {
         command("import_profile_save", || {
-            Err(ApiError::not_implemented("import_profile_save"))
+            let used = self.last_uses()?;
+            let saved = match &input.id {
+                Some(id) => {
+                    let saved = self.live_profile(id)?;
+                    // A later version of the app may have saved it: it isn't listed or changed.
+                    if profile_dto(&saved, stored_mapping(&saved), &used).is_none() {
+                        return Err(no_format(id));
+                    }
+                    Some(saved)
+                }
+                None => None,
+            };
+            let mut f = Fields::default();
+            let is_new = saved.is_none();
+            if input.mapping.is_some() && saved.as_ref().is_some_and(|p| p.parser_kind != "mapping")
+            {
+                f.add("mapping", "notAllowed");
+            }
+            let mut row = self.new_profile(&mut f, saved, &input.name, input.scope)?;
+            match (&input.mapping, &input.path) {
+                (None, path) if input.id.is_none() || path.is_some() => {
+                    f.add("mapping", "required")
+                }
+                (Some(_), None) => f.add("path", "required"),
+                _ => {}
+            }
+            if let Some(mapping) = &input.mapping {
+                check_mapping(&mut f, mapping);
+            }
+            f.finish()?;
+            if let Some((mapping, path)) = input.mapping.as_ref().zip(input.path.as_ref()) {
+                row = open_import_file(path)?.with_columns(row, mapping)?;
+            }
+            // Before writing: one that can't be read back is not kept.
+            let dto = profile_dto(&row, stored_mapping(&row), &used)
+                .ok_or_else(|| ApiError::internal("a format that can't be read back"))?;
+            self.store.write(|w| match is_new {
+                true => w.insert_import_profile(&row),
+                false => w.update_import_profile(&row),
+            })?;
+            Ok(dto)
         })
     }
 
     /// Deletes a saved format; its imports stay.
-    pub fn import_profile_delete(&mut self, _id: String) -> Result<(), ApiError> {
+    pub fn import_profile_delete(&mut self, id: String) -> Result<(), ApiError> {
         command("import_profile_delete", || {
-            Err(ApiError::not_implemented("import_profile_delete"))
+            let row = self.live_profile(&id)?;
+            self.store.write(|w| w.delete_import_profile(&row))?;
+            Ok(())
         })
     }
 
