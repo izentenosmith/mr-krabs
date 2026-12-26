@@ -76,7 +76,25 @@ pub struct PdfOptions {
 impl PdfOptions {
     /// Whether the movement at `index` can be read into a sum.
     fn counts(&self, index: usize) -> bool {
-        self.without != Some(index) && self.spoiled != Some((index, Spoiled::Amount))
+        let has_no_amount = [Spoiled::Amount, Spoiled::OnlyText]
+            .iter()
+            .any(|spoiled| self.spoils(index, *spoiled));
+        self.without != Some(index) && !has_no_amount
+    }
+
+    fn spoils(&self, index: usize, what: Spoiled) -> bool {
+        self.spoiled == Some((index, what))
+    }
+
+    /// Leaves only the description of a movement spoiled that way.
+    fn spoil_line(&self, index: usize, text: &str, parts: &mut Vec<(i64, String)>) {
+        if self.spoils(index, Spoiled::OnlyText) {
+            parts.retain(|(_, part)| part == text);
+        }
+    }
+
+    fn draws_date(&self, index: usize) -> bool {
+        !self.spoils(index, Spoiled::NoDate) && !self.spoils(index, Spoiled::OnlyText)
     }
 }
 
@@ -86,6 +104,8 @@ pub enum Spoiled {
     Amount,
     /// Its date is not drawn.
     NoDate,
+    /// Nothing but its description is drawn.
+    OnlyText,
 }
 
 /// What no statement needs, for the limits.
@@ -286,7 +306,7 @@ fn full(date: Date) -> String {
 
 /// `text`, spoiled when it is what `options` spoils in the movement at `index`.
 fn printed(options: &PdfOptions, index: usize, what: Spoiled, text: String) -> String {
-    if options.spoiled != Some((index, what)) {
+    if !options.spoils(index, what) {
         return text;
     }
     let first_digit = text.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
@@ -303,28 +323,27 @@ fn expected(
     balance_minor: Option<i64>,
     installment: Option<Installment>,
 ) -> ExpectedRow {
-    let issue = match options.spoiled {
-        Some((at, spoiled)) if at == index => Some(match spoiled {
-            Spoiled::Date => RowIssue::DateUnreadable,
-            Spoiled::NoDate => RowIssue::DateMissing,
-            Spoiled::Amount => RowIssue::AmountUnreadable,
-        }),
-        _ => None,
+    let issues = match options.spoiled {
+        Some((at, spoiled)) if at == index => match spoiled {
+            Spoiled::Date => vec![RowIssue::DateUnreadable],
+            Spoiled::NoDate => vec![RowIssue::DateMissing],
+            Spoiled::Amount => vec![RowIssue::AmountUnreadable],
+            Spoiled::OnlyText => vec![RowIssue::DateMissing, RowIssue::AmountMissing],
+        },
+        _ => Vec::new(),
     };
-    let has_date = !matches!(
-        issue,
-        Some(RowIssue::DateUnreadable | RowIssue::DateMissing)
-    );
+    let is_whole = !options.spoils(index, Spoiled::OnlyText);
+    let has_date = options.draws_date(index) && !options.spoils(index, Spoiled::Date);
     ExpectedRow {
         row: u32::try_from(row).expect("few rows"),
         date: has_date.then_some(date),
         text: text.into(),
-        amount_minor: (issue != Some(RowIssue::AmountUnreadable)).then_some(amount),
+        amount_minor: options.counts(index).then_some(amount),
         currency: Currency::CLP,
-        balance_minor,
-        installment,
+        balance_minor: balance_minor.filter(|_| is_whole),
+        installment: installment.filter(|_| is_whole),
         category: None,
-        issues: issue.into_iter().collect(),
+        issues,
         is_skipped: false,
         case: None,
     }
@@ -541,7 +560,7 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
         }
         if is_drawn(index) {
             let mut parts = Vec::new();
-            if options.spoiled != Some((index, Spoiled::NoDate)) {
+            if options.draws_date(index) {
                 let date = printed(options, index, Spoiled::Date, day_month(date));
                 parts.push((at.date * POINT, date));
             }
@@ -561,6 +580,7 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
             if is_last {
                 parts.push(ending(at.balance, &pesos(balance)));
             }
+            options.spoil_line(index, &movement.text, &mut parts);
             let page = pages.last_mut().expect("a page");
             page.exact(parts);
             let what = (date, movement.text.as_str(), movement.amount);
@@ -920,7 +940,7 @@ fn first_card(
         if !line.place.is_empty() {
             parts.push((40 * POINT, line.place.to_owned()));
         }
-        if options.spoiled != Some((*index, Spoiled::NoDate)) {
+        if options.draws_date(*index) {
             let date = full(start + line.day.days());
             parts.push((111 * POINT, printed(options, *index, Spoiled::Date, date)));
         }
@@ -946,6 +966,7 @@ fn first_card(
             let amount = printed(options, *index, Spoiled::Amount, amount);
             parts.push(ending(600, amount));
         }
+        options.spoil_line(*index, line.text, &mut parts);
         let page = if *index < 4 { &mut first } else { &mut second };
         page.exact(parts);
     }
@@ -1016,7 +1037,7 @@ fn second_card(
         }
         // The description starts where the date ends, with no space.
         let date = full(start + line.day.days());
-        if options.spoiled != Some((index, Spoiled::NoDate)) {
+        if options.draws_date(index) {
             let date = printed(options, index, Spoiled::Date, date.clone());
             parts.push((99 * POINT, date));
         }
@@ -1036,6 +1057,7 @@ fn second_card(
         parts.push((505 * POINT, format!("{number}/{of}")));
         let amount = printed(options, index, Spoiled::Amount, pesos(line.month));
         parts.push((ending_at(572 * POINT, &amount), amount));
+        options.spoil_line(index, line.text, &mut parts);
         page.exact(parts);
     };
     let holder = |page: &mut Page| page.line(&[(50, "************0000 - TITULAR FICTICIO")]);
