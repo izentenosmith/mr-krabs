@@ -65,6 +65,11 @@ For a file that no saved format recognises, the reader suggests the date, descri
 - **Date:** the column titled `Fecha` or `Date` when it has something in it; otherwise the one with the most dates.
 - **Titles:** the ones with the most movements below them, so a summary with its own titles and a date doesn't take their place. A line with an amount and nothing over the dates counts too, once there is a date above it, for files that write the date once a day. The line right below the titles is their second line, and then it is the one used, unless it has nothing over the dates *(DEC-546)*. The same titles again, as in another page, count together, and the first of them are used, so a first section whose dates can't be read shows as bad rows. With other titles, its rows arrive skipped instead, still visible.
 
+What a saved format keeps and recognises:
+
+- **Titles that can be saved:** something over the dates, the description and the amount. Without one over the description or the amount, a line of three or more texts will do, none of them an amount or a date. A shorter one may be a heading with an account's number, which must not be kept, or shared with "Hogar".
+- **A column without a title:** the next file is recognised by the same titles in the same places, with that column still untitled. A file without that column isn't, and neither is one where it got a title, since it may hold something else now: the user chooses the columns again. With cargo and abono, a month may have only one of them.
+
 How the lines around the movements are read, with a saved format too *(DEC-541, DEC-543)*:
 
 - **Another table below the titles:** a line of three or more texts without an amount or a date is taken as the titles of another table. Every row after it is bad, "Esta fila parece ser de otra tabla.", and its amount and balance aren't read, until the file's own titles come again. These rows never arrive skipped, and with any of them the closing balance is empty. With nothing over the dates and right below the file's titles, that line is their second line instead.

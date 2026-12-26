@@ -421,6 +421,112 @@ fn ac14_a_heading_is_not_suggested_as_titles() {
     assert!(titled.locate(&mapping, &titles, &mut spent).is_none());
 }
 
+const ONE_MONTH: &str = "13/12/2026;Tienda Ficticia;-10;90\n14/12/2026;Cine Ficticio;-20;70\n";
+const NEXT_MONTH: &str = "13/01/2027;Tienda Ficticia;-30;40\n14/01/2027;Sueldo;60;100\n";
+
+fn file_of(titles: &str, movements: &str) -> SourceFile {
+    let csv = format!("{titles}\n{movements}");
+    open_bytes(csv.as_bytes(), "csv", &mut Spent::default()).unwrap()
+}
+
+/// The suggestion for `file`, with its description and amount in these columns.
+fn with_columns(file: &SourceFile, description: u32, amount: u32) -> Mapping {
+    let charges = ChargeSign::Negative;
+    let draft = MappingDraft {
+        description: Some(description),
+        ..file.suggest().unwrap()
+    };
+    let amount = AmountColumns::Single {
+        column: amount,
+        charges,
+    };
+    answered(draft, amount, DateFormat::DayMonthYear).unwrap()
+}
+
+fn misfit_of(file: &SourceFile, mapping: &Mapping) -> Option<Misfit> {
+    file.misfit(mapping, &mut Spent::default()).unwrap()
+}
+
+/// Whether a file in `mapping`, with the titles of `first`, is recognised in `next`.
+fn is_recognised(first: &SourceFile, mapping: &Mapping, next: &SourceFile) -> bool {
+    let spent = &mut Spent::default();
+    let titles = first.titles(mapping, spent).unwrap();
+    next.locate(mapping, &titles, spent).is_some()
+}
+
+#[test]
+fn ac30_what_is_suggested_can_be_saved_and_is_recognised() {
+    for (titles, amount) in [
+        ("Fecha;Descripción;Monto;Saldo", 2),
+        ("Fecha;;Monto;Saldo", 2),
+        ("Fecha;Descripción;;Saldo", 2),
+        ("Fecha;Descripción;Saldo", 3),
+        ("Día;Lugar;Plata", 2),
+        ("Día;Lugar;Plata", 3),
+    ] {
+        let file = file_of(titles, ONE_MONTH);
+        let mapping = with_columns(&file, 1, amount);
+        assert_eq!(mapping.header_row, 1, "{titles}");
+        assert_eq!(misfit_of(&file, &mapping), None, "{titles} {amount}");
+        let next = file_of(titles, NEXT_MONTH);
+        assert!(is_recognised(&file, &mapping, &next), "{titles} {amount}");
+    }
+}
+
+#[test]
+fn ac30_a_heading_or_a_movement_is_not_saved_as_titles() {
+    // Fewer than three titles may be a heading, with an account's number.
+    for heading in ["Banco Ficticio;000-1", "Fecha;;Monto"] {
+        let file = file_of(heading, ONE_MONTH);
+        let mapping = Mapping {
+            header_row: 1,
+            ..with_columns(&file, 1, 2)
+        };
+        assert_eq!(
+            misfit_of(&file, &mapping),
+            Some(Misfit::HeaderRow),
+            "{heading}"
+        );
+    }
+    // A movement without an amount, whose date can't be read.
+    let file = file_of("03-nov-2026;Tienda Ficticia;;90", ONE_MONTH);
+    let mapping = Mapping {
+        header_row: 1,
+        ..with_columns(&file, 1, 2)
+    };
+    assert_eq!(misfit_of(&file, &mapping), Some(Misfit::HeaderRow));
+    // Three texts above movements without titles are still a heading when the user says so.
+    let file = file_of("Banco Ficticio;Cuenta;;Pesos", ONE_MONTH);
+    let untitled = Mapping {
+        header_row: 0,
+        ..with_columns(&file, 1, 2)
+    };
+    assert_eq!(misfit_of(&file, &untitled), None);
+}
+
+#[test]
+fn ac27_a_file_without_a_column_of_the_format_is_not_recognised() {
+    let titles = "Fecha;Descripción;Saldo";
+    let file = file_of(titles, ONE_MONTH);
+    let mapping = with_columns(&file, 1, 3);
+    let narrower = file_of(titles, "13/01/2027;Tienda Ficticia;90\n");
+    assert!(!is_recognised(&file, &mapping, &narrower));
+    // With cargo and abono, a month may have only one of them.
+    let two = Mapping {
+        amount: AmountColumns::DebitCredit {
+            debit: 3,
+            credit: 4,
+        },
+        ..mapping.clone()
+    };
+    let only_charges = file_of(titles, "13/01/2027;Tienda Ficticia;90;10\n");
+    assert!(is_recognised(&file, &two, &only_charges));
+    assert!(!is_recognised(&file, &two, &narrower));
+    // A title over it makes it another format: it may hold something else now.
+    let titled = file_of("Fecha;Descripción;Saldo;Monto", NEXT_MONTH);
+    assert!(!is_recognised(&file, &mapping, &titled));
+}
+
 #[test]
 fn ac30_a_movement_is_never_taken_for_titles() {
     let says =

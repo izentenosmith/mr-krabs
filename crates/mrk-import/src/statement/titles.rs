@@ -69,7 +69,7 @@ impl Titles {
 }
 
 /// The line with these titles, whatever their case, accents and spaces; 0 when they are none and
-/// neither has this file.
+/// neither has this file. None when it lacks a column to read, which may have had no title.
 pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) -> Option<u32> {
     if wanted.iter().all(Option::is_none) {
         let is_as_wide = usize::try_from(grid.width()).ok()? == wanted.len();
@@ -78,6 +78,14 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
             ..mapping.clone()
         };
         return (is_as_wide && has_titles_where_it_says(grid, &untitled)).then_some(0);
+    }
+    let ([date, description, amount], credit) = mapping.required_columns();
+    let amount = credit.map_or(amount, |credit| credit.min(amount));
+    if [date, description, amount]
+        .iter()
+        .any(|c| *c >= grid.width())
+    {
+        return None;
     }
     let wanted = Titles::of(wanted);
     let is_it = |line: &&Line| wanted.are_in(line);
@@ -147,7 +155,10 @@ fn are_titles(line: &Line, mapping: &Mapping) -> bool {
 fn has_titles_where_it_says(grid: &Grid, mapping: &Mapping) -> bool {
     if mapping.header_row > 0 {
         let line = grid.line(mapping.header_row);
-        return line.is_some_and(|line| are_titles(line, mapping));
+        // A column may have no title, in a line that would be suggested as titles.
+        let is_it =
+            |line| are_titles(line, mapping) || suggest::is_like_titles(line, Some(mapping.date));
+        return line.is_some_and(is_it);
     }
     let first = grid.lines.iter().position(|l| is_movement(l, mapping));
     first.is_some_and(|first| {
