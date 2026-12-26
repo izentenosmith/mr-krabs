@@ -170,7 +170,16 @@ impl App {
         batch: &ImportBatchRow,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {
-        let mut warnings = Vec::new();
+        let mut warnings: Vec<_> = self.workbook_months(rows)?.into_iter().collect();
+        if let Some(account_id) = &batch.account_id {
+            warnings.extend(self.before_opening_balance(account_id, rows)?);
+            warnings.extend(self.archived_accounts(account_id, rows)?);
+        }
+        Ok(warnings)
+    }
+
+    /// Months of the file that a workbook already brought.
+    fn workbook_months(&self, rows: &[Shown<'_>]) -> Result<Option<ImportWarningDto>, ApiError> {
         let of_file: BTreeSet<&str> = rows
             .iter()
             .filter(|s| !s.row.is_set_aside)
@@ -178,37 +187,46 @@ impl App {
             .collect();
         let mut months = self.store.imported_workbook_months()?;
         months.retain(|m| of_file.contains(m.as_str()));
-        if !months.is_empty() {
-            warnings.push(ImportWarningDto {
-                months,
-                ..warning(ImportWarningCode::WorkbookMonths)
-            });
-        }
-        let Some(account_id) = &batch.account_id else {
-            return Ok(warnings);
-        };
+        Ok((!months.is_empty()).then(|| ImportWarningDto {
+            months,
+            ..warning(ImportWarningCode::WorkbookMonths)
+        }))
+    }
+
+    /// New rows from before the account's opening balance, which may already count them.
+    fn before_opening_balance(
+        &self,
+        account_id: &str,
+        rows: &[Shown<'_>],
+    ) -> Result<Option<ImportWarningDto>, ApiError> {
         let opening = self.store.opening_balance_entry(account_id)?;
-        if let Some(opening) = opening.filter(|e| !e.deleted) {
-            let is_before = |s: &&Shown<'_>| {
-                let date = s.row.txn_date.as_ref();
-                s.is_new() && date.is_some_and(|d| *d < opening.entry_date)
-            };
-            let row_ids: Vec<String> = rows
-                .iter()
-                .filter(is_before)
-                .map(|s| s.row.id.clone())
-                .collect();
-            if !row_ids.is_empty() {
-                warnings.push(ImportWarningDto {
-                    row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
-                    row_ids,
-                    account_ids: vec![account_id.clone()],
-                    date: Some(opening.entry_date),
-                    ..warning(ImportWarningCode::BeforeOpeningBalance)
-                });
-            }
+        let Some(opening) = opening.filter(|e| !e.deleted) else {
+            return Ok(None);
+        };
+        let is_before = |s: &&Shown<'_>| {
+            let date = s.row.txn_date.as_ref();
+            s.is_new() && date.is_some_and(|d| *d < opening.entry_date)
+        };
+        let early = rows.iter().filter(is_before);
+        let row_ids: Vec<String> = early.map(|s| s.row.id.clone()).collect();
+        if row_ids.is_empty() {
+            return Ok(None);
         }
-        // The review's own, and those of its transfers.
+        Ok(Some(ImportWarningDto {
+            row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
+            row_ids,
+            account_ids: vec![account_id.to_owned()],
+            date: Some(opening.entry_date),
+            ..warning(ImportWarningCode::BeforeOpeningBalance)
+        }))
+    }
+
+    /// The review's account and those of its transfers, when archived.
+    fn archived_accounts(
+        &self,
+        account_id: &str,
+        rows: &[Shown<'_>],
+    ) -> Result<Option<ImportWarningDto>, ApiError> {
         let mut used: BTreeSet<&str> = rows
             .iter()
             .filter(|s| s.is_written())
@@ -221,13 +239,10 @@ impl App {
             .filter(|a| a.is_archived && used.contains(a.id.as_str()))
             .map(|a| a.id)
             .collect();
-        if !account_ids.is_empty() {
-            warnings.push(ImportWarningDto {
-                account_ids,
-                ..warning(ImportWarningCode::AccountArchived)
-            });
-        }
-        Ok(warnings)
+        Ok((!account_ids.is_empty()).then(|| ImportWarningDto {
+            account_ids,
+            ..warning(ImportWarningCode::AccountArchived)
+        }))
     }
 
     fn context(&self, batch: &ImportBatchRow, rows: &[ImportRowRow]) -> Result<Context, ApiError> {
