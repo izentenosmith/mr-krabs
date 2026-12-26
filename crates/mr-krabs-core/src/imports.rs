@@ -78,7 +78,7 @@ impl App {
     }
 }
 
-fn built_in(code: &str) -> Result<Currency, ApiError> {
+pub(crate) fn built_in(code: &str) -> Result<Currency, ApiError> {
     Currency::built_in(code).ok_or_else(|| ApiError::internal("a stored currency is unknown"))
 }
 
@@ -133,7 +133,7 @@ fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
     }
 }
 
-fn issue_dto(issue: CellIssue) -> ImportIssueDto {
+pub(crate) fn issue_dto(issue: CellIssue) -> ImportIssueDto {
     ImportIssueDto {
         code: match issue.code {
             IssueCode::DateUnreadable => ImportIssueCode::DateUnreadable,
@@ -302,10 +302,8 @@ impl App {
     }
 
     /// Reads a statement into a review.
-    pub fn import_stage(&mut self, _input: ImportStageInput) -> Result<ImportBatchDto, ApiError> {
-        command("import_stage", || {
-            Err(ApiError::not_implemented("import_stage"))
-        })
+    pub fn import_stage(&mut self, input: ImportStageInput) -> Result<ImportBatchDto, ApiError> {
+        command("import_stage", || self.stage(&input))
     }
 
     /// Open reviews first, then the history, newest first.
@@ -316,10 +314,8 @@ impl App {
     }
 
     /// One import, with its warnings and closing balance.
-    pub fn import_get(&self, _id: String) -> Result<ImportBatchDto, ApiError> {
-        command("import_get", || {
-            Err(ApiError::not_implemented("import_get"))
-        })
+    pub fn import_get(&self, id: String) -> Result<ImportBatchDto, ApiError> {
+        command("import_get", || self.import_batch_dto(&id))
     }
 
     /// Changes a review's account and prepares its rows again.
@@ -333,10 +329,8 @@ impl App {
     }
 
     /// A page of a review's rows.
-    pub fn import_rows(&self, _query: ImportRowsQuery) -> Result<Page<ImportRowDto>, ApiError> {
-        command("import_rows", || {
-            Err(ApiError::not_implemented("import_rows"))
-        })
+    pub fn import_rows(&self, query: ImportRowsQuery) -> Result<Page<ImportRowDto>, ApiError> {
+        command("import_rows", || self.review_page(&query))
     }
 
     /// Changes rows of a review.

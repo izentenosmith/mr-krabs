@@ -30,7 +30,6 @@ use crate::support::{Fields, check_id, field_error, new_id, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 /// A format chosen for a file and checked against it, not kept yet.
-#[cfg_attr(not(test), expect(dead_code, reason = "`import_stage` is next"))]
 pub(crate) struct ReadFormat {
     /// As stored, or as it will be.
     row: ImportProfileRow,
@@ -230,7 +229,6 @@ impl ImportFile {
 
     /// Reads every row, telling `run` how many there are so far: a cancel ends it with
     /// `IMPORT_CANCELLED`. The caller begins the run and moves it on.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`import_stage` is next"))]
     pub(crate) fn read(
         &self,
         format: &ReadFormat,
@@ -306,7 +304,6 @@ impl App {
     }
 
     /// A saved format, a saved one with other columns, or a new one, checked against the file.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`import_stage` is next"))]
     pub(crate) fn import_format(
         &self,
         file: &ImportFile,
@@ -357,7 +354,6 @@ impl App {
     }
 
     /// Keeps a new or changed format inside the caller's transaction, and gives its id.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`import_stage` is next"))]
     pub(crate) fn keep_import_format(
         w: &Write<'_>,
         format: &ReadFormat,

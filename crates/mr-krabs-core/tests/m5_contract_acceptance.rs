@@ -97,14 +97,17 @@ fn repo_file(path: &str) -> String {
 /// The commands that answer without the app: they read and stop a running import.
 const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
-/// The commands whose slice has landed: `m5_reader_acceptance.rs` and `rules_commands.rs` prove
-/// what they do.
-const BUILT: [&str; 18] = [
+/// The commands whose slice has landed: `m5_reader_acceptance.rs`, `m5_staging_acceptance.rs` and
+/// `rules_commands.rs` prove what they do.
+const BUILT: [&str; 21] = [
     "import_detect",
     "import_preview",
     "import_profile_list",
     "import_profile_save",
     "import_profile_delete",
+    "import_stage",
+    "import_get",
+    "import_rows",
     "rule_list",
     "rule_save",
     "rule_move",
@@ -358,7 +361,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         }
     }
     // A card statement in a workbook sheet is an accepted shape: past validation, it reaches the
-    // stub, or the file that isn't there.
+    // stub, or the file or account that isn't there.
     let with = |name: &str, pointer: &str, value: Value| {
         let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         *args.pointer_mut(pointer).unwrap() = value;
@@ -377,7 +380,8 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ),
         (
             "import_stage",
-            json!({ "input": { "path": "/nonexistent/nov.csv", "accountId": "a",
+            json!({ "input": { "path": "/nonexistent/nov.csv",
+            "accountId": "00000000-0000-7000-8000-0000000000ff",
             "profile": { "type": "saved", "id": "p" } } }),
         ),
         (
@@ -394,6 +398,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         let r = dispatch(&mut app, name, args);
         let stub_or_file = match name {
             "import_preview" => ErrorCode::ImportParse,
+            "import_stage" => ErrorCode::NotFound,
             _ => ErrorCode::NotImplemented,
         };
         assert_eq!(code(&r), Some(stub_or_file), "{name}: {r:?}");
