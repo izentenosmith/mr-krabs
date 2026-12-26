@@ -935,6 +935,8 @@ fn info_log(f: impl FnOnce() + Send) -> String {
         let buf = Buf::default();
         let writer = buf.clone();
         let subscriber = tracing_subscriber::fmt()
+            // A time's digits can look like an amount.
+            .without_time()
             .with_max_level(tracing::Level::INFO)
             .with_ansi(false)
             .with_thread_names(true)
