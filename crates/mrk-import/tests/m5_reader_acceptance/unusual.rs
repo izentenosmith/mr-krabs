@@ -462,7 +462,7 @@ fn ac30_what_is_suggested_can_be_saved_and_is_recognised() {
         ("Fecha;Descripción;;Saldo", 2),
         ("Fecha;Descripción;Saldo", 3),
         ("Día;Lugar;Plata", 2),
-        ("Día;Lugar;Plata", 3),
+        ("Fecha operación;Lugar;Saldo", 3),
     ] {
         let file = file_of(titles, ONE_MONTH);
         let mapping = with_columns(&file, 1, amount);
@@ -488,13 +488,25 @@ fn ac30_a_heading_or_a_movement_is_not_saved_as_titles() {
             "{heading}"
         );
     }
-    // A movement without an amount, whose date can't be read.
-    let file = file_of("03-nov-2026;Tienda Ficticia;;90", ONE_MONTH);
-    let mapping = Mapping {
-        header_row: 1,
-        ..with_columns(&file, 1, 2)
-    };
-    assert_eq!(misfit_of(&file, &mapping), Some(Misfit::HeaderRow));
+    // Three texts that no title says: a holder's account, or movements that can't be read. And
+    // nothing over the dates.
+    for (line, amount) in [
+        ("Ana Ficticia;Cuenta Corriente;000-1", 3),
+        ("Pendiente;Tienda Ficticia;;Santiago", 2),
+        ("03-nov-2026;Tienda Ficticia;;90", 2),
+        (";Descripción;Monto;Saldo", 2),
+    ] {
+        let file = file_of(line, ONE_MONTH);
+        let mapping = Mapping {
+            header_row: 1,
+            ..with_columns(&file, 1, amount)
+        };
+        assert_eq!(
+            misfit_of(&file, &mapping),
+            Some(Misfit::HeaderRow),
+            "{line}"
+        );
+    }
     // Three texts above movements without titles are still a heading when the user says so.
     let file = file_of("Banco Ficticio;Cuenta;;Pesos", ONE_MONTH);
     let untitled = Mapping {
@@ -511,17 +523,26 @@ fn ac27_a_file_without_a_column_of_the_format_is_not_recognised() {
     let mapping = with_columns(&file, 1, 3);
     let narrower = file_of(titles, "13/01/2027;Tienda Ficticia;90\n");
     assert!(!is_recognised(&file, &mapping, &narrower));
+    // A wider heading above the titles is no column of theirs.
+    let below = format!("{titles}\n13/01/2027;Tienda Ficticia;90\n");
+    let headed = file_of("Banco Ficticio;Cuenta;Pesos;000-1", &below);
+    assert!(!is_recognised(&file, &mapping, &headed));
     // With cargo and abono, a month may have only one of them.
-    let two = Mapping {
-        amount: AmountColumns::DebitCredit {
-            debit: 3,
-            credit: 4,
-        },
-        ..mapping.clone()
-    };
-    let only_charges = file_of(titles, "13/01/2027;Tienda Ficticia;90;10\n");
-    assert!(is_recognised(&file, &two, &only_charges));
-    assert!(!is_recognised(&file, &two, &narrower));
+    let only_one = file_of(titles, "13/01/2027;Tienda Ficticia;90;10\n");
+    for (debit, credit) in [(3, 4), (4, 3)] {
+        let two = Mapping {
+            amount: AmountColumns::DebitCredit { debit, credit },
+            ..mapping.clone()
+        };
+        assert!(is_recognised(&file, &two, &only_one));
+        assert!(!is_recognised(&file, &two, &narrower));
+    }
+    // Nor without its description, when that is the last one.
+    let file = file_of("Fecha;Monto;Saldo", "13/12/2026;-10;90;Tienda Ficticia\n");
+    let last = with_columns(&file, 3, 1);
+    let undescribed = file_of("Fecha;Monto;Saldo", "13/01/2027;-10;90\n");
+    assert!(!is_recognised(&file, &last, &undescribed));
+    let file = file_of(titles, ONE_MONTH);
     // A title over it makes it another format: it may hold something else now.
     let titled = file_of("Fecha;Descripción;Saldo;Monto", NEXT_MONTH);
     assert!(!is_recognised(&file, &mapping, &titled));

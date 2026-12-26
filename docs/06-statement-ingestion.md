@@ -67,8 +67,8 @@ For a file that no saved format recognises, the reader suggests the date, descri
 
 What a saved format keeps and recognises:
 
-- **Titles that can be saved:** something over the dates, the description and the amount. Without one over the description or the amount, a line of three or more texts will do, none of them an amount or a date. A shorter one may be a heading with an account's number, which must not be kept, or shared with "Hogar".
-- **A column without a title:** the next file is recognised by the same titles in the same places, with that column still untitled. A file without that column isn't, and neither is one where it got a title, since it may hold something else now: the user chooses the columns again. With cargo and abono, a month may have only one of them.
+- **Titles that can be saved:** something over the dates, the description and the amount. Without one over the description or the amount, a line of three or more texts, none of them an amount or a date, with a title that the reader knows, such as "Fecha", "Descripción" or "Saldo". Any other line is refused, since it may be a heading with an account's holder and number, which must not be kept, or shared with "Hogar".
+- **A column without a title:** the next file is recognised by the same titles in the same places, with that column still untitled. One where it got a title isn't, since it may hold something else now: the user chooses the columns again. Neither is one without that column, from its titles down, when it holds the date, the description or the amount; with cargo and abono, a month may have only one of them.
 
 How the lines around the movements are read, with a saved format too *(DEC-541, DEC-543)*:
 
@@ -84,6 +84,7 @@ Known limits:
 - **A CSV line with more values than titles:** `13/12/2026,UBER,1234,-12,78`, with a decimal comma and no quotes, is read shifted. **Its amount or balance can be wrong with no warning** *(accepted, DEC-545)*.
 - **Movements without titles above a small summary that has them:** the summary's titles are used, so its total is read as a movement and the real ones arrive skipped. **Wrong amounts with no warning** *(accepted, DEC-545)*.
 - **Another table with its dates in another column:** when the file writes the date once a day and that table has more dates than the movements have days, its column is taken for the date. Its rows are then read as movements and the real ones aren't. **Wrong with no warning**, unless the user corrects the date column.
+- **A new column without a title:** when the amount is in a column without a title after the last one, and the bank adds another such column before it, the new one is read as the amount. **Wrong amounts with no warning**.
 - **Very unusual titles:** none over the dates, three lines of them, or one more on a later page. The rows are marked as another table's, so it shows *(accepted, DEC-545)*.
 - **"Saldo" only in the first of two lines of titles:** the balance isn't suggested. Unless the user chooses it, a last movement without its date arrives skipped, as in any file without a balance. It shows as "Omitir", with no other warning *(accepted, DEC-546)*.
 - **Dates that Excel changed:** opening a file with the month first in an Excel with the day first turns some dates into others. The file no longer says so.

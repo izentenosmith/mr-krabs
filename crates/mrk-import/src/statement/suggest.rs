@@ -117,6 +117,11 @@ pub(super) fn is_like_titles(line: &Line, date: Option<u32>) -> bool {
     date.is_none_or(|date| line.cell(date).is_some_and(|c| !is_date(Some(c)))) && are_texts(line)
 }
 
+/// [`is_like_titles`], and one of them known: a heading with an account's holder and number isn't.
+pub(super) fn has_known_title(line: &Line, date: u32) -> bool {
+    is_like_titles(line, Some(date)) && line.cells().any(|(_, cell)| meaning(cell).is_some())
+}
+
 /// Three cells or more, all of them texts and none an amount or a date. A movement has an amount,
 /// even one that can't be read otherwise; a heading has fewer cells.
 pub(super) fn are_texts(line: &Line) -> bool {

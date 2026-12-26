@@ -79,17 +79,14 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
         };
         return (is_as_wide && has_titles_where_it_says(grid, &untitled)).then_some(0);
     }
-    let ([date, description, amount], credit) = mapping.required_columns();
-    let amount = credit.map_or(amount, |credit| credit.min(amount));
-    if [date, description, amount]
-        .iter()
-        .any(|c| *c >= grid.width())
-    {
-        return None;
-    }
     let wanted = Titles::of(wanted);
     let is_it = |line: &&Line| wanted.are_in(line);
-    grid.lines.iter().find(is_it).map(|l| l.number)
+    let found = grid.lines.iter().find(is_it)?.number;
+    let ([date, description, amount], credit) = mapping.required_columns();
+    let amount = credit.map_or(amount, |credit| credit.min(amount));
+    let last = date.max(description).max(amount);
+    let mut from_titles = grid.lines.iter().filter(|l| l.number >= found);
+    from_titles.any(|l| l.width() > last).then_some(found)
 }
 
 /// The lines from 1 to `last`. Of the blank ones, only those among the first [`BLANK_LINES`].
@@ -155,9 +152,9 @@ fn are_titles(line: &Line, mapping: &Mapping) -> bool {
 fn has_titles_where_it_says(grid: &Grid, mapping: &Mapping) -> bool {
     if mapping.header_row > 0 {
         let line = grid.line(mapping.header_row);
-        // A column may have no title, in a line that would be suggested as titles.
+        // Without a title over one of them, it has to be more than three texts together.
         let is_it =
-            |line| are_titles(line, mapping) || suggest::is_like_titles(line, Some(mapping.date));
+            |line| are_titles(line, mapping) || suggest::has_known_title(line, mapping.date);
         return line.is_some_and(is_it);
     }
     let first = grid.lines.iter().position(|l| is_movement(l, mapping));
