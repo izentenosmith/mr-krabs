@@ -250,6 +250,18 @@ fn what_follows_a_number_is_looked_for_only_nearby() {
     assert_eq!(refusal(&near, None), Some(Refusal::NoText));
 }
 
+/// Each letter far from the last is a text of its own, and each text is looked at in turn.
+#[test]
+fn a_line_of_too_many_texts_is_refused() {
+    let line = |texts: usize| {
+        let text = "x".repeat(texts);
+        let content = format!("/F1 1 Tf 9 Tc BT 1 0 0 1 0 700 Tm ({text}) Tj ET");
+        refusal(&drawing(&content, "", ""), None)
+    };
+    assert_eq!(line(1_000), Some(Refusal::UnknownLayout));
+    assert_eq!(line(1_001), Some(Refusal::NotATable));
+}
+
 #[test]
 fn what_is_read_many_times_counts_each_time() {
     const ONE_PAGE: &str = "<</Type /Pages /Count 1 /Kids [3 0 R]>>";

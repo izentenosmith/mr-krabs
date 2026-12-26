@@ -21,6 +21,8 @@ const LEVEL: i64 = 10_000;
 /// The gap that parts two texts, and the one that parts two words, in hundredths of the size.
 const TEXT_GAP: i64 = 35;
 const WORD_GAP: i64 = 20;
+/// A table's line has a few dozen.
+const MAX_TEXTS_OF_A_LINE: usize = 1_000;
 /// Most states kept to go back to. The format asks for 28.
 const MAX_STATES: usize = 256;
 
@@ -94,16 +96,21 @@ impl Page {
         self.letters.push(letter);
     }
 
-    fn sort(&mut self) {
+    /// Finds the lines.
+    fn sort(&mut self) -> Result<(), Refusal> {
         self.pieces.sort_by_key(|p| std::cmp::Reverse(p.y));
         let mut start = 0;
         while let Some(first) = self.pieces.get(start) {
             let lowest = i64::from(first.y) - LINE;
             let below = &self.pieces[start..];
             let end = start + below.partition_point(|p| i64::from(p.y) >= lowest);
+            if end - start > MAX_TEXTS_OF_A_LINE {
+                return Err(Refusal::NotATable);
+            }
             self.lines.push(start..end);
             start = end;
         }
+        Ok(())
     }
 }
 
@@ -173,7 +180,7 @@ pub(super) fn read(file: &File, budget: &mut Budget) -> Result<Vec<Page>, Refusa
             is_placed: true,
         };
         drawing.run(&content, budget)?;
-        drawing.page.sort();
+        drawing.page.sort()?;
         pages.push(drawing.page);
     }
     Ok(pages)
