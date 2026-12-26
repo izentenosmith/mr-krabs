@@ -618,6 +618,11 @@ impl Reading {
                     continue;
                 };
                 let (before, after) = rest.split_at(past);
+                // A long place can go past the start of the date, which is then a text of its own.
+                let is_at_date = *cut == date - NEAR;
+                if is_at_date && !after.letters.iter().any(|l| l.letter == '/') {
+                    continue;
+                }
                 // One drawn word by word can be longer than its column: nothing of it is lost.
                 let is_whole = before.letters.iter().filter(|l| l.is_placed).count() <= 1;
                 if do_touch || *is_free || is_whole {
