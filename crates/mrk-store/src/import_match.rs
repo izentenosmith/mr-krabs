@@ -14,6 +14,8 @@ pub struct StagedLineRow {
     pub txn_date: String,
     pub description: String,
     pub amount_minor: i64,
+    /// The user turned the file's sign.
+    pub is_flipped: bool,
     pub currency_code: String,
     /// The row's own account.
     pub account_id: Option<String>,
@@ -79,7 +81,8 @@ impl Store {
                     CASE WHEN l.workbook_year IS NOT NULL THEN ifnull(r.sheet_part, '') END, \
                     r.category_id, r.category_source, \
                     r.installment_no, r.installment_total, r.decision, r.decided_by, \
-                    r.matched_entry_id, r.paired_row_id, r.installment_id, r.recurring_rule_id \
+                    r.matched_entry_id, r.paired_row_id, r.installment_id, r.recurring_rule_id, \
+                    r.is_flipped \
              FROM import_batch b \
              JOIN import_batch_local l ON l.batch_id = b.id \
              JOIN import_row r ON r.batch_id = b.id \
@@ -116,6 +119,7 @@ impl Store {
                     paired_row_id: r.get(18)?,
                     installment_id: r.get(19)?,
                     recurring_rule_id: r.get(20)?,
+                    is_flipped: r.get(21)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;

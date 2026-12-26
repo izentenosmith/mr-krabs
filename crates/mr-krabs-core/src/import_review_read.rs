@@ -4,7 +4,7 @@
 //! it still lacks are worked out here on each reading, so they are never out of date. Commit has
 //! to ask the same [`Shown`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mrk_money::Money;
 use mrk_store::{
@@ -13,11 +13,14 @@ use mrk_store::{
 };
 
 use crate::api::{
-    CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto, ImportCountsDto,
-    ImportDecision, ImportFilter, ImportKind, ImportPendingReason, ImportRowDto, ImportRowsQuery,
-    ImportStatus, ImportWarningCode, ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto,
-    Page, SplitInput,
+    AccountKind, CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto,
+    ImportClosingDto, ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind,
+    ImportPendingReason, ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus,
+    ImportWarningCode, ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page,
+    SharePartInput, SplitInput,
 };
+use crate::import_edit::OpenReview;
+use crate::import_row::{RowPurchase, has_friend, has_interest, is_unread, options, row_issues};
 use crate::recurring::ItemFacts;
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
@@ -27,27 +30,39 @@ const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
 
 /// A row as the user sees it, which is also what Commit writes.
-struct Shown<'a> {
-    row: &'a ImportRowRow,
+pub(crate) struct Shown<'a> {
+    pub row: &'a ImportRowRow,
     /// Of the live item it pays.
     item: Option<&'a ItemFacts>,
-    category_id: Option<&'a str>,
+    pub category_id: Option<&'a str>,
     category_source: Option<CategorySource>,
-    decision: ImportDecision,
+    pub decision: ImportDecision,
     pending_reason: Option<ImportPendingReason>,
     needs_first_due_month: bool,
+    issues: Vec<ImportIssueDto>,
+    is_unread: bool,
+    /// What it would create on a card.
+    purchase: Option<RowPurchase>,
+    /// A new expense from a personal account.
+    can_share: bool,
+    split: Option<&'a SplitInput>,
 }
 
 type Items = HashMap<String, ItemFacts>;
 
 /// What the rows of a review need to be shown, besides themselves.
-struct Context {
+pub(crate) struct Context {
     /// The recurring items they pay.
     items: Items,
+    pub is_card: bool,
     /// The first month of a purchase can be worked out from the card's days.
-    has_card_days: bool,
+    pub has_card_days: bool,
+    /// The account's expenses can be shared: somebody owns it.
+    pub has_payer: bool,
+    /// The splits the user set, by row.
+    pub splits: HashMap<String, SplitInput>,
     /// Of an open review, where what a row lacks is worked out. What was committed stays.
-    categories: Option<Categories>,
+    pub categories: Option<Categories>,
 }
 
 fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
@@ -66,18 +81,36 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         _ => (own, source.filter(|_| own.is_some())),
     };
     let stored = from_wire(&row.outcome.decision)?;
-    let is_purchase =
-        open.is_some() && matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
-    let needs_first_due_month = is_purchase && !context.has_card_days;
-    let (decision, pending_reason) =
-        if (is_purchase || open.is_some() && stored == D::Create) && category_id.is_none() {
-            (D::Pending, Some(ImportPendingReason::CategoryMissing))
-        } else if needs_first_due_month && row.first_due_month.is_none() {
-            (D::Pending, Some(ImportPendingReason::FirstDueMissing))
-        } else {
-            let reason = row.outcome.pending_reason.as_deref();
-            (stored, reason.map(from_wire).transpose()?)
-        };
+    let issues = row_issues(row)?;
+    let is_unread = is_unread(row, &issues);
+    let purchase = RowPurchase::of(row, context.is_card)?;
+    let is_purchase = matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
+    let is_new = is_purchase || stored == D::Create;
+    let needs_first_due_month = open.is_some() && purchase.is_some() && !context.has_card_days;
+    let has_interest = has_interest(row, purchase);
+    let interest = row.interest_category_id.as_deref().filter(is_usable);
+    let missing = |reason| (D::Pending, Some(reason));
+    let (decision, pending_reason) = if open.is_some() && stored != D::Skip && is_unread {
+        (D::Pending, None)
+    } else if open.is_some() && is_new && category_id.is_none() {
+        missing(ImportPendingReason::CategoryMissing)
+    } else if is_purchase && needs_first_due_month && row.first_due_month.is_none() {
+        missing(ImportPendingReason::FirstDueMissing)
+    } else if open.is_some() && is_purchase && has_interest && interest.is_none() {
+        missing(ImportPendingReason::CategoryMissing)
+    } else {
+        let reason = row.outcome.pending_reason.as_deref();
+        (stored, reason.map(from_wire).transpose()?)
+    };
+    let is_expense = row.amount_minor.is_some_and(|minor| minor < 0);
+    let can_share = context.has_payer && is_new && is_expense && !is_unread;
+    // What the user did wins, a split removed included (N-516).
+    let split = match row.is_share_edited {
+        true => context.splits.get(&row.id),
+        false => item.and_then(|i| i.split.as_ref()),
+    };
+    // Kept aside while the row can't use it. A purchase in cuotas is only the members'.
+    let split = split.filter(|s| can_share && !(is_purchase && has_friend(s)));
     Ok(Shown {
         row,
         item,
@@ -86,10 +119,15 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         decision,
         pending_reason,
         needs_first_due_month,
+        issues,
+        is_unread,
+        purchase,
+        can_share,
+        split,
     })
 }
 
-fn show_all<'a>(
+pub(crate) fn show_all<'a>(
     rows: &'a [ImportRowRow],
     context: &'a Context,
 ) -> Result<Vec<Shown<'a>>, ApiError> {
@@ -265,14 +303,23 @@ impl App {
         }))
     }
 
-    fn context(&self, batch: &ImportBatchRow, rows: &[ImportRowRow]) -> Result<Context, ApiError> {
+    pub(crate) fn context(
+        &self,
+        batch: &ImportBatchRow,
+        rows: &[ImportRowRow],
+    ) -> Result<Context, ApiError> {
         let ids = rows
             .iter()
             .filter_map(|r| r.outcome.recurring_rule_id.as_deref());
         let account = batch.account_id.as_deref();
         let account = account.map(|id| self.store.account(id)).transpose()?;
-        let days = account.flatten().map(|a| self.card_days(&a)).transpose()?;
+        let account = account.flatten();
+        let days = account.as_ref().map(|a| self.card_days(a)).transpose()?;
+        let payer = account.as_ref().map(|a| self.payer_of_account(&a.id));
         Ok(Context {
+            is_card: account.is_some_and(|a| a.kind == wire(AccountKind::CreditCard)),
+            has_payer: payer.transpose()?.flatten().is_some(),
+            splits: self.row_splits(&batch.id, rows)?,
             items: self.item_facts(&ids.collect())?,
             has_card_days: days.flatten().is_some(),
             categories: match batch.status == wire(ImportStatus::Staged) {
@@ -280,6 +327,35 @@ impl App {
                 false => None,
             },
         })
+    }
+
+    /// The splits that the user set in a review, as typed.
+    fn row_splits(
+        &self,
+        batch_id: &str,
+        rows: &[ImportRowRow],
+    ) -> Result<HashMap<String, SplitInput>, ApiError> {
+        let mut splits = HashMap::new();
+        for row in rows {
+            if let Some(mode) = &row.share_mode {
+                let (mode, parts) = (from_wire(mode)?, Vec::new());
+                splits.insert(row.id.clone(), SplitInput { mode, parts });
+            }
+        }
+        if splits.is_empty() {
+            return Ok(splits);
+        }
+        for part in self.store.import_row_shares(batch_id)? {
+            if let Some(split) = splits.get_mut(&part.row_id) {
+                split.parts.push(SharePartInput {
+                    member_id: part.member_id,
+                    participant_id: part.participant_id,
+                    new_participant_name: part.new_participant_name,
+                    value: part.value,
+                });
+            }
+        }
+        Ok(splits)
     }
 
     pub(crate) fn review_page(
@@ -311,13 +387,44 @@ impl App {
         let limit = limit as usize;
         let next_cursor = (page.len() > limit).then(|| page[limit - 1].row.row_no.to_string());
         page.truncate(limit);
-        let ids: Vec<String> = page.iter().map(|s| s.row.id.clone()).collect();
-        let facts = self.candidate_facts(&batch, self.store.import_candidates(&ids)?)?;
-        let items = page.iter().map(|s| row_dto(s, &batch, &facts));
         Ok(Page {
-            items: items.collect::<Result<_, _>>()?,
+            items: self.row_dtos(&batch, &page)?,
             next_cursor,
         })
+    }
+
+    fn row_dtos(
+        &self,
+        batch: &ImportBatchRow,
+        rows: &[Shown<'_>],
+    ) -> Result<Vec<ImportRowDto>, ApiError> {
+        let ids: Vec<String> = rows.iter().map(|s| s.row.id.clone()).collect();
+        let facts = self.candidate_facts(batch, self.store.import_candidates(&ids)?)?;
+        rows.iter().map(|s| row_dto(s, batch, &facts)).collect()
+    }
+
+    /// The chosen rows, in the file's order; `NOT_FOUND` when one of the ids is not of a row of
+    /// the review.
+    pub(crate) fn select_rows(
+        &self,
+        review: &OpenReview,
+        selection: &ImportRowSelection,
+    ) -> Result<Vec<ImportRowDto>, ApiError> {
+        let (filter, ids) = match selection {
+            ImportRowSelection::Ids { ids } => (None, ids),
+            ImportRowSelection::Filter { filter, except_ids } => (Some(*filter), except_ids),
+        };
+        let mut unseen: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut rows = show_all(&review.rows, &review.context)?;
+        rows.retain(|s| {
+            let is_named = unseen.remove(s.row.id.as_str());
+            filter.map_or(is_named, |f| !is_named && s.is_in(f))
+        });
+        if !unseen.is_empty() {
+            let message = "a row is not in this review";
+            return Err(ApiError::new(ErrorCode::NotFound, message));
+        }
+        self.row_dtos(&review.batch, &rows)
     }
 
     /// The candidates of some rows of a review, with what each one is.
@@ -376,6 +483,13 @@ impl App {
                 .collect(),
             cuotas,
             items,
+            expenses: self
+                .store
+                .category_rows()?
+                .into_iter()
+                .filter(|c| !c.deleted && c.kind == wire(CategoryKind::Expense))
+                .map(|c| c.id)
+                .collect(),
         })
     }
 }
@@ -391,6 +505,8 @@ struct CandidateFacts {
     plans: HashMap<String, (InstallmentPlanRow, String)>,
     cuotas: HashMap<String, InstallmentRow>,
     items: Items,
+    /// Every live expense category.
+    expenses: HashSet<String>,
 }
 
 impl CandidateFacts {
@@ -416,6 +532,7 @@ impl CandidateFacts {
             file_name: None,
             taken_by_date: None,
             is_used_by_earlier_import: c.is_used_by_earlier,
+            is_used_by_another_review: false,
             not_convertible_reason: c
                 .not_convertible_reason
                 .as_deref()
@@ -423,10 +540,11 @@ impl CandidateFacts {
                 .transpose()?,
         };
         if let Some(taker) = c.taken_by_row_id.as_ref().and_then(|id| self.rows.get(id)) {
-            dto.taken_by_date = taker
-                .txn_date
-                .clone()
-                .filter(|_| taker.batch_id == batch.id);
+            if taker.batch_id == batch.id {
+                dto.taken_by_date = taker.txn_date.clone();
+            } else {
+                dto.is_used_by_another_review = true;
+            }
         }
         let is_live = if let Some(id) = &c.entry_id {
             self.describe_entry(&mut dto, id, batch)?
@@ -525,7 +643,7 @@ impl CandidateFacts {
 impl Shown<'_> {
     /// Whether the app or the user still has to read a cell of it.
     fn has_errors(&self) -> bool {
-        self.decision != ImportDecision::Skip && self.row.issues_json != "[]"
+        self.decision != ImportDecision::Skip && self.issues.iter().any(|i| !i.is_corrected)
     }
 
     fn is_in(&self, filter: ImportFilter) -> bool {
@@ -564,22 +682,18 @@ impl Shown<'_> {
     fn added_minor(&self, later: &BTreeSet<String>) -> Option<i64> {
         use ImportDecision as D;
         let amount = self.row.amount_minor.unwrap_or_default();
-        let total = self.row.installment_total.unwrap_or(1);
-        let cuotas = match self.decision {
-            D::Create | D::Transfer | D::Convert => 1,
-            D::InstallmentPurchase => total,
-            D::InstallmentRest => total - self.row.installment_no.unwrap_or(1) + 1,
+        Some(match self.decision {
+            D::Create | D::Transfer | D::Convert => amount,
+            D::InstallmentPurchase | D::InstallmentRest => -self.purchase?.total_minor,
             D::Merge => {
                 let entry = self.row.outcome.matched_entry_id.as_ref();
-                i64::from(entry.is_some_and(|id| later.contains(id)))
+                match entry.is_some_and(|id| later.contains(id)) {
+                    true => amount,
+                    false => 0,
+                }
             }
             D::Pending | D::Skip | D::InstallmentKnown | D::InOpeningBalance => 0,
-        };
-        amount.checked_mul(cuotas)
-    }
-
-    fn split(&self) -> Option<SplitInput> {
-        self.item.and_then(|i| i.split.clone())
+        })
     }
 }
 
@@ -656,6 +770,14 @@ fn row_dto(
     };
     let candidates = facts.by_row.get(&row.id).into_iter().flatten();
     let candidates = candidates.filter_map(|c| facts.dto(c, batch).transpose());
+    let candidates = candidates.collect::<Result<Vec<_>, _>>()?;
+    let total = shown.purchase.map(|p| p.total_minor);
+    let cash_price =
+        total.map(|total| money(row.cash_price_minor.unwrap_or(total), &row.currency_code));
+    let is_refund = row.amount_minor.is_some_and(|minor| minor > 0)
+        && shown
+            .category_id
+            .is_some_and(|id| facts.expenses.contains(id));
     let status = row.status.as_deref().map(from_wire).transpose()?;
     let seen = row.outcome.seen_before.as_deref();
     Ok(ImportRowDto {
@@ -663,7 +785,10 @@ fn row_dto(
         line: u32::try_from(row.row_no).map_err(ApiError::internal)?,
         date: row.txn_date.clone(),
         file_description: row.description.clone(),
-        description: row.description.clone(),
+        description: row
+            .edited_description
+            .clone()
+            .unwrap_or_else(|| row.description.clone()),
         amount: row_amount(row)?,
         account_id: batch.account_id.clone(),
         category_id: shown.category_id.map(str::to_owned),
@@ -677,16 +802,16 @@ fn row_dto(
         installment,
         first_due_month: row.first_due_month.clone(),
         needs_first_due_month: shown.needs_first_due_month,
-        cash_price: None,
-        has_interest: false,
-        interest_category_id: None,
+        cash_price: cash_price.transpose()?,
+        has_interest: has_interest(row, shown.purchase),
+        interest_category_id: row.interest_category_id.clone(),
         decision: shown.decision,
         pending_reason: shown.pending_reason,
-        options: Vec::new(),
-        is_refund: false,
+        options: options(shown.is_unread, shown.purchase, &candidates),
+        is_refund,
         seen_before: seen.map(from_wire).transpose()?,
-        can_share: false,
-        split: shown.split(),
+        can_share: shown.can_share,
+        split: shown.split.cloned(),
         matched_entry_id: row.outcome.matched_entry_id.clone(),
         installment_id: row.outcome.installment_id.clone(),
         recurring_rule_id: row
@@ -696,8 +821,8 @@ fn row_dto(
             .filter(|_| shown.item.is_some()),
         transfer_account_id: row.outcome.transfer_account_id.clone(),
         paired_row_id: row.outcome.paired_row_id.clone(),
-        candidates: candidates.collect::<Result<_, _>>()?,
-        issues: serde_json::from_str(&row.issues_json).map_err(ApiError::internal)?,
+        candidates,
+        issues: shown.issues.clone(),
     })
 }
 

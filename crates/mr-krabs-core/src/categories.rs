@@ -177,6 +177,7 @@ impl App {
             if row.is_archived != archived {
                 row.is_archived = archived;
                 self.store.write(|w| w.update_category(&row))?;
+                self.rematch_reviews();
             }
             self.category_dto(id)
         })
@@ -260,7 +261,9 @@ impl App {
                     .map(|s| (s.target_id, s.amount.minor, s.absorbed_id))
                     .collect(),
             };
-            Ok(self.store.apply_category_merge(&write)?)
+            self.store.apply_category_merge(&write)?;
+            self.rematch_reviews();
+            Ok(())
         })
     }
 

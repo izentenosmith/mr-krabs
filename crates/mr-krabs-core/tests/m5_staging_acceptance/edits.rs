@@ -403,6 +403,76 @@ fn c20_bringing_back_a_line_already_imported_leaves_it_to_the_user() {
     assert_eq!(decision(&row), json!(["skip", null]));
 }
 
+#[test]
+fn c20_two_rows_changed_at_once_never_take_the_same_transaction() {
+    let mut env = Env::new("c20-once");
+    let coffee = env.spend("checking", "2026-11-10", "Cafe", 5_000);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;CAFE UNO;-5.000\n10/11/2026;CAFE DOS;-5.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let merge = json!({ "choice": { "type": "merge", "entryId": coffee } });
+    let change = env.change(&batch, &[2, 3], merge);
+    assert_eq!(counts(&change), json!([1, 1]));
+    let rows = env.rows(&batch);
+    assert_eq!(
+        json!([rows[0]["matchedEntryId"], rows[1]["matchedEntryId"]]),
+        json!([coffee, null])
+    );
+}
+
+#[test]
+fn c20_a_line_set_aside_can_be_brought_back_and_completed() {
+    let mut env = Env::new("c20-aside");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-700\n;TOTAL;-700\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.row(&batch, 3)["decision"], "skip");
+    let row = env.choose(&batch, 3, json!({ "type": "restore" }));
+    assert_eq!(
+        json!([decision(&row), row["options"], row["issues"][0]["code"]]),
+        json!([["pending", null], ["skip"], "date_missing"])
+    );
+    let change = env.change(&batch, &[3], json!({ "date": "2026-11-11" }));
+    assert_eq!(change["askedAgain"][0]["row"]["date"], "2026-11-11");
+    let row = env.row(&batch, 3);
+    assert_eq!(row["options"], json!(["create", "transfer", "skip"]));
+    let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
+    env.change(&batch, &[3], patch);
+    assert_eq!(decision(&env.row(&batch, 3)), json!(["create", null]));
+}
+
+#[test]
+fn c22_the_first_month_of_a_purchase_is_asked_only_where_it_is_needed() {
+    let mut env = Env::new("c22-month");
+    env.account("plain", json!({ "kind": "credit_card" }));
+    let csv = "Fecha;Detalle;Monto;Cuota\n\
+               15/11/2026;TELEVISOR;-10.000;01/03\n\
+               ayer;REFRIGERADOR;-20.000;01/06\n\
+               16/11/2026;KIOSCO;-700;\n";
+    let batch = env.stage_csv("nov.csv", "plain", csv);
+    env.change(&batch, &[2], json!({ "categoryId": food() }));
+    let row = env.row(&batch, 2);
+    assert_eq!(decision(&row), json!(["pending", "first_due_missing"]));
+    for (line, month) in [(2, "2026-10"), (4, "2026-12")] {
+        let month = json!({ "firstDueMonth": month });
+        let error = env.change_refused(&batch, line, month);
+        assert_eq!(field_of(&error), ["firstDueMonth"]);
+    }
+    env.change(&batch, &[2], json!({ "firstDueMonth": "2026-12" }));
+    let row = env.row(&batch, 2);
+    assert_eq!(decision(&row), json!(["installment_purchase", null]));
+
+    // A corrected date can leave the month behind.
+    let patch = json!({ "date": "2026-11-02", "firstDueMonth": "2026-11", "categoryId": food() });
+    let change = env.change(&batch, &[3], patch);
+    assert_eq!(change["askedAgain"], json!([]));
+    let change = env.change(&batch, &[3], json!({ "date": "2026-12-02" }));
+    let dropped = &change["askedAgain"][0]["dropped"];
+    assert_eq!(*dropped, json!(["first_due_month"]));
+    // Interest without a price that leaves any.
+    let interest = json!({ "interestCategoryId": pharmacy() });
+    let error = env.change_refused(&batch, 2, interest);
+    assert_eq!(field_of(&error), ["interestCategoryId"]);
+}
+
 // ───────────────────────────── the two sides of a transfer ─────────────────────────────
 
 /// A row of "checking" that fits two of "savings", so nothing is proposed.
@@ -909,10 +979,10 @@ fn c30_rules_and_category_changes_reach_the_review() {
     assert_eq!(decision(&env.row(&batch, 2)), json!(["create", null]));
 
     env.resolve(&batch, "Varios", "charges", &pharmacy());
-    let refused = env.refused("category_delete", json!({ "id": pharmacy() }));
+    let refused = env.refused("category_delete", json!({ "input": { "id": pharmacy() } }));
     assert_eq!(field_of(&refused), ["mergeIntoId"]);
     let merge = json!({ "id": pharmacy(), "mergeIntoId": housing() });
-    env.ok("category_delete", merge);
+    env.ok("category_delete", json!({ "input": merge }));
     assert_eq!(category_of(&env.row(&batch, 3)), json!([housing(), "file"]));
     assert_eq!(
         env.lines("SELECT category_id FROM import_name"),

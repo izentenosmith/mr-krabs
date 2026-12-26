@@ -48,7 +48,11 @@ pub struct ImportRowRow {
     pub source_category: Option<String>,
     pub txn_date: Option<String>,
     pub description: String,
+    /// The user's.
+    pub edited_description: Option<String>,
+    /// As it counts: with the sign turned when `is_flipped`.
     pub amount_minor: Option<i64>,
+    pub is_flipped: bool,
     pub currency_code: String,
     pub category_id: Option<String>,
     pub category_source: Option<String>,
@@ -61,6 +65,14 @@ pub struct ImportRowRow {
     pub installment_total: Option<i64>,
     /// `YYYY-MM`, as the user typed it.
     pub first_due_month: Option<String>,
+    /// Only what the user typed.
+    pub cash_price_minor: Option<i64>,
+    pub interest_category_id: Option<String>,
+    /// `equal`, `percent` or `fixed`, of the split the user set. Its parts are apart
+    /// ([`Store::import_row_shares`]).
+    pub share_mode: Option<String>,
+    /// The user set the split, or removed it when there is no `share_mode`.
+    pub is_share_edited: bool,
     pub issues_json: String,
     /// The reader took it for no movement (DEC-519): it isn't matched unless the user decides so.
     pub is_set_aside: bool,
@@ -76,13 +88,35 @@ pub struct ImportOutcome {
     pub seen_before: Option<String>,
     pub decision: String,
     pub pending_reason: Option<String>,
-    /// `auto` or `user`; `None` while it is pending.
+    /// `auto` or `user`; `None` while it is pending, unless the user brought back a line that the
+    /// app left out: then it is `user`, and the app doesn't leave it out again.
     pub decided_by: Option<String>,
     pub matched_entry_id: Option<String>,
     pub transfer_account_id: Option<String>,
     pub paired_row_id: Option<String>,
     pub installment_id: Option<String>,
     pub recurring_rule_id: Option<String>,
+}
+
+/// One person's part of the split the user gave a row; only one of the three says who.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportRowShareRow {
+    pub row_id: String,
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    pub new_participant_name: Option<String>,
+    /// As typed.
+    pub value: Option<String>,
+}
+
+/// What a review takes one of the file's category names to mean.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportNameRow {
+    /// Normalized.
+    pub name_key: String,
+    /// `charges`, `credits` or `both`, which never lives beside the others.
+    pub applies_to: String,
+    pub category_id: String,
 }
 
 /// Something a row under review may already be. Only its kind's link is set.
@@ -142,7 +176,15 @@ const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
                         installment_total, issues_json, is_set_aside, line_key, seen_before, \
                         decision, pending_reason, decided_by, matched_entry_id, \
                         transfer_account_id, paired_row_id, installment_id, recurring_rule_id, \
-                        first_due_month";
+                        first_due_month, edited_description, is_flipped, cash_price_minor, \
+                        interest_category_id, share_mode, is_share_edited";
+
+/// Leaves undecided a row that lost the other side of its transfer. A line that the app would
+/// leave out keeps being the user's, who brought it back (F19).
+const RELEASE: &str = "UPDATE import_row SET decision = 'pending', pending_reason = NULL, \
+                           transfer_account_id = NULL, paired_row_id = NULL, \
+                           decided_by = CASE WHEN is_set_aside = 1 OR seen_before = 'imported' \
+                                             THEN 'user' END";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
     Ok(ImportRowRow {
@@ -162,6 +204,12 @@ fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
         installment_no: r.get(13)?,
         installment_total: r.get(14)?,
         first_due_month: r.get(27)?,
+        edited_description: r.get(28)?,
+        is_flipped: r.get(29)?,
+        cash_price_minor: r.get(30)?,
+        interest_category_id: r.get(31)?,
+        share_mode: r.get(32)?,
+        is_share_edited: r.get(33)?,
         issues_json: r.get(15)?,
         is_set_aside: r.get(16)?,
         outcome: ImportOutcome {
@@ -230,6 +278,41 @@ impl Store {
         self.rows_by_ids(&sql, ids, row)
     }
 
+    /// The parts of every split the user set in a review, by row and in their order.
+    pub fn import_row_shares(&self, batch_id: &str) -> Result<Vec<ImportRowShareRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.row_id, s.member_id, s.participant_id, s.new_participant_name, s.value \
+             FROM import_row_share s JOIN import_row r ON r.id = s.row_id \
+             WHERE r.batch_id = ?1 ORDER BY s.row_id, s.position",
+        )?;
+        let rows = stmt.query_map([batch_id], |r| {
+            Ok(ImportRowShareRow {
+                row_id: r.get(0)?,
+                member_id: r.get(1)?,
+                participant_id: r.get(2)?,
+                new_participant_name: r.get(3)?,
+                value: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The names that a review resolved.
+    pub fn import_names(&self, batch_id: &str) -> Result<Vec<ImportNameRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_name_key, applies_to, category_id FROM import_name \
+             WHERE batch_id = ?1 ORDER BY source_name_key, applies_to",
+        )?;
+        let rows = stmt.query_map([batch_id], |r| {
+            Ok(ImportNameRow {
+                name_key: r.get(0)?,
+                applies_to: r.get(1)?,
+                category_id: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The candidates of these rows, by row and best first.
     pub fn import_candidates(&self, row_ids: &[String]) -> Result<Vec<ImportCandidateRow>> {
         self.rows_by_ids(
@@ -286,35 +369,66 @@ impl Write<'_> {
         Ok(())
     }
 
-    /// Moves a review to another account, with none of the user's choices. Its rows are reset
-    /// apart. Local-only: not logged.
+    /// Moves a review to another account, with none of the user's choices, and leaves undecided
+    /// the rows of other reviews that were the other side of one of its transfers. Its rows are
+    /// written apart. Local-only: not logged.
     pub fn move_import_batch(&self, id: &str, account_id: &str) -> Result<()> {
-        let tx = self.tx();
-        tx.execute(
+        self.release_pairs_of(id)?;
+        for sql in [
+            "UPDATE import_batch_local SET has_choices = 0 WHERE batch_id = ?1",
+            "DELETE FROM import_row_share WHERE row_id IN \
+                 (SELECT id FROM import_row WHERE batch_id = ?1)",
+            "DELETE FROM import_name WHERE batch_id = ?1",
+        ] {
+            self.tx().execute(sql, [id])?;
+        }
+        self.tx().execute(
             "UPDATE import_batch SET account_id = ?2 WHERE id = ?1",
             [id, account_id],
         )?;
-        tx.execute(
-            "UPDATE import_batch_local SET has_choices = 0 WHERE batch_id = ?1",
-            [id],
-        )?;
-        tx.execute(
-            "DELETE FROM import_row_share WHERE row_id IN (SELECT id FROM import_row WHERE batch_id = ?1)",
-            [id],
-        )?;
-        tx.execute("DELETE FROM import_name WHERE batch_id = ?1", [id])?;
         Ok(())
     }
 
-    /// Writes what preparing a row decides, and drops what the user entered in it. Local-only:
-    /// not logged.
-    pub fn reset_import_row(&self, r: &ImportRowRow) -> Result<()> {
+    fn release_pairs_of(&self, batch_id: &str) -> Result<()> {
+        let sql = format!(
+            "{RELEASE} WHERE paired_row_id IN (SELECT id FROM import_row WHERE batch_id = ?1)"
+        );
+        self.tx().execute(&sql, [batch_id])?;
+        Ok(())
+    }
+
+    /// Leaves undecided every row under review whose other side is no longer paired with it.
+    /// Local-only: not logged.
+    pub fn release_import_pairs(&self) -> Result<()> {
+        let sql = format!(
+            "{RELEASE} WHERE paired_row_id IS NOT NULL \
+             AND batch_id IN (SELECT id FROM import_batch WHERE status = 'staged' AND deleted = 0) \
+             AND NOT EXISTS (SELECT 1 FROM import_row o WHERE o.id = import_row.paired_row_id \
+                             AND o.paired_row_id = import_row.id)"
+        );
+        self.tx().execute(&sql, [])?;
+        Ok(())
+    }
+
+    /// The user changed something in the review. Local-only: not logged.
+    pub fn mark_import_choices(&self, batch_id: &str) -> Result<()> {
+        self.tx().execute(
+            "UPDATE import_batch_local SET has_choices = 1 WHERE batch_id = ?1",
+            [batch_id],
+        )?;
+        Ok(())
+    }
+
+    /// Writes everything of a row that can change after it is read. Local-only: not logged.
+    pub fn update_import_row(&self, r: &ImportRowRow) -> Result<()> {
         self.tx()
             .prepare_cached(
                 "UPDATE import_row SET category_id = ?2, category_source = ?3, rule_id = ?4, \
-                     memo = ?5, status = ?6, edited_description = NULL, first_due_month = NULL, \
-                     cash_price_minor = NULL, interest_category_id = NULL, share_mode = NULL, \
-                     is_share_edited = 0 WHERE id = ?1",
+                     memo = ?5, status = ?6, edited_description = ?7, first_due_month = ?8, \
+                     cash_price_minor = ?9, interest_category_id = ?10, share_mode = ?11, \
+                     is_share_edited = ?12, txn_date = ?13, amount_minor = ?14, is_flipped = ?15, \
+                     installment_no = ?16, installment_total = ?17, issues_json = ?18 \
+                 WHERE id = ?1",
             )?
             .execute(params![
                 r.id,
@@ -322,9 +436,65 @@ impl Write<'_> {
                 r.category_source,
                 r.rule_id,
                 r.memo,
-                r.status
+                r.status,
+                r.edited_description,
+                r.first_due_month,
+                r.cash_price_minor,
+                r.interest_category_id,
+                r.share_mode,
+                r.is_share_edited,
+                r.txn_date,
+                r.amount_minor,
+                r.is_flipped,
+                r.installment_no,
+                r.installment_total,
+                r.issues_json
             ])?;
         self.update_import_outcome(&r.id, &r.outcome)
+    }
+
+    /// Puts `parts` in the place of the row's. Local-only: not logged.
+    pub fn set_import_row_shares(&self, row_id: &str, parts: &[ImportRowShareRow]) -> Result<()> {
+        self.tx()
+            .prepare_cached("DELETE FROM import_row_share WHERE row_id = ?1")?
+            .execute([row_id])?;
+        let mut stmt = self.tx().prepare_cached(
+            "INSERT INTO import_row_share (row_id, position, member_id, participant_id, \
+                 new_participant_name, value) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for (position, p) in (0_i64..).zip(parts) {
+            stmt.execute(params![
+                row_id,
+                position,
+                p.member_id,
+                p.participant_id,
+                p.new_participant_name,
+                p.value
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Puts `meanings` in the place of what the review took this name to mean. Local-only: not
+    /// logged.
+    pub fn set_import_name(
+        &self,
+        batch_id: &str,
+        name_key: &str,
+        meanings: &[ImportNameRow],
+    ) -> Result<()> {
+        self.tx().execute(
+            "DELETE FROM import_name WHERE batch_id = ?1 AND source_name_key = ?2",
+            [batch_id, name_key],
+        )?;
+        for m in meanings {
+            self.tx().execute(
+                "INSERT INTO import_name (batch_id, source_name_key, applies_to, category_id) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![batch_id, name_key, m.applies_to, m.category_id],
+            )?;
+        }
+        Ok(())
     }
 
     /// Deletes a review and everything it holds. A row of another review that was the other side
@@ -332,11 +502,8 @@ impl Write<'_> {
     /// Local-only: not logged.
     pub fn delete_import_review(&self, id: &str) -> Result<()> {
         const ROWS: &str = "(SELECT id FROM import_row WHERE batch_id = ?1)";
+        self.release_pairs_of(id)?;
         for sql in [
-            format!(
-                "UPDATE import_row SET decision = 'pending', decided_by = NULL, \
-                     transfer_account_id = NULL, paired_row_id = NULL WHERE paired_row_id IN {ROWS}"
-            ),
             format!(
                 "DELETE FROM import_row_candidate WHERE row_id IN {ROWS} OR staged_row_id IN {ROWS} \
                      OR taken_by_row_id IN {ROWS}"

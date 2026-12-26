@@ -1,0 +1,158 @@
+//! The category names of a bank's file that mean nothing yet, and what the user says they mean
+//! (REQ-511). The review keeps it; only Commit gives it to the format (DEC-505).
+
+use std::collections::HashMap;
+
+use mrk_domain::normalize_name;
+use mrk_store::ImportNameRow;
+
+use crate::api::{
+    CategoryKind, CategorySource, ImportCategoryResolveInput, ImportDecision, ImportRowsChangeDto,
+    ImportSides, ImportTarget, UnknownCategoryDto,
+};
+use crate::import_prepare::side_of;
+use crate::import_review_read::show_all;
+use crate::support::{field_error, wire};
+use crate::{ApiError, App, ErrorCode};
+
+impl App {
+    /// As the file first writes each one, in its order.
+    pub(crate) fn unknown_categories(&self, id: &str) -> Result<Vec<UnknownCategoryDto>, ApiError> {
+        use ImportDecision as D;
+        let review = self.review_to_change(id)?;
+        let profiles = self.store.import_profiles()?;
+        let profile = profiles
+            .into_iter()
+            .find(|p| Some(&p.id) == review.batch.profile_id.as_ref());
+        let is_remembered = profile.is_none_or(|p| p.scope != "household")
+            || review.account.visibility == "shared_full";
+        let mut names: Vec<UnknownCategoryDto> = Vec::new();
+        let mut places: HashMap<String, usize> = HashMap::new();
+        for shown in show_all(&review.rows, &review.context)? {
+            let needs_one = matches!(
+                shown.decision,
+                D::Pending | D::Create | D::InstallmentPurchase | D::InstallmentRest
+            );
+            let (Some(name), Some(minor)) = (&shown.row.source_category, shown.row.amount_minor)
+            else {
+                continue;
+            };
+            if !needs_one || shown.category_id.is_some() {
+                continue;
+            }
+            let place = *places.entry(normalize_name(name)).or_insert(names.len());
+            if place == names.len() {
+                names.push(UnknownCategoryDto {
+                    name: name.clone(),
+                    charge_count: 0,
+                    credit_count: 0,
+                    suggested_kind: CategoryKind::Expense,
+                    is_remembered,
+                });
+            }
+            match side_of(minor) {
+                ImportSides::Charges => names[place].charge_count += 1,
+                _ => names[place].credit_count += 1,
+            }
+        }
+        for name in &mut names {
+            // From the sign that most of them have (DEC-513).
+            if name.credit_count > name.charge_count {
+                name.suggested_kind = CategoryKind::Income;
+            }
+        }
+        Ok(names)
+    }
+
+    pub(crate) fn resolve_category(
+        &mut self,
+        input: &ImportCategoryResolveInput,
+    ) -> Result<ImportRowsChangeDto, ApiError> {
+        let review = self.review_to_change(&input.batch_id)?;
+        let refused = |field, reason| {
+            let code = match reason {
+                "notFound" => ErrorCode::NotFound,
+                _ => ErrorCode::Validation,
+            };
+            Err(field_error(code, field, reason, "the name can't mean this"))
+        };
+        let key = normalize_name(&input.name);
+        let has_name = |r: &&mrk_store::ImportRowRow| {
+            let name = r.source_category.as_ref();
+            name.is_some_and(|name| normalize_name(name) == key)
+        };
+        let rows: Vec<_> = review.rows.iter().filter(has_name).collect();
+        if rows.is_empty() {
+            return refused("name", "notFound");
+        }
+        let ImportTarget::Category { category_id } = &input.target else {
+            return refused("target", "wrongKind");
+        };
+        let categories = self.categories()?;
+        if let Some(reason) = categories.refusal(category_id) {
+            return refused("target.categoryId", reason);
+        }
+        let mut sides = input.applies_to;
+        if categories.is_income(category_id) == Some(true) {
+            // Money going out is never income: the charges stay in the list.
+            if sides == ImportSides::Charges {
+                return refused("target.categoryId", "wrongKind");
+            }
+            sides = ImportSides::Credits;
+        }
+        let batch = &review.batch;
+        let mut names = self.store.import_names(&batch.id)?;
+        names.retain(|n| n.name_key == key);
+        let meanings = meanings(&names, sides, |applies_to, id| ImportNameRow {
+            name_key: key.clone(),
+            applies_to: wire(applies_to),
+            category_id: id.unwrap_or(category_id).to_owned(),
+        });
+        let mut on_sides = rows;
+        on_sides.retain(|r| {
+            let side = r.amount_minor.map(side_of);
+            side.is_some_and(|side| sides == ImportSides::Both || sides == side)
+        });
+        let all = on_sides.len();
+        let user = wire(CategorySource::User);
+        on_sides.retain(|r| r.category_source.as_ref() != Some(&user));
+        self.store.write(|w| {
+            w.set_import_name(&batch.id, &key, &meanings)?;
+            let profile_id = batch.profile_id.as_deref();
+            let preparer = self.preparer(&review.account.id, profile_id, Some(&batch.id))?;
+            for old in &on_sides {
+                let mut row = (*old).clone();
+                preparer.refresh(&mut row, old)?;
+                w.update_import_row(&row)?;
+            }
+            w.mark_import_choices(&batch.id)?;
+            self.match_reviews(w, None)
+        })?;
+        let changed = on_sides.len();
+        self.rows_change(&batch.id, changed, all - changed, Vec::new())
+    }
+}
+
+/// What the name means once `sides` takes the new category. `both` never lives beside the others.
+fn meanings(
+    old: &[ImportNameRow],
+    sides: ImportSides,
+    row: impl Fn(ImportSides, Option<&str>) -> ImportNameRow,
+) -> Vec<ImportNameRow> {
+    if sides == ImportSides::Both {
+        return vec![row(sides, None)];
+    }
+    let mut out = Vec::new();
+    for side in [ImportSides::Charges, ImportSides::Credits] {
+        let mut old = old.iter();
+        let of_side = |n: &&ImportNameRow| {
+            n.applies_to == wire(side) || n.applies_to == wire(ImportSides::Both)
+        };
+        if side == sides {
+            out.push(row(side, None));
+        } else if let Some(name) = old.find(of_side) {
+            out.push(row(side, Some(&name.category_id)));
+        }
+    }
+    out
+}

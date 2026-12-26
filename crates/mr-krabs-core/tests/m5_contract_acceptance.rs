@@ -99,7 +99,7 @@ const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
 /// The commands whose slice has landed: `m5_reader_acceptance.rs`, `m5_staging_acceptance.rs` and
 /// `rules_commands.rs` prove what they do.
-const BUILT: [&str; 24] = [
+const BUILT: [&str; 28] = [
     "import_detect",
     "import_preview",
     "import_profile_list",
@@ -111,6 +111,10 @@ const BUILT: [&str; 24] = [
     "import_list",
     "import_account_set",
     "import_discard",
+    "import_rows_update",
+    "import_rows_share",
+    "import_unknown_categories",
+    "import_category_resolve",
     "rule_list",
     "rule_save",
     "rule_move",
@@ -387,19 +391,17 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ),
         (
             "import_rows_update",
-            with(
-                "import_rows_update",
-                "/input/patch",
-                json!({
-                    "firstDueMonth": "2027-01", "choice": { "type": "installment_purchase" }
-                }),
-            ),
+            json!({ "input": { "batchId": "00000000-0000-7000-8000-0000000000ff",
+            "rows": { "type": "ids", "ids": [] },
+            "patch": {
+                "firstDueMonth": "2027-01", "choice": { "type": "installment_purchase" }
+            } } }),
         ),
     ] {
         let r = dispatch(&mut app, name, args);
         let stub_or_file = match name {
             "import_preview" => ErrorCode::ImportParse,
-            "import_stage" => ErrorCode::NotFound,
+            "import_stage" | "import_rows_update" => ErrorCode::NotFound,
             _ => ErrorCode::NotImplemented,
         };
         assert_eq!(code(&r), Some(stub_or_file), "{name}: {r:?}");

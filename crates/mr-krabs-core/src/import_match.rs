@@ -361,6 +361,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
         "installment_known" => row.installment_id.map_or(Held::Nothing, Held::Installment),
         "create" => row.recurring_rule_id.map_or(Held::Nothing, Held::Recurring),
         "skip" => Held::Omitted,
+        "pending" => Held::Undecided,
         _ => Held::Nothing,
     });
     let small = |n: i64| u8::try_from(n).ok();
@@ -387,7 +388,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
             name: row.source_category.unwrap_or_default(),
         }),
         is_savings: false,
-        is_flipped: false,
+        is_flipped: row.is_flipped,
         seen: None,
         held,
     })

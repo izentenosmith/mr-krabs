@@ -933,6 +933,8 @@ export type ImportCandidateDto = {
 	takenByDate: string | null,
 	/**  A line of an earlier import already uses it. */
 	isUsedByEarlierImport: boolean,
+	/**  A row of another review already uses it. */
+	isUsedByAnotherReview: boolean,
 	/**  Only for `not_convertible`. */
 	notConvertibleReason: ImportNotConvertible | null,
 };

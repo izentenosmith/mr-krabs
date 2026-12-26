@@ -711,6 +711,8 @@ pub struct ImportCandidateDto {
     pub taken_by_date: Option<String>,
     /// A line of an earlier import already uses it.
     pub is_used_by_earlier_import: bool,
+    /// A row of another review already uses it.
+    pub is_used_by_another_review: bool,
     /// Only for `not_convertible`.
     pub not_convertible_reason: Option<ImportNotConvertible>,
 }

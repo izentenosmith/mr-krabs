@@ -1567,7 +1567,36 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         let batch = env.stage_csv("reservado.csv", "checking", csv);
         env.get(&batch);
         env.list();
-        env.rows(&batch);
+        let row = env.rows(&batch)[1]["id"].clone();
+        let selection = json!({ "type": "ids", "ids": [row] });
+        let good = json!({ "date": "2026-11-01", "memo": "Nota Oculta", "direction": "credit" });
+        let bad = [
+            json!({ "date": "99/99/2026" }),
+            json!({ "amount": "7.654.321x" }),
+            json!({ "installment": "Oculto" }),
+            json!({ "memo": "Oculto".repeat(400) }),
+            json!({ "firstDueMonth": "Oculto" }),
+            json!({ "cashPrice": "7.654.321x" }),
+            json!({ "categoryId": "Oculto" }),
+            json!({ "choice": { "type": "merge", "entryId": "Oculto" } }),
+        ];
+        let update = |patch: &Value| json!({ "input": { "batchId": batch["id"], "rows": selection, "patch": patch } });
+        for patch in &bad {
+            errors.push(env.refused("import_rows_update", update(patch)));
+        }
+        env.ok("import_rows_update", update(&good));
+        let split = json!({ "mode": "percent", "parts": [
+            { "newParticipantName": "Persona Oculta", "value": "7654321" }] });
+        let share = json!({ "batchId": batch["id"], "rows": selection, "split": split });
+        errors.push(env.refused("import_rows_share", json!({ "input": share })));
+        env.ok("import_unknown_categories", json!({ "id": batch["id"] }));
+        for name in ["Rubro Oculto", "Otro Oculto"] {
+            let target = json!({ "type": "category", "categoryId": food() });
+            let input = json!({ "batchId": batch["id"], "name": name, "appliesTo": "both",
+                                "target": target });
+            let answer = env.call("import_category_resolve", json!({ "input": input }));
+            errors.extend(answer.err());
+        }
         let input = json!({ "batchId": batch["id"], "accountId": env.accounts["savings"] });
         env.ok("import_account_set", json!({ "input": input }));
         // Refused, failed and cancelled.
@@ -1605,6 +1634,10 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         "import_rows",
         "import_account_set",
         "import_discard",
+        "import_rows_update",
+        "import_rows_share",
+        "import_unknown_categories",
+        "import_category_resolve",
     ] {
         assert!(log.contains(command), "{command} logged nothing");
     }
@@ -1617,6 +1650,7 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         "secreto",
         "rubro",
         "oculto",
+        "oculta",
         "7.654.321",
         "7654321",
         "8.765.432",
@@ -1645,6 +1679,18 @@ fn c33_only_the_format_enters_the_change_log() {
     env.ok("import_stage", json!({ "input": input }));
     let shared = "import_profile|upsert|household";
     assert_eq!(env.logged(before), [private, private, shared]);
+    let ledger = env.ledger();
+    let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+    for patch in [
+        json!({ "categoryId": food(), "memo": "x" }),
+        json!({ "direction": "credit" }),
+        json!({ "choice": { "type": "skip" } }),
+    ] {
+        let input = json!({ "batchId": checking["id"], "rows": every, "patch": patch });
+        env.ok("import_rows_update", json!({ "input": input }));
+    }
+    assert_eq!(env.logged(before).len(), 3);
+    assert_eq!(env.ledger(), ledger);
 
     let input = json!({ "batchId": checking["id"], "accountId": env.accounts["savings"] });
     env.ok("import_account_set", json!({ "input": input }));
@@ -2134,6 +2180,28 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             let query = json!({ "batchId": batch["id"], "filter": filter, "limit": 500 });
             time("import_rows", json!({ "query": query }), 1_000);
         }
+        let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+        let edit = |rows: &Value, patch: Value| json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": patch } });
+        let query = json!({ "batchId": batch["id"], "filter": "all", "limit": 1 });
+        let one = time("import_rows", json!({ "query": query }), 1_000);
+        let one = json!({ "type": "ids", "ids": [one["items"][0]["id"]] });
+        time(
+            "import_rows_update",
+            edit(&one, json!({ "memo": "x" })),
+            1_000,
+        );
+        let category = json!({ "choice": { "type": "create" }, "categoryId": food });
+        time("import_rows_update", edit(&every, category), 1_000);
+        time(
+            "import_rows_update",
+            edit(&every, json!({ "direction": "credit" })),
+            1_000,
+        );
+        time(
+            "import_unknown_categories",
+            json!({ "id": batch["id"] }),
+            1_000,
+        );
         // Every row is prepared again.
         let input = json!({ "batchId": batch["id"], "accountId": savings });
         time("import_account_set", json!({ "input": input }), most);

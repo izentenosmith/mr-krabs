@@ -4,32 +4,29 @@
 
 use std::collections::HashMap;
 
-use mrk_domain::normalize_name;
 use mrk_import::statement::{Statement, StatementRow, recorded_description};
-use mrk_money::Money;
 use mrk_store::{
-    AccountRow, ImportBatchRow, ImportCandidateRow, ImportMappingRow, ImportOutcome, ImportRowRow,
-    Write,
+    AccountRow, ImportBatchRow, ImportCandidateRow, ImportOutcome, ImportRowRow, Write,
 };
 
 use crate::api::{
     ImportAccountSetInput, ImportBatchDto, ImportCandidateKind, ImportDecision, ImportIssueDto,
     ImportNotConvertible, ImportPendingReason, ImportStageInput, ImportStatus, ImportStep,
 };
-use crate::import_enrich::{EnrichLine, FileCategory, ImportEnricher};
 use crate::import_match::{
     ImportMatch, MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
 };
+use crate::import_prepare::{Preparer, undecided};
 use crate::import_read::open_import_file;
 use crate::imports::{built_in, issue_dto};
-use crate::support::{check_id, currency_code, field_error, new_id, not_found_on, wire};
+use crate::support::{check_id, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 impl App {
     /// Reads a file and leaves its review ready, format included, or nothing at all.
     pub(crate) fn stage(&mut self, input: &ImportStageInput) -> Result<ImportBatchDto, ApiError> {
         let run = self.imports.begin(ImportStep::Reading, None);
-        let account = self.importable_account(&input.account_id)?;
+        let account = self.importable_account("accountId", &input.account_id)?;
         let currency = built_in(&account.currency_code)?;
         let file = open_import_file(&input.path)?;
         if let Some(id) = &input.replaces_batch_id {
@@ -40,8 +37,7 @@ impl App {
 
         let total = u32::try_from(statement.rows.len()).ok();
         run.step(ImportStep::Matching, total)?;
-        let enricher = self.import_enricher()?;
-        let names = self.names_of(format.id())?;
+        let preparer = self.preparer(&account.id, Some(format.id()), None)?;
         let mut batch = ImportBatchRow {
             id: new_id(),
             account_id: Some(account.id.clone()),
@@ -57,7 +53,7 @@ impl App {
         let mut rows = Vec::with_capacity(statement.rows.len());
         for (done, line) in (0..).zip(statement.rows) {
             run.advance(done)?;
-            rows.push(staged_row(line, &batch.id, &account, &names, &enricher)?);
+            rows.push(staged_row(line, &batch.id, &account, &preparer)?);
         }
         self.store.write(|w| {
             batch.profile_id = Some(App::keep_import_format(w, &format)?);
@@ -73,34 +69,14 @@ impl App {
         self.import_batch_dto(&batch.id)
     }
 
-    fn names_of(&self, profile_id: &str) -> Result<Names, ApiError> {
-        let mut names: HashMap<String, Vec<ImportMappingRow>> = HashMap::new();
-        for m in self.store.import_mappings()? {
-            // One with a part of the sheet is a workbook's.
-            if m.profile_id == profile_id && m.sheet_part.is_none() {
-                names
-                    .entry(normalize_name(&m.source_name))
-                    .or_default()
-                    .push(m);
-            }
-        }
-        Ok(Names(names))
-    }
-
-    fn importable_account(&self, id: &str) -> Result<AccountRow, ApiError> {
+    pub(crate) fn importable_account(&self, field: &str, id: &str) -> Result<AccountRow, ApiError> {
         check_id(id)?;
         let account = self.store.account(id)?.ok_or_else(|| {
             let message = format!("no account {id}");
-            field_error(ErrorCode::NotFound, "accountId", "notFound", message)
+            field_error(ErrorCode::NotFound, field, "notFound", message)
         })?;
-        let refused = |reason, message| {
-            Err(field_error(
-                ErrorCode::Validation,
-                "accountId",
-                reason,
-                message,
-            ))
-        };
+        let refused =
+            |reason, message| Err(field_error(ErrorCode::Validation, field, reason, message));
         if account.is_archived {
             return refused("archived", "the account is archived");
         }
@@ -111,7 +87,7 @@ impl App {
     }
 
     /// An open review; `NOT_FOUND` for any other id.
-    fn open_review(&self, id: &str) -> Result<ImportBatchRow, ApiError> {
+    pub(crate) fn open_review(&self, id: &str) -> Result<ImportBatchRow, ApiError> {
         let batch = self.batch(id)?;
         if batch.status != wire(ImportStatus::Staged) || !batch.is_local {
             return Err(ApiError::new(
@@ -143,7 +119,7 @@ impl App {
         input: &ImportAccountSetInput,
     ) -> Result<ImportBatchDto, ApiError> {
         let batch = self.open_review(&input.batch_id)?;
-        let account = self.importable_account(&input.account_id)?;
+        let account = self.importable_account("accountId", &input.account_id)?;
         let rows = self.store.import_rows(&batch.id)?;
         // The stored amounts are in the first account's (N-544).
         if rows
@@ -157,13 +133,12 @@ impl App {
                 "the review's amounts are in another currency",
             ));
         }
-        let enricher = self.import_enricher()?;
-        let names = self.names_of(batch.profile_id.as_deref().unwrap_or_default())?;
+        let preparer = self.preparer(&account.id, batch.profile_id.as_deref(), None)?;
         self.store.write(|w| {
             w.move_import_batch(&batch.id, &account.id)?;
             for mut row in rows {
-                prepare(&mut row, &account.id, &names, &enricher)?;
-                w.reset_import_row(&row)?;
+                preparer.prepare(&mut row)?;
+                w.update_import_row(&row)?;
             }
             self.match_reviews(w, None)
         })?;
@@ -174,12 +149,18 @@ impl App {
     pub(crate) fn discard_review(&mut self, id: &str) -> Result<(), ApiError> {
         let batch = self.open_review(id)?;
         self.store.write(|w| w.delete_import_review(&batch.id))?;
-        // Apart, so that nothing wrong with the others keeps it. Their rows that it left undecided
-        // wait until the next change matches them.
-        if let Err(e) = self.store.write(|w| self.match_reviews(w, None)) {
-            tracing::warn!(code = ?e.code, "the other reviews were not matched after a discard");
-        }
+        self.rematch_reviews();
+        // What was deleted is zeros in the database, but the log still has it (DEC-549).
+        self.store.empty_log()?;
         Ok(())
+    }
+
+    /// Matches every open review after a change made elsewhere. Apart from that change, so that
+    /// nothing wrong with a review keeps it: their rows wait until the next one matches them.
+    pub(crate) fn rematch_reviews(&self) {
+        if let Err(e) = self.store.write(|w| self.match_reviews(w, None)) {
+            tracing::warn!(code = ?e.code, "the open reviews were not matched");
+        }
     }
 
     pub(crate) fn has_open_review(&self, account_id: &str) -> Result<bool, ApiError> {
@@ -191,9 +172,17 @@ impl App {
 
     /// Compares every open review with the ledger, with each other and with earlier imports, and
     /// stores what the app proposes. What the user decided stays.
-    fn match_reviews(&self, w: &Write<'_>, run: Option<&ImportRun>) -> Result<(), ApiError> {
+    pub(crate) fn match_reviews(
+        &self,
+        w: &Write<'_>,
+        run: Option<&ImportRun>,
+    ) -> Result<(), ApiError> {
+        let open = self.store.open_import_batches()?;
+        if open.is_empty() {
+            return Ok(());
+        }
         let mut before = HashMap::new();
-        for batch in self.store.open_import_batches()? {
+        for batch in open {
             let rows = self.store.import_rows(&batch.id)?;
             before.extend(rows.into_iter().map(|r| (r.id, r.outcome)));
         }
@@ -270,22 +259,6 @@ fn outcome(proposal: Option<Proposal>, old: &ImportOutcome) -> ImportOutcome {
             })),
             ..undecided(D::Pending)
         },
-    }
-}
-
-/// `decision`, with nothing that it points at.
-fn undecided(decision: ImportDecision) -> ImportOutcome {
-    ImportOutcome {
-        line_key: None,
-        seen_before: None,
-        decision: wire(decision),
-        pending_reason: None,
-        decided_by: None,
-        matched_entry_id: None,
-        transfer_account_id: None,
-        paired_row_id: None,
-        installment_id: None,
-        recurring_rule_id: None,
     }
 }
 
@@ -372,31 +345,12 @@ fn period(statement: &Statement) -> (Option<String>, Option<String>) {
     (text(dates.clone().min()), text(dates.max()))
 }
 
-/// What the format remembers each category name of its files to mean.
-struct Names(HashMap<String, Vec<ImportMappingRow>>);
-
-impl Names {
-    fn category(&self, name: &str, amount: Money) -> FileCategory<'_> {
-        let side = if amount.minor < 0 {
-            "charges"
-        } else {
-            "credits"
-        };
-        let named = self.0.get(&normalize_name(name)).into_iter().flatten();
-        named
-            .filter(|m| m.applies_to == side || m.applies_to == "both")
-            .find_map(|m| m.category_id.as_deref())
-            .map_or(FileCategory::Unknown, FileCategory::Known)
-    }
-}
-
 /// A line of the file as a row that nothing has matched yet.
 fn staged_row(
     line: StatementRow,
     batch_id: &str,
     account: &AccountRow,
-    names: &Names,
-    enricher: &ImportEnricher,
+    preparer: &Preparer,
 ) -> Result<ImportRowRow, ApiError> {
     let cut = |text: String| recorded_description(&text).to_owned();
     let issues = line.issues.into_iter().map(|mut issue| {
@@ -411,6 +365,8 @@ fn staged_row(
         source_category: line.category.filter(|c| !c.trim().is_empty()).map(cut),
         txn_date: line.date.map(|d| d.to_string()),
         description: cut(line.description),
+        edited_description: None,
+        is_flipped: false,
         amount_minor: line.amount.map(|a| a.minor),
         currency_code: account.currency_code.clone(),
         category_id: None,
@@ -421,52 +377,14 @@ fn staged_row(
         installment_no: line.installment.map(|(number, _)| i64::from(number)),
         installment_total: line.installment.map(|(_, total)| i64::from(total)),
         first_due_month: None,
+        cash_price_minor: None,
+        interest_category_id: None,
+        share_mode: None,
+        is_share_edited: false,
         issues_json: serde_json::to_string(&issues).map_err(ApiError::internal)?,
         is_set_aside: line.is_skipped,
         outcome: undecided(ImportDecision::Pending),
     };
-    prepare(&mut row, &account.id, names, enricher)?;
+    preparer.prepare(&mut row)?;
     Ok(row)
-}
-
-/// Decides what doesn't depend on other rows: its category, note and status, and that a line the
-/// reader set aside is skipped.
-fn prepare(
-    row: &mut ImportRowRow,
-    account_id: &str,
-    names: &Names,
-    enricher: &ImportEnricher,
-) -> Result<(), ApiError> {
-    row.outcome = if row.is_set_aside {
-        ImportOutcome {
-            decided_by: Some("auto".to_owned()),
-            ..undecided(ImportDecision::Skip)
-        }
-    } else {
-        undecided(ImportDecision::Pending)
-    };
-    (row.category_id, row.category_source, row.rule_id) = (None, None, None);
-    (row.memo, row.status, row.first_due_month) = (None, None, None);
-    let (Some(date), Some(minor)) = (&row.txn_date, row.amount_minor) else {
-        return Ok(());
-    };
-    let amount = Money::new(minor, currency_code(&row.currency_code)?);
-    let enriched = enricher.enrich(&EnrichLine {
-        description: &row.description,
-        amount,
-        account_id,
-        date: date.parse().map_err(ApiError::internal)?,
-        file_category: match &row.source_category {
-            Some(name) => names.category(name, amount),
-            None => FileCategory::Absent,
-        },
-    });
-    if let Some(c) = enriched.category {
-        row.category_id = Some(c.category_id);
-        row.category_source = Some(wire(c.source));
-        row.rule_id = c.rule_id;
-    }
-    row.memo = enriched.memo.map(|m| m.value);
-    row.status = enriched.status.map(|s| wire(s.value));
-    Ok(())
 }

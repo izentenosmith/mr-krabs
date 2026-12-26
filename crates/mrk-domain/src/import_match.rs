@@ -100,6 +100,18 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
     out
 }
 
+/// The number and total of a line that is a cuota: a charge on a card, with one that can exist.
+pub fn card_cuota(is_card: bool, amount: Money, installment: Option<(u8, u8)>) -> Option<(u8, u8)> {
+    installment.filter(|(number, total)| {
+        is_card
+            && amount.minor < 0
+            // One of one is an ordinary purchase (DEC-525).
+            && *total > 1
+            && INSTALLMENTS.contains(total)
+            && (1..=*total).contains(number)
+    })
+}
+
 /// What each line may already be and what to propose, by batch and row number.
 pub fn match_lines(input: &MatchInput) -> Vec<LineMatch> {
     let mut lines: Vec<&Line> = input.lines.iter().collect();
@@ -702,16 +714,8 @@ impl Review<'_> {
         }
     }
 
-    /// A charge on a card with a cuota that can exist.
     fn cuota_of(&self, l: &Line) -> Option<(u8, u8)> {
-        l.installment.filter(|(number, total)| {
-            self.is_on_a_card(l)
-                && l.amount.minor < 0
-                // One of one is an ordinary purchase (DEC-525).
-                && *total > 1
-                && INSTALLMENTS.contains(total)
-                && (1..=*total).contains(number)
-        })
+        card_cuota(self.is_on_a_card(l), l.amount, l.installment)
     }
 
     /// Some files write the payment of the card as one more charge.
