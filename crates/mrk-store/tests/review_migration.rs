@@ -26,12 +26,34 @@ const ROWS: &str = "
     INSERT INTO import_row_share (row_id,position,member_id) VALUES ('r1',0,'m');
 ";
 
+/// Every column that was there before.
+const COPIED: &str = "
+    SELECT json_array(id, batch_id, row_no, raw_json, line_key, source_category, sheet_part, txn_date,
+        description, edited_description, amount_minor, currency_code, account_id, category_id,
+        category_source, rule_id, memo, status, installment_no, installment_total, first_due_month,
+        cash_price_minor, interest_category_id, suggested_payee_id, confidence, decision,
+        pending_reason, decided_by, matched_entry_id, transfer_account_id, paired_row_id,
+        installment_id, recurring_rule_id, share_mode, is_share_edited, issues_json)
+    FROM import_row WHERE id = 'full'";
+
 fn migrated() -> Store {
+    let s = before();
+    s.connection().execute_batch(ROWS).unwrap();
+    after(s)
+}
+
+fn after(mut s: Store) -> Store {
+    s.migrate().unwrap();
+    s
+}
+
+/// A database of the schema just before the migration.
+fn before() -> Store {
     let version = MIGRATIONS
         .iter()
         .position(|(name, _)| name.ends_with("review"))
         .expect("the migration is registered");
-    let mut s = Store::open_in_memory().unwrap();
+    let s = Store::open_in_memory().unwrap();
     let c = s.connection();
     c.pragma_update(None, "foreign_keys", false).unwrap();
     for (name, sql) in &MIGRATIONS[..version] {
@@ -41,8 +63,6 @@ fn migrated() -> Store {
     c.pragma_update(None, "user_version", version as i64)
         .unwrap();
     c.pragma_update(None, "foreign_keys", true).unwrap();
-    c.execute_batch(ROWS).unwrap();
-    s.migrate().unwrap();
     s
 }
 
@@ -74,6 +94,36 @@ fn a_review_survives_with_its_candidates_and_shares() {
     assert_eq!(candidates, "r1|duplicate|e|90|0 / r2|staged_row|r1|0");
     assert_eq!(text(&s, "SELECT row_id FROM import_row_share"), "r1");
     assert_eq!(s.foreign_key_violations().unwrap(), 0);
+}
+
+/// Every column is filled with something of its own, so none can be lost or change places.
+#[test]
+fn every_column_of_a_row_is_copied_to_its_place() {
+    let s = before();
+    let c = s.connection();
+    c.execute_batch(ROWS).unwrap();
+    // What they point at isn't there: only the copy is looked at.
+    c.pragma_update(None, "foreign_keys", false).unwrap();
+    c.execute_batch(
+        "INSERT INTO import_row (id, batch_id, row_no, raw_json, line_key, source_category,
+             sheet_part, txn_date, description, edited_description, amount_minor, currency_code,
+             account_id, category_id, category_source, rule_id, memo, status, installment_no,
+             installment_total, first_due_month, cash_price_minor, interest_category_id,
+             suggested_payee_id, confidence, decision, pending_reason, decided_by,
+             matched_entry_id, transfer_account_id, paired_row_id, installment_id,
+             recurring_rule_id, share_mode, is_share_edited, issues_json)
+         VALUES ('full','b',9,'raw','key','name','expense','2026-11-08','text','edited',-7,'CLP',
+             'acc','cat','rule','rul','memo','cleared',2,3,'2026-12',8,'int','pay','high','pending',
+             'choose_match','user','ent','tra','r1','ins','rec','equal',1,'[1]');",
+    )
+    .unwrap();
+    let old = text(&s, COPIED);
+    assert!(!old.contains("null"), "{old}");
+    let version: usize = c
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    c.execute_batch(MIGRATIONS[version].1).unwrap();
+    assert_eq!(text(&s, COPIED), old);
 }
 
 #[test]
