@@ -15,6 +15,10 @@ pub struct ImportProfileRow {
     pub format: String,
     /// `mapping`, `workbook`, `builtin` or `ai`.
     pub parser_kind: String,
+    /// Of `builtin` only, which needs both: the key of its layout, never a bank's name, and what
+    /// it is a file of.
+    pub bank: Option<String>,
+    pub doc_type: Option<String>,
     pub mapping_json: Option<String>,
     /// `household` or `device`.
     pub scope: String,
@@ -51,7 +55,7 @@ impl Store {
     /// Every live format.
     pub fn import_profiles(&self) -> Result<Vec<ImportProfileRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, format, parser_kind, mapping_json, scope
+            "SELECT id, name, format, parser_kind, bank, doc_type, mapping_json, scope
              FROM import_profile WHERE deleted = 0 ORDER BY name, id",
         )?;
         let rows = stmt
@@ -61,8 +65,10 @@ impl Store {
                     name: r.get(1)?,
                     format: r.get(2)?,
                     parser_kind: r.get(3)?,
-                    mapping_json: r.get(4)?,
-                    scope: r.get(5)?,
+                    bank: r.get(4)?,
+                    doc_type: r.get(5)?,
+                    mapping_json: r.get(6)?,
+                    scope: r.get(7)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;
@@ -113,6 +119,8 @@ impl Write<'_> {
                 ("name", &p.name),
                 ("format", &p.format),
                 ("parser_kind", &p.parser_kind),
+                ("bank", &p.bank),
+                ("doc_type", &p.doc_type),
                 ("mapping_json", &p.mapping_json),
                 ("scope", &p.scope),
             ],
@@ -166,6 +174,8 @@ mod tests {
             name: "Cuenta Ficticia".into(),
             format: "csv".into(),
             parser_kind: "mapping".into(),
+            bank: None,
+            doc_type: None,
             mapping_json: Some("{\"titles\":[\"Fecha\"]}".into()),
             scope: "device".into(),
         };

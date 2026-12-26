@@ -14,7 +14,7 @@ use std::path::Path;
 
 use mrk_domain::category::normalize_name;
 use mrk_import::statement::{
-    self as read, Misfit, Password, ReadError, Refusal, SourceFile, Spent, Statement,
+    self as read, Misfit, Password, PdfLayout, ReadError, Refusal, SourceFile, Spent, Statement,
 };
 use mrk_money::Currency;
 use mrk_store::{ImportProfileRow, Write};
@@ -35,13 +35,18 @@ pub(crate) struct ReadFormat {
     row: ImportProfileRow,
     is_saved: bool,
     has_changed: bool,
-    /// Where this file has its columns.
-    mapping: read::Mapping,
+    /// Where this file has its columns; `None` for a PDF, whose layout says it.
+    mapping: Option<read::Mapping>,
 }
 
 impl ReadFormat {
     pub(crate) fn id(&self) -> &str {
         &self.row.id
+    }
+
+    /// For `import_batch.extractor`.
+    pub(crate) fn extractor(&self) -> &str {
+        &self.row.parser_kind
     }
 }
 
@@ -138,6 +143,24 @@ pub(crate) fn stored_mapping(row: &ImportProfileRow) -> Option<ColumnMapping> {
     stored(row).map(|s| s.mapping)
 }
 
+/// How the format of a PDF is stored: no bank is named.
+const LAYOUTS: [(PdfLayout, &str, &str); 4] = [
+    (PdfLayout::CardOne, "card_one", "card_statement"),
+    (PdfLayout::CardTwo, "card_two", "card_statement"),
+    (PdfLayout::AccountOne, "account_one", "account_statement"),
+    (PdfLayout::AccountTwo, "account_two", "account_statement"),
+];
+
+/// The layout of a saved PDF format; `None` for any other, or one that only a later version knows.
+pub(crate) fn stored_layout(row: &ImportProfileRow) -> Option<PdfLayout> {
+    let key = row
+        .bank
+        .as_deref()
+        .filter(|_| row.parser_kind == "builtin")?;
+    let layout = LAYOUTS.iter().find(|(_, stored, _)| *stored == key);
+    layout.map(|(layout, ..)| *layout)
+}
+
 fn stored(row: &ImportProfileRow) -> Option<Stored> {
     let stored = serde_json::from_str(row.mapping_json.as_deref()?).ok();
     if stored.is_none() {
@@ -164,6 +187,11 @@ impl ImportFile {
             read::FileFormat::Xls => ImportFormat::Xls,
             read::FileFormat::Pdf => ImportFormat::Pdf,
         }
+    }
+
+    /// A PDF's; `None` for another file.
+    pub(crate) fn layout(&self) -> Option<PdfLayout> {
+        self.source.layout()
     }
 
     pub(crate) fn sheets(&self) -> &[String] {
@@ -259,19 +287,38 @@ impl ImportFile {
         currency: Currency,
         run: &ImportRun,
     ) -> Result<Statement, ApiError> {
+        self.read_rows(format.mapping.as_ref(), currency, &mut |rows| {
+            run.advance(rows)
+        })
+    }
+
+    /// Reads a PDF, whose amounts are pesos, telling `advance` how many rows there are so far.
+    pub(crate) fn read_pdf(
+        &self,
+        advance: &mut dyn FnMut(u32) -> Result<(), ApiError>,
+    ) -> Result<Statement, ApiError> {
+        self.read_rows(None, Currency::CLP, advance)
+    }
+
+    fn read_rows(
+        &self,
+        mapping: Option<&read::Mapping>,
+        currency: Currency,
+        advance: &mut dyn FnMut(u32) -> Result<(), ApiError>,
+    ) -> Result<Statement, ApiError> {
         let mut stopped = None;
-        let read = self.source.read(
-            &format.mapping,
-            currency,
-            &mut Spent::default(),
-            &mut |rows| match run.advance(rows) {
-                Ok(()) => ControlFlow::Continue(()),
-                Err(e) => {
-                    stopped = Some(e);
-                    ControlFlow::Break(())
-                }
-            },
-        );
+        let on_row = &mut |rows| match advance(rows) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(e) => {
+                stopped = Some(e);
+                ControlFlow::Break(())
+            }
+        };
+        let spent = &mut Spent::default();
+        let read = match mapping {
+            Some(mapping) => self.source.read(mapping, currency, spent, on_row),
+            None => self.source.read_pdf(spent, on_row),
+        };
         read.map_err(|e| match e {
             ReadError::Refused(reason) => refused(reason),
             ReadError::Stopped => {
@@ -310,6 +357,8 @@ impl App {
             name: String::new(),
             format: String::new(),
             parser_kind: "mapping".into(),
+            bank: None,
+            doc_type: None,
             mapping_json: None,
             scope: String::new(),
         });
@@ -327,16 +376,83 @@ impl App {
         Ok(row)
     }
 
+    /// The format of a PDF's layout: the one the app keeps, or a new one of this Mac, with the
+    /// account's name (DEC-550).
+    fn built_in_format(
+        &self,
+        layout: PdfLayout,
+        account_name: &str,
+    ) -> Result<ReadFormat, ApiError> {
+        let saved = self.store.import_profiles()?;
+        let kept = saved.iter().find(|p| stored_layout(p) == Some(layout));
+        if let Some(row) = kept {
+            return Ok(ReadFormat {
+                row: row.clone(),
+                is_saved: true,
+                has_changed: false,
+                mapping: None,
+            });
+        }
+        let taken: Vec<String> = saved.iter().map(|p| normalize_name(&p.name)).collect();
+        let names = (1..).map(|n: u32| {
+            let end = match n {
+                1 => " (PDF)".to_owned(),
+                _ => format!(" (PDF) {n}"),
+            };
+            let start = account_name.chars().take(NAME_MAX - end.chars().count());
+            start.collect::<String>() + &end
+        });
+        let mut free = names.filter(|name| !taken.contains(&normalize_name(name)));
+        let key = LAYOUTS.iter().find(|(known, ..)| *known == layout);
+        let (Some(name), Some((_, key, doc_type))) = (free.next(), key) else {
+            return Err(ApiError::internal("a layout that can't be kept"));
+        };
+        Ok(ReadFormat {
+            row: ImportProfileRow {
+                id: new_id(),
+                name,
+                format: "pdf".into(),
+                parser_kind: "builtin".into(),
+                bank: Some((*key).into()),
+                doc_type: Some((*doc_type).into()),
+                mapping_json: None,
+                scope: wire(ShareScope::Device),
+            },
+            is_saved: false,
+            has_changed: true,
+            mapping: None,
+        })
+    }
+
     /// A saved format, a saved one with other columns, or a new one, checked against the file.
+    /// `account_name` names the one that a PDF gets by itself.
     pub(crate) fn import_format(
         &self,
         file: &ImportFile,
         choice: &ImportProfileChoice,
+        account_name: &str,
     ) -> Result<ReadFormat, ApiError> {
+        let refuse = |field, reason, message: &str| {
+            Err(field_error(ErrorCode::Validation, field, reason, message))
+        };
         let mut f = Fields::default();
         let (row, is_saved, mapping) = match choice {
             ImportProfileChoice::Saved { id, mapping } => {
                 let row = self.live_profile(id).map_err(not_found_on("profile"))?;
+                if let Some(layout) = stored_layout(&row) {
+                    if mapping.is_some() {
+                        return refuse("mapping", "notAllowed", "a PDF has no columns to choose");
+                    }
+                    if file.layout() != Some(layout) {
+                        return refuse("profile", "invalid", "the file is not in this format");
+                    }
+                    return Ok(ReadFormat {
+                        row,
+                        is_saved: true,
+                        has_changed: false,
+                        mapping: None,
+                    });
+                }
                 // A later version of the app may have saved it: it is never overwritten.
                 if stored_mapping(&row).is_none() {
                     return Err(not_found_on("profile")(no_format(id)));
@@ -352,7 +468,7 @@ impl App {
                             row,
                             is_saved: true,
                             has_changed: false,
-                            mapping: mapping_of(&mapping),
+                            mapping: Some(mapping_of(&mapping)),
                         });
                     }
                 }
@@ -366,6 +482,12 @@ impl App {
                 false,
                 mapping,
             ),
+            ImportProfileChoice::BuiltIn => {
+                return match file.layout() {
+                    Some(layout) => self.built_in_format(layout, account_name),
+                    None => refuse("profile", "notAllowed", "the file needs its columns"),
+                };
+            }
         };
         check_mapping(&mut f, mapping);
         f.finish()?;
@@ -373,7 +495,7 @@ impl App {
             row: file.with_columns(row, mapping)?,
             is_saved,
             has_changed: true,
-            mapping: mapping_of(mapping),
+            mapping: Some(mapping_of(mapping)),
         })
     }
 
@@ -393,6 +515,10 @@ impl App {
 
 /// That a mapping suits its format, and uses each column once.
 pub(crate) fn check_mapping(f: &mut Fields, mapping: &ColumnMapping) {
+    // A PDF has no columns to choose.
+    if mapping.format == ImportFormat::Pdf {
+        return f.add("mapping.format", "notAllowed");
+    }
     let is_csv = mapping.format == ImportFormat::Csv;
     for (field, is_given, belongs) in [
         ("mapping.sheet", mapping.sheet.is_some(), !is_csv),
@@ -677,7 +803,7 @@ mod tests {
         let mut app = App::open_in_memory().unwrap();
         let november = file(NOVEMBER);
         let format = app
-            .import_format(&november, &new("Banco", mapping(1)))
+            .import_format(&november, &new("Banco", mapping(1)), "Cuenta")
             .unwrap();
         assert_eq!(amounts(&app, &november, &format), [-990, -1_500]);
         assert!(app.store.import_profiles().unwrap().is_empty());
@@ -685,7 +811,9 @@ mod tests {
         assert_eq!(logged(&app), 1);
 
         let december = file(DECEMBER);
-        let format = app.import_format(&december, &saved(&id, None)).unwrap();
+        let format = app
+            .import_format(&december, &saved(&id, None), "Cuenta")
+            .unwrap();
         assert_eq!(amounts(&app, &december, &format), [-2_000]);
         assert_eq!(keep(&mut app, &format), id);
         assert_eq!(logged(&app), 1, "nothing changed in it");
@@ -695,22 +823,25 @@ mod tests {
     fn a_saved_format_takes_other_columns_and_keeps_its_name() {
         let mut app = App::open_in_memory().unwrap();
         let first = app
-            .import_format(&file(NOVEMBER), &new("Banco", mapping(1)))
+            .import_format(&file(NOVEMBER), &new("Banco", mapping(1)), "Cuenta")
             .unwrap();
         let id = keep(&mut app, &first);
         let other = file(OTHER_BANK);
-        let refused = error(app.import_format(&other, &saved(&id, None)));
+        let refused = error(app.import_format(&other, &saved(&id, None), "Cuenta"));
         assert_eq!(refused.code, ErrorCode::Validation);
         assert_eq!(reason(&refused, "profile"), "errors.field.invalid");
 
         let changed = app
-            .import_format(&other, &saved(&id, Some(mapping(1))))
+            .import_format(&other, &saved(&id, Some(mapping(1))), "Cuenta")
             .unwrap();
         assert_eq!(keep(&mut app, &changed), id);
         let rows = app.store.import_profiles().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "Banco");
-        assert!(app.import_format(&other, &saved(&id, None)).is_ok());
+        assert!(
+            app.import_format(&other, &saved(&id, None), "Cuenta")
+                .is_ok()
+        );
     }
 
     #[test]
@@ -718,12 +849,12 @@ mod tests {
         let mut app = App::open_in_memory().unwrap();
         let november = file(NOVEMBER);
         let format = app
-            .import_format(&november, &new("Banco", mapping(1)))
+            .import_format(&november, &new("Banco", mapping(1)), "Cuenta")
             .unwrap();
         let id = keep(&mut app, &format);
         let mut twice = mapping(1);
         twice.description_column = 0;
-        let refused = error(app.import_format(&november, &new("banco", twice)));
+        let refused = error(app.import_format(&november, &new("banco", twice), "Cuenta"));
         assert_eq!(reason(&refused, "name"), "errors.field.duplicate");
         assert_eq!(
             reason(&refused, "mapping.descriptionColumn"),
@@ -731,7 +862,7 @@ mod tests {
         );
         let missing = saved(&new_id(), None);
         assert_eq!(
-            error(app.import_format(&november, &missing)).code,
+            error(app.import_format(&november, &missing, "Cuenta")).code,
             ErrorCode::NotFound
         );
         // One that can't be read back is not overwritten either.
@@ -739,7 +870,7 @@ mod tests {
         app.store.connection().execute(broken, []).unwrap();
         let over = saved(&id, Some(mapping(1)));
         assert_eq!(
-            error(app.import_format(&november, &over)).code,
+            error(app.import_format(&november, &over, "Cuenta")).code,
             ErrorCode::NotFound
         );
     }
@@ -749,7 +880,7 @@ mod tests {
         let app = App::open_in_memory().unwrap();
         let november = file(NOVEMBER);
         let format = app
-            .import_format(&november, &new("Banco", mapping(1)))
+            .import_format(&november, &new("Banco", mapping(1)), "Cuenta")
             .unwrap();
         let run = app.imports.begin(ImportStep::Reading, None);
         assert!(app.imports.cancel());

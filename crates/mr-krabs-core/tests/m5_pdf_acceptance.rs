@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use mr_krabs_core::commands::dispatch;
 use mr_krabs_core::{ApiError, App, ErrorCode};
 use mrk_fixtures::{PdfFile, PdfLayout, PdfLock, PdfOptions, pdf_statement};
+use mrk_store::Store;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -32,6 +33,29 @@ impl Env {
         let path = self.dir.join(name);
         std::fs::write(&path, content).unwrap();
         path.to_str().unwrap().to_owned()
+    }
+    fn account(&mut self, name: &str, currency: &str) -> String {
+        let input = json!({ "name": name, "kind": "checking", "currency": currency });
+        let account = self.call("account_create", input).unwrap();
+        account["id"].as_str().unwrap().to_owned()
+    }
+    fn imports(&mut self) -> Vec<Value> {
+        let imports = dispatch(&mut self.app, "import_list", json!({})).unwrap();
+        imports.as_array().unwrap().clone()
+    }
+    /// Stages a PDF with the format chosen in `profile`.
+    fn stage(&mut self, file: &[u8], account: &str, profile: Value) -> Result<Value, ApiError> {
+        let path = self.write("cartola.pdf", file);
+        let input = json!({ "path": path, "accountId": account, "profile": profile,
+            "password": PASSWORD });
+        self.call("import_stage", input)
+    }
+    /// The formats that a PDF is in.
+    fn formats(&mut self, file: &[u8]) -> Vec<Value> {
+        let path = self.write("otra.pdf", file);
+        let input = json!({ "path": path, "password": PASSWORD });
+        let detected = self.call("import_detect", input).unwrap();
+        detected["profiles"].as_array().unwrap().clone()
     }
     fn call(&mut self, name: &str, input: Value) -> Result<Value, ApiError> {
         dispatch(&mut self.app, name, json!({ "input": input }))
@@ -153,6 +177,187 @@ fn ac18_another_file_answers_as_before_and_asks_for_its_mapping() {
     assert_eq!(unmapped.fields.unwrap()["mapping"], "errors.field.required");
 }
 
+/// Another month of a layout.
+fn next_month(layout: PdfLayout) -> PdfFile {
+    let options = PdfOptions {
+        crosses_year: true,
+        ..PdfOptions::default()
+    };
+    pdf_statement(layout, &options)
+}
+
+#[test]
+fn ac19_a_layout_already_used_answers_its_last_account() {
+    let mut env = Env::new("formats");
+    let (first, second) = (
+        env.account("Cuenta Ficticia", "CLP"),
+        env.account("Otra", "CLP"),
+    );
+    let layout = PdfLayout::AccountTwo;
+    let file = statement(layout, false);
+    assert_eq!(env.formats(&file.bytes), [] as [Value; 0]);
+
+    let built_in = json!({ "type": "built_in" });
+    let batch = env.stage(&file.bytes, &first, built_in.clone()).unwrap();
+    assert_eq!(batch["accountId"], json!(first));
+    assert_eq!(batch["counts"]["all"], json!(file.rows.len()));
+
+    let month = next_month(layout).bytes;
+    let formats = env.formats(&month);
+    assert_eq!(formats.len(), 1);
+    let id = formats[0]["id"].clone();
+    assert_eq!(batch["profileId"], id);
+    let wanted = json!({ "id": id, "name": "Cuenta Ficticia (PDF)", "scope": "device",
+        "kind": "statement", "mapping": null, "lastAccountId": first });
+    assert_eq!(formats[0], wanted);
+    // What is kept names its layout: no bank, and no part of an account's number.
+    let raw = Store::open(&env.dir.join("mrkrabs.sqlite")).unwrap();
+    let kept: Vec<Option<String>> = raw
+        .connection()
+        .query_row(
+            "SELECT p.format, p.parser_kind, p.bank, p.doc_type, p.mapping_json, b.extractor \
+             FROM import_profile p JOIN import_batch b ON b.profile_id = p.id",
+            [],
+            |r| (0..6).map(|i| r.get(i)).collect(),
+        )
+        .unwrap();
+    let wanted = [
+        "pdf",
+        "builtin",
+        "account_two",
+        "account_statement",
+        "",
+        "builtin",
+    ];
+    let kept: Vec<String> = kept.into_iter().map(Option::unwrap_or_default).collect();
+    assert_eq!(kept, wanted);
+    drop(raw);
+    // Another layout is another format.
+    let other = statement(PdfLayout::AccountOne, false).bytes;
+    assert_eq!(env.formats(&other), [] as [Value; 0]);
+
+    // The saved one, with another account: the last one used is the one that stays.
+    let saved = json!({ "type": "saved", "id": id });
+    let batch = env.stage(&month, &second, saved).unwrap();
+    assert_eq!(env.formats(&month)[0]["lastAccountId"], json!(second));
+    let moved = json!({ "batchId": batch["id"], "accountId": first });
+    env.call("import_account_set", moved).unwrap();
+    assert_eq!(env.formats(&month)[0]["lastAccountId"], json!(first));
+
+    // Asked for again, it is the same one.
+    env.stage(&month, &second, built_in).unwrap();
+    let formats = env.formats(&month);
+    assert_eq!((formats.len(), &formats[0]["id"]), (1, &id));
+}
+
+#[test]
+fn ac19_a_format_of_a_pdf_is_renamed_and_deleted_as_any_other() {
+    let mut env = Env::new("manage");
+    let account = env.account("Cuenta Ficticia", "CLP");
+    let built_in = json!({ "type": "built_in" });
+    let bytes = |layout| statement(layout, false).bytes;
+    env.stage(&bytes(PdfLayout::AccountOne), &account, built_in.clone())
+        .unwrap();
+    // Two layouts of the same account: no two formats have one name.
+    env.stage(&bytes(PdfLayout::AccountTwo), &account, built_in.clone())
+        .unwrap();
+    let format = env.formats(&bytes(PdfLayout::AccountTwo)).remove(0);
+    assert_eq!(format["name"], "Cuenta Ficticia (PDF) 2");
+
+    let mut input = json!({ "id": format["id"], "name": "Cartola", "scope": "device" });
+    let renamed = env.call("import_profile_save", input.clone()).unwrap();
+    assert_eq!(
+        (&renamed["name"], &renamed["mapping"]),
+        (&json!("Cartola"), &json!(null))
+    );
+    assert_eq!(env.formats(&bytes(PdfLayout::AccountTwo)), [renamed]);
+    // It has no columns to change.
+    input["mapping"] = json!({ "format": "pdf", "sheet": null, "encoding": null,
+        "delimiter": null, "headerRow": 0, "dateColumn": 0, "dateFormat": "dd/mm/yyyy",
+        "descriptionColumn": 1, "amount": { "type": "single", "column": 2, "charges": "negative" },
+        "decimalSeparator": ",", "categoryColumn": null, "installmentColumn": null,
+        "balanceColumn": null });
+    input["path"] = json!(env.write("cartola.pdf", &bytes(PdfLayout::AccountTwo)));
+    let refused = |e: ApiError| (e.code, e.fields.unwrap_or_default());
+    let one = |field: &str, reason: &str| {
+        let reason = format!("errors.field.{reason}");
+        [(field.to_owned(), reason)].into_iter().collect()
+    };
+    let error = env.call("import_profile_save", input.clone()).unwrap_err();
+    assert_eq!(
+        refused(error),
+        (ErrorCode::Validation, one("mapping", "notAllowed"))
+    );
+    // Nor is a PDF given some.
+    input.as_object_mut().unwrap().remove("id");
+    input["name"] = json!("Otra cartola");
+    let error = env.call("import_profile_save", input.clone()).unwrap_err();
+    assert_eq!(
+        refused(error),
+        (ErrorCode::Validation, one("mapping.format", "notAllowed"))
+    );
+    let new = json!({ "type": "new", "name": "Nueva", "scope": "device",
+        "mapping": input["mapping"] });
+    let error = env
+        .stage(&bytes(PdfLayout::AccountTwo), &account, new)
+        .unwrap_err();
+    assert_eq!(
+        refused(error),
+        (ErrorCode::Validation, one("mapping.format", "notAllowed"))
+    );
+
+    let id = json!({ "id": format["id"] });
+    dispatch(&mut env.app, "import_profile_delete", id).unwrap();
+    assert_eq!(env.formats(&bytes(PdfLayout::AccountTwo)), [] as [Value; 0]);
+    // The next import keeps one again.
+    env.stage(&bytes(PdfLayout::AccountTwo), &account, built_in)
+        .unwrap();
+    assert_eq!(env.formats(&bytes(PdfLayout::AccountTwo)).len(), 1);
+}
+
+#[test]
+fn ac19_a_format_goes_only_with_its_own_files() {
+    let mut env = Env::new("mismatch");
+    let (pesos, dollars) = (env.account("Pesos", "CLP"), env.account("Dólares", "USD"));
+    let built_in = json!({ "type": "built_in" });
+    let card = statement(PdfLayout::CardTwo, false).bytes;
+    let batch = env.stage(&card, &pesos, built_in.clone()).unwrap();
+    let saved = json!({ "type": "saved", "id": batch["profileId"] });
+    let refused = |e: ApiError| {
+        let fields = e.fields.unwrap_or_default().into_iter().collect::<Vec<_>>();
+        (e.code, fields)
+    };
+    let one =
+        |field: &str, reason: &str| vec![(field.to_owned(), format!("errors.field.{reason}"))];
+
+    // Another layout, a file that is no PDF, and an account in another currency.
+    let other = statement(PdfLayout::CardOne, false).bytes;
+    let error = env.stage(&other, &pesos, saved).unwrap_err();
+    assert_eq!(
+        refused(error),
+        (ErrorCode::Validation, one("profile", "invalid"))
+    );
+    let error = env.stage(&card, &dollars, built_in.clone()).unwrap_err();
+    assert_eq!(
+        refused(error),
+        (
+            ErrorCode::CurrencyMismatch,
+            one("accountId", "currencyMismatch")
+        )
+    );
+    let csv = env.write(
+        "m.csv",
+        b"Fecha;Detalle;Monto\n01/11/2026;Tienda Ficticia;-990\n",
+    );
+    let input = json!({ "path": csv, "accountId": pesos, "profile": built_in });
+    let error = env.call("import_stage", input).unwrap_err();
+    assert_eq!(
+        refused(error),
+        (ErrorCode::Validation, one("profile", "notAllowed"))
+    );
+    assert_eq!(env.imports().len(), 1);
+}
+
 #[derive(Clone, Default)]
 struct Sink(Arc<Mutex<Vec<u8>>>);
 
@@ -176,19 +381,25 @@ fn ac27_the_password_is_in_no_error_log_or_table() {
         .with_writer(move || writer.clone())
         .finish();
     let mut env = Env::new("privacy");
+    let card = env.account("Tarjeta", "CLP");
     let path = env.write("cartola.pdf", &statement(PdfLayout::CardOne, true).bytes);
     let mut said = String::new();
     tracing::subscriber::with_default(log, || {
-        for command in ["import_detect", "import_preview"] {
+        for command in ["import_detect", "import_preview", "import_stage"] {
             let mut errors = Vec::new();
             for password in [
                 json!(null),
                 json!("clave-mala-352"),
                 json!([PASSWORD]),
                 json!({ "text": PASSWORD }),
+                json!(481_352),
                 json!(PASSWORD.repeat(8)),
             ] {
-                let input = json!({ "path": path, "password": password });
+                let mut input = json!({ "path": path, "password": password });
+                if command == "import_stage" {
+                    input["accountId"] = json!(card);
+                    input["profile"] = json!({ "type": "built_in" });
+                }
                 let error = env.call(command, input).unwrap_err();
                 said += &format!("{error} {error:?} {}", json!(error));
                 let file = error.fields.as_ref().and_then(|f| f.get("file").cloned());
@@ -202,12 +413,17 @@ fn ac27_the_password_is_in_no_error_log_or_table() {
                     (ErrorCode::ImportParse, reason("passwordWrong")),
                     (ErrorCode::Validation, None),
                     (ErrorCode::Validation, None),
+                    (ErrorCode::Validation, None),
                     // No PDF has one so long.
                     (ErrorCode::ImportParse, reason("passwordWrong")),
                 ],
                 "{command}"
             );
-            let right = json!({ "path": path, "password": PASSWORD });
+            let mut right = json!({ "path": path, "password": PASSWORD });
+            if command == "import_stage" {
+                right["accountId"] = json!(card);
+                right["profile"] = json!({ "type": "built_in" });
+            }
             said += &env.call(command, right).unwrap().to_string();
         }
     });
@@ -218,7 +434,7 @@ fn ac27_the_password_is_in_no_error_log_or_table() {
             said += &String::from_utf8_lossy(&std::fs::read(path).unwrap());
         }
     }
-    for word in [PASSWORD, "clave-mala"] {
+    for word in [PASSWORD, "clave-mala", "481352"] {
         assert!(!said.contains(word), "{word}");
     }
 }

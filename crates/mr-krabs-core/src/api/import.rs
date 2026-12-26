@@ -243,7 +243,8 @@ pub struct ImportDetectDto {
     pub format: ImportFormat,
     /// The sheets in the file's order; empty for a CSV.
     pub sheets: Vec<String>,
-    /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook.
+    /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook or
+    /// a PDF.
     pub mapping: Option<ColumnMappingDraft>,
     pub preview: ImportPreviewDto,
     /// The saved formats that fit, the last one used first.
@@ -275,7 +276,8 @@ pub struct ImportPreviewInput {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewDto {
-    /// The title of each column; `null` where it has none.
+    /// The title of each column; `null` where it has none. A PDF has no columns to choose, so it
+    /// brings neither these nor `lines`.
     pub columns: Vec<Option<String>>,
     pub lines: Vec<ImportPreviewLineDto>,
     /// Empty while the mapping lacks its date, description or amounts.
@@ -383,7 +385,7 @@ pub struct ImportProfileDto {
     pub name: String,
     pub scope: ShareScope,
     pub kind: ImportKind,
-    /// `null` for the workbook, whose layout is fixed.
+    /// `null` for a workbook or a PDF, whose layout is fixed.
     pub mapping: Option<ColumnMapping>,
     /// The live account it was last used with (DEC-508); `null` when there is none.
     pub last_account_id: Option<String>,
@@ -427,16 +429,22 @@ pub enum ImportProfileChoice {
         scope: ShareScope,
         mapping: ColumnMapping,
     },
+    /// A PDF's own layout. The app keeps one format for each by itself, on this Mac, so that the
+    /// next file goes straight to its last account (DEC-550).
+    BuiltIn,
 }
 
 // ───────────────────────────── the review ─────────────────────────────
 
 /// Reads a statement into a review. A read that fails or is cancelled keeps nothing, and leaves
 /// the review it was going to replace as it was.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportStageInput {
     pub path: String,
+    /// Only a locked PDF needs it.
+    #[specta(optional)]
+    pub password: Option<ImportPassword>,
     pub account_id: String,
     pub profile: ImportProfileChoice,
     /// The review of this same file it takes the place of.

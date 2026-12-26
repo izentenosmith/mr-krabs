@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use mrk_domain::normalize_name;
 use mrk_import::statement::{Statement, StatementRow, recorded_description};
-use mrk_money::Money;
+use mrk_money::{Currency, Money};
 use mrk_store::{
     AccountRow, ImportBatchRow, ImportCandidateRow, ImportMappingRow, ImportOutcome, ImportRowRow,
     Write,
@@ -31,11 +31,19 @@ impl App {
         let run = self.imports.begin(ImportStep::Reading, None);
         let account = self.importable_account(&input.account_id)?;
         let currency = built_in(&account.currency_code)?;
-        let file = open_import_file(&input.path, None)?;
+        let file = open_import_file(&input.path, input.password.as_ref())?;
+        if file.layout().is_some() && currency != Currency::CLP {
+            return Err(field_error(
+                ErrorCode::CurrencyMismatch,
+                "accountId",
+                "currencyMismatch",
+                "a PDF's amounts are pesos",
+            ));
+        }
         if let Some(id) = &input.replaces_batch_id {
             self.check_same_file(id, file.sha256())?;
         }
-        let format = self.import_format(&file, &input.profile)?;
+        let format = self.import_format(&file, &input.profile, &account.name)?;
         let statement = file.read(&format, currency, &run)?;
 
         let total = u32::try_from(statement.rows.len()).ok();
@@ -47,6 +55,7 @@ impl App {
             account_id: Some(account.id.clone()),
             file_name: file.file_name().to_owned(),
             file_sha256: file.sha256().to_owned(),
+            extractor: format.extractor().to_owned(),
             status: wire(ImportStatus::Staged),
             closing_minor: statement.closing_balance.map(|b| b.minor),
             // Always as long, so that it sorts as text.

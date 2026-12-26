@@ -16,6 +16,8 @@ pub struct ImportBatchRow {
     pub profile_id: Option<String>,
     pub file_name: String,
     pub file_sha256: String,
+    /// `mapping`, `workbook`, `builtin` or `ai`.
+    pub extractor: String,
     /// `staged`, `committed`, `discarded` or `reverted`.
     pub status: String,
     pub period_start: Option<String>,
@@ -108,7 +110,7 @@ const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_
                           b.statement_closing_minor, b.created_at, b.committed_at, b.reverted_at, \
                           b.created_count, b.merged_count, b.skipped_count, b.budget_count, \
                           l.batch_id IS NOT NULL, l.workbook_year, ifnull(l.is_prepared, 0), \
-                          ifnull(l.has_choices, 0)";
+                          ifnull(l.has_choices, 0), b.extractor";
 const BATCHES: &str = "import_batch b LEFT JOIN import_batch_local l ON l.batch_id = b.id";
 
 fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
@@ -133,6 +135,7 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
         workbook_year: r.get(17)?,
         is_prepared: r.get(18)?,
         has_choices: r.get(19)?,
+        extractor: r.get(20)?,
     })
 }
 
@@ -265,13 +268,14 @@ impl Write<'_> {
             "INSERT INTO import_batch (id, account_id, profile_id, file_name, file_sha256, \
                  extractor, status, statement_period_start, statement_period_end, \
                  statement_closing_minor, created_at, hlc, hlc_device) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 'mapping', ?6, ?7, ?8, ?9, ?10, 0, '')",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, '')",
             params![
                 b.id,
                 b.account_id,
                 b.profile_id,
                 b.file_name,
                 b.file_sha256,
+                b.extractor,
                 b.status,
                 b.period_start,
                 b.period_end,

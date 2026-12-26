@@ -1019,7 +1019,10 @@ export type ImportDetectDto = {
 	format: ImportFormat,
 	/**  The sheets in the file's order; empty for a CSV. */
 	sheets: string[],
-	/**  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook. */
+	/**
+	 *  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook or
+	 *  a PDF.
+	 */
 	mapping: ColumnMappingDraft | null,
 	preview: ImportPreviewDto,
 	/**  The saved formats that fit, the last one used first. */
@@ -1177,7 +1180,10 @@ export type ImportPlannedSavingsDto = {
 
 /**  The first lines of a file, as they come and as they are read. */
 export type ImportPreviewDto = {
-	/**  The title of each column; `null` where it has none. */
+	/**
+	 *  The title of each column; `null` where it has none. A PDF has no columns to choose, so it
+	 *  brings neither these nor `lines`.
+	 */
 	columns: (string | null)[],
 	lines: ImportPreviewLineDto[],
 	/**  Empty while the mapping lacks its date, description or amounts. */
@@ -1229,14 +1235,19 @@ export type ImportPreviewRowDto = {
  */
 export type ImportProfileChoice = { type: "saved"; id: string; 
 /**  Replaces the format's columns; omitted = as saved. */
-mapping?: ColumnMapping } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping };
+mapping?: ColumnMapping } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping } | 
+/**
+ *  A PDF's own layout. The app keeps one format for each by itself, on this Mac, so that the
+ *  next file goes straight to its last account (DEC-550).
+ */
+{ type: "built_in" };
 
 export type ImportProfileDto = {
 	id: string,
 	name: string,
 	scope: ShareScope,
 	kind: ImportKind,
-	/**  `null` for the workbook, whose layout is fixed. */
+	/**  `null` for a workbook or a PDF, whose layout is fixed. */
 	mapping: ColumnMapping | null,
 	/**  The live account it was last used with (DEC-508); `null` when there is none. */
 	lastAccountId: string | null,
@@ -1418,6 +1429,8 @@ export type ImportSides = "charges" | "credits" | "both";
  */
 export type ImportStageInput = {
 	path: string,
+	/**  Only a locked PDF needs it. */
+	password?: ImportPassword | null,
 	accountId: string,
 	profile: ImportProfileChoice,
 	/**  The review of this same file it takes the place of. */
