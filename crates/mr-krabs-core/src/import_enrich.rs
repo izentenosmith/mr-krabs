@@ -37,6 +37,7 @@ pub enum FileCategory<'a> {
     Absent,
     /// A name nobody has matched to a category yet.
     Unknown,
+    /// The category its name was matched to.
     Known(&'a str),
 }
 
@@ -115,6 +116,8 @@ impl ImportEnricher {
             date: line.date,
         });
         let category = match line.file_category {
+            // Archived since: the name waits like one nobody has matched.
+            FileCategory::Known(id) if self.categories.refusal(id).is_some() => None,
             FileCategory::Known(id) => Some(EnrichedCategory {
                 category_id: id.to_owned(),
                 source: CategorySource::File,

@@ -34,8 +34,9 @@ impl ImportControl {
     }
 
     /// Asks the running import to stop. `false` when nothing runs or it can't be stopped any
-    /// more; after `true`, the import ends with `IMPORT_CANCELLED` and has written nothing: its
-    /// next step says so, [`ImportRun::finish`] included.
+    /// more; after `true`, the import writes nothing and ends with `IMPORT_CANCELLED`: its next
+    /// step says so, [`ImportRun::finish`] included. Only a refusal already under way, such as a
+    /// file that can't be read, is answered instead.
     pub fn cancel(&self) -> bool {
         match lock(&self.0.running).as_mut() {
             Some(r) if r.progress.cancellable => {

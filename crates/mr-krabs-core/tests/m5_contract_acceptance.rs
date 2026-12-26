@@ -97,14 +97,20 @@ fn repo_file(path: &str) -> String {
 /// The commands that answer without the app: they read and stop a running import.
 const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
-/// The commands whose slice has landed: `m5_reader_acceptance.rs` and `rules_commands.rs` prove
-/// what they do.
-const BUILT: [&str; 18] = [
+/// The commands whose slice has landed: `m5_reader_acceptance.rs`, `m5_staging_acceptance.rs` and
+/// `rules_commands.rs` prove what they do.
+const BUILT: [&str; 24] = [
     "import_detect",
     "import_preview",
     "import_profile_list",
     "import_profile_save",
     "import_profile_delete",
+    "import_stage",
+    "import_get",
+    "import_rows",
+    "import_list",
+    "import_account_set",
+    "import_discard",
     "rule_list",
     "rule_save",
     "rule_move",
@@ -250,16 +256,14 @@ fn code(r: &Result<Value, mr_krabs_core::ApiError>) -> Option<ErrorCode> {
     r.as_ref().err().map(|e| e.code)
 }
 
-/// Tracer bullet.
 #[test]
-fn import_list_is_catalogued_and_answers_not_implemented() {
+fn import_list_is_catalogued_and_empty_at_first() {
     assert!(COMMANDS.contains(&"import_list"));
-    let r = dispatch(
-        &mut App::open_in_memory().unwrap(),
-        "import_list",
-        json!({}),
+    let mut app = App::open_in_memory().unwrap();
+    assert_eq!(
+        dispatch(&mut app, "import_list", json!({})).unwrap(),
+        json!([])
     );
-    assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{r:?}");
 }
 
 #[test]
@@ -358,7 +362,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         }
     }
     // A card statement in a workbook sheet is an accepted shape: past validation, it reaches the
-    // stub, or the file that isn't there.
+    // stub, or the file or account that isn't there.
     let with = |name: &str, pointer: &str, value: Value| {
         let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         *args.pointer_mut(pointer).unwrap() = value;
@@ -377,7 +381,8 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ),
         (
             "import_stage",
-            json!({ "input": { "path": "/nonexistent/nov.csv", "accountId": "a",
+            json!({ "input": { "path": "/nonexistent/nov.csv",
+            "accountId": "00000000-0000-7000-8000-0000000000ff",
             "profile": { "type": "saved", "id": "p" } } }),
         ),
         (
@@ -394,6 +399,7 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         let r = dispatch(&mut app, name, args);
         let stub_or_file = match name {
             "import_preview" => ErrorCode::ImportParse,
+            "import_stage" => ErrorCode::NotFound,
             _ => ErrorCode::NotImplemented,
         };
         assert_eq!(code(&r), Some(stub_or_file), "{name}: {r:?}");

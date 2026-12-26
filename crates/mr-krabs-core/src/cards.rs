@@ -484,7 +484,7 @@ impl App {
     }
 
     /// A card's statement and due days; a linked section uses its card's (one statement).
-    fn card_days(&self, card: &AccountRow) -> Result<Option<CardDays>, ApiError> {
+    pub(crate) fn card_days(&self, card: &AccountRow) -> Result<Option<CardDays>, ApiError> {
         days_of(card_owner(card, &self.store.accounts()?))
     }
 

@@ -18,6 +18,7 @@ mod fx_rates;
 mod households;
 mod import_match;
 mod import_profiles;
+mod import_review;
 mod installments;
 mod recurring;
 mod reports;
@@ -31,6 +32,7 @@ pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
 pub use import_match::{EarlierLineRow, LabelRow, StagedLineRow, UsedSideRow};
 pub use import_profiles::{ImportProfileRow, ProfileUseRow};
+pub use import_review::{ImportBatchRow, ImportCandidateRow, ImportOutcome, ImportRowRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
@@ -65,6 +67,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0006_entry_recurring_date",
         include_str!("../migrations/0006_entry_recurring_date.sql"),
+    ),
+    (
+        "0007_import_review",
+        include_str!("../migrations/0007_import_review.sql"),
     ),
 ];
 
