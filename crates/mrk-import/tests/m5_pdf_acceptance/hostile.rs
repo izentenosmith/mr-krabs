@@ -217,7 +217,12 @@ fn packed_inside_each_other(count: usize, letters: usize) -> Vec<u8> {
 /// Rows of more than a byte to a column would be cut in the wrong places.
 #[test]
 fn differences_of_another_kind_are_refused() {
-    for kind in ["/Colors 2", "/BitsPerComponent 16"] {
+    for (kind, wanted) in [
+        ("/Colors 2", Refusal::NotATable),
+        ("/BitsPerComponent 16", Refusal::NotATable),
+        // The usual ones, named.
+        ("/Colors 5 0 R /BitsPerComponent 6 0 R", Refusal::NoText),
+    ] {
         let how = format!("/DecodeParms <</Predictor 12 /Columns 4 {kind}>>");
         let mut objects = [
             "<</Pages 2 0 R>>",
@@ -227,8 +232,9 @@ fn differences_of_another_kind_are_refused() {
         .map(PdfObject::plain)
         .to_vec();
         objects.push(PdfObject::stream(how, [0; 10]));
+        objects.extend(["1", "8"].map(PdfObject::plain));
         let reason = refusal(&pdf_of(&objects, None), None);
-        assert_eq!(reason, Some(Refusal::NotATable), "{kind}");
+        assert_eq!(reason, Some(wanted), "{kind}");
     }
 }
 
@@ -238,6 +244,10 @@ fn what_follows_a_number_is_looked_for_only_nearby() {
     let far = format!("7 0 obj 1 2 {}x\n", " ".repeat(1_000_000));
     let far = padded(&far, &[0; 50_000]);
     assert_eq!(refusal(&far, None), Some(Refusal::NoText));
+
+    let objects = ["<</Pages 2     0     R>>", "<</Kids [3 0 R]>>", "<<>>"];
+    let near = pdf_of(&objects.map(PdfObject::plain), None);
+    assert_eq!(refusal(&near, None), Some(Refusal::NoText));
 }
 
 #[test]
@@ -381,6 +391,8 @@ fn a_page_with_too_many_letters_is_refused() {
 
 #[test]
 fn a_number_at_the_end_of_its_range_is_no_panic() {
+    let far = "BT /F1 9 Tf 1 0 0 1 0 2000000 Tm (A) Tj 1 0 0 1 0 -2000000 Tm (A) Tj ET";
+    assert!(refusal(&drawing(far, "", ""), None).is_some());
     let largest = [u64::MAX.to_string(), u32::MAX.to_string()];
     for number in &largest {
         for widths in [format!("{number} [1 2 3]"), format!("0 {number} 500")] {
@@ -402,6 +414,8 @@ fn any_drawing() -> impl Strategy<Value = String> {
         Just("-9223372036854".to_owned()),
         Just("9223372036854.7".to_owned()),
         (-900_i32..900).prop_map(|n| n.to_string()),
+        // To the ends of what a place on a page is kept in.
+        (-2_200_000_i32..2_200_000).prop_map(|n| n.to_string()),
     ];
     let word = prop::sample::select(vec![
         "q",

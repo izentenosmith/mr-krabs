@@ -280,24 +280,13 @@ impl App {
     pub fn import_preview(&self, input: ImportPreviewInput) -> Result<ImportPreviewDto, ApiError> {
         command("import_preview", || {
             let file = open_import_file(&input.path, input.password.as_ref())?;
-            let currency = match &input.account_id {
-                None => None,
-                Some(id) => {
-                    check_id(id)?;
-                    let account = self.store.account(id)?;
-                    let account = account.ok_or_else(|| {
-                        ApiError::new(ErrorCode::NotFound, format!("no account {id}"))
-                    })?;
-                    Some(built_in(&account.currency_code)?)
-                }
-            };
             if file.layout().is_some() {
                 if input.mapping.is_some() {
                     let message = "a PDF has no columns to choose";
                     let code = ErrorCode::Validation;
                     return Err(field_error(code, "mapping", "notAllowed", message));
                 }
-                if let Some(currency) = currency {
+                if let Some(currency) = self.currency_of(&input)? {
                     check_currency(&file, currency)?;
                 }
                 return Ok(pdf_preview_dto(file.read_pdf(&mut |_| Ok(()))?));
@@ -316,13 +305,25 @@ impl App {
                     message,
                 ));
             }
-            let currency = match currency {
+            let currency = match self.currency_of(&input)? {
                 None => self.household_currency()?,
                 Some(currency) => currency,
             };
             let head = preview_of(&file, &draft_of(mapping), currency)?;
             Ok(preview_dto(head))
         })
+    }
+
+    /// Of the account the file is for, when it is known.
+    fn currency_of(&self, input: &ImportPreviewInput) -> Result<Option<Currency>, ApiError> {
+        let Some(id) = &input.account_id else {
+            return Ok(None);
+        };
+        check_id(id)?;
+        let account = self.store.account(id)?;
+        let account = account
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no account {id}")))?;
+        built_in(&account.currency_code).map(Some)
     }
 
     /// The saved formats, by name.

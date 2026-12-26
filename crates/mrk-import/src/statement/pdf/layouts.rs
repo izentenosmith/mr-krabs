@@ -535,6 +535,7 @@ impl Reading {
                 }
             }
         }
+        let has_origin = !origin.is_empty();
         let is_payment = match places.columns {
             Columns::Card {
                 pays_in_origin: true,
@@ -555,12 +556,9 @@ impl Reading {
             Columns::Account { .. } => false,
         };
         let is_full = self.is_card()
-            && found[DATE as usize]
-                .concat()
-                .contains(|c: char| c.is_ascii_digit())
-            && [DESCRIPTION, CHARGE]
-                .iter()
-                .all(|at| !found[*at as usize].is_empty());
+            && found[DATE as usize].concat().contains('/')
+            && !found[DESCRIPTION as usize].is_empty()
+            && (has_origin || !found[CHARGE as usize].is_empty());
         let cells = (0..).zip(found).filter(|(_, texts)| !texts.is_empty());
         let cells = cells.map(|(column, texts)| {
             let text = texts.join(" ");
@@ -580,7 +578,7 @@ impl Reading {
         let at = |points: i64| points * POINT + moved;
         let date = at(self.places.date);
         let (from, to) = self.places.description;
-        // Unless one text can hold several columns, a longer one only goes into the next.
+        // Where each column starts, and whether what is before it is of no use.
         let (cuts, do_touch) = match self.places.columns {
             Columns::Card {
                 origin,
@@ -588,27 +586,38 @@ impl Reading {
                 month,
                 do_touch,
                 ..
-            } if do_touch => (vec![date - NEAR, at(origin), at(cuota), at(month)], true),
-            Columns::Card {
-                origin,
-                cuota,
-                month,
-                ..
-            } => (
-                vec![at(from), at(to), at(origin), at(cuota), at(month)],
-                false,
-            ),
-            Columns::Account { from: amounts, .. } => (vec![at(from), at(to), at(amounts)], false),
+            } => {
+                let mut cuts = vec![(date - NEAR, true)];
+                if !do_touch {
+                    cuts.extend([(at(from), true), (at(to), false)]);
+                }
+                cuts.extend([origin, cuota, month].map(|x| (at(x), false)));
+                (cuts, do_touch)
+            }
+            Columns::Account { from: amounts, .. } => {
+                let cuts = [(from, true), (to, false), (amounts, false)];
+                (cuts.map(|(x, is_free)| (at(x), is_free)).to_vec(), false)
+            }
         };
         let mut parts = Vec::new();
         for text in texts {
             let mut rest = *text;
-            for cut in cuts.iter().filter(|cut| text.x() < **cut) {
+            for (cut, is_free) in &cuts {
+                if rest.x() >= *cut {
+                    continue;
+                }
+                // Unless one text can hold several columns, each is drawn apart.
                 let starts = |l: &Letter| i64::from(l.x) >= *cut && (do_touch || l.is_placed);
-                let past = rest.letters.iter().position(starts);
-                let (before, after) = rest.split_at(past.unwrap_or(rest.letters.len()));
-                parts.push(before);
-                rest = after;
+                let Some(past) = rest.letters.iter().position(starts) else {
+                    continue;
+                };
+                let (before, after) = rest.split_at(past);
+                // One drawn word by word can be longer than its column: nothing of it is lost.
+                let is_whole = before.letters.iter().filter(|l| l.is_placed).count() <= 1;
+                if do_touch || *is_free || is_whole {
+                    parts.push(before);
+                    rest = after;
+                }
             }
             parts.push(rest);
         }

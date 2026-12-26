@@ -5,6 +5,8 @@ use super::{Budget, MAX_DEPTH};
 
 /// Numbers count in millionths, so that none is ever a float.
 pub(super) const ONE: i64 = 1_000_000;
+/// Most spaces inside `12 0 R`.
+const MAX_SPACES: usize = 32;
 
 pub(super) enum Object {
     Null,
@@ -324,7 +326,11 @@ impl<'a> Lexer<'a> {
 
     fn few_spaces(&mut self) -> bool {
         let ahead = self.bytes.get(self.at..).unwrap_or_default();
-        let spaces = ahead.iter().take(3).take_while(|b| is_space(**b)).count();
+        let spaces = ahead
+            .iter()
+            .take(MAX_SPACES)
+            .take_while(|b| is_space(**b))
+            .count();
         self.at += spaces;
         spaces > 0
     }

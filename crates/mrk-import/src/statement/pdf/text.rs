@@ -15,7 +15,7 @@ pub(super) const POINT: i64 = 1_000;
 /// How far from the first letter of a line another may be, up or down.
 const LINE: i64 = 1_500;
 /// The same between two letters drawn one after the other.
-const SAME_HEIGHT: i32 = 100;
+const SAME_HEIGHT: i64 = 100;
 /// Text is level when it rises at most one part in this many.
 const LEVEL: i64 = 10_000;
 /// The gap that parts two texts, and the one that parts two words, in hundredths of the size.
@@ -29,7 +29,7 @@ pub(super) struct Letter {
     pub(super) letter: char,
     pub(super) x: i32,
     end: i32,
-    /// The first one drawn after the file says where to go on.
+    /// The first one drawn after the file says where to go on, spaces aside.
     pub(super) is_placed: bool,
 }
 
@@ -80,7 +80,7 @@ impl Page {
         let last = self.pieces.last_mut().zip(self.letters.last());
         let goes_on = last.filter(|(piece, last)| {
             let gap = i64::from(letter.x) - i64::from(last.end);
-            (piece.y - y).abs() <= SAME_HEIGHT
+            (i64::from(piece.y) - i64::from(y)).abs() <= SAME_HEIGHT
                 && gap.abs() * 100 <= i64::from(piece.size) * TEXT_GAP
         });
         match goes_on {
@@ -275,7 +275,7 @@ struct Drawing<'a> {
     /// Where the line starts, and where the next letter goes.
     line: Matrix,
     at: Matrix,
-    /// Whether nothing was drawn since the file said where to go on.
+    /// Whether no letter was drawn since the file said where to go on.
     is_placed: bool,
 }
 
@@ -408,9 +408,12 @@ impl Drawing<'_> {
         let font = Rc::clone(&state.font);
         let (size, stretch) = (state.size, state.stretch);
         let (letters, words) = (state.between_letters, state.between_words);
+        // Less than a letter up or down is a mark in the same line.
+        let is_mark = state.rise.saturating_abs() < size.saturating_abs();
+        let rise = if is_mark { 0 } else { state.rise };
         for shown in font.show(text) {
             let width = times(shown.width / 1_000, size);
-            let raised = both(&[ONE, 0, 0, ONE, 0, self.state.rise], &self.at);
+            let raised = both(&[ONE, 0, 0, ONE, 0, rise], &self.at);
             let place = both(&raised, &self.state.page);
             let end = both(&[ONE, 0, 0, ONE, times(width, stretch), 0], &place);
             let height = times(size, place[3]).saturating_abs();
@@ -429,8 +432,9 @@ impl Drawing<'_> {
                         letter: if letter.is_control() { ' ' } else { letter },
                         x: if is_first { x } else { end },
                         end,
-                        is_placed: std::mem::take(&mut self.is_placed),
+                        is_placed: self.is_placed && !letter.is_whitespace(),
                     };
+                    self.is_placed &= letter.letter.is_whitespace();
                     self.page.add(letter, y, height);
                 }
                 is_first = false;

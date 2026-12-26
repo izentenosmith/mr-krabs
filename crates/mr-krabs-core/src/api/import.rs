@@ -1591,7 +1591,6 @@ mod tests {
         format!("{:?}", serde_json::from_value::<T>(v).unwrap())
     }
 
-    /// DEC-504 Q12: what a user's file says, or where it is, can't reach a log through `{:?}`.
     /// The desktop shell answers what serde says, before any of our code runs.
     #[test]
     fn a_password_of_another_type_is_never_repeated() {
@@ -1618,6 +1617,7 @@ mod tests {
         }
     }
 
+    /// DEC-504 Q12: what a user's file says, or where it is, can't reach a log through `{:?}`.
     #[test]
     fn debug_of_a_type_with_a_path_or_bank_text_shows_none_of_it() {
         let s = "SECRETO";

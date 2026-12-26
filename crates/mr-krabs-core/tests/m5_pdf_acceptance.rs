@@ -444,7 +444,14 @@ fn ac19_a_format_goes_only_with_its_own_files() {
         refused(error),
         (ErrorCode::Validation, one("profile", "notAllowed"))
     );
-    // Columns are refused, not ignored, and a preview says as much of an account as staging.
+    // Without its columns, that is what a file needs first, whatever its account.
+    let unknown = "01a2b0cd-0000-7000-8000-000000000000";
+    let input = json!({ "path": csv, "accountId": unknown });
+    let error = env.call("import_preview", input).unwrap_err();
+    let required = (ErrorCode::Validation, one("mapping", "required"));
+    assert_eq!(refused(error), required);
+
+    // Columns are refused, not ignored, and so is an account in another currency.
     let path = env.write("cartola.pdf", &card);
     let columns = json!({ "format": "csv", "sheet": null, "encoding": "utf8",
         "delimiter": ";", "headerRow": 1, "dateColumn": 0, "dateFormat": "dd/mm/yyyy",

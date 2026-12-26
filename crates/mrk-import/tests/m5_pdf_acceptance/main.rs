@@ -359,17 +359,51 @@ fn a_text_does_not_take_in_the_next_column() {
     let wanted = good("2026-11-03", "SUPERMERCADO IMAGINARIO SANTIAGO", -1_000);
     assert_eq!(said(&[&content]), [wanted]);
 
-    let content = small(&[
-        ("34", "780", "DETALLE DE MOVIMIENTOS SALDOS DIARIOS"),
-        ("34", "770", "DESDE 02/11/2026 HASTA 01/12/2026"),
-        ("34", "750", "FECHA"),
-        ("70", "750", "SUCURSAL"),
-        ("34", "740", "03/11"),
-        ("70", "740", "PROVIDENCIA"),
-        ("112", "740", "PAGO CUENTA LUZ"),
-        ("425", "740", "1.000"),
-    ]);
-    let wanted = good("2026-11-03", "PAGO CUENTA LUZ", -1_000);
+    // Drawn word by word, nothing tells its end from the next column: no word is lost.
+    let content = card(CARD_ONE)
+        + &small(&[
+            ("60", "700", "PUERTO IMAGINARIO"),
+            ("111", "700", "03/11/2026"),
+            ("149", "700", "SUPERMERCADO"),
+            ("202", "700", "IMAGINARIO"),
+            ("239.7", "700", "SANTIAGO"),
+            ("272.35", "700", "CENTRO"),
+            ("580", "700", "$1.000"),
+        ]);
+    let text = "SUPERMERCADO IMAGINARIO SANTIAGO CENTRO";
+    assert_eq!(said(&[&content]), [good("2026-11-03", text, -1_000)]);
+
+    for (branch, x, text) in [
+        ("PROVIDENCIA", "112", "PAGO CUENTA LUZ"),
+        // Its first letter is where the column starts, not the spaces before it.
+        ("VALPARAISO", "106.9", "   PAGO CUENTA LUZ"),
+    ] {
+        let content = small(&[
+            ("34", "780", "DETALLE DE MOVIMIENTOS SALDOS DIARIOS"),
+            ("34", "770", "DESDE 02/11/2026 HASTA 01/12/2026"),
+            ("34", "750", "FECHA"),
+            ("70", "750", "SUCURSAL"),
+            ("34", "740", "03/11"),
+            ("70", "740", branch),
+            (x, "740", text),
+            ("425", "740", "1.000"),
+        ]);
+        let wanted = good("2026-11-03", "PAGO CUENTA LUZ", -1_000);
+        assert_eq!(said(&[&content]), [wanted], "{branch}");
+    }
+}
+
+/// What a card's other lines hold is no movement, a subtotal beside the card's number included.
+#[test]
+fn a_line_with_the_number_of_a_card_is_no_movement() {
+    let content = card(CARD_TWO)
+        + &small(&[
+            ("99", "700", "03/11/2026COMPRA FICTICIA"),
+            ("550", "700", "1.000"),
+            ("50", "690", "TARJETA NACIONAL ****0000 TITULAR"),
+            ("550", "690", "1.000"),
+        ]);
+    let wanted = good("2026-11-03", "COMPRA FICTICIA", -1_000);
     assert_eq!(said(&[&content]), [wanted]);
 }
 
@@ -385,7 +419,9 @@ fn a_cards_movement_with_an_issue_is_never_lost() {
         + &line("680", "04/11/2026", masked, "408", "$ -Z00")
         + &line("670", "0Z/11/2026", "COMPRA ****0000", "580", "$2.000");
     let second = line("750", "05/11/2026", "MONTO CANCELADO", "408", "$ -Z00");
-    let third = line("750", "0Z/11/2026", "COMPRA FICTICIA", "580", "$3.000");
+    let third = line("750", "0Z/11/2026", "COMPRA FICTICIA", "580", "$3.000")
+        // Its minus is another sign, or missing.
+        + &line("690", "06/11/2026", "MONTO CANCELADO", "408", "$ 100");
     let dated = |day: &str, text: &str| (Some(day.to_owned()), text.to_owned(), None);
     let undated = |text: &str, amount| (None, text.to_owned(), Some(amount));
     assert_eq!(
@@ -397,6 +433,7 @@ fn a_cards_movement_with_an_issue_is_never_lost() {
             undated("COMPRA ****0000", -2_000),
             dated("2026-11-05", "MONTO CANCELADO"),
             undated("COMPRA FICTICIA", -3_000),
+            dated("2026-11-06", "MONTO CANCELADO"),
         ]
     );
 }
@@ -458,6 +495,11 @@ fn text_is_read_where_it_is_seen() {
         };
         assert_eq!(said(&[&account(&line)]), wanted, "{name}");
     }
+    // A mark a little above its line is in it.
+    let marked = line("", "1 0 0 1", 690) + "/F1 4 Tf BT 3 Ts 1 0 0 1 120 690 Tm (*) Tj ET\n";
+    let mut with_mark = two.clone();
+    with_mark.1 += " *";
+    assert_eq!(said(&[&account(&marked)]), [one.clone(), with_mark]);
     // Raised to the line above, it is that line's.
     let raised = small(&[("21", "690", "04/11"), ("58", "690", "OTRA FICTICIA")])
         + "/F1 6 Tf BT 10 Ts 1 0 0 1 410 680 Tm (500) Tj ET";

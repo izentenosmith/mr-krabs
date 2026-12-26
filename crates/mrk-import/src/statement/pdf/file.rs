@@ -387,12 +387,23 @@ impl<'a> File<'a> {
         match only(dict.get("DecodeParms"))? {
             Object::Dict(how) => match how.get("Predictor").whole().unwrap_or(1) {
                 1 => Ok(content),
-                10..=15 if !is_a_byte_each(how) => Err(Refusal::NotATable),
+                10..=15 if !self.is_a_byte_each(how)? => Err(Refusal::NotATable),
                 10..=15 => from_differences(&content, how.get("Columns").count().unwrap_or(1)),
                 _ => Err(Refusal::NotATable),
             },
             _ => Ok(content),
         }
+    }
+
+    /// Whether each column of the rows takes one byte, as [`from_differences`] needs.
+    fn is_a_byte_each(&self, how: &Dict) -> Result<bool, Refusal> {
+        for (key, usual) in [("Colors", 1), ("BitsPerComponent", 8)] {
+            let given = self.resolve(how.get(key))?;
+            if !matches!(given, Object::Null) && given.whole() != Some(usual) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Every page, with the resources it has or was given by the list it is in.
@@ -441,15 +452,6 @@ fn add(index: &mut Index, id: u32, place: Place, budget: &mut Budget) -> Result<
 fn ids(first: usize) -> Result<std::ops::RangeInclusive<u32>, Refusal> {
     let first = u32::try_from(first).map_err(|_| Refusal::Damaged)?;
     Ok(first..=u32::MAX)
-}
-
-/// Whether each column of the rows takes one byte, as [`from_differences`] needs.
-fn is_a_byte_each(how: &Dict) -> bool {
-    let is = |key, wanted| match how.get(key) {
-        Object::Null => true,
-        given => given.whole() == Some(wanted),
-    };
-    is("Colors", 1) && is("BitsPerComponent", 8)
 }
 
 /// Undoes predictors 10 to 15: every row starts with how its bytes were taken from their
