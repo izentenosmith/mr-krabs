@@ -382,12 +382,12 @@ pub(super) fn read(
                         }
                         None => {}
                     }
-                    let is_dated = movement.cells.iter().any(|(column, _)| *column == DATE);
-                    if is_card && line.starts_with("(*") && !is_dated {
+                    let row = reading.row(movement.cells, spent)?;
+                    // A footnote can cross every column.
+                    if is_card && line.starts_with("(*") && row.date.is_none() {
                         table = Table::Outside;
                         continue;
                     }
-                    let row = reading.row(movement.cells, spent)?;
                     if table == Table::Unknown && (!row.issues.is_empty() || movement.is_payment) {
                         continue;
                     }

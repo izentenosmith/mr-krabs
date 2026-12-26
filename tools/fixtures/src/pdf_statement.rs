@@ -1160,8 +1160,10 @@ fn second_card(
     section(&mut second, Part::National);
     // Two and a half rows down.
     second.y -= 16 * POINT;
+    // Each is one text across every column.
+    let across = "FICTICIA QUE CRUZA TODAS LAS COLUMNAS DE LA TABLA ".repeat(3);
     for note in ["(*) NOTA", "(**) OTRA NOTA", "(***) NOTA FINAL"] {
-        second.line(&[(28, &format!("{note} FICTICIA"))]);
+        second.line(&[(28, &format!("{note} {across}"))]);
     }
 
     // No titles on this page.
