@@ -197,6 +197,10 @@ fn c23_a_description_that_could_not_be_read_can_be_typed() {
         ]),
         json!(["Arriendo", ["create", null], true])
     );
+    // From then on another text is only a text.
+    env.choose(&batch, 2, json!({ "type": "skip" }));
+    env.change(&batch, &[2], json!({ "description": "Arriendo dos" }));
+    assert_eq!(env.row(&batch, 2)["decision"], "skip");
     // Without it the cell is unread again, and so it is on another account.
     env.change(&batch, &[2], json!({ "description": "" }));
     assert_eq!(env.row(&batch, 2)["options"], json!(["skip"]));
