@@ -1,0 +1,758 @@
+//! What the texts of a page mean in each of the four layouts: which are movements, in which column
+//! each is, and the sums the file prints. `docs/06-statement-ingestion.md` describes them.
+
+use std::ops::ControlFlow;
+
+use mrk_domain::recurring::Date;
+use mrk_money::{Currency, Money};
+
+use super::super::cells::{amount, text_date};
+use super::super::grid::{Cell, Line};
+use super::super::rows;
+use super::super::{
+    AmountColumns, ChargeSign, DateFormat, MAX_ROWS, Mapping, ReadError, Refusal, Spent, Statement,
+    StatementRow,
+};
+use super::text::{POINT, Page, Text};
+use super::{Check, CheckKind, PdfLayout, Totals};
+
+const PESOS: Currency = Currency::CLP;
+/// How far from where it should a left-aligned text may start.
+const NEAR: i64 = 4 * POINT;
+/// Rows are far closer: what comes after such a gap is something else.
+const GAP: i64 = 40 * POINT;
+/// Fewest titles of a line of totals.
+const FEWEST_TOTALS: usize = 4;
+
+/// The columns that a movement's cells are given, for [`rows::row`].
+const DATE: u32 = 0;
+const DESCRIPTION: u32 = 1;
+/// A card's amount, or an account's charge.
+const CHARGE: u32 = 2;
+const CREDIT: u32 = 3;
+const BALANCE: u32 = 4;
+const CUOTA: u32 = 5;
+
+/// Where a layout has its columns, in points when [`Places::title`] starts at `title_x`: a page can
+/// be moved sideways.
+struct Places {
+    /// What starts the title of the dates.
+    title: &'static str,
+    title_x: i64,
+    date: i64,
+    /// A description can touch the date, so the date is this many letters.
+    date_letters: usize,
+    /// Texts that start from the first to the second.
+    description: (i64, i64),
+    columns: Columns,
+}
+
+enum Columns {
+    Card {
+        origin: i64,
+        cuota: i64,
+        month: i64,
+        /// One text can hold several columns with nothing between them.
+        do_touch: bool,
+        /// Its payments stand in the column of the original amount.
+        pays_in_origin: bool,
+    },
+    /// Amounts start past the first and end before each of the next two, or after both.
+    Account {
+        from: i64,
+        charge_end: i64,
+        credit_end: i64,
+    },
+}
+
+fn places(layout: PdfLayout) -> Places {
+    match layout {
+        PdfLayout::CardOne => Places {
+            title: "FECHADE",
+            title_x: 103,
+            date: 111,
+            date_letters: 10,
+            description: (144, 267),
+            columns: Columns::Card {
+                origin: 390,
+                cuota: 510,
+                month: 535,
+                do_touch: false,
+                pays_in_origin: true,
+            },
+        },
+        PdfLayout::CardTwo => Places {
+            title: "FECHADE",
+            title_x: 99,
+            date: 99,
+            date_letters: 10,
+            description: (112, 393),
+            columns: Columns::Card {
+                origin: 393,
+                cuota: 493,
+                month: 522,
+                do_touch: true,
+                pays_in_origin: false,
+            },
+        },
+        PdfLayout::AccountOne => Places {
+            title: "FECHA",
+            title_x: 34,
+            date: 34,
+            date_letters: 5,
+            description: (107, 322),
+            columns: Columns::Account {
+                from: 360,
+                charge_end: 480,
+                credit_end: 560,
+            },
+        },
+        PdfLayout::AccountTwo => Places {
+            title: "FECHA",
+            title_x: 21,
+            date: 21,
+            date_letters: 5,
+            description: (53, 237),
+            columns: Columns::Account {
+                from: 345,
+                charge_end: 457,
+                credit_end: 545,
+            },
+        },
+    }
+}
+
+/// `None` when its titles are of no known layout.
+pub(super) fn recognise(pages: &[Page]) -> Option<PdfLayout> {
+    let lines = pages.iter().flat_map(Page::lines);
+    let lines: Vec<String> = lines.map(|(_, texts)| squeezed(&texts)).collect();
+    let has = |title: &str| lines.iter().any(|line| line.contains(title));
+    if has("ESTADODECUENTAENMONEDANACIONALDETARJETADECREDITO") {
+        Some(PdfLayout::CardOne)
+    } else if has("ESTADODECUENTA") && has("TOTALOPERACIONESNACIONALES") {
+        Some(PdfLayout::CardTwo)
+    } else if has("DETALLEDEMOVIMIENTOS") && has("SALDOSDIARIOS") {
+        Some(PdfLayout::AccountOne)
+    } else if has("DETALLEDETRANSACCION") && has("SALDO") {
+        Some(PdfLayout::AccountTwo)
+    } else {
+        None
+    }
+}
+
+// --- Words ---------------------------------------------------------------------------------
+
+/// One letter as titles are compared: in capitals, without its accent. `None` for one that says
+/// nothing, as a space.
+fn plain(letter: char) -> Option<char> {
+    Some(match letter {
+        'á' | 'Á' => 'A',
+        'é' | 'É' => 'E',
+        'í' | 'Í' => 'I',
+        'ó' | 'Ó' => 'O',
+        'ú' | 'Ú' => 'U',
+        'º' | '°' => return None,
+        _ if letter.is_whitespace() => return None,
+        _ => letter.to_ascii_uppercase(),
+    })
+}
+
+/// A line's letters, without spaces.
+fn squeezed(texts: &[Text]) -> String {
+    let letters = texts.iter().flat_map(|t| t.letters);
+    letters.filter_map(|l| plain(l.letter)).collect()
+}
+
+/// Where `title` starts on the page.
+fn x_of(title: &str, texts: &[Text]) -> Option<i64> {
+    let letters = texts.iter().flat_map(|t| t.letters);
+    let letters = letters.filter_map(|l| plain(l.letter).map(|p| (p, l.x)));
+    let (letters, places): (Vec<char>, Vec<i32>) = letters.unzip();
+    let title: Vec<char> = title.chars().collect();
+    let at = letters.windows(title.len()).position(|w| w == title)?;
+    Some(places[at].into())
+}
+
+fn pesos(text: &str) -> Option<i64> {
+    amount(&Cell::Text(text.into()), ',', PESOS).map(|a| a.minor)
+}
+
+fn money(minor: i64) -> Money {
+    Money::new(minor, PESOS.code)
+}
+
+/// Whether every word is one of the titles', which can take several lines.
+fn are_titles(texts: &[Text]) -> bool {
+    const WORDS: [&str; 37] = [
+        "LUGAR",
+        "DE",
+        "OPERACION",
+        "FECHA",
+        "DESCRIPCION",
+        "O",
+        "COBRO",
+        "MONTO",
+        "ORIGEN",
+        "TOTAL",
+        "A",
+        "PAGAR",
+        "CARGO",
+        "DEL",
+        "MES",
+        "N",
+        "NCUOTA",
+        "CUOTA",
+        "VALOR",
+        "MENSUAL",
+        "USD",
+        "SUCURSAL",
+        "DCTO",
+        "DOCTO",
+        "NDCTO",
+        "NDOCTO",
+        "CHEQUES",
+        "Y",
+        "OTROS",
+        "CARGOS",
+        "DEPOSITOS",
+        "ABONOS",
+        "SALDO",
+        "SALDOS",
+        "DIARIOS",
+        "DETALLE",
+        "TRANSACCION",
+    ];
+    let words = texts.iter().map(Text::text).collect::<Vec<_>>().join(" ");
+    let words: String = words
+        .chars()
+        .map(|c| plain(c).unwrap_or(if c == ' ' { ' ' } else { '\0' }))
+        .collect();
+    let words = words.replace('\0', "");
+    let mut words = words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty());
+    words.all(|word| WORDS.contains(&word))
+}
+
+// --- Movements -----------------------------------------------------------------------------
+
+/// What a line that is no movement does to the ones after it.
+enum Mark {
+    /// Movements follow.
+    Starts,
+    /// It only says something among them.
+    Between,
+    /// None follow until other titles, or another page.
+    Ends,
+    /// None follow in the whole file.
+    EndsAll,
+}
+
+fn mark(columns: &Columns, line: &str) -> Option<Mark> {
+    let has = |titles: &[&str]| titles.iter().any(|title| line.contains(title));
+    match columns {
+        Columns::Card { .. } => {
+            if has(&["INFORMACIONCOMPRASENCUOTAS"]) {
+                Some(Mark::EndsAll)
+            } else if has(&[
+                "TOTALOPERACIONES",
+                "PRODUCTOSOSERVICIOS",
+                "CARGOS,COMISIONES",
+            ]) {
+                Some(Mark::Starts)
+            } else if line.starts_with("CUPON") {
+                Some(Mark::Ends)
+            } else if has(&["****"]) {
+                Some(Mark::Between)
+            } else {
+                None
+            }
+        }
+        Columns::Account { .. } => {
+            let is_end = has(&["RESUMENDECOMISIONES"])
+                || line.starts_with("RETENCIONES")
+                || totals_titles(line).is_some();
+            is_end.then_some(Mark::Ends)
+        }
+    }
+}
+
+/// Whether the lines that come are movements.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Table {
+    /// Nothing said it yet on this page: one that is whole starts them.
+    Unknown,
+    Inside,
+    Outside,
+    Over,
+}
+
+/// A line's cells, and what only its layout knows.
+struct Movement {
+    cells: Vec<(u32, Cell)>,
+    is_payment: bool,
+}
+
+struct Reading {
+    places: Places,
+    mapping: Mapping,
+    /// An account's, from its first day to its last.
+    period: Option<(Date, Date)>,
+    rows: Vec<StatementRow>,
+    /// What a card's movements add up to, payments aside.
+    billed: i64,
+    opening: Option<i64>,
+    closing: Option<i64>,
+}
+
+pub(super) fn read(
+    layout: PdfLayout,
+    pages: &[Page],
+    spent: &mut Spent,
+    on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+) -> Result<Statement, ReadError> {
+    let places = places(layout);
+    let is_card = matches!(places.columns, Columns::Card { .. });
+    let period = if is_card {
+        None
+    } else {
+        Some(period(pages, places.title)?)
+    };
+    let mut reading = Reading {
+        mapping: mapping(is_card),
+        places,
+        period,
+        rows: Vec::new(),
+        billed: 0,
+        opening: None,
+        closing: None,
+    };
+    let (mut table, mut moved) = (Table::Unknown, None);
+    for page in pages {
+        if table != Table::Over {
+            table = Table::Unknown;
+        }
+        let mut last_y = None;
+        let mut is_below_titles = false;
+        for (y, texts) in page.lines() {
+            let line = squeezed(&texts);
+            if line.is_empty() || table == Table::Over {
+                continue;
+            }
+            if let Some(x) = reading.titles(&line, &texts) {
+                moved = Some(x - reading.places.title_x * POINT);
+                (table, is_below_titles, last_y) = (Table::Inside, true, Some(y));
+                continue;
+            }
+            let Some(moved) = moved else {
+                continue;
+            };
+            is_below_titles &= are_titles(&texts);
+            if is_below_titles {
+                last_y = Some(y);
+                continue;
+            }
+            match mark(&reading.places.columns, &line) {
+                Some(Mark::Starts) => (table, last_y) = (Table::Inside, Some(y)),
+                Some(Mark::Ends) => table = Table::Outside,
+                Some(Mark::EndsAll) => table = Table::Over,
+                Some(Mark::Between) => last_y = Some(y),
+                None => {
+                    let is_far = last_y.is_some_and(|last| last - y > GAP);
+                    if is_card && table == Table::Inside && is_far {
+                        table = Table::Outside;
+                    }
+                    if table == Table::Outside {
+                        continue;
+                    }
+                    let movement = reading.movement(&texts, moved);
+                    if reading.is_balance(&movement) {
+                        continue;
+                    }
+                    let row = reading.row(movement.cells, spent)?;
+                    if table == Table::Unknown && (!row.issues.is_empty() || movement.is_payment) {
+                        continue;
+                    }
+                    (table, last_y) = (Table::Inside, Some(y));
+                    reading.add(row, movement.is_payment, on_row)?;
+                }
+            }
+        }
+    }
+    if reading.rows.is_empty() {
+        return Err(Refusal::NoRows.into());
+    }
+    Ok(if is_card {
+        let totals = billed(pages, reading.billed);
+        reading.statement(None, totals)
+    } else {
+        let totals = reading.account_totals(pages);
+        let printed = || reading.rows.iter().rev().find_map(|r| r.balance);
+        let closing = reading.closing.map(money).or_else(printed);
+        reading.statement(closing, totals)
+    })
+}
+
+fn mapping(is_card: bool) -> Mapping {
+    Mapping {
+        sheet: None,
+        encoding: None,
+        delimiter: None,
+        header_row: 0,
+        date: DATE,
+        date_format: DateFormat::DayMonthYear,
+        description: DESCRIPTION,
+        amount: if is_card {
+            AmountColumns::Single {
+                column: CHARGE,
+                charges: ChargeSign::Positive,
+            }
+        } else {
+            AmountColumns::DebitCredit {
+                debit: CHARGE,
+                credit: CREDIT,
+            }
+        },
+        decimal: ',',
+        category: None,
+        installment: Some(CUOTA),
+        balance: Some(BALANCE),
+    }
+}
+
+impl Reading {
+    /// Where the dates' title starts, when this is the line of the titles that has it.
+    fn titles(&self, line: &str, texts: &[Text]) -> Option<i64> {
+        let other = match self.places.columns {
+            Columns::Card { .. } => "LUGARDE",
+            Columns::Account { .. } => "SUCURSAL",
+        };
+        let has_both = line.contains(other);
+        has_both.then(|| x_of(self.places.title, texts)).flatten()
+    }
+
+    /// Each text of a line in its column, on a page moved sideways by `moved`.
+    fn movement(&self, texts: &[Text], moved: i64) -> Movement {
+        let at = |points: i64| points * POINT + moved;
+        let places = &self.places;
+        let mut found: [Vec<String>; 6] = Default::default();
+        let mut origin = Vec::new();
+        let mut put = |column: u32, text: String| found[column as usize].push(text);
+        for text in self.parts(texts, moved) {
+            let (x, end) = (text.x(), text.end());
+            let text = text.text();
+            let is_in = |(from, to)| (at(from)..at(to)).contains(&x);
+            if text.is_empty() {
+            } else if (x - at(places.date)).abs() <= NEAR {
+                put(DATE, text);
+            } else if is_in(places.description) {
+                put(DESCRIPTION, text);
+            } else {
+                match places.columns {
+                    Columns::Card { month, .. } if x >= at(month) => put(CHARGE, text),
+                    Columns::Card { cuota, .. } if x >= at(cuota) => put(CUOTA, text),
+                    // Up to the total, which is of no use.
+                    Columns::Card { origin: from, .. } if is_in((from, from + 55)) => {
+                        origin.push(text);
+                    }
+                    Columns::Account {
+                        from,
+                        charge_end,
+                        credit_end,
+                    } if x >= at(from) => put(
+                        match end {
+                            _ if end < at(charge_end) => CHARGE,
+                            _ if end < at(credit_end) => CREDIT,
+                            _ => BALANCE,
+                        },
+                        text,
+                    ),
+                    _ => {}
+                }
+            }
+        }
+        let is_payment = match places.columns {
+            Columns::Card {
+                pays_in_origin: true,
+                ..
+            } => {
+                let origin = origin.join(" ");
+                let is_payment = found[CHARGE as usize].is_empty() && origin.contains('-');
+                if is_payment {
+                    found[CHARGE as usize].push(origin);
+                }
+                is_payment
+            }
+            Columns::Card { .. } => {
+                let is_paid = |text: &String| text.starts_with("MONTO CANCELADO");
+                found[DESCRIPTION as usize].first().is_some_and(is_paid)
+                    && found[CHARGE as usize].concat().contains('-')
+            }
+            Columns::Account { .. } => false,
+        };
+        let cells = (0..).zip(found).filter(|(_, texts)| !texts.is_empty());
+        let cells = cells.map(|(column, texts)| {
+            let text = texts.join(" ");
+            let date = self.period.filter(|_| column == DATE);
+            let date = date.and_then(|period| in_period(&text, period));
+            (column, date.map_or(Cell::Text(text.into()), Cell::Date))
+        });
+        Movement {
+            cells: cells.collect(),
+            is_payment,
+        }
+    }
+
+    /// A line's texts, cut where a column ends without a space.
+    fn parts<'a>(&self, texts: &[Text<'a>], moved: i64) -> Vec<Text<'a>> {
+        let at = |points: i64| points * POINT + moved;
+        let date = at(self.places.date);
+        let cuts = match self.places.columns {
+            Columns::Card {
+                origin,
+                cuota,
+                month,
+                do_touch: true,
+                ..
+            } => vec![date - POINT, at(origin), at(cuota), at(month)],
+            _ => Vec::new(),
+        };
+        let mut parts = Vec::new();
+        for text in texts {
+            let mut rest = *text;
+            for cut in &cuts {
+                let is_past = |x: i32| i64::from(x) >= *cut;
+                let past = rest.letters.iter().position(|l| is_past(l.x));
+                let (before, after) = rest.split_at(past.unwrap_or(rest.letters.len()));
+                parts.push(before);
+                rest = after;
+            }
+            parts.push(rest);
+        }
+        parts.retain(|part| !part.letters.is_empty());
+        let mut whole = Vec::with_capacity(parts.len() + 1);
+        for part in parts {
+            if (part.x() - date).abs() <= NEAR {
+                let (date, rest) = part.split_at(self.places.date_letters.min(part.letters.len()));
+                whole.extend([date, rest]);
+            } else {
+                whole.push(part);
+            }
+        }
+        whole
+    }
+
+    /// Whether a line is an account's opening or closing balance, which it keeps.
+    fn is_balance(&mut self, movement: &Movement) -> bool {
+        let text = |column| {
+            let mut cells = movement.cells.iter();
+            let cell = cells.find(|(at, _)| *at == column);
+            cell.map(|(_, cell)| cell.text()).unwrap_or_default()
+        };
+        let kept = match (self.period.is_some(), text(DESCRIPTION).as_str()) {
+            (true, "SALDO INICIAL") => &mut self.opening,
+            (true, "SALDO FINAL") => &mut self.closing,
+            _ => return false,
+        };
+        *kept = pesos(&text(BALANCE));
+        true
+    }
+
+    fn row(&self, cells: Vec<(u32, Cell)>, spent: &mut Spent) -> Result<StatementRow, Refusal> {
+        spent.cells += cells.len() as u64;
+        let place = u32::try_from(self.rows.len() + 1).map_err(|_| Refusal::TooManyRows)?;
+        if place > MAX_ROWS {
+            return Err(Refusal::TooManyRows);
+        }
+        Ok(rows::row(&Line::new(place, cells), &self.mapping, PESOS))
+    }
+
+    fn add(
+        &mut self,
+        row: StatementRow,
+        is_payment: bool,
+        on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<(), ReadError> {
+        if !is_payment {
+            let amount = row.amount.map_or(0, |a| a.minor);
+            self.billed = self.billed.saturating_sub(amount);
+        }
+        let place = row.line;
+        self.rows.push(row);
+        match on_row(place) {
+            ControlFlow::Continue(()) => Ok(()),
+            ControlFlow::Break(()) => Err(ReadError::Stopped),
+        }
+    }
+
+    fn statement(self, closing_balance: Option<Money>, totals: Totals) -> Statement {
+        Statement {
+            rows: self.rows,
+            closing_balance,
+            totals,
+        }
+    }
+
+    // --- The sums of an account ------------------------------------------------------------
+
+    fn account_totals(&mut self, pages: &[Page]) -> Totals {
+        let Some(printed) = printed_totals(pages) else {
+            return Totals::NotFound;
+        };
+        let sum = |titles: &[&str]| {
+            let of_titles = printed.iter().filter(|(title, _)| titles.contains(title));
+            of_titles.fold(0_i64, |sum, (_, amount)| sum.saturating_add(*amount))
+        };
+        let one = |title| printed.iter().find(|(t, _)| *t == title).map(|(_, a)| *a);
+        self.opening = self.opening.or(one("SALDOINICIAL"));
+        self.closing = self.closing.or(one("SALDOFINAL"));
+        let (Some(opening), Some(closing), Some((from, _))) =
+            (self.opening, self.closing, self.period)
+        else {
+            return Totals::NotFound;
+        };
+
+        let mut checks = Vec::new();
+        let mut check = |kind, file, read| {
+            checks.push(Check {
+                kind,
+                file: money(file),
+                read: money(read),
+            });
+        };
+        let (mut since, mut day) = (opening, from);
+        let (mut charges, mut credits) = (0_i64, 0_i64);
+        for row in &self.rows {
+            let amount = row.amount.map_or(0, |a| a.minor);
+            since = since.saturating_add(amount);
+            if amount < 0 {
+                charges = charges.saturating_sub(amount);
+            } else {
+                credits = credits.saturating_add(amount);
+            }
+            day = row.date.unwrap_or(day);
+            if let Some(balance) = row.balance {
+                check(CheckKind::DayBalance(day), balance.minor, since);
+                since = balance.minor;
+            }
+        }
+        let charged = [
+            "CHEQUES",
+            "OTROSCARGOS",
+            "GIROSCAJEROAUTOMATICO",
+            "IMPUESTOS",
+        ];
+        check(CheckKind::Charges, sum(&charged), charges);
+        check(
+            CheckKind::Credits,
+            sum(&["DEPOSITOS", "OTROSABONOS"]),
+            credits,
+        );
+        let read = opening.saturating_add(credits).saturating_sub(charges);
+        check(CheckKind::Closing, closing, read);
+        Totals::Compared(checks)
+    }
+}
+
+/// `text` as a day of `period`, which can end in the next year.
+fn in_period(text: &str, (from, _): (Date, Date)) -> Option<Date> {
+    let of = |year: i64| text_date(&format!("{text}/{year:04}"), DateFormat::DayMonthYear);
+    let is_before = |day: &Date| (day.month(), day.day()) < (from.month(), from.day());
+    // The 29th of February is in only one of the two.
+    let this_year = of(from.year()).filter(|day| !is_before(day));
+    this_year.or_else(|| of(from.year() + 1))
+}
+
+/// An account's first and last days, from above its first titles.
+fn period(pages: &[Page], title: &str) -> Result<(Date, Date), Refusal> {
+    let mut above = String::new();
+    for (_, texts) in pages.iter().flat_map(Page::lines) {
+        let line = squeezed(&texts);
+        if line.contains(title) && line.contains("SUCURSAL") {
+            break;
+        }
+        above += &line;
+    }
+    let letters: Vec<char> = above.chars().collect();
+    let date_at = |at: usize| {
+        let text: String = letters.iter().skip(at).take(10).collect();
+        text_date(&text, DateFormat::DayMonthYear).filter(|_| text.len() == 10)
+    };
+    let dates: Vec<(usize, Date)> = (0..letters.len())
+        .filter_map(|at| Some((at, date_at(at)?)))
+        .collect();
+    let after = |label: &str| {
+        let label: Vec<char> = label.chars().collect();
+        let at = letters.windows(label.len()).position(|w| w == label)? + label.len();
+        // With at most a mark between them.
+        let near = dates.iter().find(|(place, _)| (at..at + 3).contains(place));
+        near.map(|(_, date)| *date)
+    };
+    let nth = |n: usize| dates.get(n).map(|(_, date)| *date);
+    let from = after("DESDE").or_else(|| nth(0));
+    let to = after("HASTA").or_else(|| nth(1));
+    from.zip(to)
+        .filter(|(from, to)| from <= to && from.days_until(*to) <= 366)
+        .ok_or(Refusal::UnknownLayout)
+}
+
+// --- The sums the file prints --------------------------------------------------------------
+
+/// The titles of a line that has nothing but an account's totals.
+fn totals_titles(line: &str) -> Option<Vec<&'static str>> {
+    const TITLES: [&str; 8] = [
+        "SALDOINICIAL",
+        "SALDOFINAL",
+        "DEPOSITOS",
+        "CHEQUES",
+        "OTROSABONOS",
+        "OTROSCARGOS",
+        "GIROSCAJEROAUTOMATICO",
+        "IMPUESTOS",
+    ];
+    let (mut rest, mut found) = (line, Vec::new());
+    while !rest.is_empty() {
+        let title = TITLES.iter().find(|title| rest.starts_with(**title))?;
+        rest = &rest[title.len()..];
+        found.push(*title);
+    }
+    (found.len() >= FEWEST_TOTALS).then_some(found)
+}
+
+/// An account's totals, by title. An amount can start past the end of its title, so their order
+/// says whose each is.
+fn printed_totals(pages: &[Page]) -> Option<Vec<(&'static str, i64)>> {
+    pages.iter().find_map(|page| {
+        let mut lines = page.lines().map(|(_, texts)| texts);
+        let titles = lines.find_map(|texts| totals_titles(&squeezed(&texts)))?;
+        let amounts = lines.find(|texts| !squeezed(texts).is_empty())?;
+        let amounts = amounts
+            .iter()
+            .map(Text::text)
+            .filter(|text| !text.is_empty());
+        let amounts: Option<Vec<i64>> = amounts.map(|text| pesos(&text)).collect();
+        let amounts = amounts.filter(|amounts| amounts.len() == titles.len())?;
+        Some(titles.into_iter().zip(amounts).collect())
+    })
+}
+
+/// A card's total beside what its movements give.
+fn billed(pages: &[Page], read: i64) -> Totals {
+    let printed = |title: &str| {
+        let lines = pages.iter().flat_map(Page::lines);
+        let mut lines = lines.filter(|(_, texts)| squeezed(texts).contains(title));
+        lines.find_map(|(_, texts)| pesos(&texts.last()?.text()))
+    };
+    let Some(total) = printed("MONTOTOTALFACTURADOAPAGAR") else {
+        return Totals::NotFound;
+    };
+    // What was left owing is in the total and is no movement.
+    let owed = printed("SALDOADEUDADOFINALPERIODOANTERIOR").unwrap_or(0);
+    let with_owed = read.saturating_add(owed);
+    let read = if with_owed == total { with_owed } else { read };
+    Totals::Compared(vec![Check {
+        kind: CheckKind::Billed,
+        file: money(total),
+        read: money(read),
+    }])
+}

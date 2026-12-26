@@ -52,6 +52,11 @@ impl Grid {
 }
 
 impl Line {
+    /// `cells` are in the order of their columns.
+    pub(super) fn new(number: u32, cells: Vec<(u32, Cell)>) -> Self {
+        Self { number, cells }
+    }
+
     pub(super) fn width(&self) -> u32 {
         self.cells.last().map_or(0, |(column, _)| column + 1)
     }

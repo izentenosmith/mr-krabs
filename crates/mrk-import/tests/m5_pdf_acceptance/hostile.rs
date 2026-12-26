@@ -7,6 +7,7 @@ use std::time::Duration;
 use mrk_fixtures::{PdfExtra, PdfLayout as Written, PdfObject, PdfOptions, pdf_of, pdf_statement};
 use mrk_import::statement::*;
 use pretty_assertions::assert_eq;
+use proptest::prelude::*;
 
 use crate::support::*;
 
@@ -176,5 +177,125 @@ fn ac26_scripts_links_and_other_files_change_nothing() {
     for layout in LAYOUTS {
         let plain = assert_reads(layout, &PdfOptions::default());
         assert!(assert_reads(layout, &options) == plain);
+    }
+}
+
+/// One page that draws `content`, with a font of one byte and one of two.
+fn drawing(content: &str, map: &str, widths: &str) -> Vec<u8> {
+    pdf_of(
+        &[
+            PdfObject::plain("<</Type /Catalog /Pages 2 0 R>>"),
+            PdfObject::plain("<</Type /Pages /Count 1 /Kids [3 0 R]>>"),
+            PdfObject::plain(
+                "<</Type /Page /Parent 2 0 R /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R /F2 6 0 R>>>>>>",
+            ),
+            PdfObject::stream("", content),
+            PdfObject::plain(
+                "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+            ),
+            PdfObject::plain(
+                "<</Type /Font /Subtype /Type0 /Encoding /Identity-H /DescendantFonts [7 0 R] \
+                 /ToUnicode 8 0 R>>",
+            ),
+            PdfObject::plain(format!("<</Type /Font /W [{widths}]>>")),
+            PdfObject::stream("", map),
+        ],
+        None,
+    )
+}
+
+#[test]
+fn a_page_with_too_many_letters_is_refused() {
+    let of = |count: u64| {
+        let letters = "A".repeat(usize::try_from(count).unwrap());
+        let page = drawing(&format!("BT /F1 1 Tf ({letters}) Tj ET"), "", "");
+        let (read, spent) = read_with(&page, None);
+        (read.err(), spent.letters)
+    };
+    assert_eq!(of(MAX_LETTERS), (Some(Refusal::UnknownLayout), MAX_LETTERS));
+    let over = (Some(Refusal::NotATable), MAX_LETTERS + 1);
+    assert_eq!(of(MAX_LETTERS + 1), over);
+}
+
+#[test]
+fn a_number_at_the_end_of_its_range_is_no_panic() {
+    let largest = [u64::MAX.to_string(), u32::MAX.to_string()];
+    for number in &largest {
+        for widths in [format!("{number} [1 2 3]"), format!("0 {number} 500")] {
+            let map = "1 beginbfrange <00000000> <FFFFFFFF> <FFFF> endbfrange";
+            let page = drawing("BT /F2 9 Tf <0001FFFF> Tj ET", map, &widths);
+            assert!(refusal(&page, None).is_some());
+        }
+        let text = String::from_utf8_lossy(&drawing("", "", "")).into_owned();
+        let index = text.find("xref\n0 9").unwrap();
+        let mut file = drawing("", "", "");
+        file.splice(index + 5..index + 6, number.bytes());
+        assert!(refusal(&file, None).is_some());
+    }
+}
+
+fn any_drawing() -> impl Strategy<Value = String> {
+    let number = prop_oneof![
+        Just("0".to_owned()),
+        Just("-9223372036854".to_owned()),
+        Just("9223372036854.7".to_owned()),
+        (-900_i32..900).prop_map(|n| n.to_string()),
+    ];
+    let word = prop::sample::select(vec![
+        "q",
+        "Q",
+        "cm",
+        "BT",
+        "ET",
+        "Tm",
+        "Td",
+        "TD",
+        "T*",
+        "Tc",
+        "Tw",
+        "Tz",
+        "TL",
+        "Tj",
+        "TJ",
+        "'",
+        "\"",
+        "/F1",
+        "/F2",
+        "Tf",
+        "(FECHA)",
+        "<00010002>",
+        "[",
+        "]",
+        "ID",
+        " EI ",
+        "<<",
+        ">>",
+    ]);
+    let part = prop_oneof![3 => number, 2 => word.prop_map(str::to_owned)];
+    prop::collection::vec(part, 0..60).prop_map(|parts| parts.join(" "))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    #[test]
+    fn whatever_a_page_draws_is_no_panic(content in any_drawing(), map in any_drawing()) {
+        let _ = refusal(&drawing(&content, &map, "1 [500 500]"), None);
+    }
+
+    #[test]
+    fn a_file_with_some_other_bytes_is_no_panic(
+        layout in 0..4_usize,
+        changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..6),
+        is_locked in any::<bool>(),
+    ) {
+        let options = if is_locked { locked(PdfOptions::default()) } else { PdfOptions::default() };
+        let mut file = pdf_statement(LAYOUTS[layout].0, &options).bytes;
+        for (at, byte) in changes {
+            let at = at.index(file.len());
+            file[at] = byte;
+        }
+        let _ = refusal(&file, Some(&password(PASSWORD)));
     }
 }

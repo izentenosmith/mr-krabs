@@ -276,6 +276,73 @@ fn ac20_a_movement_that_cannot_be_read_is_a_bad_row() {
     }
 }
 
+/// Each text at its place, in points, in a standard font.
+fn drawn(texts: &[(i64, i64, &str)]) -> String {
+    let text = |(x, y, text): &(i64, i64, &str)| {
+        format!("/F1 7 Tf BT 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n")
+    };
+    texts.iter().map(text).collect()
+}
+
+#[test]
+fn blank_texts_and_spaces_around_one_move_nothing() {
+    let file = page(&drawn(&[
+        (21, 750, "DESDE 02/11/2026 HASTA 01/12/2026"),
+        // The title of the balances is on the line above.
+        (539, 720, "SALDO"),
+        (21, 710, "FECHA"),
+        (88, 710, "DETALLE DE TRANSACCION"),
+        (242, 710, "SUCURSAL"),
+        (304, 710, "DOCTO"),
+        (21, 700, "02/11"),
+        (58, 700, "SALDO INICIAL"),
+        (570, 700, "1.000"),
+        (21, 690, "03/11"),
+        (58, 690, " COMPRA  FICTICIA "),
+        // The spaces reach back into the document's column.
+        (320, 690, "                                        300 "),
+        (570, 690, "700"),
+        (595, 690, "  "),
+        (21, 680, "04/11"),
+        (58, 680, "ABONO FICTICIO"),
+        (480, 680, "50"),
+        (570, 680, "750"),
+        (21, 670, "01/12"),
+        (58, 670, "SALDO FINAL"),
+        (570, 670, "750"),
+        (
+            43,
+            126,
+            "DEPOSITOS CHEQUES OTROS ABONOS OTROS CARGOS IMPUESTOS",
+        ),
+        (102, 109, "50"),
+        (199, 109, "0"),
+        (257, 109, "0"),
+        (350, 109, "300"),
+        (586, 109, "0"),
+        (595, 109, " "),
+    ]));
+    let (layout, statement) = read_with(&file, None).0.unwrap();
+    assert_eq!(layout, PdfLayout::AccountTwo);
+    let rows = seen(&statement);
+    let said: Vec<_> = rows
+        .iter()
+        .map(|r| (r.text.as_str(), r.amount, r.balance))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("COMPRA FICTICIA", Some(-300), Some(700)),
+            ("ABONO FICTICIO", Some(50), Some(750))
+        ]
+    );
+    assert!(
+        seen_sums(&statement)
+            .iter()
+            .all(|(_, file, read)| file == read)
+    );
+}
+
 // --- The lock ------------------------------------------------------------------------------
 
 #[test]

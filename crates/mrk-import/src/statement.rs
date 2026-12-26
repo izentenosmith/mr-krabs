@@ -15,8 +15,8 @@ use mrk_money::{Currency, Money};
 
 use grid::Grid;
 pub use pdf::{
-    Check, CheckKind, MAX_DEPTH, MAX_OBJECTS, MAX_PAGES, MAX_PDF_UNPACKED_BYTES, MAX_VALUES,
-    Password, PdfLayout, Totals,
+    Check, CheckKind, MAX_DEPTH, MAX_LETTERS, MAX_OBJECTS, MAX_PAGES, MAX_PDF_UNPACKED_BYTES,
+    MAX_VALUES, Password, PdfLayout, Totals,
 };
 
 /// `Debug` that shows only the type's name.
@@ -154,10 +154,11 @@ pub struct Spent {
     pub moved_bytes: u64,
     /// Bytes gone through to choose a sheet, one that is refused included.
     pub searched_bytes: u64,
-    /// Of a PDF, as the next two.
+    /// Of a PDF, as the next three.
     pub pages: u64,
     pub objects: u64,
     pub values: u64,
+    pub letters: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,6 +355,7 @@ enum Source {
     Csv(Vec<u8>),
     Xlsx(xlsx::Book),
     Xls(xls::Book),
+    Pdf(pdf::Document),
 }
 
 /// One way of reading a file into lines.
@@ -388,7 +390,6 @@ pub fn open(
     if taken.map_err(|_| Refusal::CannotOpen)? as u64 > MAX_BYTES {
         return Err(Refusal::TooLarge);
     }
-    let _ = password; // REQ-521: no PDF is read yet
     match extension.to_ascii_lowercase().as_str() {
         "csv" | "txt" => {
             let (encoding, delimiter) = csv::detect(&bytes)?;
@@ -409,6 +410,12 @@ pub fn open(
         "xls" => quiet::while_reading(|| {
             let opened = xls::open(bytes, spent)?;
             Ok(opened.into_file(FileFormat::Xls, Source::Xls))
+        }),
+        "pdf" => Ok(SourceFile {
+            format: FileFormat::Pdf,
+            source: Source::Pdf(pdf::Document::open(&bytes, password, spent)?),
+            sheets: Vec::new(),
+            first: (View::Sheet(0), Grid::default()),
         }),
         _ => Err(Refusal::TypeMismatch),
     }
@@ -437,7 +444,10 @@ impl Source {
             (Self::Xls(book), View::Sheet(sheet)) => {
                 quiet::while_reading(|| book.lines(sheet, spent).map(|(_, grid)| grid))
             }
-            (Self::Csv(_), View::Sheet(_)) | (_, View::Csv(..)) => Err(Refusal::NoRows),
+            // A PDF has no lines of cells: its layout says where everything is.
+            (Self::Pdf(_) | Self::Csv(_), View::Sheet(_)) | (_, View::Csv(..)) => {
+                Err(Refusal::NoRows)
+            }
         }
     }
 }
@@ -449,7 +459,10 @@ impl SourceFile {
 
     /// `None` when it is not a PDF.
     pub fn layout(&self) -> Option<PdfLayout> {
-        None // REQ-521: no PDF is read yet
+        match &self.source {
+            Source::Pdf(document) => Some(document.layout()),
+            _ => None,
+        }
     }
 
     /// In the file's order; empty for a CSV.
@@ -498,10 +511,13 @@ impl SourceFile {
     /// pesos. A row's line is its place among the movements.
     pub fn read_pdf(
         &self,
-        _spent: &mut Spent,
-        _on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+        spent: &mut Spent,
+        on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Statement, ReadError> {
-        Err(Refusal::NotATable.into()) // REQ-521: no PDF is read yet
+        match &self.source {
+            Source::Pdf(document) => document.read(spent, on_row),
+            _ => Err(Refusal::TypeMismatch.into()),
+        }
     }
 
     /// The lines from 1 to `last`. Unlike [`Self::read`], it doesn't refuse a mapping that reads
