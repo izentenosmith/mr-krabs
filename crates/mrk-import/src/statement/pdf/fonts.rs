@@ -132,15 +132,17 @@ impl Font {
 
     /// Whether the letters and widths of a font of one byte are known.
     fn narrow(&mut self, file: &File, font: &Dict) -> Result<bool, Refusal> {
-        let has_map = !matches!(font.get("ToUnicode"), Object::Null);
-        let encoding = file.resolve(font.get("Encoding"))?;
-        if !has_map && !encoding.is_name("WinAnsiEncoding") {
+        if file
+            .resolve(font.get("Encoding"))?
+            .is_name("WinAnsiEncoding")
+        {
+            for byte in 0..=u8::MAX {
+                let code = [byte];
+                let (letter, _) = WINDOWS_1252.decode_without_bom_handling(&code);
+                self.letters.insert(byte.into(), letter.into());
+            }
+        } else if let Object::Null = font.get("ToUnicode") {
             return Ok(false);
-        }
-        for byte in 0..=u8::MAX {
-            let code = [byte];
-            let (letter, _) = WINDOWS_1252.decode_without_bom_handling(&code);
-            self.letters.insert(byte.into(), letter.into());
         }
         if let Object::List(widths) = file.resolve(font.get("Widths"))? {
             let first = file.resolve(font.get("FirstChar"))?.whole().unwrap_or(0);

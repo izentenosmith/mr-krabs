@@ -241,6 +241,103 @@ fn ac23_a_file_without_its_sums_gives_its_rows_and_says_so() {
     }
 }
 
+/// One of them is a refund that equals the card's previous balance, which is negative then.
+#[test]
+fn whichever_movement_is_lost_a_sum_tells_unless_it_is_a_cards_payment() {
+    for (layout, (written, _)) in LAYOUTS.into_iter().enumerate() {
+        for (at, row) in plain(layout).iter().enumerate() {
+            let missing = PdfOptions {
+                without: Some(at),
+                ..PdfOptions::default()
+            };
+            let sums = seen_sums(&assert_reads(LAYOUTS[layout], &missing));
+            let is_told = sums.iter().any(|(_, file, read)| file != read);
+            let is_payment = row.text == "MONTO CANCELADO";
+            assert_eq!(is_told, !is_payment, "{written:?} {}", row.text);
+        }
+    }
+}
+
+/// No sum tells that a payment is missing, so each is a row wherever it is.
+#[test]
+fn a_cards_payment_is_never_lost() {
+    let payment =
+        |y: i64, date, text, amount| drawn(&[(111, y, date), (149, y, text), (408, y, amount)]);
+    let first = drawn(&[
+        (
+            40,
+            750,
+            "ESTADO DE CUENTA EN MONEDA NACIONAL DE TARJETA DE CREDITO",
+        ),
+        (40, 740, "MONTO TOTAL FACTURADO A PAGAR"),
+        (300, 740, "$ 1.000"),
+        (40, 720, "LUGAR DE"),
+        (103, 720, "FECHA DE"),
+        (111, 710, "03/11/2026"),
+        (149, 710, "COMPRA FICTICIA"),
+        (575, 710, "$1.000"),
+    ]) + &payment(700, "04/11/2026", "MONTO CANCELADO ****0000", "$ -100")
+        + &payment(640, "05/11/2026", "MONTO CANCELADO", "$ -200");
+    let second = payment(750, "06/11/2026", "MONTO CANCELADO", "$ -300");
+    let third = payment(750, "0Z/11/2026", "MONTO CANCELADO", "$ -400");
+    let font = "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
+    let file = pages(&[&first, &second, &third], font, "");
+    let (_, statement) = read_with(&file, None).0.unwrap();
+    let rows = seen(&statement);
+    let said: Vec<_> = rows.iter().map(|r| (r.date.is_some(), r.amount)).collect();
+    let paid = [(true, 100), (true, 200), (true, 300), (false, 400)];
+    let paid = paid.map(|(is_dated, amount)| (is_dated, Some(amount)));
+    assert_eq!(said, [&[(true, Some(-1_000))][..], &paid].concat());
+}
+
+/// An account with one movement, whose period, date and text are given.
+fn account(period: &str, day: &str, text: &str, amount: &str) -> String {
+    drawn(&[
+        (21, 750, period),
+        (21, 710, "FECHA"),
+        (88, 710, "DETALLE DE TRANSACCION"),
+        (242, 710, "SUCURSAL"),
+        (539, 710, "SALDO"),
+        (21, 700, day),
+        (58, 700, text),
+        (410, 700, amount),
+    ])
+}
+
+/// A bank can post a movement a day before the period, or after it.
+#[test]
+fn a_date_outside_the_period_is_of_the_nearest_year() {
+    for (period, day, wanted) in [
+        ("DESDE 02/11/2026 HASTA 01/12/2026", "01/11", "2026-11-01"),
+        ("DESDE 02/11/2026 HASTA 01/12/2026", "02/12", "2026-12-02"),
+        ("DESDE 01/01/2027 HASTA 31/01/2027", "31/12", "2026-12-31"),
+        ("DESDE 10/12/2026 HASTA 08/01/2027", "09/12", "2026-12-09"),
+        ("DESDE 10/12/2026 HASTA 08/01/2027", "09/01", "2027-01-09"),
+        ("DESDE 01/12/2026 HASTA 31/12/2026", "01/01", "2027-01-01"),
+    ] {
+        let file = page(&account(period, day, "COMPRA FICTICIA", "300"));
+        let (_, statement) = read_with(&file, None).0.unwrap();
+        assert_eq!(
+            seen(&statement)[0].date.as_deref(),
+            Some(wanted),
+            "{period}"
+        );
+    }
+}
+
+/// With an encoding of its own, only the file's map says what a code is.
+#[test]
+fn a_code_that_the_file_does_not_explain_is_not_guessed() {
+    let period = "DESDE 02/11/2026 HASTA 01/12/2026";
+    let map = "2 beginbfrange <20> <41> <0020> <43> <5A> <0043> endbfrange";
+    let font = "/Subtype /TrueType /Encoding <</Differences [66 /cinco]>> /ToUnicode 4 0 R \
+                /FirstChar 0 /Widths [500]";
+    let content = account(period, "03/11", "COMPRA B", "3B0");
+    let (_, statement) = read_with(&pages(&[&content], font, map), None).0.unwrap();
+    let row = &seen(&statement)[0];
+    assert_eq!((row.text.as_str(), row.amount), ("COMPRA \u{FFFD}", None));
+}
+
 // --- What varies ---------------------------------------------------------------------------
 
 #[test]
@@ -383,20 +480,34 @@ fn ac21_a_missing_password_is_not_a_wrong_one() {
 
 /// A page that shows `content`, in a standard font.
 fn page(content: &str) -> Vec<u8> {
-    pdf_of(
-        &[
-            PdfObject::plain("<</Type /Catalog /Pages 2 0 R>>"),
-            PdfObject::plain("<</Type /Pages /Count 1 /Kids [3 0 R] /MediaBox [0 0 612 792]>>"),
-            PdfObject::plain(
-                "<</Type /Page /Parent 2 0 R /Contents 5 0 R /Resources <</Font <</F1 4 0 R>>>>>>",
-            ),
-            PdfObject::plain(
-                "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
-            ),
-            PdfObject::stream("", content),
-        ],
-        None,
+    pages(
+        &[content],
+        "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding",
+        "",
     )
+}
+
+/// A page for each of `contents`, all with one font, and the map it may name as `4 0 R`.
+fn pages(contents: &[&str], font: &str, map: &str) -> Vec<u8> {
+    let kids = (0..contents.len()).map(|i| format!("{} 0 R", 5 + 2 * i));
+    let kids = kids.collect::<Vec<_>>().join(" ");
+    let mut objects = vec![
+        PdfObject::plain("<</Type /Catalog /Pages 2 0 R>>"),
+        PdfObject::plain(format!(
+            "<</Type /Pages /Count {} /Kids [{kids}] /MediaBox [0 0 612 792]>>",
+            contents.len()
+        )),
+        PdfObject::plain(format!("<</Type /Font {font}>>")),
+        PdfObject::stream("", map),
+    ];
+    for (i, content) in contents.iter().enumerate() {
+        objects.push(PdfObject::plain(format!(
+            "<</Type /Page /Parent 2 0 R /Contents {} 0 R /Resources <</Font <</F1 3 0 R>>>>>>",
+            6 + 2 * i
+        )));
+        objects.push(PdfObject::stream("", *content));
+    }
+    pdf_of(&objects, None)
 }
 
 #[test]

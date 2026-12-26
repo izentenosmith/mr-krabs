@@ -281,7 +281,7 @@ fn mark(columns: &Columns, line: &str) -> Option<Mark> {
 /// Whether the lines that come are movements.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Table {
-    /// Nothing said it yet on this page: one that is whole starts them.
+    /// Nothing says it: one that is whole starts them, on a new page or after a gap.
     Unknown,
     Inside,
     Outside,
@@ -359,41 +359,46 @@ pub(super) fn read(
                 last_y = Some(y);
                 continue;
             }
-            match mark(&reading.places.columns, &line) {
+            let mark = mark(&reading.places.columns, &line);
+            if table != Table::Outside {
+                let is_far = last_y.is_some_and(|last| last - y > GAP);
+                if is_card && mark.is_none() && is_far {
+                    table = Table::Unknown;
+                }
+                let movement = reading.movement(&texts, moved);
+                match reading.balance(&movement) {
+                    Some(Balance::Opening) => continue,
+                    // What follows is about other things, as retentions.
+                    Some(Balance::Closing) => {
+                        table = Table::Outside;
+                        continue;
+                    }
+                    None => {}
+                }
+                let row = reading.row(movement.cells, spent)?;
+                // A footnote can cross every column.
+                if is_card && line.starts_with("(*") && row.date.is_none() {
+                    table = Table::Unknown;
+                    continue;
+                }
+                // No sum would tell that a payment is missing.
+                let is_paid =
+                    movement.is_payment && row.amount.is_some() && !row.description.is_empty();
+                // Whole, it is a movement whatever its words say.
+                let is_movement =
+                    row.issues.is_empty() || mark.is_none() && (table == Table::Inside || is_paid);
+                if is_movement {
+                    (table, last_y) = (Table::Inside, Some(y));
+                    reading.add(row, movement.is_payment, on_row)?;
+                    continue;
+                }
+            }
+            match mark {
                 Some(Mark::Starts) => (table, last_y) = (Table::Inside, Some(y)),
                 Some(Mark::Ends) => table = Table::Outside,
                 Some(Mark::EndsAll) => table = Table::Over,
                 Some(Mark::Between) => last_y = Some(y),
-                None => {
-                    let is_far = last_y.is_some_and(|last| last - y > GAP);
-                    if is_card && table == Table::Inside && is_far {
-                        table = Table::Outside;
-                    }
-                    if table == Table::Outside {
-                        continue;
-                    }
-                    let movement = reading.movement(&texts, moved);
-                    match reading.balance(&movement) {
-                        Some(Balance::Opening) => continue,
-                        // What follows is about other things, as retentions.
-                        Some(Balance::Closing) => {
-                            table = Table::Outside;
-                            continue;
-                        }
-                        None => {}
-                    }
-                    let row = reading.row(movement.cells, spent)?;
-                    // A footnote can cross every column.
-                    if is_card && line.starts_with("(*") && row.date.is_none() {
-                        table = Table::Outside;
-                        continue;
-                    }
-                    if table == Table::Unknown && (!row.issues.is_empty() || movement.is_payment) {
-                        continue;
-                    }
-                    (table, last_y) = (Table::Inside, Some(y));
-                    reading.add(row, movement.is_payment, on_row)?;
-                }
+                None => {}
             }
         }
     }
@@ -677,13 +682,11 @@ impl Reading {
     }
 }
 
-/// `text` as a day of `period`, which can end in the next year.
-fn in_period(text: &str, (from, _): (Date, Date)) -> Option<Date> {
+/// `text` as a day of `period`, or as the nearest one to it: a movement can be posted a day before.
+fn in_period(text: &str, (from, to): (Date, Date)) -> Option<Date> {
     let of = |year: i64| text_date(&format!("{text}/{year:04}"), DateFormat::DayMonthYear);
-    let is_before = |day: &Date| (day.month(), day.day()) < (from.month(), from.day());
-    // The 29th of February is in only one of the two.
-    let this_year = of(from.year()).filter(|day| !is_before(day));
-    this_year.or_else(|| of(from.year() + 1))
+    let days = (from.year() - 1..=from.year() + 1).filter_map(of);
+    days.min_by_key(|day| day.days_until(from).max(to.days_until(*day)).max(0))
 }
 
 /// An account's first and last days, from above its first titles.
@@ -761,7 +764,13 @@ fn printed_totals(pages: &[Page]) -> Option<Vec<(&'static str, i64)>> {
 
 /// The amount that follows `title` on its line, before any other title.
 fn amount_after(title: &str, texts: &[Text]) -> Option<i64> {
-    let end = (1..=texts.len()).find(|end| squeezed(&texts[..*end]).contains(title))?;
+    let line = squeezed(texts);
+    let past = line.find(title)? + title.len();
+    let mut read = 0;
+    let end = texts.iter().position(|text| {
+        read += squeezed(&[*text]).len();
+        read >= past
+    })? + 1;
     let after = texts[end..].iter().map(Text::text);
     let mut amounts = after.take_while(|text| !text.contains(char::is_alphabetic));
     amounts.find_map(|text| pesos(&text))
@@ -776,8 +785,9 @@ fn billed(pages: &[Page], read: i64) -> Totals {
     let Some(total) = printed("MONTOTOTALFACTURADOAPAGAR") else {
         return Totals::NotFound;
     };
-    // What was left owing is in the total and is no movement.
-    let owed = printed("SALDOADEUDADOFINALPERIODOANTERIOR").unwrap_or(0);
+    // What was left owing is in the total and is no movement. In the card's favour, it is a refund
+    // that is a movement too.
+    let owed = printed("SALDOADEUDADOFINALPERIODOANTERIOR").map_or(0, |owed| owed.max(0));
     let with_owed = read.saturating_add(owed);
     let read = if with_owed == total { with_owed } else { read };
     Totals::Compared(vec![Check {
