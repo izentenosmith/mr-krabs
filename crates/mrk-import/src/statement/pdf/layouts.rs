@@ -541,9 +541,15 @@ impl Reading {
                 }
             }
         }
+        let says_paid = found[DESCRIPTION as usize]
+            .first()
+            .is_some_and(|text| text.starts_with(PAYMENT));
         // A word isn't an amount: a page's header has a date and words across the columns.
+        // A payment's can have no digit that reads, and no sum would tell that it is missing.
         let has_digit = |texts: &[String]| texts.concat().contains(|c: char| c.is_ascii_digit());
-        let has_amount = has_digit(&origin) || has_digit(&found[CHARGE as usize]);
+        let has_amount = has_digit(&origin)
+            || has_digit(&found[CHARGE as usize])
+            || says_paid && !(origin.is_empty() && found[CHARGE as usize].is_empty());
         let is_payment = match places.columns {
             Columns::Card {
                 pays_in_origin: true,
@@ -556,11 +562,7 @@ impl Reading {
                 }
                 is_payment
             }
-            Columns::Card { .. } => {
-                let is_paid = |text: &String| text.starts_with(PAYMENT);
-                found[DESCRIPTION as usize].first().is_some_and(is_paid)
-                    && found[CHARGE as usize].concat().contains('-')
-            }
+            Columns::Card { .. } => says_paid && found[CHARGE as usize].concat().contains('-'),
             Columns::Account { .. } => false,
         };
         let is_full = self.is_card()

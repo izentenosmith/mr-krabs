@@ -405,10 +405,41 @@ fn a_text_does_not_take_in_the_next_column() {
     }
 }
 
+/// No sum has the payments, so one is kept even when its amount has no digit left.
+#[test]
+fn a_payment_without_a_digit_in_its_amount_is_never_lost() {
+    for (layout, date, amount) in [(CARD_ONE, "111", "408"), (CARD_TWO, "99", "545")] {
+        let first = card(layout)
+            + &small(&[
+                (date, "700", "03/11/2026"),
+                ("149", "700", "COMPRA FICTICIA"),
+                ("545", "700", "1.000"),
+            ]);
+        for text in ["MONTO CANCELADO", "MONTO CANCELADO ****0000"] {
+            for spoiled in ["$ -Z", "-", "Z"] {
+                let second = small(&[
+                    (date, "780", "04/11/2026"),
+                    ("149", "780", text),
+                    (amount, "780", spoiled),
+                ]);
+                assert_eq!(
+                    said(&[&first, &second]),
+                    [
+                        good("2026-11-03", "COMPRA FICTICIA", -1_000),
+                        (Some("2026-11-04".to_owned()), text.to_owned(), None),
+                    ],
+                    "{layout} {text} {spoiled}"
+                );
+            }
+        }
+    }
+}
+
 /// On top of a page without titles: a date, and words where the amounts are.
 #[test]
 fn a_page_header_with_a_date_is_no_movement() {
-    for (layout, date) in [(CARD_ONE, "111"), (CARD_TWO, "99")] {
+    // Only the second card's columns touch, so only there is a word cut where one starts.
+    for (layout, date, across) in [(CARD_ONE, "111", "391"), (CARD_TWO, "99", "365")] {
         let row = |y, day: &str| {
             small(&[
                 (date, y, day),
@@ -418,7 +449,7 @@ fn a_page_header_with_a_date_is_no_movement() {
         };
         let first = card(layout) + &row("700", "03/11/2026");
         for (x, word) in [
-            ("365", "IMAGINARIA FICTICIA"),
+            (across, "IMAGINARIA FICTICIA"),
             ("396", "FICTICIA"),
             ("545", "FICTICIA"),
         ] {

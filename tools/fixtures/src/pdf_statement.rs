@@ -1083,6 +1083,7 @@ fn second_card(
         page.line(&[(57, "TARJETA"), (100, "************0000")]);
         page.y -= 4 * POINT;
         let at = |tenths: i64, text: &str| (tenths * POINT / 10, text.to_owned());
+        // Where it starts, a date that can be read is left after the cut at the date's column.
         let date = full(start + 27.days());
         page.bold(vec![
             at(573, "FECHA"),
