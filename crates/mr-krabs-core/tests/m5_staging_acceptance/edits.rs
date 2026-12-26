@@ -1406,11 +1406,11 @@ fn c36b_an_open_review_keeps_the_split_it_arrived_with() {
     assert_eq!(env.row(&next, 2)["split"], Value::Null);
     env.change(&next, &[2], json!({ "direction": "charge" }));
     assert_eq!(env.row(&next, 2)["split"], split);
-    // A split that was removed comes back with a correction, which says so.
+    // A split that was removed stays so when the row is corrected.
     env.share(&next, &[2], &Value::Null);
     let change = env.change(&next, &[2], json!({ "amount": "-800" }));
-    assert_eq!(change["askedAgain"][0]["dropped"], json!(["split"]));
-    assert_eq!(change["askedAgain"][0]["row"]["split"], split);
+    assert_eq!(change["askedAgain"][0]["dropped"], json!([]));
+    assert_eq!(env.row(&next, 2)["split"], Value::Null);
     // The next one arrives as the account says now.
     let last = env.stage_csv("dic.csv", "mine", PURCHASES);
     assert_eq!(last["arrivedSplit"], Value::Null);

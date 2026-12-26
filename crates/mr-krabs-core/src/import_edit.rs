@@ -71,8 +71,8 @@ struct Change {
 struct Restart {
     /// The choice that the user had marked, with its cuota.
     marked: Option<(ImportOutcome, Cuota)>,
-    /// The split that the user had set, or `None` inside when they had removed it.
-    split: Option<Option<SplitInput>>,
+    /// The split that the user had set.
+    split: Option<SplitInput>,
     dropped: Vec<Dropped>,
     check_cash_price: bool,
 }
@@ -211,12 +211,7 @@ impl App {
             if restart.marked.as_ref().is_some_and(|m| !is_same(m, row)) {
                 dropped.push(Dropped::Choice);
             }
-            let is_lost = |split: &Option<SplitInput>| match split {
-                Some(_) => *split != dto.split,
-                // It comes back, now or with the choice that can use it.
-                None => !row.is_share_edited && (row.share_mode.is_some() || dto.split.is_some()),
-            };
-            if restart.split.as_ref().is_some_and(is_lost) {
+            if restart.split.is_some() && restart.split != dto.split {
                 dropped.push(Dropped::Split);
             }
             dropped.extend(&restart.dropped);
@@ -525,10 +520,9 @@ impl Editor<'_> {
         };
         decide(row, outcome);
         let splits = &self.review.context.splits;
-        let split = row.is_share_edited.then(|| splits.get(&row.id).cloned());
-        // While the row is no expense, one that was removed stays so: it could not be told yet.
-        let is_expense = row.amount_minor.is_some_and(|minor| minor < 0);
-        row.is_share_edited = !is_expense && matches!(split, Some(None));
+        let split = splits.get(&row.id).cloned();
+        // One that the user removed stays removed.
+        row.is_share_edited &= row.share_mode.is_none();
         row.share_mode = None;
 
         self.set_entered(row);

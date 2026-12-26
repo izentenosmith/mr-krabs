@@ -488,7 +488,7 @@ movimiento nuevo"; they are drawn here to place them.
     pays another item, the item's split goes if the user did not touch it, and "Compartido" with it; the user's stays, under the rules below.
     After "Dejar de compartir" the row stays unshared, also when that choice comes back.
   - Commit records the split the review has, also when the item's own changed in Recurrentes meanwhile.
-  - After a correction the item's split is taken again. It counts as lost only when the user had set or removed it and the row ends otherwise. From then on it is the item's again.
+  - After a correction the item's split is taken again. It counts as lost only when the user had set another and the row ends otherwise. From then on it is the item's again. One the user removed stays removed *(Q-m5-nexus-1)*.
 - "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
   (`pages/transactions.md`) and "Guardar" / "Cancelar"; a shared row adds "Dejar de compartir".
 - **One row** (also a selection of one), titled "Compartir fila": the editor as specified there, with the row's account and amount.
@@ -510,7 +510,7 @@ movimiento nuevo"; they are drawn here to place them.
   with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
 - When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
   Each row is changed like any other.
-- **Changing what to do with a row never loses a split the user set, nor brings back one they removed; only a correction does, and says so.** While the row can't use it (for example omitted, merged, a transfer, or a purchase in
+- **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(Q-m5-nexus-1)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una

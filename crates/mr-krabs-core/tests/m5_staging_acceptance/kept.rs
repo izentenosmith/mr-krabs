@@ -77,7 +77,7 @@ fn c24_a_line_already_imported_stays_the_users_when_its_sign_is_turned() {
 }
 
 #[test]
-fn c27_a_split_that_was_removed_never_comes_back_unsaid() {
+fn c27_a_split_that_was_removed_stays_removed() {
     let mut env = Env::new("c27-back");
     let split = env.sixty_forty();
     let first = env.stage_csv("oct.csv", "mine", PURCHASES);
@@ -88,9 +88,9 @@ fn c27_a_split_that_was_removed_never_comes_back_unsaid() {
     let turned = env.change(&batch, &[2], json!({ "direction": "credit" }));
     let back = env.change(&batch, &[2], json!({ "direction": "charge" }));
     let row = env.row(&batch, 2);
-    assert_eq!(json!([row["canShare"], row["split"]]), json!([true, split]));
+    assert_eq!(json!([row["canShare"], row["split"]]), json!([true, null]));
     let said = |c: &Value| c["askedAgain"].to_string().contains("\"split\"");
-    assert_eq!((said(&turned), said(&back)), (false, true));
+    assert_eq!((said(&turned), said(&back)), (false, false));
 }
 
 #[test]
