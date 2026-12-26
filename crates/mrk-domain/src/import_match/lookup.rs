@@ -141,26 +141,16 @@ impl<'a> Index<'a> {
         opposite(&self.convertible, l)
     }
 
-    /// The expenses of the line's account that `total` cuotas like it add up to, but for the
-    /// rounding of each one, nearest first. The first cuota is near the purchase; the others may
-    /// be as many months later as their number. No more than a row can keep are read.
-    pub(super) fn whole(&self, l: &Line, (number, total): (u8, u8)) -> Vec<usize> {
-        let cuotas = i64::from(total);
-        let Some(amount) = l.amount.minor.checked_mul(cuotas) else {
-            return Vec::new();
-        };
-        let (least, most) = (amount.saturating_sub(cuotas), amount.saturating_add(cuotas));
-        let day = l.date.day_number();
-        let first = match number {
-            1 => day - DUPLICATE_DAYS,
-            _ => months_before(l.date, number).map_or(day, Date::day_number),
-        };
+    /// The expenses of the line's account that may be the whole purchase it is a cuota of,
+    /// nearest first. No more than a row can keep are read.
+    pub(super) fn whole(&self, l: &Line, cuota: (u8, u8)) -> Vec<usize> {
         let key = (l.file_kind(), l.account_id.as_str(), l.amount.currency);
-        let Some(whole) = self.whole.get(&key) else {
+        let (Some(purchase), Some(whole)) = (l.whole_expense(cuota), self.whole.get(&key)) else {
             return Vec::new();
         };
+        let (first, day) = (purchase.from.day_number(), l.date.day_number());
         let mut nearest: Vec<(i64, usize)> = Vec::new();
-        for minor in least..=most {
+        for minor in purchase.amounts {
             let on = |days: RangeInclusive<i64>| {
                 whole
                     .range((minor, *days.start(), 0)..=(minor, *days.end(), usize::MAX))
@@ -282,9 +272,8 @@ fn opposite(sides: &Sides<'_>, l: &Line) -> Vec<usize> {
     all.into_iter().map(|(_, i)| i).collect()
 }
 
-/// Days from a date, nearest first.
 /// The same day `months` before, or the last one of a shorter month.
-fn months_before(date: Date, months: u8) -> Option<Date> {
+pub(super) fn months_before(date: Date, months: u8) -> Option<Date> {
     let month = date.year() * 12 + i64::from(date.month()) - 1 - i64::from(months);
     let first = Date::new(
         month.div_euclid(12),
@@ -298,6 +287,7 @@ fn months_before(date: Date, months: u8) -> Option<Date> {
     )
 }
 
+/// Days from a date, nearest first.
 fn offsets(within: i64) -> impl Iterator<Item = i64> {
     (0..=within).flat_map(|d| if d == 0 { vec![0] } else { vec![-d, d] })
 }

@@ -1,6 +1,8 @@
 //! What matching reads and what it answers. Types that hold a file's text or an amount have no
 //! `Debug`: neither may reach a log (DEC-504).
 
+use std::ops::RangeInclusive;
+
 use std::collections::BTreeMap;
 
 use mrk_money::{CurrencyCode, Money};
@@ -36,6 +38,13 @@ pub struct Line {
     pub seen: Option<Seen>,
     /// Set once the user decided the row.
     pub held: Option<Held>,
+}
+
+/// The purchase that a line is a cuota of, when it was recorded as one expense.
+pub struct WholeExpense {
+    pub from: Date,
+    /// `total` cuotas like the line, but for the rounding of each one.
+    pub amounts: RangeInclusive<i64>,
 }
 
 /// A label of the workbook: one name can be in two parts of a sheet (DEC-511).

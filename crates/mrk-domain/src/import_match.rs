@@ -14,7 +14,7 @@ use crate::recurring::Expectation;
 mod lookup;
 mod types;
 
-use lookup::{Choices, Index, Payments, shared};
+use lookup::{Choices, Index, Payments, months_before, shared};
 pub use types::*;
 
 /// Days a recorded transaction may be from its line (DEC-501).
@@ -47,6 +47,22 @@ impl Line {
         } else {
             FileKind::Statement
         }
+    }
+
+    /// What the whole purchase would look like as one expense, when the line is this cuota of it.
+    /// The first cuota is near the purchase; the others may be as many months later as their
+    /// number (DEC-529, DEC-550).
+    pub fn whole_expense(&self, (number, total): (u8, u8)) -> Option<WholeExpense> {
+        let cuotas = i64::from(total);
+        let amount = self.amount.minor.checked_mul(cuotas)?;
+        let from = match number {
+            1 => self.date.add_days(-DUPLICATE_DAYS),
+            _ => months_before(self.date, number),
+        };
+        Some(WholeExpense {
+            from: from.unwrap_or(self.date),
+            amounts: amount.saturating_sub(cuotas)..=amount.saturating_add(cuotas),
+        })
     }
 
     /// Already imported, and the user didn't bring it back.
