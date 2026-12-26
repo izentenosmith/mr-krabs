@@ -209,7 +209,7 @@ pub(crate) fn check_values(
     if values.is_empty() {
         f.add(&format!("{at}.{part}"), "required");
     } else if values.len() > VALUES_MAX {
-        f.add(&format!("{at}.{part}"), "tooLong");
+        f.add(&format!("{at}.{part}"), "tooMany");
     }
 }
 

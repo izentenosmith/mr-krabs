@@ -343,7 +343,7 @@ describe("U1 Categories page", () => {
 
     await menuItem("Delivery", "Eliminar…");
     const d = within(await screen.findByRole("dialog", { name: "Eliminar «Delivery»" }));
-    expect(d.getByText(/también los eliminados que aún se pueden restaurar/)).toBeInTheDocument();
+    expect(d.getByText(/también los eliminados que aún se pueden restaurar, presupuestos, reglas, categorías recordadas y otras referencias/)).toBeInTheDocument();
     expect(d.getByRole("button", { name: "Cancelar" })).toHaveFocus();
     fireEvent.click(d.getByRole("combobox", { name: "Mover a" }));
     const options = (await screen.findAllByRole("option")).map((o) => o.textContent ?? "");

@@ -149,8 +149,8 @@ in history and reports. "Desarchivar" restores without a toast.
 
 "Eliminar…" opens a `Dialog`:
 - Title "Eliminar «{name}»"; body "Todo lo que usa esta categoría (subcategorías, movimientos,
-  también los eliminados que aún se pueden restaurar, presupuestos y otras referencias) pasará a
-  la categoría que elijas. No se puede deshacer." Deleted transactions count as uses so they stay
+  también los eliminados que aún se pueden restaurar, presupuestos, reglas, categorías
+  recordadas y otras referencias) pasará a la categoría que elijas. No se puede deshacer." Deleted transactions count as uses so they stay
   restorable (X-18).
 - **Mover a** — searchable `Select` of the kind's live categories, excluding the category and
   its descendants (DEC-30 Q10). It may be left empty when the category is unused.

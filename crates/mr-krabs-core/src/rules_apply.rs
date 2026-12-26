@@ -104,6 +104,7 @@ struct Changes {
     rows: Vec<Change>,
     reconciled: u32,
     installments: u32,
+    kept_category: u32,
 }
 
 impl App {
@@ -125,6 +126,7 @@ impl App {
                     .collect::<Result<_, _>>()?,
                 reconciled_count: changes.reconciled,
                 installment_count: changes.installments,
+                category_kept_count: changes.kept_category,
             })
         })
     }
@@ -320,13 +322,19 @@ impl App {
                 .as_deref()
                 .is_some_and(|id| items.contains(id));
             let is_income = before.and_then(|id| book.categories().is_income(id));
-            let category_id = decision
+            let new_category = decision
                 .category
-                .filter(|d| d.rule_id == rule_id && Some(d.value) != before)
-                // A payment keeps its item's category, and income never becomes a refund nor a
-                // refund income (DEC-528).
+                .filter(|d| d.rule_id == rule_id && Some(d.value) != before);
+            // A payment keeps its item's category, and income never becomes a refund nor a
+            // refund income (DEC-528).
+            let category_id = new_category
+                .as_ref()
                 .filter(|d| !pays_item && book.categories().is_income(d.value) == is_income)
                 .map(|d| d.value.to_owned());
+            let is_locked = tx.is_reconciled || tx.entry.kind == INSTALLMENT_PURCHASE;
+            if new_category.is_some() && category_id.is_none() && !is_locked {
+                changes.kept_category += 1;
+            }
             let memo = decision
                 .memo
                 .filter(|d| d.rule_id == rule_id && d.value != tx.entry.memo)
