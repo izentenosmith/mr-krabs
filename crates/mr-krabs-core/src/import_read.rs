@@ -599,7 +599,8 @@ mod tests {
     const OTHER_BANK: &str = "Día;Glosa;Valor\n01/11/2026;Tienda Ficticia;-990\n";
 
     fn file(content: &str) -> ImportFile {
-        let source = read::open(&mut content.as_bytes(), "csv", None, &mut Spent::default()).unwrap();
+        let source =
+            read::open(&mut content.as_bytes(), "csv", None, &mut Spent::default()).unwrap();
         ImportFile {
             file_name: "nov.csv".into(),
             sha256: "0".into(),
