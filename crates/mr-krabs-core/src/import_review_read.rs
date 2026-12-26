@@ -13,14 +13,14 @@ use mrk_store::{
 };
 
 use crate::api::{
-    AccountKind, CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto,
-    ImportClosingDto, ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind,
-    ImportPendingReason, ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus,
-    ImportWarningCode, ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page,
-    SharePartInput, SplitInput,
+    CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto,
+    ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason,
+    ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode,
+    ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
 };
 use crate::import_edit::OpenReview;
 use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
+use crate::import_split::{is_card, stored_split};
 use crate::recurring::ItemFacts;
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
@@ -61,6 +61,10 @@ pub(crate) struct Context {
     pub has_payer: bool,
     /// The splits the user set, by row.
     pub splits: HashMap<String, SplitInput>,
+    /// The one its purchases arrived with.
+    pub arrived: Option<SplitInput>,
+    /// The account has one for its next imports.
+    has_usual_split: bool,
     /// Of an open review, where what a row lacks is worked out. What was committed stays.
     pub categories: Option<Categories>,
 }
@@ -107,7 +111,10 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
     // What the user did wins, a split removed included (N-516).
     let split = match row.is_share_edited {
         true => context.splits.get(&row.id),
-        false => item.and_then(|i| i.split.as_ref()),
+        false => item.and_then(|i| i.split.as_ref()).or_else(|| {
+            let arrived = context.arrived.as_ref();
+            arrived.filter(|_| row.share_mode.is_some())
+        }),
     };
     // Kept aside while the row can't use it.
     let split = split.filter(|_| can_share);
@@ -151,7 +158,7 @@ impl App {
         let rows = self.store.import_rows(id)?;
         let context = self.context(&batch, &rows)?;
         let shown = show_all(&rows, &context)?;
-        let mut dto = batch_dto(&batch, &shown)?;
+        let mut dto = batch_dto(&batch, &context, &shown)?;
         if dto.status == ImportStatus::Staged {
             dto.closing = self.closing(&batch, &shown)?;
             dto.warnings = self.warnings(&batch, &shown)?;
@@ -168,7 +175,7 @@ impl App {
             let rows = self.store.import_rows(&batch.id)?;
             let context = self.context(batch, &rows)?;
             let shown = show_all(&rows, &context)?;
-            let mut dto = batch_dto(batch, &shown)?;
+            let mut dto = batch_dto(batch, &context, &shown)?;
             if let Some(account_id) = batch.account_id.as_ref().filter(|_| dto.can_commit) {
                 dto.can_commit = self.archived_accounts(account_id, &shown)?.is_none();
             }
@@ -317,7 +324,9 @@ impl App {
         let days = account.as_ref().map(|a| self.card_days(a)).transpose()?;
         let payer = account.as_ref().map(|a| self.payer_of_account(&a.id));
         Ok(Context {
-            is_card: account.is_some_and(|a| a.kind == wire(AccountKind::CreditCard)),
+            is_card: account.as_ref().is_some_and(is_card),
+            has_usual_split: account.is_some_and(|a| a.usual_split_json.is_some()),
+            arrived: stored_split(batch.arrived_split_json.as_deref())?,
             has_payer: payer.transpose()?.flatten().is_some(),
             splits: self.row_splits(&batch.id, rows)?,
             items: self.item_facts(&ids.collect())?,
@@ -337,7 +346,7 @@ impl App {
     ) -> Result<HashMap<String, SplitInput>, ApiError> {
         let mut splits = HashMap::new();
         for row in rows {
-            if let Some(mode) = &row.share_mode {
+            if let Some(mode) = row.share_mode.as_ref().filter(|_| row.is_share_edited) {
                 let (mode, parts) = (from_wire(mode)?, Vec::new());
                 splits.insert(row.id.clone(), SplitInput { mode, parts });
             }
@@ -697,7 +706,11 @@ impl Shown<'_> {
     }
 }
 
-fn batch_dto(batch: &ImportBatchRow, rows: &[Shown<'_>]) -> Result<ImportBatchDto, ApiError> {
+fn batch_dto(
+    batch: &ImportBatchRow,
+    context: &Context,
+    rows: &[Shown<'_>],
+) -> Result<ImportBatchDto, ApiError> {
     let mut counts = ImportCountsDto {
         unresolved: 0,
         duplicates: 0,
@@ -744,6 +757,11 @@ fn batch_dto(batch: &ImportBatchRow, rows: &[Shown<'_>]) -> Result<ImportBatchDt
         can_undo: status == ImportStatus::Committed && batch.is_local,
         is_prepared: batch.is_prepared,
         has_choices: batch.has_choices,
+        arrived_split: context
+            .arrived
+            .clone()
+            .filter(|_| status == ImportStatus::Staged),
+        has_usual_split: context.has_usual_split,
         counts,
         suggested_count,
         can_commit: status == ImportStatus::Staged && counts.unresolved == 0,

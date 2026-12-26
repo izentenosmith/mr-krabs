@@ -1272,3 +1272,268 @@ fn c34_a_discarded_review_leaves_no_text_in_the_database_file() {
         assert!(!holds(&env, word), "{word} is still there");
     }
 }
+
+// ───────────────────────────── the usual split (DEC-550) ─────────────────────────────
+
+const PURCHASES: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-10.000\n11/11/2026;ABONO;5.000\n\
+                         12/11/2026;FERIA;-1\n";
+
+impl Env {
+    /// Shares a row and says whether the account's next ones arrive like it.
+    fn share_usually(&mut self, batch: &Value, split: &Value, is_usual: bool) -> Value {
+        let input = self.usual_input(batch, split, is_usual);
+        self.ok("import_rows_share", json!({ "input": input }))
+    }
+    fn usual_input(&mut self, batch: &Value, split: &Value, is_usual: bool) -> Value {
+        json!({ "batchId": batch["id"], "split": split, "isUsual": is_usual,
+                "rows": { "type": "ids", "ids": self.ids_at(batch, &[2]) } })
+    }
+    /// Each row's split, as the mode it is in.
+    fn modes(&mut self, batch: &Value) -> Vec<Value> {
+        let rows = self.rows(batch).into_iter();
+        rows.map(|r| r["split"]["mode"].clone()).collect()
+    }
+    /// [`Env::household`]'s two people, `60 / 40`.
+    fn sixty_forty(&mut self) -> Value {
+        let mut split = self.household();
+        split["mode"] = json!("percent");
+        split["parts"][0]["value"] = json!("60");
+        split["parts"][1]["value"] = json!("40");
+        // As the app answers it.
+        for part in split["parts"].as_array_mut().unwrap() {
+            part["participantId"] = Value::Null;
+            part["newParticipantName"] = Value::Null;
+        }
+        split
+    }
+}
+
+#[test]
+fn c36_the_usual_split_of_an_account_reaches_its_next_review() {
+    let mut env = Env::new("c36");
+    let split = env.sixty_forty();
+    let me = split["parts"][0]["memberId"].clone();
+    let card = json!({ "kind": "credit_card", "scope": "personal", "ownerMemberId": me,
+                       "visibility": "shared_full" });
+    env.account("own card", card);
+    let csv = "Fecha;Detalle;Monto;Cuota\n10/11/2026;KIOSCO;-10.000;\n11/11/2026;TV;-3.000;01/03\n\
+               12/11/2026;SU PAGO;-9.000;\n13/11/2026;ABONO;5.000;\n14/11/2026;FERIA;-2.000;\n";
+    let first = env.stage_csv("oct.csv", "own card", csv);
+    assert_eq!(
+        json!([first["arrivedSplit"], first["hasUsualSplit"]]),
+        json!([null, false])
+    );
+    let change = env.share_usually(&first, &split, true);
+    assert_eq!(change["batch"]["hasUsualSplit"], true);
+
+    let next = env.stage_csv("nov.csv", "own card", &csv.replace("/11/", "/12/"));
+    assert_eq!(next["arrivedSplit"], split);
+    assert_eq!(next["hasChoices"], false);
+    // Neither what may be the card's payment nor a credit.
+    let modes = env.modes(&next);
+    let shared = json!("percent");
+    assert_eq!(
+        modes,
+        [
+            shared.clone(),
+            shared.clone(),
+            Value::Null,
+            Value::Null,
+            shared
+        ]
+    );
+    assert_eq!(env.row(&next, 2)["split"], split);
+    // Kept as a purchase, it is one like the others.
+    env.choose(&next, 4, json!({ "type": "create" }));
+    assert_eq!(env.row(&next, 4)["split"], split);
+    // Each one is changed like any other.
+    env.share(&next, &[2], &Value::Null);
+    assert_eq!(env.row(&next, 2)["split"], Value::Null);
+    let equal = env.usual_input(&next, &split, false);
+    let mut equal = equal["split"].clone();
+    equal["mode"] = json!("equal");
+    for part in equal["parts"].as_array_mut().unwrap() {
+        part.as_object_mut().unwrap().remove("value");
+    }
+    env.share(&next, &[6], &equal);
+    assert_eq!(env.row(&next, 6)["split"]["mode"], "equal");
+    // Another account's arrive as always.
+    let other = env.stage_csv("otra.csv", "mine", PURCHASES);
+    assert_eq!(other["arrivedSplit"], Value::Null);
+    assert!(env.modes(&other).iter().all(Value::is_null));
+}
+
+#[test]
+fn c36b_an_open_review_keeps_the_split_it_arrived_with() {
+    let mut env = Env::new("c36b");
+    let split = env.sixty_forty();
+    let first = env.stage_csv("oct.csv", "mine", PURCHASES);
+    env.share_usually(&first, &split, true);
+    // Only the row that was chosen.
+    assert_eq!(
+        env.modes(&first),
+        [json!("percent"), Value::Null, Value::Null]
+    );
+    let csv = PURCHASES.replace("-10.000", "poco");
+    let next = env.stage_csv("nov.csv", "mine", &csv);
+    let change = env.share_usually(&first, &split, false);
+    assert_eq!(change["batch"]["hasUsualSplit"], false);
+    let read = env.get(&next);
+    assert_eq!(
+        json!([read["arrivedSplit"], read["hasUsualSplit"]]),
+        json!([split, false])
+    );
+    // The amount that couldn't be read is a purchase like the others once it is typed.
+    env.change(&next, &[2], json!({ "amount": "-700" }));
+    env.choose(&next, 2, json!({ "type": "create" }));
+    assert_eq!(env.row(&next, 2)["split"], split);
+    env.change(&next, &[2], json!({ "direction": "credit" }));
+    assert_eq!(env.row(&next, 2)["split"], Value::Null);
+    env.change(&next, &[2], json!({ "direction": "charge" }));
+    assert_eq!(env.row(&next, 2)["split"], split);
+    // A split that was removed comes back with a correction, which says so.
+    env.share(&next, &[2], &Value::Null);
+    let change = env.change(&next, &[2], json!({ "amount": "-800" }));
+    assert_eq!(change["askedAgain"][0]["dropped"], json!(["split"]));
+    assert_eq!(change["askedAgain"][0]["row"]["split"], split);
+    // The next one arrives as the account says now.
+    let last = env.stage_csv("dic.csv", "mine", PURCHASES);
+    assert_eq!(last["arrivedSplit"], Value::Null);
+    // Another account's review has that account's.
+    env.share_usually(&last, &split, true);
+    let moved = env.stage_csv("ene.csv", "checking", PURCHASES);
+    let mut to = |account: &str| {
+        let input = json!({ "batchId": moved["id"], "accountId": env.accounts[account] });
+        let batch = env.ok("import_account_set", json!({ "input": input }));
+        (batch["arrivedSplit"].clone(), env.modes(&moved)[0].clone())
+    };
+    assert_eq!(to("mine"), (split.clone(), json!("percent")));
+    assert_eq!(to("checking"), (Value::Null, Value::Null));
+}
+
+#[test]
+fn c36c_a_usual_split_that_no_longer_holds_leaves_the_purchases_unshared() {
+    let mut env = Env::new("c36c");
+    let split = env.sixty_forty();
+    let me = split["parts"][0]["memberId"].clone();
+    let batch = env.stage_csv("oct.csv", "mine", PURCHASES);
+    env.share_usually(&batch, &split, true);
+    let usual = "SELECT usual_split_json FROM account WHERE usual_split_json IS NOT NULL";
+    let stored = env.lines(usual)[0].clone();
+    let set = |env: &Env, json: &str| {
+        env.sql(&format!(
+            "UPDATE account SET usual_split_json = '{json}' WHERE usual_split_json IS NOT NULL"
+        ));
+    };
+    // Somebody who is gone.
+    let gone = split["parts"][1]["memberId"].as_str().unwrap();
+    set(&env, &stored.replace(gone, NOBODY));
+    let next = env.stage_csv("nov.csv", "mine", PURCHASES);
+    assert_eq!(next["arrivedSplit"], Value::Null);
+    assert!(env.modes(&next).iter().all(Value::is_null));
+
+    // A friend has no part in cuotas; the other purchases still have theirs.
+    let mut friend = split.clone();
+    friend["parts"][1] = json!({ "newParticipantName": "Amistad Inventada", "value": "40" });
+    env.share(&batch, &[2], &friend);
+    let id = NOBODY;
+    env.sql(&format!(
+        "INSERT INTO external_participant (id,name,hlc,hlc_device) VALUES ('{id}','Amistad',1,'a')"
+    ));
+    let card = json!({ "kind": "credit_card", "scope": "personal", "ownerMemberId": me,
+                       "visibility": "shared_full" });
+    env.account("own card", card);
+    let csv = "Fecha;Detalle;Monto;Cuota\n10/11/2026;KIOSCO;-10.000;\n11/11/2026;TV;-3.000;01/03\n";
+    let batch = env.stage_csv("tarjeta.csv", "own card", csv);
+    friend["parts"][1] = json!({ "participantId": id, "value": "40" });
+    env.share_usually(&batch, &friend, true);
+    let next = env.stage_csv("tarjeta2.csv", "own card", &csv.replace("/11/", "/12/"));
+    assert_eq!(env.modes(&next), [json!("percent"), Value::Null]);
+}
+
+#[test]
+fn c36d_only_a_split_that_can_be_repeated_is_usual() {
+    let mut env = Env::new("c36d");
+    let split = env.sixty_forty();
+    let batch = env.stage_csv("nov.csv", "mine", PURCHASES);
+    let mut fixed = split.clone();
+    fixed["mode"] = json!("fixed");
+    fixed["parts"][0]["value"] = json!("6.000");
+    fixed["parts"][1]["value"] = json!("4.000");
+    let mut friend = split.clone();
+    friend["parts"][1] = json!({ "newParticipantName": "Amistad Inventada", "value": "40" });
+    for wrong in [fixed, friend, Value::Null] {
+        let input = env.usual_input(&batch, &wrong, true);
+        let error = env.refused("import_rows_share", json!({ "input": input }));
+        assert_eq!(field_of(&error), ["isUsual"], "{wrong}");
+    }
+    // Nobody owns a household account, so nothing of it is shared.
+    let batch = env.stage_csv("casa.csv", "checking", PURCHASES);
+    let input = env.usual_input(&batch, &split, true);
+    env.refused("import_rows_share", json!({ "input": input }));
+}
+
+#[test]
+fn c36e_the_usual_split_is_logged_as_its_account_is() {
+    for (visibility, label) in [("shared_full", "household"), ("private", "private")] {
+        let mut env = Env::new(&format!("c36e-{label}"));
+        let split = env.sixty_forty();
+        let me = split["parts"][0]["memberId"].clone();
+        let own = json!({ "kind": "checking", "scope": "personal", "ownerMemberId": me,
+                          "visibility": visibility });
+        env.account("own", own);
+        let batch = env.stage_csv("nov.csv", "own", PURCHASES);
+        let before = env.logged(0).len();
+        env.share_usually(&batch, &split, true);
+        assert_eq!(env.logged(before), [format!("account|upsert|{label}")]);
+        let fields = "SELECT group_concat(key) FROM json_each(
+                          (SELECT fields_json FROM change_log ORDER BY seq DESC LIMIT 1))";
+        assert_eq!(env.lines(fields), ["usual_split_json"]);
+        // Said again, nothing changes; and a review that arrives with it logs only its format.
+        env.share_usually(&batch, &split, true);
+        assert_eq!(env.logged(before).len(), 1);
+        env.stage_csv("dic.csv", "own", PURCHASES);
+        let logged = env.logged(before + 1);
+        assert!(
+            logged.iter().all(|l| l.starts_with("import_profile|")),
+            "{logged:?}"
+        );
+        // The account's own form doesn't lose it.
+        let form = json!({ "name": "Otra", "kind": "checking", "currency": "CLP",
+                           "scope": "personal", "ownerMemberId": me, "visibility": visibility });
+        let args = json!({ "id": env.accounts["own"], "input": form });
+        env.ok("account_update", args);
+        assert_eq!(env.get(&batch)["hasUsualSplit"], true);
+    }
+}
+
+// ───────────────────────────── a later cuota (DEC-550) ─────────────────────────────
+
+#[test]
+fn c37_a_later_cuota_names_the_expense_it_may_be_part_of() {
+    let mut env = Env::new("c37");
+    let whole = env.spend("card", "2026-10-05", "Zapatillas", 90_000);
+    let before = env.ledger();
+    // It asks again each month.
+    for (name, date, number) in [("nov.csv", "05/11/2026", 2), ("dic.csv", "05/12/2026", 3)] {
+        let csv = format!("Fecha;Detalle;Monto;Cuota\n{date};TIENDA;-30.000;0{number}/03\n");
+        let batch = env.stage_csv(name, "card", &csv);
+        let row = env.row(&batch, 2);
+        assert_eq!(decision(&row), json!(["pending", "choose_match"]));
+        let shown = &row["candidates"][0];
+        assert_eq!(
+            json!([shown["kind"], shown["entryId"], row["options"]]),
+            json!([
+                "whole_purchase",
+                whole,
+                ["installment_rest", "in_opening_balance", "skip"]
+            ])
+        );
+        // The user omits it, or creates them anyway.
+        let anyway = json!({ "choice": { "type": "installment_rest" }, "categoryId": food() });
+        env.change(&batch, &[2], anyway);
+        assert_eq!(env.row(&batch, 2)["decision"], "installment_rest");
+        env.choose(&batch, 2, json!({ "type": "skip" }));
+    }
+    assert_eq!(env.ledger(), before);
+}

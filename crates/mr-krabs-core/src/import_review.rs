@@ -18,6 +18,7 @@ use crate::import_match::{
 };
 use crate::import_prepare::{Preparer, undecided};
 use crate::import_read::open_import_file;
+use crate::import_split::split_json;
 use crate::imports::{built_in, issue_dto};
 use crate::support::{check_id, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
@@ -50,10 +51,14 @@ impl App {
             ..ImportBatchRow::default()
         };
         (batch.period_start, batch.period_end) = period(&statement);
+        let usual = self.usual_split(&account)?;
+        batch.arrived_split_json = split_json(usual.as_ref())?;
         let mut rows = Vec::with_capacity(statement.rows.len());
         for (done, line) in (0..).zip(statement.rows) {
             run.advance(done)?;
-            rows.push(staged_row(line, &batch.id, &account, &preparer)?);
+            let mut row = staged_row(line, &batch.id, &account, &preparer)?;
+            self.share_as_usual(&mut row, &account, usual.as_ref())?;
+            rows.push(row);
         }
         self.store.write(|w| {
             batch.profile_id = Some(App::keep_import_format(w, &format)?);
@@ -134,10 +139,13 @@ impl App {
             ));
         }
         let preparer = self.preparer(&account.id, batch.profile_id.as_deref(), None)?;
+        let usual = self.usual_split(&account)?;
+        let arrived = split_json(usual.as_ref())?;
         self.store.write(|w| {
-            w.move_import_batch(&batch.id, &account.id)?;
+            w.move_import_batch(&batch.id, &account.id, arrived.as_deref())?;
             for mut row in rows {
                 preparer.prepare(&mut row)?;
+                self.share_as_usual(&mut row, &account, usual.as_ref())?;
                 w.update_import_row(&row)?;
             }
             self.match_reviews(w, None)

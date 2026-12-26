@@ -868,6 +868,10 @@ export type ImportBatchDto = {
 	isPrepared: boolean,
 	/**  The user chose or edited something in the review, which preparing it again would lose. */
 	hasChoices: boolean,
+	/**  How the purchases of an open review arrived shared (DEC-550); `null` when they didn't. */
+	arrivedSplit: SplitInput | null,
+	/**  The account shares its next imported purchases by itself. */
+	hasUsualSplit: boolean,
 	counts: ImportCountsDto,
 	/**  Rows whose category is a learned suggestion (DEC-508). */
 	suggestedCount: number,
@@ -1362,6 +1366,11 @@ export type ImportRowsShareInput = {
 	rows: ImportRowSelection,
 	/**  Required on the wire, so leaving it out is never a silent "stop sharing". */
 	split: SplitInput | null,
+	/**
+	 *  Whether the account's next imported purchases arrive shared like this (DEC-550). Omitted,
+	 *  it stays as it is.
+	 */
+	isUsual?: boolean,
 };
 
 export type ImportRowsUpdateInput = {

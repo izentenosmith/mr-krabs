@@ -466,6 +466,10 @@ pub struct ImportBatchDto {
     pub is_prepared: bool,
     /// The user chose or edited something in the review, which preparing it again would lose.
     pub has_choices: bool,
+    /// How the purchases of an open review arrived shared (DEC-550); `null` when they didn't.
+    pub arrived_split: Option<SplitInput>,
+    /// The account shares its next imported purchases by itself.
+    pub has_usual_split: bool,
     pub counts: ImportCountsDto,
     /// Rows whose category is a learned suggestion (DEC-508).
     pub suggested_count: u32,
@@ -853,6 +857,11 @@ pub struct ImportRowsShareInput {
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<SplitInput>)]
     pub split: Option<SplitInput>,
+    /// Whether the account's next imported purchases arrive shared like this (DEC-550). Omitted,
+    /// it stays as it is.
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = bool)]
+    pub is_usual: Option<bool>,
 }
 
 /// The review after a change to its rows. A change that doesn't fit a row leaves it as it was.

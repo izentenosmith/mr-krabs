@@ -35,6 +35,8 @@ pub struct ImportBatchRow {
     pub is_prepared: bool,
     /// The user changed something in the review.
     pub has_choices: bool,
+    /// How its purchases arrived shared, as JSON (DEC-550).
+    pub arrived_split_json: Option<String>,
 }
 
 /// A line of a file under review.
@@ -142,7 +144,7 @@ const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_
                           b.statement_closing_minor, b.created_at, b.committed_at, b.reverted_at, \
                           b.created_count, b.merged_count, b.skipped_count, b.budget_count, \
                           l.batch_id IS NOT NULL, l.workbook_year, ifnull(l.is_prepared, 0), \
-                          ifnull(l.has_choices, 0)";
+                          ifnull(l.has_choices, 0), l.arrived_split_json";
 const BATCHES: &str = "import_batch b LEFT JOIN import_batch_local l ON l.batch_id = b.id";
 
 fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
@@ -167,6 +169,7 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
         workbook_year: r.get(17)?,
         is_prepared: r.get(18)?,
         has_choices: r.get(19)?,
+        arrived_split_json: r.get(20)?,
     })
 }
 
@@ -363,8 +366,8 @@ impl Write<'_> {
             ],
         )?;
         self.tx().execute(
-            "INSERT INTO import_batch_local (batch_id) VALUES (?1)",
-            [&b.id],
+            "INSERT INTO import_batch_local (batch_id, arrived_split_json) VALUES (?1, ?2)",
+            params![b.id, b.arrived_split_json],
         )?;
         Ok(())
     }
@@ -372,7 +375,12 @@ impl Write<'_> {
     /// Moves a review to another account, with none of the user's choices, and leaves undecided
     /// the rows of other reviews that were the other side of one of its transfers. Its rows are
     /// written apart. Local-only: not logged.
-    pub fn move_import_batch(&self, id: &str, account_id: &str) -> Result<()> {
+    pub fn move_import_batch(
+        &self,
+        id: &str,
+        account_id: &str,
+        arrived_split_json: Option<&str>,
+    ) -> Result<()> {
         self.release_pairs_of(id)?;
         for sql in [
             "UPDATE import_batch_local SET has_choices = 0 WHERE batch_id = ?1",
@@ -385,6 +393,10 @@ impl Write<'_> {
         self.tx().execute(
             "UPDATE import_batch SET account_id = ?2 WHERE id = ?1",
             [id, account_id],
+        )?;
+        self.tx().execute(
+            "UPDATE import_batch_local SET arrived_split_json = ?2 WHERE batch_id = ?1",
+            params![id, arrived_split_json],
         )?;
         Ok(())
     }
@@ -544,9 +556,9 @@ impl Write<'_> {
             "INSERT INTO import_row (id, batch_id, row_no, source_category, txn_date, description, \
                  amount_minor, currency_code, category_id, category_source, rule_id, memo, status, \
                  installment_no, installment_total, issues_json, is_set_aside, decision, \
-                 decided_by) \
+                 decided_by, share_mode) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19)",
+                 ?18, ?19, ?20)",
         )?;
         for r in rows {
             stmt.execute(params![
@@ -568,7 +580,8 @@ impl Write<'_> {
                 r.issues_json,
                 r.is_set_aside,
                 r.outcome.decision,
-                r.outcome.decided_by
+                r.outcome.decided_by,
+                r.share_mode
             ])?;
         }
         Ok(())

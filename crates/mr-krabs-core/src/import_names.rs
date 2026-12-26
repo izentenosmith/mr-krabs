@@ -10,10 +10,11 @@ use crate::api::{
     CategoryKind, CategorySource, ImportCategoryResolveInput, ImportDecision, ImportRowsChangeDto,
     ImportSides, ImportTarget, UnknownCategoryDto,
 };
+use crate::import_edit::refused;
 use crate::import_prepare::side_of;
 use crate::import_review_read::show_all;
-use crate::support::{field_error, wire};
-use crate::{ApiError, App, ErrorCode};
+use crate::support::wire;
+use crate::{ApiError, App};
 
 impl App {
     /// As the file first writes each one, in its order.
@@ -69,13 +70,6 @@ impl App {
         input: &ImportCategoryResolveInput,
     ) -> Result<ImportRowsChangeDto, ApiError> {
         let review = self.review_to_change(&input.batch_id)?;
-        let refused = |field, reason| {
-            let code = match reason {
-                "notFound" => ErrorCode::NotFound,
-                _ => ErrorCode::Validation,
-            };
-            Err(field_error(code, field, reason, "the name can't mean this"))
-        };
         let key = normalize_name(&input.name);
         let has_name = |r: &&mrk_store::ImportRowRow| {
             let name = r.source_category.as_ref();
@@ -83,20 +77,20 @@ impl App {
         };
         let rows: Vec<_> = review.rows.iter().filter(has_name).collect();
         if rows.is_empty() {
-            return refused("name", "notFound");
+            return Err(refused("name", "notFound"));
         }
         let ImportTarget::Category { category_id } = &input.target else {
-            return refused("target", "wrongKind");
+            return Err(refused("target", "wrongKind"));
         };
         let categories = self.categories()?;
         if let Some(reason) = categories.refusal(category_id) {
-            return refused("target.categoryId", reason);
+            return Err(refused("target.categoryId", reason));
         }
         let mut sides = input.applies_to;
         if categories.is_income(category_id) == Some(true) {
             // Money going out is never income: the charges stay in the list.
             if sides == ImportSides::Charges {
-                return refused("target.categoryId", "wrongKind");
+                return Err(refused("target.categoryId", "wrongKind"));
             }
             sides = ImportSides::Credits;
         }

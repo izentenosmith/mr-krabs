@@ -75,6 +75,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0007_import_review",
         include_str!("../migrations/0007_import_review.sql"),
     ),
+    (
+        "pending_m5-staging__usual_split",
+        include_str!("../migrations/pending_m5-staging__usual_split.sql"),
+    ),
 ];
 
 #[derive(Debug)]

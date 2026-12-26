@@ -2228,6 +2228,26 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             "{shared}"
         );
         time("import_discard", json!({ "id": batch["id"] }), 1_000);
+        // A review that arrives shared.
+        let mut usual = split.clone();
+        usual["parts"].as_array_mut().unwrap().truncate(2);
+        env.sql(&format!(
+            "UPDATE account SET usual_split_json = '{usual}' WHERE id = '{mine}'"
+        ));
+        let name = format!("{rows}-shared.csv");
+        let input = env.stage_input(&name, "mine", &file.bytes, month_mapping(CHECKING));
+        let start = Instant::now();
+        let batch = env.ok("import_stage", json!({ "input": input }));
+        let took = start.elapsed().as_millis();
+        println!("import_stage shared, {rows} rows: {took} ms");
+        if took > most {
+            slow.push(format!(
+                "import_stage shared, {rows} rows: {took} ms, over {most}"
+            ));
+        }
+        assert_eq!(batch["arrivedSplit"]["mode"], usual["mode"]);
+        env.ok("import_discard", json!({ "id": batch["id"] }));
+        env.sql("UPDATE account SET usual_split_json = NULL");
     }
     assert!(slow.is_empty(), "{slow:#?}");
 }

@@ -475,6 +475,7 @@ fn account_from_input(
         due_day: None,
         linked_account_id: None,
         system_role: existing.and_then(|a| a.system_role.clone()),
+        usual_split_json: existing.and_then(|a| a.usual_split_json.clone()),
     };
     if let Some(o) = &opening {
         // Expanding checks the date and the legs before anything is written.

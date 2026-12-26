@@ -3,12 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mrk_domain::EntryKind;
 use mrk_domain::card::INSTALLMENTS;
 use mrk_domain::recurring::Date;
 use mrk_domain::report::Month;
 use mrk_import::statement::installment;
-use mrk_money::Money;
 use mrk_store::{AccountRow, ImportBatchRow, ImportOutcome, ImportRowRow, ImportRowShareRow};
 
 use crate::api::{
@@ -20,7 +18,7 @@ use crate::api::{
 };
 use crate::import_prepare::{Preparer, is_left_out, undecided};
 use crate::import_review_read::Context;
-use crate::import_row::{RowPurchase, has_friend, has_interest, is_taken};
+use crate::import_row::{RowPurchase, has_interest, is_taken};
 use crate::imports::built_in;
 use crate::shares::split_error;
 use crate::support::{Fields, field_error, parse_amount, wire};
@@ -28,8 +26,6 @@ use crate::{ApiError, App, ErrorCode};
 
 const DESCRIPTION_MAX: usize = 500;
 const MEMO_MAX: usize = 2_000;
-/// Large enough for any percentage of it to be something.
-const ANY_TOTAL: i64 = 1_000_000_000_000;
 
 /// A review while its rows change.
 pub(crate) struct OpenReview {
@@ -57,6 +53,7 @@ struct Patch<'a> {
 }
 
 struct Editor<'a> {
+    app: &'a App,
     review: &'a OpenReview,
     patch: Patch<'a>,
     preparer: Preparer,
@@ -90,13 +87,13 @@ fn cuota(row: &ImportRowRow) -> Cuota {
     (row.installment_no, row.installment_total)
 }
 
-fn refused(field: &str, reason: &str) -> ApiError {
+pub(crate) fn refused(field: &str, reason: &str) -> ApiError {
     let code = match reason {
         "notFound" => ErrorCode::NotFound,
         "currencyMismatch" => ErrorCode::CurrencyMismatch,
         _ => ErrorCode::Validation,
     };
-    field_error(code, field, reason, "the row can't take this")
+    field_error(code, field, reason, "the review can't take this")
 }
 
 impl App {
@@ -123,6 +120,7 @@ impl App {
         let chosen = self.select_rows(&review, &input.rows)?;
         let profile_id = review.batch.profile_id.as_deref();
         let mut editor = Editor {
+            app: self,
             patch: self.check_patch(&review.account, &input.patch)?,
             preparer: self.preparer(&review.account.id, profile_id, Some(&review.batch.id))?,
             review: &review,
@@ -317,19 +315,16 @@ impl App {
         let chosen = self.select_rows(&review, &input.rows)?;
         let split = input.split.as_ref();
         let account = &review.account;
-        let plan = |split, minor| {
-            let total = Money::new(minor, built_in(&account.currency_code)?.code);
-            self.plan_split(account, EntryKind::Expense, total, split)
-        };
         if let Some(split) = split.filter(|_| !is_one(&input.rows)) {
             if split.mode == ShareMode::Fixed {
                 return Err(split_error("notAllowed", "each row has its own amount"));
             }
             // Wrong for all of them, not for a row.
             if review.context.has_payer {
-                plan(split, ANY_TOTAL)?;
+                self.check_split_of_any(account, split)?;
             }
         }
+        let account_after = self.with_usual_split(account, split, input.is_usual)?;
         let (changes, skipped) = each_row(&review, &input.rows, &chosen, |row, dto| {
             if !dto.can_share {
                 let reason = match review.context.has_payer {
@@ -338,17 +333,7 @@ impl App {
                 };
                 return Err(split_error(reason, "the row can't be shared"));
             }
-            let Some(split) = split else {
-                return Ok(());
-            };
-            let purchase = RowPurchase::of(row, review.context.is_card)?;
-            if purchase.is_some() && has_friend(split) {
-                let message = "an installment purchase is shared between members only";
-                return Err(split_error("notWithInstallments", message));
-            }
-            let own = row.amount_minor.and_then(i64::checked_neg);
-            let total = purchase.map(|p| p.total_minor).or(own).unwrap_or_default();
-            plan(split, total).map(|_| ())
+            split.map_or(Ok(()), |split| self.check_row_split(row, account, split))
         })?;
         self.store.write(|w| {
             for (row, ()) in &changes {
@@ -369,6 +354,9 @@ impl App {
             }
             if !changes.is_empty() {
                 w.mark_import_choices(&review.batch.id)?;
+            }
+            if let Some(account) = &account_after {
+                w.update_account(account)?;
             }
             Ok::<_, ApiError>(())
         })?;
@@ -442,22 +430,6 @@ fn outcome_of(choice: &Choice) -> Option<ImportOutcome> {
         Choice::InstallmentPurchase {} => user(D::InstallmentPurchase),
         Choice::InstallmentRest {} => user(D::InstallmentRest),
         Choice::InOpeningBalance {} => user(D::InOpeningBalance),
-    })
-}
-
-fn decision_of(choice: &Choice) -> Option<ImportDecision> {
-    use ImportDecision as D;
-    Some(match choice {
-        Choice::Restore {} => return None,
-        Choice::Skip {} => D::Skip,
-        Choice::Create { .. } => D::Create,
-        Choice::Merge { .. } => D::Merge,
-        Choice::Convert { .. } => D::Convert,
-        Choice::Transfer { .. } => D::Transfer,
-        Choice::InstallmentKnown { .. } => D::InstallmentKnown,
-        Choice::InstallmentPurchase {} => D::InstallmentPurchase,
-        Choice::InstallmentRest {} => D::InstallmentRest,
-        Choice::InOpeningBalance {} => D::InOpeningBalance,
     })
 }
 
@@ -598,6 +570,8 @@ impl Editor<'_> {
             }
         }
         self.preparer.refresh(row, old)?;
+        let (account, arrived) = (&self.review.account, self.review.context.arrived.as_ref());
+        self.app.share_as_usual(row, account, arrived)?;
         let is_other = row.amount_minor != old.amount_minor || cuota(row) != cuota(old);
         Ok(Restart {
             marked,
@@ -615,7 +589,8 @@ impl Editor<'_> {
         choice: &Choice,
         dto: &ImportRowDto,
     ) -> Result<Option<String>, ApiError> {
-        if decision_of(choice).is_some_and(|d| !dto.options.contains(&d)) {
+        let is_option = |o: &ImportOutcome| dto.options.iter().any(|d| wire(*d) == o.decision);
+        if outcome_of(choice).is_some_and(|o| !is_option(&o)) {
             return Err(refused("choice", "notAllowed"));
         }
         type Link = fn(&ImportCandidateDto) -> Option<&String>;

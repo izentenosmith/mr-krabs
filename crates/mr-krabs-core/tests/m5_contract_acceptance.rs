@@ -205,7 +205,7 @@ fn m5_calls() -> Vec<(&'static str, Value)> {
             "import_rows_share",
             json!({ "input": { "batchId": "b", "rows": { "type": "filter", "filter": "unresolved", "exceptIds": ["r1"] }, "split": {
                 "mode": "equal", "parts": [{ "memberId": "m" }, { "newParticipantName": "Ana" }]
-            } } }),
+            }, "isUsual": false } }),
         ),
         ("import_unknown_categories", json!({ "id": "b" })),
         (
