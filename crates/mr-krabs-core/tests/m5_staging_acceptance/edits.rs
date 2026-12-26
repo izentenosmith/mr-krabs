@@ -36,7 +36,7 @@ impl Env {
         self.ok("import_rows_share", json!({ "input": input }))
     }
     /// Two members, and "mine", an account of the first one. Gives an equal split of both.
-    fn household(&mut self) -> Value {
+    pub(super) fn household(&mut self) -> Value {
         let partner = json!({ "displayName": "Pareja", "color": "member_b" });
         let partner = self.ok("member_add", json!({ "input": partner }))["id"].clone();
         let me = self.ok("app_bootstrap", json!({}))["me"]["id"].clone();

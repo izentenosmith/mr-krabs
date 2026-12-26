@@ -2153,7 +2153,11 @@ fn c18_a_long_category_name_or_failed_cell_is_cut_too() {
 fn c35_a_review_is_prepared_and_read_within_its_budget() {
     let mut env = Env::new("c35");
     let (checking, food) = (env.accounts["checking"].clone(), food());
-    let savings = env.accounts["savings"].clone();
+    let mut split = env.household();
+    let shares = array(&split["parts"]);
+    split["parts"] = json!([shares[0], shares[1], { "newParticipantName": "Amistad Inventada" }]);
+    let mine = env.accounts["mine"].clone();
+    let mut slow = Vec::new();
     env.sql(&format!(
         "BEGIN;
          CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS
@@ -2179,7 +2183,9 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             let answer = env.ok(command, args);
             let took = start.elapsed().as_millis();
             println!("{command}, {rows} rows: {took} ms");
-            assert!(took <= most, "{command}, {rows} rows: {took} ms");
+            if took > most {
+                slow.push(format!("{command}, {rows} rows: {took} ms, over {most}"));
+            }
             answer
         };
         let batch = time("import_stage", json!({ "input": input }), most);
@@ -2213,8 +2219,15 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             1_000,
         );
         // Every row is prepared again.
-        let input = json!({ "batchId": batch["id"], "accountId": savings });
+        let input = json!({ "batchId": batch["id"], "accountId": mine });
         time("import_account_set", json!({ "input": input }), most);
+        let input = json!({ "batchId": batch["id"], "rows": every, "split": split });
+        let shared = time("import_rows_share", json!({ "input": input }), 1_000);
+        assert!(
+            shared["changed"].as_u64() > Some(rows as u64 / 2),
+            "{shared}"
+        );
         time("import_discard", json!({ "id": batch["id"] }), 1_000);
     }
+    assert!(slow.is_empty(), "{slow:#?}");
 }
