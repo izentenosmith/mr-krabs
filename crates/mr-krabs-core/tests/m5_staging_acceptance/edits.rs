@@ -1,0 +1,1048 @@
+//! Changing the rows of a review: criteria 7, 20 to 31, 34, 38 and 39.
+
+use pretty_assertions::assert_eq;
+
+use super::*;
+
+impl Env {
+    /// Changes the rows on these lines.
+    fn change(&mut self, batch: &Value, lines: &[u32], patch: Value) -> Value {
+        let input = self.change_input(batch, lines, patch);
+        self.ok("import_rows_update", json!({ "input": input }))
+    }
+    fn change_input(&mut self, batch: &Value, lines: &[u32], patch: Value) -> Value {
+        let ids = self.ids_at(batch, lines);
+        json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": ids }, "patch": patch })
+    }
+    fn change_refused(&mut self, batch: &Value, line: u32, patch: Value) -> ApiError {
+        let input = self.change_input(batch, &[line], patch);
+        self.refused("import_rows_update", json!({ "input": input }))
+    }
+    fn ids_at(&mut self, batch: &Value, lines: &[u32]) -> Vec<Value> {
+        let rows = self.rows(batch);
+        lines.iter().map(|l| at(&rows, *l)["id"].clone()).collect()
+    }
+    fn row(&mut self, batch: &Value, line: u32) -> Value {
+        at(&self.rows(batch), line).clone()
+    }
+    fn choose(&mut self, batch: &Value, line: u32, choice: Value) -> Value {
+        self.change(batch, &[line], json!({ "choice": choice }));
+        self.row(batch, line)
+    }
+    fn share(&mut self, batch: &Value, lines: &[u32], split: &Value) -> Value {
+        let ids = self.ids_at(batch, lines);
+        let input = json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": ids },
+                            "split": split });
+        self.ok("import_rows_share", json!({ "input": input }))
+    }
+    /// Two members, and "mine", an account of the first one. Gives an equal split of both.
+    fn household(&mut self) -> Value {
+        let partner = json!({ "displayName": "Pareja", "color": "member_b" });
+        let partner = self.ok("member_add", json!({ "input": partner }))["id"].clone();
+        let me = self.ok("app_bootstrap", json!({}))["me"]["id"].clone();
+        self.account(
+            "mine",
+            json!({ "kind": "checking", "scope": "personal", "ownerMemberId": me,
+                    "visibility": "shared_full" }),
+        );
+        json!({ "mode": "equal", "parts": [{ "memberId": me }, { "memberId": partner }] })
+    }
+    fn unknown(&mut self, batch: &Value) -> Vec<Value> {
+        array(&self.ok("import_unknown_categories", json!({ "id": batch["id"] })))
+    }
+    fn resolve(&mut self, batch: &Value, name: &str, sides: &str, category: &str) -> Value {
+        let input = json!({ "batchId": batch["id"], "name": name, "appliesTo": sides,
+            "target": { "type": "category", "categoryId": category } });
+        self.ok("import_category_resolve", json!({ "input": input }))
+    }
+}
+
+fn counts(change: &Value) -> Value {
+    json!([change["changed"], change["skipped"]])
+}
+fn salary() -> String {
+    seed_id("income.salary")
+}
+/// What a row became, as the user reads it.
+fn category_of(row: &Value) -> Value {
+    json!([row["categoryId"], row["categorySource"]])
+}
+
+// ───────────────────────────── a card's payment ─────────────────────────────
+
+#[test]
+fn c07_a_charge_on_a_card_that_reads_like_its_payment_asks_which_it_is() {
+    let mut env = Env::new("c07");
+    let paid = env.spend("card", "2026-11-20", "Pago tarjeta", 9_000);
+    let phrases = [
+        "MONTO CANCELADO",
+        "Pago Recibido",
+        "SU PAGO - GRACIAS",
+        "PAGO TARJETA 1234",
+        "PAGO DE TARJETA",
+        "PAGO TC",
+        "PAYMENT RECEIVED",
+        "PAYMENT - THANK YOU",
+    ];
+    let mut csv = "Fecha;Detalle;Monto;Cuota\n".to_owned();
+    for (i, text) in phrases.iter().enumerate() {
+        csv += &format!("{:02}/11/2026;{text};-{};\n", i + 1, 1_000 + i);
+    }
+    csv += "12/11/2026;PAGO NETFLIX;-2.000;\n\
+            13/11/2026;REPAGO TCX;-2.100;\n\
+            14/11/2026;PAGO TARJETA;-2.200;01/03\n\
+            20/11/2026;PAGO TARJETA;-9.000;\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", &csv);
+    let rows = env.rows(&batch);
+    for line in 2..10 {
+        let row = at(&rows, line);
+        assert_eq!(decision(row), json!(["pending", "maybe_payment"]), "{line}");
+    }
+    let missing = json!(["pending", "category_missing"]);
+    assert_eq!(decision(at(&rows, 10)), missing);
+    assert_eq!(decision(at(&rows, 11)), missing);
+    assert_eq!(decision(at(&rows, 12)), missing);
+    assert_eq!(at(&rows, 13)["matchedEntryId"], json!(paid));
+
+    let elsewhere = "Fecha;Detalle;Monto\n01/11/2026;PAGO TARJETA;-1.000\n";
+    let elsewhere = env.stage_csv("cuenta.csv", "checking", elsewhere);
+    assert_eq!(decision(&env.rows(&elsewhere)[0]), missing);
+}
+
+#[test]
+fn c25_a_charge_kept_as_a_purchase_does_not_ask_again() {
+    let mut env = Env::new("c25");
+    let csv = "Fecha;Detalle;Monto\n01/11/2026;PAGO TARJETA;-1.000\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let row = env.row(&batch, 2);
+    assert_eq!(row["options"], json!(["create", "transfer", "skip"]));
+    let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
+    env.change(&batch, &[2], patch);
+    // Another file matches everything again.
+    env.stage_csv("nov.csv", "checking", SMALL);
+    assert_eq!(decision(&env.row(&batch, 2)), json!(["create", null]));
+    assert_eq!(env.get(&batch)["canCommit"], true);
+}
+
+#[test]
+fn c24_a_charge_turned_into_a_payment_joins_pairs_or_asks_for_its_account() {
+    let mut env = Env::new("c24");
+    env.category_rule("pago");
+    let transfer = json!({ "type": "transfer", "fromAccountId": env.accounts["checking"],
+        "toAccountId": env.accounts["card"], "amount": clp(1_000), "date": "2026-11-01",
+        "description": "Pago tarjeta" });
+    env.ok("tx_create", json!({ "input": transfer }));
+    let checking = "Fecha;Detalle;Monto\n05/11/2026;PAGO TARJETA;-2.000\n";
+    let checking = env.stage_csv("cuenta.csv", "checking", checking);
+    let csv = "Fecha;Detalle;Monto\n\
+               01/11/2026;PAGO TARJETA;-1.000\n\
+               05/11/2026;PAGO TARJETA;-2.000\n\
+               20/11/2026;PAGO TARJETA;-3.000\n\
+               21/11/2026;PAGO TARJETA;-4.000\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    env.change(&batch, &[5], json!({ "categoryId": food() }));
+    let change = env.change(&batch, &[2, 3, 4, 5], json!({ "direction": "credit" }));
+    assert_eq!(counts(&change), json!([4, 0]));
+
+    let rows = env.rows(&batch);
+    let shown: Vec<Value> = rows
+        .iter()
+        .map(|r| json!([r["amount"]["minor"], decision(r)]))
+        .collect();
+    let asks = json!(["pending", "account_missing"]);
+    assert_eq!(
+        json!(shown),
+        json!([
+            ["1000", ["merge", null]],
+            ["2000", ["transfer", null]],
+            ["3000", asks],
+            // Nor does the category the user chose decide that it is a refund (N-541).
+            ["4000", asks],
+        ])
+    );
+    assert_eq!(at(&rows, 3)["pairedRowId"], env.row(&checking, 2)["id"]);
+    assert_eq!(category_of(at(&rows, 5)), json!([food(), "user"]));
+    let asked: Vec<Value> = array(&change["askedAgain"])
+        .iter()
+        .map(|a| json!([a["row"]["line"], a["dropped"], a["checkCashPrice"]]))
+        .collect();
+    assert_eq!(json!(asked), json!([[4, [], false], [5, [], false]]));
+    let options = json!(["create", "transfer", "skip"]);
+    assert_eq!(at(&rows, 5)["options"], options);
+
+    // The same one again changes nothing, also what was chosen since.
+    let account = json!({ "type": "transfer", "accountId": env.accounts["checking"] });
+    env.choose(&batch, 4, account);
+    let before = env.rows(&batch);
+    env.change(&batch, &[2, 3, 4, 5], json!({ "direction": "credit" }));
+    assert_eq!(env.rows(&batch), before);
+    let refund = env.choose(&batch, 5, json!({ "type": "create" }));
+    assert_eq!(
+        json!([decision(&refund), refund["isRefund"]]),
+        json!([["create", null], true])
+    );
+    // And back.
+    env.change(&batch, &[2, 3, 4, 5], json!({ "direction": "charge" }));
+    let back = env.rows(&batch);
+    assert_eq!(back[2]["amount"]["minor"], "-3000");
+    assert_eq!(decision(&back[2]), json!(["pending", "maybe_payment"]));
+}
+
+/// F20
+#[test]
+fn c24_another_account_gives_back_the_sign_and_the_cells_of_the_file() {
+    let mut env = Env::new("c24-account");
+    let csv = "Fecha;Detalle;Monto\n\
+               01/11/2026;COMPRA;-1.000\n\
+               ayer;KIOSCO;-700\n\
+               03/11/2026;CAFE;poco\n";
+    let batch = env.stage_csv("nov.csv", "card", csv);
+    let fresh = |rows: Vec<Value>| -> Vec<Value> {
+        let shown = rows.iter().map(|r| {
+            json!([
+                r["date"],
+                r["amount"],
+                r["issues"],
+                r["description"],
+                r["split"],
+                r["cashPrice"],
+                r["decision"]
+            ])
+        });
+        shown.collect()
+    };
+    let before = fresh(env.rows(&batch));
+    env.change(
+        &batch,
+        &[2],
+        json!({ "direction": "credit", "description": "Otra" }),
+    );
+    env.change(&batch, &[3], json!({ "date": "2026-11-02" }));
+    env.change(&batch, &[4], json!({ "amount": "-500" }));
+    assert_eq!(env.get(&batch)["counts"]["errors"], 0);
+    let input = json!({ "batchId": batch["id"], "accountId": env.accounts["checking"] });
+    let moved = env.ok("import_account_set", json!({ "input": input }));
+    assert_eq!(moved["hasChoices"], false);
+    assert_eq!(fresh(env.rows(&batch)), before);
+}
+
+#[test]
+fn c26_a_turned_line_is_recognised_in_the_next_file() {
+    let mut env = Env::new("c26");
+    let csv = "Fecha;Detalle;Monto\n01/11/2026;PAGO TARJETA;-1.000\n";
+    let batch = env.stage_csv("uno.csv", "card", csv);
+    let id = text(&env.row(&batch, 2)["id"]);
+    let entry = env.spend("checking", "2026-10-01", "Otro", 1);
+    env.change(&batch, &[2], json!({ "direction": "credit" }));
+    env.commit(&batch, &BTreeMap::from([(id, entry)]));
+    let next = env.stage_csv("dos.csv", "card", csv);
+    let row = env.row(&next, 2);
+    assert_eq!(
+        json!([row["decision"], row["seenBefore"]]),
+        json!(["skip", "imported"])
+    );
+}
+
+// ───────────────────────────── choosing ─────────────────────────────
+
+#[test]
+fn c20_any_option_of_a_row_can_be_chosen_and_no_other() {
+    let mut env = Env::new("c20");
+    let one = env.spend("checking", "2026-11-10", "Cafe uno", 5_000);
+    let two = env.spend("checking", "2026-11-10", "Cafe dos", 5_000);
+    let income = env.spend("savings", "2026-11-12", "Traspaso", 1);
+    env.sql(&format!(
+        "UPDATE posting SET amount_minor = CASE WHEN account_id IS NULL THEN -6000 ELSE 6000 END,
+             category_id = CASE WHEN account_id IS NULL THEN '{}' END WHERE entry_id = '{income}'",
+        salary()
+    ));
+    let csv = "Fecha;Detalle;Monto\n\
+               10/11/2026;CAFE;-5.000\n\
+               12/11/2026;TRASPASO;-6.000\n\
+               20/11/2026;KIOSCO;-700\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let row = env.row(&batch, 2);
+    assert_eq!(decision(&row), json!(["pending", "choose_match"]));
+    let options = json!(["create", "merge", "transfer", "skip"]);
+    assert_eq!(row["options"], options);
+
+    let merge = |id: &str| json!({ "type": "merge", "entryId": id });
+    let row = env.choose(&batch, 2, merge(&one));
+    assert_eq!(
+        json!([decision(&row), row["matchedEntryId"]]),
+        json!([["merge", null], one])
+    );
+    assert_eq!(env.get(&batch)["hasChoices"], true);
+    // Another file matches everything again, and the choice stays.
+    env.stage_csv("otro.csv", "savings", SMALL);
+    assert_eq!(env.row(&batch, 2)["matchedEntryId"], json!(one));
+    let row = env.choose(&batch, 2, merge(&two));
+    assert_eq!(row["matchedEntryId"], json!(two));
+    for (choice, wanted) in [
+        (json!({ "type": "skip" }), json!(["skip", null])),
+        (
+            json!({ "type": "create" }),
+            json!(["pending", "category_missing"]),
+        ),
+        (
+            json!({ "type": "transfer", "accountId": env.accounts["savings"] }),
+            json!(["transfer", null]),
+        ),
+        (
+            json!({ "type": "restore" }),
+            json!(["pending", "choose_match"]),
+        ),
+    ] {
+        assert_eq!(decision(&env.choose(&batch, 2, choice.clone())), wanted);
+    }
+    let row = env.row(&batch, 3);
+    let options = json!(["create", "convert", "transfer", "skip"]);
+    assert_eq!(row["options"], options);
+    let convert = json!({ "type": "convert", "entryId": income });
+    let row = env.choose(&batch, 3, convert);
+    assert_eq!(
+        json!([decision(&row), row["matchedEntryId"]]),
+        json!([["convert", null], income])
+    );
+
+    let own = env.accounts["checking"].clone();
+    for (line, choice, field) in [
+        (4, merge(&one), "choice"),
+        (2, merge(&income), "choice.entryId"),
+        (2, merge(NOBODY), "choice.entryId"),
+        (4, json!({ "type": "installment_purchase" }), "choice"),
+        (4, json!({ "type": "in_opening_balance" }), "choice"),
+        (
+            4,
+            json!({ "type": "create", "recurringRuleId": NOBODY }),
+            "choice.recurringRuleId",
+        ),
+        (
+            4,
+            json!({ "type": "transfer", "accountId": own }),
+            "choice.accountId",
+        ),
+        (
+            4,
+            json!({ "type": "transfer", "accountId": NOBODY }),
+            "choice.accountId",
+        ),
+        (
+            4,
+            json!({ "type": "transfer", "accountId": env.accounts["savings"], "rowId": NOBODY }),
+            "choice.rowId",
+        ),
+    ] {
+        let error = env.change_refused(&batch, line, json!({ "choice": choice }));
+        assert_eq!(field_of(&error), [field], "{choice}");
+    }
+}
+
+#[test]
+fn c20_a_line_of_a_purchase_in_cuotas_has_its_own_options() {
+    let mut env = Env::new("c20-cuotas");
+    let csv = "Fecha;Detalle;Monto;Cuota\n\
+               01/11/2026;TELEVISOR;-10.000;01/03\n\
+               02/11/2026;REFRIGERADOR;-20.000;02/06\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let rows = env.rows(&batch);
+    let options = [&rows[0]["options"], &rows[1]["options"]];
+    assert_eq!(
+        json!(options),
+        json!([
+            ["installment_purchase", "skip"],
+            ["installment_rest", "in_opening_balance", "skip"],
+        ])
+    );
+    let row = env.choose(&batch, 3, json!({ "type": "in_opening_balance" }));
+    assert_eq!(decision(&row), json!(["in_opening_balance", null]));
+    let patch = json!({ "choice": { "type": "installment_rest" }, "categoryId": food(),
+                        "cashPrice": "90.000" });
+    env.change(&batch, &[3], patch);
+    let row = env.row(&batch, 3);
+    // Five are left, 100.000, so 10.000 of them are interest, and it has no category yet.
+    assert_eq!(
+        json!([
+            decision(&row),
+            row["cashPrice"]["minor"],
+            row["hasInterest"]
+        ]),
+        json!([["pending", "category_missing"], "90000", true])
+    );
+    let patch = json!({ "interestCategoryId": pharmacy() });
+    env.change(&batch, &[3], patch);
+    let row = env.row(&batch, 3);
+    assert_eq!(decision(&row), json!(["installment_rest", null]));
+    assert_eq!(row["interestCategoryId"], json!(pharmacy()));
+    let too_much = env.change_refused(&batch, 3, json!({ "cashPrice": "100.001" }));
+    assert_eq!(field_of(&too_much), ["cashPrice"]);
+    env.change(&batch, &[3], json!({ "cashPrice": "" }));
+    let row = env.row(&batch, 3);
+    assert_eq!(
+        json!([row["cashPrice"]["minor"], row["hasInterest"]]),
+        json!(["100000", false])
+    );
+}
+
+#[test]
+fn c20_bringing_back_a_line_already_imported_leaves_it_to_the_user() {
+    let mut env = Env::new("c20-seen");
+    let entry = env.spend("checking", "2026-11-03", "Tienda inventada", 1_500);
+    let first = env.stage_csv("uno.csv", "checking", SMALL);
+    let id = text(&env.row(&first, 3)["id"]);
+    env.commit(&first, &BTreeMap::from([(id, entry.clone())]));
+    let batch = env.stage_csv("dos.csv", "checking", SMALL);
+    assert_eq!(decision(&env.row(&batch, 3)), json!(["skip", null]));
+
+    let row = env.choose(&batch, 3, json!({ "type": "restore" }));
+    assert_eq!(row["decision"], "pending");
+    assert_eq!(row["candidates"][0]["isUsedByEarlierImport"], true);
+    env.stage_csv("otro.csv", "savings", SMALL);
+    assert_eq!(env.row(&batch, 3)["decision"], "pending");
+    let row = env.choose(&batch, 3, json!({ "type": "skip" }));
+    assert_eq!(decision(&row), json!(["skip", null]));
+}
+
+// ───────────────────────────── the two sides of a transfer ─────────────────────────────
+
+/// A row of "checking" that fits two of "savings", so nothing is proposed.
+fn unclear_transfer(env: &mut Env) -> (Value, Value) {
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;TRASPASO;-5.000\n";
+    let from = env.stage_csv("cuenta.csv", "checking", csv);
+    let csv = "Fecha;Detalle;Monto\n\
+               10/11/2026;ABONO UNO;5.000\n\
+               11/11/2026;ABONO DOS;5.000\n";
+    let to = env.stage_csv("ahorro.csv", "savings", csv);
+    let row = env.row(&from, 2);
+    assert_eq!(decision(&row), json!(["pending", "choose_match"]));
+    (from, to)
+}
+
+fn pair(env: &mut Env, from: &Value, to: &Value, line: u32) {
+    let other = env.row(to, line);
+    let choice = json!({ "type": "transfer", "accountId": env.accounts["savings"],
+                         "rowId": other["id"] });
+    let row = env.choose(from, 2, choice);
+    let other = env.row(to, line);
+    for (row, other, account) in [(&row, &other, "savings"), (&other, &row, "checking")] {
+        assert_eq!(decision(row), json!(["transfer", null]));
+        assert_eq!(row["pairedRowId"], other["id"]);
+        assert_eq!(row["transferAccountId"], json!(env.accounts[account]));
+    }
+}
+
+#[test]
+fn c21_a_transfer_is_chosen_and_undone_on_both_rows() {
+    let mut env = Env::new("c21");
+    let (from, to) = unclear_transfer(&mut env);
+    pair(&mut env, &from, &to, 2);
+    assert_eq!(env.get(&to)["hasChoices"], true);
+    // Another one takes its place.
+    pair(&mut env, &from, &to, 3);
+    assert_eq!(env.row(&to, 2)["decision"], "pending");
+
+    let undo: [(&Value, u32, Value); 4] = [
+        (&from, 2, json!({ "choice": { "type": "skip" } })),
+        (&to, 3, json!({ "choice": { "type": "skip" } })),
+        (&from, 2, json!({ "direction": "credit" })),
+        (&to, 3, json!({ "choice": { "type": "create" } })),
+    ];
+    for (batch, line, patch) in undo {
+        env.change(batch, &[line], patch.clone());
+        let (other, line) = if batch == &from { (&to, 3) } else { (&from, 2) };
+        let other = env.row(other, line);
+        assert_eq!(other["decision"], "pending", "{patch}");
+        assert_eq!(
+            json!([other["pairedRowId"], other["transferAccountId"]]),
+            json!([null, null])
+        );
+        env.change(&from, &[2], json!({ "direction": "charge" }));
+        env.change(&from, &[2], json!({ "choice": { "type": "restore" } }));
+        env.change(&to, &[2, 3], json!({ "choice": { "type": "restore" } }));
+        pair(&mut env, &from, &to, 3);
+    }
+}
+
+/// F18, F19
+#[test]
+fn c21_the_other_row_is_freed_when_its_side_is_moved_or_discarded() {
+    let mut env = Env::new("c21-gone");
+    env.account("other", json!({ "kind": "savings" }));
+    let (from, to) = unclear_transfer(&mut env);
+    pair(&mut env, &from, &to, 2);
+    let input = json!({ "batchId": to["id"], "accountId": env.accounts["other"] });
+    env.ok("import_account_set", json!({ "input": input }));
+    let row = env.row(&from, 2);
+    assert_eq!(
+        json!([row["decision"], row["transferAccountId"]]),
+        json!(["pending", null])
+    );
+
+    let input = json!({ "batchId": to["id"], "accountId": env.accounts["savings"] });
+    env.ok("import_account_set", json!({ "input": input }));
+    pair(&mut env, &from, &to, 2);
+    env.ok("import_discard", json!({ "id": to["id"] }));
+    let row = env.row(&from, 2);
+    assert_eq!(
+        json!([row["decision"], row["pairedRowId"], row["candidates"]]),
+        json!(["pending", null, []])
+    );
+    assert_eq!(row["options"], json!(["create", "transfer", "skip"]));
+    let row = env.choose(&from, 2, json!({ "type": "restore" }));
+    assert_eq!(decision(&row), json!(["pending", "category_missing"]));
+}
+
+// ───────────────────────────── the other fields ─────────────────────────────
+
+#[test]
+fn c22_fields_change_on_one_row_or_on_a_whole_filter_with_exceptions() {
+    let mut env = Env::new("c22");
+    env.rule(
+        "farmacia",
+        json!([{ "type": "memo", "text": "de la regla" }, { "type": "status", "status": "pending" }]),
+    );
+    let batch = env.stage_csv("nov.csv", "checking", SMALL);
+    let row = env.row(&batch, 2);
+    assert_eq!(
+        json!([row["memo"], row["status"]]),
+        json!(["de la regla", "pending"])
+    );
+    let patch = json!({ "description": " Remedios ", "memo": "", "status": "cleared",
+                        "categoryId": food() });
+    let change = env.change(&batch, &[2], patch);
+    assert_eq!(counts(&change), json!([1, 0]));
+    assert_eq!(change["batch"], env.get(&batch));
+    assert_eq!(change["askedAgain"], json!([]));
+    let shown = |r: &Value| {
+        json!([
+            r["description"],
+            r["fileDescription"],
+            r["memo"],
+            r["status"],
+            r["categoryId"],
+            r["categorySource"],
+            decision(r)
+        ])
+    };
+    let ready = json!(["create", null]);
+    assert_eq!(
+        shown(&env.row(&batch, 2)),
+        json!([
+            "Remedios",
+            "Farmacia Ficticia",
+            "",
+            "cleared",
+            food(),
+            "user",
+            ready
+        ])
+    );
+    env.change(&batch, &[2], json!({ "description": "" }));
+    assert_eq!(env.row(&batch, 2)["description"], "Farmacia Ficticia");
+
+    // Every row but one. An expense category on money coming in is a refund.
+    let but = env.ids_at(&batch, &[2]);
+    let all = |patch: Value| {
+        json!({ "input": { "batchId": batch["id"], "patch": patch,
+            "rows": { "type": "filter", "filter": "all", "exceptIds": but } } })
+    };
+    let change = env.ok(
+        "import_rows_update",
+        all(json!({ "categoryId": pharmacy() })),
+    );
+    assert_eq!(counts(&change), json!([2, 0]));
+    assert_eq!(env.row(&batch, 4)["isRefund"], true);
+    let change = env.ok("import_rows_update", all(json!({ "categoryId": salary() })));
+    assert_eq!(counts(&change), json!([1, 1]));
+    assert_eq!(env.row(&batch, 3)["categoryId"], json!(pharmacy()));
+    env.choose(&batch, 3, json!({ "type": "skip" }));
+    let change = env.ok("import_rows_update", all(json!({ "categoryId": food() })));
+    assert_eq!(counts(&change), json!([1, 1]));
+
+    let archive = json!({ "id": pharmacy(), "archived": true });
+    env.ok("category_archive", json!({ "input": archive }));
+    for (patch, field) in [
+        (json!({ "categoryId": NOBODY }), "categoryId"),
+        (json!({ "categoryId": pharmacy() }), "categoryId"),
+        (json!({ "description": "x".repeat(501) }), "description"),
+        (json!({ "memo": "x".repeat(2_001) }), "memo"),
+        (json!({ "accountId": env.accounts["savings"] }), "accountId"),
+        (json!({ "date": "2026-11-05" }), "date"),
+        (json!({ "amount": "-5" }), "amount"),
+        (json!({ "installment": "1/3" }), "installment"),
+        (json!({ "firstDueMonth": "2026-13" }), "firstDueMonth"),
+    ] {
+        let error = env.change_refused(&batch, 2, patch.clone());
+        assert_eq!(field_of(&error), [field], "{patch}");
+    }
+}
+
+#[test]
+fn c23_a_correction_starts_the_row_again_and_says_what_was_lost() {
+    let mut env = Env::new("c23");
+    let split = env.household();
+    let coffee = env.spend("mine", "2026-11-10", "Cafe imaginario", 5_000);
+    let csv = "Fecha;Detalle;Monto\n\
+               ayer;CAFE IMAGINARIO;-5.000\n\
+               11/11/2026;KIOSCO;poco\n\
+               12/11/2026;SUELDO;mucho\n\
+               20/11/2026;UNO;-1\n\
+               21/11/2026;DOS;-2\n\
+               22/11/2026;TRES;-3\n";
+    let batch = env.stage_csv("nov.csv", "mine", csv);
+    let rows = env.rows(&batch);
+    assert_eq!(rows[0]["options"], json!(["skip"]));
+    assert_eq!(batch["counts"]["errors"], 3);
+
+    // The choice sent with it goes too, when the row ends otherwise.
+    let patch = json!({ "date": "2026-11-10", "memo": "nota", "choice": { "type": "create" } });
+    let change = env.change(&batch, &[2], patch);
+    let row = env.row(&batch, 2);
+    assert_eq!(
+        json!([row["decision"], row["matchedEntryId"], row["memo"]]),
+        json!(["merge", coffee, "nota"])
+    );
+    let issue = &row["issues"][0];
+    assert_eq!(
+        json!([issue["cell"], issue["isCorrected"]]),
+        json!(["ayer", true])
+    );
+    assert_eq!(change["batch"]["counts"]["errors"], 2);
+    assert_eq!(
+        change["askedAgain"],
+        json!([{ "row": row, "dropped": ["choice"], "checkCashPrice": false }])
+    );
+
+    // Simply new, as marked: nothing to ask.
+    let patch = json!({ "amount": "-700", "categoryId": food(), "choice": { "type": "create" } });
+    let change = env.change(&batch, &[3], patch);
+    assert_eq!(change["askedAgain"], json!([]));
+    env.share(&batch, &[3], &split);
+    assert_eq!(env.row(&batch, 3)["split"]["mode"], "equal");
+    // Saving the same value is not a correction.
+    let change = env.change(&batch, &[3], json!({ "amount": "-700", "memo": "otra" }));
+    assert_eq!(change["askedAgain"], json!([]));
+    assert_eq!(env.row(&batch, 3)["split"]["mode"], "equal");
+    let change = env.change(&batch, &[3], json!({ "amount": "-800" }));
+    assert_eq!(change["askedAgain"][0]["dropped"], json!(["split"]));
+    let row = env.row(&batch, 3);
+    assert_eq!(
+        json!([row["split"], category_of(&row), row["memo"], decision(&row)]),
+        json!([null, [food(), "user"], "otra", ["create", null]])
+    );
+
+    // An income category doesn't fit money going out.
+    let patch = json!({ "amount": "900.000", "categoryId": salary() });
+    env.change(&batch, &[4], patch);
+    let change = env.change(&batch, &[4], json!({ "amount": "-900.000" }));
+    assert_eq!(change["askedAgain"][0]["dropped"], json!(["category"]));
+    assert_eq!(env.row(&batch, 4)["categoryId"], Value::Null);
+    for amount in ["", "cinco", "1,5", "99999999999999999999"] {
+        let error = env.change_refused(&batch, 4, json!({ "amount": amount }));
+        assert_eq!(field_of(&error), ["amount"], "{amount}");
+    }
+    let error = env.change_refused(&batch, 2, json!({ "date": "2026-02-30" }));
+    assert_eq!(field_of(&error), ["date"]);
+}
+
+#[test]
+fn c23_a_cash_price_typed_before_a_correction_is_checked_again() {
+    let mut env = Env::new("c23-price");
+    let csv = "Fecha;Detalle;Monto;Cuota\n01/11/2026;TELEVISOR;-10.000;uno de tres\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let patch = json!({ "installment": "1/3", "categoryId": food(), "cashPrice": "27.000",
+                        "interestCategoryId": pharmacy() });
+    let change = env.change(&batch, &[2], patch);
+    // Typed in this same save.
+    assert_eq!(change["askedAgain"], json!([]));
+    let row = env.row(&batch, 2);
+    assert_eq!(decision(&row), json!(["installment_purchase", null]));
+
+    let change = env.change(&batch, &[2], json!({ "installment": "1/6" }));
+    let asked = &change["askedAgain"][0];
+    assert_eq!(
+        json!([asked["dropped"], asked["checkCashPrice"]]),
+        json!([[], true])
+    );
+    assert_eq!(env.row(&batch, 2)["cashPrice"]["minor"], "27000");
+    // Two of 10.000 are less than that price, so it no longer fits, nor does its interest.
+    let change = env.change(&batch, &[2], json!({ "installment": "1/2" }));
+    let asked = &change["askedAgain"][0];
+    assert_eq!(
+        json!([asked["dropped"], asked["checkCashPrice"]]),
+        json!([["cash_price", "interest_category"], false])
+    );
+    // An ordinary purchase.
+    env.change(&batch, &[2], json!({ "installment": "" }));
+    let row = env.row(&batch, 2);
+    assert_eq!(
+        json!([row["installment"], decision(&row), row["cashPrice"]]),
+        json!([null, ["create", null], null])
+    );
+    for wrong in ["3/2", "0/3", "1/73", "x"] {
+        let error = env.change_refused(&batch, 2, json!({ "installment": wrong }));
+        assert_eq!(field_of(&error), ["installment"], "{wrong}");
+    }
+}
+
+// ───────────────────────────── sharing ─────────────────────────────
+
+#[test]
+fn c27_a_split_is_saved_kept_aside_and_removed() {
+    let mut env = Env::new("c27");
+    let split = env.household();
+    env.category_rule("i");
+    let csv = "Fecha;Detalle;Monto\n\
+               01/11/2026;FERIA;-1.000\n\
+               02/11/2026;LIBROS;-2.000\n\
+               03/11/2026;ABONO MIO;3.000\n";
+    let batch = env.stage_csv("nov.csv", "mine", csv);
+    let shareable: Vec<Value> = env
+        .rows(&batch)
+        .iter()
+        .map(|r| r["canShare"].clone())
+        .collect();
+    assert_eq!(json!(shareable), json!([true, true, false]));
+    let change = env.share(&batch, &[2, 3, 4], &split);
+    assert_eq!(counts(&change), json!([2, 1]));
+    assert_eq!(change["batch"]["hasChoices"], true);
+    assert_eq!(env.row(&batch, 2)["split"]["mode"], "equal");
+
+    // Kept aside while the row can't use it.
+    let row = env.choose(&batch, 2, json!({ "type": "skip" }));
+    assert_eq!(json!([row["split"], row["canShare"]]), json!([null, false]));
+    let row = env.choose(&batch, 2, json!({ "type": "restore" }));
+    assert_eq!(row["split"]["mode"], "equal");
+    let change = env.share(&batch, &[2, 3, 4], &Value::Null);
+    assert_eq!(counts(&change), json!([2, 1]));
+    assert_eq!(env.row(&batch, 2)["split"], Value::Null);
+
+    let mut fixed = split.clone();
+    fixed["mode"] = json!("fixed");
+    fixed["parts"][0]["value"] = json!("400");
+    fixed["parts"][1]["value"] = json!("600");
+    env.share(&batch, &[2], &fixed);
+    let row = env.row(&batch, 2);
+    assert_eq!(row["split"]["parts"][1]["value"], "600");
+    let mut friend = split.clone();
+    friend["mode"] = json!("percent");
+    friend["parts"] = json!([{ "memberId": split["parts"][0]["memberId"], "value": "70" },
+                             { "newParticipantName": "Amistad Inventada", "value": "30" }]);
+    env.share(&batch, &[2, 3], &friend);
+    let row = env.row(&batch, 3);
+    assert_eq!(
+        row["split"]["parts"][1]["newParticipantName"],
+        "Amistad Inventada"
+    );
+    // Only Commit creates that friend.
+    assert_eq!(
+        env.lines("SELECT name FROM external_participant"),
+        [""; 0].map(str::to_owned)
+    );
+
+    let ids = env.ids_at(&batch, &[2, 3]);
+    let mut short = friend.clone();
+    short["parts"][1]["value"] = json!("20");
+    let alone = json!({ "mode": "equal", "parts": [split["parts"][0]] });
+    for wrong in [&fixed, &short, &alone] {
+        let input = json!({ "batchId": batch["id"], "split": wrong,
+                            "rows": { "type": "ids", "ids": ids } });
+        let error = env.refused("import_rows_share", json!({ "input": input }));
+        assert_eq!(error.code, ErrorCode::Validation);
+        assert!(field_of(&error)[0].starts_with("split"), "{error:?}");
+    }
+    let shared = env.stage_csv("casa.csv", "checking", csv);
+    let change = env.share(&shared, &[2, 3], &split);
+    assert_eq!(counts(&change), json!([0, 2]));
+}
+
+#[test]
+fn c27_what_the_user_did_wins_over_the_split_of_a_recurring_item() {
+    let mut env = Env::new("c27-item");
+    let split = env.household();
+    let item = json!({ "name": "Arriendo", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["mine"],
+            "categoryId": housing() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-11-05", "split": split,
+        "amount": { "mode": "exact", "amount": clp(400_000) } });
+    env.ok("recurring_upsert", json!({ "input": item }));
+    let csv = "Fecha;Detalle;Monto\n05/11/2026;ARRIENDO;-400.000\n";
+    let batch = env.stage_csv("nov.csv", "mine", csv);
+    assert_eq!(env.row(&batch, 2)["split"]["mode"], "equal");
+    let plain = json!({ "choice": { "type": "create" }, "categoryId": food() });
+    env.change(&batch, &[2], plain);
+    let row = env.row(&batch, 2);
+    assert_eq!(
+        json!([row["recurringRuleId"], row["split"]]),
+        json!([null, null])
+    );
+    let row = env.choose(&batch, 2, json!({ "type": "restore" }));
+    assert_eq!(row["split"]["mode"], "equal");
+    env.share(&batch, &[2], &Value::Null);
+    env.choose(&batch, 2, json!({ "type": "skip" }));
+    let row = env.choose(&batch, 2, json!({ "type": "restore" }));
+    assert_eq!(
+        json!([row["recurringRuleId"].is_string(), row["split"]]),
+        json!([true, null])
+    );
+}
+
+// ───────────────────────────── the file's categories ─────────────────────────────
+
+const NAMES: &str = "Fecha;Detalle;Monto;Categoría\n\
+                     01/11/2026;UNO;-1.000;Súper\n\
+                     02/11/2026;DOS;-2.000;super\n\
+                     03/11/2026;TRES;3.000;SUPER\n\
+                     04/11/2026;CUATRO;4.000;Pega\n\
+                     05/11/2026;CINCO;-5.000;\n";
+
+#[test]
+fn c28_the_names_that_mean_nothing_are_listed_by_side() {
+    let mut env = Env::new("c28");
+    let batch = env.stage_csv("nov.csv", "checking", NAMES);
+    let list = |env: &mut Env, batch: &Value| -> Value {
+        let names = env.unknown(batch);
+        let shown = names.iter().map(|n| {
+            json!([
+                n["name"],
+                n["chargeCount"],
+                n["creditCount"],
+                n["suggestedKind"],
+                n["isRemembered"]
+            ])
+        });
+        json!(shown.collect::<Vec<_>>())
+    };
+    assert_eq!(
+        list(&mut env, &batch),
+        json!([
+            ["Súper", 2, 1, "expense", true],
+            ["Pega", 0, 1, "income", true]
+        ])
+    );
+
+    // A format of the household's on an account it doesn't see whole.
+    let me = env.ok("app_bootstrap", json!({}))["me"]["id"].clone();
+    env.account(
+        "own",
+        json!({ "kind": "checking", "scope": "personal", "ownerMemberId": me }),
+    );
+    let mut input = env.stage_input("mia.csv", "own", NAMES.as_bytes(), mapping_of(NAMES));
+    input["profile"]["scope"] = json!("household");
+    let batch = env.ok("import_stage", json!({ "input": input }));
+    assert_eq!(list(&mut env, &batch)[0][4], false);
+}
+
+#[test]
+fn c29_a_name_resolved_once_reaches_its_rows_and_waits_for_commit() {
+    let mut env = Env::new("c29");
+    let batch = env.stage_csv("nov.csv", "checking", NAMES);
+    env.change(&batch, &[3], json!({ "categoryId": pharmacy() }));
+    let sides = |env: &mut Env| -> Value {
+        let names = env.unknown(&batch);
+        let shown = names
+            .iter()
+            .map(|n| json!([n["name"], n["chargeCount"], n["creditCount"]]));
+        json!(shown.collect::<Vec<_>>())
+    };
+    // An income category takes only the credits; the charges stay in the list.
+    let change = env.resolve(&batch, "SÚPER", "both", &salary());
+    assert_eq!(change["changed"], 1);
+    assert_eq!(category_of(&env.row(&batch, 4)), json!([salary(), "file"]));
+    assert_eq!(sides(&mut env), json!([["Súper", 1, 0], ["Pega", 0, 1]]));
+    let change = env.resolve(&batch, "super", "charges", &food());
+    assert_eq!(counts(&change), json!([1, 1]));
+    let rows = env.rows(&batch);
+    assert_eq!(category_of(at(&rows, 2)), json!([food(), "file"]));
+    assert_eq!(category_of(at(&rows, 3)), json!([pharmacy(), "user"]));
+    let stored = "SELECT source_name_key || '|' || applies_to FROM import_name ORDER BY 1";
+    assert_eq!(env.lines(stored), ["super|charges", "super|credits"]);
+    // `both` takes the place of the two.
+    env.resolve(&batch, "super", "both", &food());
+    assert_eq!(env.lines(stored), ["super|both"]);
+    assert_eq!(category_of(&env.row(&batch, 4)), json!([food(), "file"]));
+    // And one side of it can change alone.
+    env.resolve(&batch, "super", "credits", &salary());
+    assert_eq!(env.lines(stored), ["super|charges", "super|credits"]);
+    assert_eq!(category_of(&env.row(&batch, 2)), json!([food(), "file"]));
+    // Not in the format until Commit.
+    assert_eq!(
+        env.lines("SELECT source_name FROM import_category_mapping"),
+        [""; 0].map(str::to_owned)
+    );
+
+    let target = |category: &str| json!({ "type": "category", "categoryId": category });
+    let account = json!({ "type": "account", "accountId": env.accounts["savings"] });
+    for (name, sides, target, field) in [
+        ("Nada", "both", target(&food()), "name"),
+        ("Pega", "both", target(NOBODY), "target.categoryId"),
+        ("super", "charges", target(&salary()), "target.categoryId"),
+        ("Pega", "both", account, "target"),
+    ] {
+        let input = json!({ "batchId": batch["id"], "name": name, "appliesTo": sides,
+                            "target": target });
+        let error = env.refused("import_category_resolve", json!({ "input": input }));
+        assert_eq!(field_of(&error), [field], "{name} {sides}");
+    }
+    // Another account forgets them.
+    let input = json!({ "batchId": batch["id"], "accountId": env.accounts["savings"] });
+    env.ok("import_account_set", json!({ "input": input }));
+    assert_eq!(sides(&mut env), json!([["Súper", 2, 1], ["Pega", 0, 1]]));
+}
+
+/// F27, F29, F30
+#[test]
+fn c30_rules_and_category_changes_reach_the_review() {
+    let mut env = Env::new("c30");
+    let csv = "Fecha;Detalle;Monto;Categoría\n\
+               01/11/2026;ABONO TIENDA;1.000;\n\
+               02/11/2026;UNO;-2.000;Varios\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let row = env.row(&batch, 2);
+    assert_eq!(decision(&row), json!(["pending", "account_missing"]));
+    let rule = json!({ "name": "Tienda", "isEnabled": true, "scope": "household",
+        "reviewId": batch["id"],
+        "conditions": [{ "type": "description", "op": "contains", "text": "tienda" }],
+        "actions": [{ "type": "category", "categoryId": food() }] });
+    env.ok("rule_save", json!({ "input": rule }));
+    assert_eq!(decision(&env.row(&batch, 2)), json!(["create", null]));
+
+    env.resolve(&batch, "Varios", "charges", &pharmacy());
+    let refused = env.refused("category_delete", json!({ "id": pharmacy() }));
+    assert_eq!(field_of(&refused), ["mergeIntoId"]);
+    let merge = json!({ "id": pharmacy(), "mergeIntoId": housing() });
+    env.ok("category_delete", merge);
+    assert_eq!(category_of(&env.row(&batch, 3)), json!([housing(), "file"]));
+    assert_eq!(
+        env.lines("SELECT category_id FROM import_name"),
+        [housing()]
+    );
+    assert_eq!(env.unknown(&batch), Vec::<Value>::new());
+}
+
+/// F49
+#[test]
+fn c39_a_row_matched_while_its_category_was_archived_is_ready_once_it_is_back() {
+    let mut env = Env::new("c39");
+    env.category_rule("abono");
+    let csv = "Fecha;Detalle;Monto\n02/11/2026;ABONO;2.000\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let archive = |is: bool| json!({ "input": { "id": pharmacy(), "archived": is } });
+    env.ok("category_archive", archive(true));
+    let waits = json!(["pending", "account_missing"]);
+    assert_eq!(decision(&env.row(&batch, 2)), waits);
+    env.ok("category_archive", archive(false));
+    assert_eq!(decision(&env.row(&batch, 2)), json!(["create", null]));
+}
+
+/// F23
+#[test]
+fn c38_a_candidate_used_by_another_review_says_so() {
+    let mut env = Env::new("c38");
+    let coffee = env.spend("checking", "2026-11-10", "Cafe imaginario", 5_000);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;CAFE IMAGINARIO;-5.000\n";
+    let first = env.stage_csv("uno.csv", "checking", csv);
+    let merge = json!({ "type": "merge", "entryId": coffee });
+    env.choose(&first, 2, merge.clone());
+    let second = env.stage_csv("dos.csv", "checking", &csv.replace("CAFE", "UN CAFE"));
+    let row = env.row(&second, 2);
+    let used = &row["candidates"][0];
+    assert_eq!(
+        json!([
+            used["entryId"],
+            used["takenByDate"],
+            used["isUsedByEarlierImport"],
+            used["isUsedByAnotherReview"]
+        ]),
+        json!([coffee, null, false, true])
+    );
+    assert_eq!(row["options"], json!(["create", "transfer", "skip"]));
+    let error = env.change_refused(&second, 2, json!({ "choice": merge }));
+    assert_eq!(field_of(&error), ["choice"]);
+}
+
+// ───────────────────────────── edges ─────────────────────────────
+
+#[test]
+fn c31_only_the_rows_of_an_open_review_change() {
+    let mut env = Env::new("c31");
+    let batch = env.stage_csv("nov.csv", "checking", NAMES);
+    let other = env.stage_csv("otro.csv", "savings", SMALL);
+    let split = env.household();
+    let target = json!({ "type": "category", "categoryId": food() });
+    let calls = |id: &Value, rows: Value| {
+        [
+            (
+                "import_rows_update",
+                json!({ "input": { "batchId": id, "rows": rows, "patch": { "memo": "x" } } }),
+            ),
+            (
+                "import_rows_share",
+                json!({ "input": { "batchId": id, "rows": rows, "split": split } }),
+            ),
+        ]
+    };
+    let names = |id: &Value| {
+        let input = json!({ "batchId": id, "name": "Pega", "appliesTo": "both", "target": target });
+        [
+            ("import_unknown_categories", json!({ "id": id })),
+            ("import_category_resolve", json!({ "input": input })),
+        ]
+    };
+    // One of them is of another review, or of none.
+    let own = env.row(&batch, 2)["id"].clone();
+    for stranger in [env.row(&other, 2)["id"].clone(), json!(NOBODY)] {
+        let rows = json!({ "type": "ids", "ids": [own, stranger] });
+        for (command, args) in calls(&batch["id"], rows) {
+            let error = env.refused(command, args);
+            assert_eq!(error.code, ErrorCode::NotFound, "{command}");
+        }
+    }
+    let gone = env.stage_csv("fuera.csv", "savings", &SMALL.replace("990", "991"));
+    env.ok("import_discard", json!({ "id": gone["id"] }));
+    env.commit(&batch, &BTreeMap::new());
+    let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+    for id in [&batch["id"], &gone["id"], &json!(NOBODY)] {
+        for (command, args) in calls(id, every.clone()).into_iter().chain(names(id)) {
+            let error = env.refused(command, args);
+            assert_eq!(error.code, ErrorCode::NotFound, "{command}");
+        }
+    }
+}
+
+#[test]
+fn c34_a_discarded_review_leaves_no_text_in_the_database_file() {
+    let mut env = Env::new("c34");
+    let mut csv = "Fecha;Detalle;Monto;Categoría\n".to_owned();
+    for i in 0..400 {
+        csv += &format!(
+            "01/11/2026;SECRETOUNO {i} {};-{i}1;RUBROUNO\n",
+            "x".repeat(200)
+        );
+    }
+    let batch = env.stage_csv("reservadouno.csv", "checking", &csv);
+    env.change(
+        &batch,
+        &[2, 3],
+        json!({ "memo": "NOTAUNO", "description": "TEXTOUNO" }),
+    );
+    env.resolve(&batch, "RUBROUNO", "charges", &food());
+    let holds = |env: &Env, word: &str| {
+        let files = ["mrkrabs.sqlite", "mrkrabs.sqlite-wal"].map(|f| env.dir.join(f));
+        files.iter().any(|f| {
+            let bytes = std::fs::read(f).unwrap_or_default();
+            bytes.windows(word.len()).any(|w| w == word.as_bytes())
+        })
+    };
+    let words = ["SECRETOUNO", "RUBROUNO", "NOTAUNO", "TEXTOUNO", "rubrouno"];
+    for word in words {
+        assert!(holds(&env, word), "{word} was never there");
+    }
+    // A format of another name: this one is the review's file's.
+    env.sql("UPDATE import_profile SET name = 'banco'");
+    env.ok("import_discard", json!({ "id": batch["id"] }));
+    for word in words {
+        assert!(!holds(&env, word), "{word} is still there");
+    }
+}

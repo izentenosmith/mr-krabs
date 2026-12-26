@@ -18,6 +18,9 @@ use mrk_store::Store;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
+#[path = "m5_staging_acceptance/edits.rs"]
+mod edits;
+
 const CHECKING: &str = "month-checking-csv";
 const SAVINGS: &str = "month-savings-csv";
 const CARD: &str = "month-card-xlsx";
