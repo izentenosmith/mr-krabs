@@ -2,6 +2,7 @@
 //! all the others.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::RangeInclusive;
 
 use mrk_money::{CurrencyCode, Money};
 
@@ -17,6 +18,9 @@ type Days = Vec<(i64, usize)>;
 /// By amount and then account, so that the line's own account is passed over at once.
 type Sides<'a> = HashMap<(CurrencyCode, i64), BTreeMap<&'a str, Days>>;
 
+/// `(amount, day, position)`, sorted.
+type ByAmount = BTreeSet<(i64, i64, usize)>;
+
 pub(super) struct Index<'a> {
     recorded: Sides<'a>,
     /// Those of `recorded` that a line may also be more than 2 days after.
@@ -26,9 +30,9 @@ pub(super) struct Index<'a> {
     /// The most days any of them stays open.
     longest: i64,
     convertible: Sides<'a>,
-    /// Expenses recorded as one that no earlier import of this kind of file used: by account,
-    /// currency, day and amount, with their position.
-    whole: BTreeSet<(FileKind, &'a str, CurrencyCode, i64, i64, usize)>,
+    /// Expenses recorded as one that no earlier import of this kind of file used, by account and
+    /// currency: their amount, day and position.
+    whole: HashMap<(Option<FileKind>, &'a str, CurrencyCode), ByAmount>,
     staged: Sides<'a>,
     /// The rows that hold another one, by its id.
     paired: HashMap<&'a str, Sides<'a>>,
@@ -45,7 +49,7 @@ impl<'a> Index<'a> {
         let is_usable = |id: &str| accounts.get(id).is_some_and(|a| !a.is_app_owned);
         let (mut recorded, mut late) = (Sides::new(), Sides::new());
         let (mut convertible, mut staged) = (Sides::new(), Sides::new());
-        let mut whole = BTreeSet::new();
+        let mut whole: HashMap<_, ByAmount> = HashMap::new();
         let mut paired: HashMap<&str, Sides<'a>> = HashMap::new();
         let last_days: Vec<i64> = entries.iter().map(|e| e.last_day()).collect();
         let open = |i: usize, e: &RecordedEntry| last_days[i] - e.date.day_number();
@@ -73,11 +77,14 @@ impl<'a> Index<'a> {
                 add(&mut convertible, &s.account_id, s.amount, e.date, i);
                 if e.entry_type == EntryType::Regular && s.amount.minor < 0 {
                     let day = e.date.day_number();
-                    for kind in [FileKind::Statement, FileKind::Workbook] {
-                        if !s.is_used_by(kind) {
-                            let Money { minor, currency } = s.amount;
-                            whole.insert((kind, s.account_id.as_str(), currency, day, minor, i));
-                        }
+                    let Money { minor, currency } = s.amount;
+                    let free = [FileKind::Statement, FileKind::Workbook].map(Some);
+                    let free = free
+                        .into_iter()
+                        .filter(|kind| !kind.is_some_and(|k| s.is_used_by(k)));
+                    for kind in free.chain([None]) {
+                        let of_account = whole.entry((kind, s.account_id.as_str(), currency));
+                        of_account.or_default().insert((minor, day, i));
                     }
                 }
             }
@@ -136,25 +143,42 @@ impl<'a> Index<'a> {
         opposite(&self.convertible, l)
     }
 
-    /// The expenses of the line's account that `total` cuotas like it add up to, but for the
-    /// rounding of each one, nearest first. No more than a row can keep are read.
-    pub(super) fn whole(&self, l: &Line, total: u8) -> Vec<usize> {
-        let cuotas = i64::from(total);
-        let Some(amount) = l.amount.minor.checked_mul(cuotas) else {
+    /// The expenses of the line's account that may be the whole purchase it is a cuota of,
+    /// nearest first. No more than a row can keep are read.
+    pub(super) fn whole(&self, l: &Line, cuota: (u8, u8)) -> Vec<usize> {
+        // What an earlier file brought is not what this first cuota is, but it does count a later
+        // one's purchase already.
+        let free_of = (cuota.0 == 1).then(|| l.file_kind());
+        let key = (free_of, l.account_id.as_str(), l.amount.currency);
+        let (Some(purchase), Some(whole)) = (l.whole_expense(cuota), self.whole.get(&key)) else {
             return Vec::new();
         };
-        let (least, most) = (amount.saturating_sub(cuotas), amount.saturating_add(cuotas));
-        let (kind, account, currency) = (l.file_kind(), l.account_id.as_str(), l.amount.currency);
-        let on = |day| {
-            let from = (kind, account, currency, day, least, 0);
-            self.whole
-                .range(from..=(kind, account, currency, day, most, usize::MAX))
-        };
-        let mut nearest: Vec<(i64, usize)> = offsets(DUPLICATE_DAYS)
-            .flat_map(|d| on(l.date.day_number() + d).map(move |(.., e)| (d.abs(), *e)))
-            .take(MAX_CANDIDATES)
-            .collect();
-        nearest.sort_unstable();
+        let (first, day) = (purchase.from.day_number(), l.date.day_number());
+        let mut nearest: Vec<(i64, usize)> = Vec::new();
+        for minor in purchase.amounts {
+            let on = |days: RangeInclusive<i64>| {
+                whole
+                    .range((minor, *days.start(), 0)..=(minor, *days.end(), usize::MAX))
+                    .map(|(_, d, e)| ((d - day).abs(), *e))
+            };
+            // Each side comes nearest first, and nothing farther than a full list can enter it.
+            let farthest = nearest
+                .get(MAX_CANDIDATES - 1)
+                .map_or(i64::MAX, |(d, _)| *d);
+            if farthest == 0 {
+                break;
+            }
+            let enters = |(d, _): &(i64, usize)| *d < farthest;
+            let after = on(day + 1..=day + DUPLICATE_DAYS).take_while(enters);
+            let before = on(first..=day).rev().take_while(enters);
+            nearest.extend(
+                after
+                    .take(MAX_CANDIDATES)
+                    .chain(before.take(MAX_CANDIDATES)),
+            );
+            nearest.sort_unstable();
+            nearest.truncate(MAX_CANDIDATES);
+        }
         nearest.into_iter().map(|(_, e)| e).collect()
     }
 
@@ -253,6 +277,21 @@ fn opposite(sides: &Sides<'_>, l: &Line) -> Vec<usize> {
     all.into_iter().map(|(_, i)| i).collect()
 }
 
+/// The same day `months` before, or the last one of a shorter month.
+pub(super) fn months_before(date: Date, months: u8) -> Option<Date> {
+    let month = date.year() * 12 + i64::from(date.month()) - 1 - i64::from(months);
+    let first = Date::new(
+        month.div_euclid(12),
+        u32::try_from(month.rem_euclid(12)).ok()? + 1,
+        1,
+    )?;
+    Date::new(
+        first.year(),
+        first.month(),
+        date.day().min(first.month_len()),
+    )
+}
+
 /// Days from a date, nearest first.
 fn offsets(within: i64) -> impl Iterator<Item = i64> {
     (0..=within).flat_map(|d| if d == 0 { vec![0] } else { vec![-d, d] })
@@ -320,7 +359,7 @@ impl<'a> Choices<'a> {
                 Some(Held::Row(row)) => choices.rows.entry(row).or_default(),
                 Some(Held::Installment(id)) => choices.installments.entry(id).or_default(),
                 Some(Held::Recurring(id)) => choices.rules.entry(id).or_default(),
-                Some(Held::Nothing | Held::Omitted) | None => continue,
+                Some(Held::Nothing | Held::Omitted | Held::Undecided) | None => continue,
             };
             if holders.len() < 2 {
                 holders.push(&l.row_id);

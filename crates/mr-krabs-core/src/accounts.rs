@@ -125,6 +125,15 @@ impl App {
                     "the account has a review in its currency",
                 ));
             }
+            // Its lines were prepared as a card's, or as another account's (N-547).
+            if row.kind != existing.kind && self.has_open_review(&id)? {
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    "kind",
+                    "lockedByPostings",
+                    "the account has a review open",
+                ));
+            }
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
             let opening_changed = opening != stored.as_ref().and_then(StoredOpening::live);
             if (currency_changed || opening_changed)
@@ -475,6 +484,7 @@ fn account_from_input(
         due_day: None,
         linked_account_id: None,
         system_role: existing.and_then(|a| a.system_role.clone()),
+        usual_split_json: existing.and_then(|a| a.usual_split_json.clone()),
     };
     if let Some(o) = &opening {
         // Expanding checks the date and the legs before anything is written.

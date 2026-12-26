@@ -87,8 +87,10 @@ impl App {
                         ..row
                     })?;
                 }
-                Ok(())
-            })
+                Ok::<_, ApiError>(())
+            })?;
+            // A suggested category doesn't count for matching, so nothing is matched again.
+            Ok(())
         })
     }
 

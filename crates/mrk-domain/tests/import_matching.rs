@@ -59,6 +59,7 @@ fn line(account: &str, row: i64, date: u32, text: &str, amount: i64) -> Line {
         installment: None,
         has_category: false,
         is_savings: false,
+        is_flipped: false,
         seen: None,
         held: None,
     }
@@ -763,6 +764,86 @@ fn ac15_a_cuota_of_an_unknown_purchase_proposes_it_or_asks() {
 }
 
 #[test]
+fn a_line_whose_sign_was_turned_keeps_the_file_s_identity_and_asks_who_paid() {
+    let file = line(CARD, 1, 25, "PAGO TC", -9_000);
+    let turned = Line {
+        amount: clp(9_000),
+        is_flipped: true,
+        has_category: true,
+        ..file.clone()
+    };
+    assert_eq!(
+        line_identities(&[file]),
+        line_identities(std::slice::from_ref(&turned))
+    );
+    // Its category doesn't say that it is a refund (N-541).
+    let asks = Some(Proposal::Pending(Pending::AccountMissing));
+    assert_eq!(only(turned, vec![]).proposal, asks);
+}
+
+#[test]
+fn a_line_that_was_brought_back_waits_with_its_matches_and_can_be_the_other_side() {
+    let back = Line {
+        seen: Some(Seen::Imported),
+        held: Some(Held::Undecided),
+        ..line(CHECKING, 1, 25, "TRASPASO", -9_000)
+    };
+    let other = line(SAVINGS, 1, 25, "ABONO", 9_000);
+    let entry = entry("e", CHECKING, 25, "Traspaso", -9_000);
+    let all = run(vec![back.clone(), other.clone()], vec![entry]);
+    let m = &all[&back.row_id];
+    assert_eq!(m.proposal, None);
+    let targets: Vec<&MatchTarget> = m.candidates.iter().map(|c| &c.target).collect();
+    let (entry_id, row_id) = ("e".to_owned(), other.row_id.clone());
+    assert_eq!(
+        targets,
+        [
+            &MatchTarget::Duplicate { entry_id },
+            &MatchTarget::StagedRow { row_id }
+        ]
+    );
+    let theirs = &all[&other.row_id];
+    assert_eq!(
+        theirs.proposal,
+        Some(Proposal::Pending(Pending::ChooseMatch))
+    );
+    let row_id = back.row_id;
+    let side = theirs.candidates.iter().find(|c| {
+        c.target
+            == MatchTarget::StagedRow {
+                row_id: row_id.clone(),
+            }
+    });
+    assert_eq!(side.expect("the other side").taken, None);
+}
+
+/// DEC-549.
+#[test]
+fn a_card_charge_that_reads_like_the_card_s_payment_asks_which_it_is() {
+    let proposal = |l: Line| only(l, vec![]).proposal;
+    let charge = |account, text| line(account, 1, 25, text, -9_000);
+    let asks = Some(Proposal::Pending(Pending::MaybePayment));
+    let new = Some(Proposal::Create {
+        recurring_rule_id: None,
+    });
+    for text in ["Su  pago - GRACIAS", "PAGO TC", "Payment. Thank you!"] {
+        assert_eq!(proposal(charge(CARD, text)), asks, "{text}");
+        assert_eq!(proposal(charge(CHECKING, text)), new, "{text}");
+    }
+    for text in ["PAGO NETFLIX", "REPAGO TC", "PAGO TCX", "THANK YOU"] {
+        assert_eq!(proposal(charge(CARD, text)), new, "{text}");
+    }
+    let single = Line {
+        installment: Some((1, 1)),
+        ..charge(CARD, "PAGO TC")
+    };
+    assert_eq!(proposal(single), new);
+    let recorded = vec![entry("e", CARD, 25, "Pago TC", -9_000)];
+    let m = only(charge(CARD, "PAGO TC"), recorded);
+    assert_eq!(m.proposal, merge("e"));
+}
+
+#[test]
 fn ac17_a_card_credit_with_no_match_asks_who_paid_unless_it_has_a_category() {
     let credit = |account, has_category| Line {
         has_category,
@@ -1208,22 +1289,26 @@ fn ac23_a_file_of_identical_lines_costs_about_as_much_as_any_other() {
     let (hostile, out) = time(&spread);
     assert!(out.iter().all(|m| m.candidates.len() == 20));
     assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
-    // First cuotas of 72, each with thousands of expenses that could be its purchase.
+    // Cuotas of 72, the first or a late one, each with thousands of expenses that could be its purchase.
     let mut cuotas = build(true, false);
     for l in &mut cuotas.lines {
         (l.account_id, l.amount) = (CARD.into(), clp(-5_000));
-        l.installment = Some((1, 72));
     }
     for (i, e) in (0..).zip(&mut cuotas.entries) {
         e.date = day(8 + u32::try_from(i % 5).unwrap());
         e.sides[0] = side(CARD, -360_072 + i % 145);
     }
-    let (hostile, out) = time(&cuotas);
-    assert!(
-        out.iter()
-            .all(|m| m.candidates.len() == 20 && m.proposal == choose())
-    );
-    assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    for number in [1, 71] {
+        for l in &mut cuotas.lines {
+            l.installment = Some((number, 72));
+        }
+        let (hostile, out) = time(&cuotas);
+        assert!(
+            out.iter()
+                .all(|m| m.candidates.len() == 20 && m.proposal == choose())
+        );
+        assert!(hostile < ordinary * 30, "{hostile:?} against {ordinary:?}");
+    }
 }
 
 #[test]
@@ -2854,7 +2939,6 @@ fn x532_any_other_expense_leaves_the_first_cuota_as_a_new_purchase() {
         };
         targets(&only(l, vec![by_hand("e", 90_000)]))
     };
-    assert_eq!(as_is(Some((2, 3)), -30_000, false), []);
     assert_eq!(as_is(Some((1, 1)), -30_000, false), []);
     assert_eq!(as_is(None, -30_000, false), []);
     assert_eq!(as_is(Some((1, 3)), 30_000, false), []);
@@ -3120,4 +3204,76 @@ fn f91_a_transfer_told_by_a_bank_and_a_workbook_is_joined_by_all_its_rows() {
     for m in run(lines, t).values() {
         assert_eq!(m.proposal, merge("t"), "{}", m.row_id);
     }
+}
+
+#[test]
+fn x544_a_later_cuota_names_the_expense_that_an_earlier_file_brought() {
+    let mut e = by_hand("e", 90_000);
+    e.sides[0].used_by = by(FileKind::Statement, 5);
+    let line = |number| Line {
+        installment: Some((number, 3)),
+        ..first_cuota(1, 5)
+    };
+    let m = only(line(2), vec![e.clone()]);
+    assert_eq!((targets(&m), m.proposal), (vec![whole("e")], choose()));
+    // The first one is what the file now says of that purchase (DEC-529).
+    assert_eq!(targets(&only(line(1), vec![e])), []);
+}
+
+/// DEC-550: a later cuota names the expense too, as far back as months it has.
+#[test]
+fn x544_a_later_cuota_of_a_purchase_recorded_by_hand_is_left_to_the_user() {
+    let cuota = |number| Line {
+        installment: Some((number, 3)),
+        ..first_cuota(1, 5)
+    };
+    let bought = |year, month, day| {
+        let mut e = by_hand("e", 90_000);
+        e.date = Date::new(year, month, day).unwrap();
+        vec![e]
+    };
+    // The file may give the day of the purchase or the cuota's own.
+    for (number, (year, month, day)) in [
+        (2, (2026, 11, 7)),
+        (2, (2026, 11, 5)),
+        (2, (2026, 10, 5)),
+        (2, (2026, 9, 5)),
+        (3, (2026, 8, 5)),
+    ] {
+        let m = only(cuota(number), bought(year, month, day));
+        assert_eq!(targets(&m), [whole("e")], "{number}: {year}-{month}-{day}");
+        assert_eq!(m.proposal, choose());
+    }
+    let waits = Some(Proposal::Pending(Pending::ChooseInstallment));
+    for (number, (year, month, day)) in [
+        (2, (2026, 11, 8)),
+        (2, (2026, 9, 4)),
+        (3, (2026, 8, 4)),
+        (2, (2025, 11, 5)),
+    ] {
+        let m = only(cuota(number), bought(year, month, day));
+        assert_eq!((targets(&m), m.proposal), (vec![], waits.clone()), "{day}");
+    }
+    // Back into a shorter month of another year.
+    let in_january = |e| {
+        let l = Line {
+            date: Date::new(2027, 1, 31).unwrap(),
+            ..cuota(2)
+        };
+        targets(&only(l, e))
+    };
+    assert_eq!(in_january(bought(2026, 11, 30)), [whole("e")]);
+    assert_eq!(in_january(bought(2026, 11, 29)), []);
+    // All the cuotas, not the ones that are left.
+    let left = only(cuota(2), vec![by_hand("e", 60_000)]);
+    assert_eq!((targets(&left), left.proposal), (vec![], waits));
+    // The nearest ones, when there are more than a row keeps.
+    let many = (0..30).map(|n| {
+        let mut e = by_hand(&format!("e{n:02}"), 90_000 - n % 3);
+        e.date = day(5).add_days(n - 29).unwrap();
+        e
+    });
+    let m = only(cuota(2), many.collect());
+    let nearest: Vec<_> = (10..30).rev().map(|n| whole(&format!("e{n}"))).collect();
+    assert_eq!(targets(&m), nearest);
 }

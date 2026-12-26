@@ -1,6 +1,8 @@
 //! What matching reads and what it answers. Types that hold a file's text or an amount have no
 //! `Debug`: neither may reach a log (DEC-504).
 
+use std::ops::RangeInclusive;
+
 use std::collections::BTreeMap;
 
 use mrk_money::{CurrencyCode, Money};
@@ -20,6 +22,8 @@ pub struct Line {
     pub date: Date,
     /// Signed: a charge is negative.
     pub amount: Money,
+    /// The user turned the sign that the file gives it.
+    pub is_flipped: bool,
     /// The file's text.
     pub text: String,
     /// A workbook row's.
@@ -34,6 +38,13 @@ pub struct Line {
     pub seen: Option<Seen>,
     /// Set once the user decided the row.
     pub held: Option<Held>,
+}
+
+/// The purchase that a line is a cuota of, when it was recorded as one expense.
+pub struct WholeExpense {
+    pub from: Date,
+    /// `total` cuotas like the line, but for the rounding of each one.
+    pub amounts: RangeInclusive<i64>,
 }
 
 /// A label of the workbook: one name can be in two parts of a sheet (DEC-511).
@@ -66,6 +77,8 @@ pub enum Held {
     Omitted,
     /// The user said that it is new.
     Nothing,
+    /// The user brought back a line that the app had left out, and hasn't said what it is.
+    Undecided,
     Entry(String),
     Row(String),
     Installment(String),
@@ -213,8 +226,8 @@ pub enum MatchTarget {
     Convertible {
         entry_id: String,
     },
-    /// An expense that may be the whole purchase of which the line is the first cuota
-    /// (DEC-529). It is only shown.
+    /// An expense that may be the whole purchase of which the line is a cuota (DEC-529,
+    /// DEC-550). It is only shown.
     WholePurchase {
         entry_id: String,
     },
@@ -282,6 +295,8 @@ pub enum Pending {
     ChooseMatch,
     AccountMissing,
     ChooseInstallment,
+    /// A charge on a card that may be its payment (DEC-549).
+    MaybePayment,
 }
 
 /// What became of the same line in an earlier import that was not undone.

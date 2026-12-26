@@ -468,6 +468,7 @@ movimiento nuevo"; they are drawn here to place them.
 | A cuota of a recorded purchase | "Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada." |
 | Cuota 1 of an unknown purchase | "Crear la compra en {total} cuotas" |
 | Cuota 1 of a purchase recorded by hand as one expense | **none chosen**, and any other match stays listed: "Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces." *(DEC-529, DEC-544)* |
+| A later cuota of a purchase recorded as one expense, by hand or by an earlier import | **none chosen**, with the options of the line below, and any other match stays listed: "Parece la cuota {n} de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas las cuotas que faltan, se contarán dos veces." It asks again each month. *(DEC-550)* |
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
@@ -487,7 +488,7 @@ movimiento nuevo"; they are drawn here to place them.
     pays another item, the item's split goes if the user did not touch it, and "Compartido" with it; the user's stays, under the rules below.
     After "Dejar de compartir" the row stays unshared, also when that choice comes back.
   - Commit records the split the review has, also when the item's own changed in Recurrentes meanwhile.
-  - After a correction the item's split is taken again. It counts as lost only when the user had set or removed it and the row ends otherwise. From then on it is the item's again.
+  - After a correction the item's split is taken again. It counts as lost only when the user had set another and the row ends otherwise. From then on it is the item's again. One the user removed stays removed *(Q-m5-nexus-1)*.
 - "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
   (`pages/transactions.md`) and "Guardar" / "Cancelar"; a shared row adds "Dejar de compartir".
 - **One row** (also a selection of one), titled "Compartir fila": the editor as specified there, with the row's account and amount.
@@ -503,7 +504,13 @@ movimiento nuevo"; they are drawn here to place them.
 - **Who paid** each one is its account's owner. With rows of both members' accounts the editor shows "Pagó" as "Según la cuenta de
   cada fila" and lists the members in the household's order. It opens on "Partes iguales" with both members, whatever the rows had.
   "Dejar de compartir" shows when any selected row is shared.
-- **Changing what to do with a row never loses a split the user set, nor brings back one they removed; only a correction does, and says so.** While the row can't use it (for example omitted, merged, a transfer, or a purchase in
+- **Usual split** *(DEC-550)*: the dialog has the tick "Usar siempre para {cuenta}", on when the batch's `hasUsualSplit` is true.
+  Saved with it on (`isUsual: true`), the account's next imports arrive shared like this; turned off (`false`), they arrive as
+  before. It is sent only when the user changed the tick, or changed the split with it on. It can't be on with "Montos fijos",
+  with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
+- When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
+  Each row is changed like any other.
+- **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(Q-m5-nexus-1)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una
@@ -796,6 +803,7 @@ Strings already given in both languages above are not repeated.
 | known cuota | Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada. | Already recorded: {purchase}, installment {n} of {total}. Nothing is written. |
 | do purchase | Crear la compra en {total} cuotas | Create the purchase in {total} installments |
 | purchase by hand | Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces. | This looks like the first installment of "{description}" ({amount}, {date}), which you already recorded as a single expense. If you create the purchase, it will count twice. |
+| later cuota by hand | Parece la cuota {n} de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas las cuotas que faltan, se contarán dos veces. | This looks like installment {n} of "{description}" ({amount}, {date}), which you already recorded as a single expense. If you create the remaining installments, they will count twice. |
 | do rest | Crear las {n} cuotas que faltan | Create the {n} remaining installments |
 | rest hint | En Mr Krabs se cuentan desde la 1: «1 de {n}». | In Mr Krabs they count from 1: “1 of {n}”. |
 | writes nothing | No se escribe nada. | Nothing is written. |
@@ -805,6 +813,8 @@ Strings already given in both languages above are not repeated.
 | cash price | Precio al contado | Cash price |
 | interest category | Categoría de intereses | Interest category |
 | stop sharing | Dejar de compartir | Stop sharing |
+| usual split | Usar siempre para {cuenta} | Always use for {account} |
+| arrived shared | Las compras de {cuenta} llegan compartidas. Revisa las que no lo son. | Purchases on {account} arrive shared. Check the ones that aren't. |
 | fixed disabled | Para varias filas usa partes iguales o porcentaje. | For several rows use equal parts or a percentage. |
 | split each | Cada movimiento se reparte por separado. | Each transaction is split on its own. |
 | shared toast | Compartidos {n}. {m} quedaron igual: solo se comparten gastos nuevos de una cuenta personal. | {n} shared. {m} left as they were: only new expenses from a personal account can be shared. |

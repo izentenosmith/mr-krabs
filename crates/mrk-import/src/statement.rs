@@ -15,6 +15,8 @@ use mrk_money::{Currency, Money};
 
 use grid::Grid;
 
+pub use cells::installment;
+
 mod cells;
 mod csv;
 mod grid;

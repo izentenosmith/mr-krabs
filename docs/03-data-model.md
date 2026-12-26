@@ -1,6 +1,6 @@
 # 03 · Data Model
 
-The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0007_import_review.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v7) and the Rust domain types that sit on top.
+The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0008_usual_split.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v8) and the Rust domain types that sit on top.
 
 ## Principles
 
@@ -214,6 +214,10 @@ already held these tables; M3 added one column (`account.system_role`, migration
   shares (A: 5 000 of 10 000 → `cat:Streaming` 5 000); the "Por cobrar" leg is an account leg and
   never scaled. In Household and Combined the category legs count in full (10 000); the friend's
   5 000 is a receivable, never spending *(approved, DEC-219)*.
+- **Usual split** (`account.usual_split_json`, REQ-511, DEC-550). How the purchases imported into a
+  personal account arrive shared: the mode and each person's part, as typed. NULL: unshared. It is
+  one column, so a merge takes one Mac's split whole and never a part of each. Core checks it again
+  at every import, and shares nothing when it no longer holds.
 - **Reimbursement.** "Registrar reembolso" posts `checking +x` · `Por cobrar −x` and closes **whole
   shares** of one participant and one currency by setting their `entry_share.settled_entry_id` to
   the reimbursement. `settled_entry_id` is used **for external shares only**. Deleting a
@@ -255,7 +259,7 @@ already held these tables; M3 added one column (`account.system_role`, migration
 
 ## Import and rules (M5)
 
-Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504).
+Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
 
 | Table | | Holds |
 |---|---|---|
@@ -263,7 +267,7 @@ Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `imp
 | `import_profile` | synced by scope | How to read a file: `mapping_json` holds the column mapping and the titles that recognise it. An `.xls` format has `xlsx` in `format` and its own in `mapping_json` |
 | `import_category_mapping` | synced with its profile | A name in the file → a category, or an account for a workbook savings label. `applies_to` says for which rows: `charges`, `credits` or `both`. A workbook's name also carries its part of the sheet (`income`, `expense` or `savings`; none for a statement's) and always applies to `both`. One live row per format, name, part and side, and `both` never beside another (N-511, DEC-511). Written at Commit, by the account the import has then; a discarded review leaves none. A `household` profile takes no name from an import whose account (for a workbook, the label's account or its savings account) is not `shared_full` |
 | `import_batch` | synced from Commit on, by its own account and those it wrote to ([docs/05](05-sync.md#visibility-filtering)) | One import: file name and hash, period, counts (new, merged, skipped and budgets), when it was committed and undone. Under review or discarded, it is not in the change log |
-| `import_batch_local` | local | What only the importing Mac knows: the workbook's year and budget scope, whether its rows were matched and its review opened (`is_prepared`), whether the user has chosen anything in the review (`has_choices`), and the HLC at Commit; a transaction stamped after it was edited since. No row means the import was made elsewhere and cannot be undone here |
+| `import_batch_local` | local | What only the importing Mac knows: the workbook's year and budget scope, whether its rows were matched and its review opened (`is_prepared`), whether the user has chosen anything in the review (`has_choices`), the usual split its purchases arrived with (`arrived_split_json`), and the HLC at Commit; a transaction stamped after it was edited since. No row means the import was made elsewhere and cannot be undone here |
 | `import_row`, `import_row_share` | local | The staged rows, each with its decision, and their splits. A row keeps the category text the file had (`source_category`) while under review, and the description the user typed apart from the file's (`edited_description`). `is_share_edited` says that the user set or removed its split (N-516), `seen_before` what an earlier import did with the line, `is_set_aside` that the reader took it for no movement (DEC-519), and `is_flipped` that the user turned its sign. Commit clears their text and keeps a hash of the line, its day, the decision and the links, which is how a line already imported is recognised. A line that was omitted does not count as imported, nor one whose transaction no longer exists or whose import was undone |
 | `import_row_candidate` | local | Possible matches with their score and kind: duplicate, recorded transfer, convertible transaction, one that can't be converted (with its reason), whole purchase, staged row, installment, recurring item. Each says whether another row or an earlier import already uses it |
 | `import_name` | local | What a review took each category name of its file to mean, and for which side. The format learns them only at Commit (DEC-509) |

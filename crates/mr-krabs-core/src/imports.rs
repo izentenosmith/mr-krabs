@@ -332,41 +332,33 @@ impl App {
     /// Changes rows of a review.
     pub fn import_rows_update(
         &mut self,
-        _input: ImportRowsUpdateInput,
+        input: ImportRowsUpdateInput,
     ) -> Result<ImportRowsChangeDto, ApiError> {
-        command("import_rows_update", || {
-            Err(ApiError::not_implemented("import_rows_update"))
-        })
+        command("import_rows_update", || self.update_rows(&input))
     }
 
     /// Shares rows of a review, or stops sharing them.
     pub fn import_rows_share(
         &mut self,
-        _input: ImportRowsShareInput,
+        input: ImportRowsShareInput,
     ) -> Result<ImportRowsChangeDto, ApiError> {
-        command("import_rows_share", || {
-            Err(ApiError::not_implemented("import_rows_share"))
-        })
+        command("import_rows_share", || self.share_rows(&input))
     }
 
     /// The file's category names that mean nothing yet.
     pub fn import_unknown_categories(
         &self,
-        _id: String,
+        id: String,
     ) -> Result<Vec<UnknownCategoryDto>, ApiError> {
-        command("import_unknown_categories", || {
-            Err(ApiError::not_implemented("import_unknown_categories"))
-        })
+        command("import_unknown_categories", || self.unknown_categories(&id))
     }
 
     /// Says what one of the file's names means, and remembers it.
     pub fn import_category_resolve(
         &mut self,
-        _input: ImportCategoryResolveInput,
+        input: ImportCategoryResolveInput,
     ) -> Result<ImportRowsChangeDto, ApiError> {
-        command("import_category_resolve", || {
-            Err(ApiError::not_implemented("import_category_resolve"))
-        })
+        command("import_category_resolve", || self.resolve_category(&input))
     }
 
     /// Discards a review.
