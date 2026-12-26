@@ -379,9 +379,15 @@ fn c20_a_line_of_a_purchase_in_cuotas_has_its_own_options() {
     env.change(&batch, &[3], json!({ "cashPrice": "" }));
     let row = env.row(&batch, 3);
     assert_eq!(
-        json!([row["cashPrice"]["minor"], row["hasInterest"]]),
-        json!(["100000", false])
+        json!([
+            row["cashPrice"]["minor"],
+            row["hasInterest"],
+            row["interestCategoryId"]
+        ]),
+        json!(["100000", false, null])
     );
+    let zero = env.change_refused(&batch, 3, json!({ "cashPrice": "0" }));
+    assert_eq!(field_of(&zero), ["cashPrice"]);
 }
 
 #[test]
@@ -420,9 +426,67 @@ fn c20_two_rows_changed_at_once_never_take_the_same_transaction() {
 }
 
 #[test]
+fn c20_a_transaction_already_taken_is_refused_while_another_is_free() {
+    let mut env = Env::new("c20-taken");
+    let one = env.spend("checking", "2026-11-10", "Cafe", 5_000);
+    let two = env.spend("checking", "2026-11-10", "Cafe", 5_000);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;CAFE UNO;-5.000\n10/11/2026;CAFE DOS;-5.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let merge = |id: &str| json!({ "type": "merge", "entryId": id });
+    env.choose(&batch, 2, merge(&one));
+    let row = env.row(&batch, 3);
+    let options = json!(["create", "merge", "transfer", "skip"]);
+    assert_eq!(row["options"], options);
+    let error = env.change_refused(&batch, 3, json!({ "choice": merge(&one) }));
+    assert_eq!(field_of(&error), ["choice.entryId"]);
+    let row = env.choose(&batch, 3, merge(&two));
+    assert_eq!(row["matchedEntryId"], json!(two));
+}
+
+#[test]
+fn c20_a_transfer_needs_an_account_that_fits() {
+    let mut env = Env::new("c20-transfer");
+    let dollars = json!({ "name": "Dólares", "kind": "savings", "currency": "USD" });
+    let dollars = env.ok("account_create", json!({ "input": dollars }))["id"].clone();
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;TRASPASO;-10.000\n";
+    let from = env.stage_csv("cuenta.csv", "checking", csv);
+    let error = env.change_refused(
+        &from,
+        2,
+        json!({ "choice": { "type": "transfer", "accountId": dollars } }),
+    );
+    assert_eq!(error.code, ErrorCode::CurrencyMismatch);
+    assert_eq!(field_of(&error), ["choice.accountId"]);
+
+    let to = env.stage_csv("ahorro.csv", "savings", &csv.replace('-', ""));
+    let other = env.row(&to, 2)["id"].clone();
+    let wrong = json!({ "type": "transfer", "accountId": env.accounts["card"], "rowId": other });
+    let error = env.change_refused(&from, 2, json!({ "choice": wrong }));
+    assert_eq!(field_of(&error), ["choice.accountId"]);
+}
+
+#[test]
+fn c20_a_cuota_is_a_transfer_only_with_its_other_side() {
+    let mut env = Env::new("c20-side");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;ABONO;10.000\n";
+    let to = env.stage_csv("cuenta.csv", "checking", csv);
+    let csv = "Fecha;Detalle;Monto;Cuota\n10/11/2026;TELEVISOR;-10.000;02/03\n";
+    let from = env.stage_csv("tarjeta.csv", "card", csv);
+    let options = ["transfer", "installment_rest", "in_opening_balance", "skip"];
+    assert_eq!(env.row(&from, 2)["options"], json!(options));
+    let mut choice = json!({ "type": "transfer", "accountId": env.accounts["checking"] });
+    let error = env.change_refused(&from, 2, json!({ "choice": choice }));
+    assert_eq!(field_of(&error), ["choice.rowId"]);
+    choice["rowId"] = env.row(&to, 2)["id"].clone();
+    let row = env.choose(&from, 2, choice);
+    assert_eq!(decision(&row), json!(["transfer", null]));
+}
+
+#[test]
 fn c20_a_line_set_aside_can_be_brought_back_and_completed() {
     let mut env = Env::new("c20-aside");
-    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-700\n;TOTAL;-700\n";
+    let total = env.spend("checking", "2026-11-11", "Total", 700);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-900\n;TOTAL;-700\n";
     let batch = env.stage_csv("nov.csv", "checking", csv);
     assert_eq!(env.row(&batch, 3)["decision"], "skip");
     let row = env.choose(&batch, 3, json!({ "type": "restore" }));
@@ -433,7 +497,11 @@ fn c20_a_line_set_aside_can_be_brought_back_and_completed() {
     let change = env.change(&batch, &[3], json!({ "date": "2026-11-11" }));
     assert_eq!(change["askedAgain"][0]["row"]["date"], "2026-11-11");
     let row = env.row(&batch, 3);
-    assert_eq!(row["options"], json!(["create", "transfer", "skip"]));
+    // Its matches are shown, and none is proposed.
+    assert_eq!(row["candidates"][0]["entryId"], json!(total));
+    assert_eq!(decision(&row), json!(["pending", null]));
+    let options = json!(["create", "merge", "transfer", "skip"]);
+    assert_eq!(row["options"], options);
     let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
     env.change(&batch, &[3], patch);
     assert_eq!(decision(&env.row(&batch, 3)), json!(["create", null]));
@@ -467,6 +535,10 @@ fn c22_the_first_month_of_a_purchase_is_asked_only_where_it_is_needed() {
     let change = env.change(&batch, &[3], json!({ "date": "2026-12-02" }));
     let dropped = &change["askedAgain"][0]["dropped"];
     assert_eq!(*dropped, json!(["first_due_month"]));
+    // The card's days say the month.
+    let known = env.stage_csv("con-dias.csv", "card", csv);
+    let error = env.change_refused(&known, 2, json!({ "firstDueMonth": "2026-12" }));
+    assert_eq!(field_of(&error), ["firstDueMonth"]);
     // Interest without a price that leaves any.
     let interest = json!({ "interestCategoryId": pharmacy() });
     let error = env.change_refused(&batch, 2, interest);
@@ -693,6 +765,7 @@ fn c23_a_correction_starts_the_row_again_and_says_what_was_lost() {
     let change = env.change(&batch, &[3], json!({ "amount": "-700", "memo": "otra" }));
     assert_eq!(change["askedAgain"], json!([]));
     assert_eq!(env.row(&batch, 3)["split"]["mode"], "equal");
+    env.change(&batch, &[3], json!({ "status": "pending" }));
     let change = env.change(&batch, &[3], json!({ "amount": "-800" }));
     assert_eq!(change["askedAgain"][0]["dropped"], json!(["split"]));
     let row = env.row(&batch, 3);
@@ -700,6 +773,7 @@ fn c23_a_correction_starts_the_row_again_and_says_what_was_lost() {
         json!([row["split"], category_of(&row), row["memo"], decision(&row)]),
         json!([null, [food(), "user"], "otra", ["create", null]])
     );
+    assert_eq!(row["status"], "pending");
 
     // An income category doesn't fit money going out.
     let patch = json!({ "amount": "900.000", "categoryId": salary() });
@@ -707,7 +781,7 @@ fn c23_a_correction_starts_the_row_again_and_says_what_was_lost() {
     let change = env.change(&batch, &[4], json!({ "amount": "-900.000" }));
     assert_eq!(change["askedAgain"][0]["dropped"], json!(["category"]));
     assert_eq!(env.row(&batch, 4)["categoryId"], Value::Null);
-    for amount in ["", "cinco", "1,5", "99999999999999999999"] {
+    for amount in ["", "0", "cinco", "1,5", "99999999999999999999"] {
         let error = env.change_refused(&batch, 4, json!({ "amount": amount }));
         assert_eq!(field_of(&error), ["amount"], "{amount}");
     }
@@ -753,6 +827,37 @@ fn c23_a_cash_price_typed_before_a_correction_is_checked_again() {
         let error = env.change_refused(&batch, 2, json!({ "installment": wrong }));
         assert_eq!(field_of(&error), ["installment"], "{wrong}");
     }
+}
+
+#[test]
+fn c23_a_choice_of_another_number_of_cuotas_is_lost() {
+    let mut env = Env::new("c23-cuotas");
+    let csv = "Fecha;Detalle;Monto;Cuota\n01/11/2026;TELEVISOR;-10.000;uno de tres\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let patch = json!({ "installment": "1/3", "categoryId": food() });
+    env.change(&batch, &[2], patch);
+    env.choose(&batch, 2, json!({ "type": "installment_purchase" }));
+    let change = env.change(&batch, &[2], json!({ "installment": "1/6" }));
+    let asked = &change["askedAgain"][0];
+    assert_eq!(asked["dropped"], json!(["choice"]));
+    assert_eq!(asked["row"]["decision"], "installment_purchase");
+}
+
+/// The next file is compared with the sign the file gives, and a typed amount has its own.
+#[test]
+fn c24_an_amount_typed_after_turning_another_is_not_turned() {
+    let mut env = Env::new("c24-typed");
+    let csv = "Fecha;Detalle;Monto\n01/11/2026;UNO;poco\n02/11/2026;DOS;-2\n03/11/2026;TRES;-3\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    env.change(
+        &batch,
+        &[2],
+        json!({ "amount": "-500", "direction": "credit" }),
+    );
+    let turned = "SELECT is_flipped || '|' || amount_minor FROM import_row WHERE row_no = 2";
+    assert_eq!(env.lines(turned), ["1|500"]);
+    env.change(&batch, &[2], json!({ "amount": "700" }));
+    assert_eq!(env.lines(turned), ["0|700"]);
 }
 
 // ───────────────────────────── sharing ─────────────────────────────
@@ -820,10 +925,42 @@ fn c27_a_split_is_saved_kept_aside_and_removed() {
         let error = env.refused("import_rows_share", json!({ "input": input }));
         assert_eq!(error.code, ErrorCode::Validation);
         assert!(field_of(&error)[0].starts_with("split"), "{error:?}");
+        let is_refused_as_fixed = format!("{error:?}").contains("errors.field.notAllowed");
+        assert_eq!(is_refused_as_fixed, wrong["mode"] == "fixed");
     }
     let shared = env.stage_csv("casa.csv", "checking", csv);
     let change = env.share(&shared, &[2, 3], &split);
     assert_eq!(counts(&change), json!([0, 2]));
+}
+
+#[test]
+fn c27_a_purchase_in_cuotas_is_shared_whole_and_between_members_only() {
+    let mut env = Env::new("c27-cuotas");
+    let split = env.household();
+    let me = split["parts"][0]["memberId"].clone();
+    let card = json!({ "kind": "credit_card", "scope": "personal", "ownerMemberId": me,
+                       "visibility": "shared_full" });
+    env.account("own card", card);
+    let csv = "Fecha;Detalle;Monto;Cuota\n01/11/2026;TELEVISOR;-10.000;01/03\n";
+    let batch = env.stage_csv("tarjeta.csv", "own card", csv);
+    let ids = env.ids_at(&batch, &[2]);
+    let fixed = |mine: &str, theirs: &str| {
+        let mut fixed = split.clone();
+        fixed["mode"] = json!("fixed");
+        fixed["parts"][0]["value"] = json!(mine);
+        fixed["parts"][1]["value"] = json!(theirs);
+        fixed
+    };
+    let friend = json!({ "mode": "equal",
+        "parts": [{ "memberId": me }, { "newParticipantName": "Amistad Inventada" }] });
+    for wrong in [fixed("4.000", "6.000"), friend] {
+        let input = json!({ "batchId": batch["id"], "split": wrong,
+                            "rows": { "type": "ids", "ids": ids } });
+        let error = env.refused("import_rows_share", json!({ "input": input }));
+        assert_eq!(field_of(&error), ["split"]);
+    }
+    env.share(&batch, &[2], &fixed("10.000", "20.000"));
+    assert_eq!(env.row(&batch, 2)["split"]["mode"], "fixed");
 }
 
 #[test]
@@ -890,6 +1027,14 @@ fn c28_the_names_that_mean_nothing_are_listed_by_side() {
             ["Súper", 2, 1, "expense", true],
             ["Pega", 0, 1, "income", true]
         ])
+    );
+    // The sign that most of its rows have (DEC-513).
+    let mostly = "Fecha;Detalle;Monto;Categoría\n01/11/2026;A;-1;Mixta\n02/11/2026;B;2;Mixta\n\
+                  03/11/2026;C;3;Mixta\n";
+    let mostly = env.stage_csv("mixta.csv", "checking", mostly);
+    assert_eq!(
+        list(&mut env, &mostly),
+        json!([["Mixta", 1, 2, "income", true]])
     );
 
     // A format of the household's on an account it doesn't see whole.
@@ -989,6 +1134,17 @@ fn c30_rules_and_category_changes_reach_the_review() {
         [housing()]
     );
     assert_eq!(env.unknown(&batch), Vec::<Value>::new());
+}
+
+#[test]
+fn c30_a_category_that_only_a_name_means_is_still_in_use() {
+    let mut env = Env::new("c30-name");
+    let batch = env.stage_csv("nov.csv", "checking", NAMES);
+    env.resolve(&batch, "Pega", "both", &pharmacy());
+    env.change(&batch, &[5], json!({ "categoryId": food() }));
+    let delete = json!({ "input": { "id": pharmacy() } });
+    let refused = env.refused("category_delete", delete);
+    assert_eq!(field_of(&refused), ["mergeIntoId"]);
 }
 
 /// F49

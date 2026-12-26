@@ -78,7 +78,6 @@ impl App {
             rows.retain(|r| {
                 text_key(r.description.as_deref().unwrap_or_default()) == ignored.text_key
             });
-            let changes_rows = !rows.is_empty();
             self.store.write(|w| {
                 w.insert_ignored_suggestion(&ignored)?;
                 for row in rows {
@@ -90,9 +89,7 @@ impl App {
                 }
                 Ok::<_, ApiError>(())
             })?;
-            if changes_rows {
-                self.rematch_reviews();
-            }
+            // A suggested category doesn't count for matching, so nothing is matched again.
             Ok(())
         })
     }

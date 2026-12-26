@@ -707,6 +707,16 @@ fn c03_a_remembered_name_counts_only_on_its_side_and_while_its_category_is_in_us
         json!([rows[0]["categoryId"], rows[1]["categoryId"]])
     };
     assert_eq!(stage(&mut env), json!([pharmacy(), null]));
+    // One side's meaning wins over the one for both (F27).
+    env.sql(&format!(
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,\
+             category_id,hlc,hlc_device)
+         SELECT '00000000-0000-7000-8000-000000000001', profile_id, source_name_key, source_name,
+             'both', '{}', 1, 'a' FROM import_category_mapping",
+        food()
+    ));
+    assert_eq!(stage(&mut env), json!([pharmacy(), food()]));
+    env.sql("DELETE FROM import_category_mapping WHERE applies_to = 'both'");
     // Another format doesn't know the name.
     let other = env.stage_csv("otro.csv", "savings", csv);
     assert_eq!(env.rows(&other)[0]["categoryId"], Value::Null);

@@ -20,7 +20,7 @@ use crate::api::{
     SharePartInput, SplitInput,
 };
 use crate::import_edit::OpenReview;
-use crate::import_row::{RowPurchase, has_friend, has_interest, is_unread, options, row_issues};
+use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
 use crate::recurring::ItemFacts;
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
@@ -109,8 +109,8 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         true => context.splits.get(&row.id),
         false => item.and_then(|i| i.split.as_ref()),
     };
-    // Kept aside while the row can't use it. A purchase in cuotas is only the members'.
-    let split = split.filter(|s| can_share && !(is_purchase && has_friend(s)));
+    // Kept aside while the row can't use it.
+    let split = split.filter(|_| can_share);
     Ok(Shown {
         row,
         item,
