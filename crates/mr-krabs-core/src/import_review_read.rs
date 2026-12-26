@@ -19,7 +19,8 @@ use crate::api::{
     Page, SplitInput,
 };
 use crate::recurring::ItemFacts;
-use crate::support::{Fields, check_id, currency_code, from_wire};
+use crate::rules::Categories;
+use crate::support::{Fields, check_id, currency_code, from_wire, wire};
 use crate::{ApiError, App, ErrorCode};
 
 const LIMIT_DEFAULT: u32 = 100;
@@ -45,6 +46,8 @@ struct Context {
     items: Items,
     /// The first month of a purchase can be worked out from the card's days.
     has_card_days: bool,
+    /// Of an open review, where what a row lacks is worked out. What was committed stays.
+    categories: Option<Categories>,
 }
 
 fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
@@ -53,16 +56,21 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         row.category_source.as_deref().map(from_wire).transpose()?;
     let paid = row.outcome.recurring_rule_id.as_ref();
     let item = paid.and_then(|id| context.items.get(id));
+    let open = context.categories.as_ref();
+    let is_usable = |id: &&str| open.is_none_or(|c| c.refusal(id).is_none());
+    let items = item.and_then(|i| i.category_id.as_deref());
+    let own = row.category_id.as_deref().filter(is_usable);
     // The item's, unless the user chose another.
-    let (category_id, category_source) = match item.and_then(|i| i.category_id.as_deref()) {
+    let (category_id, category_source) = match items.filter(is_usable) {
         Some(id) if source != Some(CategorySource::User) => (Some(id), None),
-        _ => (row.category_id.as_deref(), source),
+        _ => (own, source.filter(|_| own.is_some())),
     };
     let stored = from_wire(&row.outcome.decision)?;
-    let is_purchase = matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
+    let is_purchase =
+        open.is_some() && matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
     let needs_first_due_month = is_purchase && !context.has_card_days;
     let (decision, pending_reason) =
-        if (is_purchase || stored == D::Create) && category_id.is_none() {
+        if (is_purchase || open.is_some() && stored == D::Create) && category_id.is_none() {
             (D::Pending, Some(ImportPendingReason::CategoryMissing))
         } else if needs_first_due_month && row.first_due_month.is_none() {
             (D::Pending, Some(ImportPendingReason::FirstDueMissing))
@@ -121,7 +129,12 @@ impl App {
         let dtos = batches.iter().map(|batch| {
             let rows = self.store.import_rows(&batch.id)?;
             let context = self.context(batch, &rows)?;
-            batch_dto(batch, &show_all(&rows, &context)?)
+            let shown = show_all(&rows, &context)?;
+            let mut dto = batch_dto(batch, &shown)?;
+            if let Some(account_id) = batch.account_id.as_ref().filter(|_| dto.can_commit) {
+                dto.can_commit = self.archived_accounts(account_id, &shown)?.is_none();
+            }
+            Ok(dto)
         });
         dtos.collect()
     }
@@ -134,7 +147,8 @@ impl App {
     }
 
     /// The file's closing balance beside the app's on the period's last day, with what Commit
-    /// would add. It informs; it never blocks (DEC-503).
+    /// would add; `None` when either is unknown or too large. It informs; it never blocks
+    /// (DEC-503).
     fn closing(
         &self,
         batch: &ImportBatchRow,
@@ -150,12 +164,18 @@ impl App {
         };
         let currency = currency_code(&account.currency_code)?;
         let recorded = self.balance_until(&account.id, date)?;
-        let mut app = recorded.unwrap_or(Money::zero(currency));
-        for row in rows {
-            app = app
-                .checked_add(Money::new(row.added_minor()?, currency))
-                .map_err(ApiError::internal)?;
-        }
+        let merged = rows.iter().filter(|s| s.decision == ImportDecision::Merge);
+        let merged = merged.filter_map(|s| s.row.outcome.matched_entry_id.clone());
+        let entries = self.store.entries_of(&merged.collect::<Vec<_>>())?;
+        let later = entries.into_iter().filter(|e| e.entry_date > *date);
+        let later: BTreeSet<String> = later.map(|e| e.id).collect();
+        let start = recorded.map_or(0, |m| m.minor);
+        let app = rows
+            .iter()
+            .try_fold(start, |sum, row| sum.checked_add(row.added_minor(&later)?));
+        let Some(app) = app.map(|minor| Money::new(minor, currency)) else {
+            return Ok(None);
+        };
         let file = Money::new(minor, currency);
         Ok(Some(ImportClosingDto {
             date: date.clone(),
@@ -255,6 +275,10 @@ impl App {
         Ok(Context {
             items: self.item_facts(&ids.collect())?,
             has_card_days: days.flatten().is_some(),
+            categories: match batch.status == wire(ImportStatus::Staged) {
+                true => Some(self.categories()?),
+                false => None,
+            },
         })
     }
 
@@ -535,8 +559,9 @@ impl Shown<'_> {
     }
 
     /// What Commit adds to the review's account: a purchase in cuotas owes all of them at once,
-    /// and a transaction it merges with is already counted.
-    fn added_minor(&self) -> Result<i64, ApiError> {
+    /// and a transaction it merges with is already counted, unless it is among the `later` ones,
+    /// recorded after the period. `None` when it is too large.
+    fn added_minor(&self, later: &BTreeSet<String>) -> Option<i64> {
         use ImportDecision as D;
         let amount = self.row.amount_minor.unwrap_or_default();
         let total = self.row.installment_total.unwrap_or(1);
@@ -544,11 +569,13 @@ impl Shown<'_> {
             D::Create | D::Transfer | D::Convert => 1,
             D::InstallmentPurchase => total,
             D::InstallmentRest => total - self.row.installment_no.unwrap_or(1) + 1,
-            D::Merge | D::Pending | D::Skip | D::InstallmentKnown | D::InOpeningBalance => 0,
+            D::Merge => {
+                let entry = self.row.outcome.matched_entry_id.as_ref();
+                i64::from(entry.is_some_and(|id| later.contains(id)))
+            }
+            D::Pending | D::Skip | D::InstallmentKnown | D::InOpeningBalance => 0,
         };
-        amount
-            .checked_mul(cuotas)
-            .ok_or_else(|| ApiError::internal("a purchase in cuotas is too large"))
+        amount.checked_mul(cuotas)
     }
 
     fn split(&self) -> Option<SplitInput> {
@@ -572,7 +599,9 @@ fn batch_dto(batch: &ImportBatchRow, rows: &[Shown<'_>]) -> Result<ImportBatchDt
         counts.transfers += is(ImportFilter::Transfers);
         counts.errors += is(ImportFilter::Errors);
         counts.all += 1;
-        suggested_count += u32::from(row.category_source == Some(CategorySource::Suggested));
+        let is_suggested = row.category_source == Some(CategorySource::Suggested);
+        let is_used = row.is_new() || row.decision == ImportDecision::Pending;
+        suggested_count += u32::from(is_suggested && is_used);
         transaction_count += u32::from(row.is_written());
     }
     let status: ImportStatus = from_wire(&batch.status)?;

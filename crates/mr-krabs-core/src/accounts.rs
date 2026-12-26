@@ -116,6 +116,15 @@ impl App {
             self.set_card_fields(&mut row, &input)?;
             let stored = self.stored_opening(&id)?;
             let currency_changed = row.currency_code != existing.currency_code;
+            // The amounts under review are in it too.
+            if currency_changed && self.has_open_review(&id)? {
+                return Err(field_error(
+                    ErrorCode::CurrencyMismatch,
+                    "currency",
+                    "lockedByPostings",
+                    "the account has a review in its currency",
+                ));
+            }
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
             let opening_changed = opening != stored.as_ref().and_then(StoredOpening::live);
             if (currency_changed || opening_changed)

@@ -26,7 +26,7 @@ use crate::api::{
     Delimiter, ImportFormat, ImportProfileChoice, ShareScope, TextEncoding,
 };
 use crate::household::NAME_MAX;
-use crate::support::{Fields, check_id, field_error, new_id, wire};
+use crate::support::{Fields, check_id, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 /// A format chosen for a file and checked against it, not kept yet.
@@ -318,10 +318,10 @@ impl App {
         let mut f = Fields::default();
         let (row, is_saved, mapping) = match choice {
             ImportProfileChoice::Saved { id, mapping } => {
-                let row = self.live_profile(id)?;
+                let row = self.live_profile(id).map_err(not_found_on("profile"))?;
                 // A later version of the app may have saved it: it is never overwritten.
                 if stored_mapping(&row).is_none() {
-                    return Err(no_format(id));
+                    return Err(not_found_on("profile")(no_format(id)));
                 }
                 match mapping {
                     Some(mapping) => (row, true, mapping),

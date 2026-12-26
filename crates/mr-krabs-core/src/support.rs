@@ -131,6 +131,14 @@ pub(crate) fn field_error(
     ApiError::new(code, message.to_string()).with_field(field, format!("errors.field.{reason}"))
 }
 
+/// Says which field named what isn't there; any other error stays as it is.
+pub(crate) fn not_found_on(field: &'static str) -> impl Fn(ApiError) -> ApiError {
+    move |e| match e.code {
+        ErrorCode::NotFound => e.with_field(field, "errors.field.notFound"),
+        _ => e,
+    }
+}
+
 /// Ids are UUIDs; anything else is refused before it reaches SQL.
 pub(crate) fn check_id(id: &str) -> Result<(), ApiError> {
     uuid::Uuid::parse_str(id)

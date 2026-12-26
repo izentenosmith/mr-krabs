@@ -306,7 +306,7 @@ impl App {
         command("import_stage", || self.stage(&input))
     }
 
-    /// Open reviews first, then the history, newest first.
+    /// Every import, newest first, without its closing balance or warnings.
     pub fn import_list(&self) -> Result<Vec<ImportBatchDto>, ApiError> {
         command("import_list", || self.import_batch_dtos())
     }

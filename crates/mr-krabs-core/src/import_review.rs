@@ -22,7 +22,7 @@ use crate::import_match::{
 };
 use crate::import_read::open_import_file;
 use crate::imports::{built_in, issue_dto};
-use crate::support::{check_id, currency_code, field_error, new_id, wire};
+use crate::support::{check_id, currency_code, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 impl App {
@@ -123,7 +123,10 @@ impl App {
     }
 
     fn check_same_file(&self, id: &str, sha256: &str) -> Result<(), ApiError> {
-        if self.open_review(id)?.file_sha256 == sha256 {
+        let review = self
+            .open_review(id)
+            .map_err(not_found_on("replacesBatchId"))?;
+        if review.file_sha256 == sha256 {
             return Ok(());
         }
         Err(field_error(
@@ -170,10 +173,20 @@ impl App {
     /// Deletes a review. Its format stays.
     pub(crate) fn discard_review(&mut self, id: &str) -> Result<(), ApiError> {
         let batch = self.open_review(id)?;
-        self.store.write(|w| {
-            w.delete_import_review(&batch.id)?;
-            self.match_reviews(w, None)
-        })
+        self.store.write(|w| w.delete_import_review(&batch.id))?;
+        // Apart, so that nothing wrong with the others keeps it. Their rows that it left undecided
+        // wait until the next change matches them.
+        if let Err(e) = self.store.write(|w| self.match_reviews(w, None)) {
+            tracing::warn!(code = ?e.code, "the other reviews were not matched after a discard");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_open_review(&self, account_id: &str) -> Result<bool, ApiError> {
+        let open = self.store.open_import_batches()?;
+        Ok(open
+            .iter()
+            .any(|b| b.account_id.as_deref() == Some(account_id)))
     }
 
     /// Compares every open review with the ledger, with each other and with earlier imports, and
@@ -384,14 +397,19 @@ fn staged_row(
     names: &Names,
     enricher: &ImportEnricher,
 ) -> Result<ImportRowRow, ApiError> {
-    let issues: Vec<ImportIssueDto> = line.issues.into_iter().map(issue_dto).collect();
+    let cut = |text: String| recorded_description(&text).to_owned();
+    let issues = line.issues.into_iter().map(|mut issue| {
+        issue.cell = issue.cell.map(cut);
+        issue_dto(issue)
+    });
+    let issues: Vec<ImportIssueDto> = issues.collect();
     let mut row = ImportRowRow {
         id: new_id(),
         batch_id: batch_id.to_owned(),
         row_no: i64::from(line.line),
-        source_category: line.category.filter(|c| !c.trim().is_empty()),
+        source_category: line.category.filter(|c| !c.trim().is_empty()).map(cut),
         txn_date: line.date.map(|d| d.to_string()),
-        description: recorded_description(&line.description).to_owned(),
+        description: cut(line.description),
         amount_minor: line.amount.map(|a| a.minor),
         currency_code: account.currency_code.clone(),
         category_id: None,

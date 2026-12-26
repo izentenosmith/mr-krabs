@@ -704,6 +704,9 @@ fn c03_a_remembered_name_counts_only_on_its_side_and_while_its_category_is_in_us
         json!([rows[0]["categoryId"], rows[1]["categoryId"]])
     };
     assert_eq!(stage(&mut env), json!([pharmacy(), null]));
+    // Another format doesn't know the name.
+    let other = env.stage_csv("otro.csv", "savings", csv);
+    assert_eq!(env.rows(&other)[0]["categoryId"], Value::Null);
     let archive = json!({ "id": pharmacy(), "archived": true });
     env.ok("category_archive", json!({ "input": archive }));
     assert_eq!(stage(&mut env), json!([null, null]));
@@ -1113,6 +1116,9 @@ fn c11_the_review_warns_of_a_month_that_came_from_a_workbook() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0]["code"], "workbook_months");
     assert_eq!(warnings[0]["months"], json!(["2026-11"]));
+    env.sql("UPDATE import_batch SET status = 'reverted' WHERE id = 'casa'");
+    assert_eq!(env.get(&first)["warnings"], json!([]));
+    env.sql("UPDATE import_batch SET status = 'committed' WHERE id = 'casa'");
     // The user left December out of the workbook.
     let december = "Fecha;Detalle;Monto\n01/12/2026;KIOSCO;-990\n";
     let batch = env.stage_csv("dic.csv", "checking", december);
@@ -1132,7 +1138,7 @@ fn c11_the_review_warns_of_new_rows_from_before_the_opening_balance() {
     let csv = "Fecha;Detalle;Monto\n\
                02/11/2026;CAFE IMAGINARIO;-5.000\n\
                03/11/2026;FARMACIA UNO;-990\n\
-               07/11/2026;FARMACIA DOS;-1.500\n";
+               05/11/2026;FARMACIA DOS;-1.500\n";
     let batch = env.stage_csv("nov.csv", "main", csv);
     let rows = env.rows(&batch);
     assert_eq!(at(&rows, 2)["matchedEntryId"], json!(joined));
@@ -1281,6 +1287,17 @@ fn c14_the_same_file_read_again_takes_the_place_of_its_review() {
     assert_eq!(env.get(&old), old);
 
     let same = again(&env, SMALL, "nov.csv");
+    // Cancelled: the old one is still there.
+    let control = env.app.import_control();
+    let stop = control.clone();
+    control.on_progress(move |p| {
+        if p.is_some_and(|p| json!(p.step) == "preparing") {
+            stop.cancel();
+        }
+    });
+    let error = env.refused("import_stage", same.clone());
+    assert_eq!(error.code, ErrorCode::ImportCancelled);
+    control.on_progress(|_| ());
     let new = env.ok("import_stage", same);
     assert_ne!(new["id"], old["id"]);
     let listed: Vec<Value> = env.list().iter().map(|b| b["id"].clone()).collect();
@@ -1338,6 +1355,15 @@ fn c16_a_cancelled_or_failed_preparation_leaves_nothing() {
         assert!(*reached.lock().unwrap(), "{step} was never reached");
         assert!(control.progress().is_none());
     }
+    // Accepted at the last row, when everything is already written.
+    let stop = control.clone();
+    control.on_progress(move |p| {
+        if p.is_some_and(|p| json!(p.step) == "preparing" && p.done == 2) {
+            assert!(stop.cancel());
+        }
+    });
+    let error = env.refused("import_stage", args.clone());
+    assert_eq!(error.code, ErrorCode::ImportCancelled);
     control.on_progress(|_| ());
 
     // Only the database can fail while writing: with room for one row, the second doesn't fit.
@@ -1429,7 +1455,13 @@ fn c18_a_long_text_is_cut_to_what_a_transaction_holds() {
         assert_eq!(row["fileDescription"], json!(fits));
     }
     // No other column keeps the whole of it.
-    assert!(!env.contents().iter().any(|row| row.contains(&long)));
+    let stored = |text: &str| {
+        let bytes = format!("{:?}", text.as_bytes());
+        let bytes = bytes.trim_matches(['[', ']']).to_owned();
+        env.contents().iter().any(|row| row.contains(&bytes))
+    };
+    assert!(stored(&fits));
+    assert!(!stored(&long));
 }
 
 #[test]
@@ -1460,17 +1492,39 @@ fn c19_what_cannot_be_staged_is_refused_on_its_field() {
     let taken = with("/profile", new.clone());
     new["name"] = json!("Otro");
     new["mapping"]["descriptionColumn"] = json!(0);
-    for (input, field) in [
-        (with("/accountId", json!(NOBODY)), "accountId"),
-        (with("/accountId", json!(archived)), "accountId"),
-        (with("/accountId", json!(owed)), "accountId"),
-        (with("/path", json!(missing)), "file"),
-        (with("/path", json!(other)), "profile"),
-        (taken, "name"),
-        (with("/profile", new), "mapping.descriptionColumn"),
+    let unknown = json!({ "type": "saved", "id": NOBODY });
+    let mut gone = good.clone();
+    gone["replacesBatchId"] = json!(NOBODY);
+    for (input, field, reason) in [
+        (
+            with("/accountId", json!(NOBODY)),
+            "accountId",
+            "field.notFound",
+        ),
+        (
+            with("/accountId", json!(archived)),
+            "accountId",
+            "field.archived",
+        ),
+        (
+            with("/accountId", json!(owed)),
+            "accountId",
+            "field.notAllowed",
+        ),
+        (with("/path", json!(missing)), "file", "import.cannotOpen"),
+        (with("/path", json!(other)), "profile", "field.invalid"),
+        (with("/profile", unknown), "profile", "field.notFound"),
+        (gone, "replacesBatchId", "field.notFound"),
+        (taken, "name", "field.duplicate"),
+        (
+            with("/profile", new),
+            "mapping.descriptionColumn",
+            "field.duplicate",
+        ),
     ] {
         let error = env.refused("import_stage", json!({ "input": input }));
-        assert_eq!(field_of(&error), [field], "{error:?}");
+        let fields = BTreeMap::from([(field.to_owned(), format!("errors.{reason}"))]);
+        assert_eq!(json!(error.fields), json!(fields), "{error:?}");
     }
     // The same call with nothing wrong.
     env.ok("import_stage", json!({ "input": good }));
@@ -1593,6 +1647,296 @@ fn c33_only_the_format_enters_the_change_log() {
     env.ok("import_account_set", json!({ "input": input }));
     env.ok("import_discard", json!({ "id": checking["id"] }));
     assert_eq!(env.logged(before).len(), 3);
+}
+
+// ───────────────────────────── what the teardown found ─────────────────────────────
+
+/// F1: it never blocks (DEC-503), and staging leaves a review that opens.
+#[test]
+fn c10_a_balance_too_large_to_work_out_is_left_out() {
+    let mut env = Env::new("c10-huge");
+    env.category_rule("farmacia");
+    let csv = "Fecha;Detalle;Monto;Saldo\n\
+               01/11/2026;FARMACIA UNO;-9.000.000.000.000.000.000;0\n\
+               03/11/2026;FARMACIA DOS;-9.000.000.000.000.000.000;0\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(batch["closing"], Value::Null);
+    assert_eq!(env.get(&batch), batch);
+}
+
+/// F3, F12: what was recorded counts once, also when it was recorded after the period's last day.
+#[test]
+fn c10_each_line_counts_once_whatever_it_becomes() {
+    let mut env = Env::new("c10-each");
+    let opening = json!({ "amount": clp(100_000), "date": "2026-10-01" });
+    let main = json!({ "kind": "checking", "openingBalance": opening });
+    env.account("main", main);
+    env.spend("main", "2026-11-01", "Farmacia uno", 990);
+    env.spend("main", "2026-11-03", "Farmacia dos", 300);
+    env.spend("main", "2026-11-04", "Farmacia tres", 1_500);
+    let savings = "Fecha;Detalle;Monto\n02/11/2026;TRASPASO DESDE CUENTA;2.000\n";
+    env.stage_csv("ahorro.csv", "savings", savings);
+    let csv = "Fecha;Detalle;Monto;Saldo\n\
+               01/11/2026;FARMACIA UNO;-990;99.010\n\
+               02/11/2026;TRASPASO A AHORRO;-2.000;97.010\n\
+               03/11/2026;FARMACIA DOS;-300;96.710\n\
+               03/11/2026;FARMACIA TRES;-1.500;95.210\n\
+               03/11/2026;KIOSCO;-700;94.510\n";
+    let batch = env.stage_csv("nov.csv", "main", csv);
+    let rows = env.rows(&batch);
+    let decided: Vec<&Value> = rows.iter().map(|r| &r["decision"]).collect();
+    let expected = ["merge", "transfer", "merge", "merge", "pending"];
+    assert_eq!(json!(decided), json!(expected));
+    // A line that waits isn't counted yet.
+    assert_eq!(batch["closing"]["app"]["minor"], "95210");
+    env.sql(&format!(
+        "UPDATE import_row SET category_id = '{}', category_source = 'user' WHERE row_no = 6",
+        food()
+    ));
+    let closing = env.get(&batch)["closing"].clone();
+    let shown = json!([closing["app"]["minor"], closing["agrees"]]);
+    assert_eq!(shown, json!(["94510", true]));
+}
+
+/// F4: a file that writes charges without a sign writes what is owed the same way.
+#[test]
+fn c10_a_debt_written_without_a_sign_is_a_debt() {
+    let mut env = Env::new("c10-owed");
+    env.category_rule("farmacia");
+    let csv = "Fecha;Detalle;Monto;Saldo\n\
+               01/11/2026;FARMACIA UNO;990;990\n\
+               03/11/2026;FARMACIA DOS;1.500;2.490\n";
+    let mut mapping = mapping_of(csv);
+    mapping["amount"]["charges"] = json!("positive");
+    let batch = env.stage("nov.csv", "card", csv.as_bytes(), mapping);
+    let closing = &batch["closing"];
+    let shown = json!([
+        closing["file"]["minor"],
+        closing["app"]["minor"],
+        closing["agrees"]
+    ]);
+    assert_eq!(shown, json!(["-2490", "-2490", true]));
+}
+
+/// F2: the rows are in the currency the account had.
+#[test]
+fn c13_an_account_keeps_its_currency_while_it_has_a_review() {
+    let mut env = Env::new("c13-locked");
+    let batch = env.stage_csv("nov.csv", "savings", SMALL);
+    let savings = env.accounts["savings"].clone();
+    let dollars = json!({ "id": savings,
+        "input": { "name": "savings", "kind": "savings", "currency": "USD" } });
+    let error = env.refused("account_update", dollars.clone());
+    assert_eq!(error.code, ErrorCode::CurrencyMismatch);
+    // One without a review is free.
+    let mut other = dollars.clone();
+    other["id"] = json!(env.accounts["checking"]);
+    other["input"]["name"] = json!("checking");
+    env.ok("account_update", other);
+    assert_eq!(field_of(&error), ["currency"]);
+    env.ok("import_discard", json!({ "id": batch["id"] }));
+    env.ok("account_update", dollars);
+}
+
+/// F13: names apply again, and nothing the user entered stays.
+#[test]
+fn c13_another_account_keeps_what_the_format_knows_and_nothing_of_the_users() {
+    let mut env = Env::new("c13-names");
+    let csv = "Fecha;Detalle;Monto;Categoría\n05/11/2026;UNO;-1.000;Súper\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let me = env.ok("app_bootstrap", json!({}))["me"]["id"].clone();
+    env.sql(&format!(
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,\
+             category_id,hlc,hlc_device)
+         SELECT '{NOBODY}',profile_id,'super','Súper','charges','{0}',1,'a' FROM import_batch;
+         INSERT INTO import_name SELECT id,'super','charges','{0}' FROM import_batch;
+         INSERT INTO import_row_share (row_id,position,member_id) SELECT id,0,{1} FROM import_row;
+         UPDATE import_row SET edited_description = 'x', first_due_month = '2026-12',
+             cash_price_minor = 1, interest_category_id = '{0}', share_mode = 'equal',
+             is_share_edited = 1;",
+        pharmacy(),
+        me.to_string().replace('"', "'")
+    ));
+    let archived = env.account("old", json!({ "kind": "checking" }));
+    env.ok("account_archive", json!({ "id": archived }));
+    let mut to = json!({ "batchId": batch["id"], "accountId": archived });
+    let error = env.refused("import_account_set", json!({ "input": to }));
+    assert_eq!(field_of(&error), ["accountId"]);
+
+    to["accountId"] = json!(env.accounts["savings"]);
+    env.ok("import_account_set", json!({ "input": to }));
+    assert_eq!(env.rows(&batch)[0]["categoryId"], json!(pharmacy()));
+    let left = env.lines(
+        "SELECT (SELECT count(*) FROM import_name) || '|' || (SELECT count(*) FROM import_row_share)
+             || '|' || is_share_edited || '|' || (coalesce(edited_description, first_due_month,
+             cash_price_minor, interest_category_id, share_mode) IS NULL) FROM import_row",
+    );
+    assert_eq!(left, ["0|0|0|1"]);
+}
+
+/// F5: what is wrong in the ledger can't keep a review that the user throws away.
+#[test]
+fn c15_a_review_can_be_discarded_when_the_others_cannot_be_matched() {
+    let mut env = Env::new("c15-bad");
+    let entry = env.spend("checking", "2026-11-02", "Panaderia", 300);
+    let csv = "Fecha;Detalle;Monto\n28/11/2026;UNO;-990\n02/12/2026;DOS;-991\n";
+    let gone = env.stage_csv("uno.csv", "checking", csv);
+    let stays = env.stage_csv("dos.csv", "checking", csv);
+    env.sql(&format!(
+        "UPDATE journal_entry SET entry_date = '2026-11-31' WHERE id = '{entry}'"
+    ));
+    env.ok("import_discard", json!({ "id": gone["id"] }));
+    let listed: Vec<Value> = env.list().iter().map(|b| b["id"].clone()).collect();
+    assert_eq!(listed, [stays["id"].clone()]);
+}
+
+/// F8
+#[test]
+fn c15_only_an_open_review_is_moved_replaced_or_discarded() {
+    let mut env = Env::new("c15-open");
+    let batch = env.stage_csv("nov.csv", "checking", SMALL);
+    env.commit(&batch, &BTreeMap::new());
+    let path = env.write("nov.csv", SMALL.as_bytes());
+    let savings = env.accounts["savings"].clone();
+    let again = json!({ "path": path, "accountId": savings, "replacesBatchId": batch["id"],
+                        "profile": { "type": "saved", "id": batch["profileId"] } });
+    let to = json!({ "batchId": batch["id"], "accountId": savings });
+    for (command, args) in [
+        ("import_discard", json!({ "id": batch["id"] })),
+        ("import_account_set", json!({ "input": to })),
+        ("import_stage", json!({ "input": again })),
+    ] {
+        let error = env.refused(command, args);
+        assert_eq!(error.code, ErrorCode::NotFound, "{command}");
+    }
+}
+
+/// F6, F7: what was archived after preparing the review.
+#[test]
+fn c09_a_category_archived_meanwhile_is_missing_and_the_list_agrees() {
+    let mut env = Env::new("c09-archived");
+    env.category_rule("farmacia");
+    let csv = "Fecha;Detalle;Monto\n01/11/2026;FARMACIA;-990\n";
+    let batch = env.stage_csv("nov.csv", "savings", csv);
+    let shown = |env: &mut Env| {
+        let row = env.rows(&batch)[0].clone();
+        let (got, listed) = (env.get(&batch), env.list()[0].clone());
+        json!([
+            decision(&row),
+            row["categoryId"],
+            got["canCommit"],
+            listed["canCommit"]
+        ])
+    };
+    let ready = json!([["create", null], pharmacy(), true, true]);
+    assert_eq!(shown(&mut env), ready);
+    let archive = |is: bool| json!({ "input": { "id": pharmacy(), "archived": is } });
+    env.ok("category_archive", archive(true));
+    let waits = json!([["pending", "category_missing"], null, false, false]);
+    assert_eq!(shown(&mut env), waits);
+    env.ok("category_archive", archive(false));
+    assert_eq!(shown(&mut env), ready);
+
+    env.ok("account_archive", json!({ "id": env.accounts["savings"] }));
+    let held = json!([["create", null], pharmacy(), false, false]);
+    assert_eq!(shown(&mut env), held);
+}
+
+/// F6: nor does the archived category of the recurring item that a row pays count.
+#[test]
+fn c09_the_archived_category_of_a_recurring_item_is_missing_too() {
+    let mut env = Env::new("c09-item");
+    let item = json!({ "name": "Arriendo", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["checking"],
+            "categoryId": pharmacy() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-11-05",
+        "amount": { "mode": "exact", "amount": clp(400_000) } });
+    env.ok("recurring_upsert", json!({ "input": item }));
+    let csv = "Fecha;Detalle;Monto\n05/11/2026;ARRIENDO;-400.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.rows(&batch)[0]["categoryId"], json!(pharmacy()));
+    let archive = json!({ "id": pharmacy(), "archived": true });
+    env.ok("category_archive", json!({ "input": archive }));
+    let row = env.rows(&batch)[0].clone();
+    assert_eq!(decision(&row), json!(["pending", "category_missing"]));
+    assert_eq!(row["categoryId"], Value::Null);
+}
+
+/// F21: what is worked out while reviewing doesn't touch the history.
+#[test]
+fn c12_a_committed_import_never_waits() {
+    let mut env = Env::new("c12-done");
+    env.category_rule("farmacia");
+    let csv = "Fecha;Detalle;Monto\n01/11/2026;FARMACIA;-990\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    env.sql("UPDATE import_batch SET status = 'committed', committed_at = '2026-12-02T10:00:00Z'");
+    let archive = json!({ "id": pharmacy(), "archived": true });
+    env.ok("category_archive", json!({ "input": archive }));
+    assert_eq!(decision(&env.rows(&batch)[0]), json!(["create", null]));
+    let counts = env.list()[0]["counts"].clone();
+    assert_eq!(json!([counts["unresolved"], counts["all"]]), json!([0, 1]));
+}
+
+/// F22: a line already recorded keeps its own category.
+#[test]
+fn c09_a_suggestion_counts_only_where_it_would_be_used() {
+    let mut env = Env::new("c09-suggested");
+    for (date, amount) in [("2026-09-03", 3_100), ("2026-11-05", 4_000)] {
+        env.spend("checking", date, "PANADERIA IMAGINARIA", amount);
+    }
+    let csv = "Fecha;Detalle;Monto\n\
+               05/11/2026;PANADERIA IMAGINARIA;-4.000\n\
+               20/11/2026;PANADERIA IMAGINARIA;-3.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let rows = env.rows(&batch);
+    let decided = json!([rows[0]["decision"], rows[1]["decision"]]);
+    assert_eq!(decided, json!(["merge", "create"]));
+    assert_eq!(batch["suggestedCount"], 1);
+}
+
+/// F17: with the rules unreadable, only a cancel seen at once is answered as one.
+#[test]
+fn c16_a_cancel_at_the_end_of_reading_is_seen_before_anything_else() {
+    let mut env = Env::new("c16-read");
+    let lines: String = (0..100)
+        .map(|i| format!("01/11/2026;KIOSCO {i};-990\n"))
+        .collect();
+    let csv = format!("Fecha;Detalle;Monto\n{lines}");
+    let input = env.stage_input("nov.csv", "checking", csv.as_bytes(), mapping_of(&csv));
+    env.sql("ALTER TABLE ignored_suggestion RENAME TO away");
+    let control = env.app.import_control();
+    let (stop, heard) = (control.clone(), Arc::new(Mutex::new(Vec::new())));
+    let steps = Arc::clone(&heard);
+    control.on_progress(move |p| {
+        if let Some(p) = p {
+            steps.lock().unwrap().push(json!([p.step, p.done]));
+            if p.done == 100 {
+                stop.cancel();
+            }
+        }
+    });
+    let error = env.refused("import_stage", json!({ "input": input }));
+    assert_eq!(error.code, ErrorCode::ImportCancelled);
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(heard, [json!(["reading", 0]), json!(["reading", 100])]);
+}
+
+/// F31
+#[test]
+fn c18_a_long_category_name_or_failed_cell_is_cut_too() {
+    let mut env = Env::new("c18-cells");
+    let long = "1".repeat(600);
+    let csv = format!(
+        "Fecha;Detalle;Monto;Categoría\n01/11/2026;UNO;-990;{long}\n{long};DOS;-991;\n\
+         02/11/2026;TRES;-992;\n"
+    );
+    let batch = env.stage_csv("nov.csv", "checking", &csv);
+    let rows = env.rows(&batch);
+    let cell = &at(&rows, 3)["issues"][0]["cell"];
+    assert_eq!(cell, &json!("1".repeat(500)));
+    let name = env.lines("SELECT source_category FROM import_row WHERE row_no = 2");
+    assert_eq!(name, ["1".repeat(500)]);
 }
 
 /// Criterion 35, for what PR 1 adds. A debug time says nothing.

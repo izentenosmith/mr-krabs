@@ -245,7 +245,15 @@ pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> Stateme
         category,
         installment,
         balance: optional(mapping.balance)
-            .and_then(|cell| cells::amount(cell, mapping.decimal, currency)),
+            .and_then(|cell| cells::amount(cell, mapping.decimal, currency))
+            .and_then(|written| match mapping.amount {
+                // What is owed comes without a sign too.
+                AmountColumns::Single {
+                    charges: ChargeSign::Positive,
+                    ..
+                } => negated(written),
+                _ => Some(written),
+            }),
         issues: reading.issues,
         is_skipped: false,
     }
