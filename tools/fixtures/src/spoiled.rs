@@ -320,8 +320,8 @@ fn last_date_unreadable(seed: u64) -> Fixture {
     spoil_date(&mut table, 7, layout, text("30/02/2026"));
     Fixture::statement(
         "last-date-unreadable-csv",
-        "Account whose last movement has an impossible date: it arrives skipped, like a closing \
-         line (DEC-519)",
+        "Account whose last movement has an impossible date: with its amount and its own \
+         balance, it is a bad row and not a closing line (DEC-545)",
         layout,
         &table,
     )

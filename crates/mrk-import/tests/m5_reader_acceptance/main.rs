@@ -322,12 +322,17 @@ fn ac12_a_minus_in_cargo_is_money_out_and_in_abono_is_asked() {
 
 #[test]
 fn ac13_what_follows_the_last_date_is_a_closing_line() {
-    for name in ["account-cargo-abono-csv", "last-date-unreadable-csv"] {
+    // A movement with its own balance is a bad row instead (DEC-545).
+    for (name, is_skipped) in [
+        ("account-cargo-abono-csv", true),
+        ("last-date-unreadable-csv", false),
+    ] {
         let file = fixture(name);
         assert_reads(&file);
         let statement = read_fixture(&file).unwrap();
         let (last, before) = statement.rows.split_last().unwrap();
-        assert!(last.is_skipped && !last.issues.is_empty(), "{name}");
+        assert!(!last.issues.is_empty(), "{name}");
+        assert_eq!(last.is_skipped, is_skipped, "{name}");
         assert!(!before[0].is_skipped, "{name}");
     }
     // A bad date with a good one after it is a bad row, not a closing line.

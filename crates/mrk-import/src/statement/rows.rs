@@ -38,8 +38,9 @@ pub(super) fn read(
     }
     let (movements, after) = mark_closing_lines(below);
     // A movement whose date can't be read may be the last one; a total has no digit there.
-    let is_undated =
-        |r: &StatementRow| r.amount.is_some() && r.issues.iter().any(is_unreadable_date);
+    let is_undated = |r: &StatementRow| {
+        r.amount.is_some() && (!r.is_skipped || r.issues.iter().any(is_unreadable_date))
+    };
     // Any of the others may be the last one too.
     let is_whole = above.is_empty()
         && !after.iter().any(is_undated)
@@ -60,13 +61,19 @@ pub(super) fn shown(grid: &Grid, mapping: &Mapping, currency: Currency) -> Vec<S
     rows
 }
 
-/// Those after the last movement arrive skipped (DEC-519), apart from another table's, which wait
-/// for the user wherever they are (DEC-543). Gives the rows up to that movement, and the rest.
+/// Those after the last dated row arrive skipped (DEC-519), apart from another table's (DEC-543)
+/// and movements without their date (DEC-545), which wait for the user. Gives the rows up to that
+/// one, and the rest.
 fn mark_closing_lines(below: &mut [StatementRow]) -> (&[StatementRow], &[StatementRow]) {
     let last = below.iter().rposition(|r| r.date.is_some() && is_own(r));
     let (movements, after) = below.split_at_mut(last.map_or(0, |last| last + 1));
+    // A total has the balance that is already there, or none.
+    let closing = closing_balance(movements);
+    let is_whole = |r: &StatementRow| r.amount.is_some() && r.balance.is_some();
+    let is_moved = |r: &StatementRow| is_whole(r) && r.balance != closing;
+    let has_movements = after.iter().any(is_moved);
     for row in after.iter_mut().filter(|r| is_own(r)) {
-        row.is_skipped = true;
+        row.is_skipped = !(has_movements && is_whole(row));
     }
     (movements, after)
 }
@@ -77,7 +84,8 @@ fn is_own(row: &StatementRow) -> bool {
 }
 
 /// The lines that are rows: all below the titles and, above them, those that may be movements
-/// (DEC-543): an amount with a date or, below other titles, with a description.
+/// (DEC-543): an amount with a date or, below other titles, whatever has something as its amount
+/// (DEC-545).
 pub(super) fn lines<'a>(
     grid: &'a Grid,
     mapping: &'a Mapping,
@@ -88,13 +96,16 @@ pub(super) fn lines<'a>(
         if line.number > mapping.header_row {
             return true;
         }
+        // Titles are none of its rows, unless a digit says that they may be an amount in words.
+        let has_digit = |cell: &Cell| cell.text().contains(|c: char| c.is_ascii_digit());
+        let is_in_table =
+            is_table && (!suggest::are_texts(line) || amount_cells(line, mapping).any(has_digit));
         is_table |= suggest::is_like_titles(line, Some(date));
-        let is_described = || {
-            line.cell(mapping.description)
-                .is_some_and(suggest::is_words)
-        };
-        amount_cells(line, mapping).any(suggest::is_amount)
-            && (suggest::is_date(line.cell(date)) || is_table && is_described())
+        let is_dated = || suggest::is_date(line.cell(date));
+        match is_in_table && line.number < mapping.header_row {
+            true => amount_cells(line, mapping).next().is_some(),
+            false => amount_cells(line, mapping).any(suggest::is_amount) && is_dated(),
+        }
     })
 }
 
@@ -166,7 +177,12 @@ fn closing_balance(rows: &[StatementRow]) -> Option<Money> {
     let day = match (is_oldest_first, is_newest_first) {
         (false, false) => return None,
         (_, false) => &movements[movements.iter().position(is_latest)?..],
-        (_, true) => &movements[..=movements.iter().rposition(is_latest)?],
+        // With the rest of that day, when its date is written once.
+        (_, true) => {
+            let (day, others) = movements.split_at(movements.iter().rposition(is_latest)? + 1);
+            let undated = others.iter().take_while(|r| r.date.is_none()).count();
+            &movements[..day.len() + undated]
+        }
     };
     let adds_up = |from: &StatementRow, to: &StatementRow| {
         let sums = from.balance.zip(to.amount).zip(to.balance);

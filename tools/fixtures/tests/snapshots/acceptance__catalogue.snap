@@ -45,7 +45,7 @@ decimals-dollars-xlsx | decimals-dollars.xlsx | 2785 bytes | aa06b93a | Account 
 decimals-pesos-xls | decimals-pesos.xls | 5632 bytes | ef3f21d7 | Account whose number cells have more decimals than the currency: calculation noise, exact halves and real decimals, all rounded (DEC-516)
 decimals-dollars-xls | decimals-dollars.xls | 5632 bytes | 98280d65 | Account whose number cells have more decimals than the currency: calculation noise, exact halves and real decimals, all rounded (DEC-516)
 too-many-decimals-csv | too-many-decimals.csv | 595 bytes | 3596744d | Card in dollars with an amount of three decimals: in a CSV it is not rounded, it is bad
-last-date-unreadable-csv | last-date-unreadable.csv | 603 bytes | 7f573cdb | Account whose last movement has an impossible date: it arrives skipped, like a closing line (DEC-519)
+last-date-unreadable-csv | last-date-unreadable.csv | 603 bytes | 7f573cdb | Account whose last movement has an impossible date: with its amount and its own balance, it is a bad row and not a closing line (DEC-545)
 long-text-csv | long-text.csv | 100577 bytes | 2b6bb967 | Account with one description of 100,000 characters
 long-texts-xls | long-texts.xls | 76800 bytes | 8a2ebf4f | Account with two descriptions that go on over several records, in letters of one byte and of two
 mixed-encoding-csv | mixed-encoding.csv | 515 bytes | dcd5dc79 | Account that mixes UTF-8 and Windows-1252: read whole as Windows-1252, with wrong accents to see in the preview

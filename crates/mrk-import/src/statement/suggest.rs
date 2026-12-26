@@ -104,7 +104,12 @@ pub(super) fn columns(grid: &Grid) -> Option<MappingDraft> {
 }
 
 pub(super) fn is_words(cell: &Cell) -> bool {
-    matches!(cell, Cell::Text(_)) && !is_amount(cell) && !is_date(Some(cell))
+    let is_dated = |text: &str| {
+        DATE_FORMATS
+            .iter()
+            .any(|f| cells::begins_with_date(text, *f))
+    };
+    matches!(cell, Cell::Text(text) if !is_dated(text)) && !is_amount(cell)
 }
 
 /// [`are_texts`], with something over the dates that is none.
@@ -181,8 +186,10 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
             continue;
         }
         let known = known_titles(line);
-        if (known > 0 || Some(place) == above_first) && is_like_titles(line, date) {
-            let key = Titles::key_of(line);
+        let is_new = known > 0 || Some(place) == above_first;
+        let key = is_like_titles(line, date).then(|| Titles::key_of(line));
+        // The second line of titles comes again in each page, and may say nothing known.
+        if let Some(key) = key.filter(|key| is_new || titles.contains_key(key)) {
             titles.entry(key).or_insert((0, known, place));
             current = Some(key);
         } else if are_texts(line) && date.is_some_and(|c| line.cell(c).is_none()) {

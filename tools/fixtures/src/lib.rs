@@ -146,7 +146,8 @@ pub struct ExpectedRow {
     pub installment: Option<Installment>,
     pub category: Option<String>,
     pub issues: Vec<RowIssue>,
-    /// After the last line with a readable date: it arrives already skipped (DEC-519).
+    /// After the last line with a readable date: it arrives already skipped (DEC-519), unless
+    /// it has an amount and its own balance (DEC-545).
     pub is_skipped: bool,
     /// The matching rule this row is here for; only in [`month`]'s files.
     pub case: Option<Case>,

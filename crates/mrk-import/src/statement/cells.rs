@@ -18,17 +18,40 @@ pub(super) fn date(cell: &Cell, format: DateFormat) -> Option<Date> {
     }
 }
 
-/// With `/`, `-` or `.` between its parts; a time after it is ignored. Two digits of a year are
-/// of this century.
+/// No cell with a date is longer, and one long text may be in many cells.
+const LONGEST_DATE: usize = 100;
+
+/// With `/`, `-` or `.` between its parts; a time after it is ignored, and another date makes it
+/// a period, not a date (DEC-545). Two digits of a year are of this century.
 pub(super) fn text_date(text: &str, format: DateFormat) -> Option<Date> {
+    let (day, rest) = first_day(text)?;
+    let mut others = rest.split(char::is_whitespace);
+    day_of(day, format).filter(|_| !others.any(is_like_day))
+}
+
+/// Whether it begins with a date, though another may follow.
+pub(super) fn begins_with_date(text: &str, format: DateFormat) -> bool {
+    first_day(text).is_some_and(|(day, _)| day_of(day, format).is_some())
+}
+
+/// The text up to its first space or `T`, and what follows.
+fn first_day(text: &str) -> Option<(&str, &str)> {
     let text = text.trim();
-    // No date is longer than this, and one long text may be in many cells.
-    let mut start = text.char_indices().take("2026-12-31".len() + 1);
-    let end = start.find(|(_, c)| matches!(c, ' ' | '\u{A0}' | 'T'));
-    let day = &text[..end.map_or(text.len(), |(end, _)| end)];
-    if day.len() > "2026-12-31".len() {
-        return None;
-    }
+    let end = || text.find([' ', '\u{A0}', 'T']).unwrap_or(text.len());
+    (text.len() <= LONGEST_DATE).then(|| text.split_at(end()))
+}
+
+/// `31/12`, `31-12-2026` or `31.12.2026`, whatever is around it; `10.30` is a time.
+fn is_like_day(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| !c.is_ascii_digit());
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = text.split(['/', '-']);
+    let is_pair = parts.next().is_some_and(is_number) && parts.next().is_some_and(is_number);
+    let has_year = |(days, year): (&str, &str)| year.len() == 4 && days.split('.').all(is_number);
+    is_pair || text.rsplit_once('.').is_some_and(has_year)
+}
+
+fn day_of(day: &str, format: DateFormat) -> Option<Date> {
     let mut parts = day.split(['/', '-', '.']);
     let [a, b, c] = [parts.next()?, parts.next()?, parts.next()?];
     if parts.next().is_some() {

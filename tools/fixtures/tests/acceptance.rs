@@ -1216,7 +1216,9 @@ fn ac21_closing_lines_arrive_skipped() {
         let last = read.iter().rposition(|r| r.date.is_some()).unwrap();
         for (index, row) in rows.iter().enumerate() {
             let label = format!("{} row {}", file.name, row.row);
-            assert_eq!(row.is_skipped, index > last, "{label}");
+            // Its last movement has its own balance (DEC-545).
+            let is_movement = file.name == "last-date-unreadable-csv" && row.amount_minor.is_some();
+            assert_eq!(row.is_skipped, index > last && !is_movement, "{label}");
             if row.is_skipped {
                 let is_date =
                     |i: &RowIssue| matches!(i, RowIssue::DateMissing | RowIssue::DateUnreadable);
@@ -1301,12 +1303,15 @@ fn ac21_closing_lines_arrive_skipped() {
         [DateMissing, AmountMissing, InstallmentUnreadable]
     );
 
-    // A real last movement whose date can't be read is skipped too.
+    // A real last movement whose date can't be read is a bad row, by its own balance (DEC-545).
     let file = fixture("last-date-unreadable-csv");
-    let first = expected_rows(&file).iter().find(|r| r.is_skipped).unwrap();
-    assert_eq!(first.issues, [DateUnreadable]);
-    assert!(first.amount_minor.is_some_and(|a| a != 0));
-    assert!(matches!(file.expected, Expected::Rows(_)));
+    let last = expected_rows(&file)
+        .iter()
+        .rfind(|r| r.amount_minor.is_some());
+    let last = last.unwrap();
+    assert_eq!(last.issues, [DateUnreadable]);
+    assert!(!last.is_skipped);
+    assert!(matches!(file.expected, Expected::RowsWithIssues(_)));
 
     let empty = fixture("closing-lines-only-csv");
     assert_eq!(empty.expected, Expected::Refused(Refusal::NoRows));

@@ -179,14 +179,18 @@ pub(crate) fn file(layout: &StatementLayout, movements: &[Movement]) -> Statemen
     }
 }
 
-/// Marks the rows after the last readable date, which arrive already skipped (DEC-519).
+/// Marks the rows after the last readable date, which arrive already skipped (DEC-519), but a
+/// movement with its own balance doesn't: it waits for the user (DEC-545).
 pub(crate) fn with_skipped(mut rows: Vec<ExpectedRow>) -> Vec<ExpectedRow> {
     let movements = rows
         .iter()
         .rposition(|r| r.date.is_some())
         .map_or(0, |i| i + 1);
-    for row in &mut rows[movements..] {
-        row.is_skipped = true;
+    let (movements, after) = rows.split_at_mut(movements);
+    let closing = movements.last().and_then(|r| r.balance_minor);
+    for row in after {
+        let is_moved = row.balance_minor.is_some() && row.balance_minor != closing;
+        row.is_skipped = !(row.amount_minor.is_some() && is_moved);
     }
     rows
 }
