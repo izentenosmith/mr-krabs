@@ -32,7 +32,7 @@ pub(super) struct Index<'a> {
     convertible: Sides<'a>,
     /// Expenses recorded as one that no earlier import of this kind of file used, by account and
     /// currency: their amount, day and position.
-    whole: HashMap<(FileKind, &'a str, CurrencyCode), ByAmount>,
+    whole: HashMap<(Option<FileKind>, &'a str, CurrencyCode), ByAmount>,
     staged: Sides<'a>,
     /// The rows that hold another one, by its id.
     paired: HashMap<&'a str, Sides<'a>>,
@@ -77,12 +77,14 @@ impl<'a> Index<'a> {
                 add(&mut convertible, &s.account_id, s.amount, e.date, i);
                 if e.entry_type == EntryType::Regular && s.amount.minor < 0 {
                     let day = e.date.day_number();
-                    for kind in [FileKind::Statement, FileKind::Workbook] {
-                        if !s.is_used_by(kind) {
-                            let Money { minor, currency } = s.amount;
-                            let of_account = whole.entry((kind, s.account_id.as_str(), currency));
-                            of_account.or_default().insert((minor, day, i));
-                        }
+                    let Money { minor, currency } = s.amount;
+                    let free = [FileKind::Statement, FileKind::Workbook].map(Some);
+                    let free = free
+                        .into_iter()
+                        .filter(|kind| !kind.is_some_and(|k| s.is_used_by(k)));
+                    for kind in free.chain([None]) {
+                        let of_account = whole.entry((kind, s.account_id.as_str(), currency));
+                        of_account.or_default().insert((minor, day, i));
                     }
                 }
             }
@@ -144,7 +146,10 @@ impl<'a> Index<'a> {
     /// The expenses of the line's account that may be the whole purchase it is a cuota of,
     /// nearest first. No more than a row can keep are read.
     pub(super) fn whole(&self, l: &Line, cuota: (u8, u8)) -> Vec<usize> {
-        let key = (l.file_kind(), l.account_id.as_str(), l.amount.currency);
+        // What an earlier file brought is not what this first cuota is, but it does count a later
+        // one's purchase already.
+        let free_of = (cuota.0 == 1).then(|| l.file_kind());
+        let key = (free_of, l.account_id.as_str(), l.amount.currency);
         let (Some(purchase), Some(whole)) = (l.whole_expense(cuota), self.whole.get(&key)) else {
             return Vec::new();
         };
