@@ -178,7 +178,8 @@ impl Store {
 
     fn configure(conn: Connection, path: Option<PathBuf>) -> Result<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Deleted text is written over with zeros (DEC-549).
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
         Ok(Self {
             conn,
             path,
