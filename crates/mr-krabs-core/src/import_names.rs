@@ -109,13 +109,19 @@ impl App {
         });
         let all = on_sides.len();
         let user = wire(CategorySource::User);
-        on_sides.retain(|r| r.category_source.as_ref() != Some(&user));
+        // One that the user chose stays, unless it can't be used any more.
+        on_sides.retain(|r| {
+            let own = r.category_id.as_ref();
+            r.category_source.as_ref() != Some(&user)
+                || own.is_none_or(|id| categories.refusal(id).is_some())
+        });
         self.store.write(|w| {
             w.set_import_name(&batch.id, &key, &meanings)?;
             let profile_id = batch.profile_id.as_deref();
             let preparer = self.preparer(&review.account.id, profile_id, Some(&batch.id))?;
             for old in &on_sides {
                 let mut row = (*old).clone();
+                row.category_source = None;
                 preparer.refresh(&mut row, old)?;
                 w.update_import_row(&row)?;
             }

@@ -870,7 +870,7 @@ export type ImportBatchDto = {
 	hasChoices: boolean,
 	/**  How the purchases of an open review arrived shared (DEC-550); `null` when they didn't. */
 	arrivedSplit: SplitInput | null,
-	/**  The account shares its next imported purchases by itself. */
+	/**  The account's setting now: its next imported purchases arrive shared, while it still holds. */
 	hasUsualSplit: boolean,
 	counts: ImportCountsDto,
 	/**  Rows whose category is a learned suggestion (DEC-508). */
@@ -1028,9 +1028,8 @@ export type ImportDirection = "charge" | "credit";
 
 /**
  *  What a correction can drop, listed in this order. The choice and the split always go, and count
- *  as dropped when the row does not end up with them, a split the user removed and the row has
- *  again included; the same choice of another transaction,
- *  recurring item or number of installments is not the same choice. The others stay, and are not
+ *  as dropped when the row does not end up with them; a split the user removed stays removed. The
+ *  same choice of another transaction, recurring item or number of installments is not the same choice. The others stay, and are not
  *  listed, while any of the row's new options can use them and they are still valid. The
  *  description, note, status and cells corrected before always stay.
  */

@@ -6,30 +6,30 @@ use super::*;
 
 impl Env {
     /// Changes the rows on these lines.
-    fn change(&mut self, batch: &Value, lines: &[u32], patch: Value) -> Value {
+    pub(super) fn change(&mut self, batch: &Value, lines: &[u32], patch: Value) -> Value {
         let input = self.change_input(batch, lines, patch);
         self.ok("import_rows_update", json!({ "input": input }))
     }
-    fn change_input(&mut self, batch: &Value, lines: &[u32], patch: Value) -> Value {
+    pub(super) fn change_input(&mut self, batch: &Value, lines: &[u32], patch: Value) -> Value {
         let ids = self.ids_at(batch, lines);
         json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": ids }, "patch": patch })
     }
-    fn change_refused(&mut self, batch: &Value, line: u32, patch: Value) -> ApiError {
+    pub(super) fn change_refused(&mut self, batch: &Value, line: u32, patch: Value) -> ApiError {
         let input = self.change_input(batch, &[line], patch);
         self.refused("import_rows_update", json!({ "input": input }))
     }
-    fn ids_at(&mut self, batch: &Value, lines: &[u32]) -> Vec<Value> {
+    pub(super) fn ids_at(&mut self, batch: &Value, lines: &[u32]) -> Vec<Value> {
         let rows = self.rows(batch);
         lines.iter().map(|l| at(&rows, *l)["id"].clone()).collect()
     }
-    fn row(&mut self, batch: &Value, line: u32) -> Value {
+    pub(super) fn row(&mut self, batch: &Value, line: u32) -> Value {
         at(&self.rows(batch), line).clone()
     }
-    fn choose(&mut self, batch: &Value, line: u32, choice: Value) -> Value {
+    pub(super) fn choose(&mut self, batch: &Value, line: u32, choice: Value) -> Value {
         self.change(batch, &[line], json!({ "choice": choice }));
         self.row(batch, line)
     }
-    fn share(&mut self, batch: &Value, lines: &[u32], split: &Value) -> Value {
+    pub(super) fn share(&mut self, batch: &Value, lines: &[u32], split: &Value) -> Value {
         let ids = self.ids_at(batch, lines);
         let input = json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": ids },
                             "split": split });
@@ -47,24 +47,30 @@ impl Env {
         );
         json!({ "mode": "equal", "parts": [{ "memberId": me }, { "memberId": partner }] })
     }
-    fn unknown(&mut self, batch: &Value) -> Vec<Value> {
+    pub(super) fn unknown(&mut self, batch: &Value) -> Vec<Value> {
         array(&self.ok("import_unknown_categories", json!({ "id": batch["id"] })))
     }
-    fn resolve(&mut self, batch: &Value, name: &str, sides: &str, category: &str) -> Value {
+    pub(super) fn resolve(
+        &mut self,
+        batch: &Value,
+        name: &str,
+        sides: &str,
+        category: &str,
+    ) -> Value {
         let input = json!({ "batchId": batch["id"], "name": name, "appliesTo": sides,
             "target": { "type": "category", "categoryId": category } });
         self.ok("import_category_resolve", json!({ "input": input }))
     }
 }
 
-fn counts(change: &Value) -> Value {
+pub(super) fn counts(change: &Value) -> Value {
     json!([change["changed"], change["skipped"]])
 }
-fn salary() -> String {
+pub(super) fn salary() -> String {
     seed_id("income.salary")
 }
 /// What a row became, as the user reads it.
-fn category_of(row: &Value) -> Value {
+pub(super) fn category_of(row: &Value) -> Value {
     json!([row["categoryId"], row["categorySource"]])
 }
 
@@ -548,7 +554,7 @@ fn c22_the_first_month_of_a_purchase_is_asked_only_where_it_is_needed() {
 // ───────────────────────────── the two sides of a transfer ─────────────────────────────
 
 /// A row of "checking" that fits two of "savings", so nothing is proposed.
-fn unclear_transfer(env: &mut Env) -> (Value, Value) {
+pub(super) fn unclear_transfer(env: &mut Env) -> (Value, Value) {
     let csv = "Fecha;Detalle;Monto\n10/11/2026;TRASPASO;-5.000\n";
     let from = env.stage_csv("cuenta.csv", "checking", csv);
     let csv = "Fecha;Detalle;Monto\n\
@@ -560,7 +566,7 @@ fn unclear_transfer(env: &mut Env) -> (Value, Value) {
     (from, to)
 }
 
-fn pair(env: &mut Env, from: &Value, to: &Value, line: u32) {
+pub(super) fn pair(env: &mut Env, from: &Value, to: &Value, line: u32) {
     let other = env.row(to, line);
     let choice = json!({ "type": "transfer", "accountId": env.accounts["savings"],
                          "rowId": other["id"] });
@@ -997,7 +1003,7 @@ fn c27_what_the_user_did_wins_over_the_split_of_a_recurring_item() {
 
 // ───────────────────────────── the file's categories ─────────────────────────────
 
-const NAMES: &str = "Fecha;Detalle;Monto;Categoría\n\
+pub(super) const NAMES: &str = "Fecha;Detalle;Monto;Categoría\n\
                      01/11/2026;UNO;-1.000;Súper\n\
                      02/11/2026;DOS;-2.000;super\n\
                      03/11/2026;TRES;3.000;SUPER\n\
@@ -1247,7 +1253,11 @@ fn c34_a_discarded_review_leaves_no_text_in_the_database_file() {
             "x".repeat(200)
         );
     }
-    let batch = env.stage_csv("reservadouno.csv", "checking", &csv);
+    // Only the format stays, and its name with it.
+    let bytes = csv.as_bytes();
+    let mut input = env.stage_input("reservadouno.csv", "checking", bytes, mapping_of(&csv));
+    input["profile"]["name"] = json!("banco");
+    let batch = env.ok("import_stage", json!({ "input": input }));
     env.change(
         &batch,
         &[2, 3],
@@ -1261,12 +1271,17 @@ fn c34_a_discarded_review_leaves_no_text_in_the_database_file() {
             bytes.windows(word.len()).any(|w| w == word.as_bytes())
         })
     };
-    let words = ["SECRETOUNO", "RUBROUNO", "NOTAUNO", "TEXTOUNO", "rubrouno"];
+    let words = [
+        "SECRETOUNO",
+        "RUBROUNO",
+        "NOTAUNO",
+        "TEXTOUNO",
+        "rubrouno",
+        "reservadouno",
+    ];
     for word in words {
         assert!(holds(&env, word), "{word} was never there");
     }
-    // A format of another name: this one is the review's file's.
-    env.sql("UPDATE import_profile SET name = 'banco'");
     env.ok("import_discard", json!({ "id": batch["id"] }));
     for word in words {
         assert!(!holds(&env, word), "{word} is still there");
@@ -1275,12 +1290,12 @@ fn c34_a_discarded_review_leaves_no_text_in_the_database_file() {
 
 // ───────────────────────────── the usual split (DEC-550) ─────────────────────────────
 
-const PURCHASES: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-10.000\n11/11/2026;ABONO;5.000\n\
+pub(super) const PURCHASES: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-10.000\n11/11/2026;ABONO;5.000\n\
                          12/11/2026;FERIA;-1\n";
 
 impl Env {
     /// Shares a row and says whether the account's next ones arrive like it.
-    fn share_usually(&mut self, batch: &Value, split: &Value, is_usual: bool) -> Value {
+    pub(super) fn share_usually(&mut self, batch: &Value, split: &Value, is_usual: bool) -> Value {
         let input = self.usual_input(batch, split, is_usual);
         self.ok("import_rows_share", json!({ "input": input }))
     }
@@ -1289,12 +1304,12 @@ impl Env {
                 "rows": { "type": "ids", "ids": self.ids_at(batch, &[2]) } })
     }
     /// Each row's split, as the mode it is in.
-    fn modes(&mut self, batch: &Value) -> Vec<Value> {
+    pub(super) fn modes(&mut self, batch: &Value) -> Vec<Value> {
         let rows = self.rows(batch).into_iter();
         rows.map(|r| r["split"]["mode"].clone()).collect()
     }
     /// [`Env::household`]'s two people, `60 / 40`.
-    fn sixty_forty(&mut self) -> Value {
+    pub(super) fn sixty_forty(&mut self) -> Value {
         let mut split = self.household();
         split["mode"] = json!("percent");
         split["parts"][0]["value"] = json!("60");
@@ -1391,11 +1406,11 @@ fn c36b_an_open_review_keeps_the_split_it_arrived_with() {
     assert_eq!(env.row(&next, 2)["split"], Value::Null);
     env.change(&next, &[2], json!({ "direction": "charge" }));
     assert_eq!(env.row(&next, 2)["split"], split);
-    // A split that was removed comes back with a correction, which says so.
+    // A split that was removed stays so when the row is corrected.
     env.share(&next, &[2], &Value::Null);
     let change = env.change(&next, &[2], json!({ "amount": "-800" }));
-    assert_eq!(change["askedAgain"][0]["dropped"], json!(["split"]));
-    assert_eq!(change["askedAgain"][0]["row"]["split"], split);
+    assert_eq!(change["askedAgain"][0]["dropped"], json!([]));
+    assert_eq!(env.row(&next, 2)["split"], Value::Null);
     // The next one arrives as the account says now.
     let last = env.stage_csv("dic.csv", "mine", PURCHASES);
     assert_eq!(last["arrivedSplit"], Value::Null);

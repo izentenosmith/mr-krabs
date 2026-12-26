@@ -468,7 +468,7 @@ movimiento nuevo"; they are drawn here to place them.
 | A cuota of a recorded purchase | "Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada." |
 | Cuota 1 of an unknown purchase | "Crear la compra en {total} cuotas" |
 | Cuota 1 of a purchase recorded by hand as one expense | **none chosen**, and any other match stays listed: "Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces." *(DEC-529, DEC-544)* |
-| A later cuota of a purchase recorded by hand as one expense | **none chosen**, with the options of the line below, and any other match stays listed: "Parece la cuota {n} de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas las cuotas que faltan, se contarán dos veces." It asks again each month. *(DEC-550)* |
+| A later cuota of a purchase recorded as one expense, by hand or by an earlier import | **none chosen**, with the options of the line below, and any other match stays listed: "Parece la cuota {n} de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas las cuotas que faltan, se contarán dos veces." It asks again each month. *(DEC-550)* |
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
@@ -488,7 +488,7 @@ movimiento nuevo"; they are drawn here to place them.
     pays another item, the item's split goes if the user did not touch it, and "Compartido" with it; the user's stays, under the rules below.
     After "Dejar de compartir" the row stays unshared, also when that choice comes back.
   - Commit records the split the review has, also when the item's own changed in Recurrentes meanwhile.
-  - After a correction the item's split is taken again. It counts as lost only when the user had set or removed it and the row ends otherwise. From then on it is the item's again.
+  - After a correction the item's split is taken again. It counts as lost only when the user had set another and the row ends otherwise. From then on it is the item's again. One the user removed stays removed *(N-547)*.
 - "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
   (`pages/transactions.md`) and "Guardar" / "Cancelar"; a shared row adds "Dejar de compartir".
 - **One row** (also a selection of one), titled "Compartir fila": the editor as specified there, with the row's account and amount.
@@ -510,7 +510,7 @@ movimiento nuevo"; they are drawn here to place them.
   with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
 - When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
   Each row is changed like any other.
-- **Changing what to do with a row never loses a split the user set, nor brings back one they removed; only a correction does, and says so.** While the row can't use it (for example omitted, merged, a transfer, or a purchase in
+- **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(N-547)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una

@@ -183,11 +183,12 @@ const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
                         interest_category_id, share_mode, is_share_edited";
 
 /// Leaves undecided a row that lost the other side of its transfer. A line that the app would
-/// leave out keeps being the user's, who brought it back (F19).
+/// leave out keeps being the user's, who brought it back (F19). Each use says which others wait
+/// for the user (`'auto'`) and which the app may decide again.
 const RELEASE: &str = "UPDATE import_row SET decision = 'pending', pending_reason = NULL, \
                            transfer_account_id = NULL, paired_row_id = NULL, \
                            decided_by = CASE WHEN is_set_aside = 1 OR seen_before = 'imported' \
-                                             THEN 'user' END";
+                                             THEN 'user'";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
     Ok(ImportRowRow {
@@ -384,6 +385,8 @@ impl Write<'_> {
         self.release_pairs_of(id)?;
         for sql in [
             "UPDATE import_batch_local SET has_choices = 0 WHERE batch_id = ?1",
+            "DELETE FROM import_row_candidate WHERE row_id IN \
+                 (SELECT id FROM import_row WHERE batch_id = ?1)",
             "DELETE FROM import_row_share WHERE row_id IN \
                  (SELECT id FROM import_row WHERE batch_id = ?1)",
             "DELETE FROM import_name WHERE batch_id = ?1",
@@ -403,7 +406,8 @@ impl Write<'_> {
 
     fn release_pairs_of(&self, batch_id: &str) -> Result<()> {
         let sql = format!(
-            "{RELEASE} WHERE paired_row_id IN (SELECT id FROM import_row WHERE batch_id = ?1)"
+            "{RELEASE} WHEN decided_by = 'user' THEN 'auto' END \
+             WHERE paired_row_id IN (SELECT id FROM import_row WHERE batch_id = ?1)"
         );
         self.tx().execute(&sql, [batch_id])?;
         Ok(())
@@ -413,7 +417,7 @@ impl Write<'_> {
     /// Local-only: not logged.
     pub fn release_import_pairs(&self) -> Result<()> {
         let sql = format!(
-            "{RELEASE} WHERE paired_row_id IS NOT NULL \
+            "{RELEASE} ELSE 'auto' END WHERE paired_row_id IS NOT NULL \
              AND batch_id IN (SELECT id FROM import_batch WHERE status = 'staged' AND deleted = 0) \
              AND NOT EXISTS (SELECT 1 FROM import_row o WHERE o.id = import_row.paired_row_id \
                              AND o.paired_row_id = import_row.id)"

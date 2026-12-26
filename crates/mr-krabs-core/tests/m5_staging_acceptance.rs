@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 #[path = "m5_staging_acceptance/edits.rs"]
 mod edits;
+#[path = "m5_staging_acceptance/kept.rs"]
+mod kept;
 
 const CHECKING: &str = "month-checking-csv";
 const SAVINGS: &str = "month-savings-csv";
@@ -2147,6 +2149,24 @@ fn c18_a_long_category_name_or_failed_cell_is_cut_too() {
     assert_eq!(name, ["1".repeat(500)]);
 }
 
+/// Runs a command over a review of `rows` rows and notes it as slow when it takes over `most` ms.
+fn timed(
+    env: &mut Env,
+    slow: &mut Vec<String>,
+    rows: usize,
+    (command, args): (&str, Value),
+    most: u128,
+) -> Value {
+    let start = Instant::now();
+    let answer = env.ok(command, args);
+    let took = start.elapsed().as_millis();
+    println!("{command}, {rows} rows: {took} ms");
+    if took > most {
+        slow.push(format!("{command}, {rows} rows: {took} ms, over {most}"));
+    }
+    answer
+}
+
 /// Criterion 35, for what PR 1 adds. A debug time says nothing.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
@@ -2179,14 +2199,7 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         let mapping = month_mapping(CHECKING);
         let input = env.stage_input(&name, "checking", &file.bytes, mapping);
         let mut time = |command: &str, args: Value, most: u128| {
-            let start = Instant::now();
-            let answer = env.ok(command, args);
-            let took = start.elapsed().as_millis();
-            println!("{command}, {rows} rows: {took} ms");
-            if took > most {
-                slow.push(format!("{command}, {rows} rows: {took} ms, over {most}"));
-            }
-            answer
+            timed(&mut env, &mut slow, rows, (command, args), most)
         };
         let batch = time("import_stage", json!({ "input": input }), most);
         assert_eq!(batch["counts"]["all"], rows);
@@ -2206,6 +2219,8 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             edit(&one, json!({ "memo": "x" })),
             1_000,
         );
+        let skip = json!({ "choice": { "type": "skip" } });
+        time("import_rows_update", edit(&every, skip), 1_000);
         let category = json!({ "choice": { "type": "create" }, "categoryId": food });
         time("import_rows_update", edit(&every, category), 1_000);
         time(
@@ -2236,16 +2251,16 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         ));
         let name = format!("{rows}-shared.csv");
         let input = env.stage_input(&name, "mine", &file.bytes, month_mapping(CHECKING));
-        let start = Instant::now();
-        let batch = env.ok("import_stage", json!({ "input": input }));
-        let took = start.elapsed().as_millis();
-        println!("import_stage shared, {rows} rows: {took} ms");
-        if took > most {
-            slow.push(format!(
-                "import_stage shared, {rows} rows: {took} ms, over {most}"
-            ));
-        }
+        let stage = ("import_stage", json!({ "input": input }));
+        let batch = timed(&mut env, &mut slow, rows, stage, most);
         assert_eq!(batch["arrivedSplit"]["mode"], usual["mode"]);
+        // One name for every row.
+        env.sql("UPDATE import_row SET source_category = 'Varios'");
+        let input = json!({ "batchId": batch["id"], "name": "Varios", "appliesTo": "both",
+            "target": { "type": "category", "categoryId": food } });
+        let resolve = ("import_category_resolve", json!({ "input": input }));
+        let resolved = timed(&mut env, &mut slow, rows, resolve, 1_000);
+        assert_eq!(resolved["changed"], rows);
         env.ok("import_discard", json!({ "id": batch["id"] }));
         env.sql("UPDATE account SET usual_split_json = NULL");
     }

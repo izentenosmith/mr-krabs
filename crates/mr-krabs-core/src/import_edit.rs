@@ -71,8 +71,8 @@ struct Change {
 struct Restart {
     /// The choice that the user had marked, with its cuota.
     marked: Option<(ImportOutcome, Cuota)>,
-    /// The split that the user had set, or `None` inside when they had removed it.
-    split: Option<Option<SplitInput>>,
+    /// The split that the user had set.
+    split: Option<SplitInput>,
     dropped: Vec<Dropped>,
     check_cash_price: bool,
 }
@@ -211,7 +211,7 @@ impl App {
             if restart.marked.as_ref().is_some_and(|m| !is_same(m, row)) {
                 dropped.push(Dropped::Choice);
             }
-            if restart.split.as_ref().is_some_and(|s| *s != dto.split) {
+            if restart.split.is_some() && restart.split != dto.split {
                 dropped.push(Dropped::Split);
             }
             dropped.extend(&restart.dropped);
@@ -402,7 +402,12 @@ impl Editor<'_> {
                     true => by_the_user(ImportDecision::Pending),
                     false => undecided(ImportDecision::Pending),
                 });
+                let was_nothing_new = NOTHING_NEW.map(wire).contains(&old.outcome.decision);
                 decide(&mut row, outcome);
+                // The rules may have changed while it was going to be nothing new.
+                if was_nothing_new {
+                    self.preparer.refresh(&mut row, old)?;
+                }
             }
             self.set_entered(&mut row);
             self.check_entered(&mut row)?;
@@ -462,7 +467,13 @@ impl Editor<'_> {
             correct(ImportField::Installment, "installment", typed != cuota(row))?;
             (row.installment_no, row.installment_total) = typed;
         }
-        if is_changed {
+        if let Some(text) = &patch.description {
+            let unread = issues.iter_mut();
+            for issue in unread.filter(|i| i.field == ImportField::Description) {
+                issue.is_corrected = !text.is_empty();
+            }
+        }
+        if issues != dto.issues {
             row.issues_json = serde_json::to_string(&issues).map_err(ApiError::internal)?;
         }
         if let Some(direction) = patch.direction {
@@ -492,15 +503,26 @@ impl Editor<'_> {
                 .filter(is_marked)
                 .map(|o| (o.clone(), cuota(old))),
         };
-        // The app never proposes anything for a line that the reader set aside.
-        let outcome = match row.is_set_aside {
+        // The app never proposes anything for a line that the reader set aside, nor leaves out
+        // again one already imported that the user brought back.
+        let is_back = match self.patch.choice {
+            Some(choice) => !matches!(choice, Choice::Skip {}),
+            None => {
+                let was = &old.outcome;
+                was.decided_by.as_deref() == Some("user")
+                    && was.decision != wire(ImportDecision::Skip)
+            }
+        };
+        let outcome = match row.is_set_aside || is_back && is_left_out(old) {
             true => by_the_user(ImportDecision::Pending),
             false => undecided(ImportDecision::Pending),
         };
         decide(row, outcome);
         let splits = &self.review.context.splits;
-        let split = row.is_share_edited.then(|| splits.get(&row.id).cloned());
-        (row.share_mode, row.is_share_edited) = (None, false);
+        let split = splits.get(&row.id).cloned();
+        // One that the user removed stays removed.
+        row.is_share_edited &= row.share_mode.is_none();
+        row.share_mode = None;
 
         self.set_entered(row);
         let mut dropped = Vec::new();
@@ -511,8 +533,10 @@ impl Editor<'_> {
             }
         }
         self.preparer.refresh(row, old)?;
-        let (account, arrived) = (&self.review.account, self.review.context.arrived.as_ref());
-        self.app.share_as_usual(row, account, arrived)?;
+        let arrived = self.review.context.arrived.as_ref();
+        let arrived = arrived.filter(|_| !row.is_share_edited);
+        self.app
+            .share_as_usual(row, &self.review.account, arrived)?;
         let is_other = row.amount_minor != old.amount_minor || cuota(row) != cuota(old);
         Ok(Restart {
             marked,
@@ -693,6 +717,13 @@ const ENTERED: [Dropped; 4] = [
     Dropped::CashPrice,
     Dropped::InterestCategory,
     Dropped::FirstDueMonth,
+];
+
+/// What takes no category from a rule that is saved meanwhile.
+const NOTHING_NEW: [ImportDecision; 3] = [
+    ImportDecision::Skip,
+    ImportDecision::Merge,
+    ImportDecision::Convert,
 ];
 
 fn clear(field: Dropped, row: &mut ImportRowRow) {

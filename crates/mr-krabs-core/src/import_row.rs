@@ -49,7 +49,9 @@ pub(crate) fn row_issues(row: &ImportRowRow) -> Result<Vec<ImportIssueDto>, ApiE
     if row.issues_json == "[]" {
         return Ok(Vec::new());
     }
-    serde_json::from_str(&row.issues_json).map_err(ApiError::internal)
+    // serde's message quotes what is stored.
+    serde_json::from_str(&row.issues_json)
+        .map_err(|_| ApiError::internal("a row's unread cells can't be read"))
 }
 
 /// Whether the row can't be anything yet. A category without a result is only a category to choose.

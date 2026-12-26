@@ -22,7 +22,8 @@ pub(crate) fn is_card(account: &AccountRow) -> bool {
 
 pub(crate) fn stored_split(json: Option<&str>) -> Result<Option<SplitInput>, ApiError> {
     let split = json.map(serde_json::from_str).transpose();
-    split.map_err(ApiError::internal)
+    // serde's message quotes what is stored.
+    split.map_err(|_| ApiError::internal("a stored split can't be read"))
 }
 
 pub(crate) fn split_json(split: Option<&SplitInput>) -> Result<Option<String>, ApiError> {
@@ -123,7 +124,9 @@ impl App {
     /// The account's, while it still holds: a person may be gone since, or the account be the
     /// household's now.
     pub(crate) fn usual_split(&self, account: &AccountRow) -> Result<Option<SplitInput>, ApiError> {
-        let Some(split) = stored_split(account.usual_split_json.as_deref())? else {
+        let stored = stored_split(account.usual_split_json.as_deref());
+        // One that can't be read is as good as none: the file has to be prepared all the same.
+        let Ok(Some(split)) = stored else {
             return Ok(None);
         };
         Ok(holds(self.check_split_of_any(account, &split))?.then_some(split))

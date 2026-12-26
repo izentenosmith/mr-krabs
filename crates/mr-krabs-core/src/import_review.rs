@@ -71,6 +71,9 @@ impl App {
             // Before the commit: a cancel that was accepted leaves nothing.
             run.finish()
         })?;
+        if input.replaces_batch_id.is_some() {
+            self.forget_deleted_text();
+        }
         self.import_batch_dto(&batch.id)
     }
 
@@ -158,9 +161,16 @@ impl App {
         let batch = self.open_review(id)?;
         self.store.write(|w| w.delete_import_review(&batch.id))?;
         self.rematch_reviews();
-        // What was deleted is zeros in the database, but the log still has it (DEC-549).
-        self.store.empty_log()?;
+        self.forget_deleted_text();
         Ok(())
+    }
+
+    /// What was deleted is zeros in the database, but the log still has it (DEC-549). The review
+    /// is gone already, so a log that can't be emptied is no error.
+    fn forget_deleted_text(&self) {
+        if self.store.empty_log().is_err() {
+            tracing::warn!("the write-ahead log was not emptied");
+        }
     }
 
     /// Matches every open review after a change made elsewhere. Apart from that change, so that
@@ -238,7 +248,10 @@ fn outcome(proposal: Option<Proposal>, old: &ImportOutcome) -> ImportOutcome {
         decided_by: Some("auto".to_owned()),
         ..undecided(decision)
     };
+    // The other side of a transfer that the user undid waits until it fits something.
+    let is_freed = old.decision == wire(D::Pending) && old.decided_by.as_deref() == Some("auto");
     match proposal {
+        Proposal::Create { .. } | Proposal::InstallmentPurchase if is_freed => auto(D::Pending),
         Proposal::Skip => auto(D::Skip),
         Proposal::Merge { entry_id } => ImportOutcome {
             matched_entry_id: Some(entry_id),
@@ -265,6 +278,7 @@ fn outcome(proposal: Option<Proposal>, old: &ImportOutcome) -> ImportOutcome {
                 Pending::ChooseInstallment => ImportPendingReason::ChooseInstallment,
                 Pending::MaybePayment => ImportPendingReason::MaybePayment,
             })),
+            decided_by: is_freed.then(|| "auto".to_owned()),
             ..undecided(D::Pending)
         },
     }
