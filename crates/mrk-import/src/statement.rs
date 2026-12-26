@@ -30,6 +30,8 @@ macro_rules! redacted {
     )+};
 }
 
+pub use cells::installment;
+
 mod cells;
 mod csv;
 mod grid;

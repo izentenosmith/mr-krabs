@@ -116,6 +116,8 @@ CREATE TABLE account (
     hlc INTEGER NOT NULL, hlc_device TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1)),
     -- M3 K1 (DEC-201 Q5): the auto "Por cobrar" account a friend's share is owed into.
     system_role TEXT CHECK (system_role IS NULL OR system_role = 'receivable'),
+    -- M5 (DEC-550): how its imported purchases arrive shared, `mode` and `parts` as typed.
+    usual_split_json TEXT,
     UNIQUE (id, currency_code),                                                -- [D-04] target of composite FKs
     CHECK ((scope = 'personal' AND owner_member_id IS NOT NULL) OR (scope = 'household' AND owner_member_id IS NULL)),
     CHECK (visibility = 'shared_full' OR scope = 'personal'),
@@ -611,7 +613,8 @@ CREATE TABLE import_batch_local (
     is_prepared   INTEGER NOT NULL DEFAULT 0 CHECK (is_prepared IN (0,1)),   -- the workbook page was left for the review
     has_choices   INTEGER NOT NULL DEFAULT 0 CHECK (has_choices IN (0,1)),   -- the user changed something in the review
     committed_hlc INTEGER                            -- a row stamped after it was edited since the import
-) STRICT;
+    -- The account's usual split when it was prepared (DEC-550).
+    , arrived_split_json TEXT) STRICT;
 
 -- How a row under review is shared, as typed (DEC-502).
 CREATE TABLE import_row_share (

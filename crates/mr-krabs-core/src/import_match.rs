@@ -11,9 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use mrk_domain::card::INSTALLMENTS;
 use mrk_domain::import_match::{
     AccountFacts, EarlierLine, EarlierUse, EntryType, FileKind, Held, Line, MatchInput,
-    RecordedCategory, RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel,
+    RecordedCategory, RecordedCuota, RecordedEntry, RecordedSide, Seen, SheetLabel, card_cuota,
     line_identities, match_lines, seen_before,
 };
 use mrk_domain::normalize_name;
@@ -233,8 +234,51 @@ impl App {
         Ok(out)
     }
 
-    /// The live entries dated around the lines, and the earlier ones that paid a recurring item
-    /// whose window was still open around them (DEC-525).
+    /// The entries before `end` that may be the whole purchase of which a line is a later cuota
+    /// (DEC-550): it can be years older than the file.
+    fn whole_purchases_before(
+        &self,
+        lines: &[Line],
+        end: Date,
+    ) -> Result<BTreeSet<String>, ApiError> {
+        let mut from = end;
+        let mut wanted = BTreeSet::new();
+        for l in lines {
+            let cuota = card_cuota(true, l.amount, l.installment);
+            let Some(purchase) = cuota.and_then(|c| l.whole_expense(c)) else {
+                continue;
+            };
+            if purchase.from < end {
+                from = from.min(purchase.from);
+                let (least, most) = purchase.amounts.into_inner();
+                wanted.insert((l.account_id.as_str(), least, most));
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        // The widest range of amounts: one peso each way per cuota.
+        let widest = 2 * i64::from(*INSTALLMENTS.end());
+        let is_wanted = |p: &DatedPosting| {
+            let minor = p.posting.amount_minor;
+            let account = p.posting.account_id.as_deref();
+            account.is_some_and(|a| {
+                let near = (a, minor.saturating_sub(widest), i64::MIN)..=(a, minor, i64::MAX);
+                wanted.range(near).any(|(_, _, most)| minor <= *most)
+            })
+        };
+        let end = end.to_string();
+        let postings = self.store.postings_between(&from.to_string(), &end)?;
+        Ok(postings
+            .into_iter()
+            .filter(|p| p.entry_date < end && is_wanted(p))
+            .map(|p| p.posting.entry_id)
+            .collect())
+    }
+
+    /// The live entries dated around the lines, and the earlier ones that still matter: those
+    /// that paid a recurring item whose window was still open around them (DEC-525), and those
+    /// that may be the whole purchase of a later cuota.
     fn entries_around(
         &self,
         lines: &[Line],
@@ -266,11 +310,12 @@ impl App {
         if paid.values().any(is_unknown) {
             return Err(unreadable_date());
         }
-        let earlier: Vec<String> = paid
+        let mut earlier = self.whole_purchases_before(lines, from_date)?;
+        let still_open = paid
             .iter()
-            .filter(|(_, p)| p.dates.1 < from_date && is_still_open(p))
-            .map(|(id, _)| id.clone())
-            .collect();
+            .filter(|(_, p)| p.dates.1 < from_date && is_still_open(p));
+        earlier.extend(still_open.map(|(id, _)| id.clone()));
+        let earlier: Vec<String> = earlier.into_iter().collect();
         let mut postings = self.store.postings_between(&from, &end)?;
         postings.retain(|p| p.entry_date < end);
         postings.extend(self.store.postings_of_entries(&earlier)?);
@@ -361,6 +406,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
         "installment_known" => row.installment_id.map_or(Held::Nothing, Held::Installment),
         "create" => row.recurring_rule_id.map_or(Held::Nothing, Held::Recurring),
         "skip" => Held::Omitted,
+        "pending" => Held::Undecided,
         _ => Held::Nothing,
     });
     let small = |n: i64| u8::try_from(n).ok();
@@ -387,6 +433,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
             name: row.source_category.unwrap_or_default(),
         }),
         is_savings: false,
+        is_flipped: row.is_flipped,
         seen: None,
         held,
     })

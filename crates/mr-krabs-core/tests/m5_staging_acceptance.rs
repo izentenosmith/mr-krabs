@@ -18,6 +18,11 @@ use mrk_store::Store;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
+#[path = "m5_staging_acceptance/edits.rs"]
+mod edits;
+#[path = "m5_staging_acceptance/kept.rs"]
+mod kept;
+
 const CHECKING: &str = "month-checking-csv";
 const SAVINGS: &str = "month-savings-csv";
 const CARD: &str = "month-card-xlsx";
@@ -704,6 +709,16 @@ fn c03_a_remembered_name_counts_only_on_its_side_and_while_its_category_is_in_us
         json!([rows[0]["categoryId"], rows[1]["categoryId"]])
     };
     assert_eq!(stage(&mut env), json!([pharmacy(), null]));
+    // One side's meaning wins over the one for both (F27).
+    env.sql(&format!(
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,\
+             category_id,hlc,hlc_device)
+         SELECT '00000000-0000-7000-8000-000000000001', profile_id, source_name_key, source_name,
+             'both', '{}', 1, 'a' FROM import_category_mapping",
+        food()
+    ));
+    assert_eq!(stage(&mut env), json!([pharmacy(), food()]));
+    env.sql("DELETE FROM import_category_mapping WHERE applies_to = 'both'");
     // Another format doesn't know the name.
     let other = env.stage_csv("otro.csv", "savings", csv);
     assert_eq!(env.rows(&other)[0]["categoryId"], Value::Null);
@@ -1564,7 +1579,36 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         let batch = env.stage_csv("reservado.csv", "checking", csv);
         env.get(&batch);
         env.list();
-        env.rows(&batch);
+        let row = env.rows(&batch)[1]["id"].clone();
+        let selection = json!({ "type": "ids", "ids": [row] });
+        let good = json!({ "date": "2026-11-01", "memo": "Nota Oculta", "direction": "credit" });
+        let bad = [
+            json!({ "date": "99/99/2026" }),
+            json!({ "amount": "7.654.321x" }),
+            json!({ "installment": "Oculto" }),
+            json!({ "memo": "Oculto".repeat(400) }),
+            json!({ "firstDueMonth": "Oculto" }),
+            json!({ "cashPrice": "7.654.321x" }),
+            json!({ "categoryId": "Oculto" }),
+            json!({ "choice": { "type": "merge", "entryId": "Oculto" } }),
+        ];
+        let update = |patch: &Value| json!({ "input": { "batchId": batch["id"], "rows": selection, "patch": patch } });
+        for patch in &bad {
+            errors.push(env.refused("import_rows_update", update(patch)));
+        }
+        env.ok("import_rows_update", update(&good));
+        let split = json!({ "mode": "percent", "parts": [
+            { "newParticipantName": "Persona Oculta", "value": "7654321" }] });
+        let share = json!({ "batchId": batch["id"], "rows": selection, "split": split });
+        errors.push(env.refused("import_rows_share", json!({ "input": share })));
+        env.ok("import_unknown_categories", json!({ "id": batch["id"] }));
+        for name in ["Rubro Oculto", "Otro Oculto"] {
+            let target = json!({ "type": "category", "categoryId": food() });
+            let input = json!({ "batchId": batch["id"], "name": name, "appliesTo": "both",
+                                "target": target });
+            let answer = env.call("import_category_resolve", json!({ "input": input }));
+            errors.extend(answer.err());
+        }
         let input = json!({ "batchId": batch["id"], "accountId": env.accounts["savings"] });
         env.ok("import_account_set", json!({ "input": input }));
         // Refused, failed and cancelled.
@@ -1602,6 +1646,10 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         "import_rows",
         "import_account_set",
         "import_discard",
+        "import_rows_update",
+        "import_rows_share",
+        "import_unknown_categories",
+        "import_category_resolve",
     ] {
         assert!(log.contains(command), "{command} logged nothing");
     }
@@ -1614,6 +1662,7 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         "secreto",
         "rubro",
         "oculto",
+        "oculta",
         "7.654.321",
         "7654321",
         "8.765.432",
@@ -1642,6 +1691,18 @@ fn c33_only_the_format_enters_the_change_log() {
     env.ok("import_stage", json!({ "input": input }));
     let shared = "import_profile|upsert|household";
     assert_eq!(env.logged(before), [private, private, shared]);
+    let ledger = env.ledger();
+    let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+    for patch in [
+        json!({ "categoryId": food(), "memo": "x" }),
+        json!({ "direction": "credit" }),
+        json!({ "choice": { "type": "skip" } }),
+    ] {
+        let input = json!({ "batchId": checking["id"], "rows": every, "patch": patch });
+        env.ok("import_rows_update", json!({ "input": input }));
+    }
+    assert_eq!(env.logged(before).len(), 3);
+    assert_eq!(env.ledger(), ledger);
 
     let input = json!({ "batchId": checking["id"], "accountId": env.accounts["savings"] });
     env.ok("import_account_set", json!({ "input": input }));
@@ -2088,13 +2149,35 @@ fn c18_a_long_category_name_or_failed_cell_is_cut_too() {
     assert_eq!(name, ["1".repeat(500)]);
 }
 
+/// Runs a command over a review of `rows` rows and notes it as slow when it takes over `most` ms.
+fn timed(
+    env: &mut Env,
+    slow: &mut Vec<String>,
+    rows: usize,
+    (command, args): (&str, Value),
+    most: u128,
+) -> Value {
+    let start = Instant::now();
+    let answer = env.ok(command, args);
+    let took = start.elapsed().as_millis();
+    println!("{command}, {rows} rows: {took} ms");
+    if took > most {
+        slow.push(format!("{command}, {rows} rows: {took} ms, over {most}"));
+    }
+    answer
+}
+
 /// Criterion 35, for what PR 1 adds. A debug time says nothing.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
 fn c35_a_review_is_prepared_and_read_within_its_budget() {
     let mut env = Env::new("c35");
     let (checking, food) = (env.accounts["checking"].clone(), food());
-    let savings = env.accounts["savings"].clone();
+    let mut split = env.household();
+    let shares = array(&split["parts"]);
+    split["parts"] = json!([shares[0], shares[1], { "newParticipantName": "Amistad Inventada" }]);
+    let mine = env.accounts["mine"].clone();
+    let mut slow = Vec::new();
     env.sql(&format!(
         "BEGIN;
          CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS
@@ -2116,12 +2199,7 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         let mapping = month_mapping(CHECKING);
         let input = env.stage_input(&name, "checking", &file.bytes, mapping);
         let mut time = |command: &str, args: Value, most: u128| {
-            let start = Instant::now();
-            let answer = env.ok(command, args);
-            let took = start.elapsed().as_millis();
-            println!("{command}, {rows} rows: {took} ms");
-            assert!(took <= most, "{command}, {rows} rows: {took} ms");
-            answer
+            timed(&mut env, &mut slow, rows, (command, args), most)
         };
         let batch = time("import_stage", json!({ "input": input }), most);
         assert_eq!(batch["counts"]["all"], rows);
@@ -2131,9 +2209,60 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
             let query = json!({ "batchId": batch["id"], "filter": filter, "limit": 500 });
             time("import_rows", json!({ "query": query }), 1_000);
         }
+        let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+        let edit = |rows: &Value, patch: Value| json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": patch } });
+        let query = json!({ "batchId": batch["id"], "filter": "all", "limit": 1 });
+        let one = time("import_rows", json!({ "query": query }), 1_000);
+        let one = json!({ "type": "ids", "ids": [one["items"][0]["id"]] });
+        time(
+            "import_rows_update",
+            edit(&one, json!({ "memo": "x" })),
+            1_000,
+        );
+        let skip = json!({ "choice": { "type": "skip" } });
+        time("import_rows_update", edit(&every, skip), 1_000);
+        let category = json!({ "choice": { "type": "create" }, "categoryId": food });
+        time("import_rows_update", edit(&every, category), 1_000);
+        time(
+            "import_rows_update",
+            edit(&every, json!({ "direction": "credit" })),
+            1_000,
+        );
+        time(
+            "import_unknown_categories",
+            json!({ "id": batch["id"] }),
+            1_000,
+        );
         // Every row is prepared again.
-        let input = json!({ "batchId": batch["id"], "accountId": savings });
+        let input = json!({ "batchId": batch["id"], "accountId": mine });
         time("import_account_set", json!({ "input": input }), most);
+        let input = json!({ "batchId": batch["id"], "rows": every, "split": split });
+        let shared = time("import_rows_share", json!({ "input": input }), 1_000);
+        assert!(
+            shared["changed"].as_u64() > Some(rows as u64 / 2),
+            "{shared}"
+        );
         time("import_discard", json!({ "id": batch["id"] }), 1_000);
+        // A review that arrives shared.
+        let mut usual = split.clone();
+        usual["parts"].as_array_mut().unwrap().truncate(2);
+        env.sql(&format!(
+            "UPDATE account SET usual_split_json = '{usual}' WHERE id = '{mine}'"
+        ));
+        let name = format!("{rows}-shared.csv");
+        let input = env.stage_input(&name, "mine", &file.bytes, month_mapping(CHECKING));
+        let stage = ("import_stage", json!({ "input": input }));
+        let batch = timed(&mut env, &mut slow, rows, stage, most);
+        assert_eq!(batch["arrivedSplit"]["mode"], usual["mode"]);
+        // One name for every row.
+        env.sql("UPDATE import_row SET source_category = 'Varios'");
+        let input = json!({ "batchId": batch["id"], "name": "Varios", "appliesTo": "both",
+            "target": { "type": "category", "categoryId": food } });
+        let resolve = ("import_category_resolve", json!({ "input": input }));
+        let resolved = timed(&mut env, &mut slow, rows, resolve, 1_000);
+        assert_eq!(resolved["changed"], rows);
+        env.ok("import_discard", json!({ "id": batch["id"] }));
+        env.sql("UPDATE account SET usual_split_json = NULL");
     }
+    assert!(slow.is_empty(), "{slow:#?}");
 }

@@ -189,6 +189,7 @@ impl Store {
                   + (SELECT count(*) FROM rule_action             WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_category_mapping WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id))
+                  + (SELECT count(*) FROM import_name WHERE category_id = ?1)
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
             [id],
@@ -309,6 +310,7 @@ impl Store {
             ("import_row", "interest_category_id"),
             ("import_label", "category_id"),
             ("import_budget_row", "category_id"),
+            ("import_name", "category_id"),
         ] {
             tx.execute(
                 &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),

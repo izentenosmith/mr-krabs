@@ -381,6 +381,7 @@ impl App {
                     is_archived: false,
                     sort_order: 0,
                     system_role: Some(RECEIVABLE.to_owned()),
+                    usual_split_json: None,
                 },
                 write: true,
             },
