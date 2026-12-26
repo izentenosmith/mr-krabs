@@ -300,10 +300,6 @@ impl<'a> File<'a> {
         }
     }
 
-    pub(super) fn root(&self) -> &Object {
-        self.trailer.get("Root")
-    }
-
     /// What `object` is, or what it names; `Null` when that isn't in the file.
     pub(super) fn resolve<'b>(&'b self, object: &'b Object) -> Result<&'b Object, Refusal> {
         Ok(self.follow(object)?.0)
@@ -397,7 +393,7 @@ impl<'a> File<'a> {
 
     /// Every page, with the resources it has or was given by the list it is in.
     pub(super) fn pages(&self, budget: &mut Budget) -> Result<Vec<(&Dict, &Object)>, Refusal> {
-        let Object::Dict(root) = self.resolve(self.root())? else {
+        let Object::Dict(root) = self.resolve(self.trailer.get("Root"))? else {
             return Err(Refusal::Damaged);
         };
         let (mut pages, mut seen) = (Vec::new(), BTreeSet::new());

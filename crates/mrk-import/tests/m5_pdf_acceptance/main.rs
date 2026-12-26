@@ -281,7 +281,7 @@ fn a_cards_payment_is_never_lost() {
     let second = payment(750, "06/11/2026", "MONTO CANCELADO", "$ -300");
     let third = payment(750, "0Z/11/2026", "MONTO CANCELADO", "$ -400");
     let font = "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
-    let file = pages(&[&first, &second, &third], font, "");
+    let file = pages(&[&first, &second, &third], font);
     let (_, statement) = read_with(&file, None).0.unwrap();
     let rows = seen(&statement);
     let said: Vec<_> = rows.iter().map(|r| (r.date.is_some(), r.amount)).collect();
@@ -325,17 +325,24 @@ fn a_date_outside_the_period_is_of_the_nearest_year() {
     }
 }
 
-/// With an encoding of its own, only the file's map says what a code is.
+/// Letters are never guessed: a font of one byte that the file explains is not known yet.
 #[test]
-fn a_code_that_the_file_does_not_explain_is_not_guessed() {
+fn a_font_that_no_layout_has_says_nothing() {
     let period = "DESDE 02/11/2026 HASTA 01/12/2026";
-    let map = "2 beginbfrange <20> <41> <0020> <43> <5A> <0043> endbfrange";
-    let font = "/Subtype /TrueType /Encoding <</Differences [66 /cinco]>> /ToUnicode 4 0 R \
-                /FirstChar 0 /Widths [500]";
-    let content = account(period, "03/11", "COMPRA B", "3B0");
-    let (_, statement) = read_with(&pages(&[&content], font, map), None).0.unwrap();
-    let row = &seen(&statement)[0];
-    assert_eq!((row.text.as_str(), row.amount), ("COMPRA \u{FFFD}", None));
+    let content = account(period, "03/11", "COMPRA FICTICIA", "300");
+    let known = "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
+    assert_eq!(refusal(&pages(&[&content], known), None), None);
+    for other in [
+        "/Subtype /Type1 /BaseFont /Helvetica /Encoding <</Differences [66 /cinco]>>",
+        "/Subtype /Type1 /BaseFont /Helvetica",
+        "/Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding",
+        "/Subtype /TrueType /BaseFont /Helvetica /Encoding /WinAnsiEncoding",
+        &format!("{known} /ToUnicode 4 0 R"),
+        &format!("{known} /FirstChar 32 /Widths [500]"),
+    ] {
+        let reason = refusal(&pages(&[&content], other), None);
+        assert_eq!(reason, Some(Refusal::UnknownLayout), "{other}");
+    }
 }
 
 // --- What varies ---------------------------------------------------------------------------
@@ -483,12 +490,11 @@ fn page(content: &str) -> Vec<u8> {
     pages(
         &[content],
         "/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding",
-        "",
     )
 }
 
-/// A page for each of `contents`, all with one font, and the map it may name as `4 0 R`.
-fn pages(contents: &[&str], font: &str, map: &str) -> Vec<u8> {
+/// A page for each of `contents`, all with one font. `4 0 R` is an empty map.
+fn pages(contents: &[&str], font: &str) -> Vec<u8> {
     let kids = (0..contents.len()).map(|i| format!("{} 0 R", 5 + 2 * i));
     let kids = kids.collect::<Vec<_>>().join(" ");
     let mut objects = vec![
@@ -498,7 +504,7 @@ fn pages(contents: &[&str], font: &str, map: &str) -> Vec<u8> {
             contents.len()
         )),
         PdfObject::plain(format!("<</Type /Font {font}>>")),
-        PdfObject::stream("", map),
+        PdfObject::stream("", ""),
     ];
     for (i, content) in contents.iter().enumerate() {
         objects.push(PdfObject::plain(format!(

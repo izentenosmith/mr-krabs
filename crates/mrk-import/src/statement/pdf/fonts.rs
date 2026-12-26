@@ -56,12 +56,11 @@ impl Font {
                 return Ok(read);
             }
             read.wide_widths(file, font, budget)?;
-        } else if kind.is_name("Type1") || kind.is_name("TrueType") {
-            budget.values(256)?;
-            if !read.narrow(file, font)? {
-                return Ok(Self::unknown());
-            }
         } else {
+            if kind.is_name("Type1") {
+                budget.values(256)?;
+                read.standard(file, font)?;
+            }
             return Ok(read);
         }
         if let Object::Null = file.resolve(font.get("ToUnicode"))? {
@@ -130,41 +129,32 @@ impl Font {
         Ok(())
     }
 
-    /// Whether the letters and widths of a font of one byte are known.
-    fn narrow(&mut self, file: &File, font: &Dict) -> Result<bool, Refusal> {
-        if file
-            .resolve(font.get("Encoding"))?
-            .is_name("WinAnsiEncoding")
-        {
-            for byte in 0..=u8::MAX {
-                let code = [byte];
-                let (letter, _) = WINDOWS_1252.decode_without_bom_handling(&code);
-                self.letters.insert(byte.into(), letter.into());
-            }
-        } else if let Object::Null = font.get("ToUnicode") {
-            return Ok(false);
-        }
-        if let Object::List(widths) = file.resolve(font.get("Widths"))? {
-            let first = file.resolve(font.get("FirstChar"))?.whole().unwrap_or(0);
-            let first = u32::try_from(first).map_err(|_| Refusal::Damaged)?;
-            for (code, width) in (first..256).zip(widths.iter()) {
-                if let Object::Number(width) = file.resolve(width)? {
-                    self.widths.insert(code, *width);
-                }
-            }
-            return Ok(true);
-        }
+    /// The letters and widths of the only fonts of one byte known: two of those that no file needs
+    /// to explain. One that does keeps its letters unknown.
+    fn standard(&mut self, file: &File, font: &Dict) -> Result<(), Refusal> {
         let name = file.resolve(font.get("BaseFont"))?;
         let widths = if name.is_name("Helvetica") {
             HELVETICA
         } else if name.is_name("Helvetica-Bold") {
             HELVETICA_BOLD
         } else {
-            return Ok(false);
+            return Ok(());
         };
+        let is_explained = ["Widths", "ToUnicode"]
+            .iter()
+            .any(|key| !matches!(font.get(key), Object::Null));
+        let encoding = file.resolve(font.get("Encoding"))?;
+        if is_explained || !encoding.is_name("WinAnsiEncoding") {
+            return Ok(());
+        }
+        for byte in 0..=u8::MAX {
+            let code = [byte];
+            let (letter, _) = WINDOWS_1252.decode_without_bom_handling(&code);
+            self.letters.insert(byte.into(), letter.into());
+        }
         let widths = widths.map(|width| i64::from(width) * ONE);
         self.widths.extend((32..).zip(widths));
-        Ok(true)
+        Ok(())
     }
 
     /// Reads what the file says that its codes stand for.
