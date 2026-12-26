@@ -112,7 +112,7 @@ fn places(layout: PdfLayout) -> Places {
             title_x: 21,
             date: 21,
             date_letters: 5,
-            description: (53, 237),
+            description: (53, 228),
             columns: Columns::Account {
                 from: 345,
                 charge_end: 457,
@@ -183,7 +183,8 @@ fn money(minor: i64) -> Money {
 
 /// Whether every word is one of the titles', which can take several lines.
 fn are_titles(texts: &[Text]) -> bool {
-    const WORDS: [&str; 37] = [
+    const WORDS: [&str; 38] = [
+        "DIA",
         "LUGAR",
         "DE",
         "OPERACION",
@@ -262,7 +263,7 @@ fn mark(columns: &Columns, line: &str) -> Option<Mark> {
                 Some(Mark::Starts)
             } else if line.starts_with("CUPON") {
                 Some(Mark::Ends)
-            } else if has(&["****"]) {
+            } else if has(&["****"]) || line.starts_with("MOVIMIENTOSTARJETA") {
                 Some(Mark::Between)
             } else {
                 None
@@ -270,7 +271,7 @@ fn mark(columns: &Columns, line: &str) -> Option<Mark> {
         }
         Columns::Account { .. } => {
             let is_end = has(&["RESUMENDECOMISIONES"])
-                || line.starts_with("RETENCIONES")
+                || line.starts_with("INFORMACIONDE")
                 || totals_titles(line).is_some();
             is_end.then_some(Mark::Ends)
         }
@@ -285,6 +286,12 @@ enum Table {
     Inside,
     Outside,
     Over,
+}
+
+/// A line that is an account's balance and no movement.
+enum Balance {
+    Opening,
+    Closing,
 }
 
 /// A line's cells, and what only its layout knows.
@@ -366,7 +373,18 @@ pub(super) fn read(
                         continue;
                     }
                     let movement = reading.movement(&texts, moved);
-                    if reading.is_balance(&movement) {
+                    match reading.balance(&movement) {
+                        Some(Balance::Opening) => continue,
+                        // What follows is about other things, as retentions.
+                        Some(Balance::Closing) => {
+                            table = Table::Outside;
+                            continue;
+                        }
+                        None => {}
+                    }
+                    let is_dated = movement.cells.iter().any(|(column, _)| *column == DATE);
+                    if is_card && line.starts_with("(*") && !is_dated {
+                        table = Table::Outside;
                         continue;
                     }
                     let row = reading.row(movement.cells, spent)?;
@@ -514,7 +532,7 @@ impl Reading {
                 month,
                 do_touch: true,
                 ..
-            } => vec![date - POINT, at(origin), at(cuota), at(month)],
+            } => vec![date - NEAR, at(origin), at(cuota), at(month)],
             _ => Vec::new(),
         };
         let mut parts = Vec::new();
@@ -542,20 +560,25 @@ impl Reading {
         whole
     }
 
-    /// Whether a line is an account's opening or closing balance, which it keeps.
-    fn is_balance(&mut self, movement: &Movement) -> bool {
+    /// Keeps an account's opening or closing balance, when the line is one.
+    fn balance(&mut self, movement: &Movement) -> Option<Balance> {
         let text = |column| {
             let mut cells = movement.cells.iter();
             let cell = cells.find(|(at, _)| *at == column);
             cell.map(|(_, cell)| cell.text()).unwrap_or_default()
         };
-        let kept = match (self.period.is_some(), text(DESCRIPTION).as_str()) {
-            (true, "SALDO INICIAL") => &mut self.opening,
-            (true, "SALDO FINAL") => &mut self.closing,
-            _ => return false,
-        };
-        *kept = pesos(&text(BALANCE));
-        true
+        let printed = pesos(&text(BALANCE));
+        match (self.period.is_some(), text(DESCRIPTION).as_str()) {
+            (true, "SALDO INICIAL") => {
+                self.opening = printed;
+                Some(Balance::Opening)
+            }
+            (true, "SALDO FINAL") => {
+                self.closing = printed;
+                Some(Balance::Closing)
+            }
+            _ => None,
+        }
     }
 
     fn row(&self, cells: Vec<(u32, Cell)>, spent: &mut Spent) -> Result<StatementRow, Refusal> {
@@ -736,12 +759,19 @@ fn printed_totals(pages: &[Page]) -> Option<Vec<(&'static str, i64)>> {
     })
 }
 
+/// The amount that follows `title` on its line, before any other title.
+fn amount_after(title: &str, texts: &[Text]) -> Option<i64> {
+    let end = (1..=texts.len()).find(|end| squeezed(&texts[..*end]).contains(title))?;
+    let after = texts[end..].iter().map(Text::text);
+    let mut amounts = after.take_while(|text| !text.contains(char::is_alphabetic));
+    amounts.find_map(|text| pesos(&text))
+}
+
 /// A card's total beside what its movements give.
 fn billed(pages: &[Page], read: i64) -> Totals {
     let printed = |title: &str| {
-        let lines = pages.iter().flat_map(Page::lines);
-        let mut lines = lines.filter(|(_, texts)| squeezed(texts).contains(title));
-        lines.find_map(|(_, texts)| pesos(&texts.last()?.text()))
+        let mut lines = pages.iter().flat_map(Page::lines);
+        lines.find_map(|(_, texts)| amount_after(title, &texts))
     };
     let Some(total) = printed("MONTOTOTALFACTURADOAPAGAR") else {
         return Totals::NotFound;

@@ -478,7 +478,8 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
         AccountColumns {
             date: 21,
             text: 58,
-            branch: 242,
+            // Ten points before its title.
+            branch: 232,
             document: 304,
             charge: 415,
             credit: 500,
@@ -537,6 +538,7 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
                 (433, "O ABONOS"),
                 (539, "SALDO"),
             ]);
+            page.line(&[(21, "DIA/MES")]);
         }
     };
     let ending_in = |is_bold: bool, end: i64, text: &str| {
@@ -550,6 +552,11 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
             (at.text * POINT, text.into()),
             ending(at.balance, &pesos(amount)),
         ]);
+    };
+
+    let under_table = |page: &mut Page| {
+        page.gap();
+        page.line(&[(39, "INFORMACION DE SERVICIOS FICTICIOS")]);
     };
 
     let mut pages = vec![Page::new(layout)];
@@ -569,6 +576,7 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
     };
     for (index, movement) in movements.iter().enumerate() {
         if is_one && index == turn {
+            under_table(&mut pages[0]);
             pages.push(Page::new(layout));
             header(&mut pages[1], 2);
         }
@@ -620,12 +628,14 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
         }
     }
     if is_one && pages.len() == 1 {
+        under_table(&mut pages[0]);
         pages.push(Page::new(layout));
         header(&mut pages[1], 2);
     }
 
     let page = pages.last_mut().expect("a page");
     if is_one {
+        under_table(page);
         page.gap();
         page.line(&[(34, "RESUMEN DE COMISIONES")]);
         if let Some(fee) = movements.iter().find(|m| m.text == FEE) {
@@ -639,9 +649,10 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
     } else if !options.has_no_totals {
         balance_line(page, end, "SALDO FINAL", closing);
         page.gap();
-        page.line(&[(21, "RETENCIONES")]);
+        page.line(&[(63, "RETENCION A 1 DIA"), (240, "RETENCION A 2 DIAS")]);
         page.gap();
-        page.bold(vec![ending_in(true, 106, "0")]);
+        // The last one ends where the balances do.
+        page.bold([106, 330, 590].map(|end| ending_in(true, end, "0")).into());
     }
     let total = |movements: &[AccountLine], group: Group| -> i64 {
         let of_group = movements.iter().filter(|m| m.group == group);
@@ -955,12 +966,11 @@ fn first_card(
         (300, &money(PAID + options.owing)),
     ]);
     first.line(&[(40, "MONTO PAGADO PERÍODO ANTERIOR"), (300, &money(-PAID))]);
-    if let Some(total) = summary.total {
+    if summary.total.is_some() {
         first.line(&[
             (40, "SALDO ADEUDADO FINAL PERÍODO ANTERIOR"),
             (300, &money(summary.previous)),
         ]);
-        first.line(&[(40, "MONTO TOTAL FACTURADO A PAGAR"), (300, &money(total))]);
     }
     first.gap();
     titles(&mut first);
@@ -968,6 +978,12 @@ fn first_card(
         first.line(&[
             (40, "1. TOTAL OPERACIONES"),
             (560, &money(total - options.owing)),
+        ]);
+        // The section's total again, where a movement has its amount.
+        first.exact(vec![
+            (148 * POINT, "MOVIMIENTOS TARJETA XXXX-0000".into()),
+            (554 * POINT, "$".into()),
+            ending(594, pesos(total - options.owing)),
         ]);
     }
 
@@ -1015,6 +1031,11 @@ fn first_card(
         let total = money(summary.total.unwrap_or(0));
         first.line(&[(40, "CUPÓN DE PAGO"), (111, &summary.due)]);
         first.line(&[(111, to), (149, "MONTO CANCELADO"), (408, &total)]);
+        // To be filled in by hand.
+        first.line(&[
+            (40, "MONTO TOTAL FACTURADO A PAGAR"),
+            (300, "MONTO MÍNIMO A PAGAR"),
+        ]);
         first.gap();
     }
     for title in [
@@ -1037,6 +1058,15 @@ fn first_card(
     ]);
     let mut third = Page::new(layout);
     third.line(&[(40, "INFORMACIÓN FICTICIA SIN MOVIMIENTOS")]);
+    if let Some(total) = summary.total {
+        // Another title follows the amount.
+        third.exact(vec![
+            (43 * POINT, "MONTO TOTAL FACTURADO A PAGAR".into()),
+            (297 * POINT, "$".into()),
+            ending(337, pesos(total)),
+            (369 * POINT, "PRÓXIMO PERÍODO FICTICIO".into()),
+        ]);
+    }
     vec![first, second, third]
 }
 
@@ -1075,11 +1105,13 @@ fn second_card(
         }
         // The description starts where the date ends, with no space.
         let date = full(start + line.day.days());
+        // A little before their title.
+        let date_start = 99 * POINT - 130;
         if options.draws_date(index) {
             let date = printed(options, index, Spoiled::Date, date.clone());
-            parts.push((99 * POINT, date));
+            parts.push((date_start, date));
         }
-        parts.push((99 * POINT + length(&date), line.text.into()));
+        parts.push((date_start + length(&date), line.text.into()));
         let total = pesos(line.total);
         let total_start = ending_at(480 * POINT, &total);
         if line.is_payment {
@@ -1126,6 +1158,11 @@ fn second_card(
     second.line(&[(50, "1.TOTAL OPERACIONES NACIONALES")]);
     holder(&mut second);
     section(&mut second, Part::National);
+    // Two and a half rows down.
+    second.y -= 16 * POINT;
+    for note in ["(*) NOTA", "(**) OTRA NOTA", "(***) NOTA FINAL"] {
+        second.line(&[(28, &format!("{note} FICTICIA"))]);
+    }
 
     // No titles on this page.
     let mut third = Page::new(layout);
