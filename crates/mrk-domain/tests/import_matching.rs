@@ -59,6 +59,7 @@ fn line(account: &str, row: i64, date: u32, text: &str, amount: i64) -> Line {
         installment: None,
         has_category: false,
         is_savings: false,
+        is_flipped: false,
         seen: None,
         held: None,
     }
@@ -760,6 +761,60 @@ fn ac15_a_cuota_of_an_unknown_purchase_proposes_it_or_asks() {
         vec![entry("e", CARD, 7, "Zapatería", -3_000)],
     );
     assert_eq!(m.proposal, merge("e"));
+}
+
+#[test]
+fn a_line_whose_sign_was_turned_keeps_the_file_s_identity_and_asks_who_paid() {
+    let file = line(CARD, 1, 25, "PAGO TC", -9_000);
+    let turned = Line {
+        amount: clp(9_000),
+        is_flipped: true,
+        has_category: true,
+        ..file.clone()
+    };
+    assert_eq!(
+        line_identities(&[file]),
+        line_identities(std::slice::from_ref(&turned))
+    );
+    // Its category doesn't say that it is a refund (N-541).
+    let asks = Some(Proposal::Pending(Pending::AccountMissing));
+    assert_eq!(only(turned, vec![]).proposal, asks);
+}
+
+#[test]
+fn a_line_that_was_brought_back_waits_with_its_matches_and_can_be_the_other_side() {
+    let back = Line {
+        seen: Some(Seen::Imported),
+        held: Some(Held::Undecided),
+        ..line(CHECKING, 1, 25, "TRASPASO", -9_000)
+    };
+    let other = line(SAVINGS, 1, 25, "ABONO", 9_000);
+    let entry = entry("e", CHECKING, 25, "Traspaso", -9_000);
+    let all = run(vec![back.clone(), other.clone()], vec![entry]);
+    let m = &all[&back.row_id];
+    assert_eq!(m.proposal, None);
+    let targets: Vec<&MatchTarget> = m.candidates.iter().map(|c| &c.target).collect();
+    let (entry_id, row_id) = ("e".to_owned(), other.row_id.clone());
+    assert_eq!(
+        targets,
+        [
+            &MatchTarget::Duplicate { entry_id },
+            &MatchTarget::StagedRow { row_id }
+        ]
+    );
+    let theirs = &all[&other.row_id];
+    assert_eq!(
+        theirs.proposal,
+        Some(Proposal::Pending(Pending::ChooseMatch))
+    );
+    let row_id = back.row_id;
+    let side = theirs.candidates.iter().find(|c| {
+        c.target
+            == MatchTarget::StagedRow {
+                row_id: row_id.clone(),
+            }
+    });
+    assert_eq!(side.expect("the other side").taken, None);
 }
 
 /// DEC-549.

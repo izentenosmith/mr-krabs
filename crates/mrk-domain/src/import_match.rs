@@ -85,7 +85,11 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
             "{}|{}|{}|{}|{number}/{total}|{label}|{}",
             l.account_id,
             l.date,
-            l.amount.minor,
+            if l.is_flipped {
+                -l.amount.minor
+            } else {
+                l.amount.minor
+            },
             l.amount.currency,
             normalize_name(&l.text)
         );
@@ -403,7 +407,7 @@ impl Review<'_> {
         let other = self.lines[s];
         match &other.held {
             Some(Held::Row(row)) if *row == l.row_id => {}
-            None => {}
+            None | Some(Held::Undecided) => {}
             Some(_) => return Some(TakenBy::Row(other.row_id.clone())),
         }
         self.choices.row(&other.row_id, l).map(TakenBy::Row)
@@ -478,8 +482,10 @@ impl Review<'_> {
                 let days = rivals.joined.entry((id, l.file_kind())).or_default();
                 days.push(day);
             }
-            let counts = matches!(l.held, None | Some(Held::Nothing | Held::Omitted))
-                && all.iter().any(|f| matches!(f.what, What::Recorded(_)))
+            let counts = matches!(
+                l.held,
+                None | Some(Held::Nothing | Held::Omitted | Held::Undecided)
+            ) && all.iter().any(|f| matches!(f.what, What::Recorded(_)))
                 && self.paired(l, all).next().is_none();
             let purchase = self.joined(i, all, winners);
             if counts && !purchase.is_some_and(|e| !self.entries[e].is_transfer()) {
@@ -661,7 +667,7 @@ impl Review<'_> {
             return false;
         };
         match &self.lines[s].held {
-            Some(Held::Nothing | Held::Omitted) => false,
+            Some(Held::Nothing | Held::Omitted | Held::Undecided) => false,
             // Converting another match of the line says that it is one more such transfer.
             Some(Held::Entry(id)) => !found.iter().skip(1).any(|f| match f.what {
                 What::Recorded(e) if f.taken.is_none() => {
@@ -726,12 +732,16 @@ impl Review<'_> {
         self.accounts.get(&l.account_id).is_some_and(|a| a.is_card)
     }
 
-    /// Nothing recorded or staged fits the line (DEC-502).
+    /// Nothing recorded or staged fits the line (DEC-502). A credit on a card is a refund when it
+    /// has a category, unless it is one that the user turned (N-541).
     fn propose_unmatched(&self, l: &Line) -> Proposal {
         match self.cuota_of(l) {
             Some((1, _)) => Proposal::InstallmentPurchase,
             Some(_) => Proposal::Pending(Pending::ChooseInstallment),
-            None if self.is_on_a_card(l) && l.amount.minor > 0 && !l.has_category => {
+            None if self.is_on_a_card(l)
+                && l.amount.minor > 0
+                && !(l.has_category && !l.is_flipped) =>
+            {
                 Proposal::Pending(Pending::AccountMissing)
             }
             None => NEW,

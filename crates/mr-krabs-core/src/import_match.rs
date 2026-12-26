@@ -387,6 +387,7 @@ fn line(row: StagedLineRow, account_id: String, date: Date) -> Result<Line, ApiE
             name: row.source_category.unwrap_or_default(),
         }),
         is_savings: false,
+        is_flipped: false,
         seen: None,
         held,
     })

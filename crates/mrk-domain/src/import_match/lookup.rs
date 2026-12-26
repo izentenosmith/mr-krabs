@@ -320,7 +320,7 @@ impl<'a> Choices<'a> {
                 Some(Held::Row(row)) => choices.rows.entry(row).or_default(),
                 Some(Held::Installment(id)) => choices.installments.entry(id).or_default(),
                 Some(Held::Recurring(id)) => choices.rules.entry(id).or_default(),
-                Some(Held::Nothing | Held::Omitted) | None => continue,
+                Some(Held::Nothing | Held::Omitted | Held::Undecided) | None => continue,
             };
             if holders.len() < 2 {
                 holders.push(&l.row_id);

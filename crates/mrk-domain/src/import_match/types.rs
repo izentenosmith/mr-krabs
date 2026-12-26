@@ -20,6 +20,8 @@ pub struct Line {
     pub date: Date,
     /// Signed: a charge is negative.
     pub amount: Money,
+    /// The user turned the sign that the file gives it.
+    pub is_flipped: bool,
     /// The file's text.
     pub text: String,
     /// A workbook row's.
@@ -66,6 +68,8 @@ pub enum Held {
     Omitted,
     /// The user said that it is new.
     Nothing,
+    /// The user brought back a line that the app had left out, and hasn't said what it is.
+    Undecided,
     Entry(String),
     Row(String),
     Installment(String),
