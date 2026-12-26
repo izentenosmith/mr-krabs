@@ -168,7 +168,8 @@ fn known_titles(line: &Line) -> usize {
 /// The place of the titles with the most movements below them, up to other ones: a summary has its
 /// own, and a date too. The same titles again add to the first, as in another page. On a tie, those
 /// with the most known titles, and the last of them. Titles that nobody knows count only right
-/// above the first movement: among the movements, a line of texts is one that can't be read.
+/// above the first movement or as the second line of others: among the movements, a line of texts
+/// is one that can't be read.
 fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
     // A heading may have a date too, such as the day it was printed, but no amount.
     let first = lines.iter().position(|l| is_movement(l, date));
@@ -178,22 +179,33 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
     // By what they say: the movements below them, their known titles and their first place.
     let mut titles = HashMap::<u64, (usize, usize, usize)>::new();
     let mut current = None;
+    let mut last_titles = None;
     for (place, line) in lines.iter().enumerate() {
+        let is_undated = date.is_some_and(|c| line.cell(c).is_none());
+        let found = current.and_then(|key| titles.get_mut(&key));
         if is_movement(line, date) {
-            if let Some(found) = current.and_then(|key| titles.get_mut(&key)) {
+            if let Some(found) = found {
+                found.0 += 1;
+            }
+            continue;
+        }
+        // The date may be written once a day (DEC-546).
+        if is_undated && has_amount(line) {
+            if let Some(found) = found.filter(|found| found.0 > 0) {
                 found.0 += 1;
             }
             continue;
         }
         let known = known_titles(line);
-        let is_new = known > 0 || Some(place) == above_first;
-        let key = is_like_titles(line, date).then(|| Titles::key_of(line));
-        // The second line of titles comes again in each page, and may say nothing known.
-        if let Some(key) = key.filter(|key| is_new || titles.contains_key(key)) {
+        let is_second = place.checked_sub(1).is_some_and(|p| last_titles == Some(p));
+        let may_be = known > 0 || is_second || Some(place) == above_first;
+        if may_be && is_like_titles(line, date) {
+            let key = Titles::key_of(line);
             titles.entry(key).or_insert((0, known, place));
             current = Some(key);
-        } else if are_texts(line) && date.is_some_and(|c| line.cell(c).is_none()) {
-            // Another table without a title over its dates, or the second line of these titles.
+            last_titles = Some(place);
+        } else if is_undated && are_texts(line) && !is_second {
+            // Another table without a title over its dates.
             current = current.filter(|key| titles.get(key).is_some_and(|found| found.0 == 0));
         }
     }

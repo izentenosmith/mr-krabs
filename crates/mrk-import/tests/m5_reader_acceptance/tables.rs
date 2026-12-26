@@ -543,6 +543,43 @@ fn ac13_two_lines_of_titles_may_come_again_in_each_page() {
 }
 
 #[test]
+fn ac14_two_lines_of_titles_win_below_a_dated_amount() {
+    let second = "operación;del comercio;en pesos;en pesos\n";
+    for above in [SUMMARY, "31/12/2026;Cupo;500.000\n"] {
+        let csv = format!("{above}{TITLES}{second}{MOVEMENTS}");
+        let header = u32::try_from(above.lines().count()).unwrap() + 2;
+        assert_eq!(draft(&csv).header_row, header, "{above}");
+        assert_eq!(
+            rows(&csv)[1..],
+            [
+                (header + 1, Some(-5_990), vec![]),
+                (header + 2, Some(7_000), vec![])
+            ],
+            "{above}"
+        );
+    }
+}
+
+#[test]
+fn ac14_movements_without_their_date_count_for_their_titles() {
+    let days = "Fecha;Descripción;Cargo;Abono;Saldo\n13/12/2026;Tienda;10;;90\n;Cine;20;;70\n\
+                ;Farmacia;5;;65\n";
+    let balances = "Fecha;Detalle;Saldo\n01/12/2026;Saldo inicial;100\n31/12/2026;Saldo final;65\n";
+    assert_eq!(draft(&format!("{days}{balances}")).header_row, 1);
+    // Amounts without any date are no movements.
+    let limits = "Fecha;Cuenta;Cupo\n;Vista;1\n;Dos;2\n;Tres;3\n31/12/2026;Cuatro;4\n";
+    assert_eq!(draft(&format!("{limits}{TITLES}{MOVEMENTS}")).header_row, 6);
+}
+
+#[test]
+fn ac14_a_second_line_of_titles_ends_no_table_in_any_page() {
+    let page = format!("{TITLES};del comercio;en pesos;en pesos\n{MOVEMENTS}");
+    let summary = "Fecha;Detalle;Saldo\n01/12/2026;Saldo inicial;100\n\
+                   30/12/2026;Saldo;80\n31/12/2026;Saldo final;65\n";
+    assert_eq!(draft(&format!("{page}{page}{summary}")).header_row, 1);
+}
+
+#[test]
 fn ac13_two_dates_in_a_cell_are_no_date() {
     for dates in [
         "01/12/2026 al 31/12/2026",
@@ -611,66 +648,97 @@ fn ac13_whatever_has_an_amount_below_other_titles_arrives_skipped() {
 }
 
 /// Parts of a file that aren't its movements; none of their rows is one.
-const OTHERS: [&str; 9] = [
+const OTHERS: [&str; 12] = [
     "Fecha;Detalle;Saldo\n14/12/2026;Saldo final;93.010\n",
     "Fecha;Cuenta;Total\n31/12/2026;Cuenta Vista;6.990\n",
     "Fecha corte;Cuenta;Total cargos;Total abonos\n31/12/2026;Cuenta Vista;6.990;7.000\n",
     ";Detalle;Monto US$;Saldo US$\n15/12/2026;Hotel;45;\n16/12/2026;Taxi;;12\n",
     "Comercio;Fecha;Monto pagado\nSueldo;15/12/2026;50.000\n",
     "Fecha;Descripción;Cargo US$;Abono US$\nPendiente;Hotel;45;\n",
+    "Fecha;Comercio;Cargo US$;Abono US$\n12/12/2026;Super;$ 12.000.-;\n12-dic;;9;\n",
     "Movimientos internacionales\n",
     "Total;;12.000;7.000\n",
+    ";Total;12.000;\n",
+    "01/12/2026 al 31/12/2026;Total del período;12.000;\n",
     "31/12/2026;Persona Imaginaria\n",
+];
+
+/// A second line of titles, if there is one.
+const SECOND: [&str; 3] = [
+    "",
+    ";del comercio;en pesos;en pesos;en pesos\n",
+    "operación;del comercio;en pesos;en pesos;en pesos\n",
 ];
 
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2_000))]
 
-    /// Every line with a date and an amount in the columns read is a row, a pending one too, and one read without a
-    /// doubt is of the file's own table.
+    /// Every line with a date and an amount in the columns read is a row, and so is one without
+    /// its date in a table. One read without a doubt is of the file's own table, and its closing
+    /// balance is right or empty. With the date written once a day, the others wait for the user.
     #[test]
     fn ac13_no_dated_amount_is_lost_whatever_is_around_the_movements(
         above in proptest::collection::vec(0..OTHERS.len(), 0..4),
         below in proptest::collection::vec(0..OTHERS.len(), 0..4),
         titles in 0..3_usize,
+        second in 0..SECOND.len(),
         count in 5..12_u32,
-        is_in_pages in proptest::bool::ANY,
+        page in 2..12_u32,
+        in_a_day in 1..4_u32,
+        is_dated_once in proptest::bool::ANY,
     ) {
         let titles = [
-            TITLES,
-            "Fecha operación;Descripción;Cargo;Abono\n",
-            "Fecha;Comercio;Gasto;Ingreso\n",
+            "Fecha;Descripción;Cargo;Abono;Saldo\n",
+            "Fecha operación;Descripción;Cargo;Abono;Saldo\n",
+            "Fecha;Comercio;Gasto;Ingreso;Saldo\n",
         ][titles];
+        let titles = format!("{titles}{}", SECOND[second]);
         let mut csv: String = above.iter().map(|i| OTHERS[*i]).collect();
-        let mut own = Vec::new();
-        csv += titles;
+        let (mut own, mut undated) = (Vec::new(), Vec::new());
+        let mut balance = 90_000;
         for n in 0..count {
-            if is_in_pages && n == 3 {
-                csv += titles;
+            if n % page == 0 {
+                csv += &titles;
             }
-            own.push(u32::try_from(csv.lines().count()).unwrap() + 1);
-            csv += &format!("{};Tienda Ficticia;{};\n", ["13/12/2026", "02/12/2026"][n as usize % 2], 1_000 + n);
+            let is_undated = is_dated_once && n % in_a_day > 0;
+            let line = u32::try_from(csv.lines().count()).unwrap() + 1;
+            if is_undated { undated.push(line) } else { own.push(line) }
+            let date = if is_undated { String::new() } else { format!("{:02}/12/2026", 2 + n / in_a_day) };
+            balance -= 1_000 + n;
+            csv += &format!("{date};Tienda Ficticia;{};;{balance}\n", 1_000 + n);
         }
         csv.extend(below.iter().map(|i| OTHERS[*i]));
+        // A known limit: the date is the column with the most dates, even if it is another table's.
+        let in_another_column = csv.lines().filter(|l| l.starts_with("Sueldo;")).count();
+        proptest::prop_assume!(in_another_column <= own.len());
 
         let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
+        // A second line of titles may not say which column has the balance; the user does.
+        let mapping = Mapping { balance: Some(4), ..mapping };
         let statement = read_with(&csv, &mapping);
         let lines: Vec<u32> = statement.rows.iter().map(|r| r.line).collect();
         let is_date = |text: &str| text.len() == 10 && text.matches('/').count() == 2;
-        let is_amount = |text: &&str| text.starts_with(|c: char| c.is_ascii_digit());
+        let has_digit = |text: &&str| text.contains(|c: char| c.is_ascii_digit());
         let mut wanted = 0;
         for (number, line) in (1..).zip(csv.lines()) {
             let cells: Vec<&str> = line.split(';').collect();
-            let is_pending = cells[0] == "Pendiente";
-            if (is_date(cells[0]) || is_pending) && cells.iter().skip(2).any(is_amount) {
+            let is_pending = cells[0] == "Pendiente" || cells[0] == "12-dic";
+            let is_own = undated.contains(&number);
+            if (is_date(cells[0]) || is_pending || is_own) && cells.iter().skip(2).any(has_digit) {
                 wanted += 1;
                 let times = lines.iter().filter(|l| **l == number).count();
                 proptest::prop_assert_eq!(times, 1, "line {} of\n{}", number, csv);
             }
         }
-        proptest::prop_assert!(wanted >= own.len());
+        proptest::prop_assert!(wanted >= own.len() + undated.len());
         let sure = statement.rows.iter().filter(|r| r.issues.is_empty() && !r.is_skipped);
         let sure: Vec<u32> = sure.map(|r| r.line).collect();
         proptest::prop_assert_eq!(sure, own, "{}", csv);
+        for row in statement.rows.iter().filter(|r| undated.contains(&r.line)) {
+            let seen = (row.is_skipped, row.amount.is_some(), row.issues.len());
+            proptest::prop_assert_eq!(seen, (false, true, 1), "line {} of\n{}", row.line, csv);
+        }
+        let closing = statement.closing_balance.map(|m| m.minor);
+        proptest::prop_assert!(closing.is_none_or(|c| c == i64::from(balance)), "{:?} of\n{}", closing, csv);
     }
 }
