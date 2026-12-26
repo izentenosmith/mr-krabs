@@ -22,11 +22,11 @@ flowchart LR
 ```
 
 ### Stages
-1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). For a new one it suggests the columns, but never the amount ([Suggesting the columns](#suggesting-the-columns), DEC-541). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
+1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). For a new one it suggests the columns, but never the amount ([Suggesting the columns](#suggesting-the-columns), DEC-541). A PDF is recognised by its titles, as one of four layouts ([PDF statements](#pdf-statements)).
 2. **Extract**
    - *Mapping* (CSV with a parser of our own in `mrk-import`; XLSX and `.xls` via `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
-   - *Built-in PDF* (`pdf-extract`/`lopdf` text layer): per-bank parsers with golden-file tests. Initial targets are decided by which banks the household uses.
+   - *Built-in PDF* (a reader of our own, [ADR-0019](adr/0019-own-pdf-reader.md)): four layouts, with no columns to choose ([PDF statements](#pdf-statements)).
    - *AI* (optional): see below.
 3. **Normalize** — dates, amounts and `Cuota 3/12` parsed exactly in Rust from the cell's text. An XLSX number is taken as text and never goes through float arithmetic (X-501). When it has more decimals than its currency, in a statement or in the workbook, it is rounded as the spreadsheet shows it: first to 15 significant digits, then to the currency's decimals, an exact half away from zero, so 1234.5 is $1.235 (DEC-516). It is not a bad row. A CSV amount is never rounded: one with too many decimals is a bad row. Only `,00` in pesos is read, since nothing is lost. An amount with two signs is unreadable. A cell that fails marks its row as bad and does not stop the file. With separate cargo and abono columns, a 0 is an empty cell; a minus in cargo is still money out, and one in abono marks the row for the user. With one column of charges without a sign, a minus is money in (DEC-533).
 4. **Validate** — the file's closing balance, when it has one, is compared with the account's balance on the period's last day, this import counted, and shown; it never blocks (DEC-503). Rows from before the account's opening balance are counted in a warning that can select them, to skip them together; it blocks nothing and changes no balance (DEC-508). Reconciling a statement is a separate, later item (FR-AC-06). For the workbook, each month's rows are compared with its sheet's total.
@@ -43,18 +43,44 @@ Imported files are untrusted input.
 
 | Rule | Value |
 |---|---|
-| Formats | CSV, XLSX and `.xls` (Excel 97 to 2003), through one mapping engine with user-made profiles and no bank-specific code (DEC-501, DEC-531). `.xls` is read for statements only; an older Excel file is refused |
+| Formats | PDF of four layouts ([below](#pdf-statements)); CSV, XLSX and `.xls` (Excel 97 to 2003), through one mapping engine with user-made profiles and no bank-specific code (DEC-501, DEC-531). `.xls` is read for statements only; an older Excel file is refused |
 | Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows, and the bytes really unpacked, are counted as they are read, so a file that declares a smaller size is still stopped. Memory is never reserved from a size the file declares. No line has more than 256 columns, and no cell more than 100,000 characters. In an XLSX, what is neither its sheets nor its shared texts unpacks to 20 MB at the most, and its styles are counted before the library copies them, up to 200 MB, and so are its shared texts, up to 5,120,000 (every cell of a full sheet). No more cells than that are read either. A file that repeats one relationship target over many sheets, one `.xls` record in over 10,000 pieces, or so many pieces that joining them moves over 2 GB, is refused. To choose a sheet, up to 200 MB are gone through, a sheet that many names share as many times as it is named |
 | Memory | Bounded by the limits and given back after the reading. 20,000 rows of 24 long texts take about 133 MB; a file made to sit just under every limit at once takes about 600 MB, 732 MB at the worst measured (2026-12-24, release build), which is accepted |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad. A balance is the exception: it is left empty, and the closing balance may then not be compared (DEC-534) |
 | Long texts in an `.xls` | A formula's result, or a text written in the cell itself, is read up to what its record holds: 8,221 characters, or 4,110 when it has one outside Latin-1. The rest is left out without a mark. Shared texts, which is how Excel writes ordinary ones, are read whole. A transaction's description is cut at 500 characters anyway |
 | Quoted text in a CSV | One that holds a line break and, on a later line, a date of its own beside the separator is read as separate lines, which show as bad rows. Read whole, a stray quote could take a transaction with it unseen |
-| Refused | Damaged, password-protected, over a limit, from an Excel older than 97, with content that does not match the file type, that is not a list of movements, without a date that can be read, or without movements. A sheet that can't be read doesn't refuse a file whose movements are in another; without movements in another, its reason is given |
+| Refused | Damaged, password-protected (a PDF asks for its password instead), over a limit, from an Excel older than 97, with content that does not match the file type, that is not a list of movements, without a date that can be read, or without movements. A sheet that can't be read doesn't refuse a file whose movements are in another; without movements in another, its reason is given |
 | Bad rows | Marked; each is fixed or skipped before Commit |
 | Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. The rows of another table never do (DEC-543). Nor does a line with an amount and a balance other than the last one, whether its date is empty or can't be read: it is a movement, so it is a bad row, and the closing balance is empty (DEC-545, DEC-546). A file with closing lines and no movements is refused as having no rows (DEC-519) |
 | What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history, undo and later matching need, each row's day included |
 | Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
+
+## PDF statements
+
+A PDF is read by the place of its letters (REQ-521, [ADR-0019](adr/0019-own-pdf-reader.md)). Four layouts are known, two of credit cards and two of accounts. All amounts are pesos, so it only goes to an account in CLP.
+
+| Layout | Recognised by | Amount | Sums compared |
+|---|---|---|---|
+| Card one | "Estado de cuenta en moneda nacional de tarjeta de crédito" | The month's, which for a purchase in cuotas is the cuota. A payment stands in the column of the original amount, with a minus | The total billed |
+| Card two | "Estado de cuenta" and "Total operaciones nacionales" | The month's. Several columns can come as one text, so it is cut where each starts. A payment says "Monto cancelado" | The total billed |
+| Account one | "Detalle de movimientos" and "Saldos diarios" | Cargos and abonos, told apart by where each amount ends | Charges, credits, closing balance and each balance printed |
+| Account two | "Detalle de transacción" and "Saldo" | The same | The same |
+
+- **Movements:** the lines below the titles, over every page. In an account, a day without its year takes it from the period, or the nearest day to it. A card's coupons, footnotes and list of coming cuotas are no movements.
+- **Bad rows:** a line whose date or amount can't be read is a row with its issue. No sum of a card has its payments, so a line of a card that has something in every column is always a row.
+- **Sums:** each printed sum is shown beside what the movements give. A difference warns and never blocks (DEC-548). What was left owing on a card counts as read only when it explains the whole difference. Without its sums, a file says that it couldn't be checked.
+- **The format kept:** the first import keeps one for its layout, named after the account, with no column, bank or part of an account's number. The account last chosen for it is suggested the next time, also after its review is moved ("Cambiar") or discarded (DEC-549, DEC-550). Two cards of one layout share it.
+- **Password:** asked for when the file has one. It opens the file and is then forgotten: it is in no table, log or error. Only the oldest lock is known, RC4 with 40 bits.
+- **Limits**, besides the 10 MB and the 20,000 rows: 50 pages, 100,000 objects, 1,000,000 values, lists 32 deep, 20 MB unpacked, 50 MB gone through, 1,000,000 letters and 1,000 texts in a line. Refusing a file made to sit under them takes under 1 s and 100 MB (2026-12-26, release build); a statement of 5 pages is read in under 0.01 s.
+- **Refused, each with its reason:** scanned (no text), another layout, another lock, damaged, over a limit, and a file whose letters its fonts don't explain.
+
+Known limits:
+
+- **Text in a form inside the page** (`Do`) isn't read, nor is turned text. A layout has none.
+- **A description drawn word by word** that ends right where the next column starts takes in that column's text.
+- **A letter that the font doesn't explain** shows as "�" in the description. In a date or an amount it is a bad row.
+- **A balance of a day that can't be read** isn't compared. The other three sums still are.
 
 ## Suggesting the columns
 
@@ -87,6 +113,7 @@ Known limits:
 - **A new column without a title:** when the amount is in a column without a title after the last one, and the bank adds another such column before it, the new one is read as the amount. **Wrong amounts with no warning**.
 - **Very unusual titles:** none over the dates, three lines of them, or one more on a later page. The rows are marked as another table's, so it shows *(accepted, DEC-545)*.
 - **"Saldo" only in the first of two lines of titles:** the balance isn't suggested. Unless the user chooses it, a last movement without its date arrives skipped, as in any file without a balance. It shows as "Omitir", with no other warning *(accepted, DEC-546)*.
+- **A heading of three texts above movements without titles**, with the amount in the third column, can be kept as titles, a holder's name included, unless the user puts 0 as the titles' line.
 - **Dates that Excel changed:** opening a file with the month first in an Excel with the day first turns some dates into others. The file no longer says so.
 
 ## Matching

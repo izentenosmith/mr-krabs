@@ -146,7 +146,7 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | ID | P | Requirement |
 |---|---|---|
 | FR-IM-01 | M | Import CSV / XLSX files with saved column-mapping **profiles** per bank/account. A profile can map any table of transactions (a bank statement or the household's own Excel list), including an optional **category column**. |
-| FR-IM-02 | M | Import PDF *estados de cuenta* for supported banks via deterministic parsers. |
+| FR-IM-02 | M | Import PDF *cartolas* and *estados de cuenta* of four known layouts, locked ones included, via deterministic parsers (REQ-521, brought forward from M6 by DEC-548). |
 | FR-IM-03 | M | All imports go to a **staging area**; user reviews, edits, dedups, then commits. |
 | FR-IM-04 | S | **Optional AI extraction** for unsupported formats — see [06](06-statement-ingestion.md). Off by default. |
 | FR-IM-05 | M | Import batches are traceable and reversible (undo a whole import). |

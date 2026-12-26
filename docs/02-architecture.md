@@ -54,7 +54,7 @@ flowchart TB
 
 ## Repository layout
 
-Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), the PDF parsers and AI providers (M6), and the sync protocol and transport (M7, M8).
+Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), the AI providers (M6), and the sync protocol and transport (M7, M8).
 
 ```text
 mr-krabs/
