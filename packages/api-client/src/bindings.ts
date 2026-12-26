@@ -931,11 +931,19 @@ export type ImportCandidateDto = {
 	fileName: string | null,
 	/**  The date of the row of this review that already uses it. */
 	takenByDate: string | null,
+	/**  A line of an earlier import already uses it. */
+	isUsedByEarlierImport: boolean,
+	/**  Only for `not_convertible`. */
+	notConvertibleReason: ImportNotConvertible | null,
 };
 
 export type ImportCandidateKind = "duplicate" | "recorded_transfer" | 
 /**  A recorded expense or income that is the other side of a transfer. */
 "convertible" | 
+/**  One that would be, but can't be converted as it is: `notConvertibleReason` says why. */
+"not_convertible" | 
+/**  An expense that may be the whole purchase of which the line is the first installment. */
+"whole_purchase" | 
 /**  A row under review that is the other side of a transfer. */
 "staged_row" | "installment" | "recurring";
 
@@ -1027,6 +1035,9 @@ export type ImportDetectInput = {
 	/**  Only a locked PDF needs it. */
 	password?: ImportPassword | null,
 };
+
+/**  Which way a line's money goes. */
+export type ImportDirection = "charge" | "credit";
 
 /**
  *  What a correction can drop, listed in this order. The choice and the split always go, and count
@@ -1145,11 +1156,17 @@ export type ImportMonthInput = {
 	isIncluded: boolean,
 };
 
+export type ImportNotConvertible = "shared" | 
+/**  Money back in an expense category. */
+"refund" | "installment_purchase" | "reconciled" | "pays_recurring";
+
 /**  Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown. */
 export type ImportPassword = string;
 
 /**  What an unresolved row lacks. A row with a failed cell says so in `issues`. */
-export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing";
+export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing" | 
+/**  A charge on a card that may be its payment. */
+"maybe_payment";
 
 export type ImportPlannedSavingsDto = {
 	name: string,
@@ -1329,6 +1346,11 @@ export type ImportRowPatch = {
 	amount?: string,
 	/**  Only for a cell that could not be read; as in "3/12", empty = not an installment. */
 	installment?: string,
+	/**
+	 *  What the line is, whatever sign the file gives it: sending the same one twice changes
+	 *  nothing. The row starts again when it changes.
+	 */
+	direction?: ImportDirection,
 	/**  `YYYY-MM`. */
 	firstDueMonth?: string,
 	/**  es-CL text, in the row's currency. */

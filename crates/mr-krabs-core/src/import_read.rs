@@ -9,22 +9,41 @@ use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{self as read, Misfit, Password, Refusal, SourceFile, Spent};
+use mrk_import::statement::{
+    self as read, Misfit, Password, ReadError, Refusal, SourceFile, Spent, Statement,
+};
 use mrk_money::Currency;
-use mrk_store::ImportProfileRow;
+use mrk_store::{ImportProfileRow, Write};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::api::{
     AmountColumns, ChargeSign, ColumnMapping, ColumnMappingDraft, DateFormat, DecimalSeparator,
-    Delimiter, ImportFormat, ImportPassword, ShareScope, TextEncoding,
+    Delimiter, ImportFormat, ImportPassword, ImportProfileChoice, ShareScope, TextEncoding,
 };
 use crate::household::NAME_MAX;
-use crate::support::{Fields, check_id, field_error, new_id, wire};
-use crate::{ApiError, App, ErrorCode};
+use crate::support::{Fields, check_id, field_error, new_id, not_found_on, wire};
+use crate::{ApiError, App, ErrorCode, ImportRun};
+
+/// A format chosen for a file and checked against it, not kept yet.
+pub(crate) struct ReadFormat {
+    /// As stored, or as it will be.
+    row: ImportProfileRow,
+    is_saved: bool,
+    has_changed: bool,
+    /// Where this file has its columns.
+    mapping: read::Mapping,
+}
+
+impl ReadFormat {
+    pub(crate) fn id(&self) -> &str {
+        &self.row.id
+    }
+}
 
 pub(crate) struct ImportFile {
     file_name: String,
@@ -231,6 +250,35 @@ impl ImportFile {
         .to_owned();
         Ok(row)
     }
+
+    /// Reads every row, telling `run` how many there are so far: a cancel ends it with
+    /// `IMPORT_CANCELLED`. The caller begins the run and moves it on.
+    pub(crate) fn read(
+        &self,
+        format: &ReadFormat,
+        currency: Currency,
+        run: &ImportRun,
+    ) -> Result<Statement, ApiError> {
+        let mut stopped = None;
+        let read = self.source.read(
+            &format.mapping,
+            currency,
+            &mut Spent::default(),
+            &mut |rows| match run.advance(rows) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(e) => {
+                    stopped = Some(e);
+                    ControlFlow::Break(())
+                }
+            },
+        );
+        read.map_err(|e| match e {
+            ReadError::Refused(reason) => refused(reason),
+            ReadError::Stopped => {
+                stopped.unwrap_or_else(|| ApiError::internal("a reading stopped by nobody"))
+            }
+        })
+    }
 }
 
 pub(crate) fn no_format(id: &str) -> ApiError {
@@ -277,6 +325,69 @@ impl App {
         row.name = name;
         row.scope = wire(scope);
         Ok(row)
+    }
+
+    /// A saved format, a saved one with other columns, or a new one, checked against the file.
+    pub(crate) fn import_format(
+        &self,
+        file: &ImportFile,
+        choice: &ImportProfileChoice,
+    ) -> Result<ReadFormat, ApiError> {
+        let mut f = Fields::default();
+        let (row, is_saved, mapping) = match choice {
+            ImportProfileChoice::Saved { id, mapping } => {
+                let row = self.live_profile(id).map_err(not_found_on("profile"))?;
+                // A later version of the app may have saved it: it is never overwritten.
+                if stored_mapping(&row).is_none() {
+                    return Err(not_found_on("profile")(no_format(id)));
+                }
+                match mapping {
+                    Some(mapping) => (row, true, mapping),
+                    None => {
+                        let mapping = file.recognise(&row).ok_or_else(|| {
+                            let message = "the file is not in this format";
+                            field_error(ErrorCode::Validation, "profile", "invalid", message)
+                        })?;
+                        return Ok(ReadFormat {
+                            row,
+                            is_saved: true,
+                            has_changed: false,
+                            mapping: mapping_of(&mapping),
+                        });
+                    }
+                }
+            }
+            ImportProfileChoice::New {
+                name,
+                scope,
+                mapping,
+            } => (
+                self.new_profile(&mut f, None, name, *scope)?,
+                false,
+                mapping,
+            ),
+        };
+        check_mapping(&mut f, mapping);
+        f.finish()?;
+        Ok(ReadFormat {
+            row: file.with_columns(row, mapping)?,
+            is_saved,
+            has_changed: true,
+            mapping: mapping_of(mapping),
+        })
+    }
+
+    /// Keeps a new or changed format inside the caller's transaction, and gives its id.
+    pub(crate) fn keep_import_format(
+        w: &Write<'_>,
+        format: &ReadFormat,
+    ) -> Result<String, ApiError> {
+        match (format.is_saved, format.has_changed) {
+            (false, _) => w.insert_import_profile(&format.row)?,
+            (true, true) => w.update_import_profile(&format.row)?,
+            (true, false) => {}
+        }
+        Ok(format.row.id.clone())
     }
 }
 
@@ -469,5 +580,186 @@ fn amount_of(a: AmountColumns) -> read::AmountColumns {
                 ChargeSign::Positive => read::ChargeSign::Positive,
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::api::ImportStep;
+
+    const NOVEMBER: &str = "Fecha;Detalle;Monto\n\
+                            01/11/2026;Tienda Ficticia;-990\n\
+                            02/11/2026;Tienda Inventada;-1.500\n";
+    /// The same columns one line further down.
+    const DECEMBER: &str = "Banco Ficticio\nFecha;Detalle;Monto\n\
+                            01/12/2026;Tienda Ficticia;-2.000\n";
+    const OTHER_BANK: &str = "Día;Glosa;Valor\n01/11/2026;Tienda Ficticia;-990\n";
+
+    fn file(content: &str) -> ImportFile {
+        let source = read::open(&mut content.as_bytes(), "csv", None, &mut Spent::default()).unwrap();
+        ImportFile {
+            file_name: "nov.csv".into(),
+            sha256: "0".into(),
+            source,
+        }
+    }
+
+    fn mapping(header_row: u32) -> ColumnMapping {
+        ColumnMapping {
+            format: ImportFormat::Csv,
+            sheet: None,
+            encoding: Some(TextEncoding::Utf8),
+            delimiter: Some(Delimiter::Semicolon),
+            header_row,
+            date_column: 0,
+            date_format: DateFormat::DayMonthYear,
+            description_column: 1,
+            amount: AmountColumns::Single {
+                column: 2,
+                charges: ChargeSign::Negative,
+            },
+            decimal_separator: DecimalSeparator::Comma,
+            category_column: None,
+            installment_column: None,
+            balance_column: None,
+        }
+    }
+
+    fn new(name: &str, mapping: ColumnMapping) -> ImportProfileChoice {
+        ImportProfileChoice::New {
+            name: name.into(),
+            scope: ShareScope::Device,
+            mapping,
+        }
+    }
+
+    fn saved(id: &str, mapping: Option<ColumnMapping>) -> ImportProfileChoice {
+        ImportProfileChoice::Saved {
+            id: id.into(),
+            mapping,
+        }
+    }
+
+    fn keep(app: &mut App, format: &ReadFormat) -> String {
+        app.store
+            .write(|w| App::keep_import_format(w, format))
+            .unwrap()
+    }
+
+    /// What the formats have written, one per write.
+    fn logged(app: &App) -> i64 {
+        let sql = "SELECT count(*) FROM change_log WHERE entity = 'import_profile'";
+        let db = app.store.connection();
+        db.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn error(result: Result<ReadFormat, ApiError>) -> ApiError {
+        result.err().expect("an error")
+    }
+
+    fn reason<'a>(error: &'a ApiError, field: &str) -> &'a str {
+        &error.fields.as_ref().expect("its fields")[field]
+    }
+
+    fn amounts(app: &App, file: &ImportFile, format: &ReadFormat) -> Vec<i64> {
+        let run = app.imports.begin(ImportStep::Reading, None);
+        let statement = file.read(format, Currency::CLP, &run).unwrap();
+        let rows = statement.rows.into_iter();
+        rows.map(|r| r.amount.unwrap().minor).collect()
+    }
+
+    #[test]
+    fn a_new_format_is_kept_only_when_told_and_reads_the_next_file_too() {
+        let mut app = App::open_in_memory().unwrap();
+        let november = file(NOVEMBER);
+        let format = app
+            .import_format(&november, &new("Banco", mapping(1)))
+            .unwrap();
+        assert_eq!(amounts(&app, &november, &format), [-990, -1_500]);
+        assert!(app.store.import_profiles().unwrap().is_empty());
+        let id = keep(&mut app, &format);
+        assert_eq!(logged(&app), 1);
+
+        let december = file(DECEMBER);
+        let format = app.import_format(&december, &saved(&id, None)).unwrap();
+        assert_eq!(amounts(&app, &december, &format), [-2_000]);
+        assert_eq!(keep(&mut app, &format), id);
+        assert_eq!(logged(&app), 1, "nothing changed in it");
+    }
+
+    #[test]
+    fn a_saved_format_takes_other_columns_and_keeps_its_name() {
+        let mut app = App::open_in_memory().unwrap();
+        let first = app
+            .import_format(&file(NOVEMBER), &new("Banco", mapping(1)))
+            .unwrap();
+        let id = keep(&mut app, &first);
+        let other = file(OTHER_BANK);
+        let refused = error(app.import_format(&other, &saved(&id, None)));
+        assert_eq!(refused.code, ErrorCode::Validation);
+        assert_eq!(reason(&refused, "profile"), "errors.field.invalid");
+
+        let changed = app
+            .import_format(&other, &saved(&id, Some(mapping(1))))
+            .unwrap();
+        assert_eq!(keep(&mut app, &changed), id);
+        let rows = app.store.import_profiles().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Banco");
+        assert!(app.import_format(&other, &saved(&id, None)).is_ok());
+    }
+
+    #[test]
+    fn a_format_that_does_not_hold_is_refused_on_its_field() {
+        let mut app = App::open_in_memory().unwrap();
+        let november = file(NOVEMBER);
+        let format = app
+            .import_format(&november, &new("Banco", mapping(1)))
+            .unwrap();
+        let id = keep(&mut app, &format);
+        let mut twice = mapping(1);
+        twice.description_column = 0;
+        let refused = error(app.import_format(&november, &new("banco", twice)));
+        assert_eq!(reason(&refused, "name"), "errors.field.duplicate");
+        assert_eq!(
+            reason(&refused, "mapping.descriptionColumn"),
+            "errors.field.duplicate"
+        );
+        let missing = saved(&new_id(), None);
+        assert_eq!(
+            error(app.import_format(&november, &missing)).code,
+            ErrorCode::NotFound
+        );
+        // One that can't be read back is not overwritten either.
+        let broken = "UPDATE import_profile SET mapping_json = '{'";
+        app.store.connection().execute(broken, []).unwrap();
+        let over = saved(&id, Some(mapping(1)));
+        assert_eq!(
+            error(app.import_format(&november, &over)).code,
+            ErrorCode::NotFound
+        );
+    }
+
+    #[test]
+    fn a_cancel_stops_the_reading_and_a_refusal_says_why() {
+        let app = App::open_in_memory().unwrap();
+        let november = file(NOVEMBER);
+        let format = app
+            .import_format(&november, &new("Banco", mapping(1)))
+            .unwrap();
+        let run = app.imports.begin(ImportStep::Reading, None);
+        assert!(app.imports.cancel());
+        let stopped = november.read(&format, Currency::CLP, &run).err().unwrap();
+        assert_eq!(stopped.code, ErrorCode::ImportCancelled);
+        drop(run);
+
+        let run = app.imports.begin(ImportStep::Reading, None);
+        let empty = file("Fecha;Detalle;Monto\n");
+        let refused = empty.read(&format, Currency::CLP, &run).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ImportParse);
+        assert!(reason(&refused, "file").starts_with("errors.import."));
     }
 }

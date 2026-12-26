@@ -8,7 +8,7 @@
 //! `recurring_rule_id`; nothing is matched automatically. A link to a deleted rule reads as
 //! no link (DEC-118).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use mrk_domain::import_match::{PaidItem, UnpaidItem};
 use mrk_domain::recurring::{
@@ -64,6 +64,16 @@ pub(crate) struct Payment {
     /// Of a date it paid that can't be read, the last one it may be.
     pub item: PaidItem,
     pub is_item_readable: bool,
+}
+
+/// What a line that pays a recurring item takes from it, and how the item is shown.
+pub(crate) struct ItemFacts {
+    pub name: String,
+    pub account_id: String,
+    pub category_id: Option<String>,
+    /// Only when it always has the same amount; signed, as a line of the account.
+    pub amount: Option<Money>,
+    pub split: Option<SplitInput>,
 }
 
 /// A stored rule, read back and checked.
@@ -977,6 +987,46 @@ impl App {
             }
         }
         Ok(paid)
+    }
+
+    /// The live items of `ids`, by id.
+    pub(crate) fn item_facts(
+        &self,
+        ids: &BTreeSet<&str>,
+    ) -> Result<HashMap<String, ItemFacts>, ApiError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut out = HashMap::new();
+        for row in self.store.recurring_rules()? {
+            if !ids.contains(row.id.as_str()) {
+                continue;
+            }
+            let rule = self.rule_of(row)?;
+            let split = if rule.shares.is_empty() {
+                None
+            } else {
+                let payer = self.payer_of_account(rule.account_id())?;
+                Some(posting_split(payer.as_deref(), rule.weights()?)?)
+            };
+            let is_income = rule.source.account_id.is_none();
+            let amount = match rule.expectation {
+                Some(Expectation::Exact(minor)) => Some(Money::new(
+                    if is_income { minor } else { -minor },
+                    currency_code(rule.currency())?,
+                )),
+                _ => None,
+            };
+            let facts = ItemFacts {
+                name: rule.row.name.clone(),
+                account_id: rule.account_id().to_owned(),
+                category_id: rule.category_id().map(str::to_owned),
+                amount,
+                split,
+            };
+            out.insert(rule.row.id, facts);
+        }
+        Ok(out)
     }
 
     fn live_rules(&self) -> Result<Vec<Rule>, ApiError> {

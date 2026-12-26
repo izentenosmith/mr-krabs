@@ -116,6 +116,15 @@ impl App {
             self.set_card_fields(&mut row, &input)?;
             let stored = self.stored_opening(&id)?;
             let currency_changed = row.currency_code != existing.currency_code;
+            // The amounts under review are in it too.
+            if currency_changed && self.has_open_review(&id)? {
+                return Err(field_error(
+                    ErrorCode::CurrencyMismatch,
+                    "currency",
+                    "lockedByPostings",
+                    "the account has a review in its currency",
+                ));
+            }
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
             let opening_changed = opening != stored.as_ref().and_then(StoredOpening::live);
             if (currency_changed || opening_changed)
@@ -337,6 +346,18 @@ impl App {
     /// Balance of every account with a counted leg (no SQL aggregation, rule 3).
     pub(crate) fn balances(&self) -> Result<BTreeMap<String, Money>, ApiError> {
         account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
+    }
+
+    /// The account's balance at the end of `date`, in minor units; `None` when it is too large.
+    /// Nothing wrong with another account's stops it.
+    pub(crate) fn balance_until(&self, id: &str, date: &str) -> Result<Option<i64>, ApiError> {
+        let legs = self.store.account_legs()?;
+        let sum: i128 = legs
+            .iter()
+            .filter(|l| l.live && l.account_id == id && l.entry_date.as_str() <= date)
+            .map(|l| i128::from(l.amount_minor))
+            .sum();
+        Ok(i64::try_from(sum).ok())
     }
 
     /// Every account leg with its entry's date and liveness, as balances read them.

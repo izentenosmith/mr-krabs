@@ -69,7 +69,8 @@ pub struct UsedSideRow {
 
 impl Store {
     /// The readable rows of every open review of this Mac, by batch and row number. Not those of
-    /// a workbook that is still being prepared, nor of its months left out.
+    /// a workbook that is still being prepared, nor of its months left out, nor what the reader
+    /// set aside and the user didn't decide on.
     pub fn staged_lines(&self) -> Result<Vec<StagedLineRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT r.id, r.batch_id, r.row_no, r.txn_date, ifnull(r.description, ''), \
@@ -86,6 +87,7 @@ impl Store {
                AND (l.workbook_year IS NULL OR l.is_prepared = 1) \
                AND r.txn_date IS NOT NULL AND r.amount_minor IS NOT NULL \
                AND r.currency_code IS NOT NULL \
+               AND (r.is_set_aside = 0 OR r.decided_by = 'user') \
                AND NOT EXISTS (SELECT 1 FROM import_month m WHERE m.batch_id = b.id \
                                AND m.period = substr(r.txn_date, 1, 7) AND m.is_included = 0) \
              ORDER BY r.batch_id, r.row_no",

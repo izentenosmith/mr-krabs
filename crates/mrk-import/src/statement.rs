@@ -310,6 +310,7 @@ pub struct StatementRow {
     pub amount: Option<Money>,
     pub category: Option<String>,
     pub installment: Option<(u8, u8)>,
+    /// What is owed is negative.
     pub balance: Option<Money>,
     pub issues: Vec<CellIssue>,
     /// It arrives set to be skipped: after the last line with a readable date (DEC-519), or above

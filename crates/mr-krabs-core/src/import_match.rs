@@ -184,8 +184,13 @@ impl App {
                 (key, l)
             })
             .collect();
+        let categories = self.categories()?;
         let mut lines = Vec::new();
-        for row in self.store.staged_lines()? {
+        for mut row in self.store.staged_lines()? {
+            // One archived meanwhile is missing.
+            row.category_id = row
+                .category_id
+                .filter(|id| categories.refusal(id).is_none());
             let label = match (&row.sheet_part, &row.source_category) {
                 (Some(part), Some(name)) => {
                     labels.get(&(row.batch_id.clone(), part.clone(), normalize_name(name)))

@@ -69,7 +69,7 @@ impl Titles {
 }
 
 /// The line with these titles, whatever their case, accents and spaces; 0 when they are none and
-/// neither has this file.
+/// neither has this file. None when it lacks a column to read, which may have had no title.
 pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) -> Option<u32> {
     if wanted.iter().all(Option::is_none) {
         let is_as_wide = usize::try_from(grid.width()).ok()? == wanted.len();
@@ -81,7 +81,12 @@ pub(super) fn find(grid: &Grid, mapping: &Mapping, wanted: &[Option<String>]) ->
     }
     let wanted = Titles::of(wanted);
     let is_it = |line: &&Line| wanted.are_in(line);
-    grid.lines.iter().find(is_it).map(|l| l.number)
+    let found = grid.lines.iter().find(is_it)?.number;
+    let ([date, description, amount], credit) = mapping.required_columns();
+    let amount = credit.map_or(amount, |credit| credit.min(amount));
+    let last = date.max(description).max(amount);
+    let mut from_titles = grid.lines.iter().filter(|l| l.number >= found);
+    from_titles.any(|l| l.width() > last).then_some(found)
 }
 
 /// The lines from 1 to `last`. Of the blank ones, only those among the first [`BLANK_LINES`].
@@ -147,7 +152,10 @@ fn are_titles(line: &Line, mapping: &Mapping) -> bool {
 fn has_titles_where_it_says(grid: &Grid, mapping: &Mapping) -> bool {
     if mapping.header_row > 0 {
         let line = grid.line(mapping.header_row);
-        return line.is_some_and(|line| are_titles(line, mapping));
+        // Without a title over one of them, it has to be more than three texts together.
+        let is_it =
+            |line| are_titles(line, mapping) || suggest::has_known_title(line, mapping.date);
+        return line.is_some_and(is_it);
     }
     let first = grid.lines.iter().position(|l| is_movement(l, mapping));
     first.is_some_and(|first| {
