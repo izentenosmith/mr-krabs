@@ -22,6 +22,7 @@ macro_rules! redacted {
 redacted!(
     ColumnMapping,
     ColumnMappingDraft,
+    ImportPassword,
     ImportDetectInput,
     ImportPreviewInput,
     ImportProfileSaveInput,
@@ -42,6 +43,7 @@ redacted!(
     ImportPreviewDto,
     ImportPreviewLineDto,
     ImportPreviewRowDto,
+    ImportCheckDto,
     ImportIssueDto,
     ImportProfileDto,
     ImportBatchDto,
@@ -90,6 +92,7 @@ pub enum ImportFormat {
     Csv,
     Xlsx,
     Xls,
+    Pdf,
 }
 
 /// One account's statement, or the household's workbook of a whole year.
@@ -217,10 +220,17 @@ pub struct ColumnMappingDraft {
     pub balance_column: Option<u32>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown.
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct ImportPassword(pub(crate) String);
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportDetectInput {
     pub path: String,
+    /// Only a locked PDF needs it.
+    #[specta(optional)]
+    pub password: Option<ImportPassword>,
 }
 
 /// What Rust makes of a file before anything is kept. A refused file is `IMPORT_PARSE`, with
@@ -246,11 +256,16 @@ pub struct ImportDetectDto {
 
 /// `import_preview`: the file read again with a changed mapping. Without all of its date,
 /// description and amounts it answers the lines with no `rows`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportPreviewInput {
     pub path: String,
-    pub mapping: ColumnMappingDraft,
+    /// Only a locked PDF needs it.
+    #[specta(optional)]
+    pub password: Option<ImportPassword>,
+    /// Every file but a PDF needs it.
+    #[specta(optional)]
+    pub mapping: Option<ColumnMappingDraft>,
     /// Gives the amounts their currency; omitted = the household's.
     #[specta(optional)]
     pub account_id: Option<String>,
@@ -265,6 +280,34 @@ pub struct ImportPreviewDto {
     pub lines: Vec<ImportPreviewLineDto>,
     /// Empty while the mapping lacks its date, description or amounts.
     pub rows: Vec<ImportPreviewRowDto>,
+    /// A PDF's own sums beside those of its rows: `null` when they were not found, empty for
+    /// another file.
+    pub checks: Option<Vec<ImportCheckDto>>,
+}
+
+/// A difference is a warning and never blocks (DEC-548).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCheckDto {
+    pub kind: ImportCheckKind,
+    /// Of `day_balance` only.
+    pub date: Option<String>,
+    /// Both as the file prints them: on a card, positive is owed.
+    pub file: MoneyDto,
+    pub read: MoneyDto,
+    pub matches: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportCheckKind {
+    /// A card's total billed.
+    Billed,
+    Charges,
+    Credits,
+    Closing,
+    /// A day's balance, from the one printed before it.
+    DayBalance,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -1627,7 +1670,8 @@ mod tests {
         let mapping = json!({ "format": "csv", "headerRow": 1, "dateFormat": "dd/mm/yyyy", "decimalSeparator": "," });
         let input = json!({ "path": "/x.csv", "mapping": mapping });
         let preview: ImportPreviewInput = serde_json::from_value(input).unwrap();
-        assert!(preview.mapping.date_column.is_none() && preview.mapping.amount.is_none());
+        let mapping = preview.mapping.unwrap();
+        assert!(mapping.date_column.is_none() && mapping.amount.is_none());
         let profile = json!({ "type": "new", "name": "X", "scope": "device", "mapping": mapping });
         assert!(serde_json::from_value::<ImportProfileChoice>(profile).is_err());
         let save = json!({ "name": "X", "scope": "device", "mapping": mapping });

@@ -118,6 +118,7 @@ fn preview_dto(head: Head) -> ImportPreviewDto {
         columns: head.titles,
         lines: head.lines.into_iter().map(line).collect(),
         rows: head.rows.into_iter().map(preview_row_dto).collect(),
+        checks: Some(Vec::new()),
     }
 }
 
@@ -169,15 +170,19 @@ impl App {
     pub fn import_detect(&self, input: ImportDetectInput) -> Result<ImportDetectDto, ApiError> {
         command("import_detect", || {
             let run = self.imports.begin(ImportStep::Reading, None);
-            let detected = self.detect(&input.path, &run);
+            let detected = self.detect(&input, &run);
             // Before any reason: a cancel that was accepted ends as one.
             run.finish()?;
             detected
         })
     }
 
-    fn detect(&self, path: &str, run: &ImportRun) -> Result<ImportDetectDto, ApiError> {
-        let file = open_import_file(path)?;
+    fn detect(
+        &self,
+        input: &ImportDetectInput,
+        run: &ImportRun,
+    ) -> Result<ImportDetectDto, ApiError> {
+        let file = open_import_file(&input.path, input.password.as_ref())?;
         run.advance(0)?;
         // Without a date anywhere, no columns would give a row.
         let suggested = file.suggest().filter(|s| s.date.is_some());
@@ -202,8 +207,12 @@ impl App {
     /// Reads the file again with a changed mapping.
     pub fn import_preview(&self, input: ImportPreviewInput) -> Result<ImportPreviewDto, ApiError> {
         command("import_preview", || {
-            let file = open_import_file(&input.path)?;
-            if file.format() != input.mapping.format {
+            let file = open_import_file(&input.path, input.password.as_ref())?;
+            let mapping = input.mapping.as_ref().ok_or_else(|| {
+                let message = "the file needs its columns";
+                field_error(ErrorCode::Validation, "mapping", "required", message)
+            })?;
+            if file.format() != mapping.format {
                 let message = "the file has another format";
                 let field = "mapping.format";
                 return Err(field_error(
@@ -224,7 +233,7 @@ impl App {
                     built_in(&account.currency_code)?
                 }
             };
-            let head = preview_of(&file, &draft_of(&input.mapping), currency)?;
+            let head = preview_of(&file, &draft_of(mapping), currency)?;
             Ok(preview_dto(head))
         })
     }
@@ -279,7 +288,7 @@ impl App {
             }
             f.finish()?;
             if let Some((mapping, path)) = input.mapping.as_ref().zip(input.path.as_ref()) {
-                row = open_import_file(path)?.with_columns(row, mapping)?;
+                row = open_import_file(path, None)?.with_columns(row, mapping)?;
             }
             // Before writing: one that can't be read back is not kept.
             let dto = profile_dto(&row, stored_mapping(&row), &used)

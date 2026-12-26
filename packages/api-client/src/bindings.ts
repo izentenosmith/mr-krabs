@@ -947,6 +947,23 @@ export type ImportCategoryResolveInput = {
 	target: ImportTarget,
 };
 
+/**  A difference is a warning and never blocks (DEC-548). */
+export type ImportCheckDto = {
+	kind: ImportCheckKind,
+	/**  Of `day_balance` only. */
+	date: string | null,
+	/**  Both as the file prints them: on a card, positive is owed. */
+	file: MoneyDto,
+	read: MoneyDto,
+	matches: boolean,
+};
+
+export type ImportCheckKind = 
+/**  A card's total billed. */
+"billed" | "charges" | "credits" | "closing" | 
+/**  A day's balance, from the one printed before it. */
+"day_balance";
+
 /**  The file's closing balance beside the app's that day, this import counted (DEC-503 Q7). */
 export type ImportClosingDto = {
 	/**  The period's last day. */
@@ -1007,6 +1024,8 @@ export type ImportDetectDto = {
 
 export type ImportDetectInput = {
 	path: string,
+	/**  Only a locked PDF needs it. */
+	password?: ImportPassword | null,
 };
 
 /**
@@ -1028,7 +1047,7 @@ export type ImportField = "date" | "description" | "amount" | "installment" |
 
 export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
 
-export type ImportFormat = "csv" | "xlsx" | "xls";
+export type ImportFormat = "csv" | "xlsx" | "xls" | "pdf";
 
 /**  Why a cell could not be read (DEC-504 Q12). */
 export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable" | 
@@ -1126,6 +1145,9 @@ export type ImportMonthInput = {
 	isIncluded: boolean,
 };
 
+/**  Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown. */
+export type ImportPassword = string;
+
 /**  What an unresolved row lacks. A row with a failed cell says so in `issues`. */
 export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing";
 
@@ -1143,6 +1165,11 @@ export type ImportPreviewDto = {
 	lines: ImportPreviewLineDto[],
 	/**  Empty while the mapping lacks its date, description or amounts. */
 	rows: ImportPreviewRowDto[],
+	/**
+	 *  A PDF's own sums beside those of its rows: `null` when they were not found, empty for
+	 *  another file.
+	 */
+	checks: ImportCheckDto[] | null,
 };
 
 /**
@@ -1151,7 +1178,10 @@ export type ImportPreviewDto = {
  */
 export type ImportPreviewInput = {
 	path: string,
-	mapping: ColumnMappingDraft,
+	/**  Only a locked PDF needs it. */
+	password?: ImportPassword | null,
+	/**  Every file but a PDF needs it. */
+	mapping?: ColumnMappingDraft | null,
 	/**  Gives the amounts their currency; omitted = the household's. */
 	accountId?: string | null,
 };

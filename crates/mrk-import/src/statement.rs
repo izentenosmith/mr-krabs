@@ -14,7 +14,10 @@ use mrk_domain::recurring::Date;
 use mrk_money::{Currency, Money};
 
 use grid::Grid;
-pub use pdf::{Check, CheckKind, Password, Totals};
+pub use pdf::{
+    Check, CheckKind, MAX_DEPTH, MAX_OBJECTS, MAX_PAGES, MAX_PDF_UNPACKED_BYTES, MAX_VALUES,
+    Password, PdfLayout, Totals,
+};
 
 /// `Debug` that shows only the type's name.
 macro_rules! redacted {
@@ -84,6 +87,7 @@ pub enum FileFormat {
     Csv,
     Xlsx,
     Xls,
+    Pdf,
 }
 
 /// Most cells: 20,000 rows of 256 columns.
@@ -114,6 +118,16 @@ pub enum Refusal {
     NoDates,
     #[error("the file has no movements")]
     NoRows,
+    #[error("the PDF asks for its password")]
+    PasswordNeeded,
+    #[error("the password doesn't open the PDF")]
+    PasswordWrong,
+    #[error("the PDF is locked in a way that can't be opened")]
+    LockUnsupported,
+    #[error("the PDF has no text")]
+    NoText,
+    #[error("the PDF is not in a known layout")]
+    UnknownLayout,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -140,6 +154,10 @@ pub struct Spent {
     pub moved_bytes: u64,
     /// Bytes gone through to choose a sheet, one that is refused included.
     pub searched_bytes: u64,
+    /// Of a PDF, as the next two.
+    pub pages: u64,
+    pub objects: u64,
+    pub values: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,11 +373,13 @@ pub struct Head {
     pub rows: Vec<StatementRow>,
 }
 
-/// Reads a file named with `extension` (`csv`, `txt`, `xlsx` or `xls`, in any case), taking no
-/// more from `source` than it takes to know that it is too large.
+/// Reads a file named with `extension` (`csv`, `txt`, `xlsx`, `xls` or `pdf`, in any case), taking
+/// no more from `source` than it takes to know that it is too large. Only a locked PDF uses
+/// `password`.
 pub fn open(
     source: &mut dyn Read,
     extension: &str,
+    password: Option<&Password>,
     spent: &mut Spent,
 ) -> Result<SourceFile, Refusal> {
     let mut bytes = Vec::new();
@@ -367,6 +387,7 @@ pub fn open(
     if taken.map_err(|_| Refusal::CannotOpen)? as u64 > MAX_BYTES {
         return Err(Refusal::TooLarge);
     }
+    let _ = password; // REQ-521: no PDF is read yet
     match extension.to_ascii_lowercase().as_str() {
         "csv" | "txt" => {
             let (encoding, delimiter) = csv::detect(&bytes)?;
@@ -425,6 +446,11 @@ impl SourceFile {
         self.format
     }
 
+    /// `None` when it is not a PDF.
+    pub fn layout(&self) -> Option<PdfLayout> {
+        None // REQ-521: no PDF is read yet
+    }
+
     /// In the file's order; empty for a CSV.
     pub fn sheets(&self) -> &[String] {
         &self.sheets
@@ -465,6 +491,16 @@ impl SourceFile {
         self.with_lines(view, spent, |grid| {
             rows::read(grid, mapping, currency, on_row)
         })?
+    }
+
+    /// As [`Self::read`], for a PDF: its layout says where everything is, and its amounts are
+    /// pesos. A row's line is its place among the movements.
+    pub fn read_pdf(
+        &self,
+        _spent: &mut Spent,
+        _on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<Statement, ReadError> {
+        Err(Refusal::NotATable.into()) // REQ-521: no PDF is read yet
     }
 
     /// The lines from 1 to `last`. Unlike [`Self::read`], it doesn't refuse a mapping that reads

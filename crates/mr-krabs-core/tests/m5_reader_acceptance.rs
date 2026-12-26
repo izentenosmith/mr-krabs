@@ -983,7 +983,7 @@ fn ac34_a_file_is_read_within_a_quarter_of_the_time_budget() {
             let mapping = env.detect(&path)["mapping"].clone();
             let mut spent = Spent::default();
             let extension = name.rsplit_once('.').unwrap().1;
-            let source = read::open(&mut &file.bytes[..], extension, &mut spent).unwrap();
+            let source = read::open(&mut &file.bytes[..], extension, None, &mut spent).unwrap();
             let charges = read::ChargeSign::Negative;
             let chosen = MappingDraft {
                 amount: Some(read::AmountColumns::Single { column: 2, charges }),

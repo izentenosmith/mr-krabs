@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::Path;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{self as read, Misfit, Refusal, SourceFile, Spent};
+use mrk_import::statement::{self as read, Misfit, Password, Refusal, SourceFile, Spent};
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{
     AmountColumns, ChargeSign, ColumnMapping, ColumnMappingDraft, DateFormat, DecimalSeparator,
-    Delimiter, ImportFormat, ShareScope, TextEncoding,
+    Delimiter, ImportFormat, ImportPassword, ShareScope, TextEncoding,
 };
 use crate::household::NAME_MAX;
 use crate::support::{Fields, check_id, field_error, new_id, wire};
@@ -52,7 +52,13 @@ fn text(part: Option<&OsStr>) -> Cow<'_, str> {
 
 /// Checks size and type and hashes the file. Refused = `IMPORT_PARSE` with its reason in
 /// `fields`.
-pub(crate) fn open_import_file(path: &str) -> Result<ImportFile, ApiError> {
+pub(crate) fn open_import_file(
+    path: &str,
+    password: Option<&ImportPassword>,
+) -> Result<ImportFile, ApiError> {
+    let password = password
+        .map(|p| Password::new(p.0.clone()).ok_or_else(|| refused(Refusal::PasswordWrong)))
+        .transpose()?;
     let path = Path::new(path);
     // Opening a pipe would wait for someone to write to it.
     if !path.is_file() {
@@ -63,8 +69,13 @@ pub(crate) fn open_import_file(path: &str) -> Result<ImportFile, ApiError> {
         source: file,
         hash: Sha256::new(),
     };
-    let source =
-        read::open(&mut hashed, &text(path.extension()), &mut Spent::default()).map_err(refused)?;
+    let source = read::open(
+        &mut hashed,
+        &text(path.extension()),
+        password.as_ref(),
+        &mut Spent::default(),
+    )
+    .map_err(refused)?;
     Ok(ImportFile {
         file_name: text(path.file_name()).into_owned(),
         sha256: format!("{:x}", hashed.hash.finalize()),
@@ -85,6 +96,11 @@ pub(crate) fn refused(reason: Refusal) -> ApiError {
         Refusal::NotATable => "notATable",
         Refusal::NoDates => "noDates",
         Refusal::NoRows => "noRows",
+        Refusal::PasswordNeeded => "passwordNeeded",
+        Refusal::PasswordWrong => "passwordWrong",
+        Refusal::LockUnsupported => "lockUnsupported",
+        Refusal::NoText => "noText",
+        Refusal::UnknownLayout => "unknownLayout",
     };
     ApiError::new(ErrorCode::ImportParse, reason.to_string())
         .with_field("file", format!("errors.import.{name}"))
@@ -127,6 +143,7 @@ impl ImportFile {
             read::FileFormat::Csv => ImportFormat::Csv,
             read::FileFormat::Xlsx => ImportFormat::Xlsx,
             read::FileFormat::Xls => ImportFormat::Xls,
+            read::FileFormat::Pdf => ImportFormat::Pdf,
         }
     }
 
@@ -209,6 +226,7 @@ impl ImportFile {
         row.format = match mapping.format {
             ImportFormat::Csv => "csv",
             ImportFormat::Xlsx | ImportFormat::Xls => "xlsx",
+            ImportFormat::Pdf => "pdf",
         }
         .to_owned();
         Ok(row)

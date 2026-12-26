@@ -5,6 +5,30 @@ use std::fmt;
 use mrk_domain::recurring::Date;
 use mrk_money::Money;
 
+/// Most pages.
+pub const MAX_PAGES: u64 = 50;
+/// Most objects, used or not.
+pub const MAX_OBJECTS: u64 = 100_000;
+/// Most numbers, names, texts and lists in all.
+pub const MAX_VALUES: u64 = 1_000_000;
+/// Most lists or dictionaries inside each other.
+pub const MAX_DEPTH: u32 = 32;
+/// Most bytes that all the streams read may unpack to, one read twice counted twice.
+pub const MAX_PDF_UNPACKED_BYTES: u64 = 20 * 1024 * 1024;
+
+/// What tells how a PDF is read, found by its titles. A bank is never named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfLayout {
+    /// A card whose payments stand in the column of the original amount.
+    CardOne,
+    /// A card whose every line has its cuota.
+    CardTwo,
+    /// A current account with a summary of fees.
+    AccountOne,
+    /// A current account that lists its opening and closing balances.
+    AccountTwo,
+}
+
 /// Opens a locked file. It is never kept, logged or shown.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Password(String);
