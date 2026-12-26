@@ -195,7 +195,7 @@ impl Env {
     }
 
     /// Leaves a review as Commit will: every row with its key, its decision and what it wrote or
-    /// joined, and no text. `entry_of` gives each written row its transaction.
+    /// joined, and no text but its day (N-539). `entry_of` gives each written row its transaction.
     fn commit(&self, batch: &str, entry_of: impl Fn(&ImportMatch) -> Option<String>) {
         for m in self.matches().values().filter(|m| m.batch_id == batch) {
             let (decision, by, entry) = match &m.proposal {
@@ -214,7 +214,7 @@ impl Env {
             ));
         }
         self.sql(&format!(
-            "UPDATE import_row SET txn_date=NULL, description=NULL, amount_minor=NULL, \
+            "UPDATE import_row SET description=NULL, amount_minor=NULL, \
              source_category=NULL WHERE batch_id='{batch}'; \
              UPDATE import_batch SET status='committed' WHERE id='{batch}';"
         ));
@@ -725,6 +725,150 @@ fn a_late_payments_date_that_cannot_be_read_stops_the_call() {
     // Once its window is long over, it can't be this line.
     env.set(&row, "txn_date = '2026-05-15'");
     assert_eq!(env.matches()[&row].candidates, []);
+}
+
+/// F92: a date that may still matter stops the call, and an old one never does.
+#[test]
+fn f92_an_impossible_date_stops_the_call_only_while_it_may_matter() {
+    let mut env = Env::new("f92");
+    let rent = env.ok(
+        "recurring_upsert",
+        json!({ "name": "Arriendo", "kind": "bill", "windowDays": 3,
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+            "template": { "type": "expense", "accountId": env.accounts["checking"],
+                "categoryId": seed_id("expense.fixed.housing") },
+            "startDate": "2027-02-05",
+            "amount": { "mode": "exact", "amount": { "amount": "400000", "currency": "CLP" } } }),
+    );
+    env.record("paid", "checking", "2026-11-05", "Arriendo", -400_000);
+    env.sql(&format!(
+        "UPDATE journal_entry SET recurring_rule_id = '{rent}' WHERE id = 'paid'"
+    ));
+    let row = env.put("file", "checking", "2026-11-28", "PAN", -900);
+    let stops = |entry: &str, paid: &str, line: &str| {
+        env.sql(&format!(
+            "UPDATE journal_entry SET entry_date = '{entry}', recurring_date = {paid} \
+             WHERE id = 'paid'"
+        ));
+        env.set(&row, &format!("txn_date = '{line}'"));
+        let error = env.app.import_match().err();
+        if let Some(error) = &error {
+            assert_eq!(error.message, "a stored date is not a civil date");
+        }
+        error.is_some()
+    };
+    // The date it paid: near the file, still open, and long over.
+    assert!(stops("2026-11-28", "'2026-11-31'", "2026-11-28"));
+    assert!(stops("2026-11-20", "'2026-11-31'", "2026-12-04"));
+    assert!(!stops("2026-02-10", "'2026-02-30'", "2026-11-28"));
+    assert!(!stops("2026-11-28", "NULL", "2026-11-28"));
+    // Its own date, after the last day that the file reaches: the month and the year end there.
+    assert!(stops("2026-11-31", "NULL", "2026-11-28"));
+    assert!(stops("2026-13-05", "NULL", "2026-12-29"));
+    assert!(!stops("2026-11-31", "NULL", "2026-10-20"));
+    assert!(!stops("2025-13-05", "NULL", "2026-11-28"));
+    // Only its month, or its year, is known: it may be any day of it.
+    assert!(stops("2026-13-05", "NULL", "2026-11-28"));
+    assert!(stops("2026-11-31", "NULL", "2026-11-20"));
+    // Near the file, but what it paid was over long ago.
+    assert!(!stops("2026-11-27", "'2026-02-30'", "2026-11-28"));
+    // The last day there is.
+    assert!(stops("9999-12-31", "'9999-12-32'", "9999-12-31"));
+    // The day after the last one that matters is not read.
+    assert!(!stops("2026-12-01", "NULL", "2026-11-28"));
+}
+
+#[test]
+fn f103_a_line_on_the_last_day_there_is_joins_its_transaction() {
+    let env = Env::new("f103");
+    env.record("last", "checking", "9999-12-31", "Pan", -900);
+    let row = env.put("file", "checking", "9999-12-31", "PAN", -900);
+    assert_eq!(env.matches()[&row].proposal, merge("last"));
+}
+
+/// F86: the day of a committed row is read back, by kind of file.
+#[test]
+fn f86_the_day_of_a_committed_row_is_compared_with_the_other_side() {
+    let env = Env::new("f86");
+    env.record("t", "checking", "2026-11-11", "Traspaso", -70_000);
+    let savings = &env.accounts["savings"];
+    env.sql(&format!(
+        "UPDATE posting SET leg = 'account', account_id = '{savings}', category_id = NULL, \
+         status = 'cleared' WHERE id = 't c'"
+    ));
+    let first = env.put("bank", "checking", "2026-11-10", "TRASPASO", -70_000);
+    let other = env.put("more", "savings", "2026-11-12", "TRASPASO", 70_000);
+    env.set(
+        &first,
+        "decision = 'merge', decided_by = 'user', matched_entry_id = 't'",
+    );
+    let proposed = |status: &str, date: &str| {
+        env.set_status("bank", status);
+        env.set(&other, &format!("txn_date = '{date}'"));
+        env.matches()[&other].proposal.clone()
+    };
+    assert_eq!(proposed("committed", "2026-11-12"), CHOOSE);
+    assert_eq!(proposed("committed", "2026-11-11"), merge("t"));
+    // An import undone says nothing.
+    assert_eq!(proposed("reverted", "2026-11-12"), merge("t"));
+    // One without its day, or with one that doesn't exist, can't show that it is near.
+    for day in ["NULL", "'2026-02-30'"] {
+        env.set(&first, &format!("txn_date = {day}"));
+        assert_eq!(proposed("committed", "2026-11-11"), CHOOSE);
+    }
+}
+
+/// X-532: the expense comes from the ledger, and nothing is written.
+#[test]
+fn x532_the_first_cuota_of_a_purchase_recorded_by_hand_shows_that_expense() {
+    let env = Env::new("x532");
+    env.record("shoes", "card", "2026-11-05", "Zapatillas", -90_000);
+    let row = env.put("file", "card", "2026-11-07", "TIENDA FICTICIA", -30_000);
+    env.set(&row, "installment_no = 1, installment_total = 3");
+    let rows = "SELECT CAST(count(*) AS TEXT) || ' ' || max(decision) FROM import_row";
+    let before = env.text(rows);
+    let m = &env.matches()[&row];
+    let target = MatchTarget::WholePurchase {
+        entry_id: "shoes".into(),
+    };
+    assert_eq!(m.candidates.len(), 1);
+    assert_eq!(m.candidates[0].target, target);
+    assert_eq!(m.proposal, CHOOSE);
+    assert_eq!(env.text(rows), before);
+}
+
+/// F89: an omitted row is told from one that the user said is new.
+#[test]
+fn f89_a_line_imported_and_omitted_again_makes_no_other_line_wait() {
+    let env = Env::new("f89");
+    env.record("bus", "checking", "2026-11-11", "Traspaso", -70_000);
+    let savings = &env.accounts["savings"];
+    env.sql(&format!(
+        "UPDATE posting SET leg = 'account', account_id = '{savings}', category_id = NULL, \
+         status = 'cleared' WHERE id = 'bus c'"
+    ));
+    env.record("before", "checking", "2026-11-10", "Traspaso", -70_000);
+    let old = env.put("bank", "checking", "2026-11-10", "TRASPASO", -70_000);
+    let key = env.matches()[&old].line_key.clone();
+    env.set(
+        &old,
+        &format!(
+            "decision = 'merge', decided_by = 'user', matched_entry_id = 'before', \
+             line_key = '{key}'"
+        ),
+    );
+    env.set_status("bank", "committed");
+    let again = env.put("next", "checking", "2026-11-10", "TRASPASO", -70_000);
+    let own = env.put("next", "checking", "2026-11-11", "TRASPASO", -70_000);
+    let proposed = |decision: &str| {
+        env.set(
+            &again,
+            &format!("decision = '{decision}', decided_by = 'user'"),
+        );
+        env.matches()[&own].proposal.clone()
+    };
+    assert_eq!(proposed("skip"), merge("bus"));
+    assert_eq!(proposed("create"), CHOOSE);
 }
 
 /// F75: only a workbook's row has a label, and its key changes with the part of the sheet.
@@ -1274,8 +1418,10 @@ fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
     env.record("other", "checking", "2026-11-03", "Mueble", -90_000);
     // An old payment with a date that can't be read doesn't stop the rest.
     env.record("broken", "checking", "2019-02-30", "Arriendo", -400_000);
+    env.record("worse", "checking", "2019-13-05", "Arriendo", -400_000);
     env.sql(&format!(
-        "UPDATE journal_entry SET recurring_rule_id = '{rent}' WHERE id IN ('paid', 'broken')"
+        "UPDATE journal_entry SET recurring_rule_id = '{rent}' \
+         WHERE id IN ('paid', 'broken', 'worse')"
     ));
     let last = env.put("file", "checking", "2026-11-10", "CARGO 1", -400_000);
     let other = env.put("file", "checking", "2026-11-10", "MUEBLE", -90_000);
@@ -1303,11 +1449,8 @@ fn ac27_a_recorded_payment_of_an_item_is_found_until_its_window_ends() {
         env.matches()[&last].candidates.len()
     };
     assert_eq!((stored("2026-10-05"), stored("2026-11-05")), (0, 1));
-    // One that can't be read stops nothing: the transaction's own date stands for it, so until
-    // the 8th.
+    // One that can't be read stands for the last day it may be: that window is long over.
     assert_eq!(stored("2026-02-30"), 0);
-    env.set(&last, "txn_date = '2026-11-08'");
-    assert_eq!(env.matches()[&last].candidates.len(), 1);
     // Without the item, the transaction is like any other.
     env.sql(&format!(
         "UPDATE recurring_rule SET deleted = 1 WHERE id = '{rent}'"

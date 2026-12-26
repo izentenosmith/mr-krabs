@@ -57,6 +57,15 @@ pub(crate) struct RuleWrite {
     pub(crate) pays: Option<Date>,
 }
 
+/// A transaction that paid a recurring item.
+pub(crate) struct Payment {
+    /// The first and the last day its own date may be: the same one, unless it can't be read.
+    pub dates: (Date, Date),
+    /// Of a date it paid that can't be read, the last one it may be.
+    pub item: PaidItem,
+    pub is_item_readable: bool,
+}
+
 /// A stored rule, read back and checked.
 struct Rule {
     row: RecurringRuleRow,
@@ -268,6 +277,27 @@ fn ensure_template(rule: &Rule, postings: &[Posting]) -> Result<(), ApiError> {
             "the transaction does not use the rule's accounts and category",
         ))
     }
+}
+
+/// The first and the last day a stored date may be: itself, or all of its month, or of its year,
+/// when there is no such day.
+fn days_of(text: &str) -> Result<(Date, Date), ApiError> {
+    if let Ok(date) = text.parse() {
+        return Ok((date, date));
+    }
+    let month = text.get(..7).unwrap_or_default();
+    let year = text.get(..4).unwrap_or_default();
+    let whole_month = (28..=31).rev().find_map(|day| {
+        let first = format!("{month}-01").parse().ok()?;
+        Some((first, format!("{month}-{day}").parse().ok()?))
+    });
+    let whole_year = || {
+        let first = format!("{year}-01-01").parse().ok()?;
+        Some((first, format!("{year}-12-31").parse().ok()?))
+    };
+    whole_month
+        .or_else(whole_year)
+        .ok_or_else(crate::import_match::unreadable_date)
 }
 
 /// A leg's target as a comparable key.
@@ -921,27 +951,29 @@ impl App {
             .collect()
     }
 
-    /// The date of every live entry linked to a live rule and what it paid, by entry. A
-    /// day that its month doesn't have is read as the last one: enough to tell an old payment
-    /// from one that may still be open, and whoever needs the date itself fails.
-    pub(crate) fn paid_items(&self) -> Result<HashMap<String, (Date, PaidItem)>, ApiError> {
+    /// Every live entry linked to a live rule, by id. A date that can't be read doesn't fail here:
+    /// it is enough to tell an old payment from one that may still be open.
+    pub(crate) fn paid_items(&self) -> Result<HashMap<String, Payment>, ApiError> {
         let mut paid = HashMap::new();
         for rule in self.live_rules()? {
             for mut entry in self.store.entries_paying(&rule.row.id)? {
-                let last_day = |month: &str| {
-                    let mut days = (28..=31).rev().map(|day| format!("{month}-{day}"));
-                    days.find(|text| text.parse::<Date>().is_ok())
-                };
-                if entry.entry_date.parse::<Date>().is_err() {
-                    let month = entry.entry_date.get(..7).and_then(last_day);
-                    entry.entry_date = month.unwrap_or(entry.entry_date);
+                let dates = days_of(&entry.entry_date)?;
+                entry.entry_date = dates.1.to_string();
+                let mut is_item_readable = true;
+                if let Some(paid) = &mut entry.recurring_date {
+                    let (first, last) = days_of(paid)?;
+                    is_item_readable = first == last;
+                    *paid = last.to_string();
                 }
-                let date = crate::import_match::stored_date(&entry.entry_date)?;
-                let item = PaidItem {
-                    occurrence_date: rule.paid_date(&entry).unwrap_or(date),
-                    window_days: rule.window(),
+                let payment = Payment {
+                    dates,
+                    item: PaidItem {
+                        occurrence_date: rule.paid_date(&entry)?,
+                        window_days: rule.window(),
+                    },
+                    is_item_readable,
                 };
-                paid.insert(entry.id, (date, item));
+                paid.insert(entry.id, payment);
             }
         }
         Ok(paid)

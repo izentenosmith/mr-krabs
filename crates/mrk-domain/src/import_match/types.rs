@@ -1,7 +1,7 @@
 //! What matching reads and what it answers. Types that hold a file's text or an amount have no
 //! `Debug`: neither may reach a log (DEC-504).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use mrk_money::{CurrencyCode, Money};
 
@@ -62,6 +62,9 @@ pub enum Seen {
 /// What the user's choice for a row points to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Held {
+    /// The user left the row out.
+    Omitted,
+    /// The user said that it is new.
     Nothing,
     Entry(String),
     Row(String),
@@ -108,8 +111,16 @@ pub enum EntryType {
 pub struct RecordedSide {
     pub account_id: String,
     pub amount: Money,
-    /// The kinds of file of which an earlier import already accounts for it.
-    pub used_by: BTreeSet<FileKind>,
+    /// The rows of earlier imports that already account for it.
+    pub used_by: Vec<EarlierUse>,
+}
+
+/// A row of an earlier import that wrote or joined a side of a recorded entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EarlierUse {
+    pub kind: FileKind,
+    /// The row's own day; `None` when it isn't known.
+    pub date: Option<Date>,
 }
 
 /// A category leg.
@@ -200,6 +211,11 @@ pub enum MatchTarget {
     },
     /// A saved expense or income that may be the other side of a transfer.
     Convertible {
+        entry_id: String,
+    },
+    /// An expense that may be the whole purchase of which the line is the first cuota
+    /// (DEC-529). It is only shown.
+    WholePurchase {
         entry_id: String,
     },
     /// One that would be, but can't be converted as it is (DEC-524).
