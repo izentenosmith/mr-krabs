@@ -16,6 +16,8 @@ mod household;
 mod invented;
 mod layout;
 mod month;
+mod pdf;
+mod pdf_statement;
 mod random;
 mod spoiled;
 mod statement;
@@ -31,6 +33,8 @@ pub use mrk_money::Currency;
 
 pub use layout::*;
 pub use month::*;
+pub use pdf::{PdfLock, PdfObject, pdf_of};
+pub use pdf_statement::*;
 
 use catalogue::Content;
 use statement::Table;
