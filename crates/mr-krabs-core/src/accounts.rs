@@ -348,10 +348,16 @@ impl App {
         account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
     }
 
-    /// The account's balance at the end of `date`; `None` without a movement until then.
-    pub(crate) fn balance_until(&self, id: &str, date: &str) -> Result<Option<Money>, ApiError> {
-        let mut balances = account_balances(&self.balance_rows()?, date).map_err(domain_error)?;
-        Ok(balances.remove(id))
+    /// The account's balance at the end of `date`, in minor units; `None` when it is too large.
+    /// Nothing wrong with another account's stops it.
+    pub(crate) fn balance_until(&self, id: &str, date: &str) -> Result<Option<i64>, ApiError> {
+        let legs = self.store.account_legs()?;
+        let sum: i128 = legs
+            .iter()
+            .filter(|l| l.live && l.account_id == id && l.entry_date.as_str() <= date)
+            .map(|l| i128::from(l.amount_minor))
+            .sum();
+        Ok(i64::try_from(sum).ok())
     }
 
     /// Every account leg with its entry's date and liveness, as balances read them.

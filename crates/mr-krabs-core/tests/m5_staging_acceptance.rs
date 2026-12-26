@@ -1718,6 +1718,90 @@ fn c10_a_debt_written_without_a_sign_is_a_debt() {
     assert_eq!(shown, json!(["-2490", "-2490", true]));
 }
 
+/// F38, F39, F48: the file's own sums say whether its balance is money held or owed.
+#[test]
+fn c10_the_files_sums_say_what_its_balance_is() {
+    let mut env = Env::new("c10-sums");
+    env.category_rule("farmacia");
+    let total = ";TOTAL;2.490;97.510";
+    for (name, account, lines, closing) in [
+        (
+            "held",
+            "savings",
+            "01/11/2026;FARMACIA UNO;990;99.010\n03/11/2026;FARMACIA DOS;1.500;97.510",
+            "97510",
+        ),
+        (
+            "held, one day",
+            "savings",
+            "02/11/2026;FARMACIA UNO;990;99.010\n02/11/2026;FARMACIA DOS;1.500;97.510",
+            "97510",
+        ),
+        (
+            "held, newest first",
+            "savings",
+            "03/11/2026;FARMACIA DOS;1.500;97.510\n01/11/2026;FARMACIA UNO;990;99.010",
+            "97510",
+        ),
+        (
+            "owed, one day",
+            "card",
+            "02/11/2026;FARMACIA UNO;990;990\n02/11/2026;FARMACIA DOS;1.500;2.490",
+            "-2490",
+        ),
+        (
+            "owed, newest first",
+            "card",
+            "02/11/2026;FARMACIA DOS;1.500;2.490\n02/11/2026;FARMACIA UNO;990;990",
+            "-2490",
+        ),
+        (
+            "owed, one line",
+            "card",
+            "02/11/2026;FARMACIA UNO;990;990",
+            "-990",
+        ),
+    ] {
+        let mut csv = format!("Fecha;Detalle;Monto;Saldo\n{lines}\n");
+        if name.starts_with("held") {
+            csv += total;
+        }
+        let mut mapping = mapping_of(&csv);
+        mapping["amount"]["charges"] = json!("positive");
+        let batch = env.stage(&format!("{name}.csv"), account, csv.as_bytes(), mapping);
+        assert_eq!(batch["closing"]["file"]["minor"], closing, "{name}");
+        // The total is no movement.
+        assert_eq!(batch["counts"]["unresolved"], 0, "{name}");
+        env.ok("import_discard", json!({ "id": batch["id"] }));
+    }
+}
+
+/// F40: nor does another account's balance, or one that is too large only on the way.
+#[test]
+fn c10_a_ledger_too_large_to_add_up_does_not_break_a_review() {
+    let mut env = Env::new("c10-ledger");
+    env.category_rule("farmacia");
+    for (account, date, name) in [
+        ("card", "2026-11-10", "uno"),
+        ("card", "2026-11-01", "dos"),
+        ("card", "2026-11-02", "tres"),
+        ("savings", "2026-11-01", "cuatro"),
+        ("savings", "2026-11-02", "cinco"),
+    ] {
+        env.spend(account, date, name, 2);
+    }
+    env.sql(
+        "UPDATE posting SET amount_minor = CASE WHEN amount_minor < 0 THEN -9223372036854775807
+             ELSE 9223372036854775807 END
+         WHERE entry_id IN (SELECT id FROM journal_entry WHERE description IN ('dos', 'cuatro'))",
+    );
+    let csv = "Fecha;Detalle;Monto;Saldo\n05/11/2026;FARMACIA;-990;-990\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(batch["closing"]["agrees"], true);
+    let batch = env.stage_csv("dic.csv", "savings", csv);
+    assert_eq!(batch["closing"], Value::Null);
+}
+
 /// F2: the rows are in the currency the account had.
 #[test]
 fn c13_an_account_keeps_its_currency_while_it_has_a_review() {
@@ -1779,15 +1863,21 @@ fn c13_another_account_keeps_what_the_format_knows_and_nothing_of_the_users() {
 fn c15_a_review_can_be_discarded_when_the_others_cannot_be_matched() {
     let mut env = Env::new("c15-bad");
     let entry = env.spend("checking", "2026-11-02", "Panaderia", 300);
-    let csv = "Fecha;Detalle;Monto\n28/11/2026;UNO;-990\n02/12/2026;DOS;-991\n";
-    let gone = env.stage_csv("uno.csv", "checking", csv);
-    let stays = env.stage_csv("dos.csv", "checking", csv);
+    let savings = "Fecha;Detalle;Monto\n28/11/2026;TRASPASO DESDE CUENTA;2.000\n";
+    let gone = env.stage_csv("ahorro.csv", "savings", savings);
+    let csv = "Fecha;Detalle;Monto\n28/11/2026;TRASPASO A AHORRO;-2.000\n\
+               02/12/2026;DOS;-991\n";
+    let stays = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.rows(&stays)[0]["decision"], "transfer");
     env.sql(&format!(
         "UPDATE journal_entry SET entry_date = '2026-11-31' WHERE id = '{entry}'"
     ));
     env.ok("import_discard", json!({ "id": gone["id"] }));
     let listed: Vec<Value> = env.list().iter().map(|b| b["id"].clone()).collect();
     assert_eq!(listed, [stays["id"].clone()]);
+    // Its other side is gone, so it waits.
+    let freed = env.lines("SELECT decision FROM import_row WHERE row_no = 2");
+    assert_eq!(freed, ["pending"]);
 }
 
 /// F8
@@ -1893,6 +1983,36 @@ fn c09_a_suggestion_counts_only_where_it_would_be_used() {
     let decided = json!([rows[0]["decision"], rows[1]["decision"]]);
     assert_eq!(decided, json!(["merge", "create"]));
     assert_eq!(batch["suggestedCount"], 1);
+}
+
+/// F41
+#[test]
+fn c09_a_suggestion_is_not_counted_on_a_transfer() {
+    let mut env = Env::new("c09-transfer");
+    for date in ["2026-08-03", "2026-09-03"] {
+        env.spend("checking", date, "TRASPASO A AHORRO", 3_100);
+    }
+    let savings = "Fecha;Detalle;Monto\n02/11/2026;TRASPASO DESDE CUENTA;2.000\n";
+    env.stage_csv("ahorro.csv", "savings", savings);
+    let csv = "Fecha;Detalle;Monto\n02/11/2026;TRASPASO A AHORRO;-2.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.rows(&batch)[0]["decision"], "transfer");
+    assert_eq!(batch["suggestedCount"], 0);
+}
+
+/// F44: matching doesn't count an archived category either.
+#[test]
+fn c09_a_payment_whose_category_was_archived_asks_for_the_other_account() {
+    let mut env = Env::new("c09-payment");
+    env.category_rule("abono");
+    let csv = "Fecha;Detalle;Monto\n02/11/2026;ABONO;2.000\n";
+    let batch = env.stage_csv("nov.csv", "card", csv);
+    let archive = json!({ "id": pharmacy(), "archived": true });
+    env.ok("category_archive", json!({ "input": archive }));
+    // Any change matches every open review again.
+    env.stage_csv("otro.csv", "savings", SMALL);
+    let row = env.rows(&batch)[0].clone();
+    assert_eq!(decision(&row), json!(["pending", "account_missing"]));
 }
 
 /// F17: with the rules unreadable, only a cancel seen at once is answered as one.

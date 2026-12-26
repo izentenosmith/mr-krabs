@@ -1,5 +1,6 @@
 //! Lines into rows, with the columns a [`Mapping`] says.
 
+use std::cmp::Ordering;
 use std::ops::ControlFlow;
 
 use mrk_domain::recurring::Date;
@@ -30,6 +31,7 @@ pub(super) fn read(
             return Err(ReadError::Stopped);
         }
     }
+    sign_balances(&mut rows, mapping);
     let above = rows.partition_point(|r| r.line <= mapping.header_row);
     let (above, below) = rows.split_at_mut(above);
     if below.iter().all(|r| r.date.is_none()) {
@@ -54,6 +56,7 @@ pub(super) fn read(
 /// The rows of the file, as [`read`] gives them, for a mapping that may not suit it yet.
 pub(super) fn shown(grid: &Grid, mapping: &Mapping, currency: Currency) -> Vec<StatementRow> {
     let mut rows: Vec<_> = of_lines(grid, mapping, currency).collect();
+    sign_balances(&mut rows, mapping);
     let above = rows.partition_point(|r| r.line <= mapping.header_row);
     if rows[above..].iter().any(|r| r.date.is_some()) {
         mark_closing_lines(&mut rows[above..]);
@@ -160,6 +163,46 @@ fn is_unreadable_date(issue: &CellIssue) -> bool {
     issue.field == Field::Date && issue.cell.as_ref().is_some_and(has_digit)
 }
 
+/// A file that writes charges without a sign writes what is owed so too, unless its own sums say
+/// that its balance is money held.
+fn sign_balances(rows: &mut [StatementRow], mapping: &Mapping) {
+    let AmountColumns::Single {
+        charges: ChargeSign::Positive,
+        ..
+    } = mapping.amount
+    else {
+        return;
+    };
+    let count = |adds_up: fn(&StatementRow, &StatementRow) -> bool| {
+        let pairs = rows.windows(2).filter(|pair| {
+            let (a, b) = (&pair[0], &pair[1]);
+            // Their dates say which came first; on one day it may be either.
+            let order = a.date.zip(b.date).map(|(a, b)| a.cmp(&b));
+            (order != Some(Ordering::Greater) && adds_up(a, b))
+                || (order != Some(Ordering::Less) && adds_up(b, a))
+        });
+        pairs.count()
+    };
+    if count(adds_up) > count(adds_up_owed) {
+        return;
+    }
+    for row in rows {
+        row.balance = row.balance.and_then(negated);
+    }
+}
+
+/// Whether the balance of `from` and the movement `to` give the balance of `to`.
+fn adds_up(from: &StatementRow, to: &StatementRow) -> bool {
+    let sums = from.balance.zip(to.amount).zip(to.balance);
+    sums.is_some_and(|((from, amount), to)| from.minor.checked_add(amount.minor) == Some(to.minor))
+}
+
+/// [`adds_up`] when the balance is what is owed.
+fn adds_up_owed(from: &StatementRow, to: &StatementRow) -> bool {
+    let sums = from.balance.zip(to.amount).zip(to.balance);
+    sums.is_some_and(|((from, amount), to)| from.minor.checked_sub(amount.minor) == Some(to.minor))
+}
+
 /// The balance on the last movement in time: of its day, the last row, or the first when the newest
 /// come first. The movements of that day say which by their own sums, or else the other days do.
 fn closing_balance(rows: &[StatementRow]) -> Option<Money> {
@@ -183,12 +226,6 @@ fn closing_balance(rows: &[StatementRow]) -> Option<Money> {
             let undated = others.iter().take_while(|r| r.date.is_none()).count();
             &movements[..day.len() + undated]
         }
-    };
-    let adds_up = |from: &StatementRow, to: &StatementRow| {
-        let sums = from.balance.zip(to.amount).zip(to.balance);
-        sums.is_some_and(|((from, amount), to)| {
-            from.minor.checked_add(amount.minor) == Some(to.minor)
-        })
     };
     let last = match (
         day.is_sorted_by(adds_up),
@@ -245,15 +282,7 @@ pub(super) fn row(line: &Line, mapping: &Mapping, currency: Currency) -> Stateme
         category,
         installment,
         balance: optional(mapping.balance)
-            .and_then(|cell| cells::amount(cell, mapping.decimal, currency))
-            .and_then(|written| match mapping.amount {
-                // What is owed comes without a sign too.
-                AmountColumns::Single {
-                    charges: ChargeSign::Positive,
-                    ..
-                } => negated(written),
-                _ => Some(written),
-            }),
+            .and_then(|cell| cells::amount(cell, mapping.decimal, currency)),
         issues: reading.issues,
         is_skipped: false,
     }

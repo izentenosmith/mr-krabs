@@ -169,10 +169,10 @@ impl App {
         let entries = self.store.entries_of(&merged.collect::<Vec<_>>())?;
         let later = entries.into_iter().filter(|e| e.entry_date > *date);
         let later: BTreeSet<String> = later.map(|e| e.id).collect();
-        let start = recorded.map_or(0, |m| m.minor);
-        let app = rows
-            .iter()
-            .try_fold(start, |sum, row| sum.checked_add(row.added_minor(&later)?));
+        let app = recorded.and_then(|start| {
+            rows.iter()
+                .try_fold(start, |sum, row| sum.checked_add(row.added_minor(&later)?))
+        });
         let Some(app) = app.map(|minor| Money::new(minor, currency)) else {
             return Ok(None);
         };
@@ -600,7 +600,9 @@ fn batch_dto(batch: &ImportBatchRow, rows: &[Shown<'_>]) -> Result<ImportBatchDt
         counts.errors += is(ImportFilter::Errors);
         counts.all += 1;
         let is_suggested = row.category_source == Some(CategorySource::Suggested);
-        let is_used = row.is_new() || row.decision == ImportDecision::Pending;
+        // A transfer has no category.
+        let is_new = row.is_new() && row.decision != ImportDecision::Transfer;
+        let is_used = is_new || row.decision == ImportDecision::Pending;
         suggested_count += u32::from(is_suggested && is_used);
         transaction_count += u32::from(row.is_written());
     }
