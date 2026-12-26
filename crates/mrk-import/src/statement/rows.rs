@@ -11,7 +11,7 @@ use super::suggest;
 use super::titles::Titles;
 use super::{
     AmountColumns, CellIssue, ChargeSign, Field, IssueCode, MAX_ROWS, Mapping, ReadError, Refusal,
-    Statement, StatementRow,
+    Statement, StatementRow, Totals,
 };
 
 pub(super) fn read(
@@ -47,6 +47,7 @@ pub(super) fn read(
         && movements.iter().chain(after).all(is_own);
     Ok(Statement {
         closing_balance: closing_balance(movements).filter(|_| is_whole),
+        totals: Totals::Unchecked,
         rows,
     })
 }

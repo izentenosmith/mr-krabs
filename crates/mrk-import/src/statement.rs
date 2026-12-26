@@ -14,11 +14,24 @@ use mrk_domain::recurring::Date;
 use mrk_money::{Currency, Money};
 
 use grid::Grid;
+pub use pdf::{Check, CheckKind, Password, Totals};
+
+/// `Debug` that shows only the type's name.
+macro_rules! redacted {
+    ($($t:ident),+ $(,)?) => {$(
+        impl fmt::Debug for $t {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($t), " { .. }"))
+            }
+        }
+    )+};
+}
 
 mod cells;
 mod csv;
 mod grid;
 mod package;
+mod pdf;
 mod quiet;
 mod rows;
 mod spreadsheet;
@@ -54,17 +67,6 @@ const MAX_DESCRIPTION: usize = 500;
 pub fn recorded_description(text: &str) -> &str {
     let end = text.char_indices().nth(MAX_DESCRIPTION);
     end.map_or(text, |(end, _)| &text[..end])
-}
-
-/// `Debug` that shows only the type's name.
-macro_rules! redacted {
-    ($($t:ident),+ $(,)?) => {$(
-        impl fmt::Debug for $t {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(concat!(stringify!($t), " { .. }"))
-            }
-        }
-    )+};
 }
 
 redacted!(
@@ -303,6 +305,8 @@ pub struct Statement {
     pub rows: Vec<StatementRow>,
     /// The balance on the last movement in time; `None` when the dates follow no order.
     pub closing_balance: Option<Money>,
+    /// Whether the rows give the file's own sums.
+    pub totals: Totals,
 }
 
 /// Why a mapping gives nothing useful for a file.
