@@ -14,7 +14,7 @@ use crate::recurring::Expectation;
 mod lookup;
 mod types;
 
-use lookup::{Choices, Index, Payments, shared};
+use lookup::{Choices, Index, Payments, months_before, shared};
 pub use types::*;
 
 /// Days a recorded transaction may be from its line (DEC-501).
@@ -28,6 +28,17 @@ const MERGE_SCORE: u8 = 80;
 /// Candidates a row keeps, so that a file of identical lines stays cheap. A row with this many has
 /// no clear best one, and the user chooses.
 const MAX_CANDIDATES: usize = 20;
+/// How a card's file names its own payment (DEC-549), as [`normalize_name`] leaves it.
+const PAYMENT_PHRASES: [&str; 8] = [
+    "monto cancelado",
+    "pago recibido",
+    "su pago",
+    "pago tarjeta",
+    "pago de tarjeta",
+    "pago tc",
+    "payment received",
+    "payment thank you",
+];
 
 impl Line {
     fn file_kind(&self) -> FileKind {
@@ -36,6 +47,22 @@ impl Line {
         } else {
             FileKind::Statement
         }
+    }
+
+    /// What the whole purchase would look like as one expense, when the line is this cuota of it.
+    /// The first cuota is near the purchase; the others may be as many months later as their
+    /// number (DEC-529, DEC-550).
+    pub fn whole_expense(&self, (number, total): (u8, u8)) -> Option<WholeExpense> {
+        let cuotas = i64::from(total);
+        let amount = self.amount.minor.checked_mul(cuotas)?;
+        let from = match number {
+            1 => self.date.add_days(-DUPLICATE_DAYS),
+            _ => months_before(self.date, number),
+        };
+        Some(WholeExpense {
+            from: from.unwrap_or(self.date),
+            amounts: amount.saturating_sub(cuotas)..=amount.saturating_add(cuotas),
+        })
     }
 
     /// Already imported, and the user didn't bring it back.
@@ -74,7 +101,11 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
             "{}|{}|{}|{}|{number}/{total}|{label}|{}",
             l.account_id,
             l.date,
-            l.amount.minor,
+            if l.is_flipped {
+                -l.amount.minor
+            } else {
+                l.amount.minor
+            },
             l.amount.currency,
             normalize_name(&l.text)
         );
@@ -83,6 +114,18 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
         out[i] = format!("{n}|{content}");
     }
     out
+}
+
+/// The number and total of a line that is a cuota: a charge on a card, with one that can exist.
+pub fn card_cuota(is_card: bool, amount: Money, installment: Option<(u8, u8)>) -> Option<(u8, u8)> {
+    installment.filter(|(number, total)| {
+        is_card
+            && amount.minor < 0
+            // One of one is an ordinary purchase (DEC-525).
+            && *total > 1
+            && INSTALLMENTS.contains(total)
+            && (1..=*total).contains(number)
+    })
 }
 
 /// What each line may already be and what to propose, by batch and row number.
@@ -255,13 +298,13 @@ impl Review<'_> {
         recorded.chain(staged).chain(convertible).collect()
     }
 
-    /// The expenses recorded by hand that may be the whole purchase of which the line is the
-    /// first cuota, and would count twice (DEC-529).
+    /// The expenses recorded by hand that may be the whole purchase of which the line is a cuota,
+    /// and would count twice (DEC-529, DEC-550).
     fn find_whole(&self, l: &Line) -> Vec<Found> {
-        let Some((1, total)) = self.cuota_of(l) else {
+        let Some(cuota) = self.cuota_of(l) else {
             return Vec::new();
         };
-        let whole = self.index.whole(l, total).into_iter().map(|e| Found {
+        let whole = self.index.whole(l, cuota).into_iter().map(|e| Found {
             what: What::Whole(e),
             score: None,
             taken: self.recorded_taken(l, e),
@@ -392,7 +435,7 @@ impl Review<'_> {
         let other = self.lines[s];
         match &other.held {
             Some(Held::Row(row)) if *row == l.row_id => {}
-            None => {}
+            None | Some(Held::Undecided) => {}
             Some(_) => return Some(TakenBy::Row(other.row_id.clone())),
         }
         self.choices.row(&other.row_id, l).map(TakenBy::Row)
@@ -467,8 +510,10 @@ impl Review<'_> {
                 let days = rivals.joined.entry((id, l.file_kind())).or_default();
                 days.push(day);
             }
-            let counts = matches!(l.held, None | Some(Held::Nothing | Held::Omitted))
-                && all.iter().any(|f| matches!(f.what, What::Recorded(_)))
+            let counts = matches!(
+                l.held,
+                None | Some(Held::Nothing | Held::Omitted | Held::Undecided)
+            ) && all.iter().any(|f| matches!(f.what, What::Recorded(_)))
                 && self.paired(l, all).next().is_none();
             let purchase = self.joined(i, all, winners);
             if counts && !purchase.is_some_and(|e| !self.entries[e].is_transfer()) {
@@ -563,6 +608,15 @@ impl Review<'_> {
     }
 
     fn propose(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
+        match self.propose_match(i, found, winners) {
+            NEW if self.may_be_the_payment(self.lines[i]) => {
+                Proposal::Pending(Pending::MaybePayment)
+            }
+            proposal => proposal,
+        }
+    }
+
+    fn propose_match(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
         let l = self.lines[i];
         if l.is_skipped() {
             return Proposal::Skip;
@@ -641,7 +695,7 @@ impl Review<'_> {
             return false;
         };
         match &self.lines[s].held {
-            Some(Held::Nothing | Held::Omitted) => false,
+            Some(Held::Nothing | Held::Omitted | Held::Undecided) => false,
             // Converting another match of the line says that it is one more such transfer.
             Some(Held::Entry(id)) => !found.iter().skip(1).any(|f| match f.what {
                 What::Recorded(e) if f.taken.is_none() => {
@@ -676,25 +730,38 @@ impl Review<'_> {
         }
     }
 
-    /// A charge on a card with a cuota that can exist.
     fn cuota_of(&self, l: &Line) -> Option<(u8, u8)> {
-        l.installment.filter(|(number, total)| {
-            self.accounts.get(&l.account_id).is_some_and(|a| a.is_card)
-                && l.amount.minor < 0
-                // One of one is an ordinary purchase (DEC-525).
-                && *total > 1
-                && INSTALLMENTS.contains(total)
-                && (1..=*total).contains(number)
-        })
+        card_cuota(self.is_on_a_card(l), l.amount, l.installment)
     }
 
-    /// Nothing recorded or staged fits the line (DEC-502).
+    /// Some files write the payment of the card as one more charge.
+    fn may_be_the_payment(&self, l: &Line) -> bool {
+        if !self.is_on_a_card(l) || l.amount.minor >= 0 || l.installment.is_some() {
+            return false;
+        }
+        let text = normalize_name(&l.text);
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+        let text = format!(" {} ", words.join(" "));
+        PAYMENT_PHRASES
+            .iter()
+            .any(|phrase| text.contains(&format!(" {phrase} ")))
+    }
+
+    fn is_on_a_card(&self, l: &Line) -> bool {
+        self.accounts.get(&l.account_id).is_some_and(|a| a.is_card)
+    }
+
+    /// Nothing recorded or staged fits the line (DEC-502). A credit on a card is a refund when it
+    /// has a category, unless it is one that the user turned (N-541).
     fn propose_unmatched(&self, l: &Line) -> Proposal {
-        let is_card = self.accounts.get(&l.account_id).is_some_and(|a| a.is_card);
         match self.cuota_of(l) {
             Some((1, _)) => Proposal::InstallmentPurchase,
             Some(_) => Proposal::Pending(Pending::ChooseInstallment),
-            None if is_card && l.amount.minor > 0 && !l.has_category => {
+            None if self.is_on_a_card(l)
+                && l.amount.minor > 0
+                && !(l.has_category && !l.is_flipped) =>
+            {
                 Proposal::Pending(Pending::AccountMissing)
             }
             None => NEW,

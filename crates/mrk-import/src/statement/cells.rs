@@ -162,7 +162,7 @@ pub(super) fn is_dash(cell: &Cell) -> bool {
 }
 
 /// `3/12`, `03/12`, `Cuota 3/12` or `3 de 12`: which one, and of how many.
-pub(super) fn installment(text: &str) -> Option<(u8, u8)> {
+pub fn installment(text: &str) -> Option<(u8, u8)> {
     let text = text.trim().to_lowercase();
     let text = text.strip_prefix("cuotas").unwrap_or(&text);
     let text = text.strip_prefix("cuota").unwrap_or(text);

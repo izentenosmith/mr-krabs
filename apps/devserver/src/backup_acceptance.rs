@@ -401,16 +401,12 @@ fn previous_schema() -> u32 {
     mrk_store::MIGRATIONS.len() as u32 - 1
 }
 
-/// A synthetic database at schema N-1, built from the first N-1 entries of the real migration
-/// list (as `Store::migrate` applies them: foreign keys off, each one in a transaction), with a
+/// A synthetic database at `schema`, built from the first entries of the real migration list (as `Store::migrate` applies them: foreign keys off, each one in a transaction), with a
 /// household and its member. No device row: schema 2 cannot hold a key-less local device.
-fn previous_schema_db(path: &FsPath) {
+fn older_schema_db(path: &FsPath, schema: u32) {
     let c = rusqlite::Connection::open(path).unwrap();
     c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-    for (_, sql) in mrk_store::MIGRATIONS
-        .iter()
-        .take(previous_schema() as usize)
-    {
+    for (_, sql) in mrk_store::MIGRATIONS.iter().take(schema as usize) {
         c.execute_batch(&format!("BEGIN;\n{sql}\nCOMMIT;")).unwrap();
     }
     c.execute_batch(
@@ -420,8 +416,7 @@ fn previous_schema_db(path: &FsPath) {
          VALUES ('0190f000-0000-7000-8000-000000000002', '0190f000-0000-7000-8000-000000000001', 'Miembro previo', 1, 'fixture');",
     )
     .unwrap();
-    c.pragma_update(None, "user_version", previous_schema())
-        .unwrap();
+    c.pragma_update(None, "user_version", schema).unwrap();
 }
 
 /// REQ-905: a backup taken at schema N-1 restores at the latest schema with its rows intact.
@@ -430,7 +425,7 @@ async fn req905_restoring_a_previous_schema_backup_migrates_it_forward() {
     let f = fixture("b1-prev").await;
     let folder = backups_dir(&f);
     let prev = f.dir.0.join("prev.sqlite");
-    previous_schema_db(&prev);
+    older_schema_db(&prev, previous_schema());
     let file = forge(
         &folder,
         "prev.mrkbackup",
@@ -452,6 +447,46 @@ async fn req905_restoring_a_previous_schema_backup_migrates_it_forward() {
     assert_eq!(boot["household"]["name"], "Casa previa");
     assert_eq!(boot["members"][0]["displayName"], "Miembro previo");
     assert_eq!(descriptions(&f.app).await, Vec::<String>::new());
+}
+
+/// DEC-550: a backup made before accounts had a usual split restores with its account, unshared.
+#[tokio::test]
+async fn req511_a_backup_older_than_the_usual_split_restores_its_accounts() {
+    let f = fixture("k1-split").await;
+    let folder = backups_dir(&f);
+    let old = f.dir.0.join("old.sqlite");
+    let before = mrk_store::MIGRATIONS
+        .iter()
+        .position(|(name, _)| name.ends_with("usual_split"))
+        .expect("the migration is registered") as u32;
+    older_schema_db(&old, before);
+    rusqlite::Connection::open(&old)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO account (id, name, kind, currency_code, scope, visibility, owner_member_id, hlc, hlc_device) \
+             VALUES ('0190f000-0000-7000-8000-000000000003', 'Cuenta previa', 'checking', 'CLP', 'personal', 'private', \
+                     '0190f000-0000-7000-8000-000000000002', 1, 'fixture');",
+        )
+        .unwrap();
+    let file = forge(
+        &folder,
+        "old.mrkbackup",
+        &json!({ "format": 1, "schemaVersion": before, "appVersion": "0.1.0" }),
+        &std::fs::read(&old).unwrap(),
+    );
+
+    let dto = post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
+    assert_eq!(dto["backupSchemaVersion"], before);
+    let account: String = rusqlite::Connection::open(&f.db)
+        .unwrap()
+        .query_row(
+            "SELECT concat_ws('|', name, visibility, hlc, ifnull(usual_split_json, 'none')) FROM account \
+             WHERE id = '0190f000-0000-7000-8000-000000000003'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(account, "Cuenta previa|private|1|none");
 }
 
 // ───────────────────────────── edge cases ─────────────────────────────
@@ -1004,7 +1039,7 @@ async fn b2_restore_refuses_an_off_schema_previous_version_backup() {
     let f = fixture("b2-prev").await;
     let folder = backups_dir(&f);
     let prev = f.dir.0.join("prev.sqlite");
-    previous_schema_db(&prev);
+    older_schema_db(&prev, previous_schema());
     rusqlite::Connection::open(&prev)
         .unwrap()
         .execute_batch(&format!(

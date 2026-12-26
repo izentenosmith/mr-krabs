@@ -132,6 +132,9 @@ impl App {
                     None => Ok(None),
                 }
             })?;
+            if review.is_some() {
+                self.rematch_reviews();
+            }
             tracing::debug!(rule = %row.id, "rule saved");
             Ok(RuleSaveDto {
                 rule: self.stored_rule_dto(self.rule_book()?.find(&row.id)?)?,

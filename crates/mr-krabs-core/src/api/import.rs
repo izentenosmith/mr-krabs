@@ -466,6 +466,10 @@ pub struct ImportBatchDto {
     pub is_prepared: bool,
     /// The user chose or edited something in the review, which preparing it again would lose.
     pub has_choices: bool,
+    /// How the purchases of an open review arrived shared (DEC-550); `null` when they didn't.
+    pub arrived_split: Option<SplitInput>,
+    /// The account's setting now: its next imported purchases arrive shared, while it still holds.
+    pub has_usual_split: bool,
     pub counts: ImportCountsDto,
     /// Rows whose category is a learned suggestion (DEC-508).
     pub suggested_count: u32,
@@ -711,6 +715,8 @@ pub struct ImportCandidateDto {
     pub taken_by_date: Option<String>,
     /// A line of an earlier import already uses it.
     pub is_used_by_earlier_import: bool,
+    /// A row of another review already uses it.
+    pub is_used_by_another_review: bool,
     /// Only for `not_convertible`.
     pub not_convertible_reason: Option<ImportNotConvertible>,
 }
@@ -851,6 +857,11 @@ pub struct ImportRowsShareInput {
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<SplitInput>)]
     pub split: Option<SplitInput>,
+    /// Whether the account's next imported purchases arrive shared like this (DEC-550). Omitted,
+    /// it stays as it is.
+    #[serde(default, deserialize_with = "present")]
+    #[specta(optional, type = bool)]
+    pub is_usual: Option<bool>,
 }
 
 /// The review after a change to its rows. A change that doesn't fit a row leaves it as it was.
@@ -880,9 +891,8 @@ pub struct ImportAskedAgainDto {
 }
 
 /// What a correction can drop, listed in this order. The choice and the split always go, and count
-/// as dropped when the row does not end up with them, a split the user removed and the row has
-/// again included; the same choice of another transaction,
-/// recurring item or number of installments is not the same choice. The others stay, and are not
+/// as dropped when the row does not end up with them; a split the user removed stays removed. The
+/// same choice of another transaction, recurring item or number of installments is not the same choice. The others stay, and are not
 /// listed, while any of the row's new options can use them and they are still valid. The
 /// description, note, status and cells corrected before always stay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

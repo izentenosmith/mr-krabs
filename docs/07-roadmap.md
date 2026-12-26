@@ -153,7 +153,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
   - Merged: D0 (#102), C0 with migration `0005_import` (#104), G1 (#105), F1 with migration `0006_entry_recurring_date` (#107). ✅
   - P1, the reader, answers `import_detect`, `import_preview` and the three `import_profile_*` commands. ✅
   - In progress on their branches: M1 (`feat/m5-matching`) and L1 (`feat/m5-rules`).
-  - K1, first of two PRs, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows` and `import_discard`. The second adds deciding, correcting, sharing and matching names.
+  - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
   - Not started: K2, W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
 
 ### Reconciliation (after M5, not scheduled)
