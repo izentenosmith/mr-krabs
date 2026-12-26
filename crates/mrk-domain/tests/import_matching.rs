@@ -762,6 +762,32 @@ fn ac15_a_cuota_of_an_unknown_purchase_proposes_it_or_asks() {
     assert_eq!(m.proposal, merge("e"));
 }
 
+/// DEC-549.
+#[test]
+fn a_card_charge_that_reads_like_the_card_s_payment_asks_which_it_is() {
+    let proposal = |l: Line| only(l, vec![]).proposal;
+    let charge = |account, text| line(account, 1, 25, text, -9_000);
+    let asks = Some(Proposal::Pending(Pending::MaybePayment));
+    let new = Some(Proposal::Create {
+        recurring_rule_id: None,
+    });
+    for text in ["Su  pago - GRACIAS", "PAGO TC", "Payment. Thank you!"] {
+        assert_eq!(proposal(charge(CARD, text)), asks, "{text}");
+        assert_eq!(proposal(charge(CHECKING, text)), new, "{text}");
+    }
+    for text in ["PAGO NETFLIX", "REPAGO TC", "PAGO TCX", "THANK YOU"] {
+        assert_eq!(proposal(charge(CARD, text)), new, "{text}");
+    }
+    let single = Line {
+        installment: Some((1, 1)),
+        ..charge(CARD, "PAGO TC")
+    };
+    assert_eq!(proposal(single), new);
+    let recorded = vec![entry("e", CARD, 25, "Pago TC", -9_000)];
+    let m = only(charge(CARD, "PAGO TC"), recorded);
+    assert_eq!(m.proposal, merge("e"));
+}
+
 #[test]
 fn ac17_a_card_credit_with_no_match_asks_who_paid_unless_it_has_a_category() {
     let credit = |account, has_category| Line {

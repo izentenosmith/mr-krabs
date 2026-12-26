@@ -266,6 +266,7 @@ fn outcome(proposal: Option<Proposal>, old: &ImportOutcome) -> ImportOutcome {
                 Pending::ChooseMatch => ImportPendingReason::ChooseMatch,
                 Pending::AccountMissing => ImportPendingReason::AccountMissing,
                 Pending::ChooseInstallment => ImportPendingReason::ChooseInstallment,
+                Pending::MaybePayment => ImportPendingReason::MaybePayment,
             })),
             ..undecided(D::Pending)
         },

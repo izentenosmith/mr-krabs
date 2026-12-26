@@ -282,6 +282,8 @@ pub enum Pending {
     ChooseMatch,
     AccountMissing,
     ChooseInstallment,
+    /// A charge on a card that may be its payment (DEC-549).
+    MaybePayment,
 }
 
 /// What became of the same line in an earlier import that was not undone.

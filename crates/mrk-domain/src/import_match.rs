@@ -28,6 +28,17 @@ const MERGE_SCORE: u8 = 80;
 /// Candidates a row keeps, so that a file of identical lines stays cheap. A row with this many has
 /// no clear best one, and the user chooses.
 const MAX_CANDIDATES: usize = 20;
+/// How a card's file names its own payment (DEC-549), as [`normalize_name`] leaves it.
+const PAYMENT_PHRASES: [&str; 8] = [
+    "monto cancelado",
+    "pago recibido",
+    "su pago",
+    "pago tarjeta",
+    "pago de tarjeta",
+    "pago tc",
+    "payment received",
+    "payment thank you",
+];
 
 impl Line {
     fn file_kind(&self) -> FileKind {
@@ -563,6 +574,15 @@ impl Review<'_> {
     }
 
     fn propose(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
+        match self.propose_match(i, found, winners) {
+            NEW if self.may_be_the_payment(self.lines[i]) => {
+                Proposal::Pending(Pending::MaybePayment)
+            }
+            proposal => proposal,
+        }
+    }
+
+    fn propose_match(&self, i: usize, found: &[Vec<Found>], winners: &Winners<'_>) -> Proposal {
         let l = self.lines[i];
         if l.is_skipped() {
             return Proposal::Skip;
@@ -679,7 +699,7 @@ impl Review<'_> {
     /// A charge on a card with a cuota that can exist.
     fn cuota_of(&self, l: &Line) -> Option<(u8, u8)> {
         l.installment.filter(|(number, total)| {
-            self.accounts.get(&l.account_id).is_some_and(|a| a.is_card)
+            self.is_on_a_card(l)
                 && l.amount.minor < 0
                 // One of one is an ordinary purchase (DEC-525).
                 && *total > 1
@@ -688,13 +708,30 @@ impl Review<'_> {
         })
     }
 
+    /// Some files write the payment of the card as one more charge.
+    fn may_be_the_payment(&self, l: &Line) -> bool {
+        if !self.is_on_a_card(l) || l.amount.minor >= 0 || l.installment.is_some() {
+            return false;
+        }
+        let text = normalize_name(&l.text);
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+        let text = format!(" {} ", words.join(" "));
+        PAYMENT_PHRASES
+            .iter()
+            .any(|phrase| text.contains(&format!(" {phrase} ")))
+    }
+
+    fn is_on_a_card(&self, l: &Line) -> bool {
+        self.accounts.get(&l.account_id).is_some_and(|a| a.is_card)
+    }
+
     /// Nothing recorded or staged fits the line (DEC-502).
     fn propose_unmatched(&self, l: &Line) -> Proposal {
-        let is_card = self.accounts.get(&l.account_id).is_some_and(|a| a.is_card);
         match self.cuota_of(l) {
             Some((1, _)) => Proposal::InstallmentPurchase,
             Some(_) => Proposal::Pending(Pending::ChooseInstallment),
-            None if is_card && l.amount.minor > 0 && !l.has_category => {
+            None if self.is_on_a_card(l) && l.amount.minor > 0 && !l.has_category => {
                 Proposal::Pending(Pending::AccountMissing)
             }
             None => NEW,
