@@ -13,9 +13,10 @@ use mrk_store::{
 };
 
 use crate::api::{
-    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCountsDto, ImportDecision,
-    ImportFilter, ImportKind, ImportPendingReason, ImportRowDto, ImportRowsQuery, ImportStatus,
-    InstallmentRefDto, LegStatus, MoneyDto, Page, SplitInput,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto, ImportCountsDto,
+    ImportDecision, ImportFilter, ImportKind, ImportPendingReason, ImportRowDto, ImportRowsQuery,
+    ImportStatus, ImportWarningCode, ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto,
+    Page, SplitInput,
 };
 use crate::recurring::ItemFacts;
 use crate::support::{Fields, check_id, currency_code, from_wire};
@@ -69,23 +70,150 @@ fn show<'a>(row: &'a ImportRowRow, items: &'a Items) -> Result<Shown<'a>, ApiErr
     })
 }
 
+fn show_all<'a>(rows: &'a [ImportRowRow], items: &'a Items) -> Result<Vec<Shown<'a>>, ApiError> {
+    rows.iter().map(|r| show(r, items)).collect()
+}
+
+fn warning(code: ImportWarningCode) -> ImportWarningDto {
+    ImportWarningDto {
+        code,
+        row_count: 0,
+        row_ids: Vec::new(),
+        account_ids: Vec::new(),
+        months: Vec::new(),
+        date: None,
+    }
+}
+
 impl App {
     pub(crate) fn import_batch_dto(&self, id: &str) -> Result<ImportBatchDto, ApiError> {
         let batch = self.batch(id)?;
         let rows = self.store.import_rows(id)?;
         let items = self.items_paid_by(&rows)?;
-        let shown: Vec<Shown<'_>> = rows
-            .iter()
-            .map(|r| show(r, &items))
-            .collect::<Result<_, _>>()?;
-        batch_dto(&batch, &shown)
+        let shown = show_all(&rows, &items)?;
+        let mut dto = batch_dto(&batch, &shown)?;
+        if dto.status == ImportStatus::Staged {
+            dto.closing = self.closing(&batch, &shown)?;
+            dto.warnings = self.warnings(&batch, &shown)?;
+            let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
+            dto.can_commit &= !dto.warnings.iter().any(is_archived);
+        }
+        Ok(dto)
     }
 
-    fn batch(&self, id: &str) -> Result<ImportBatchRow, ApiError> {
+    /// Every import, newest first, without what needs the ledger.
+    pub(crate) fn import_batch_dtos(&self) -> Result<Vec<ImportBatchDto>, ApiError> {
+        let batches = self.store.import_batches()?;
+        let dtos = batches.iter().map(|batch| {
+            let rows = self.store.import_rows(&batch.id)?;
+            let items = self.items_paid_by(&rows)?;
+            batch_dto(batch, &show_all(&rows, &items)?)
+        });
+        dtos.collect()
+    }
+
+    pub(crate) fn batch(&self, id: &str) -> Result<ImportBatchRow, ApiError> {
         check_id(id)?;
         self.store
             .import_batch(id)?
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no import {id}")))
+    }
+
+    /// The file's closing balance beside the app's on the period's last day, with what Commit
+    /// would add. It informs; it never blocks (DEC-503).
+    fn closing(
+        &self,
+        batch: &ImportBatchRow,
+        rows: &[Shown<'_>],
+    ) -> Result<Option<ImportClosingDto>, ApiError> {
+        let (Some(minor), Some(date), Some(account)) =
+            (batch.closing_minor, &batch.period_end, &batch.account_id)
+        else {
+            return Ok(None);
+        };
+        let Some(account) = self.store.account(account)? else {
+            return Ok(None);
+        };
+        let currency = currency_code(&account.currency_code)?;
+        let recorded = self.balance_until(&account.id, date)?;
+        let mut app = recorded.unwrap_or(Money::zero(currency));
+        for row in rows {
+            app = app
+                .checked_add(Money::new(row.added_minor()?, currency))
+                .map_err(ApiError::internal)?;
+        }
+        let file = Money::new(minor, currency);
+        Ok(Some(ImportClosingDto {
+            date: date.clone(),
+            file: MoneyDto::from_money(file),
+            app: MoneyDto::from_money(app),
+            agrees: file == app,
+        }))
+    }
+
+    fn warnings(
+        &self,
+        batch: &ImportBatchRow,
+        rows: &[Shown<'_>],
+    ) -> Result<Vec<ImportWarningDto>, ApiError> {
+        let mut warnings = Vec::new();
+        let of_file: BTreeSet<&str> = rows
+            .iter()
+            .filter(|s| !s.row.is_set_aside)
+            .filter_map(|s| s.row.txn_date.as_deref()?.get(..7))
+            .collect();
+        let mut months = self.store.imported_workbook_months()?;
+        months.retain(|m| of_file.contains(m.as_str()));
+        if !months.is_empty() {
+            warnings.push(ImportWarningDto {
+                months,
+                ..warning(ImportWarningCode::WorkbookMonths)
+            });
+        }
+        let Some(account_id) = &batch.account_id else {
+            return Ok(warnings);
+        };
+        let opening = self.store.opening_balance_entry(account_id)?;
+        if let Some(opening) = opening.filter(|e| !e.deleted) {
+            let is_before = |s: &&Shown<'_>| {
+                let date = s.row.txn_date.as_ref();
+                s.is_new() && date.is_some_and(|d| *d < opening.entry_date)
+            };
+            let row_ids: Vec<String> = rows
+                .iter()
+                .filter(is_before)
+                .map(|s| s.row.id.clone())
+                .collect();
+            if !row_ids.is_empty() {
+                warnings.push(ImportWarningDto {
+                    row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
+                    row_ids,
+                    account_ids: vec![account_id.clone()],
+                    date: Some(opening.entry_date),
+                    ..warning(ImportWarningCode::BeforeOpeningBalance)
+                });
+            }
+        }
+        // The review's own, and those of its transfers.
+        let mut used: BTreeSet<&str> = rows
+            .iter()
+            .filter(|s| s.is_written())
+            .filter_map(|s| s.row.outcome.transfer_account_id.as_deref())
+            .collect();
+        used.insert(account_id);
+        let accounts = self.store.accounts()?;
+        let account_ids: Vec<String> = accounts
+            .into_iter()
+            .filter(|a| a.is_archived && used.contains(a.id.as_str()))
+            .map(|a| a.id)
+            .collect();
+        if !account_ids.is_empty() {
+            warnings.push(ImportWarningDto {
+                account_ids,
+                ..warning(ImportWarningCode::AccountArchived)
+            });
+        }
+        Ok(warnings)
     }
 
     fn items_paid_by(&self, rows: &[ImportRowRow]) -> Result<Items, ApiError> {
@@ -352,14 +480,40 @@ impl Shown<'_> {
         }
     }
 
-    /// Whether Commit creates or changes a transaction with it.
-    fn is_written(&self) -> bool {
+    /// Whether Commit creates a transaction with it.
+    fn is_new(&self) -> bool {
         use ImportDecision as D;
         match self.decision {
-            D::Create | D::Merge | D::Convert | D::Transfer => true,
-            D::InstallmentPurchase | D::InstallmentRest => true,
+            D::Create | D::Transfer | D::InstallmentPurchase | D::InstallmentRest => true,
+            D::Merge | D::Convert => false,
             D::Pending | D::Skip | D::InstallmentKnown | D::InOpeningBalance => false,
         }
+    }
+
+    /// Whether Commit creates or changes a transaction with it.
+    fn is_written(&self) -> bool {
+        self.is_new()
+            || matches!(
+                self.decision,
+                ImportDecision::Merge | ImportDecision::Convert
+            )
+    }
+
+    /// What Commit adds to the review's account: a purchase in cuotas owes all of them at once,
+    /// and a transaction it merges with is already counted.
+    fn added_minor(&self) -> Result<i64, ApiError> {
+        use ImportDecision as D;
+        let amount = self.row.amount_minor.unwrap_or_default();
+        let total = self.row.installment_total.unwrap_or(1);
+        let cuotas = match self.decision {
+            D::Create | D::Transfer | D::Convert => 1,
+            D::InstallmentPurchase => total,
+            D::InstallmentRest => total - self.row.installment_no.unwrap_or(1) + 1,
+            D::Merge | D::Pending | D::Skip | D::InstallmentKnown | D::InOpeningBalance => 0,
+        };
+        amount
+            .checked_mul(cuotas)
+            .ok_or_else(|| ApiError::internal("a purchase in cuotas is too large"))
     }
 
     fn split(&self) -> Option<SplitInput> {
@@ -387,31 +541,38 @@ fn batch_dto(batch: &ImportBatchRow, rows: &[Shown<'_>]) -> Result<ImportBatchDt
         transaction_count += u32::from(row.is_written());
     }
     let status: ImportStatus = from_wire(&batch.status)?;
+    let count = |n: i64| u32::try_from(n).map_err(ApiError::internal);
     Ok(ImportBatchDto {
         id: batch.id.clone(),
-        kind: ImportKind::Statement,
+        kind: match batch.workbook_year {
+            Some(_) => ImportKind::Workbook,
+            None => ImportKind::Statement,
+        },
         status,
         file_name: batch.file_name.clone(),
         account_id: batch.account_id.clone(),
         profile_id: batch.profile_id.clone(),
-        year: None,
+        year: batch
+            .workbook_year
+            .map(|y| u16::try_from(y).map_err(ApiError::internal))
+            .transpose()?,
         period_start: batch.period_start.clone(),
         period_end: batch.period_end.clone(),
         created_at: batch.created_at.clone(),
-        committed_at: None,
-        reverted_at: None,
-        can_undo: false,
-        is_prepared: false,
-        has_choices: false,
+        committed_at: batch.committed_at.clone(),
+        reverted_at: batch.reverted_at.clone(),
+        can_undo: status == ImportStatus::Committed && batch.is_local,
+        is_prepared: batch.is_prepared,
+        has_choices: batch.has_choices,
         counts,
         suggested_count,
         can_commit: status == ImportStatus::Staged && counts.unresolved == 0,
         transaction_count,
-        budget_count: 0,
+        budget_count: count(batch.budget_count)?,
         opening_balance_count: 0,
-        created_count: 0,
-        merged_count: 0,
-        skipped_count: 0,
+        created_count: count(batch.created_count)?,
+        merged_count: count(batch.merged_count)?,
+        skipped_count: count(batch.skipped_count)?,
         closing: None,
         warnings: Vec::new(),
     })

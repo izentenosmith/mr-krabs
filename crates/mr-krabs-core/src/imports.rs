@@ -308,9 +308,7 @@ impl App {
 
     /// Open reviews first, then the history, newest first.
     pub fn import_list(&self) -> Result<Vec<ImportBatchDto>, ApiError> {
-        command("import_list", || {
-            Err(ApiError::not_implemented("import_list"))
-        })
+        command("import_list", || self.import_batch_dtos())
     }
 
     /// One import, with its warnings and closing balance.
@@ -321,11 +319,9 @@ impl App {
     /// Changes a review's account and prepares its rows again.
     pub fn import_account_set(
         &mut self,
-        _input: ImportAccountSetInput,
+        input: ImportAccountSetInput,
     ) -> Result<ImportBatchDto, ApiError> {
-        command("import_account_set", || {
-            Err(ApiError::not_implemented("import_account_set"))
-        })
+        command("import_account_set", || self.move_review(&input))
     }
 
     /// A page of a review's rows.
@@ -374,10 +370,8 @@ impl App {
     }
 
     /// Discards a review.
-    pub fn import_discard(&mut self, _id: String) -> Result<(), ApiError> {
-        command("import_discard", || {
-            Err(ApiError::not_implemented("import_discard"))
-        })
+    pub fn import_discard(&mut self, id: String) -> Result<(), ApiError> {
+        command("import_discard", || self.discard_review(&id))
     }
 
     /// Writes a review's rows, all or none.

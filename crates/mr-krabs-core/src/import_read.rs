@@ -39,6 +39,12 @@ pub(crate) struct ReadFormat {
     mapping: read::Mapping,
 }
 
+impl ReadFormat {
+    pub(crate) fn id(&self) -> &str {
+        &self.row.id
+    }
+}
+
 pub(crate) struct ImportFile {
     file_name: String,
     sha256: String,

@@ -339,6 +339,12 @@ impl App {
         account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
     }
 
+    /// The account's balance at the end of `date`; `None` without a movement until then.
+    pub(crate) fn balance_until(&self, id: &str, date: &str) -> Result<Option<Money>, ApiError> {
+        let mut balances = account_balances(&self.balance_rows()?, date).map_err(domain_error)?;
+        Ok(balances.remove(id))
+    }
+
     /// Every account leg with its entry's date and liveness, as balances read them.
     pub(crate) fn balance_rows(&self) -> Result<Vec<BalanceRow>, ApiError> {
         self.store

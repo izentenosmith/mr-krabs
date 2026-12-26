@@ -682,6 +682,34 @@ fn c03_the_category_comes_from_the_file_then_the_rules_then_what_was_learned() {
 }
 
 #[test]
+fn c03_a_remembered_name_counts_only_on_its_side_and_while_its_category_is_in_use() {
+    let mut env = Env::new("c03-side");
+    let csv = "Fecha;Detalle;Monto;Categoría\n\
+               05/11/2026;UNO;-1.000;Súper\n\
+               06/11/2026;DOS;2.000;Súper\n";
+    let first = env.stage_csv("nov.csv", "checking", csv);
+    env.sql(&format!(
+        "INSERT INTO import_category_mapping (id,profile_id,source_name_key,source_name,applies_to,\
+             category_id,hlc,hlc_device)
+         VALUES ('{NOBODY}',{},'super','Súper','charges','{}',1,'a')",
+        first["profileId"].to_string().replace('"', "'"),
+        pharmacy()
+    ));
+    let stage = |env: &mut Env| {
+        let path = env.write("nov.csv", csv.as_bytes());
+        let input = json!({ "path": path, "accountId": env.accounts["savings"],
+                            "profile": { "type": "saved", "id": first["profileId"] } });
+        let batch = env.ok("import_stage", json!({ "input": input }));
+        let rows = env.rows(&batch);
+        json!([rows[0]["categoryId"], rows[1]["categoryId"]])
+    };
+    assert_eq!(stage(&mut env), json!([pharmacy(), null]));
+    let archive = json!({ "id": pharmacy(), "archived": true });
+    env.ok("category_archive", json!({ "input": archive }));
+    assert_eq!(stage(&mut env), json!([null, null]));
+}
+
+#[test]
 fn c04_a_row_that_pays_a_recurring_item_takes_its_category_and_its_split() {
     let mut env = Env::new("c04");
     let partner = json!({ "input": { "displayName": "Pareja", "color": "member_b" } });
@@ -1033,6 +1061,20 @@ fn c10_the_closing_balance_is_compared_with_this_import_counted() {
     assert_eq!(without["closing"], Value::Null);
 }
 
+/// The card owes the whole purchase from the first day.
+#[test]
+fn c10_a_purchase_in_cuotas_counts_whole_in_the_closing_balance() {
+    let mut env = Env::new("c10-cuotas");
+    env.category_rule("tienda");
+    let csv = "Fecha;Detalle;Monto;Cuota;Saldo\n\
+               07/11/2026;TIENDA FICTICIA;-30.000;1/3;-90.000\n";
+    let batch = env.stage_csv("nov.csv", "card", csv);
+    assert_eq!(env.rows(&batch)[0]["decision"], "installment_purchase");
+    let closing = &batch["closing"];
+    let shown = json!([closing["app"]["minor"], closing["agrees"]]);
+    assert_eq!(shown, json!(["-90000", true]));
+}
+
 #[test]
 fn c11_the_review_warns_of_a_month_that_came_from_a_workbook() {
     let mut env = Env::new("c11-workbook");
@@ -1184,6 +1226,8 @@ fn c13_another_account_prepares_the_stored_rows_again_without_the_choices() {
             [4, "skip", null, ""],
         ])
     );
+    // The coffee is on the other account, so nothing is left to join.
+    assert_eq!(at(&rows, 2)["candidates"], json!([]));
 }
 
 /// N-544: the stored amounts are in the first account's currency.
@@ -1228,6 +1272,31 @@ fn c14_the_same_file_read_again_takes_the_place_of_its_review() {
     // Read with the changed columns, and the same format.
     assert_eq!(new["profileId"], old["profileId"]);
     assert_eq!(env.rows(&new)[0]["amount"]["minor"], "990");
+}
+
+/// The part of criterion 15 that doesn't wait for Q-m5-staging-4.
+#[test]
+fn c15_discarding_a_review_frees_the_rows_that_pointed_at_it() {
+    let mut env = Env::new("c15");
+    let month = Month::new(&mut env);
+    let savings = month.stage(&mut env, SAVINGS);
+    let alone = env.rows(&savings);
+    let ledger = env.ledger();
+    let checking = month.stage(&mut env, CHECKING);
+    let line = month.line(SAVINGS, |c| matches!(c, Case::Transfer { .. }));
+    let row = at(&env.rows(&savings), line).clone();
+    assert_eq!(decision(&row), json!(["transfer", null]));
+
+    env.ok("import_discard", json!({ "id": checking["id"] }));
+    assert_eq!(env.rows(&savings), alone);
+    let gone = env.refused("import_get", json!({ "id": checking["id"] }));
+    assert_eq!(gone.code, ErrorCode::NotFound);
+    let again = env.refused("import_discard", json!({ "id": checking["id"] }));
+    assert_eq!(again.code, ErrorCode::NotFound);
+    assert_eq!(env.ledger(), ledger);
+    // Both formats stay.
+    let formats = env.ok("import_profile_list", json!({}));
+    assert_eq!(array(&formats).len(), 2);
 }
 
 // ───────────────────────────── edges ─────────────────────────────
@@ -1435,7 +1504,11 @@ fn c32_neither_a_log_nor_an_error_says_what_the_file_holds() {
         errors.push(stage(&mut env, &input)); // the format's name is taken
         let mut other = input.clone();
         other["profile"]["name"] = json!("Otro Secreto");
-        env.sql("CREATE UNIQUE INDEX stop ON import_row(currency_code)");
+        // Room for one row more, and the file has several.
+        env.sql(&format!(
+            "CREATE UNIQUE INDEX stop ON import_row(currency_code) WHERE batch_id <> '{}'",
+            text(&batch["id"])
+        ));
         errors.push(stage(&mut env, &other));
         env.sql("DROP INDEX stop");
         let control = env.app.import_control();

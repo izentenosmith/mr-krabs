@@ -7,8 +7,8 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{Result, Store, Write};
 
-/// An import made on this Mac.
-#[derive(Clone, PartialEq, Eq)]
+/// An import. The fields of a Commit are zero or `None` until there is one.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ImportBatchRow {
     pub id: String,
     /// The statement's account, or the workbook's default one.
@@ -23,6 +23,18 @@ pub struct ImportBatchRow {
     /// In the account's currency.
     pub closing_minor: Option<i64>,
     pub created_at: String,
+    pub committed_at: Option<String>,
+    pub reverted_at: Option<String>,
+    pub created_count: i64,
+    pub merged_count: i64,
+    pub skipped_count: i64,
+    pub budget_count: i64,
+    /// This Mac made it.
+    pub is_local: bool,
+    pub workbook_year: Option<i64>,
+    pub is_prepared: bool,
+    /// The user changed something in the review.
+    pub has_choices: bool,
 }
 
 /// A line of a file under review.
@@ -91,7 +103,11 @@ pub struct ImportCandidateRow {
 
 const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_sha256, b.status, \
                           b.statement_period_start, b.statement_period_end, \
-                          b.statement_closing_minor, b.created_at";
+                          b.statement_closing_minor, b.created_at, b.committed_at, b.reverted_at, \
+                          b.created_count, b.merged_count, b.skipped_count, b.budget_count, \
+                          l.batch_id IS NOT NULL, l.workbook_year, ifnull(l.is_prepared, 0), \
+                          ifnull(l.has_choices, 0)";
+const BATCHES: &str = "import_batch b LEFT JOIN import_batch_local l ON l.batch_id = b.id";
 
 fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
     Ok(ImportBatchRow {
@@ -105,6 +121,16 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
         period_end: r.get(7)?,
         closing_minor: r.get(8)?,
         created_at: r.get(9)?,
+        committed_at: r.get(10)?,
+        reverted_at: r.get(11)?,
+        created_count: r.get(12)?,
+        merged_count: r.get(13)?,
+        skipped_count: r.get(14)?,
+        budget_count: r.get(15)?,
+        is_local: r.get(16)?,
+        workbook_year: r.get(17)?,
+        is_prepared: r.get(18)?,
+        has_choices: r.get(19)?,
     })
 }
 
@@ -151,16 +177,32 @@ fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
 
 impl Store {
     pub fn import_batch(&self, id: &str) -> Result<Option<ImportBatchRow>> {
-        let sql =
-            format!("SELECT {BATCH_COLS} FROM import_batch b WHERE b.id = ?1 AND b.deleted = 0");
+        let sql = format!("SELECT {BATCH_COLS} FROM {BATCHES} WHERE b.id = ?1 AND b.deleted = 0");
         Ok(self.conn.query_row(&sql, [id], batch).optional()?)
     }
 
     /// Every open review of this Mac.
     pub fn open_import_batches(&self) -> Result<Vec<ImportBatchRow>> {
+        let mut batches = self.import_batches()?;
+        batches.retain(|b| b.status == "staged" && b.is_local);
+        Ok(batches)
+    }
+
+    /// The months that committed workbooks brought (`YYYY-MM`).
+    pub fn imported_workbook_months(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT m.period FROM import_month m JOIN import_batch b ON b.id = m.batch_id \
+             WHERE b.status = 'committed' AND b.deleted = 0 AND m.is_included = 1 ORDER BY m.period",
+        )?;
+        let months = stmt.query_map([], |r| r.get(0))?;
+        Ok(months.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Every import, newest first.
+    pub fn import_batches(&self) -> Result<Vec<ImportBatchRow>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {BATCH_COLS} FROM import_batch b JOIN import_batch_local l ON l.batch_id = b.id \
-             WHERE b.status = 'staged' AND b.deleted = 0 ORDER BY b.id"
+            "SELECT {BATCH_COLS} FROM {BATCHES} WHERE b.deleted = 0 \
+             ORDER BY b.created_at DESC, b.id DESC"
         ))?;
         let rows = stmt
             .query_map([], batch)?
@@ -237,6 +279,81 @@ impl Write<'_> {
             "INSERT INTO import_batch_local (batch_id) VALUES (?1)",
             [&b.id],
         )?;
+        Ok(())
+    }
+
+    /// Moves a review to another account, with none of the user's choices. Its rows are reset
+    /// apart. Local-only: not logged.
+    pub fn move_import_batch(&self, id: &str, account_id: &str) -> Result<()> {
+        let tx = self.tx();
+        tx.execute(
+            "UPDATE import_batch SET account_id = ?2 WHERE id = ?1",
+            [id, account_id],
+        )?;
+        tx.execute(
+            "UPDATE import_batch_local SET has_choices = 0 WHERE batch_id = ?1",
+            [id],
+        )?;
+        tx.execute(
+            "DELETE FROM import_row_share WHERE row_id IN (SELECT id FROM import_row WHERE batch_id = ?1)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM import_name WHERE batch_id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Writes what preparing a row decides, and drops what the user entered in it. Local-only:
+    /// not logged.
+    pub fn reset_import_row(&self, r: &ImportRowRow) -> Result<()> {
+        self.tx()
+            .prepare_cached(
+                "UPDATE import_row SET category_id = ?2, category_source = ?3, rule_id = ?4, \
+                     memo = ?5, status = ?6, edited_description = NULL, first_due_month = NULL, \
+                     cash_price_minor = NULL, interest_category_id = NULL, share_mode = NULL, \
+                     is_share_edited = 0 WHERE id = ?1",
+            )?
+            .execute(params![
+                r.id,
+                r.category_id,
+                r.category_source,
+                r.rule_id,
+                r.memo,
+                r.status
+            ])?;
+        self.update_import_outcome(&r.id, &r.outcome)
+    }
+
+    /// Deletes a review and everything it holds. A row of another review that was the other side
+    /// of one of its transfers is left undecided. Match the open reviews again after this.
+    /// Local-only: not logged.
+    pub fn delete_import_review(&self, id: &str) -> Result<()> {
+        const ROWS: &str = "(SELECT id FROM import_row WHERE batch_id = ?1)";
+        for sql in [
+            format!(
+                "UPDATE import_row SET decision = 'pending', decided_by = NULL, \
+                     transfer_account_id = NULL, paired_row_id = NULL WHERE paired_row_id IN {ROWS}"
+            ),
+            format!(
+                "DELETE FROM import_row_candidate WHERE row_id IN {ROWS} OR staged_row_id IN {ROWS} \
+                     OR taken_by_row_id IN {ROWS}"
+            ),
+            format!("DELETE FROM import_row_share WHERE row_id IN {ROWS}"),
+        ] {
+            self.tx().execute(&sql, [id])?;
+        }
+        for table in [
+            "import_row",
+            "import_name",
+            "import_label",
+            "import_month",
+            "import_budget_row",
+            "import_batch_local",
+        ] {
+            let sql = format!("DELETE FROM {table} WHERE batch_id = ?1");
+            self.tx().execute(&sql, [id])?;
+        }
+        self.tx()
+            .execute("DELETE FROM import_batch WHERE id = ?1", [id])?;
         Ok(())
     }
 

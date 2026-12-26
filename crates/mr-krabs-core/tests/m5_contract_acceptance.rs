@@ -99,7 +99,7 @@ const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
 /// The commands whose slice has landed: `m5_reader_acceptance.rs`, `m5_staging_acceptance.rs` and
 /// `rules_commands.rs` prove what they do.
-const BUILT: [&str; 21] = [
+const BUILT: [&str; 24] = [
     "import_detect",
     "import_preview",
     "import_profile_list",
@@ -108,6 +108,9 @@ const BUILT: [&str; 21] = [
     "import_stage",
     "import_get",
     "import_rows",
+    "import_list",
+    "import_account_set",
+    "import_discard",
     "rule_list",
     "rule_save",
     "rule_move",
@@ -253,16 +256,14 @@ fn code(r: &Result<Value, mr_krabs_core::ApiError>) -> Option<ErrorCode> {
     r.as_ref().err().map(|e| e.code)
 }
 
-/// Tracer bullet.
 #[test]
-fn import_list_is_catalogued_and_answers_not_implemented() {
+fn import_list_is_catalogued_and_empty_at_first() {
     assert!(COMMANDS.contains(&"import_list"));
-    let r = dispatch(
-        &mut App::open_in_memory().unwrap(),
-        "import_list",
-        json!({}),
+    let mut app = App::open_in_memory().unwrap();
+    assert_eq!(
+        dispatch(&mut app, "import_list", json!({})).unwrap(),
+        json!([])
     );
-    assert_eq!(code(&r), Some(ErrorCode::NotImplemented), "{r:?}");
 }
 
 #[test]
