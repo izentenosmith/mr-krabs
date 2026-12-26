@@ -541,7 +541,9 @@ impl Reading {
                 }
             }
         }
-        let has_origin = !origin.is_empty();
+        // A word isn't an amount: a page's header has a date and words across the columns.
+        let has_digit = |texts: &[String]| texts.concat().contains(|c: char| c.is_ascii_digit());
+        let has_amount = has_digit(&origin) || has_digit(&found[CHARGE as usize]);
         let is_payment = match places.columns {
             Columns::Card {
                 pays_in_origin: true,
@@ -564,7 +566,7 @@ impl Reading {
         let is_full = self.is_card()
             && found[DATE as usize].concat().contains('/')
             && !found[DESCRIPTION as usize].is_empty()
-            && (has_origin || !found[CHARGE as usize].is_empty());
+            && has_amount;
         let cells = (0..).zip(found).filter(|(_, texts)| !texts.is_empty());
         let cells = cells.map(|(column, texts)| {
             let text = texts.join(" ");

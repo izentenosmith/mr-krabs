@@ -1077,7 +1077,26 @@ fn second_card(
     options: &PdfOptions,
 ) -> Vec<Page> {
     let layout = PdfLayout::CardTwo;
-    let mut first = Page::new(layout);
+    // On top of every page. Its last word goes past the start of the original amounts.
+    let headed = || {
+        let mut page = Page::new(layout);
+        page.line(&[(57, "TARJETA"), (100, "************0000")]);
+        page.y -= 4 * POINT;
+        let at = |tenths: i64, text: &str| (tenths * POINT / 10, text.to_owned());
+        let date = full(start + 27.days());
+        page.bold(vec![
+            at(573, "FECHA"),
+            at(917, &date),
+            at(3_649, "IMAGINARIA"),
+        ]);
+        page.y -= 15 * POINT;
+        page.bold(vec![
+            at(461, "2. PERIODO FICTICIO"),
+            at(5_015, "CARGO DEL MES"),
+        ]);
+        page
+    };
+    let mut first = headed();
     first.line(&[(50, "ESTADO DE CUENTA")]);
     first.line(&[(50, "TITULAR FICTICIO")]);
     first.line(&[(50, "TARJETA ************0000")]);
@@ -1137,7 +1156,7 @@ fn second_card(
         }
     };
 
-    let mut second = Page::new(layout);
+    let mut second = headed();
     second.line(&[
         (50, "LUGAR DE"),
         (99, "FECHA DE"),
@@ -1167,7 +1186,7 @@ fn second_card(
     }
 
     // No titles on this page.
-    let mut third = Page::new(layout);
+    let mut third = headed();
     third.line(&[(50, "2.TOTAL OPERACIONES INTERNACIONALES")]);
     holder(&mut third);
     section(&mut third, Part::International);
@@ -1176,14 +1195,14 @@ fn second_card(
     holder(&mut third);
     section(&mut third, Part::Fees);
 
-    let mut fourth = Page::new(layout);
+    let mut fourth = headed();
     fourth.line(&[(50, "4.INFORMACIÓN COMPRAS EN CUOTAS EN PERIODO")]);
     holder(&mut fourth);
     let cuota = |line: &&(usize, &CardLine)| line.1.cuota == Some((1, 3));
     if let Some((_, line)) = lines.iter().find(cuota) {
         movement(&mut fourth, usize::MAX, line);
     }
-    let mut fifth = Page::new(layout);
+    let mut fifth = headed();
     fifth.line(&[(50, "INFORMACIÓN FICTICIA SIN MOVIMIENTOS")]);
     vec![first, second, third, fourth, fifth]
 }

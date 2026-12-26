@@ -405,6 +405,37 @@ fn a_text_does_not_take_in_the_next_column() {
     }
 }
 
+/// On top of a page without titles: a date, and words where the amounts are.
+#[test]
+fn a_page_header_with_a_date_is_no_movement() {
+    for (layout, date) in [(CARD_ONE, "111"), (CARD_TWO, "99")] {
+        let row = |y, day: &str| {
+            small(&[
+                (date, y, day),
+                ("149", y, "COMPRA FICTICIA"),
+                ("545", y, "1.000"),
+            ])
+        };
+        let first = card(layout) + &row("700", "03/11/2026");
+        for (x, word) in [
+            ("365", "IMAGINARIA FICTICIA"),
+            ("396", "FICTICIA"),
+            ("545", "FICTICIA"),
+        ] {
+            let header = small(&[
+                (date, "780", "28/11/2026"),
+                ("149", "780", "PERIODO"),
+                (x, "780", word),
+            ]);
+            let second =
+                header + &small(&[("501", "755", "CARGO DEL MES")]) + &row("740", "04/11/2026");
+            let wanted =
+                ["2026-11-03", "2026-11-04"].map(|day| good(day, "COMPRA FICTICIA", -1_000));
+            assert_eq!(said(&[&first, &second]), wanted, "{layout} {x}");
+        }
+    }
+}
+
 /// What a card's other lines hold is no movement, a subtotal beside the card's number included.
 #[test]
 fn a_line_with_the_number_of_a_card_is_no_movement() {
