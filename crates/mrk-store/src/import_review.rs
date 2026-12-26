@@ -423,24 +423,20 @@ impl Write<'_> {
     pub fn update_import_row(&self, r: &ImportRowRow) -> Result<()> {
         self.tx()
             .prepare_cached(
-                "UPDATE import_row SET category_id = ?2, category_source = ?3, rule_id = ?4, \
-                     memo = ?5, status = ?6, edited_description = ?7, first_due_month = ?8, \
-                     cash_price_minor = ?9, interest_category_id = ?10, share_mode = ?11, \
-                     is_share_edited = ?12, txn_date = ?13, amount_minor = ?14, is_flipped = ?15, \
-                     installment_no = ?16, installment_total = ?17, issues_json = ?18 \
-                 WHERE id = ?1",
+                "UPDATE import_row SET category_source = ?2, memo = ?3, status = ?4, \
+                     edited_description = ?5, first_due_month = ?6, cash_price_minor = ?7, \
+                     share_mode = ?8, is_share_edited = ?9, txn_date = ?10, amount_minor = ?11, \
+                     is_flipped = ?12, installment_no = ?13, installment_total = ?14, \
+                     issues_json = ?15 WHERE id = ?1",
             )?
             .execute(params![
                 r.id,
-                r.category_id,
                 r.category_source,
-                r.rule_id,
                 r.memo,
                 r.status,
                 r.edited_description,
                 r.first_due_month,
                 r.cash_price_minor,
-                r.interest_category_id,
                 r.share_mode,
                 r.is_share_edited,
                 r.txn_date,
@@ -449,6 +445,19 @@ impl Write<'_> {
                 r.installment_no,
                 r.installment_total,
                 r.issues_json
+            ])?;
+        // Apart, for the reason in `update_import_outcome`.
+        self.tx()
+            .prepare_cached(
+                "UPDATE import_row SET category_id = ?2, rule_id = ?3, interest_category_id = ?4 \
+                 WHERE id = ?1 \
+                     AND (category_id, rule_id, interest_category_id) IS NOT (?2, ?3, ?4)",
+            )?
+            .execute(params![
+                r.id,
+                r.category_id,
+                r.rule_id,
+                r.interest_category_id
             ])?;
         self.update_import_outcome(&r.id, &r.outcome)
     }
@@ -567,12 +576,17 @@ impl Write<'_> {
 
     /// Local-only: not logged.
     pub fn update_import_outcome(&self, row_id: &str, o: &ImportOutcome) -> Result<()> {
-        self.tx()
+        // The links only when they change: setting a foreign key makes SQLite copy the pages it
+        // touches to a temporary file, which took half the time of a review of 20,000 rows.
+        let linked = self
+            .tx()
             .prepare_cached(
                 "UPDATE import_row SET line_key = ?2, seen_before = ?3, decision = ?4, \
                      pending_reason = ?5, decided_by = ?6, matched_entry_id = ?7, \
                      transfer_account_id = ?8, paired_row_id = ?9, installment_id = ?10, \
-                     recurring_rule_id = ?11 WHERE id = ?1",
+                     recurring_rule_id = ?11 \
+                 WHERE id = ?1 AND (matched_entry_id, transfer_account_id, paired_row_id, \
+                     installment_id, recurring_rule_id) IS NOT (?7, ?8, ?9, ?10, ?11)",
             )?
             .execute(params![
                 row_id,
@@ -587,6 +601,21 @@ impl Write<'_> {
                 o.installment_id,
                 o.recurring_rule_id
             ])?;
+        if linked == 0 {
+            self.tx()
+                .prepare_cached(
+                    "UPDATE import_row SET line_key = ?2, seen_before = ?3, decision = ?4, \
+                         pending_reason = ?5, decided_by = ?6 WHERE id = ?1",
+                )?
+                .execute(params![
+                    row_id,
+                    o.line_key,
+                    o.seen_before,
+                    o.decision,
+                    o.pending_reason,
+                    o.decided_by
+                ])?;
+        }
         Ok(())
     }
 
