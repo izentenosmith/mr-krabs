@@ -305,6 +305,12 @@ struct Reading {
     mapping: Mapping,
     /// An account's, from its first day to its last.
     period: Option<(Date, Date)>,
+    table: Table,
+    /// How far sideways its last titles were from where the layout has them.
+    moved: Option<i64>,
+    /// The height of the last line of the table, on this page.
+    last_y: Option<i64>,
+    is_below_titles: bool,
     rows: Vec<StatementRow>,
     /// What a card's movements add up to, payments aside.
     billed: i64,
@@ -329,77 +335,19 @@ pub(super) fn read(
         mapping: mapping(is_card),
         places,
         period,
+        table: Table::Unknown,
+        moved: None,
+        last_y: None,
+        is_below_titles: false,
         rows: Vec::new(),
         billed: 0,
         opening: None,
         closing: None,
     };
-    let (mut table, mut moved) = (Table::Unknown, None);
     for page in pages {
-        if table != Table::Over {
-            table = Table::Unknown;
-        }
-        let mut last_y = None;
-        let mut is_below_titles = false;
+        reading.start_page();
         for (y, texts) in page.lines() {
-            let line = squeezed(&texts);
-            if line.is_empty() || table == Table::Over {
-                continue;
-            }
-            if let Some(x) = reading.titles(&line, &texts) {
-                moved = Some(x - reading.places.title_x * POINT);
-                (table, is_below_titles, last_y) = (Table::Inside, true, Some(y));
-                continue;
-            }
-            let Some(moved) = moved else {
-                continue;
-            };
-            is_below_titles &= are_titles(&texts);
-            if is_below_titles {
-                last_y = Some(y);
-                continue;
-            }
-            let mark = mark(&reading.places.columns, &line);
-            if table != Table::Outside {
-                let is_far = last_y.is_some_and(|last| last - y > GAP);
-                if is_card && mark.is_none() && is_far {
-                    table = Table::Unknown;
-                }
-                let movement = reading.movement(&texts, moved);
-                match reading.balance(&movement) {
-                    Some(Balance::Opening) => continue,
-                    // What follows is about other things, as retentions.
-                    Some(Balance::Closing) => {
-                        table = Table::Outside;
-                        continue;
-                    }
-                    None => {}
-                }
-                let row = reading.row(movement.cells, spent)?;
-                // A footnote can cross every column.
-                if is_card && line.starts_with("(*") && row.date.is_none() {
-                    table = Table::Unknown;
-                    continue;
-                }
-                // No sum would tell that a payment is missing.
-                let is_paid =
-                    movement.is_payment && row.amount.is_some() && !row.description.is_empty();
-                // Whole, it is a movement whatever its words say.
-                let is_movement =
-                    row.issues.is_empty() || mark.is_none() && (table == Table::Inside || is_paid);
-                if is_movement {
-                    (table, last_y) = (Table::Inside, Some(y));
-                    reading.add(row, movement.is_payment, on_row)?;
-                    continue;
-                }
-            }
-            match mark {
-                Some(Mark::Starts) => (table, last_y) = (Table::Inside, Some(y)),
-                Some(Mark::Ends) => table = Table::Outside,
-                Some(Mark::EndsAll) => table = Table::Over,
-                Some(Mark::Between) => last_y = Some(y),
-                None => {}
-            }
+            reading.line(y, &texts, spent, on_row)?;
         }
     }
     if reading.rows.is_empty() {
@@ -444,6 +392,90 @@ fn mapping(is_card: bool) -> Mapping {
 }
 
 impl Reading {
+    fn start_page(&mut self) {
+        if self.table != Table::Over {
+            self.table = Table::Unknown;
+        }
+        self.last_y = None;
+        self.is_below_titles = false;
+    }
+
+    fn line(
+        &mut self,
+        y: i64,
+        texts: &[Text],
+        spent: &mut Spent,
+        on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<(), ReadError> {
+        let line = squeezed(texts);
+        if line.is_empty() || self.table == Table::Over {
+            return Ok(());
+        }
+        if let Some(x) = self.titles(&line, texts) {
+            self.moved = Some(x - self.places.title_x * POINT);
+            self.is_below_titles = true;
+            self.goes_on(y);
+            return Ok(());
+        }
+        let Some(moved) = self.moved else {
+            return Ok(());
+        };
+        self.is_below_titles &= are_titles(texts);
+        if self.is_below_titles {
+            self.last_y = Some(y);
+            return Ok(());
+        }
+        let mark = mark(&self.places.columns, &line);
+        if self.table != Table::Outside {
+            let is_far = self.last_y.is_some_and(|last| last - y > GAP);
+            if self.is_card() && mark.is_none() && is_far {
+                self.table = Table::Unknown;
+            }
+            let movement = self.movement(texts, moved);
+            match self.balance(&movement) {
+                Some(Balance::Opening) => return Ok(()),
+                // What follows is about other things, as retentions.
+                Some(Balance::Closing) => {
+                    self.table = Table::Outside;
+                    return Ok(());
+                }
+                None => {}
+            }
+            let row = self.row(movement.cells, spent)?;
+            // A footnote can cross every column.
+            if self.is_card() && line.starts_with("(*") && row.date.is_none() {
+                self.table = Table::Unknown;
+                return Ok(());
+            }
+            // No sum would tell that a payment is missing.
+            let is_paid =
+                movement.is_payment && row.amount.is_some() && !row.description.is_empty();
+            // Whole, it is a movement whatever its words say.
+            let is_movement =
+                row.issues.is_empty() || mark.is_none() && (self.table == Table::Inside || is_paid);
+            if is_movement {
+                self.goes_on(y);
+                return self.add(row, movement.is_payment, on_row);
+            }
+        }
+        match mark {
+            Some(Mark::Starts) => self.goes_on(y),
+            Some(Mark::Ends) => self.table = Table::Outside,
+            Some(Mark::EndsAll) => self.table = Table::Over,
+            Some(Mark::Between) => self.last_y = Some(y),
+            None => {}
+        }
+        Ok(())
+    }
+
+    fn goes_on(&mut self, y: i64) {
+        (self.table, self.last_y) = (Table::Inside, Some(y));
+    }
+
+    fn is_card(&self) -> bool {
+        matches!(self.places.columns, Columns::Card { .. })
+    }
+
     /// Where the dates' title starts, when this is the line of the titles that has it.
     fn titles(&self, line: &str, texts: &[Text]) -> Option<i64> {
         let other = match self.places.columns {
