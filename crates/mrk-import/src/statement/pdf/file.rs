@@ -185,6 +185,13 @@ impl<'a> File<'a> {
     /// The object written at a place, with its number; `None` when there is none.
     fn entry(&self, at: usize, budget: &mut Budget) -> Result<Option<(u32, Entry)>, Refusal> {
         let mut lexer = Lexer::new(self.bytes, at);
+        let entry = Self::entry_from(&mut lexer, budget)?;
+        // Many can be said to be at one place, or inside each other.
+        budget.gone_through(lexer.at.saturating_sub(at))?;
+        Ok(entry)
+    }
+
+    fn entry_from(lexer: &mut Lexer, budget: &mut Budget) -> Result<Option<(u32, Entry)>, Refusal> {
         let (id, generation) = (lexer.digits(), lexer.digits());
         let id = id.and_then(|n| u32::try_from(n).ok());
         let generation = generation.and_then(|n| u16::try_from(n).ok());
@@ -230,7 +237,9 @@ impl<'a> File<'a> {
                 };
                 let id = u32::try_from(id).map_err(|_| Refusal::Damaged)?;
                 let mut body = Lexer::new(&content, first.saturating_add(at));
+                let from = body.at;
                 let object = body.next(budget)?.unwrap_or(Object::Null);
+                budget.gone_through(body.at - from)?;
                 if index.get(&id) == Some(&Place::In(pack)) {
                     let entry = Entry {
                         object,
@@ -347,7 +356,8 @@ impl<'a> File<'a> {
         if after.word() != b"endstream" {
             return Err(Refusal::Damaged);
         }
-        budget.gone_through(raw.len())?;
+        budget.object()?;
+        budget.gone_through(after.at - start)?;
         let unlocked = key.map(|key| rc4(key, raw));
         let raw = unlocked.as_deref().unwrap_or(raw);
 
@@ -406,7 +416,11 @@ impl<'a> File<'a> {
                 own => own,
             };
             match self.resolve(node.get("Kids"))? {
-                Object::List(kids) => left.extend(kids.iter().rev().map(|kid| (kid, resources))),
+                Object::List(kids) => {
+                    // Written in place, a list can be in itself.
+                    budget.values(kids.len())?;
+                    left.extend(kids.iter().rev().map(|kid| (kid, resources)));
+                }
                 _ => {
                     budget.page()?;
                     pages.push((node, resources));

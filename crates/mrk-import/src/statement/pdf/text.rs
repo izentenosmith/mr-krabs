@@ -393,9 +393,9 @@ impl Drawing<'_> {
             // Text that is turned is in no table.
             let is_level = place[0] > 0 && place[1] == 0;
             let place = (on_page(place[4]), on_page(end[4]), on_page(place[5]));
+            budget.letters(shown.letters.chars().count().max(1))?;
             let mut is_first = true;
             for letter in shown.letters.chars() {
-                budget.letter()?;
                 if let (Some(x), Some(end), Some(y)) = place
                     && let Some(height) = on_page(height)
                     && is_level

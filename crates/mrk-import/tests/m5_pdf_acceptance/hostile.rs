@@ -168,6 +168,117 @@ fn ac25_a_file_that_points_to_itself_ends() {
     }
 }
 
+/// A file with `pad` before its index, which has `heads` too: objects from 1000, each where it
+/// says inside `pad`.
+fn padded(pad: &str, heads: &[usize]) -> Vec<u8> {
+    let mut file = drawing("", "", "");
+    let find = |file: &[u8], word: &[u8]| {
+        let mut places = file.windows(word.len());
+        places.position(|w| w == word).unwrap()
+    };
+    let index = find(&file, b"xref\n0 ");
+    let place = |head: &usize| format!("{:010} 00000 n\r\n", index + head);
+    let places: String = heads.iter().map(place).collect();
+    let places = format!("1000 {}\n{places}", heads.len());
+    let trailer = find(&file, b"trailer");
+    file.splice(trailer..trailer, places.bytes());
+    file.truncate(find(&file, b"startxref"));
+    file.splice(index..index, pad.bytes());
+    file.extend(format!("startxref\n{}\n%%EOF", index + pad.len()).bytes());
+    file
+}
+
+/// A file whose index is a stream, with `count` objects packed in one: each is a text that holds
+/// all the ones after it.
+fn packed_inside_each_other(count: usize, letters: usize) -> Vec<u8> {
+    let heads: String = (0..count).map(|i| format!("{} {i} ", 10 + i)).collect();
+    let texts = "(".repeat(count) + &"x".repeat(letters) + &")".repeat(count);
+    let mut file = format!(
+        "%PDF-1.5\n1 0 obj\n<</N {count} /First {} /Length {}>>\nstream\n{heads}{texts}\n\
+         endstream\nendobj\n",
+        heads.len(),
+        heads.len() + texts.len(),
+    )
+    .into_bytes();
+    let index = file.len();
+    let entry = |kind: u8, at: u32| [&[kind][..], &at.to_be_bytes()].concat();
+    let mut entries = entry(1, 9);
+    entries.extend((0..count).flat_map(|_| entry(2, 1)));
+    let keys = format!(
+        "/W [1 4 0] /Index [1 1 10 {count}] /Length {}",
+        entries.len()
+    );
+    file.extend(format!("2 0 obj\n<<{keys}>>\nstream\n").bytes());
+    file.extend(entries);
+    file.extend(format!("\nendstream\nendobj\nstartxref\n{index}\n%%EOF").bytes());
+    file
+}
+
+#[test]
+fn what_is_read_many_times_counts_each_time() {
+    const ONE_PAGE: &str = "<</Type /Pages /Count 1 /Kids [3 0 R]>>";
+    const LONG: usize = 1_000_000;
+    let long = "a".repeat(LONG);
+    let texts: String = (0..100).map(|i| format!("{} 0 obj (", 1000 + i)).collect();
+    let inside = format!("{texts}{long}{}\n", ")".repeat(100));
+    let starts: Vec<usize> = texts.match_indices("1").map(|(at, _)| at).collect();
+    let starts: Vec<usize> = starts.into_iter().filter(|at| at % 12 == 0).collect();
+    assert_eq!(starts.len(), 100);
+
+    let drawn_by = |parts: usize, stream: PdfObject| {
+        let parts = PdfObject::plain(format!("[{}]", "6 0 R ".repeat(parts)));
+        let page = "<</Type /Page /Parent 2 0 R /Contents 4 0 R>>";
+        let first = ["<</Type /Catalog /Pages 2 0 R>>", ONE_PAGE, page].map(PdfObject::plain);
+        let mut objects = Vec::from(first);
+        objects.extend([parts, PdfObject::plain("null"), stream]);
+        pdf_of(&objects, None)
+    };
+    let far_end = format!("<</Length 0>>\nstream\n{}endstream", " ".repeat(LONG));
+    let in_itself = [
+        "<</Type /Catalog /Pages 2 0 R>>",
+        "<</Type /Pages /Kids 3 0 R>>",
+        "[<</Kids 3 0 R>>]",
+    ];
+    let codes = "A".repeat(usize::try_from(MAX_LETTERS).unwrap() + 1);
+    let silent = drawing(
+        &format!("BT /F2 1 Tf ({codes}{codes}) Tj ET"),
+        "1 beginbfchar <4141> <> endbfchar",
+        "",
+    );
+
+    let files = [
+        ("one long word", padded(&format!("{long}\n"), &[0; 100])),
+        ("texts inside each other", padded(&inside, &starts)),
+        (
+            "packed texts inside each other",
+            packed_inside_each_other(100, LONG),
+        ),
+        (
+            "a stream that ends far away",
+            drawn_by(100, PdfObject::plain(far_end)),
+        ),
+        (
+            "an empty stream",
+            drawn_by(100_001, PdfObject::stream("", "")),
+        ),
+        (
+            "a list of pages in itself, by no reference",
+            pdf_of(&in_itself.map(PdfObject::plain), None),
+        ),
+        ("letters that say nothing", silent),
+    ];
+    let mut read = Vec::new();
+    for (name, file) in files {
+        let (tell, told) = mpsc::channel();
+        thread::spawn(move || tell.send(refusal(&file, None)));
+        let reason = told.recv_timeout(Duration::from_secs(30));
+        if reason != Ok(Some(Refusal::NotATable)) {
+            read.push((name, reason));
+        }
+    }
+    assert_eq!(read, []);
+}
+
 #[test]
 fn ac26_scripts_links_and_other_files_change_nothing() {
     let options = PdfOptions {
