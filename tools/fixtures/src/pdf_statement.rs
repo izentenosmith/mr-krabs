@@ -4,8 +4,8 @@
 use jiff::ToSpan;
 
 use crate::pdf::{
-    FONT_SIZE, Line, PdfLock, PdfObject, Style, drawn, ending_at, font, length, packed_pdf_of,
-    pdf_of,
+    FONT_SIZE, Line, PdfLock, PdfObject, Style, amount_ending_at, drawn, ending_at, font, length,
+    packed_pdf_of, pdf_of,
 };
 use crate::{Currency, Date, ExpectedRow, Installment, RowIssue};
 
@@ -17,7 +17,7 @@ pub enum PdfLayout {
     CardTwo,
     /// Two pages, a summary that repeats a fee, and the balances of each day.
     AccountOne,
-    /// One page, in a standard font without widths.
+    /// One page, in two standard fonts without widths; cash withdrawals have their own total.
     AccountTwo,
 }
 
@@ -190,12 +190,21 @@ impl Page {
     /// Texts with where they start, in points, on the next line down.
     fn line(&mut self, texts: &[(i64, &str)]) {
         let part = |(x, text): &(i64, &str)| (x * POINT, (*text).to_owned());
-        self.exact(texts.iter().map(part).collect());
+        self.bold(texts.iter().map(part).collect());
     }
 
     fn exact(&mut self, parts: Vec<(i64, String)>) {
+        self.put(false, parts);
+    }
+
+    fn bold(&mut self, parts: Vec<(i64, String)>) {
+        self.put(true, parts);
+    }
+
+    fn put(&mut self, is_bold: bool, parts: Vec<(i64, String)>) {
         self.y -= ROW;
-        self.lines.push(Line { y: self.y, parts });
+        let y = self.y;
+        self.lines.push(Line { y, is_bold, parts });
     }
 
     fn gap(&mut self) {
@@ -218,7 +227,7 @@ fn file(layout: PdfLayout, mut pages: Vec<Page>, options: &PdfOptions) -> Vec<u8
         .map(|page| {
             let up = |line: &Line| Line {
                 y: line.y - depth,
-                parts: line.parts.clone(),
+                ..line.clone()
             };
             let lines: Vec<Line> = page.lines.iter().map(up).collect();
             drawn(layout.style(), &lines)
@@ -257,6 +266,10 @@ fn file(layout: PdfLayout, mut pages: Vec<Page>, options: &PdfOptions) -> Vec<u8
     ))];
     let letters = font(layout.style(), 3);
     let first = 3 + letters.len();
+    let fonts = match layout.style() {
+        Style::Standard => "/F1 3 0 R /F2 4 0 R",
+        _ => "/F1 3 0 R",
+    };
     let kids = (0..contents.len()).map(|i| format!("{} 0 R", first + 2 * i));
     objects.push(PdfObject::plain(format!(
         "<</Type /Pages /Count {} /Kids [{}] /MediaBox [0 0 612 {}]>>",
@@ -267,7 +280,7 @@ fn file(layout: PdfLayout, mut pages: Vec<Page>, options: &PdfOptions) -> Vec<u8
     objects.extend(letters);
     for (i, content) in contents.into_iter().enumerate() {
         objects.push(PdfObject::plain(format!(
-            "<</Type /Page /Parent 2 0 R /Resources <</Font <</F1 3 0 R>>>> \
+            "<</Type /Page /Parent 2 0 R /Resources <</Font <<{fonts}>>>> \
              /Contents {} 0 R{annotations}>>",
             first + 2 * i + 1
         )));
@@ -358,6 +371,8 @@ enum Group {
     OtherCredit,
     Cheque,
     OtherCharge,
+    /// Only the second account sums it apart.
+    Cash,
     Tax,
 }
 
@@ -470,7 +485,7 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
             balance: 590,
         }
     };
-    let movements = match options.many {
+    let mut movements = match options.many {
         None => account_lines(),
         Some(count) => (0..count)
             .map(|i| AccountLine {
@@ -482,6 +497,10 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
             })
             .collect(),
     };
+    if !is_one && let Some(small) = movements.iter_mut().find(|m| m.amount == -950) {
+        small.text = "GIRO CAJERO INVENTADO".into();
+        small.group = Group::Cash;
+    }
     let end = start + 29.days();
     let is_drawn = |index: usize| options.without != Some(index);
     let closing = OPENING + movements.iter().map(|m| m.amount).sum::<i64>();
@@ -520,7 +539,11 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
             ]);
         }
     };
-    let ending = |end: i64, text: &str| (ending_at(end * POINT, text), text.to_owned());
+    let ending_in = |is_bold: bool, end: i64, text: &str| {
+        let x = amount_ending_at(end * POINT, text, layout.style(), is_bold);
+        (x, text.to_owned())
+    };
+    let ending = |end: i64, text: &str| ending_in(false, end, text);
     let balance_line = |page: &mut Page, date: Date, text: &str, amount: i64| {
         page.exact(vec![
             (at.date * POINT, day_month(date)),
@@ -616,7 +639,9 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
     } else if !options.has_no_totals {
         balance_line(page, end, "SALDO FINAL", closing);
         page.gap();
-        page.line(&[(21, "RETENCIONES"), (100, "0")]);
+        page.line(&[(21, "RETENCIONES")]);
+        page.gap();
+        page.bold(vec![ending_in(true, 106, "0")]);
     }
     let total = |movements: &[AccountLine], group: Group| -> i64 {
         let of_group = movements.iter().filter(|m| m.group == group);
@@ -625,25 +650,38 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
     if !options.has_no_totals {
         page.gap();
         let of = |group| pesos(total(&movements, group));
-        let mut totals = vec![
-            (112, "DEPOSITOS", of(Group::Deposit)),
-            (190, "OTROS ABONOS", of(Group::OtherCredit)),
-            (270, "CHEQUES", of(Group::Cheque)),
-            (340, "OTROS CARGOS", of(Group::OtherCharge)),
-            (430, "IMPUESTOS", of(Group::Tax)),
-        ];
         if is_one {
-            totals.insert(0, (34, "SALDO INICIAL", pesos(OPENING)));
-            totals.push((520, "SALDO FINAL", pesos(closing)));
+            let totals = [
+                (34, "SALDO INICIAL", pesos(OPENING)),
+                (112, "DEPOSITOS", of(Group::Deposit)),
+                (190, "OTROS ABONOS", of(Group::OtherCredit)),
+                (270, "CHEQUES", of(Group::Cheque)),
+                (340, "OTROS CARGOS", of(Group::OtherCharge)),
+                (430, "IMPUESTOS", of(Group::Tax)),
+                (520, "SALDO FINAL", pesos(closing)),
+            ];
+            page.line(&totals.each_ref().map(|(x, title, _)| (*x, *title)));
+            page.line(
+                &totals
+                    .each_ref()
+                    .map(|(x, _, amount)| (*x, amount.as_str())),
+            );
         } else {
-            // This one names the cheques before the other credits.
-            totals.swap(1, 2);
-            (totals[1].0, totals[2].0) = (190, 270);
+            // Where each title starts and its amount ends: a short one starts after its title.
+            let totals = [
+                (43, "DEPOSITOS", 106, Group::Deposit),
+                (139, "CHEQUES", 203, Group::Cheque),
+                (220, "OTROS ABONOS", 290, Group::OtherCredit),
+                (311, "OTROS CARGOS", 383, Group::OtherCharge),
+                (394, "GIROS CAJERO AUTOMATICO", 507, Group::Cash),
+                (532, "IMPUESTOS", 590, Group::Tax),
+            ];
+            page.line(&totals.map(|(x, title, ..)| (x, title)));
+            page.gap();
+            let amount =
+                |(_, _, end, group): (i64, &str, i64, Group)| ending_in(true, end, &of(group));
+            page.bold(totals.map(amount).into());
         }
-        let titles: Vec<(i64, &str)> = totals.iter().map(|(x, title, _)| (*x, *title)).collect();
-        let amounts: Vec<(i64, &str)> = totals.iter().map(|(x, _, a)| (*x, a.as_str())).collect();
-        page.line(&titles);
-        page.line(&amounts);
     }
 
     if options.has_no_totals {
@@ -660,7 +698,7 @@ fn account(layout: PdfLayout, start: Date, options: &PdfOptions) -> PdfFile {
         for (kind, groups) in [
             (
                 PdfCheckKind::Charges,
-                [Group::Cheque, Group::OtherCharge, Group::Tax].as_slice(),
+                [Group::Cheque, Group::OtherCharge, Group::Cash, Group::Tax].as_slice(),
             ),
             (
                 PdfCheckKind::Credits,

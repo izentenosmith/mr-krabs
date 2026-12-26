@@ -180,7 +180,7 @@ pub(crate) enum Style {
     Runs,
     /// As `Moved`, with extra space between letters in some texts, and some cut in pieces.
     Spaced,
-    /// A standard font that the file gives no widths for, one byte a glyph.
+    /// Two standard fonts that the file gives no widths for, one byte a glyph.
     Standard,
 }
 
@@ -188,10 +188,22 @@ pub(crate) enum Style {
 #[derive(Clone, Debug)]
 pub(crate) struct Line {
     pub(crate) y: i64,
+    /// Titles and totals, which only `Standard` draws in another font.
+    pub(crate) is_bold: bool,
     pub(crate) parts: Vec<(i64, String)>,
 }
 
 pub(crate) const FONT_SIZE: i64 = 6;
+
+impl Style {
+    pub(crate) fn font_size(self, is_bold: bool) -> i64 {
+        match (self, is_bold) {
+            (Self::Standard, false) => 7,
+            (Self::Standard, true) => 8,
+            _ => FONT_SIZE,
+        }
+    }
+}
 
 /// Helvetica's width of a letter, in thousandths of its size.
 fn letter_width(letter: char) -> i64 {
@@ -232,6 +244,12 @@ pub(crate) fn ending_at(end: i64, text: &str) -> i64 {
     end - length(text)
 }
 
+/// The same, for a style and font. Bold figures and points are as wide as the others; bold letters
+/// are not, so only an amount can end somewhere.
+pub(crate) fn amount_ending_at(end: i64, amount: &str, style: Style, is_bold: bool) -> i64 {
+    end - length(amount) * style.font_size(is_bold) / FONT_SIZE
+}
+
 /// The letters of the two-byte fonts, in glyph order from 3, not in the order of any alphabet.
 const GLYPHS: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ÁÉÍÓÚÑº$%()*,-./:";
 
@@ -258,10 +276,16 @@ pub(crate) fn drawn(style: Style, lines: &[Line]) -> String {
         Style::Standard => "1 0 0 1 0 0 cm\n",
     };
     page += "BT\n";
-    let size = if style == Style::Runs { 2 } else { 1 } * FONT_SIZE;
-    page += &format!("/F1 {size} Tf\n");
+    if style != Style::Standard {
+        let size = if style == Style::Runs { 2 } else { 1 } * FONT_SIZE;
+        page += &format!("/F1 {size} Tf\n");
+    }
     let mut count = 0;
     for line in lines {
+        if style == Style::Standard {
+            let font = if line.is_bold { "F2" } else { "F1" };
+            page += &format!("/{font} {} Tf\n", style.font_size(line.is_bold));
+        }
         if style == Style::Runs {
             page += &run(line);
             continue;
@@ -324,12 +348,15 @@ fn piece(style: Style, count: usize, x: i64, y: i64, text: &str) -> String {
     format!("{place} <{}> Tj\n", glyphs(text))
 }
 
-/// The font's objects, the first of which is number `first`.
+/// The font's objects, the first of which is number `first`; `Standard` has two fonts.
 pub(crate) fn font(style: Style, first: usize) -> Vec<PdfObject> {
     if style == Style::Standard {
-        return vec![PdfObject::plain(
-            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
-        )];
+        let font = |name| {
+            PdfObject::plain(format!(
+                "<</Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding>>"
+            ))
+        };
+        return vec![font("Helvetica"), font("Helvetica-Bold")];
     }
     let widths: Vec<String> = GLYPHS
         .chars()
