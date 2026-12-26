@@ -373,6 +373,18 @@ fn a_text_does_not_take_in_the_next_column() {
     let text = "SUPERMERCADO IMAGINARIO SANTIAGO CENTRO";
     assert_eq!(said(&[&content]), [good("2026-11-03", text, -1_000)]);
 
+    // The place goes past the start of the date, in two pieces: they aren't the date's.
+    let content = card(CARD_ONE)
+        + &small(&[
+            ("40", "700", "WWW.TIENDA-FICTICIA"),
+            ("107.7", "700", ".CL"),
+            ("111", "700", "03/11/2026"),
+            ("149", "700", "COMPRA FICTICIA"),
+            ("580", "700", "$1.000"),
+        ]);
+    let wanted = good("2026-11-03", "COMPRA FICTICIA", -1_000);
+    assert_eq!(said(&[&content]), [wanted]);
+
     for (branch, x, text) in [
         ("PROVIDENCIA", "112", "PAGO CUENTA LUZ"),
         // Its first letter is where the column starts, not the spaces before it.
@@ -420,6 +432,8 @@ fn a_cards_movement_with_an_issue_is_never_lost() {
         + &line("670", "0Z/11/2026", "COMPRA ****0000", "580", "$2.000");
     let second = line("750", "05/11/2026", "MONTO CANCELADO", "408", "$ -Z00");
     let third = line("750", "0Z/11/2026", "COMPRA FICTICIA", "580", "$3.000")
+        // Neither its date nor its amount can be read, so far below.
+        + &line("640", "0Z/11/2026", "MONTO CANCELADO", "408", "$ 100")
         // Its minus is another sign, or missing.
         + &line("690", "06/11/2026", "MONTO CANCELADO", "408", "$ 100");
     let dated = |day: &str, text: &str| (Some(day.to_owned()), text.to_owned(), None);
@@ -434,6 +448,7 @@ fn a_cards_movement_with_an_issue_is_never_lost() {
             dated("2026-11-05", "MONTO CANCELADO"),
             undated("COMPRA FICTICIA", -3_000),
             dated("2026-11-06", "MONTO CANCELADO"),
+            (None, "MONTO CANCELADO".to_owned(), None),
         ]
     );
 }

@@ -21,6 +21,8 @@ const PESOS: Currency = Currency::CLP;
 const NEAR: i64 = 4 * POINT;
 /// Rows are far closer: what comes after such a gap is something else.
 const GAP: i64 = 40 * POINT;
+/// How the description of a card's payment starts.
+const PAYMENT: &str = "MONTO CANCELADO";
 /// Fewest titles of a line of totals.
 const FEWEST_TOTALS: usize = 4;
 
@@ -454,7 +456,11 @@ impl Reading {
                 movement.is_payment && row.amount.is_some() && !row.description.is_empty();
             let is_inside = self.table == Table::Inside;
             let is_likely = is_paid
-                || movement.is_full && (is_inside || row.date.is_some() || row.amount.is_some());
+                || movement.is_full
+                    && (is_inside
+                        || row.date.is_some()
+                        || row.amount.is_some()
+                        || row.description.starts_with(PAYMENT));
             // Whole, it is a movement whatever its words say.
             let is_movement = row.issues.is_empty()
                 || match mark {
@@ -549,7 +555,7 @@ impl Reading {
                 is_payment
             }
             Columns::Card { .. } => {
-                let is_paid = |text: &String| text.starts_with("MONTO CANCELADO");
+                let is_paid = |text: &String| text.starts_with(PAYMENT);
                 found[DESCRIPTION as usize].first().is_some_and(is_paid)
                     && found[CHARGE as usize].concat().contains('-')
             }
@@ -587,7 +593,7 @@ impl Reading {
                 do_touch,
                 ..
             } => {
-                let mut cuts = vec![(date - NEAR, true)];
+                let mut cuts = vec![(date - NEAR, false)];
                 if !do_touch {
                     cuts.extend([(at(from), true), (at(to), false)]);
                 }
