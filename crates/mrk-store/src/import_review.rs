@@ -47,10 +47,46 @@ pub struct ImportRowRow {
     pub status: Option<String>,
     pub installment_no: Option<i64>,
     pub installment_total: Option<i64>,
+    pub issues_json: String,
+    /// The reader took it for no movement (DEC-519): it isn't matched unless the user decides so.
+    pub is_set_aside: bool,
+    pub outcome: ImportOutcome,
+}
+
+/// What Commit would do with a row, and why.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportOutcome {
+    /// Recognises the line when it is imported again; `None` while it can't be read.
+    pub line_key: Option<String>,
+    /// `imported` or `skipped`, by an earlier import.
+    pub seen_before: Option<String>,
     pub decision: String,
+    pub pending_reason: Option<String>,
     /// `auto` or `user`; `None` while it is pending.
     pub decided_by: Option<String>,
-    pub issues_json: String,
+    pub matched_entry_id: Option<String>,
+    pub transfer_account_id: Option<String>,
+    pub paired_row_id: Option<String>,
+    pub installment_id: Option<String>,
+    pub recurring_rule_id: Option<String>,
+}
+
+/// Something a row under review may already be. Only its kind's link is set.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportCandidateRow {
+    pub row_id: String,
+    /// Best first.
+    pub position: i64,
+    pub kind: String,
+    pub entry_id: Option<String>,
+    pub staged_row_id: Option<String>,
+    pub installment_id: Option<String>,
+    pub recurring_rule_id: Option<String>,
+    pub occurrence_date: Option<String>,
+    pub score: Option<u8>,
+    pub not_convertible_reason: Option<String>,
+    pub taken_by_row_id: Option<String>,
+    pub is_used_by_earlier: bool,
 }
 
 const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_sha256, b.status, \
@@ -72,6 +108,47 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
     })
 }
 
+const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
+                        ifnull(description, ''), amount_minor, ifnull(currency_code, ''), \
+                        category_id, category_source, rule_id, memo, status, installment_no, \
+                        installment_total, issues_json, is_set_aside, line_key, seen_before, \
+                        decision, pending_reason, decided_by, matched_entry_id, \
+                        transfer_account_id, paired_row_id, installment_id, recurring_rule_id";
+
+fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
+    Ok(ImportRowRow {
+        id: r.get(0)?,
+        batch_id: r.get(1)?,
+        row_no: r.get(2)?,
+        source_category: r.get(3)?,
+        txn_date: r.get(4)?,
+        description: r.get(5)?,
+        amount_minor: r.get(6)?,
+        currency_code: r.get(7)?,
+        category_id: r.get(8)?,
+        category_source: r.get(9)?,
+        rule_id: r.get(10)?,
+        memo: r.get(11)?,
+        status: r.get(12)?,
+        installment_no: r.get(13)?,
+        installment_total: r.get(14)?,
+        issues_json: r.get(15)?,
+        is_set_aside: r.get(16)?,
+        outcome: ImportOutcome {
+            line_key: r.get(17)?,
+            seen_before: r.get(18)?,
+            decision: r.get(19)?,
+            pending_reason: r.get(20)?,
+            decided_by: r.get(21)?,
+            matched_entry_id: r.get(22)?,
+            transfer_account_id: r.get(23)?,
+            paired_row_id: r.get(24)?,
+            installment_id: r.get(25)?,
+            recurring_rule_id: r.get(26)?,
+        },
+    })
+}
+
 impl Store {
     pub fn import_batch(&self, id: &str) -> Result<Option<ImportBatchRow>> {
         let sql =
@@ -79,40 +156,59 @@ impl Store {
         Ok(self.conn.query_row(&sql, [id], batch).optional()?)
     }
 
-    /// Every row of a review, in the file's order.
-    pub fn import_rows(&self, batch_id: &str) -> Result<Vec<ImportRowRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, batch_id, row_no, source_category, txn_date, ifnull(description, ''), \
-                    amount_minor, ifnull(currency_code, ''), category_id, category_source, \
-                    rule_id, memo, status, installment_no, installment_total, decision, \
-                    decided_by, issues_json \
-             FROM import_row WHERE batch_id = ?1 ORDER BY row_no",
-        )?;
+    /// Every open review of this Mac.
+    pub fn open_import_batches(&self) -> Result<Vec<ImportBatchRow>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {BATCH_COLS} FROM import_batch b JOIN import_batch_local l ON l.batch_id = b.id \
+             WHERE b.status = 'staged' AND b.deleted = 0 ORDER BY b.id"
+        ))?;
         let rows = stmt
-            .query_map([batch_id], |r| {
-                Ok(ImportRowRow {
-                    id: r.get(0)?,
-                    batch_id: r.get(1)?,
-                    row_no: r.get(2)?,
-                    source_category: r.get(3)?,
-                    txn_date: r.get(4)?,
-                    description: r.get(5)?,
-                    amount_minor: r.get(6)?,
-                    currency_code: r.get(7)?,
-                    category_id: r.get(8)?,
-                    category_source: r.get(9)?,
-                    rule_id: r.get(10)?,
-                    memo: r.get(11)?,
-                    status: r.get(12)?,
-                    installment_no: r.get(13)?,
-                    installment_total: r.get(14)?,
-                    decision: r.get(15)?,
-                    decided_by: r.get(16)?,
-                    issues_json: r.get(17)?,
-                })
-            })?
+            .query_map([], batch)?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
+    }
+
+    /// Every row of a review, in the file's order.
+    pub fn import_rows(&self, batch_id: &str) -> Result<Vec<ImportRowRow>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ROW_COLS} FROM import_row WHERE batch_id = ?1 ORDER BY row_no"
+        ))?;
+        let rows = stmt
+            .query_map([batch_id], row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn import_rows_of(&self, ids: &[String]) -> Result<Vec<ImportRowRow>> {
+        let sql = format!("SELECT {ROW_COLS} FROM import_row WHERE id IN ({{ids}}) ORDER BY id");
+        self.rows_by_ids(&sql, ids, row)
+    }
+
+    /// The candidates of these rows, by row and best first.
+    pub fn import_candidates(&self, row_ids: &[String]) -> Result<Vec<ImportCandidateRow>> {
+        self.rows_by_ids(
+            "SELECT row_id, position, kind, entry_id, staged_row_id, installment_id, \
+                    recurring_rule_id, occurrence_date, score, not_convertible_reason, \
+                    taken_by_row_id, is_used_by_earlier \
+             FROM import_row_candidate WHERE row_id IN ({ids}) ORDER BY row_id, position",
+            row_ids,
+            |r| {
+                Ok(ImportCandidateRow {
+                    row_id: r.get(0)?,
+                    position: r.get(1)?,
+                    kind: r.get(2)?,
+                    entry_id: r.get(3)?,
+                    staged_row_id: r.get(4)?,
+                    installment_id: r.get(5)?,
+                    recurring_rule_id: r.get(6)?,
+                    occurrence_date: r.get(7)?,
+                    score: r.get(8)?,
+                    not_convertible_reason: r.get(9)?,
+                    taken_by_row_id: r.get(10)?,
+                    is_used_by_earlier: r.get(11)?,
+                })
+            },
+        )
     }
 }
 
@@ -144,14 +240,16 @@ impl Write<'_> {
         Ok(())
     }
 
-    /// Local-only: not logged.
+    /// Rows nothing has matched yet: of `outcome`, only the decision is written. Local-only: not
+    /// logged.
     pub fn insert_import_rows(&self, rows: &[ImportRowRow]) -> Result<()> {
         let mut stmt = self.tx().prepare(
             "INSERT INTO import_row (id, batch_id, row_no, source_category, txn_date, description, \
                  amount_minor, currency_code, category_id, category_source, rule_id, memo, status, \
-                 installment_no, installment_total, decision, decided_by, issues_json) \
+                 installment_no, installment_total, issues_json, is_set_aside, decision, \
+                 decided_by) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18)",
+                 ?18, ?19)",
         )?;
         for r in rows {
             stmt.execute(params![
@@ -170,9 +268,69 @@ impl Write<'_> {
                 r.status,
                 r.installment_no,
                 r.installment_total,
-                r.decision,
-                r.decided_by,
-                r.issues_json
+                r.issues_json,
+                r.is_set_aside,
+                r.outcome.decision,
+                r.outcome.decided_by
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Local-only: not logged.
+    pub fn update_import_outcome(&self, row_id: &str, o: &ImportOutcome) -> Result<()> {
+        self.tx()
+            .prepare_cached(
+                "UPDATE import_row SET line_key = ?2, seen_before = ?3, decision = ?4, \
+                     pending_reason = ?5, decided_by = ?6, matched_entry_id = ?7, \
+                     transfer_account_id = ?8, paired_row_id = ?9, installment_id = ?10, \
+                     recurring_rule_id = ?11 WHERE id = ?1",
+            )?
+            .execute(params![
+                row_id,
+                o.line_key,
+                o.seen_before,
+                o.decision,
+                o.pending_reason,
+                o.decided_by,
+                o.matched_entry_id,
+                o.transfer_account_id,
+                o.paired_row_id,
+                o.installment_id,
+                o.recurring_rule_id
+            ])?;
+        Ok(())
+    }
+
+    /// Puts `candidates` in the place of the row's. Local-only: not logged.
+    pub fn set_import_candidates(
+        &self,
+        row_id: &str,
+        candidates: &[ImportCandidateRow],
+    ) -> Result<()> {
+        self.tx()
+            .prepare_cached("DELETE FROM import_row_candidate WHERE row_id = ?1")?
+            .execute([row_id])?;
+        let mut stmt = self.tx().prepare_cached(
+            "INSERT INTO import_row_candidate (row_id, position, kind, entry_id, staged_row_id, \
+                 installment_id, recurring_rule_id, occurrence_date, score, \
+                 not_convertible_reason, taken_by_row_id, is_used_by_earlier) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?;
+        for c in candidates {
+            stmt.execute(params![
+                c.row_id,
+                c.position,
+                c.kind,
+                c.entry_id,
+                c.staged_row_id,
+                c.installment_id,
+                c.recurring_rule_id,
+                c.occurrence_date,
+                c.score,
+                c.not_convertible_reason,
+                c.taken_by_row_id,
+                c.is_used_by_earlier
             ])?;
         }
         Ok(())

@@ -931,11 +931,19 @@ export type ImportCandidateDto = {
 	fileName: string | null,
 	/**  The date of the row of this review that already uses it. */
 	takenByDate: string | null,
+	/**  A line of an earlier import already uses it. */
+	isUsedByEarlierImport: boolean,
+	/**  Only for `not_convertible`. */
+	notConvertibleReason: ImportNotConvertible | null,
 };
 
 export type ImportCandidateKind = "duplicate" | "recorded_transfer" | 
 /**  A recorded expense or income that is the other side of a transfer. */
 "convertible" | 
+/**  One that would be, but can't be converted as it is: `notConvertibleReason` says why. */
+"not_convertible" | 
+/**  An expense that may be the whole purchase of which the line is the first installment. */
+"whole_purchase" | 
 /**  A row under review that is the other side of a transfer. */
 "staged_row" | "installment" | "recurring";
 
@@ -1126,8 +1134,14 @@ export type ImportMonthInput = {
 	isIncluded: boolean,
 };
 
+export type ImportNotConvertible = "shared" | 
+/**  Money back in an expense category. */
+"refund" | "installment_purchase" | "reconciled" | "pays_recurring";
+
 /**  What an unresolved row lacks. A row with a failed cell says so in `issues`. */
-export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing";
+export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing" | 
+/**  A charge on a card that may be its payment. */
+"maybe_payment";
 
 export type ImportPlannedSavingsDto = {
 	name: string,

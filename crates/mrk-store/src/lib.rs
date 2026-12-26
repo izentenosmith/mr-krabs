@@ -32,7 +32,7 @@ pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
 pub use import_match::{EarlierLineRow, LabelRow, StagedLineRow, UsedSideRow};
 pub use import_profiles::{ImportProfileRow, ProfileUseRow};
-pub use import_review::{ImportBatchRow, ImportRowRow};
+pub use import_review::{ImportBatchRow, ImportCandidateRow, ImportOutcome, ImportRowRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};

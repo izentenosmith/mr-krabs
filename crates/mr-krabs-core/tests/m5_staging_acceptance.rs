@@ -935,6 +935,32 @@ fn c08_each_filter_agrees_with_its_count_and_its_pages_join() {
     assert_eq!(at(&rows, 6)["decision"], "pending");
 }
 
+/// The bank puts the balance it brings above the titles, with a date and an amount (DEC-543).
+#[test]
+fn c08_a_line_set_aside_is_not_matched_even_with_a_date_and_an_amount() {
+    let mut env = Env::new("c08-aside");
+    env.spend("checking", "2026-10-31", "Saldo anterior", 5_000);
+    let csv = "31/10/2026;SALDO ANTERIOR;-5.000\n\
+               Fecha;Detalle;Monto\n\
+               01/11/2026;SALDO ANTERIOR;-5.000\n";
+    let mut mapping = mapping_of("Fecha;Detalle;Monto\n");
+    mapping["headerRow"] = json!(2);
+    let batch = env.stage("nov.csv", "checking", csv.as_bytes(), mapping);
+    let rows = env.rows(&batch);
+    let shown: Vec<Value> = rows
+        .iter()
+        .map(|r| json!([r["line"], r["date"], r["decision"], r["seenBefore"]]))
+        .collect();
+    // It takes no match from the movement below.
+    assert_eq!(
+        json!(shown),
+        json!([
+            [1, "2026-10-31", "skip", null],
+            [3, "2026-11-01", "merge", null],
+        ])
+    );
+}
+
 #[test]
 fn c09_what_commit_would_do_follows_the_rows() {
     let mut env = Env::new("c09");

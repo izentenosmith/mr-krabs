@@ -574,6 +574,8 @@ pub enum ImportPendingReason {
     AccountMissing,
     ChooseInstallment,
     FirstDueMissing,
+    /// A charge on a card that may be its payment.
+    MaybePayment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -665,10 +667,25 @@ pub enum ImportCandidateKind {
     RecordedTransfer,
     /// A recorded expense or income that is the other side of a transfer.
     Convertible,
+    /// One that would be, but can't be converted as it is: `notConvertibleReason` says why.
+    NotConvertible,
+    /// An expense that may be the whole purchase of which the line is the first installment.
+    WholePurchase,
     /// A row under review that is the other side of a transfer.
     StagedRow,
     Installment,
     Recurring,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportNotConvertible {
+    Shared,
+    /// Money back in an expense category.
+    Refund,
+    InstallmentPurchase,
+    Reconciled,
+    PaysRecurring,
 }
 
 /// Something a row may already be. Only its kind's id is set.
@@ -692,6 +709,10 @@ pub struct ImportCandidateDto {
     pub file_name: Option<String>,
     /// The date of the row of this review that already uses it.
     pub taken_by_date: Option<String>,
+    /// A line of an earlier import already uses it.
+    pub is_used_by_earlier_import: bool,
+    /// Only for `not_convertible`.
+    pub not_convertible_reason: Option<ImportNotConvertible>,
 }
 
 /// Rows by id, or every row of a filter, loaded or not.
