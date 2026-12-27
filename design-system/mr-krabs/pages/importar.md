@@ -153,6 +153,8 @@ Buscando duplicados…
 - **Cancelar** (outline) calls `import_cancel`. It works until saving starts (DEC-505 Q13). From "Guardando…"
   on, and during "Deshaciendo…", the button stays in place, `aria-disabled`, with the line "Ya no se puede
   cancelar: se está guardando." or "Deshacer no se puede cancelar."
+  - It is the only one on the page: while the block shows on Asociar columnas, the header's "Cancelar" isn't there, because it
+    leaves the page and lets the import go on. It comes back when the block goes *(DEC-553)*.
   - Cancelled while a new file is read: nothing is kept, the format included; the user stays where the reading started
     (Importar, or Asociar columnas with its fields) with "Importación cancelada." (toast). If they had left Asociar columnas,
     they stay where they are and its fields are not kept.
@@ -176,6 +178,32 @@ Buscando duplicados…
   being read must be chosen again.
 - Only one import runs at a time: meanwhile "Elegir archivo", "Continuar", "Descartar…" and "Deshacer…" are
   `aria-disabled`, described by the step's name.
+
+---
+
+# The two dialogs of a PDF
+
+*(DEC-553.)* A PDF never opens Asociar columnas. What it lacks is asked in a `Dialog` (`sm:max-w-md`) over Importar, one at a time and only
+when needed: first its password, then its account.
+
+- **"Abrir archivo con contraseña"** — when the file needs one, or the one given is wrong. The body is the reason for needing it; then
+  the field, a password input with its hint under it, "Cancelar" and the primary "Abrir archivo". The field has the focus. A wrong password comes
+  back with its text under the field, which is empty again. Empty, the field says it is required and nothing is sent.
+- **"Elegir cuenta"** — the first time a layout is seen, or when the account it was last used with is no longer live. "Cuenta", with the same
+  list as Asociar columnas, "Cancelar" and the primary "Preparar revisión". None chosen: "Elige una cuenta." An account that isn't in
+  pesos: "Este PDF está en pesos. Elige una cuenta en pesos." under the field, which keeps the choice. A known account that is
+  refused opens this dialog too, with the reason under the field.
+- **While Rust answers,** the dialog is locked (R4). If the progress block shows, the dialog gives it its place, so the import can be cancelled there; it
+  comes back only if Rust asks for something again. *(proposed)*
+- **"Cancelar" or Esc** leaves Importar as it was, with focus on "Elegir archivo", and forgets the file and its password.
+- **If the user leaves while the file is being read,** the import goes on with its password and nothing else keeps it. If it still needs something, that is the
+  step Importar opens when they go back ("It ends while the user is elsewhere"), and a locked file asks for its password again. *(proposed)*
+
+| Where | es-CL | en |
+|---|---|---|
+| Password dialog title | Abrir archivo con contraseña | Open a file with a password |
+| Account dialog title | Elegir cuenta | Choose account |
+| Account not in pesos | Este PDF está en pesos. Elige una cuenta en pesos. | This PDF is in pesos. Choose an account in pesos. |
 
 ---
 
@@ -230,16 +258,18 @@ come first in reading and tab order.
   `role="status"`). It does not block (DEC-509). For a saved format whose fields were changed, two radios: "Actualizar
   «{nombre}»" (preset) or "Guardar como otro".
 - **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
-  the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
+  the title row is `font-medium`, with "Títulos" under its number, and a chosen column carries its use under its title ("Fecha", "Cargo").
   "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
-  category; a line that fails shows its reason (as Bad rows, below). While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
+  category; a line that fails shows its reason (as Bad rows, below), and one that will arrive omitted says "Se omitirá" *(DEC-553)*. While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
   follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
   descripción y monto, y el formato de la fecha." *(DEC-541)*; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
-  both axes.
+  both axes. A long cell is cut at 320px, with its full text in the usual tooltip *(DEC-553)*.
 - **Preparar revisión** (primary) calls `import_stage`; the format is saved only once the review is ready, so a cancelled
   or refused reading leaves no format behind. "Actualizar «{nombre}»" sends the saved format's id with the changed columns, and a refused
   reading leaves that format as it was. Enter in a field presses it. A missing field gets "Elige una
-  columna.", "Elige un formato." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
+  columna.", "Elige un formato." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second,
+  "Ya usaste esta columna en otro campo." Rust also refuses, each under its field, a title row without titles, a column of dates or of amounts where
+  nothing can be read, and a name that is taken; a format deleted meanwhile is said above the fields (texts in Copy) *(DEC-553)*.
 
 ---
 
@@ -639,8 +669,8 @@ Las categorías, formatos y reglas creados se quedan.
 
 - **Loading:** "Cargando…" with `aria-busy` in each card, and in the review's table; the review's header shows
   at once with the primary `aria-disabled`.
-- **Empty, Importar** (nothing unfinished and no imports): in place of those two cards, the `Inbox` block "Importa tu primera cartola. Elige un archivo CSV o XLSX de tu banco, o
-  la planilla del hogar." Formatos guardados still shows when there are any. With something unfinished and no imports yet,
+- **Empty, Importar** (nothing unfinished and no imports): in place of those two cards, the `Inbox` block "Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o
+  la planilla del hogar." *(DEC-553)* Formatos guardados still shows when there are any. With something unfinished and no imports yet,
   Importaciones is not rendered.
 - **Empty, a filter:** "Por resolver": "Todo resuelto. Míralo en «Todas» o importa." (`Check`,
   `muted-foreground`; an override of §7.2's `Inbox`, because nothing is missing); the others: "No hay filas con este filtro."
@@ -720,6 +750,15 @@ Strings already given in both languages above are not repeated.
 | pick column | Elige una columna. | Choose a column. |
 | pick date format | Elige un formato. | Choose a format. |
 | pick account | Elige una cuenta. | Choose an account. |
+| one column's amount | Monto | Amount |
+| no titles there | En esa fila no están los títulos. Revisa el número; usa 0 si el archivo no trae títulos. | The titles aren't in that row. Check the number; use 0 if the file has no titles. |
+| no dates in the column | No pudimos leer fechas en esta columna. Revisa la columna y el formato. | We couldn't read any dates in this column. Check the column and its format. |
+| no amounts in the column | No pudimos leer montos en esta columna. Elige otra o revisa los decimales. | We couldn't read any amounts in this column. Choose another or check the decimals. |
+| column used twice | Ya usaste esta columna en otro campo. | You already used this column in another field. |
+| format name taken | Ya hay un formato con ese nombre. Si no aparece en la lista, usa otro nombre. | There is already a format with that name. If it isn't in the list, use another name. |
+| format gone | Ese formato ya no existe. | That format no longer exists. |
+| preview, title line | Títulos | Titles |
+| preview, omitted line | Se omitirá | Will be skipped |
 | no accounts | Crea una cuenta para importar. | Create an account to import. |
 | review title | Revisar importación | Review import |
 | commit | Importar {n} en {cuenta} | Import {n} into {account} |
@@ -842,7 +881,7 @@ Strings already given in both languages above are not repeated.
 | blocked help | Se deshace todo o nada. | It is undone whole or not at all. |
 | undo changed | Algo cambió; revisa de nuevo. | Something changed; check again. |
 | close | Cerrar | Close |
-| empty | Importa tu primera cartola. Elige un archivo CSV o XLSX de tu banco, o la planilla del hogar. | Import your first statement. Choose a CSV or XLSX file from your bank, or the household workbook. |
+| empty | Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o la planilla del hogar. | Import your first statement. Choose a CSV, Excel or PDF file from your bank, or the household workbook. |
 | all resolved, blocked | Todo resuelto. | All resolved. |
 | all resolved | Todo resuelto. Míralo en «Todas» o importa. | All resolved. See it in “All”, or import. |
 | filter empty | No hay filas con este filtro. | No rows match this filter. |
