@@ -68,8 +68,8 @@ A PDF is read by the place of its letters (REQ-521, [ADR-0019](adr/0019-own-pdf-
 | Account two | "Detalle de transacción" and "Saldo" | The same | The same |
 
 - **Movements:** the lines below the titles, over every page. In an account, a day without its year takes it from the period, or the nearest day to it. A card's coupons, footnotes and list of coming cuotas are no movements.
-- **Bad rows:** a line whose date or amount can't be read is a row with its issue. No sum of a card has its payments, so a line of a card that has something in every column is always a row.
-- **Sums:** each printed sum is shown beside what the movements give. A difference warns and never blocks (DEC-548). What was left owing on a card counts as read only when it explains the whole difference. Without its sums, a file says that it couldn't be checked. The review keeps them, on this Mac only, and they go when it is discarded.
+- **Bad rows:** a line whose date or amount can't be read is a row with its issue. On top of a page without titles, or after a gap, such a line of a card is one only when it has a date with "/", a description and an amount with a digit, or says "Monto cancelado" with something as its amount and a date or a minus.
+- **Sums:** each printed sum is shown beside what the movements give. A difference warns and never blocks (DEC-548). What was left owing on a card counts as read only when it explains the whole difference. Without its sums, a file says that it couldn't be checked. The review keeps them, on this Mac only, and they go when it is discarded. Ones that can't be read back count as not found.
 - **The format kept:** the first import keeps one for its layout, named after the account, with no column, bank or part of an account's number. The account last chosen for it is suggested the next time, also after its review is moved ("Cambiar") or discarded (DEC-549, DEC-550). Two cards of one layout share it.
 - **Password:** asked for when the file has one. It opens the file and is then forgotten: it is in no table, log or error. Only the oldest lock is known, RC4 with 40 bits.
 - **Limits**, besides the 10 MB and the 20,000 rows: 50 pages, 100,000 objects, 1,000,000 values, lists 32 deep, 20 MB unpacked, 50 MB gone through, 1,000,000 letters and 1,000 texts in a line. Refusing a file made to sit under them takes under 1 s and 100 MB (2026-12-26, release build); a statement of 5 pages is read in under 0.01 s.
@@ -80,8 +80,14 @@ Known limits:
 - **Text in a form inside the page** (`Do`) isn't read, nor is turned text. A layout has none.
 - **A description drawn word by word** that ends right where the next column starts takes in that column's text.
 - **A letter that the font doesn't explain** shows as "�" in the description. In a date or an amount it is a bad row.
-- **A page's header** with a date, words in the description's column and a number in an amount's shows as a bad row, on a card's page without titles.
-- **A card's payment** with neither a date nor a minus isn't told from a coupon's "Monto cancelado", so on top of a page without titles it is left out.
+- **A page's header** with a date, words in the description's column and a number in an amount's shows as a bad row, on a card's page without titles. So does a coupon's "Monto cancelado" when the coupon has no title, with the lines right below it.
+- **A card's payment can be left out with no warning**, since no sum has it, when its page isn't printed as the layout is. On top of a page without titles, or after a gap:
+  - With neither a date nor a minus: a coupon's "Monto cancelado" looks the same.
+  - With nothing as its amount.
+  - On card one, with other words and an amount that can't be read, unless its date has a "/" and its amount a digit.
+  - On card two, when its place, date and words are one text and the date has no "/" or isn't there.
+
+  With a card's number ("****") on its line, the first two are left out inside the table too.
 - **A balance of a day that can't be read** isn't compared. The other three sums still are.
 
 ## Suggesting the columns
