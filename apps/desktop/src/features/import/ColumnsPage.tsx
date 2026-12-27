@@ -168,6 +168,8 @@ function MatchColumns({ matching }: { matching: Matching }) {
     if (refusals === 0) return;
     const field = page.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-refused]');
     (field ?? primary.current)?.focus();
+    // Its message too: focus alone leaves it under the window's edge.
+    field?.closest("[data-field]")?.scrollIntoView({ block: "nearest" });
   }, [refusals]);
   const refuse = (next: { errors: Errors; form?: string }) => {
     setRefused(next);

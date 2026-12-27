@@ -23,7 +23,7 @@ export function Radios<T extends string>({
 }) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-1.5">
+    <div data-field className="flex flex-col gap-1.5">
       <p id={id} className={isLabelHidden ? "sr-only" : "text-sm font-medium"}>
         {label}
       </p>

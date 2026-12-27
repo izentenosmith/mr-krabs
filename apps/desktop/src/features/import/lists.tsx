@@ -14,6 +14,7 @@ import { ScopeLabel } from "@/features/rules/ScopeLabel";
 import { today } from "@/lib/period";
 
 import { useLockedWhileRunning } from "./ImportProvider";
+import { useCount } from "./useCount";
 
 interface BatchListProps {
   batches: ImportBatchDto[];
@@ -33,6 +34,7 @@ export function UnfinishedList({
 }: BatchListProps & { onDiscard: (batch: ImportBatchDto, opener: HTMLElement) => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const n = useCount();
   const lock = useLockedWhileRunning();
   return (
     <WindowList items={batches} rowHeight={ROW_HEIGHT} lists={lists} aria-label={t("import.unfinished")}>
@@ -40,7 +42,7 @@ export function UnfinishedList({
         <BatchRow
           batch={batch}
           account={accountOf(batch.accountId)}
-          under={t("import.unfinishedCounts", { count: batch.counts.all, pending: batch.counts.unresolved, total: batch.counts.all })}
+          under={t("import.unfinishedCounts", { count: batch.counts.all, pending: n(batch.counts.unresolved), total: n(batch.counts.all) })}
         >
           <LockedButton
             {...lock}
@@ -69,55 +71,59 @@ export function HistoryList({
   onUndo,
 }: BatchListProps & { onUndo: (batch: ImportBatchDto, opener: HTMLElement) => void }) {
   const { t } = useTranslation();
-  const names = usePeriodNames();
   return (
     <WindowList items={batches} rowHeight={ROW_HEIGHT} lists={lists} aria-label={t("import.history")}>
-      {(batch) => {
-        const isUndone = batch.status === "reverted";
-        const counts = [
-          t("import.created", { count: batch.createdCount, n: batch.createdCount }),
-          t("import.merged", { count: batch.mergedCount, n: batch.mergedCount }),
-          t("import.skipped", { count: batch.skippedCount, n: batch.skippedCount }),
-        ];
-        return (
-          <BatchRow
-            batch={batch}
-            date={batch.committedAt ? names.dayShortYear(today(new Date(batch.committedAt))) : ""}
-            account={accountOf(batch.accountId)}
-            under={isUndone && batch.revertedAt ? t("import.undoneOn", { date: names.dayShortYear(today(new Date(batch.revertedAt))) }) : counts.join(" · ")}
-          >
-            {!isUndone && <UndoButton batch={batch} onUndo={onUndo} />}
-          </BatchRow>
-        );
-      }}
+      {(batch) => <HistoryRow batch={batch} account={accountOf(batch.accountId)} onUndo={onUndo} />}
     </WindowList>
   );
 }
 
-function UndoButton({ batch, onUndo }: { batch: ImportBatchDto; onUndo: (batch: ImportBatchDto, opener: HTMLElement) => void }) {
+function HistoryRow({
+  batch,
+  account,
+  onUndo,
+}: {
+  batch: ImportBatchDto;
+  account?: AccountDto;
+  onUndo: (batch: ImportBatchDto, opener: HTMLElement) => void;
+}) {
   const { t } = useTranslation();
-  const id = useId();
+  const names = usePeriodNames();
+  const reasonId = useId();
+  const n = useCount();
   const lock = useLockedWhileRunning();
-  const reason = batch.canUndo ? undefined : id;
+  const isUndone = batch.status === "reverted";
+  const isElsewhere = !isUndone && !batch.canUndo;
+  const counts = [
+    t("import.created", { count: batch.createdCount, n: n(batch.createdCount) }),
+    t("import.merged", { count: batch.mergedCount, n: n(batch.mergedCount) }),
+    t("import.skipped", { count: batch.skippedCount, n: n(batch.skippedCount) }),
+  ];
   return (
-    <div className="flex flex-col items-end gap-1">
-      <LockedButton
-        variant="outline"
-        size="sm"
-        locked={!batch.canUndo || lock.locked}
-        aria-describedby={[reason, lock["aria-describedby"]].filter(Boolean).join(" ") || undefined}
-        data-row-focus={batch.id}
-        aria-label={t("import.undoName", { file: batch.fileName })}
-        onClick={(e) => onUndo(batch, e.currentTarget)}
-      >
-        {t("import.undo")}
-      </LockedButton>
-      {reason && (
-        <p id={id} className="text-muted-foreground text-xs">
-          {t("import.otherMac")}
-        </p>
-      )}
-    </div>
+    <BatchRow
+      batch={batch}
+      date={batch.committedAt ? names.dayShortYear(today(new Date(batch.committedAt))) : ""}
+      account={account}
+      under={isUndone && batch.revertedAt ? t("import.undoneOn", { date: names.dayShortYear(today(new Date(batch.revertedAt))) }) : counts.join(" · ")}
+      reason={isElsewhere && <span id={reasonId}>{t("import.otherMac")}</span>}
+    >
+      {/* An undone import has no button, and keeps its place so the columns line up. */}
+      <div className="flex w-24 shrink-0 justify-end">
+        {!isUndone && (
+          <LockedButton
+            variant="outline"
+            size="sm"
+            locked={isElsewhere || lock.locked}
+            aria-describedby={[isElsewhere && reasonId, lock["aria-describedby"]].filter(Boolean).join(" ") || undefined}
+            data-row-focus={batch.id}
+            aria-label={t("import.undoName", { file: batch.fileName })}
+            onClick={(e) => onUndo(batch, e.currentTarget)}
+          >
+            {t("import.undo")}
+          </LockedButton>
+        )}
+      </div>
+    </BatchRow>
   );
 }
 
@@ -164,27 +170,33 @@ function BatchRow({
   date,
   account,
   under,
+  reason,
   children,
 }: {
   batch: ImportBatchDto;
   date?: string;
   account?: AccountDto;
   under: string;
+  /** Why its button can't be used, at the end of the second line. */
+  reason?: ReactNode;
   children: ReactNode;
 }) {
   const names = usePeriodNames();
   return (
     <div className="flex items-center gap-3 p-2 text-sm">
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-baseline gap-4">
-          {date !== undefined && <span className="text-muted-foreground w-24 shrink-0 tabular-nums">{date}</span>}
+        <div className="flex min-w-0 items-baseline gap-3">
+          {date !== undefined && <span className="text-muted-foreground w-24 shrink-0 whitespace-nowrap tabular-nums">{date}</span>}
           <CutText className="min-w-0 flex-1 font-medium">{batch.fileName}</CutText>
-          <CutText className="w-40 shrink-0">{account?.name ?? ""}</CutText>
-          <span className="text-muted-foreground w-48 shrink-0">
+          <CutText className="w-[104px] shrink-0">{account?.name ?? ""}</CutText>
+          <span className="text-muted-foreground w-[196px] shrink-0 whitespace-nowrap">
             {batch.periodStart && batch.periodEnd && names.range(batch.periodStart, batch.periodEnd)}
           </span>
         </div>
-        <p className="text-muted-foreground text-xs">{under}</p>
+        <p className="text-muted-foreground flex justify-between gap-3 text-xs">
+          <span>{under}</span>
+          {reason}
+        </p>
       </div>
       {children}
     </div>

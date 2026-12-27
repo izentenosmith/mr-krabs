@@ -1,4 +1,3 @@
-/// <reference lib="es2023.intl" />
 import { useId, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ImportProgressDto } from "@mr-krabs/api-client";
@@ -7,12 +6,7 @@ import { focusPageTitle } from "@/components/PageTitle";
 import { Card } from "@/components/ui/card";
 import { LockedButton } from "@/features/recurring/LockedButton";
 
-/** Counts, never money. `always`: Spanish leaves out the point of 8.200 by default. */
-const useCount = () => {
-  const { i18n } = useTranslation();
-  const format = new Intl.NumberFormat(i18n.language, { useGrouping: "always" });
-  return (n: number) => format.format(n);
-};
+import { useCount } from "./useCount";
 
 /** pages/importar.md "Progress and cancelling": in place of the region that waits. Presentational. */
 export function ProgressBlock({ progress, fileName, onCancel }: { progress: ImportProgressDto; fileName?: string; onCancel: () => void }) {

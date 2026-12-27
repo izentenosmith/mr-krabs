@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { ApiError, type ImportDetectDto } from "@mr-krabs/api-client";
 
 import "@/i18n";
-import { api, db, deferred, profile, resetImports } from "@/acceptance/m5-import-fixtures";
+import { api, committed, db, deferred, profile, resetImports, undoPreview } from "@/acceptance/m5-import-fixtures";
 import { chooseFile, choose, openImport } from "@/acceptance/m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -34,4 +34,13 @@ it("a format that is already Hogar doesn't warn about sharing it", async () => {
   fireEvent.click(dialog.getByRole("radio", { name: "Solo en este Mac" }));
   fireEvent.click(dialog.getByRole("radio", { name: "Hogar" }));
   expect(dialog.getByRole("status")).toBeEmptyDOMElement();
+});
+
+it("a big import's counts are written as in the progress block", async () => {
+  db.batches = [committed("b-1", "grande.csv", { createdCount: 1900 })];
+  api.import.undoPreview.mockResolvedValueOnce(undoPreview({ deletedCount: 1900 }));
+  await openImport();
+  expect((await screen.findByText("grande.csv")).closest("li")).toHaveTextContent("1.900 nuevos");
+  fireEvent.click(screen.getByRole("button", { name: "Deshacer la importación de grande.csv" }));
+  expect(await screen.findByText("Se eliminan 1.900 movimientos creados por la importación.")).toBeInTheDocument();
 });

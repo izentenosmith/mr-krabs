@@ -182,14 +182,11 @@ function ResultRows({ rows }: { rows: ImportPreviewRowDto[] }) {
             <th scope="col" className={cn(cell, "text-right font-medium")}>
               {t("import.columns.line")}
             </th>
-            {(["date", "description", "category"] as const).map((key) => (
-              <th key={key} scope="col" className={cn(cell, "text-left font-medium")}>
+            {(["date", "description", "amount", "category"] as const).map((key) => (
+              <th key={key} scope="col" className={cn(cell, "font-medium", key === "amount" ? "text-right" : "text-left")}>
                 {t(`import.columns.${key}`)}
               </th>
             ))}
-            <th scope="col" className={cn(cell, "text-right font-medium")}>
-              {t("import.columns.amount")}
-            </th>
           </tr>
         </thead>
       }
@@ -199,7 +196,7 @@ function ResultRows({ rows }: { rows: ImportPreviewRowDto[] }) {
           <td className={lineNumber}>{row.line}</td>
           <td className={cell}>{row.date ? names.dayShortYear(row.date) : "—"}</td>
           <td className={cell}>
-            <CutText className="block max-w-80">{row.description}</CutText>
+            <CutText className="block max-w-44">{row.description}</CutText>
             {row.isSkipped && <span className="block text-xs">{t("import.unconfirmed.skipped")}</span>}
             {/* `both_amounts` comes once for each cell; its reason is said once. */}
             {[...new Set(row.issues.map((i) => i.code))].map((code) => (
@@ -209,10 +206,10 @@ function ResultRows({ rows }: { rows: ImportPreviewRowDto[] }) {
               </span>
             ))}
           </td>
+          <td className={cn(cell, "text-right tabular-nums")}>{row.amount?.display ?? "—"}</td>
           <td className={cell}>
             <CutText className="block max-w-80">{row.category ?? "—"}</CutText>
           </td>
-          <td className={cn(cell, "text-right tabular-nums")}>{row.amount?.display ?? "—"}</td>
         </tr>
       )}
     </Scroller>
