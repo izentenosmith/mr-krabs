@@ -103,7 +103,7 @@ pub struct IgnoredSuggestionRow {
 }
 
 /// A rule or a saved format of this Mac only is never sent (DEC-504 Q11).
-fn scope_visibility(scope: &str) -> Visibility {
+pub(crate) fn scope_visibility(scope: &str) -> Visibility {
     if scope == "household" {
         Visibility::Household
     } else {

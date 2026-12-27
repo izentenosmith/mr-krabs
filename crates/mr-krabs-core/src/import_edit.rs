@@ -333,7 +333,7 @@ pub(crate) fn each_row<'a, T>(
     Ok((changes, skipped))
 }
 
-fn by_the_user(decision: ImportDecision) -> ImportOutcome {
+pub(crate) fn by_the_user(decision: ImportDecision) -> ImportOutcome {
     ImportOutcome {
         decided_by: Some("user".to_owned()),
         ..undecided(decision)

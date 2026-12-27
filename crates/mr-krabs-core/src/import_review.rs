@@ -167,7 +167,7 @@ impl App {
 
     /// What was deleted is zeros in the database, but the log still has it (DEC-549). The review
     /// is gone already, so a log that can't be emptied is no error.
-    fn forget_deleted_text(&self) {
+    pub(crate) fn forget_deleted_text(&self) {
         if self.store.empty_log().is_err() {
             tracing::warn!("the write-ahead log was not emptied");
         }

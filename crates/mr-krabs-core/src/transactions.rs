@@ -24,7 +24,7 @@ use crate::shares::{
 };
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
-    posting_row, stored_leg,
+    posting_row, stored_leg, wire,
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -61,6 +61,32 @@ pub(crate) struct PreparedTx {
     vis: Visibility,
     link: Option<RuleWrite>,
     part: HouseholdPart,
+}
+
+impl PreparedTx {
+    /// As an import brings it: its bank confirms the leg on `account_id`, or not yet.
+    pub(crate) fn imported(
+        mut self,
+        batch_id: &str,
+        account_id: &str,
+        status: api::LegStatus,
+    ) -> Self {
+        self.row.import_batch_id = Some(batch_id.to_owned());
+        for leg in &mut self.legs {
+            if leg.account_id.as_deref() == Some(account_id) {
+                leg.status = Some(wire(status));
+            }
+        }
+        self
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.row.id
+    }
+
+    pub(crate) fn visibility(&self) -> Visibility {
+        self.vis
+    }
 }
 
 impl App {
@@ -126,6 +152,7 @@ impl App {
                 .map(|date| date.to_string()),
             payer_member_id: part.payer.clone(),
             attributed_member_id: part.attributed.clone(),
+            import_batch_id: None,
             deleted: false,
         };
         self.prepare_tx(Some(input), row, &c.entry, link, part)
@@ -491,6 +518,7 @@ impl App {
             // An FX exchange pays no recurring rule (R1: no link on its input).
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         let rows: Vec<PostingRow> = postings
             .iter()
@@ -1746,6 +1774,7 @@ mod tests {
             deleted: false,
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         let before = (
             count(&app, "journal_entry"),

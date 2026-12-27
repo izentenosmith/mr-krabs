@@ -35,17 +35,17 @@ pub(crate) struct Shown<'a> {
     /// Of the live item it pays.
     item: Option<&'a ItemFacts>,
     pub category_id: Option<&'a str>,
-    category_source: Option<CategorySource>,
+    pub category_source: Option<CategorySource>,
     pub decision: ImportDecision,
-    pending_reason: Option<ImportPendingReason>,
+    pub pending_reason: Option<ImportPendingReason>,
     needs_first_due_month: bool,
     issues: Vec<ImportIssueDto>,
-    is_unread: bool,
+    pub is_unread: bool,
     /// What it would create on a card.
-    purchase: Option<RowPurchase>,
+    pub purchase: Option<RowPurchase>,
     /// A new expense from a personal account.
     can_share: bool,
-    split: Option<&'a SplitInput>,
+    pub split: Option<&'a SplitInput>,
 }
 
 type Items = HashMap<String, ItemFacts>;
@@ -79,7 +79,8 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
     let is_usable = |id: &&str| open.is_none_or(|c| c.refusal(id).is_none());
     let items = item.and_then(|i| i.category_id.as_deref());
     let own = row.category_id.as_deref().filter(is_usable);
-    // The item's, unless the user chose another.
+    // The item's, unless the user chose another. What was committed keeps the one it had.
+    let items = items.filter(|_| open.is_some());
     let (category_id, category_source) = match items.filter(is_usable) {
         Some(id) if source != Some(CategorySource::User) => (Some(id), None),
         _ => (own, source.filter(|_| own.is_some())),
@@ -117,7 +118,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         }),
     };
     // Kept aside while the row can't use it.
-    let split = split.filter(|_| can_share);
+    let split = split.filter(|_| can_share || open.is_none());
     Ok(Shown {
         row,
         item,
@@ -670,7 +671,7 @@ impl Shown<'_> {
     }
 
     /// Whether Commit creates a transaction with it.
-    fn is_new(&self) -> bool {
+    pub(crate) fn is_new(&self) -> bool {
         use ImportDecision as D;
         match self.decision {
             D::Create | D::Transfer | D::InstallmentPurchase | D::InstallmentRest => true,
@@ -680,7 +681,7 @@ impl Shown<'_> {
     }
 
     /// Whether Commit creates or changes a transaction with it.
-    fn is_written(&self) -> bool {
+    pub(crate) fn is_written(&self) -> bool {
         self.is_new()
             || matches!(
                 self.decision,

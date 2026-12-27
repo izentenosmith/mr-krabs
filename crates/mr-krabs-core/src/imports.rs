@@ -367,10 +367,8 @@ impl App {
     }
 
     /// Writes a review's rows, all or none.
-    pub fn import_commit(&mut self, _id: String) -> Result<ImportCommitDto, ApiError> {
-        command("import_commit", || {
-            Err(ApiError::not_implemented("import_commit"))
-        })
+    pub fn import_commit(&mut self, id: String) -> Result<ImportCommitDto, ApiError> {
+        command("import_commit", || self.commit_review(&id))
     }
 
     /// What undoing an import would do.

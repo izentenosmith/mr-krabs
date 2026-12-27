@@ -39,6 +39,10 @@ impl Write<'_> {
         &self.tx
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        self.store
+    }
+
     /// Checks foreign keys at commit instead of per statement, for a change that moves a
     /// composite key in two steps (an account's currency and its postings' currency).
     pub fn defer_foreign_keys(&self) -> Result<()> {
@@ -154,6 +158,7 @@ mod tests {
                     deleted: false,
                     recurring_rule_id: None,
                     recurring_date: None,
+                    import_batch_id: None,
                 },
                 crate::Visibility::Household,
             )

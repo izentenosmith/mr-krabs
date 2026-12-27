@@ -881,6 +881,14 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an imported line that pays `rule_id` writes to it, and the date it pays, the oldest
+    /// unpaid one. The review showed the line's category, the item's or another one (N-531), so it
+    /// isn't compared with the template.
+    pub(crate) fn pay_item(&self, rule_id: &str) -> Result<(RuleWrite, String), ApiError> {
+        let rule = self.live_rule(rule_id, "recurringLink")?;
+        Ok((self.advance(&rule)?, rule.next.to_string()))
+    }
+
     /// What an expense that becomes a refund writes to the rule it paid: its next date moved
     /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
     /// Nothing either while another live entry is known to have paid that date. Among entries with
