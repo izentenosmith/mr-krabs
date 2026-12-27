@@ -3,6 +3,7 @@
 //!
 //! No `Debug` on a sum: it is a file's (DEC-504).
 
+use mrk_domain::recurring::Date;
 use mrk_import::statement::{CheckKind, Totals};
 use mrk_money::{CurrencyCode, Money};
 use serde::{Deserialize, Serialize};
@@ -69,15 +70,18 @@ pub(crate) fn checks_json(totals: &Totals) -> Result<Option<String>, ApiError> {
     json.map(Some).map_err(ApiError::internal)
 }
 
-pub(crate) fn stored_checks(
-    json: Option<&str>,
-    currency: CurrencyCode,
-) -> Result<Option<Vec<ImportCheckDto>>, ApiError> {
-    let Some(json) = json else {
-        return Ok(Some(Vec::new()));
+/// What a review kept. They only inform, so ones that can't be read back were not found.
+pub(crate) fn stored_checks(json: &str, currency: CurrencyCode) -> Option<Vec<ImportCheckDto>> {
+    let is_whole = |sum: &Sum| match (sum.kind, &sum.date) {
+        (ImportCheckKind::DayBalance, Some(day)) => day.parse::<Date>().is_ok(),
+        (ImportCheckKind::DayBalance, None) => false,
+        (_, date) => date.is_none(),
     };
-    // serde's message quotes what is stored.
-    let sums = serde_json::from_str(json);
-    let sums = sums.map_err(|_| ApiError::internal("a review's sums can't be read"))?;
-    Ok(dtos(sums, currency))
+    let sums = serde_json::from_str::<Option<Vec<Sum>>>(json).ok();
+    let sums = sums.filter(|sums| sums.iter().flatten().all(is_whole));
+    if sums.is_none() {
+        // serde's message quotes what is stored.
+        tracing::warn!("a review's sums can't be read");
+    }
+    dtos(sums?, currency)
 }

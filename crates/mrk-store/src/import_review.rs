@@ -39,7 +39,8 @@ pub struct ImportBatchRow {
     pub has_choices: bool,
     /// How its purchases arrived shared, as JSON (DEC-550).
     pub arrived_split_json: Option<String>,
-    /// A PDF's own sums beside those of its rows, as JSON; `None` for another file.
+    /// A PDF's own sums beside those of its rows, as JSON; `None` for another file, or a
+    /// review from before they were kept.
     pub checks_json: Option<String>,
 }
 

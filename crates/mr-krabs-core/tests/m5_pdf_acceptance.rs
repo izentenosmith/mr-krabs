@@ -624,19 +624,46 @@ fn ac17_a_review_of_another_file_has_no_sums_to_compare() {
     assert_eq!(staged.get("checks"), Some(&json!([])));
 }
 
-/// What is stored is a file's, so an error never repeats it.
+/// They only inform, so without them the review says that they were not found, and nothing else
+/// changes. What is stored is a file's, so nobody repeats it.
 #[test]
-fn ac27_sums_that_cannot_be_read_are_never_repeated() {
+fn ac27_sums_that_cannot_be_read_never_close_a_review() {
     let mut env = Env::new("bad-sums");
-    let account = env.account("Una", "CLP");
+    let (one, two) = (env.account("Una", "CLP"), env.account("Otra", "CLP"));
     let bytes = statement(PdfLayout::AccountTwo, false).bytes;
     let staged = env
-        .stage(&bytes, &account, json!({ "type": "built_in" }))
+        .stage(&bytes, &one, json!({ "type": "built_in" }))
         .unwrap();
+    let id = &staged["id"];
+    let query = json!({ "query": { "batchId": id, "filter": "all" } });
+    let page = dispatch(&mut env.app, "import_rows", query).unwrap();
+    let skip = json!({ "batchId": id, "rows": { "type": "ids", "ids": [page["items"][0]["id"]] },
+        "patch": { "choice": { "type": "skip" } } });
     let store = Store::open(&env.dir.join("mrkrabs.sqlite")).unwrap();
-    let broken = "UPDATE import_batch_local SET checks_json = '[{\"kind\":\"RESERVADO\"}]'";
-    store.connection().execute(broken, []).unwrap();
-    let error = dispatch(&mut env.app, "import_get", json!({ "id": staged["id"] })).unwrap_err();
-    assert_eq!(error.code, ErrorCode::Internal);
-    assert!(!format!("{error:?}").contains("RESERVADO"));
+    let sum = |kind: &str, date: &str| {
+        format!(r#"[{{"kind":"{kind}","date":{date},"file_minor":1,"read_minor":2}}]"#)
+    };
+    for stored in [
+        // A review of a PDF from before they were kept.
+        None,
+        Some(String::new()),
+        Some("RESERVADO".to_owned()),
+        Some(r#"[{"kind":"billed"}]"#.to_owned()),
+        Some(sum("RESERVADO", "null")),
+        Some(sum("day_balance", "\"RESERVADO\"")),
+        Some(sum("day_balance", "null")),
+    ] {
+        let sql = "UPDATE import_batch_local SET checks_json = ?1";
+        store.connection().execute(sql, [&stored]).unwrap();
+        let read = dispatch(&mut env.app, "import_get", json!({ "id": id })).unwrap();
+        assert_eq!(read.get("checks"), Some(&Value::Null), "{stored:?}");
+        assert!(!read.to_string().contains("RESERVADO"), "{stored:?}");
+        env.call("import_rows_update", skip.clone()).unwrap();
+        for account in [&two, &one] {
+            let moved = json!({ "batchId": id, "accountId": account });
+            let moved = env.call("import_account_set", moved).unwrap();
+            assert_eq!(moved.get("checks"), Some(&Value::Null), "{stored:?}");
+        }
+    }
+    dispatch(&mut env.app, "import_discard", json!({ "id": id })).unwrap();
 }

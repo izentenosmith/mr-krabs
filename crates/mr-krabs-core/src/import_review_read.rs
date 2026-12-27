@@ -192,10 +192,7 @@ impl App {
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no import {id}")))
     }
 
-    /// The file's closing balance beside the app's on the period's last day, with what Commit
-    /// would add; `None` when either is unknown or too large. It informs; it never blocks
-    /// (DEC-503).
-    /// The file's own sums (DEC-548).
+    /// The file's own sums, `None` when a PDF has none to show (DEC-548).
     fn checks(&self, batch: &ImportBatchRow) -> Result<Option<Vec<ImportCheckDto>>, ApiError> {
         let account = match &batch.account_id {
             Some(id) => self.store.account(id)?,
@@ -205,9 +202,17 @@ impl App {
             return Ok(Some(Vec::new()));
         };
         let currency = currency_code(&account.currency_code)?;
-        stored_checks(batch.checks_json.as_deref(), currency)
+        Ok(match &batch.checks_json {
+            Some(json) => stored_checks(json, currency),
+            // Of a PDF, it is from before they were kept.
+            None if batch.extractor == "builtin" => None,
+            None => Some(Vec::new()),
+        })
     }
 
+    /// The file's closing balance beside the app's on the period's last day, with what Commit
+    /// would add; `None` when either is unknown or too large. It informs; it never blocks
+    /// (DEC-503).
     fn closing(
         &self,
         batch: &ImportBatchRow,
