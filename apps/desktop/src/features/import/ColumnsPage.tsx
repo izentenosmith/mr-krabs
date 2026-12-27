@@ -17,7 +17,7 @@ import { fieldMessage } from "@/lib/api-errors";
 
 import { type Errors, type FieldName, missingIn, readRefusal } from "./columnsErrors";
 import {
-  choiceOf, COLUMN_FIELDS, draftOf, fieldsOf, isChanged, letterOf, mappingOf, type ColumnField, type ColumnsForm,
+  choiceOf, COLUMN_FIELDS, draftOf, fieldsOf, isChanged, letterOf, mappingOf, type ColumnField, type ColumnsForm, usedFields,
 } from "./columnsForm";
 import { type Matching, RUNNING_STEP_ID, useRunningImport } from "./ImportProvider";
 import { PreviewPanel } from "./PreviewPanel";
@@ -161,10 +161,9 @@ function MatchColumns({ matching }: { matching: Matching }) {
   );
   const uses = useMemo(() => {
     const byColumn = new Map<number, string[]>();
-    for (const field of COLUMN_FIELDS) {
-      const isUsed = field === "single" ? form.amounts === "one" : field === "debit" || field === "credit" ? form.amounts === "two" : true;
+    for (const field of usedFields(form)) {
       const column = form[field];
-      if (isUsed && column !== null) byColumn.set(column, [...(byColumn.get(column) ?? []), t(`import.columns.${field === "single" ? "amount" : field}`)]);
+      if (column !== null) byColumn.set(column, [...(byColumn.get(column) ?? []), t(`import.columns.${field === "single" ? "amount" : field}`)]);
     }
     return byColumn;
   }, [form, t]);

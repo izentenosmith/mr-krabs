@@ -42,6 +42,12 @@ export interface ColumnsForm {
 export type ColumnField = "date" | "description" | "debit" | "credit" | "single" | "category" | "installment" | "balance";
 export const COLUMN_FIELDS: readonly ColumnField[] = ["date", "description", "debit", "credit", "single", "category", "installment", "balance"];
 
+/** The columns that count now: the amounts' other way keeps its choice, unused. */
+export function usedFields(f: ColumnsForm): ColumnField[] {
+  const unused: readonly ColumnField[] = f.amounts === "two" ? ["single"] : f.amounts === "one" ? ["debit", "credit"] : ["single", "debit", "credit"];
+  return COLUMN_FIELDS.filter((field) => !unused.includes(field));
+}
+
 /** The fields a format fills. */
 export function fieldsOf(m: ColumnMappingDraft): Omit<ColumnsForm, "formatId" | "accountId" | "saveAs" | "name" | "scope"> {
   const amount = m.amount ?? null;

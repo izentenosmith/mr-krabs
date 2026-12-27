@@ -55,7 +55,7 @@ export function ImportPage() {
   const history = useMemo(() => imports.data?.filter((b) => b.status === "committed" || b.status === "reverted") ?? NONE, [imports.data]);
 
   const choose = useRef<HTMLButtonElement>(null);
-  const focusChoose = () => (choose.current ?? undefined)?.focus();
+  const focusChoose = () => choose.current?.focus();
   const { lists, focusRow } = useRowFocus();
   const unfinishedFocus = useFocusAfterRefetch(useIds(unfinished), imports.dataUpdatedAt, focusRow);
   const formatFocus = useFocusAfterRefetch(useIds(formats.data ?? NONE), formats.dataUpdatedAt, focusRow);
