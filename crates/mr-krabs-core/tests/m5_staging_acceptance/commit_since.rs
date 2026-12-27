@@ -31,9 +31,15 @@ impl Env {
 #[test]
 fn c15_a_line_the_user_decided_is_not_recorded_again_from_another_file() {
     let cuota = "Fecha;Detalle;Monto;Cuota\n02/11/2026;REFRIGERADOR;-20.000;02/06\n";
+    let first_cuota = "Fecha;Detalle;Monto;Cuota\n02/11/2026;TELEVISOR;-20.000;01/06\n";
     for (account, csv, choice) in [
         ("checking", KIOSK, json!({ "type": "create" })),
         ("card", cuota, json!({ "type": "installment_rest" })),
+        (
+            "card",
+            first_cuota,
+            json!({ "type": "installment_purchase" }),
+        ),
         (
             "checking",
             KIOSK,
@@ -54,8 +60,8 @@ fn c15_a_line_the_user_decided_is_not_recorded_again_from_another_file() {
         env.record(&first);
         let row = env.row(&second, 2);
         assert_eq!(
-            json!([row["decision"], row["seenBefore"]]),
-            json!(["pending", "imported"]),
+            json!([row["decision"], row["pendingReason"], row["seenBefore"]]),
+            json!(["pending", "choose_match", "imported"]),
             "{kind}"
         );
         assert_eq!(env.get(&second)["canCommit"], false);
@@ -102,6 +108,69 @@ fn c13_both_sides_of_a_transfer_wait_when_one_may_be_recorded() {
         json!([other["decision"], other["pairedRowId"]]),
         json!(["pending", null])
     );
+}
+
+/// The bank's other file words it another way, a day later.
+#[test]
+fn c13_a_line_another_import_recorded_with_other_words_is_asked_about() {
+    let later = "Fecha;Detalle;Monto\n11/11/2026;COMPRA KIOSCO;-5.000\n";
+    let mut env = Env::new("commit-13-words");
+    let first = env.stage_csv("uno.csv", "checking", KIOSK);
+    let second = env.stage_csv("dos.csv", "checking", later);
+    env.change(&first, &[2], new_in(&food()));
+    env.change(&second, &[2], new_in(&food()));
+    env.record(&first);
+    let waits = json!(["pending", "choose_match"]);
+    assert_eq!(decision(&env.row(&second, 2)), waits);
+    env.change(&second, &[2], new_in(&food()));
+    assert_eq!(done(&env.record(&second)), json!([1, 0, 0]));
+}
+
+#[test]
+fn c13_a_match_that_another_row_leaves_is_asked_about() {
+    let mut env = Env::new("commit-13-left");
+    env.category_rule("kiosco");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n10/11/2026;OTRO;-5.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    env.change(&batch, &[3], new_in(&food()));
+    env.spend("checking", "2026-11-10", "Kiosco", 5_000);
+    env.stage_csv("otro.csv", "savings", TWO);
+    let decisions = |env: &mut Env| [2, 3].map(|line| env.row(&batch, line)["decision"].clone());
+    assert_eq!(decisions(&mut env), ["merge", "create"]);
+    env.change(&batch, &[2], new_in(&food()));
+    assert_eq!(decisions(&mut env), ["create", "pending"]);
+}
+
+/// A movement above the titles, in a file that is under review twice.
+#[test]
+fn c15_a_line_set_aside_is_not_recorded_again_either() {
+    let mut env = Env::new("commit-15-aside");
+    let batches = ["uno.csv", "dos.csv"].map(|name| env.stage_csv(name, "checking", KIOSK));
+    // As the reader leaves one: skipped, and never matched.
+    env.sql(
+        "UPDATE import_row SET is_set_aside = 1, decision = 'skip', line_key = NULL;
+         DELETE FROM import_row_candidate;",
+    );
+    env.change(&batches[0], &[2], new_in(&food()));
+    env.record(&batches[0]);
+    env.change(&batches[1], &[2], new_in(&food()));
+    let row = env.row(&batches[1], 2);
+    assert_eq!(
+        json!([row["decision"], row["seenBefore"]]),
+        json!(["pending", "imported"])
+    );
+}
+
+#[test]
+fn c15_a_line_already_imported_is_recorded_when_the_user_says_so() {
+    let mut env = Env::new("commit-15-again");
+    let first = env.stage_csv("uno.csv", "checking", KIOSK);
+    env.change(&first, &[2], new_in(&food()));
+    env.record(&first);
+    let second = env.stage_csv("dos.csv", "checking", KIOSK);
+    assert_eq!(env.row(&second, 2)["decision"], "skip");
+    env.change(&second, &[2], new_in(&food()));
+    assert_eq!(done(&env.record(&second)), json!([1, 0, 0]));
 }
 
 #[test]
@@ -161,7 +230,6 @@ fn c14_a_transfer_to_an_archived_account_waits_until_it_is_back() {
     env.change(&from, &[3], json!({ "memo": "verduras" }));
     assert_eq!(decision(&env.row(&from, 2)), waits);
     env.ok("account_unarchive", savings);
-    env.change(&from, &[3], json!({ "memo": "frutas" }));
     assert_eq!(env.row(&from, 2)["decision"], "transfer");
     env.record(&from);
 }
@@ -184,6 +252,130 @@ fn c14_the_category_of_an_item_or_of_the_interest_archived_goes_back() {
     env.change(&batch, &[2], json!({ "interestCategoryId": pharmacy() }));
     archive(&mut env, &pharmacy());
     assert_eq!(env.sent_back(&batch), [2]);
+}
+
+// ───────────────────────────── what a row took from its item (N-549, N-550) ─────────────────────────────
+
+const RENT: &str = "Fecha;Detalle;Monto\n05/11/2026;ARRIENDO;-400.000\n";
+
+/// A review with a row that pays a shared bill, and the bill.
+fn paying(env: &mut Env) -> (Value, Value) {
+    env.own("mine", "checking", "shared_full");
+    let split = env.household();
+    let item = env.bill("mine", &split);
+    (env.stage_csv("nov.csv", "mine", RENT), item)
+}
+/// The bill with another category, and no longer shared.
+fn change_item(env: &mut Env, item: &Value) {
+    let input = json!({ "id": item["id"], "name": "Arriendo", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["mine"],
+            "categoryId": food() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-11-05", "split": null,
+        "amount": { "mode": "exact", "amount": clp(400_000) } });
+    env.ok("recurring_upsert", json!({ "input": input }));
+}
+/// Its category, how many share it, and whether it pays an item.
+fn taken(row: &Value) -> Value {
+    let parts = row["split"]["parts"].as_array().map(Vec::len);
+    json!([row["categoryId"], parts, row["recurringRuleId"].is_string()])
+}
+
+#[test]
+fn c10_what_a_row_took_from_its_item_is_what_is_recorded() {
+    for is_matched_again in [false, true] {
+        let mut env = Env::new(&format!("commit-10-taken-{is_matched_again}"));
+        let (batch, item) = paying(&mut env);
+        let shown = json!([housing(), 2, true]);
+        assert_eq!(taken(&env.row(&batch, 2)), shown);
+        change_item(&mut env, &item);
+        if is_matched_again {
+            env.stage_csv("otro.csv", "savings", KIOSK);
+        }
+        assert_eq!(taken(&env.row(&batch, 2)), shown);
+        assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]));
+        let tx = env.tx_at(&batch, 2);
+        assert_eq!(
+            json!([
+                tx["categoryId"],
+                array(&tx["split"]["shares"]).len(),
+                tx["recurringRuleId"]
+            ]),
+            json!([housing(), 2, item["id"]])
+        );
+        let kept = "SELECT id FROM import_row WHERE item_json IS NOT NULL";
+        assert_eq!(env.lines(kept), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn c10_a_row_takes_its_item_again_when_it_starts_again_or_pays_it_anew() {
+    let now = json!([food(), null, true]);
+    let mut env = Env::new("commit-10-corrected");
+    let (other, item) = paying(&mut env);
+    env.ok("import_discard", json!({ "id": other["id"] }));
+    let csv = KIOSK.to_owned() + "ayer;ARRIENDO;-400.000\n12/11/2026;FERIA;-7.000\n";
+    let batch = env.stage_csv("dic.csv", "mine", &csv);
+    env.change(&batch, &[3], json!({ "date": "2026-11-05" }));
+    assert_eq!(taken(&env.row(&batch, 3))[0], json!(housing()));
+    change_item(&mut env, &item);
+    env.change(&batch, &[3], json!({ "date": "2026-11-06" }));
+    assert_eq!(taken(&env.row(&batch, 3)), now);
+
+    let mut env = Env::new("commit-10-anew");
+    let (batch, item) = paying(&mut env);
+    change_item(&mut env, &item);
+    env.choose(&batch, 2, json!({ "type": "skip" }));
+    env.choose(&batch, 2, json!({ "type": "restore" }));
+    assert_eq!(taken(&env.row(&batch, 2)), now);
+
+    // One of a review from before this was kept.
+    let mut env = Env::new("commit-10-none");
+    let (batch, item) = paying(&mut env);
+    env.sql("UPDATE import_row SET item_json = NULL");
+    change_item(&mut env, &item);
+    assert_eq!(taken(&env.row(&batch, 2)), now);
+    env.record(&batch);
+    assert_eq!(env.tx_at(&batch, 2)["categoryId"], json!(food()));
+}
+
+#[test]
+fn c14_the_archived_category_of_an_item_is_not_replaced_by_a_rules() {
+    let mut env = Env::new("commit-14-rule");
+    env.category_rule("arriendo");
+    let (batch, _) = paying(&mut env);
+    archive(&mut env, &housing());
+    let row = env.row(&batch, 2);
+    assert_eq!(decision(&row), json!(["pending", "category_missing"]));
+    assert_eq!(row["categoryId"], Value::Null);
+    assert_eq!(env.sent_back(&batch), [2]);
+}
+
+#[test]
+fn c14_a_split_goes_back_when_the_account_is_nobodys_now() {
+    for is_item in [true, false] {
+        let mut env = Env::new(&format!("commit-14-owner-{is_item}"));
+        let batch = if is_item {
+            paying(&mut env).0
+        } else {
+            env.own("mine", "checking", "shared_full");
+            let split = env.household();
+            let batch = env.stage_csv("nov.csv", "mine", KIOSK);
+            env.change(&batch, &[2], new_in(&food()));
+            env.share(&batch, &[2], &split);
+            batch
+        };
+        let input = json!({ "name": "mine", "kind": "checking", "currency": "CLP",
+                            "scope": "household", "visibility": "shared_full" });
+        let input = json!({ "id": env.accounts["mine"], "input": input });
+        env.ok("account_update", input);
+        assert_eq!(env.sent_back(&batch), [2], "{is_item}");
+        // The user sees it without a split, and may record it so.
+        assert_eq!(env.row(&batch, 2)["split"], Value::Null);
+        env.change(&batch, &[2], new_in(&food()));
+        assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]), "{is_item}");
+        assert_eq!(env.tx_at(&batch, 2)["split"], Value::Null);
+    }
 }
 
 // ───────────────────────────── what is written ─────────────────────────────
@@ -256,6 +448,8 @@ fn c10_a_refund_pays_no_item() {
         json!(["refund", null])
     );
     assert_eq!(env.item(&item["id"]), item);
+    let kept = "SELECT id FROM import_row WHERE recurring_rule_id IS NOT NULL";
+    assert_eq!(env.lines(kept), Vec::<String>::new());
 }
 
 #[test]
@@ -470,6 +664,14 @@ fn c22_what_a_friend_owes_makes_the_record_private() {
 
 #[test]
 fn c22_a_conversion_from_a_private_account_is_private() {
+    // One shared in summary: what it writes is the household's, but not the file's name.
+    let mut env = Env::new("commit-22-convert-summary");
+    env.own("summary", "checking", "shared_summary");
+    let (_, batch) = conversion(&mut env, "summary");
+    env.record(&batch);
+    let label = "SELECT visibility FROM change_log WHERE entity = 'import_batch'";
+    assert_eq!(env.lines(label), ["private"]);
+
     let mut env = Env::new("commit-22-convert");
     env.own("hidden", "checking", "private");
     let entry = env.spend("checking", "2026-11-10", "A mi cuenta", 5_000);

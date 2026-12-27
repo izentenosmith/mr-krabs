@@ -112,7 +112,19 @@ impl App {
         self.store.write(|w| {
             self.match_reviews(w, None)?;
             let candidates = self.candidates_of(&review.rows)?;
+            let shown = show_all(&review.rows, &review.context)?;
+            let no_split = shown.iter().filter(|s| s.has_lost_split);
+            let no_split: HashSet<&str> = no_split.map(|s| s.row.id.as_str()).collect();
             for row in self.store.import_rows_of(row_ids)? {
+                // The user sees it unshared, and decides again.
+                if no_split.contains(row.id.as_str()) {
+                    w.set_import_row_shares(&row.id, &[])?;
+                    w.update_import_row(&ImportRowRow {
+                        share_mode: None,
+                        is_share_edited: true,
+                        ..row.clone()
+                    })?;
+                }
                 let outcome = back_to_the_user(&row, of_row(&candidates, &row.id));
                 w.update_import_outcome(&row.id, &outcome)?;
             }
@@ -484,6 +496,7 @@ fn changed_since(
 ) -> Vec<String> {
     let changed = before.iter().zip(rows).filter(|(old, row)| {
         row.decision == ImportDecision::Pending
+            || row.has_lost_split
             || !is_same_choice(&old.outcome, &row.row.outcome)
             || !still_holds(row, of_row(shown, &old.id), of_row(now, &old.id))
     });

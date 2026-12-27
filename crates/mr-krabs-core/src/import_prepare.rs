@@ -108,6 +108,7 @@ impl Preparer {
         row.first_due_month = None;
         (row.cash_price_minor, row.interest_category_id) = (None, None);
         (row.share_mode, row.is_share_edited) = (None, false);
+        row.item_json = None;
         (row.category_source, row.memo, row.status) = (None, None, None);
         let fresh = row.clone();
         self.refresh(row, &fresh)

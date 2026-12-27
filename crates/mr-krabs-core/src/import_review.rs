@@ -21,6 +21,7 @@ use crate::import_prepare::{Preparer, is_left_out, undecided};
 use crate::import_read::open_import_file;
 use crate::import_split::split_json;
 use crate::imports::{built_in, issue_dto};
+use crate::recurring::ItemTaken;
 use crate::support::{check_id, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
@@ -218,6 +219,7 @@ impl App {
             run.step(ImportStep::Preparing, u32::try_from(matches.len()).ok())?;
         }
         let mut is_freeing = false;
+        let mut paying = Vec::new();
         for (done, m) in (0..).zip(matches) {
             if let Some(run) = run {
                 run.advance(done)?;
@@ -258,16 +260,43 @@ impl App {
             if new != row.outcome {
                 w.update_import_outcome(&m.row_id, &new)?;
             }
+            let taken = ItemTaken::from_json(row.item_json.as_deref())?;
+            match new.recurring_rule_id {
+                // What it took stays, whatever the item is now (N-549).
+                Some(id) if taken.is_none_or(|t| t.rule_id != id) => paying.push((m.row_id, id)),
+                None if row.item_json.is_some() => w.set_import_row_item(&m.row_id, None)?,
+                _ => {}
+            }
         }
+        self.take_items(w, &paying)?;
         if is_freeing {
             w.release_import_pairs()?;
+        }
+        Ok(())
+    }
+
+    /// Keeps for each row what the item it starts to pay has now (N-549).
+    fn take_items(&self, w: &Write<'_>, paying: &[(String, String)]) -> Result<(), ApiError> {
+        let items = self.item_facts(&paying.iter().map(|(_, id)| id.as_str()).collect())?;
+        for (row_id, id) in paying {
+            let Some(item) = items.get(id) else {
+                continue;
+            };
+            let taken = serde_json::to_string(&ItemTaken {
+                rule_id: id.clone(),
+                category_id: item.category_id.clone(),
+                split: item.split.clone(),
+            });
+            let taken = taken.map_err(ApiError::internal)?;
+            w.set_import_row_item(row_id, Some(&taken))?;
         }
         Ok(())
     }
 }
 
 /// Whether a line that would be a new transaction may have been recorded meanwhile, by hand or by
-/// another import, and nobody has been asked about it (X-506). A line that was edited starts again.
+/// another import, and nobody has been asked about it (X-506). One that another row of a review has
+/// is no news until that row leaves it.
 fn is_news(
     old: &ImportOutcome,
     new: &ImportOutcome,
@@ -284,20 +313,23 @@ fn is_news(
         ];
         new.iter().any(|d| wire(*d) == o.decision)
     };
-    if old.line_key != new.line_key || !is_new(old) || !is_new(new) {
+    if !is_new(old) || !is_new(new) {
         return false;
     }
     let imported = Some(wire(ImportSeenBefore::Imported));
-    if new.seen_before == imported && old.seen_before != imported {
+    let was_imported = old.seen_before == imported;
+    if new.seen_before == imported && !was_imported {
         return true;
     }
+    // The user who brings back a line already imported knows about that import's.
+    let may_be = |c: &&ImportCandidateRow| {
+        c.taken_by_row_id.is_none() && !(was_imported && c.is_used_by_earlier)
+    };
     let recorded = |c: &ImportCandidateRow| c.entry_id.clone().or(c.installment_id.clone());
-    let known: HashSet<String> = known.iter().filter_map(recorded).collect();
-    let mut free = candidates
-        .iter()
-        .filter(|c| is_free(c))
-        .filter_map(recorded);
-    free.any(|id| !known.contains(&id))
+    let known = known.iter().filter(may_be).filter_map(recorded);
+    let known: HashSet<String> = known.collect();
+    let mut found = candidates.iter().filter(may_be).filter_map(recorded);
+    found.any(|id| !known.contains(&id))
 }
 
 pub(crate) fn is_free(c: &ImportCandidateRow) -> bool {
@@ -309,9 +341,9 @@ pub(crate) fn back_to_the_user(
     row: &ImportRowRow,
     candidates: &[ImportCandidateRow],
 ) -> ImportOutcome {
-    let has_match = candidates
-        .iter()
-        .any(|c| is_free(c) && (c.entry_id.is_some() || c.installment_id.is_some()));
+    let has_match = candidates.iter().any(|c| {
+        c.taken_by_row_id.is_none() && (c.entry_id.is_some() || c.installment_id.is_some())
+    });
     let is_transfer = row.outcome.decision == wire(ImportDecision::Transfer);
     let reason = match (has_match, is_transfer) {
         (true, _) => Some(ImportPendingReason::ChooseMatch),
@@ -496,6 +528,7 @@ fn staged_row(
         interest_category_id: None,
         share_mode: None,
         is_share_edited: false,
+        item_json: None,
         issues_json: serde_json::to_string(&issues).map_err(ApiError::internal)?,
         is_set_aside: line.is_skipped,
         outcome: undecided(ImportDecision::Pending),

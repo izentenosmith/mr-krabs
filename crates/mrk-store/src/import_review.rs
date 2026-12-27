@@ -75,6 +75,8 @@ pub struct ImportRowRow {
     pub share_mode: Option<String>,
     /// The user set the split, or removed it when there is no `share_mode`.
     pub is_share_edited: bool,
+    /// What it took from the recurring item it pays (N-549).
+    pub item_json: Option<String>,
     pub issues_json: String,
     /// The reader took it for no movement (DEC-519): it isn't matched unless the user decides so.
     pub is_set_aside: bool,
@@ -180,7 +182,7 @@ const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
                         decision, pending_reason, decided_by, matched_entry_id, \
                         transfer_account_id, paired_row_id, installment_id, recurring_rule_id, \
                         first_due_month, edited_description, is_flipped, cash_price_minor, \
-                        interest_category_id, share_mode, is_share_edited";
+                        interest_category_id, share_mode, is_share_edited, item_json";
 
 /// Leaves undecided a row that lost the other side of its transfer. A line that the app would
 /// leave out keeps being the user's, who brought it back (F19). Each use says which others wait
@@ -214,6 +216,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
         interest_category_id: r.get(31)?,
         share_mode: r.get(32)?,
         is_share_edited: r.get(33)?,
+        item_json: r.get(34)?,
         issues_json: r.get(15)?,
         is_set_aside: r.get(16)?,
         outcome: ImportOutcome {
@@ -443,7 +446,7 @@ impl Write<'_> {
                      edited_description = ?5, first_due_month = ?6, cash_price_minor = ?7, \
                      share_mode = ?8, is_share_edited = ?9, txn_date = ?10, amount_minor = ?11, \
                      is_flipped = ?12, installment_no = ?13, installment_total = ?14, \
-                     issues_json = ?15 WHERE id = ?1",
+                     issues_json = ?15, item_json = ?16 WHERE id = ?1",
             )?
             .execute(params![
                 r.id,
@@ -460,7 +463,8 @@ impl Write<'_> {
                 r.is_flipped,
                 r.installment_no,
                 r.installment_total,
-                r.issues_json
+                r.issues_json,
+                r.item_json
             ])?;
         // Apart, for the reason in `update_import_outcome`.
         self.tx()
@@ -476,6 +480,14 @@ impl Write<'_> {
                 r.interest_category_id
             ])?;
         self.update_import_outcome(&r.id, &r.outcome)
+    }
+
+    /// Local-only: not logged.
+    pub fn set_import_row_item(&self, row_id: &str, item_json: Option<&str>) -> Result<()> {
+        self.tx()
+            .prepare_cached("UPDATE import_row SET item_json = ?2 WHERE id = ?1")?
+            .execute(params![row_id, item_json])?;
+        Ok(())
     }
 
     /// Puts `parts` in the place of the row's. Local-only: not logged.

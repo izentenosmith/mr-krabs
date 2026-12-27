@@ -84,7 +84,7 @@ impl Write<'_> {
         for sql in [
             "UPDATE import_row SET raw_json = NULL, source_category = NULL, description = NULL, \
                  edited_description = NULL, memo = NULL, amount_minor = NULL, \
-                 cash_price_minor = NULL, issues_json = '[]' WHERE batch_id = ?1"
+                 cash_price_minor = NULL, item_json = NULL, issues_json = '[]' WHERE batch_id = ?1"
                 .to_owned(),
             format!("DELETE FROM import_row_candidate WHERE row_id IN {ROWS}"),
             "DELETE FROM import_name WHERE batch_id = ?1".to_owned(),

@@ -21,7 +21,7 @@ use crate::api::{
 use crate::import_edit::OpenReview;
 use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
 use crate::import_split::{is_card, stored_split};
-use crate::recurring::ItemFacts;
+use crate::recurring::{ItemFacts, ItemTaken};
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
 use crate::{ApiError, App, ErrorCode};
@@ -33,7 +33,7 @@ const LIMIT_MAX: u32 = 500;
 pub(crate) struct Shown<'a> {
     pub row: &'a ImportRowRow,
     /// Of the live item it pays.
-    item: Option<&'a ItemFacts>,
+    item: Option<&'a ItemTaken>,
     pub category_id: Option<&'a str>,
     pub category_source: Option<CategorySource>,
     pub decision: ImportDecision,
@@ -46,6 +46,8 @@ pub(crate) struct Shown<'a> {
     /// A new expense from a personal account.
     can_share: bool,
     pub split: Option<&'a SplitInput>,
+    /// It has a split, and its account is nobody's now.
+    pub has_lost_split: bool,
     /// A credit in an expense category, which pays no item.
     pub is_refund: bool,
 }
@@ -54,8 +56,8 @@ type Items = HashMap<String, ItemFacts>;
 
 /// What the rows of a review need to be shown, besides themselves.
 pub(crate) struct Context {
-    /// The recurring items they pay.
-    items: Items,
+    /// What each row took from the item it pays.
+    items: HashMap<String, ItemTaken>,
     pub is_card: bool,
     /// The first month of a purchase can be worked out from the card's days.
     pub has_card_days: bool,
@@ -71,20 +73,45 @@ pub(crate) struct Context {
     pub categories: Option<Categories>,
 }
 
+/// What each row took from the item it pays, while the item is there. One that hasn't been matched
+/// since this is kept shows the item's.
+fn taken_items(
+    rows: &[ImportRowRow],
+    items: Items,
+) -> Result<HashMap<String, ItemTaken>, ApiError> {
+    let mut out = HashMap::new();
+    for row in rows {
+        let paid = row.outcome.recurring_rule_id.as_ref();
+        let Some((id, item)) = paid.and_then(|id| items.get_key_value(id)) else {
+            continue;
+        };
+        let taken = ItemTaken::from_json(row.item_json.as_deref())?;
+        let taken = taken.filter(|t| t.rule_id == *id);
+        let taken = taken.unwrap_or_else(|| ItemTaken {
+            rule_id: id.clone(),
+            category_id: item.category_id.clone(),
+            split: item.split.clone(),
+        });
+        out.insert(row.id.clone(), taken);
+    }
+    Ok(out)
+}
+
 fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
     use ImportDecision as D;
     let source: Option<CategorySource> =
         row.category_source.as_deref().map(from_wire).transpose()?;
     let paid = row.outcome.recurring_rule_id.as_ref();
-    let item = paid.and_then(|id| context.items.get(id));
+    let item = paid.and_then(|_| context.items.get(&row.id));
     let open = context.categories.as_ref();
     let is_usable = |id: &&str| open.is_none_or(|c| c.refusal(id).is_none());
     let items = item.and_then(|i| i.category_id.as_deref());
     let own = row.category_id.as_deref().filter(is_usable);
     // The item's, unless the user chose another. What was committed keeps the one it had.
     let items = items.filter(|_| open.is_some());
-    let (category_id, category_source) = match items.filter(is_usable) {
-        Some(id) if source != Some(CategorySource::User) => (Some(id), None),
+    let (category_id, category_source) = match items {
+        // One that is gone is missing: another one isn't what the user saw.
+        Some(id) if source != Some(CategorySource::User) => (Some(id).filter(is_usable), None),
         _ => (own, source.filter(|_| own.is_some())),
     };
     let is_income = category_id.and_then(|id| open?.is_income(id));
@@ -122,6 +149,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
             arrived.filter(|_| row.share_mode.is_some())
         }),
     };
+    let has_lost_split = split.is_some() && is_new && is_expense && !context.has_payer;
     // Kept aside while the row can't use it.
     let split = split.filter(|_| can_share || open.is_none());
     Ok(Shown {
@@ -137,6 +165,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         purchase,
         can_share,
         split,
+        has_lost_split,
         is_refund,
     })
 }
@@ -340,7 +369,7 @@ impl App {
             arrived: stored_split(batch.arrived_split_json.as_deref())?,
             has_payer: payer.transpose()?.flatten().is_some(),
             splits: self.row_splits(&batch.id, rows)?,
-            items: self.item_facts(&ids.collect())?,
+            items: taken_items(rows, self.item_facts(&ids.collect())?)?,
             has_card_days: days.flatten().is_some(),
             categories: match batch.status == wire(ImportStatus::Staged) {
                 true => Some(self.categories()?),

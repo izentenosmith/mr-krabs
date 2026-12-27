@@ -66,6 +66,23 @@ pub(crate) struct Payment {
     pub is_item_readable: bool,
 }
 
+/// What a row under review took from the recurring item it pays, when it started to (N-549).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemTaken {
+    pub rule_id: String,
+    pub category_id: Option<String>,
+    pub split: Option<SplitInput>,
+}
+
+impl ItemTaken {
+    pub(crate) fn from_json(json: Option<&str>) -> Result<Option<Self>, ApiError> {
+        let taken = json.map(serde_json::from_str).transpose();
+        // serde's message quotes what is stored.
+        taken.map_err(|_| ApiError::internal("what a row took from its item can't be read"))
+    }
+}
+
 /// What a line that pays a recurring item takes from it, and how the item is shown.
 pub(crate) struct ItemFacts {
     pub name: String,

@@ -524,6 +524,8 @@ impl Editor<'_> {
         // One that the user removed stays removed.
         row.is_share_edited &= row.share_mode.is_none();
         row.share_mode = None;
+        // It takes its item's again.
+        row.item_json = None;
 
         self.set_entered(row);
         let mut dropped = Vec::new();
