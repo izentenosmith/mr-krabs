@@ -68,6 +68,7 @@ sequenceDiagram
 - `hlc: u64 = (physical_ms << 16) | counter` with `device_id` as final tiebreaker → total order `(hlc, device_id)`.
 - Send/local event: `l' = max(l, now_ms)`; counter increments if `l'` unchanged.
 - Receive: `l' = max(l, remote.l, now_ms)`, counter per HLC rules.
+- A full counter goes on in the next millisecond, so stamps may run slightly ahead of the clock ([ADR-0005](adr/0005-hlc-per-field-lww.md), amended).
 - Reject remote HLCs more than 24 h in the future (clock-skew guard); surface a warning.
 
 ## Change log
