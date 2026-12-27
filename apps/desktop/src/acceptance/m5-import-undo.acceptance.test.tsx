@@ -124,7 +124,7 @@ describe("C33: undoing", () => {
     await act(async () => report(step({ step: "undoing", cancellable: false })));
     await dialogGone();
     await screen.findByRole("progressbar", { name: "Deshaciendo…" });
-    expect(screen.queryByText("cartola-nov.csv")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deshacer la importación de cartola-nov.csv" })).not.toBeInTheDocument();
     await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
     await act(async () => {
       late.resolve();

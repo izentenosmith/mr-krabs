@@ -174,7 +174,7 @@ describe("C16: Formatos guardados", () => {
     const warningOf = async (name: string) => {
       await choose(name, EDIT);
       const d = await inDialog("Cambiar formato");
-      expect(d.queryByRole("status")).not.toBeInTheDocument();
+      expect(d.getByRole("status")).toBeEmptyDOMElement();
       fireEvent.click(d.getByRole("radio", { name: "Hogar" }));
       return d;
     };
@@ -194,7 +194,7 @@ describe("C16: Formatos guardados", () => {
     );
     await close(d);
     d = await warningOf("Sin nada");
-    expect(d.queryByRole("status")).not.toBeInTheDocument();
+    expect(d.getByRole("status")).toBeEmptyDOMElement();
     await close(d);
     d = await warningOf("Privado");
     expect(await d.findByRole("status")).toHaveTextContent(PRIVATE);

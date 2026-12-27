@@ -1,0 +1,221 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { Inbox } from "lucide-react";
+import { toast } from "sonner";
+import { api, ApiError, type AccountDto, type ImportBatchDto, type ImportProfileDto, type ImportProfileSaveInput } from "@mr-krabs/api-client";
+
+import { FormError } from "@/components/form/FormError";
+import { focusPageTitle, PageTitle } from "@/components/PageTitle";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
+import { LockedButton } from "@/features/recurring/LockedButton";
+import { profilesQuery, useRuleData } from "@/features/rules/queries";
+import { useRowFocus } from "@/features/rules/RowList";
+import { SectionCard } from "@/features/rules/SectionCard";
+import { StateBlock } from "@/features/transactions/StateBlock";
+import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
+
+import { EditFormatDialog } from "./EditFormatDialog";
+import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
+import { FormatList, HistoryList, UnfinishedList } from "./lists";
+import { ProgressBlock, StepAnnouncer } from "./ProgressBlock";
+import { importsQuery, refreshImports } from "./queries";
+import { refusalKey } from "./refusal";
+
+type OpenDialog = { type: "discard"; batch: ImportBatchDto } | { type: "edit" | "delete"; format: ImportProfileDto };
+
+const NONE: never[] = [];
+
+/** pages/importar.md "Importar": unfinished reviews, past imports, saved formats, and a new file. */
+export function ImportPage() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const running = useRunningImport();
+  const { watch, matching, isRunning, refusal } = running;
+  const lock = useLockedWhileRunning();
+  const imports = useQuery(importsQuery);
+  const formats = useQuery(profilesQuery);
+  const { accounts } = useRuleData();
+  const accountOf = useMemo(() => {
+    const byId = new Map(accounts.map((a): [string, AccountDto] => [a.id, a]));
+    return (id: string | null) => (id === null ? undefined : byId.get(id));
+  }, [accounts]);
+
+  useEffect(watch, [watch]);
+  // A step left while the user was elsewhere, or the one a file just read needs.
+  const hasStep = !!matching && !matching.wasOpened && !isRunning;
+  useEffect(() => {
+    if (hasStep) void navigate({ to: "/import/columns" });
+  }, [hasStep, navigate]);
+
+  const unfinished = useMemo(() => imports.data?.filter((b) => b.status === "staged") ?? NONE, [imports.data]);
+  const history = useMemo(() => imports.data?.filter((b) => b.status === "committed" || b.status === "reverted") ?? NONE, [imports.data]);
+
+  const choose = useRef<HTMLButtonElement>(null);
+  const focusChoose = () => (choose.current ?? undefined)?.focus();
+  const { lists, focusRow } = useRowFocus();
+  const unfinishedFocus = useFocusAfterRefetch(useIds(unfinished), imports.dataUpdatedAt, focusRow);
+  const formatFocus = useFocusAfterRefetch(useIds(formats.data ?? NONE), formats.dataUpdatedAt, focusRow);
+  // Only a committed row has a control: an undone one can't take focus.
+  const undoable = useIds(useMemo(() => history.filter((b) => b.status === "committed"), [history]));
+  const undoFocus = useFocusAfterRefetch(undoable, imports.dataUpdatedAt, (id) => undoable.includes(id) && focusRow(id));
+
+  useEffect(() => {
+    if (refusal) focusChoose();
+  }, [refusal]);
+
+  const picking = useRef(false);
+  const pickFile = async () => {
+    if (picking.current) return;
+    picking.current = true;
+    try {
+      const path = await api.dialog.openFile({ filters: [{ name: t("import.fileFilter"), extensions: ["csv", "txt", "xlsx", "xls"] }] });
+      if (path) void running.read(path);
+    } catch (raw) {
+      running.refuse(ApiError.from(raw));
+    } finally {
+      picking.current = false;
+    }
+  };
+
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const focusOf = (d: OpenDialog) => (d.type === "discard" ? unfinishedFocus : formatFocus);
+  const open = (next: OpenDialog, opener: HTMLElement) => {
+    focusOf(next).opened(opener);
+    setDialog(next);
+  };
+  const close = () => {
+    if (dialog) focusOf(dialog).closed();
+    setDialog(null);
+  };
+  /** After a write: focus rests on the opener until the list shows the result (R6). */
+  const finish = (id: string) => {
+    if (dialog) focusOf(dialog).arm(id, focusChoose);
+    close();
+    void refreshImports(qc);
+  };
+  /** A write about something that is already gone ends as if it had been done, and says so. */
+  const write = async (id: string, call: () => Promise<unknown>, gone: string) => {
+    try {
+      await call();
+    } catch (raw) {
+      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
+      toast.error(gone);
+    }
+    finish(id);
+  };
+
+  const undo = (batch: ImportBatchDto, opener: HTMLElement) => {
+    undoFocus.opened(opener);
+    running.openUndo(batch, {
+      onAccepted: () =>
+        // After the dialog unmounts; the row that opened it gave its place to the progress.
+        setTimeout(() => {
+          focusPageTitle();
+          undoFocus.opened();
+        }, 0),
+      onDone: () => undoFocus.arm(batch.id, focusChoose),
+    });
+  };
+
+  const isEmpty = imports.data !== undefined && unfinished.length === 0 && history.length === 0;
+  const isFormatShown = formats.data === undefined || formats.data.length > 0;
+  return (
+    <section className="flex flex-col gap-4">
+      <header className="flex min-h-11 flex-wrap items-center gap-3">
+        <PageTitle takeLostFocus>{t("import.title")}</PageTitle>
+        <div className="ml-auto flex items-center gap-3">
+          <Button asChild variant="outline">
+            <Link to="/rules">{t("import.rules")}</Link>
+          </Button>
+          <LockedButton ref={choose} {...lock} onClick={() => void pickFile()}>
+            {t("import.choose")}
+          </LockedButton>
+        </div>
+      </header>
+      <StepAnnouncer step={running.shown?.step} />
+      <FormError code={refusal?.code} messageKey={refusal ? refusalKey(refusal) : undefined} />
+      {running.shown ? (
+        <ProgressBlock progress={running.shown} fileName={running.shown.fileName} onCancel={running.cancel} />
+      ) : (
+        <>
+          {isEmpty && <StateBlock icon={Inbox} title={t("import.unconfirmed.empty")} />}
+          {unfinished.length > 0 && (
+            <ListSection title={t("import.unfinished")} query={imports}>
+              <UnfinishedList
+                batches={unfinished}
+                lists={lists}
+                accountOf={accountOf}
+                onDiscard={(batch, opener) => open({ type: "discard", batch }, opener)}
+              />
+            </ListSection>
+          )}
+          {(imports.data === undefined || history.length > 0) && (
+            <ListSection title={t("import.history")} query={imports}>
+              <HistoryList batches={history} lists={lists} accountOf={accountOf} onUndo={undo} />
+            </ListSection>
+          )}
+          {isFormatShown && (
+            <ListSection title={t("import.formats.title")} query={formats}>
+              <FormatList
+                formats={formats.data ?? NONE}
+                lists={lists}
+                onEdit={(format, opener) => open({ type: "edit", format }, opener)}
+                onDelete={(format, opener) => open({ type: "delete", format }, opener)}
+              />
+            </ListSection>
+          )}
+        </>
+      )}
+      {dialog?.type === "discard" && (
+        <ConfirmDialog
+          title={t("import.discard.title")}
+          body={t("import.discard.body")}
+          cancelLabel={t("import.cancel")}
+          submitLabel={t("import.discard.submit")}
+          destructive
+          onCancel={close}
+          onCloseAutoFocus={unfinishedFocus.onCloseAutoFocus}
+          onConfirm={() => write(dialog.batch.id, () => api.import.discard(dialog.batch.id), t("import.gone"))}
+        />
+      )}
+      {dialog?.type === "delete" && (
+        <ConfirmDialog
+          title={t("import.formats.deleteTitle", { name: dialog.format.name })}
+          body={t("import.formats.deleteBody")}
+          cancelLabel={t("import.cancel")}
+          submitLabel={t("import.formats.deleteSubmit")}
+          destructive
+          onCancel={close}
+          onCloseAutoFocus={formatFocus.onCloseAutoFocus}
+          onConfirm={() => write(dialog.format.id, () => api.importProfile.delete(dialog.format.id), t("import.unconfirmed.formatGone"))}
+        />
+      )}
+      {dialog?.type === "edit" && (
+        <EditFormatDialog
+          format={dialog.format}
+          account={accountOf(dialog.format.lastAccountId)}
+          onCancel={close}
+          onSave={(input: ImportProfileSaveInput) =>
+            write(dialog.format.id, () => api.importProfile.save(input), t("import.unconfirmed.formatGone"))
+          }
+        />
+      )}
+    </section>
+  );
+}
+
+/** Ids that keep their identity while the list does. */
+const useIds = (items: readonly { id: string }[]) => useMemo(() => items.map((i) => i.id), [items]);
+
+function ListSection({ title, query, children }: { title: string; query: UseQueryResult; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-base font-semibold">{title}</h3>
+      <SectionCard queries={[query]}>{() => children}</SectionCard>
+    </section>
+  );
+}

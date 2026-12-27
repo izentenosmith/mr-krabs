@@ -63,7 +63,7 @@ export function pick(el: HTMLSelectElement, label: string) {
   if (!option) throw new Error(`no option ${label}`);
   fireEvent.change(el, { target: { value: option.value } });
 }
-export const radio = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
+export const radio = (name: string) => within(screen.queryByRole("dialog") ?? screen.getByRole("main")).getByRole<HTMLInputElement>("radio", { name });
 
 /** The three choices Rust never makes: the amounts' columns and the account. */
 export function fillRequired(account = "Visa Hogar") {

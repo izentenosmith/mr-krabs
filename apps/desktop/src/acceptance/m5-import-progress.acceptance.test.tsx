@@ -158,7 +158,8 @@ describe("C10: leaving an import running", () => {
   it("ended elsewhere with a review ready, says so and Abrir opens it", async () => {
     const { at, late } = await reading();
     go("Categorías");
-    const elsewhere = await title("Categorías");
+    await title("Categorías");
+    const elsewhere = screen.getByRole("link", { name: "Transacciones" });
     act(() => elsewhere.focus());
     await act(async () => late.resolve(detected({ profiles: [profile("p-1", "Banco Prueba")] })));
     expect(await screen.findByText("Revisión lista: cartola-dic.csv")).toBeInTheDocument();

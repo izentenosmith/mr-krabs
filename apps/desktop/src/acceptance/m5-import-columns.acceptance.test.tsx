@@ -123,8 +123,8 @@ describe("C21: the preview", () => {
     await openColumns();
     const region = await preview();
     for (const { line, cells } of lines) {
-      const row = within(region).getByText(cells[0]!, { selector: line === 8 ? "tr *" : "*" }).closest("tr")!;
-      expect(row).toHaveTextContent(new RegExp(`^${line}(?!\\d)`));
+      const row = within(region).getByText(cells[line === 8 ? 1 : 0]!).closest("tr")!;
+      expect(row.cells[0]).toHaveTextContent(new RegExp(`^${line}(?!\\d)`));
       if (line === 8) expect(row).toHaveTextContent(UNCONFIRMED.titles);
     }
     const under = (column: string) =>
