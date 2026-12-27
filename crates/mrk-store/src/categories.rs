@@ -98,6 +98,10 @@ pub struct CategoryMergeWrite {
     pub clear_suggestions: Vec<String>,
 }
 
+/// The category an import row took from its recurring item. SQLite fails the whole statement on
+/// malformed JSON, and one damaged row must not stop every category change.
+const ITEM_CATEGORY: &str = "CASE WHEN json_valid(item_json) THEN item_json ->> '$.categoryId' END";
+
 const CATEGORY_COLS: &str =
     "id, parent_id, kind, name, name_key, icon, is_archived, sort_order, deleted";
 
@@ -182,20 +186,19 @@ impl Store {
     /// under review follow a merge but never ask for one (`delete_category` resets them).
     /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
-        Ok(self.conn.query_row(
+        let sql = format!(
             "SELECT (SELECT count(*) FROM posting                WHERE category_id = ?1)
                   + (SELECT count(*) FROM recurring_rule_posting WHERE category_id = ?1)
                   + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
                   + (SELECT count(*) FROM rule_action             WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_category_mapping WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id,
-                                                                  item_json ->> '$.categoryId'))
+                                                                  {ITEM_CATEGORY}))
                   + (SELECT count(*) FROM import_name WHERE category_id = ?1)
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
-                  + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
-            [id],
-            |r| r.get(0),
-        )?)
+                  + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)"
+        );
+        Ok(self.conn.query_row(&sql, [id], |r| r.get(0))?)
     }
 
     /// Soft-deletes a category nothing live references, and logs it.
@@ -320,8 +323,10 @@ impl Store {
         }
         // What a row took from its recurring item is one too.
         tx.execute(
-            "UPDATE import_row SET item_json = json_set(item_json, '$.categoryId', ?2)
-             WHERE item_json ->> '$.categoryId' = ?1",
+            &format!(
+                "UPDATE import_row SET item_json = json_set(item_json, '$.categoryId', ?2)
+                 WHERE {ITEM_CATEGORY} = ?1"
+            ),
             params![m.from, m.into],
         )?;
         // A text ignored for both categories stays ignored once.
