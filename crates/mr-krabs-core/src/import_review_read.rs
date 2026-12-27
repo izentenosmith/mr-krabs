@@ -19,7 +19,7 @@ use crate::api::{
     InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
 };
 use crate::import_edit::OpenReview;
-use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
+use crate::import_row::{RowPurchase, has_interest, is_unread, is_zero, options, row_issues};
 use crate::import_split::{is_card, stored_split};
 use crate::recurring::{ItemFacts, ItemTaken};
 use crate::rules::Categories;
@@ -855,7 +855,11 @@ fn row_dto(
         interest_category_id: row.interest_category_id.clone(),
         decision: shown.decision,
         pending_reason: shown.pending_reason,
-        options: options(shown.is_unread, shown.purchase, &candidates),
+        options: options(
+            shown.is_unread || is_zero(shown.row),
+            shown.purchase,
+            &candidates,
+        ),
         is_refund: shown.is_refund,
         seen_before: seen.map(from_wire).transpose()?,
         can_share: shown.can_share,

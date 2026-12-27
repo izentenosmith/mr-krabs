@@ -208,8 +208,8 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
         assert_eq!(without["rows"], json!([]), "{missing}");
     }
 
-    // Which rows will arrive omitted: a dated amount above the titles, and a closing line.
-    let around = format!("30/11/2026;Cupo;500.000\n{SMALL}Total;;-2.490\n");
+    // Which rows will arrive omitted: a dated amount above the titles, one of 0, and a closing line.
+    let around = format!("30/11/2026;Cupo;500.000\n{SMALL}03/11/2026;Comision;0\nTotal;;-2.490\n");
     let path = env.write("entorno.csv", around.as_bytes());
     let mut mapping = small_mapping();
     mapping["headerRow"] = json!(2);
@@ -220,7 +220,7 @@ fn ac08_the_preview_shows_the_lines_and_how_they_are_read() {
         .collect();
     assert_eq!(
         json!(skipped),
-        json!([[1, true], [3, false], [4, false], [5, true]])
+        json!([[1, true], [3, false], [4, false], [5, true], [6, true]])
     );
 
     // Each kind of issue, with the cell it is about.

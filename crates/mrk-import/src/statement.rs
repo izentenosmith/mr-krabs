@@ -300,6 +300,13 @@ pub struct StatementRow {
     pub is_skipped: bool,
 }
 
+impl StatementRow {
+    /// Whether it moves no money, so it can't be a transaction (DEC-553).
+    pub fn is_zero(&self) -> bool {
+        self.amount.is_some_and(|a| a.minor == 0)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Statement {
     /// In the file's order.

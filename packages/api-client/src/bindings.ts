@@ -1192,8 +1192,8 @@ export type ImportPreviewRowDto = {
 	category: string | null,
 	issues: ImportIssueDto[],
 	/**
-	 *  It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
-	 *  DEC-543).
+	 *  It will arrive set to be omitted: a closing line, one above the titles, or one of 0
+	 *  (DEC-519, DEC-543, DEC-553).
 	 */
 	isSkipped: boolean,
 };
@@ -1240,7 +1240,7 @@ export type ImportProgressDto = {
 export type ImportRowChoice = { type: "create"; 
 /**  Also marks this recurring item as paid. */
 recurringRuleId?: string | null } | { type: "skip" } | 
-/**  Back to what Rust proposed first ("No omitir"). */
+/**  Back to what Rust proposed first ("No omitir"). Refused on a line of 0 (DEC-553). */
 { type: "restore" } | { type: "merge"; entryId: string } | { type: "convert"; entryId: string } | { type: "transfer"; accountId: string; 
 /**  The other side, when it is a row under review. */
 rowId?: string | null } | { type: "installment_known"; installmentId: string } | { type: "installment_purchase" } | { type: "installment_rest" } | { type: "in_opening_balance" };

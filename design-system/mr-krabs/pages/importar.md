@@ -379,7 +379,7 @@ truncating with the tooltip of DEC-247.
 | `installment_purchase` | Compra en cuotas | "{total} cuotas" |
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
-| `skip` | Omitir | "Ya importada" when that is why; "No parece un movimiento." on a closing line (DEC-519) |
+| `skip` | Omitir | "Ya importada" when that is why; "No parece un movimiento." on a closing line (DEC-519) or one of $0, which has no "No omitir" (DEC-553) |
 | `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 

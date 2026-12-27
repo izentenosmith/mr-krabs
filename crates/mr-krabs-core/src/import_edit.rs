@@ -15,9 +15,9 @@ use crate::api::{
     ImportRowChoice as Choice, ImportRowDto, ImportRowPatch, ImportRowSelection,
     ImportRowsChangeDto, ImportRowsUpdateInput, RuleStatus, SplitInput,
 };
-use crate::import_prepare::{Preparer, is_left_out, undecided};
+use crate::import_prepare::{Preparer, is_left_out, omitted, undecided};
 use crate::import_review_read::Context;
-use crate::import_row::{RowPurchase, has_interest, is_taken};
+use crate::import_row::{RowPurchase, has_interest, is_taken, is_zero};
 use crate::imports::built_in;
 use crate::support::{Fields, field_error, parse_amount, wire};
 use crate::{ApiError, App, ErrorCode};
@@ -397,6 +397,9 @@ impl Editor<'_> {
             Some(self.restart(old, &mut row)?)
         } else {
             if let Some(choice) = self.patch.choice {
+                if is_zero(old) && matches!(choice, Choice::Restore {}) {
+                    return Err(refused("choice", "notAllowed"));
+                }
                 target = self.check_choice(choice, dto)?;
                 let outcome = outcome_of(choice).unwrap_or_else(|| match is_left_out(old) {
                     true => by_the_user(ImportDecision::Pending),
@@ -514,9 +517,12 @@ impl Editor<'_> {
                     && was.decision != wire(ImportDecision::Skip)
             }
         };
-        let outcome = match row.is_set_aside || is_back && is_left_out(old) {
-            true => by_the_user(ImportDecision::Pending),
-            false => undecided(ImportDecision::Pending),
+        let outcome = if is_zero(row) {
+            omitted()
+        } else if row.is_set_aside || is_back && is_left_out(old) {
+            by_the_user(ImportDecision::Pending)
+        } else {
+            undecided(ImportDecision::Pending)
         };
         decide(row, outcome);
         let splits = &self.review.context.splits;

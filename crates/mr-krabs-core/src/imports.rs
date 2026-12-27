@@ -122,6 +122,7 @@ fn preview_dto(head: Head) -> ImportPreviewDto {
 }
 
 fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
+    let is_skipped = row.is_skipped || row.is_zero();
     ImportPreviewRowDto {
         line: row.line,
         date: row.date.map(|d| d.to_string()),
@@ -129,7 +130,7 @@ fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
         amount: row.amount.map(MoneyDto::from_money),
         category: row.category,
         issues: row.issues.into_iter().map(issue_dto).collect(),
-        is_skipped: row.is_skipped,
+        is_skipped,
     }
 }
 

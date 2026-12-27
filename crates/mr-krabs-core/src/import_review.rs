@@ -511,6 +511,7 @@ fn staged_row(
     preparer: &Preparer,
 ) -> Result<ImportRowRow, ApiError> {
     let cut = |text: String| recorded_description(&text).to_owned();
+    let is_set_aside = line.is_skipped || line.is_zero();
     let issues = line.issues.into_iter().map(|mut issue| {
         issue.cell = issue.cell.map(cut);
         issue_dto(issue)
@@ -541,7 +542,7 @@ fn staged_row(
         is_share_edited: false,
         item_json: None,
         issues_json: serde_json::to_string(&issues).map_err(ApiError::internal)?,
-        is_set_aside: line.is_skipped,
+        is_set_aside,
         outcome: undecided(ImportDecision::Pending),
     };
     preparer.prepare(&mut row)?;

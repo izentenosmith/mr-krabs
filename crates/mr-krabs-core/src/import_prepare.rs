@@ -97,10 +97,7 @@ impl Preparer {
     pub(crate) fn prepare(&self, row: &mut ImportRowRow) -> Result<(), ApiError> {
         undo_corrections(row)?;
         row.outcome = if row.is_set_aside {
-            ImportOutcome {
-                decided_by: Some("auto".to_owned()),
-                ..undecided(ImportDecision::Skip)
-            }
+            omitted()
         } else {
             undecided(ImportDecision::Pending)
         };
@@ -201,6 +198,14 @@ pub(crate) fn undecided(decision: ImportDecision) -> ImportOutcome {
         paired_row_id: None,
         installment_id: None,
         recurring_rule_id: None,
+    }
+}
+
+/// What the app leaves out by itself.
+pub(crate) fn omitted() -> ImportOutcome {
+    ImportOutcome {
+        decided_by: Some("auto".to_owned()),
+        ..undecided(ImportDecision::Skip)
     }
 }
 

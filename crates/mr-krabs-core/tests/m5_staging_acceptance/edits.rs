@@ -513,6 +513,44 @@ fn c20_a_line_set_aside_can_be_brought_back_and_completed() {
     assert_eq!(decision(&env.row(&batch, 3)), json!(["create", null]));
 }
 
+/// DEC-553: the ledger takes no transaction of 0.
+#[test]
+fn a_line_of_zero_arrives_omitted_and_can_only_be_omitted() {
+    let mut env = Env::new("zero");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-900\n11/11/2026;COMISION;0\n\
+               ayer;MANTENCION;0\n12/11/2026;FARMACIA;-800\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let is_omitted = |env: &mut Env, line: u32| {
+        let row = env.row(&batch, line);
+        assert_eq!(
+            json!([decision(&row), row["options"]]),
+            json!([["skip", null], ["skip"]]),
+            "{line}"
+        );
+    };
+    is_omitted(&mut env, 3);
+    is_omitted(&mut env, 4);
+    let create = json!({ "choice": { "type": "create" }, "categoryId": food() });
+    for choice in [create.clone(), json!({ "choice": { "type": "restore" } })] {
+        let error = env.change_refused(&batch, 3, choice);
+        assert_eq!(field_of(&error), ["choice"]);
+    }
+    env.choose(&batch, 3, json!({ "type": "skip" }));
+    is_omitted(&mut env, 3);
+    // Reading its date doesn't make it a movement, whatever is chosen with it.
+    env.change(&batch, &[4], json!({ "date": "2026-11-11" }));
+    is_omitted(&mut env, 4);
+    let mut dated = create.clone();
+    dated["date"] = json!("2026-11-12");
+    let change = env.change(&batch, &[4], dated);
+    assert_eq!(change["askedAgain"][0]["dropped"], json!(["choice"]));
+    is_omitted(&mut env, 4);
+    // Among several, it is left as it is and counted.
+    let change = env.change(&batch, &[2, 3, 4, 5], create);
+    assert_eq!(json!([change["changed"], change["skipped"]]), json!([2, 2]));
+    assert_eq!(env.record(&batch)["createdCount"], 2);
+}
+
 #[test]
 fn c22_the_first_month_of_a_purchase_is_asked_only_where_it_is_needed() {
     let mut env = Env::new("c22-month");
