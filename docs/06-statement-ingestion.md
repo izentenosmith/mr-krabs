@@ -81,11 +81,12 @@ Known limits:
 - **A description drawn word by word** that ends right where the next column starts takes in that column's text.
 - **A letter that the font doesn't explain** shows as "�" in the description. In a date or an amount it is a bad row.
 - **A page's header** with a date, words in the description's column and a number in an amount's shows as a bad row, on a card's page without titles. So does a coupon's "Monto cancelado" when the coupon has no title, with the lines right below it.
-- **A card's payment can be left out with no warning**, since no sum has it, when its page isn't printed as the layout is. On top of a page without titles, or after a gap:
+- **A card's payment can be left out**, and no sum would differ, since none has it, when its page isn't printed as the layout is. The owner accepted it (DEC-553): the review of every card's PDF is to say that the totals don't include payments, once U2 builds that line. On top of a page without titles, or after a gap:
   - With neither a date nor a minus: a coupon's "Monto cancelado" looks the same.
   - With nothing as its amount.
   - On card one, with other words and an amount that can't be read, unless its date has a "/" and its amount a digit.
   - On card two, when its place, date and words are one text and the date has no "/" or isn't there.
+  - On card two, when its words are drawn apart, or cut by a date that isn't ten letters long, and its date or its amount can't be read.
 
   With a card's number ("****") on its line, the first two are left out inside the table too.
 - **A balance of a day that can't be read** isn't compared. The other three sums still are.

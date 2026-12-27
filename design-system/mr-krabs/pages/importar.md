@@ -315,8 +315,11 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **A PDF's own sums** (DEC-548, DEC-551): Rust's `checks`. Each kind that doesn't match has its line, "El archivo no cuadra en
   {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento." (`TriangleAlert`, `warning`), and of the days'
   balances only the first. `null` reads "No encontramos los totales del archivo, así que no pudimos comprobar los movimientos."
-  When every one matches, and for a file that isn't a PDF (an empty list), nothing shows. It never blocks. They compare the file with what was read
+  When every one matches, and for a file that isn't a PDF (an empty list), none of these lines shows. It never blocks. They compare the file with what was read
   from it, so they don't change when the user changes a row.
+- **A card's PDF** (DEC-553): always, whatever `checks` says, "Los totales del archivo no incluyen los pagos. Revisa que estén todos." /
+  "The file's totals don't include payments. Check that they're all here." It never blocks. It is a card's when `checks` has the kind
+  `billed`, or is `null` and the import's account is a credit card.
 - **Workbook warning** (DEC-503 Q8): "{mes} ya vino de la planilla. Revisa los duplicados antes de importar."
   (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
