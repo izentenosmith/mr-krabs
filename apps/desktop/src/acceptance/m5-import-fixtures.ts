@@ -110,6 +110,18 @@ export const detected = (over: Partial<ImportDetectDto> = {}): ImportDetectDto =
   ...over,
 });
 
+export const PDF_PATH = `${FOLDER}/cartola-dic.pdf`;
+/** A PDF of a layout Rust reads: no columns to choose. The cast goes once P2's types are on `dev`. */
+export const detectedPdf = (over: Partial<ImportDetectDto> = {}) =>
+  ({
+    ...detected(),
+    fileName: "cartola-dic.pdf",
+    format: "pdf",
+    mapping: null,
+    preview: { columns: [], lines: [], rows, checks: [] },
+    ...over,
+  }) as unknown as ImportDetectDto;
+
 export const profile = (id: string, name: string, over: Partial<ImportProfileDto> = {}): ImportProfileDto => ({
   id,
   name,

@@ -161,7 +161,6 @@ describe("C7: a refused file", () => {
     ["tooManyRows", "El archivo tiene más de 20.000 filas. Exporta un período más corto.", "The file has over 20,000 rows. Export a shorter period."],
     ["damaged", "El archivo está dañado y no se puede leer. Descárgalo de nuevo.", "The file is damaged and can't be read. Download it again."],
     ["password", "El archivo tiene contraseña. Guarda una copia sin contraseña y elígela.", "The file has a password. Save a copy without one and choose it."],
-    ["typeMismatch", "El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV, XLSX o XLS.", "The content doesn't match the file type. Download it again as CSV, XLSX or XLS."],
     ["oldExcel", "El archivo es de una versión muy antigua de Excel. Ábrelo y guárdalo como .xlsx.", "The file is from a very old version of Excel. Open it and save it as .xlsx."],
     ["notATable", "El archivo no parece una lista de movimientos. Revisa que sea el correcto.", "The file doesn't look like a list of transactions. Check that it's the right one."],
     ["noDates", "No pudimos leer ninguna fecha. Revisa la columna y el formato de la fecha.", "We couldn't read any date. Check the date column and its format."],

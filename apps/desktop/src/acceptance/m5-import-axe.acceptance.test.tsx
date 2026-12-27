@@ -1,5 +1,4 @@
-// REQ-515, criterion 37 of `.workflow/brief.md` (U1): axe (M9/DEC-903 Q8). The password and account
-// dialogs join with criteria 29 to 31.
+// REQ-515, criterion 37 of `.workflow/brief.md` (U1): axe (M9/DEC-903 Q8).
 import { act, fireEvent, screen } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError, type ImportDetectDto } from "@mr-krabs/api-client";
@@ -8,7 +7,7 @@ import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 
 import {
-  api, batch, committed, db, deferred, detected, draft, profile, report, resetImports, step, OWN_COPY, undone, undoPreview,
+  api, batch, committed, db, deferred, detected, detectedPdf, draft, profile, report, resetImports, step, OWN_COPY, undone, undoPreview,
 } from "./m5-import-fixtures";
 import { choose, chooseFile, fillRequired, openColumns, openImport, prepare, press, radio, rowOf, showResult } from "./m5-import-screen";
 
@@ -63,6 +62,28 @@ describe("C37: axe finds nothing on Importar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     await choose("abierta.csv", "Descartar…");
     await screen.findByRole("dialog", { name: "¿Descartar esta revisión?" });
+    await expectNoAxeViolations();
+  });
+
+  it("on a PDF's password and account dialogs, with and without errors", async () => {
+    const locked = (reason: string) => new ApiError("IMPORT_PARSE", "x", { file: `errors.import.${reason}` });
+    api.import.detect.mockRejectedValueOnce(locked("passwordNeeded")).mockRejectedValueOnce(locked("passwordWrong")).mockResolvedValueOnce(detectedPdf());
+    await openImport();
+    await chooseFile();
+    await screen.findByRole("dialog", { name: "Abrir archivo con contraseña" });
+    await expectNoAxeViolations();
+    const enter = async () => {
+      fireEvent.change(screen.getByLabelText("Contraseña del archivo"), { target: { value: "inventada" } });
+      await press("Abrir archivo");
+    };
+    await enter();
+    await screen.findByText("La contraseña no es correcta. Escríbela de nuevo.");
+    await expectNoAxeViolations();
+    await enter();
+    await screen.findByRole("dialog", { name: "Elegir cuenta" });
+    await expectNoAxeViolations();
+    await prepare();
+    await screen.findByText("Elige una cuenta.");
     await expectNoAxeViolations();
   });
 
