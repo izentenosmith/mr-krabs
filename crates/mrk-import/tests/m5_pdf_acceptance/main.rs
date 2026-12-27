@@ -435,6 +435,45 @@ fn a_payment_without_a_digit_in_its_amount_is_never_lost() {
     }
 }
 
+/// First on a page without titles, with an amount that can't be read and a date without a slash.
+#[test]
+fn a_payment_without_a_good_date_or_amount_is_never_lost() {
+    for (layout, date, amount) in [(CARD_ONE, "111", "408"), (CARD_TWO, "99", "545")] {
+        let first = card(layout)
+            + &small(&[
+                (date, "700", "03/11/2026"),
+                ("149", "700", "COMPRA FICTICIA"),
+                ("545", "700", "1.000"),
+            ]);
+        let purchase = good("2026-11-03", "COMPRA FICTICIA", -1_000);
+        for text in ["MONTO CANCELADO", "MONTO CANCELADO ****0000"] {
+            for (day, spoiled) in [
+                ("", "$ -Z00"),
+                ("05-11-2026", "$ -Z00"),
+                ("05-11-2026", "$ Z00"),
+                ("Z", "Z"),
+            ] {
+                let second = small(&[
+                    (date, "780", day),
+                    ("149", "780", text),
+                    (amount, "780", spoiled),
+                ]);
+                let rows = said(&[&first, &second]);
+                let case = format!("{layout} {text} {day} {spoiled}");
+                assert_eq!(rows.len(), 2, "{case}");
+                assert_eq!(rows[0], purchase, "{case}");
+                assert_eq!((rows[1].1.as_str(), rows[1].2), (text, None), "{case}");
+            }
+        }
+        // As a coupon has it, to be filled in by hand: neither a date nor a minus.
+        let coupon = small(&[
+            ("149", "780", "MONTO CANCELADO"),
+            (amount, "780", "$ 1.000"),
+        ]);
+        assert_eq!(said(&[&first, &coupon]), [purchase], "{layout}");
+    }
+}
+
 /// On top of a page without titles: a date, and words where the amounts are.
 #[test]
 fn a_page_header_with_a_date_is_no_movement() {

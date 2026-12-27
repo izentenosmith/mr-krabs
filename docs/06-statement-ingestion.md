@@ -81,6 +81,7 @@ Known limits:
 - **A description drawn word by word** that ends right where the next column starts takes in that column's text.
 - **A letter that the font doesn't explain** shows as "�" in the description. In a date or an amount it is a bad row.
 - **A page's header** with a date, words in the description's column and a number in an amount's shows as a bad row, on a card's page without titles.
+- **A card's payment** with neither a date nor a minus isn't told from a coupon's "Monto cancelado", so on top of a page without titles it is left out.
 - **A balance of a day that can't be read** isn't compared. The other three sums still are.
 
 ## Suggesting the columns

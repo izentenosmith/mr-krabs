@@ -550,6 +550,14 @@ impl Reading {
         let has_amount = has_digit(&origin)
             || has_digit(&found[CHARGE as usize])
             || says_paid && !(origin.is_empty() && found[CHARGE as usize].is_empty());
+        // Nor would one tell of a payment whose date can't be read, or isn't there: with neither a
+        // date nor a minus, it is what a coupon says.
+        let dates = found[DATE as usize].concat();
+        let has_minus = origin
+            .iter()
+            .chain(&found[CHARGE as usize])
+            .any(|text| text.contains('-'));
+        let has_date = dates.contains('/') || says_paid && (!dates.is_empty() || has_minus);
         let is_payment = match places.columns {
             Columns::Card {
                 pays_in_origin: true,
@@ -565,10 +573,8 @@ impl Reading {
             Columns::Card { .. } => says_paid && found[CHARGE as usize].concat().contains('-'),
             Columns::Account { .. } => false,
         };
-        let is_full = self.is_card()
-            && found[DATE as usize].concat().contains('/')
-            && !found[DESCRIPTION as usize].is_empty()
-            && has_amount;
+        let is_full =
+            self.is_card() && has_date && !found[DESCRIPTION as usize].is_empty() && has_amount;
         let cells = (0..).zip(found).filter(|(_, texts)| !texts.is_empty());
         let cells = cells.map(|(column, texts)| {
             let text = texts.join(" ");
