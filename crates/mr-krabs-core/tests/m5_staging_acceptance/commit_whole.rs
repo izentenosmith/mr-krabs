@@ -570,3 +570,38 @@ fn c26_commit_is_within_its_budget() {
     }
     assert!(slow.is_empty(), "{slow:#?}");
 }
+
+/// The rows that write the most: every expense shared, and every line the first of 12 cuotas.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
+fn c26_shared_rows_and_purchases_are_within_it_too() {
+    let mut slow = Vec::new();
+    for (rows, most) in [(500_usize, 2_000), (20_000, 30_000)] {
+        for kind in ["checking", "credit_card"] {
+            let mut env = Env::new(&format!("commit-26-{kind}-{rows}"));
+            env.record_many();
+            env.own("own", kind, "shared_full");
+            let mut csv = "Fecha;Detalle;Monto;Cuota\n".to_owned();
+            for i in 0..rows {
+                let cuota = if kind == "checking" { "" } else { "01/12" };
+                csv += &format!(
+                    "{:02}/11/2026;TIENDA {i};-{};{cuota}\n",
+                    i % 28 + 1,
+                    1_000 + i
+                );
+            }
+            let batch = env.stage_csv("nov.csv", "own", &csv);
+            let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+            let input = json!({ "batchId": batch["id"], "rows": every,
+                                "patch": { "categoryId": food() } });
+            env.ok("import_rows_update", json!({ "input": input }));
+            let split = env.household();
+            let input = json!({ "batchId": batch["id"], "rows": every, "split": split });
+            env.ok("import_rows_share", json!({ "input": input }));
+            let commit = ("import_commit", json!({ "id": batch["id"] }));
+            let answer = timed(&mut env, &mut slow, rows, commit, most);
+            assert_eq!(answer["batch"]["createdCount"], rows, "{kind}");
+        }
+    }
+    assert!(slow.is_empty(), "{slow:#?}");
+}

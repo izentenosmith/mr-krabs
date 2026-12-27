@@ -84,6 +84,27 @@ fn c13_a_match_found_between_two_commits_is_asked_about() {
 }
 
 #[test]
+fn c13_both_sides_of_a_transfer_wait_when_one_may_be_recorded() {
+    let mut env = Env::new("commit-13-pair");
+    let from = env.stage_csv("nov.csv", "checking", KIOSK);
+    let deposit = "Fecha;Detalle;Monto\n11/11/2026;ABONO;5.000\n";
+    let to = env.stage_csv("ahorro.csv", "savings", deposit);
+    let side = env.row(&to, 2)["id"].clone();
+    let pair = json!({ "type": "transfer", "accountId": env.accounts["savings"], "rowId": side });
+    env.choose(&from, 2, pair);
+    // Too far from the deposit to be anything to it.
+    env.spend("checking", "2026-11-08", "Kiosco", 5_000);
+    env.stage_csv("otro.csv", "card", KIOSK);
+    let waits = json!(["pending", "choose_match"]);
+    assert_eq!(decision(&env.row(&from, 2)), waits);
+    let other = env.row(&to, 2);
+    assert_eq!(
+        json!([other["decision"], other["pairedRowId"]]),
+        json!(["pending", null])
+    );
+}
+
+#[test]
 fn c13_every_row_that_needs_the_user_goes_back_at_once() {
     let mut env = Env::new("commit-13-both");
     let batch = env.stage_csv("nov.csv", "checking", TWO);
