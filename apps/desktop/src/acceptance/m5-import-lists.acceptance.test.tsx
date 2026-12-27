@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, batch, committed, db, deferred, profile, remembered, resetImports, UNCONFIRMED, undone } from "./m5-import-fixtures";
+import { api, batch, committed, db, deferred, profile, remembered, resetImports, OWN_COPY, undone } from "./m5-import-fixtures";
 import {
   button, card, choose, dialogGone, expectLocked, focused, menuItem, openImport, press, rowOf, title,
 } from "./m5-import-screen";
@@ -210,7 +210,7 @@ describe("C16: Formatos guardados", () => {
     const d = await inDialog("Cambiar formato");
     api.importProfile.save.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
     save(d);
-    await waitFor(() => expect(d.getByRole("textbox", { name: "Nombre" })).toHaveAccessibleDescription(UNCONFIRMED.nameTaken));
+    await waitFor(() => expect(d.getByRole("textbox", { name: "Nombre" })).toHaveAccessibleDescription(OWN_COPY.nameTaken));
     await focused(() => d.getByRole("textbox", { name: "Nombre" }));
   });
 
@@ -244,7 +244,7 @@ describe("C16: Formatos guardados", () => {
     api.importProfile.delete.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x"));
     db.profiles = [];
     fireEvent.click(ask.getByRole("button", { name: "Eliminar" }));
-    expect(await screen.findByText(UNCONFIRMED.formatGone)).toBeInTheDocument();
+    expect(await screen.findByText(OWN_COPY.formatGone)).toBeInTheDocument();
     await dialogGone();
     await waitFor(() => expect(screen.queryByText("Uno")).not.toBeInTheDocument());
   });
@@ -289,7 +289,7 @@ describe("C17: states", () => {
   it("empty: invites to import, and the formats still show", async () => {
     db.batches = [];
     await openImport();
-    expect(await screen.findByText(UNCONFIRMED.empty)).toBeInTheDocument();
+    expect(await screen.findByText(OWN_COPY.empty)).toBeInTheDocument();
     expect(await rowOf("Banco Prueba")).toBeInTheDocument();
     expect(heading("Sin terminar")).not.toBeInTheDocument();
     expect(heading("Importaciones")).not.toBeInTheDocument();

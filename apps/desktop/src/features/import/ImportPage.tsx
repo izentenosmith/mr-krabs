@@ -142,7 +142,7 @@ export function ImportPage() {
         <ProgressBlock progress={running.shown} fileName={running.shown.fileName} onCancel={running.cancel} />
       ) : (
         <>
-          {isEmpty && <StateBlock icon={Inbox} title={t("import.unconfirmed.empty")} />}
+          {isEmpty && <StateBlock icon={Inbox} title={t("import.empty")} />}
           {unfinished.length > 0 && (
             <ListSection title={t("import.unfinished")} query={imports}>
               <UnfinishedList
@@ -191,7 +191,7 @@ export function ImportPage() {
           destructive
           onCancel={close}
           onCloseAutoFocus={formatFocus.onCloseAutoFocus}
-          onConfirm={() => write(dialog.format.id, () => api.importProfile.delete(dialog.format.id), t("import.unconfirmed.formatGone"))}
+          onConfirm={() => write(dialog.format.id, () => api.importProfile.delete(dialog.format.id), t("import.formats.gone"))}
         />
       )}
       {dialog?.type === "edit" && (
@@ -200,7 +200,7 @@ export function ImportPage() {
           account={accountOf(dialog.format.lastAccountId)}
           onCancel={close}
           onSave={(input: ImportProfileSaveInput) =>
-            write(dialog.format.id, () => api.importProfile.save(input), t("import.unconfirmed.formatGone"))
+            write(dialog.format.id, () => api.importProfile.save(input), t("import.formats.gone"))
           }
         />
       )}

@@ -1070,6 +1070,7 @@ export const en: Messages<typeof esCL> = {
     rules: "Rules",
     choose: "Choose file",
     fileFilter: "Bank files",
+    empty: "Import your first statement. Choose a CSV, Excel or PDF file from your bank, or the household workbook.",
     unfinished: "Unfinished",
     unfinishedCounts_one: "{{pending}} to resolve · {{total}} row",
     unfinishedCounts_other: "{{pending}} to resolve · {{total}} rows",
@@ -1127,6 +1128,8 @@ export const en: Messages<typeof esCL> = {
       privateAccount: "This format is used with a private account ({{account}}). With “Household”, your partner will be able to see its name and columns.",
       remembers_one: "This format remembers {{count}} name from your files. With “Household”, your partner will be able to see it, along with its name and columns.",
       remembers_other: "This format remembers {{count}} names from your files. With “Household”, your partner will be able to see them, along with its name and columns.",
+      nameTaken: "There is already a format with that name. If it isn't in the list, use another name.",
+      gone: "That format no longer exists.",
     },
     columns: {
       title: "Match columns",
@@ -1178,6 +1181,12 @@ export const en: Messages<typeof esCL> = {
       result: "Result",
       notYet: "Choose the date, description and amount columns, and the date format.",
       line: "Row",
+      noTitles: "The titles aren't in that row. Check the number; use 0 if the file has no titles.",
+      noDates: "We couldn't read any dates in this column. Check the column and its format.",
+      noAmounts: "We couldn't read any amounts in this column. Choose another or check the decimals.",
+      usedTwice: "You already used this column in another field.",
+      titles: "Titles",
+      skipped: "Will be skipped",
     },
     issue: {
       date_unreadable: "the date can't be read",
@@ -1211,18 +1220,6 @@ export const en: Messages<typeof esCL> = {
       changed: "Something changed; check again.",
       close: "Close",
       done: "Import undone",
-    },
-    // Not ruled by the owner yet (Q-m5-import-page-4 and -6): change them here only.
-    unconfirmed: {
-      empty: "Import your first statement. Choose a CSV, Excel or PDF file from your bank, or the household workbook.",
-      headerRow: "The titles aren't in that row. Check the number; use 0 if the file has no titles.",
-      noDates: "We couldn't read any dates in this column. Check the column and its format.",
-      noAmounts: "We couldn't read any amounts in this column. Choose another or check the decimals.",
-      usedTwice: "You already used this column in another field.",
-      formatGone: "That format no longer exists.",
-      titles: "Titles",
-      skipped: "Will be skipped",
-      nameTaken: "There is already a format with that name. If it isn't in the list, use another name.",
     },
   },
 };

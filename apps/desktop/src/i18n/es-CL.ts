@@ -1077,6 +1077,7 @@ export const esCL = {
     rules: "Reglas",
     choose: "Elegir archivo",
     fileFilter: "Archivos del banco",
+    empty: "Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o la planilla del hogar.",
     unfinished: "Sin terminar",
     unfinishedCounts_one: "{{pending}} por resolver · {{total}} fila",
     unfinishedCounts_other: "{{pending}} por resolver · {{total}} filas",
@@ -1134,6 +1135,8 @@ export const esCL = {
       privateAccount: "Este formato se usa con una cuenta privada ({{account}}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas.",
       remembers_one: "Este formato recuerda {{count}} nombre de tus archivos. Con «Hogar», tu pareja podrá verlo, junto con su nombre y sus columnas.",
       remembers_other: "Este formato recuerda {{count}} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas.",
+      nameTaken: "Ya hay un formato con ese nombre. Si no aparece en la lista, usa otro nombre.",
+      gone: "Ese formato ya no existe.",
     },
     columns: {
       title: "Asociar columnas",
@@ -1185,6 +1188,12 @@ export const esCL = {
       result: "Resultado",
       notYet: "Elige las columnas de fecha, descripción y monto, y el formato de la fecha.",
       line: "Fila",
+      noTitles: "En esa fila no están los títulos. Revisa el número; usa 0 si el archivo no trae títulos.",
+      noDates: "No pudimos leer fechas en esta columna. Revisa la columna y el formato.",
+      noAmounts: "No pudimos leer montos en esta columna. Elige otra o revisa los decimales.",
+      usedTwice: "Ya usaste esta columna en otro campo.",
+      titles: "Títulos",
+      skipped: "Se omitirá",
     },
     issue: {
       date_unreadable: "la fecha no se entiende",
@@ -1218,18 +1227,6 @@ export const esCL = {
       changed: "Algo cambió; revisa de nuevo.",
       close: "Cerrar",
       done: "Importación deshecha",
-    },
-    // Not ruled by the owner yet (Q-m5-import-page-4 and -6): change them here only.
-    unconfirmed: {
-      empty: "Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o la planilla del hogar.",
-      headerRow: "En esa fila no están los títulos. Revisa el número; usa 0 si el archivo no trae títulos.",
-      noDates: "No pudimos leer fechas en esta columna. Revisa la columna y el formato.",
-      noAmounts: "No pudimos leer montos en esta columna. Elige otra o revisa los decimales.",
-      usedTwice: "Ya usaste esta columna en otro campo.",
-      formatGone: "Ese formato ya no existe.",
-      titles: "Títulos",
-      skipped: "Se omitirá",
-      nameTaken: "Ya hay un formato con ese nombre. Si no aparece en la lista, usa otro nombre.",
     },
   },
 };

@@ -155,7 +155,7 @@ function FileLines({
           <tr {...CUT_ROW} className={cn("font-mono", isTitles && "bg-muted font-medium")}>
             <td className={lineNumber}>
               {line}
-              {isTitles && <span className="block font-sans">{t("import.unconfirmed.titles")}</span>}
+              {isTitles && <span className="block font-sans">{t("import.columns.titles")}</span>}
             </td>
             {cells.map((text, i) => (
               <td key={i} className={cell}>
@@ -197,7 +197,7 @@ function ResultRows({ rows }: { rows: ImportPreviewRowDto[] }) {
           <td className={cell}>{row.date ? names.dayShortYear(row.date) : "—"}</td>
           <td className={cell}>
             <CutText className="block max-w-44">{row.description}</CutText>
-            {row.isSkipped && <span className="block text-xs">{t("import.unconfirmed.skipped")}</span>}
+            {row.isSkipped && <span className="block text-xs">{t("import.columns.skipped")}</span>}
             {/* `both_amounts` comes once for each cell; its reason is said once. */}
             {[...new Set(row.issues.map((i) => i.code))].map((code) => (
               <span key={code} className="text-destructive flex items-center gap-1 text-xs">

@@ -58,7 +58,7 @@ export function EditFormatDialog({
     } catch (raw) {
       const error = ApiError.from(raw);
       const key = error.fields?.name;
-      if (key) refuse(key === "errors.field.duplicate" ? "import.unconfirmed.nameTaken" : key);
+      if (key) refuse(key === "errors.field.duplicate" ? "import.formats.nameTaken" : key);
       else setFailure(error);
     } finally {
       setBusy(false);
@@ -74,7 +74,7 @@ export function EditFormatDialog({
         <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
           <Field
             label={t("import.formats.name")}
-            error={nameKey?.startsWith("import.") ? t(nameKey as "import.unconfirmed.nameTaken") : fieldMessage(t, nameKey)}
+            error={nameKey?.startsWith("import.") ? t(nameKey as "import.formats.nameTaken") : fieldMessage(t, nameKey)}
           >
             <input
               ref={input}

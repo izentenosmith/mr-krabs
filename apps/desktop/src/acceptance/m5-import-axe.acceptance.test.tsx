@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 
 import {
-  api, batch, committed, db, deferred, detected, draft, profile, report, resetImports, step, UNCONFIRMED, undone, undoPreview,
+  api, batch, committed, db, deferred, detected, draft, profile, report, resetImports, step, OWN_COPY, undone, undoPreview,
 } from "./m5-import-fixtures";
 import { choose, chooseFile, fillRequired, openColumns, openImport, prepare, press, radio, rowOf, showResult } from "./m5-import-screen";
 
@@ -30,7 +30,7 @@ afterEach(async () => {
 describe("C37: axe finds nothing on Importar", () => {
   it("empty", async () => {
     await openImport();
-    await screen.findByText(UNCONFIRMED.empty);
+    await screen.findByText(OWN_COPY.empty);
     await expectNoAxeViolations();
   });
 

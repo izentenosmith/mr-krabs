@@ -7,7 +7,7 @@ import { ApiError, type ImportDetectDto, type ImportPreviewDto } from "@mr-krabs
 import i18n from "@/i18n";
 
 import {
-  api, deferred, detected, draft, lines, mapping, PATH, previewOf, profile, resetImports, UNCONFIRMED,
+  api, deferred, detected, draft, lines, mapping, PATH, previewOf, profile, resetImports, OWN_COPY,
 } from "./m5-import-fixtures";
 import {
   chosen, dateFormat, expectLocked, fillRequired, focused, nameFormat, openColumns, pick, prepare, preview, radio, savedFormat, select, showResult, staged, title, type,
@@ -125,7 +125,7 @@ describe("C21: the preview", () => {
     for (const { line, cells } of lines) {
       const row = within(region).getByText(cells[line === 8 ? 1 : 0]!).closest("tr")!;
       expect(row.cells[0]).toHaveTextContent(new RegExp(`^${line}(?!\\d)`));
-      if (line === 8) expect(row).toHaveTextContent(UNCONFIRMED.titles);
+      if (line === 8) expect(row).toHaveTextContent(OWN_COPY.titles);
     }
     const under = (column: string) =>
       within(region).getAllByText(column).map((el) => el.closest("td, th")).find((cell) => cell?.closest("tr")?.textContent?.startsWith("8"))!;
@@ -150,8 +150,8 @@ describe("C21: the preview", () => {
     expect(row("SUPERMERCADO UNO")).toHaveTextContent("2 dic 2026");
     expect(row("DEVOLUCION TIENDA")).toHaveTextContent("$12.000");
     expect(row("FARMACIA SUR")).toHaveTextContent("la fecha no se entiende");
-    expect(row("SALDO FINAL")).toHaveTextContent(UNCONFIRMED.skipped);
-    expect(row("SUPERMERCADO UNO")).not.toHaveTextContent(UNCONFIRMED.skipped);
+    expect(row("SALDO FINAL")).toHaveTextContent(OWN_COPY.skipped);
+    expect(row("SUPERMERCADO UNO")).not.toHaveTextContent(OWN_COPY.skipped);
   });
 });
 
@@ -285,11 +285,11 @@ describe("C26: something missing or refused", () => {
   });
 
   const refusals: [string, string, () => HTMLElement, string][] = [
-    ["mapping.amount.creditColumn", "duplicate", () => select("Abono"), UNCONFIRMED.usedTwice],
-    ["mapping.headerRow", "invalid", headerRow, UNCONFIRMED.headerRow],
-    ["mapping.dateColumn", "invalid", () => select("Fecha"), UNCONFIRMED.noDates],
-    ["mapping.amount.debitColumn", "invalid", () => select("Cargo"), UNCONFIRMED.noAmounts],
-    ["name", "duplicate", () => screen.getByRole("textbox", { name: "Nombre" }), UNCONFIRMED.nameTaken],
+    ["mapping.amount.creditColumn", "duplicate", () => select("Abono"), OWN_COPY.usedTwice],
+    ["mapping.headerRow", "invalid", headerRow, OWN_COPY.headerRow],
+    ["mapping.dateColumn", "invalid", () => select("Fecha"), OWN_COPY.noDates],
+    ["mapping.amount.debitColumn", "invalid", () => select("Cargo"), OWN_COPY.noAmounts],
+    ["name", "duplicate", () => screen.getByRole("textbox", { name: "Nombre" }), OWN_COPY.nameTaken],
   ];
   it.each(refusals)("Rust's refusal of %s (%s) shows under its field, which takes focus", async (path, code, field, text) => {
     const { at } = await openColumns();

@@ -29,11 +29,11 @@ export type Errors = Partial<Record<FieldName, string>>;
 /** What this page says where the app's own field copy talks about something else. */
 function ownCopy(field: FieldName, code: string) {
   const isColumn = (COLUMN_FIELDS as readonly string[]).includes(field);
-  if (code === "duplicate") return isColumn ? "import.unconfirmed.usedTwice" : field === "name" ? "import.unconfirmed.nameTaken" : undefined;
+  if (code === "duplicate") return isColumn ? "import.columns.usedTwice" : field === "name" ? "import.formats.nameTaken" : undefined;
   if (code !== "invalid") return undefined;
-  if (field === "headerRow") return "import.unconfirmed.headerRow";
-  if (field === "date") return "import.unconfirmed.noDates";
-  return field === "debit" || field === "credit" || field === "single" ? "import.unconfirmed.noAmounts" : undefined;
+  if (field === "headerRow") return "import.columns.noTitles";
+  if (field === "date") return "import.columns.noDates";
+  return field === "debit" || field === "credit" || field === "single" ? "import.columns.noAmounts" : undefined;
 }
 
 /** A refusal as messages under the fields it names, and one for the page when a field isn't here. */
@@ -43,7 +43,7 @@ export function readRefusal(error: ApiError): { errors: Errors; form?: string } 
   for (const [path, key] of Object.entries(error.fields ?? {})) {
     const field = WIRE[path];
     if (field && key) errors[field] = ownCopy(field, key.replace("errors.field.", "")) ?? key;
-    else form = path === "profile" ? "import.unconfirmed.formatGone" : answerCopyKey(error);
+    else form = path === "profile" ? "import.formats.gone" : answerCopyKey(error);
   }
   return Object.keys(errors).length > 0 || form ? { errors, form } : { errors, form: refusalKey(error) };
 }

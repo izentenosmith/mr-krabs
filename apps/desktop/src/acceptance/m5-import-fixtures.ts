@@ -20,11 +20,8 @@ import { api as base, deferred, money, resetApi } from "./m5-rules-fixtures";
 
 export { deferred, money };
 
-/**
- * Texts the owner has not confirmed (Q-m5-import-page-4 and -6): a ruling changes them here and in
- * the message catalogues, nowhere else.
- */
-export const UNCONFIRMED = {
+/** Texts of these pages that several tests read (DEC-553). */
+export const OWN_COPY = {
   empty: "Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o la planilla del hogar.",
   headerRow: "En esa fila no están los títulos. Revisa el número; usa 0 si el archivo no trae títulos.",
   noDates: "No pudimos leer fechas en esta columna. Revisa la columna y el formato.",
