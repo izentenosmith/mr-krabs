@@ -111,11 +111,7 @@ impl App {
             self.match_reviews(w, None)?;
             let candidates = self.candidates_of(&review.rows)?;
             for row in self.store.import_rows_of(row_ids)? {
-                let now = candidates
-                    .get(&row.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let outcome = back_to_the_user(&row, now);
+                let outcome = back_to_the_user(&row, of_row(&candidates, &row.id));
                 w.update_import_outcome(&row.id, &outcome)?;
             }
             // The other side of a transfer that went back waits too.
@@ -135,17 +131,7 @@ impl App {
         let review = self.review_to_change(&before.batch.id)?;
         let rows = show_all(&review.rows, &review.context)?;
         let now = self.candidates_of(&review.rows)?;
-        let none = Vec::new();
-        let mut back = Vec::new();
-        for (old, row) in before.rows.iter().zip(&rows) {
-            let of = |c: &'_ Candidates| c.get(&old.id).unwrap_or(&none).clone();
-            if row.decision == ImportDecision::Pending
-                || !is_same_choice(&old.outcome, &row.row.outcome)
-                || !still_holds(row, &of(shown), &of(&now))
-            {
-                back.push(old.id.clone());
-            }
-        }
+        let mut back = changed_since(&before.rows, &rows, shown, &now);
         if !back.is_empty() {
             return Err(Stop::NeedsReview(back));
         }
@@ -159,10 +145,10 @@ impl App {
             committed_at: Some(format!("{:.6}", jiff::Timestamp::now())),
             ..review.batch.clone()
         };
-        let mut vis = review.account.log_visibility();
-        if review.account.visibility != "shared_full" {
-            vis = Visibility::Private;
-        }
+        let mut vis = match review.account.visibility == "shared_full" {
+            true => Visibility::Household,
+            false => Visibility::Private,
+        };
         let mut changes = Vec::new();
         for (done, row) in (1..).zip(order) {
             let written = match self.write_row(w, &review, row, &now) {
@@ -250,64 +236,14 @@ impl App {
         candidates: &Candidates,
     ) -> Result<Written, ApiError> {
         let row = shown.row;
-        let minor = row.amount_minor.unwrap_or_default();
-        let amount = typed(minor.checked_abs(), &row.currency_code)?;
-        let account_id = review.account.id.clone();
-        let (date, description, memo) = header(row);
-        let input = if shown.decision == ImportDecision::Transfer {
-            let other = row.outcome.transfer_account_id.clone().unwrap_or_default();
-            let (from_account_id, to_account_id) = match minor < 0 {
-                true => (account_id, other),
-                false => (other, account_id),
-            };
-            NewTxInput::Transfer(TransferInput {
-                from_account_id,
-                to_account_id,
-                amount,
-                date,
-                description,
-                memo,
-                recurring_link: None,
-            })
-        } else {
-            let category_id = shown.category_id.unwrap_or_default().to_owned();
-            let categories = review.context.categories.as_ref();
-            let is_income = categories.and_then(|c| c.is_income(&category_id)) == Some(true);
-            if minor > 0 && !is_income {
-                NewTxInput::Refund(RefundInput {
-                    account_id,
-                    category_id,
-                    amount,
-                    date,
-                    description,
-                    memo,
-                })
-            } else {
-                let input = CategoryTxInput {
-                    account_id,
-                    category_id,
-                    amount,
-                    date,
-                    description,
-                    memo,
-                    recurring_link: None,
-                    split: shown.split.cloned(),
-                    attributed_member_id: None,
-                };
-                match minor < 0 {
-                    true => NewTxInput::Expense(input),
-                    false => NewTxInput::Income(input),
-                }
-            }
-        };
+        let input = new_tx(review, shown)?;
         let mut changes = Vec::new();
         let paid = row.outcome.recurring_rule_id.as_deref();
         let link = match paid.filter(|_| shown.decision == ImportDecision::Create) {
             None => None,
             Some(rule_id) => {
-                let due = due_date(row, candidates.get(&row.id));
                 let (write, was_due) = self.pay_item(rule_id)?;
-                if due != Some(was_due.as_str()) {
+                if due_date(row, of_row(candidates, &row.id)) != Some(was_due.as_str()) {
                     return Err(ApiError::new(ErrorCode::Validation, "the item was paid"));
                 }
                 changes.push(Change {
@@ -545,6 +481,28 @@ fn lost_since(rows: &[Shown<'_>]) -> Result<Vec<String>, ApiError> {
     Ok(lost)
 }
 
+/// The rows that matching again left otherwise than the user saw them.
+fn changed_since(
+    before: &[ImportRowRow],
+    rows: &[Shown<'_>],
+    shown: &Candidates,
+    now: &Candidates,
+) -> Vec<String> {
+    let changed = before.iter().zip(rows).filter(|(old, row)| {
+        row.decision == ImportDecision::Pending
+            || !is_same_choice(&old.outcome, &row.row.outcome)
+            || !still_holds(row, of_row(shown, &old.id), of_row(now, &old.id))
+    });
+    changed.map(|(old, _)| old.id.clone()).collect()
+}
+
+fn of_row<'a>(candidates: &'a Candidates, row_id: &str) -> &'a [ImportCandidateRow] {
+    candidates
+        .get(row_id)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
 /// Whether matching again decided the same.
 fn is_same_choice(old: &ImportOutcome, new: &ImportOutcome) -> bool {
     old.decision == new.decision
@@ -576,7 +534,7 @@ fn still_holds(shown: &Shown<'_>, old: &[ImportCandidateRow], now: &[ImportCandi
         }),
         // The same date of the item, not only the item.
         D::Create if outcome.recurring_rule_id.is_some() => {
-            due_date(shown.row, Some(old)) == due_date(shown.row, Some(now))
+            due_date(shown.row, old) == due_date(shown.row, now)
                 && has(&[Kind::Recurring], &|c| {
                     c.recurring_rule_id == outcome.recurring_rule_id
                 })
@@ -594,12 +552,8 @@ fn is_free(c: &ImportCandidateRow) -> bool {
 }
 
 /// The date of the recurring item that the row was shown to pay.
-fn due_date<'a>(
-    row: &ImportRowRow,
-    candidates: Option<impl IntoIterator<Item = &'a ImportCandidateRow>>,
-) -> Option<&'a str> {
-    let mut candidates = candidates?.into_iter();
-    let item = candidates.find(|c| {
+fn due_date<'a>(row: &ImportRowRow, candidates: &'a [ImportCandidateRow]) -> Option<&'a str> {
+    let item = candidates.iter().find(|c| {
         c.recurring_rule_id.is_some() && c.recurring_rule_id == row.outcome.recurring_rule_id
     });
     item?.occurrence_date.as_deref()
@@ -624,6 +578,59 @@ fn back_to_the_user(row: &ImportRowRow, candidates: &[ImportCandidateRow]) -> Im
         decided_by: Some(who.to_owned()),
         ..undecided(ImportDecision::Pending)
     }
+}
+
+/// What the user would have typed for the row.
+fn new_tx(review: &OpenReview, shown: &Shown<'_>) -> Result<NewTxInput, ApiError> {
+    let row = shown.row;
+    let minor = row.amount_minor.unwrap_or_default();
+    let amount = typed(minor.checked_abs(), &row.currency_code)?;
+    let account_id = review.account.id.clone();
+    let (date, description, memo) = header(row);
+    if shown.decision == ImportDecision::Transfer {
+        let other = row.outcome.transfer_account_id.clone().unwrap_or_default();
+        let (from_account_id, to_account_id) = match minor < 0 {
+            true => (account_id, other),
+            false => (other, account_id),
+        };
+        return Ok(NewTxInput::Transfer(TransferInput {
+            from_account_id,
+            to_account_id,
+            amount,
+            date,
+            description,
+            memo,
+            recurring_link: None,
+        }));
+    }
+    let category_id = shown.category_id.unwrap_or_default().to_owned();
+    let categories = review.context.categories.as_ref();
+    let is_income = categories.and_then(|c| c.is_income(&category_id)) == Some(true);
+    if minor > 0 && !is_income {
+        return Ok(NewTxInput::Refund(RefundInput {
+            account_id,
+            category_id,
+            amount,
+            date,
+            description,
+            memo,
+        }));
+    }
+    let input = CategoryTxInput {
+        account_id,
+        category_id,
+        amount,
+        date,
+        description,
+        memo,
+        recurring_link: None,
+        split: shown.split.cloned(),
+        attributed_member_id: None,
+    };
+    Ok(match minor < 0 {
+        true => NewTxInput::Expense(input),
+        false => NewTxInput::Income(input),
+    })
 }
 
 /// An amount as the commands take it.
