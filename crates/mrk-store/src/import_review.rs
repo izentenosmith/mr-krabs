@@ -78,7 +78,8 @@ pub struct ImportRowRow {
     /// What it took from the recurring item it pays (N-549).
     pub item_json: Option<String>,
     pub issues_json: String,
-    /// The reader took it for no movement (DEC-519): it isn't matched unless the user decides so.
+    /// It arrived omitted as no movement (DEC-519, DEC-553): it isn't matched unless the user
+    /// decides so.
     pub is_set_aside: bool,
     pub outcome: ImportOutcome,
 }

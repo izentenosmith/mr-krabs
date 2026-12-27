@@ -577,7 +577,7 @@ movimiento nuevo"; they are drawn here to place them.
 
 "Compartir…", "Cambiar a abono" or "Cambiar a cargo" (turns the row's sign, DEC-548), "Crear regla…" (`pages/reglas.md`), "No sugerir más esta categoría" (only on "Sugerida";
 `suggestion_ignore`; the category is removed from the row), "Omitir" or "No omitir". "No omitir" goes back to what Rust first
-proposed; when that was to omit (an "Ya importada" line), the row is left unresolved, "Elige qué hacer". After the user picks a
+proposed; when that was to omit (an "Ya importada" line), the row is left unresolved, "Elige qué hacer". A line of $0 has no "No omitir" (DEC-553). After the user picks a
 category, the source line reads "Elegida por ti" and "Crear regla…" is the way to keep it for next time.
 
 ## Commit

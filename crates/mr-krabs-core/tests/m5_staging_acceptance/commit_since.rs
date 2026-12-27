@@ -127,7 +127,7 @@ fn c13_a_line_another_import_recorded_with_other_words_is_asked_about() {
 }
 
 #[test]
-fn c13_a_match_that_another_row_leaves_is_asked_about() {
+fn c13_a_match_that_two_rows_fit_is_asked_about_once() {
     let mut env = Env::new("commit-13-left");
     env.category_rule("kiosco");
     let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n10/11/2026;OTRO;-5.000\n";
@@ -520,7 +520,7 @@ fn c14_a_split_the_row_does_not_use_sends_nothing_back() {
     assert_eq!(env.row(&batch, 2)["split"], Value::Null);
     assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]));
 
-    // One kept aside by a transfer, or by money that came in.
+    // One kept aside by a transfer, or dropped when the money came in.
     for is_transfer in [true, false] {
         let mut env = Env::new(&format!("commit-14-unused-{is_transfer}"));
         env.own("mine", "checking", "shared_full");

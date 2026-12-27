@@ -531,8 +531,11 @@ fn a_line_of_zero_arrives_omitted_and_can_only_be_omitted() {
     is_omitted(&mut env, 3);
     is_omitted(&mut env, 4);
     let create = json!({ "choice": { "type": "create" }, "categoryId": food() });
-    for choice in [create.clone(), json!({ "choice": { "type": "restore" } })] {
-        let error = env.change_refused(&batch, 3, choice);
+    let restore = json!({ "choice": { "type": "restore" } });
+    let mut read = restore.clone();
+    read["date"] = json!("2026-11-11");
+    for (line, patch) in [(3, create.clone()), (3, restore), (4, read)] {
+        let error = env.change_refused(&batch, line, patch);
         assert_eq!(field_of(&error), ["choice"]);
     }
     env.choose(&batch, 3, json!({ "type": "skip" }));

@@ -140,6 +140,19 @@ mod tests {
     }
 
     #[test]
+    fn observe_never_goes_back_to_an_older_remote() {
+        let local = Hlc::new(1_000, 3);
+        for (remote, next) in [
+            (Hlc::new(500, 9), Hlc::new(1_000, 4)),
+            (Hlc::new(1_000, 1), Hlc::new(1_000, 4)),
+            (Hlc::new(1_000, 7), Hlc::new(1_000, 8)),
+        ] {
+            let mut c = HlcClock::new(local);
+            assert_eq!(c.observe(remote, 900), Ok(next), "{remote}");
+        }
+    }
+
+    #[test]
     fn rejects_far_future_remote() {
         let mut c = HlcClock::default();
         let remote = Hlc::new(1_000 + MAX_DRIFT_MS + 1, 0);

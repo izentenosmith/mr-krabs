@@ -390,6 +390,9 @@ fn is_same((marked, its_cuota): &(ImportOutcome, Cuota), row: &ImportRowRow) -> 
 
 impl Editor<'_> {
     fn change(&mut self, old: &ImportRowRow, dto: &ImportRowDto) -> Result<Change, ApiError> {
+        if is_zero(old) && matches!(self.patch.choice, Some(Choice::Restore {})) {
+            return Err(refused("choice", "notAllowed"));
+        }
         let mut row = old.clone();
         let is_corrected = self.correct(&mut row, dto)?;
         let mut target = None;
@@ -397,9 +400,6 @@ impl Editor<'_> {
             Some(self.restart(old, &mut row)?)
         } else {
             if let Some(choice) = self.patch.choice {
-                if is_zero(old) && matches!(choice, Choice::Restore {}) {
-                    return Err(refused("choice", "notAllowed"));
-                }
                 target = self.check_choice(choice, dto)?;
                 let outcome = outcome_of(choice).unwrap_or_else(|| match is_left_out(old) {
                     true => by_the_user(ImportDecision::Pending),
