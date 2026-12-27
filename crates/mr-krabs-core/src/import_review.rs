@@ -2,7 +2,7 @@
 //! proposes for each row. Nothing here writes to the ledger; only Commit does (DEC-501 Q3).
 //! `import_review_read` shows it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mrk_import::statement::{Statement, StatementRow, recorded_description};
 use mrk_store::{
@@ -11,12 +11,13 @@ use mrk_store::{
 
 use crate::api::{
     ImportAccountSetInput, ImportBatchDto, ImportCandidateKind, ImportDecision, ImportIssueDto,
-    ImportNotConvertible, ImportPendingReason, ImportStageInput, ImportStatus, ImportStep,
+    ImportNotConvertible, ImportPendingReason, ImportSeenBefore, ImportStageInput, ImportStatus,
+    ImportStep,
 };
 use crate::import_match::{
     ImportMatch, MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
 };
-use crate::import_prepare::{Preparer, undecided};
+use crate::import_prepare::{Preparer, is_left_out, undecided};
 use crate::import_read::open_import_file;
 use crate::import_split::split_json;
 use crate::imports::{built_in, issue_dto};
@@ -200,9 +201,12 @@ impl App {
             return Ok(());
         }
         let mut before = HashMap::new();
+        let accounts = self.store.accounts()?.into_iter();
+        let archived: HashSet<String> = accounts.filter(|a| a.is_archived).map(|a| a.id).collect();
         for batch in open {
-            let rows = self.store.import_rows(&batch.id)?;
-            before.extend(rows.into_iter().map(|r| (r.id, r.outcome)));
+            let is_archived = batch.account_id.is_some_and(|id| archived.contains(&id));
+            let rows = self.store.import_rows(&batch.id)?.into_iter();
+            before.extend(rows.map(|r| (r.id.clone(), (r, is_archived))));
         }
         let matches = self.import_match()?;
         let ids: Vec<String> = matches.iter().map(|m| m.row_id.clone()).collect();
@@ -213,28 +217,117 @@ impl App {
         if let Some(run) = run {
             run.step(ImportStep::Preparing, u32::try_from(matches.len()).ok())?;
         }
+        let mut is_freeing = false;
         for (done, m) in (0..).zip(matches) {
             if let Some(run) = run {
                 run.advance(done)?;
             }
-            let old = before
+            let (row, is_archived) = before
                 .remove(&m.row_id)
                 .ok_or_else(|| ApiError::internal("a match for a row of no open review"))?;
             let candidates = candidate_rows(&m);
-            if shown.remove(&m.row_id).unwrap_or_default() != candidates {
+            let known = shown.remove(&m.row_id).unwrap_or_default();
+            if known != candidates {
                 w.set_import_candidates(&m.row_id, &candidates)?;
             }
-            let new = outcome(m.proposal, &old);
-            let new = ImportOutcome {
+            let mut new = ImportOutcome {
                 line_key: Some(m.line_key),
                 seen_before: m.seen_before.map(wire),
-                ..new
+                ..outcome(m.proposal, &row.outcome)
             };
-            if new != old {
+            let other = new.transfer_account_id.as_ref();
+            let is_closed = is_archived || other.is_some_and(|id| archived.contains(id));
+            if is_closed && new.paired_row_id.is_some() && new.decided_by.as_deref() == Some("auto")
+            {
+                // No transfer can be recorded there until the account is back.
+                new = ImportOutcome {
+                    line_key: new.line_key,
+                    seen_before: new.seen_before,
+                    pending_reason: Some(wire(ImportPendingReason::AccountMissing)),
+                    decided_by: Some("auto".to_owned()),
+                    ..undecided(ImportDecision::Pending)
+                };
+            } else if is_news(&row.outcome, &new, &known, &candidates) {
+                let seen = ImportRowRow {
+                    outcome: new,
+                    ..row.clone()
+                };
+                new = back_to_the_user(&seen, &candidates);
+                is_freeing = true;
+            }
+            if new != row.outcome {
                 w.update_import_outcome(&m.row_id, &new)?;
             }
         }
+        if is_freeing {
+            w.release_import_pairs()?;
+        }
         Ok(())
+    }
+}
+
+/// Whether a line that would be a new transaction may have been recorded meanwhile, by hand or by
+/// another import, and nobody has been asked about it (X-506). A line that was edited starts again.
+fn is_news(
+    old: &ImportOutcome,
+    new: &ImportOutcome,
+    known: &[ImportCandidateRow],
+    candidates: &[ImportCandidateRow],
+) -> bool {
+    let is_new = |o: &ImportOutcome| {
+        use ImportDecision as D;
+        let new = [
+            D::Create,
+            D::Transfer,
+            D::InstallmentPurchase,
+            D::InstallmentRest,
+        ];
+        new.iter().any(|d| wire(*d) == o.decision)
+    };
+    if old.line_key != new.line_key || !is_new(old) || !is_new(new) {
+        return false;
+    }
+    let imported = Some(wire(ImportSeenBefore::Imported));
+    if new.seen_before == imported && old.seen_before != imported {
+        return true;
+    }
+    let recorded = |c: &ImportCandidateRow| c.entry_id.clone().or(c.installment_id.clone());
+    let known: HashSet<String> = known.iter().filter_map(recorded).collect();
+    let mut free = candidates
+        .iter()
+        .filter(|c| is_free(c))
+        .filter_map(recorded);
+    free.any(|id| !known.contains(&id))
+}
+
+pub(crate) fn is_free(c: &ImportCandidateRow) -> bool {
+    c.taken_by_row_id.is_none() && !c.is_used_by_earlier
+}
+
+/// A row to decide again. The app doesn't record it as new by itself meanwhile.
+pub(crate) fn back_to_the_user(
+    row: &ImportRowRow,
+    candidates: &[ImportCandidateRow],
+) -> ImportOutcome {
+    let has_match = candidates
+        .iter()
+        .any(|c| is_free(c) && (c.entry_id.is_some() || c.installment_id.is_some()));
+    let is_transfer = row.outcome.decision == wire(ImportDecision::Transfer);
+    let reason = match (has_match, is_transfer) {
+        (true, _) => Some(ImportPendingReason::ChooseMatch),
+        (false, true) => Some(ImportPendingReason::AccountMissing),
+        (false, false) => None,
+    };
+    let who = if is_left_out(row) { "user" } else { "auto" };
+    ImportOutcome {
+        line_key: row.outcome.line_key.clone(),
+        seen_before: row.outcome.seen_before.clone(),
+        // Else the one that matching has just given.
+        pending_reason: reason
+            .map(wire)
+            .or_else(|| row.outcome.pending_reason.clone()),
+        decided_by: Some(who.to_owned()),
+        ..undecided(ImportDecision::Pending)
     }
 }
 

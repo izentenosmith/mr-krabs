@@ -13,10 +13,10 @@ use mrk_store::{
 };
 
 use crate::api::{
-    CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto,
-    ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason,
-    ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode,
-    ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto, ImportCountsDto,
+    ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason, ImportRowDto,
+    ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode, ImportWarningDto,
+    InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
 };
 use crate::import_edit::OpenReview;
 use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
@@ -46,6 +46,8 @@ pub(crate) struct Shown<'a> {
     /// A new expense from a personal account.
     can_share: bool,
     pub split: Option<&'a SplitInput>,
+    /// A credit in an expense category, which pays no item.
+    pub is_refund: bool,
 }
 
 type Items = HashMap<String, ItemFacts>;
@@ -85,6 +87,9 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         Some(id) if source != Some(CategorySource::User) => (Some(id), None),
         _ => (own, source.filter(|_| own.is_some())),
     };
+    let is_income = category_id.and_then(|id| open?.is_income(id));
+    let is_refund = is_income == Some(false) && row.amount_minor.is_some_and(|minor| minor > 0);
+    let item = item.filter(|_| !is_refund);
     let stored = from_wire(&row.outcome.decision)?;
     let issues = row_issues(row)?;
     let is_unread = is_unread(row, &issues);
@@ -132,6 +137,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         purchase,
         can_share,
         split,
+        is_refund,
     })
 }
 
@@ -496,13 +502,6 @@ impl App {
                 .collect(),
             cuotas,
             items,
-            expenses: self
-                .store
-                .category_rows()?
-                .into_iter()
-                .filter(|c| !c.deleted && c.kind == wire(CategoryKind::Expense))
-                .map(|c| c.id)
-                .collect(),
         })
     }
 }
@@ -518,8 +517,6 @@ struct CandidateFacts {
     plans: HashMap<String, (InstallmentPlanRow, String)>,
     cuotas: HashMap<String, InstallmentRow>,
     items: Items,
-    /// Every live expense category.
-    expenses: HashSet<String>,
 }
 
 impl CandidateFacts {
@@ -796,10 +793,6 @@ fn row_dto(
     let total = shown.purchase.map(|p| p.total_minor);
     let cash_price =
         total.map(|total| money(row.cash_price_minor.unwrap_or(total), &row.currency_code));
-    let is_refund = row.amount_minor.is_some_and(|minor| minor > 0)
-        && shown
-            .category_id
-            .is_some_and(|id| facts.expenses.contains(id));
     let status = row.status.as_deref().map(from_wire).transpose()?;
     let seen = row.outcome.seen_before.as_deref();
     Ok(ImportRowDto {
@@ -830,7 +823,7 @@ fn row_dto(
         decision: shown.decision,
         pending_reason: shown.pending_reason,
         options: options(shown.is_unread, shown.purchase, &candidates),
-        is_refund,
+        is_refund: shown.is_refund,
         seen_before: seen.map(from_wire).transpose()?,
         can_share: shown.can_share,
         split: shown.split.cloned(),

@@ -87,6 +87,11 @@ impl PreparedTx {
     pub(crate) fn visibility(&self) -> Visibility {
         self.vis
     }
+
+    pub(crate) fn accounts(&self) -> Vec<String> {
+        let accounts = self.legs.iter().filter_map(|l| l.account_id.clone());
+        accounts.collect()
+    }
 }
 
 impl App {

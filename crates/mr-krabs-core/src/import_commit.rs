@@ -15,7 +15,7 @@ use crate::api::{
     NewTxInput, RefundInput, SplitInput, TransferInput,
 };
 use crate::import_edit::{OpenReview, by_the_user};
-use crate::import_prepare::{is_left_out, undecided};
+use crate::import_review::{back_to_the_user, is_free};
 use crate::import_review_read::{Shown, show_all};
 use crate::imports::built_in;
 use crate::support::wire;
@@ -46,6 +46,8 @@ struct Written {
     /// The transaction it wrote or joined.
     entry_id: String,
     vis: Visibility,
+    /// The accounts it wrote to, besides the review's own.
+    accounts: Vec<String>,
     /// What it changed in rows that were there before.
     changes: Vec<Change>,
 }
@@ -65,7 +67,7 @@ impl App {
         let review = self.review_to_change(id)?;
         let lost = lost_since(&show_all(&review.rows, &review.context)?)?;
         let shown = self.candidates_of(&review.rows)?;
-        let saved = if review.account.is_archived || !lost.is_empty() {
+        let saved = if review.account.is_archived {
             Err(Stop::NeedsReview(lost))
         } else {
             self.store.write(|w| {
@@ -145,17 +147,16 @@ impl App {
             committed_at: Some(format!("{:.6}", jiff::Timestamp::now())),
             ..review.batch.clone()
         };
-        let mut vis = match review.account.visibility == "shared_full" {
-            true => Visibility::Household,
-            false => Visibility::Private,
-        };
+        let mut accounts = HashSet::from([review.account.id.clone()]);
+        let mut vis = Visibility::Household;
         let mut changes = Vec::new();
         for (done, row) in (1..).zip(order) {
             let written = match self.write_row(w, &review, row, &now) {
                 Ok(written) => written,
                 Err(e) if e.code == ErrorCode::Internal => return Err(e.into()),
                 // What it uses isn't what it was. The others are tried, to name them all.
-                Err(_) => {
+                Err(e) => {
+                    tracing::debug!(row = %row.row.id, code = ?e.code, "a row goes back");
                     back.push(row.row.id.clone());
                     continue;
                 }
@@ -168,9 +169,10 @@ impl App {
             *count += 1;
             self.keep_row(w, row, written.as_ref())?;
             if let Some(written) = written {
-                if self.is_hidden(&review, row)? || written.vis == Visibility::Private {
+                if written.vis == Visibility::Private {
                     vis = Visibility::Private;
                 }
+                accounts.extend(written.accounts);
                 units(&mut changes, written.changes);
             }
             run.advance(done)?;
@@ -178,35 +180,17 @@ impl App {
         if !back.is_empty() {
             return Err(Stop::NeedsReview(back));
         }
+        // It has the file's name, so every account it wrote to must be open to the household.
+        let mut all = self.store.accounts()?.into_iter();
+        if all.any(|a| accounts.contains(&a.id) && a.visibility != "shared_full") {
+            vis = Visibility::Private;
+        }
         self.ensure_balances(true)?;
         self.remember_names(w, &review)?;
         w.insert_import_changes(&batch.id, &changes)?;
         w.clear_import_review(&batch.id)?;
         w.commit_import_batch(&batch, vis)?;
         Ok(())
-    }
-
-    /// Whether the other account of a row isn't fully shared.
-    fn is_hidden(&self, review: &OpenReview, row: &Shown<'_>) -> Result<bool, ApiError> {
-        let other = match row.decision {
-            ImportDecision::Transfer => row.row.outcome.transfer_account_id.clone(),
-            ImportDecision::Convert => {
-                let entry = row
-                    .row
-                    .outcome
-                    .matched_entry_id
-                    .as_deref()
-                    .unwrap_or_default();
-                let legs = self.store.entry_postings(entry)?.into_iter();
-                let mut accounts = legs.filter(|l| !l.deleted).filter_map(|l| l.account_id);
-                accounts.find(|a| *a != review.account.id)
-            }
-            _ => None,
-        };
-        let other = other.map(|id| self.store.account(&id)).transpose()?;
-        Ok(other
-            .flatten()
-            .is_some_and(|a| a.visibility != "shared_full"))
     }
 
     fn write_row(
@@ -239,7 +223,9 @@ impl App {
         let input = new_tx(review, shown)?;
         let mut changes = Vec::new();
         let paid = row.outcome.recurring_rule_id.as_deref();
-        let link = match paid.filter(|_| shown.decision == ImportDecision::Create) {
+        // A refund pays nothing, as `tx_update` says.
+        let is_paying = shown.decision == ImportDecision::Create && !shown.is_refund;
+        let link = match paid.filter(|_| is_paying) {
             None => None,
             Some(rule_id) => {
                 let (write, was_due) = self.pay_item(rule_id)?;
@@ -264,6 +250,7 @@ impl App {
         Ok(Written {
             entry_id: tx.id().to_owned(),
             vis: tx.visibility(),
+            accounts: tx.accounts(),
             changes,
         })
     }
@@ -319,6 +306,7 @@ impl App {
         Ok(Written {
             entry_id: tx.id().to_owned(),
             vis: tx.visibility(),
+            accounts: Vec::new(),
             changes: Vec::new(),
         })
     }
@@ -347,6 +335,7 @@ impl App {
         Ok(Written {
             entry_id,
             vis,
+            accounts: Vec::new(),
             changes,
         })
     }
@@ -361,8 +350,10 @@ impl App {
     ) -> Result<Written, ApiError> {
         let entry_id = matched(shown)?;
         let (mut entry, _) = self.stored_entry(&entry_id)?;
-        let legs = self.store.entry_postings(&entry_id)?.into_iter();
-        let mut legs = legs.filter(|l| !l.deleted && l.category_id.is_some());
+        let mut legs = self.store.entry_postings(&entry_id)?;
+        legs.retain(|l| !l.deleted);
+        let accounts = legs.iter().filter_map(|l| l.account_id.clone()).collect();
+        let mut legs = legs.into_iter().filter(|l| l.category_id.is_some());
         // The match just made says it has only one.
         let (Some(leg), None) = (legs.next(), legs.next()) else {
             return Err(ApiError::internal("a conversion of several categories"));
@@ -394,6 +385,7 @@ impl App {
         Ok(Written {
             entry_id,
             vis,
+            accounts,
             changes: change,
         })
     }
@@ -407,6 +399,7 @@ impl App {
         written: Option<&Written>,
     ) -> Result<(), ApiError> {
         let entry_id = written.map(|written| written.entry_id.clone());
+        let rule_id = shown.row.outcome.recurring_rule_id.clone();
         let split = shown.split.filter(|_| written.is_some());
         let had_parts = shown.row.share_mode.is_some() && shown.row.is_share_edited;
         if had_parts || split.is_some() {
@@ -424,6 +417,7 @@ impl App {
             outcome: ImportOutcome {
                 matched_entry_id: entry_id,
                 paired_row_id: None,
+                recurring_rule_id: rule_id.filter(|_| !shown.is_refund),
                 ..shown.row.outcome.clone()
             },
             ..shown.row.clone()
@@ -513,8 +507,7 @@ fn is_same_choice(old: &ImportOutcome, new: &ImportOutcome) -> bool {
         && old.recurring_rule_id == new.recurring_rule_id
 }
 
-/// Whether what the row uses is still there and nobody else's, and nothing was recorded since that
-/// it may be (X-506).
+/// Whether what the row uses is still there and nobody else's.
 fn still_holds(shown: &Shown<'_>, old: &[ImportCandidateRow], now: &[ImportCandidateRow]) -> bool {
     use ImportDecision as D;
     let outcome = &shown.row.outcome;
@@ -523,7 +516,7 @@ fn still_holds(shown: &Shown<'_>, old: &[ImportCandidateRow], now: &[ImportCandi
         free.any(|c| kinds.iter().any(|k| wire(*k) == c.kind) && is_it(c))
     };
     let entry = |c: &ImportCandidateRow| c.entry_id == outcome.matched_entry_id;
-    let uses = match shown.decision {
+    match shown.decision {
         D::Merge => has(&[Kind::Duplicate, Kind::RecordedTransfer], &entry),
         D::Convert => has(&[Kind::Convertible], &entry),
         D::InstallmentKnown => has(&[Kind::Installment], &|c| {
@@ -533,22 +526,14 @@ fn still_holds(shown: &Shown<'_>, old: &[ImportCandidateRow], now: &[ImportCandi
             c.staged_row_id == outcome.paired_row_id
         }),
         // The same date of the item, not only the item.
-        D::Create if outcome.recurring_rule_id.is_some() => {
+        D::Create if outcome.recurring_rule_id.is_some() && !shown.is_refund => {
             due_date(shown.row, old) == due_date(shown.row, now)
                 && has(&[Kind::Recurring], &|c| {
                     c.recurring_rule_id == outcome.recurring_rule_id
                 })
         }
         _ => true,
-    };
-    let recorded = |c: &ImportCandidateRow| c.entry_id.clone().or(c.installment_id.clone());
-    let known: HashSet<String> = old.iter().filter_map(recorded).collect();
-    let mut fresh = now.iter().filter(|c| is_free(c)).filter_map(recorded);
-    uses && (!shown.is_new() || fresh.all(|id| known.contains(&id)))
-}
-
-fn is_free(c: &ImportCandidateRow) -> bool {
-    c.taken_by_row_id.is_none() && !c.is_used_by_earlier
+    }
 }
 
 /// The date of the recurring item that the row was shown to pay.
@@ -557,27 +542,6 @@ fn due_date<'a>(row: &ImportRowRow, candidates: &'a [ImportCandidateRow]) -> Opt
         c.recurring_rule_id.is_some() && c.recurring_rule_id == row.outcome.recurring_rule_id
     });
     item?.occurrence_date.as_deref()
-}
-
-/// A row to decide again. The app doesn't record it as new by itself meanwhile.
-fn back_to_the_user(row: &ImportRowRow, candidates: &[ImportCandidateRow]) -> ImportOutcome {
-    let has_match = candidates
-        .iter()
-        .any(|c| is_free(c) && (c.entry_id.is_some() || c.installment_id.is_some()));
-    let is_transfer = row.outcome.decision == wire(ImportDecision::Transfer);
-    let reason = match (has_match, is_transfer) {
-        (true, _) => Some(ImportPendingReason::ChooseMatch),
-        (false, true) => Some(ImportPendingReason::AccountMissing),
-        (false, false) => None,
-    };
-    let who = if is_left_out(row) { "user" } else { "auto" };
-    ImportOutcome {
-        line_key: row.outcome.line_key.clone(),
-        seen_before: row.outcome.seen_before.clone(),
-        pending_reason: reason.map(wire),
-        decided_by: Some(who.to_owned()),
-        ..undecided(ImportDecision::Pending)
-    }
 }
 
 /// What the user would have typed for the row.

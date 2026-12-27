@@ -99,7 +99,7 @@ pub(super) fn done(batch: &Value) -> Value {
 const RENT: &str = "Fecha;Detalle;Monto\n05/11/2026;ARRIENDO;-400.000\n";
 const KIOSK: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n";
 
-fn expense(env: &Env, account: &str, date: &str, text: &str, amount: i64) -> Value {
+pub(super) fn expense(env: &Env, account: &str, date: &str, text: &str, amount: i64) -> Value {
     json!({ "type": "expense", "accountId": env.accounts[account], "categoryId": food(),
             "amount": clp(amount), "date": date, "description": text })
 }
@@ -390,7 +390,7 @@ fn c07_the_other_side_in_another_review_joins_the_recorded_transfer() {
 }
 
 /// Records an expense, and stages the deposit that makes it a transfer to savings.
-fn conversion(env: &mut Env, account: &str) -> (String, Value) {
+pub(super) fn conversion(env: &mut Env, account: &str) -> (String, Value) {
     let entry = env.spend(account, "2026-11-10", "A mis ahorros", 5_000);
     let csv = "Fecha;Detalle;Monto\n11/11/2026;ABONO;5.000\n";
     let batch = env.stage_csv("ahorro.csv", "savings", csv);
@@ -708,9 +708,13 @@ fn c12_rows_are_shared_as_shown_and_need_one_friend_and_one_receivable() {
         shares.map(|s| s["amount"]["minor"].clone()).collect()
     };
     let txs = [2, 3, 4].map(|line| env.tx_at(&batch, line));
-    let mut sixty = shares(&txs[0]);
-    sixty.sort_by_key(ToString::to_string);
-    assert_eq!(sixty, ["4000", "6000"]);
+    let sixty = array(&txs[0]["split"]["shares"]).into_iter();
+    let sixty: Vec<Value> = sixty
+        .filter(|s| s["memberId"] == me)
+        .map(|s| s["amount"]["minor"].clone())
+        .collect();
+    assert_eq!(sixty, ["6000"]);
+    assert_eq!(shares(&txs[0]).len(), 2);
     assert_eq!(shares(&txs[1]), ["3000", "3000"]);
     assert_eq!(shares(&txs[2]), ["1500", "1500"]);
     let friends = array(&env.ok("participant_list", json!({})));

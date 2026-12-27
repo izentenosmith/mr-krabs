@@ -209,7 +209,14 @@ fn c20_a_committed_import_shows_what_it_was_committed_with() {
     let shown = |env: &mut Env| -> Vec<Value> {
         let rows = env.rows(&batch);
         rows.iter()
-            .map(|r| json!([r["categoryId"], r["split"], r["recurringRuleId"]]))
+            .map(|r| {
+                json!([
+                    r["categoryId"],
+                    r["split"],
+                    r["recurringRuleId"],
+                    r["categorySource"]
+                ])
+            })
             .collect()
     };
     let before = shown(&mut env);
@@ -358,10 +365,7 @@ fn c22_the_import_is_logged_whole_and_as_private_as_what_it_wrote() {
         let of_import: Vec<&String> = logged.iter().filter(|l| l.starts_with("import_")).collect();
         assert_eq!(of_import, [&format!("import_batch|upsert|{label}")]);
         if account == "hidden" {
-            // Nothing of a private account's import but the transfer the other side sees.
-            let open = logged.iter().filter(|l| l.ends_with("|household"));
-            assert!(open.count() <= 3, "{logged:?}");
-            assert!(logged.iter().any(|l| l == "journal_entry|upsert|private"));
+            assert!(logged.iter().all(|l| l.ends_with("|private")), "{logged:?}");
         }
         let fields = env.lines(&format!(
             "SELECT j.key FROM change_log c, json_each(c.fields_json) j

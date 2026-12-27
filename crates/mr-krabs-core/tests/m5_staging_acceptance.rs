@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 #[path = "m5_staging_acceptance/commit.rs"]
 mod commit;
+#[path = "m5_staging_acceptance/commit_since.rs"]
+mod commit_since;
 #[path = "m5_staging_acceptance/commit_whole.rs"]
 mod commit_whole;
 #[path = "m5_staging_acceptance/edits.rs"]
