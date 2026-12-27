@@ -324,6 +324,63 @@ fn c10_a_row_sent_back_takes_its_item_as_it_is_then() {
     assert_eq!(taken(&env.row(&batch, 2)), json!([food(), null, true]));
 }
 
+/// A review of two lines: the first pays a shared bill, and what it took can't be read.
+fn damaged(env: &mut Env) -> (Value, Value) {
+    let (other, item) = paying(env);
+    env.ok("import_discard", json!({ "id": other["id"] }));
+    let csv = RENT.to_owned() + "12/11/2026;FERIA;-7.000\n";
+    let batch = env.stage_csv("dic.csv", "mine", &csv);
+    env.change(&batch, &[3], new_in(&food()));
+    env.sql("UPDATE import_row SET item_json = '{\"ruleId\":' WHERE item_json IS NOT NULL");
+    (batch, item)
+}
+
+#[test]
+fn c10_a_damaged_row_stops_no_other_review() {
+    let mut env = Env::new("commit-10-damaged-other");
+    damaged(&mut env);
+    let other = env.stage_csv("otro.csv", "savings", KIOSK);
+    env.change(&other, &[2], new_in(&food()));
+    assert_eq!(done(&env.record(&other)), json!([1, 0, 0]));
+}
+
+#[test]
+fn c10_a_damaged_row_can_be_seen_and_discarded() {
+    let mut env = Env::new("commit-10-damaged-seen");
+    let (batch, _) = damaged(&mut env);
+    assert_eq!(env.get(&batch)["canCommit"], false);
+    // Not with what the item has now, which nobody was shown.
+    let row = env.row(&batch, 2);
+    assert_eq!(taken(&row), json!([null, null, true]));
+    assert_eq!(decision(&row), json!(["pending", "category_missing"]));
+    env.ok("import_discard", json!({ "id": batch["id"] }));
+}
+
+#[test]
+fn c10_a_damaged_row_goes_back_and_the_rest_of_its_review_stays() {
+    for has_own_category in [false, true] {
+        let mut env = Env::new(&format!("commit-10-damaged-{has_own_category}"));
+        let (batch, item) = damaged(&mut env);
+        if has_own_category {
+            // Only its split is missing now, so nothing else says that it must be decided.
+            env.sql(&format!(
+                "UPDATE import_row SET category_id = '{}', category_source = 'user'
+                     WHERE item_json IS NOT NULL",
+                food()
+            ));
+            assert_eq!(env.sent_back(&batch), [2]);
+        } else {
+            env.change(&batch, &[3], json!({ "memo": "verduras" }));
+        }
+        assert_eq!(env.row(&batch, 2)["decision"], "pending");
+        assert_eq!(env.row(&batch, 3)["decision"], "create");
+        let again = json!({ "type": "create", "recurringRuleId": item["id"] });
+        let row = env.choose(&batch, 2, again);
+        assert_eq!(taken(&row)[1], 2);
+        assert_eq!(done(&env.record(&batch)), json!([2, 0, 0]));
+    }
+}
+
 /// The bill with another category, and no longer shared.
 fn change_item(env: &mut Env, item: &Value) {
     let input = json!({ "id": item["id"], "name": "Arriendo", "kind": "bill",

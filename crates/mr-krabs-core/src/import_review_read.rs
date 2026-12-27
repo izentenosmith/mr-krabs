@@ -75,26 +75,30 @@ pub(crate) struct Context {
 
 /// What each row took from the item it pays, while the item is there. One that hasn't been matched
 /// since this is kept shows the item's.
-fn taken_items(
-    rows: &[ImportRowRow],
-    items: Items,
-) -> Result<HashMap<String, ItemTaken>, ApiError> {
+fn taken_items(rows: &[ImportRowRow], items: Items) -> HashMap<String, ItemTaken> {
     let mut out = HashMap::new();
     for row in rows {
         let paid = row.outcome.recurring_rule_id.as_ref();
         let Some((id, item)) = paid.and_then(|id| items.get_key_value(id)) else {
             continue;
         };
-        let taken = ItemTaken::from_json(row.item_json.as_deref())?;
-        let taken = taken.filter(|t| t.rule_id == *id);
-        let taken = taken.unwrap_or_else(|| ItemTaken {
-            rule_id: id.clone(),
-            category_id: item.category_id.clone(),
-            split: item.split.clone(),
-        });
+        let taken = match ItemTaken::from_json(row.item_json.as_deref()) {
+            Ok(Some(taken)) if taken.rule_id == *id => taken,
+            Ok(_) => ItemTaken {
+                rule_id: id.clone(),
+                category_id: item.category_id.clone(),
+                split: item.split.clone(),
+            },
+            // It can't be read: nothing, until matching sends the row back.
+            Err(_) => ItemTaken {
+                rule_id: id.clone(),
+                category_id: None,
+                split: None,
+            },
+        };
         out.insert(row.id.clone(), taken);
     }
-    Ok(out)
+    out
 }
 
 fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
@@ -369,7 +373,7 @@ impl App {
             arrived: stored_split(batch.arrived_split_json.as_deref())?,
             has_payer: payer.transpose()?.flatten().is_some(),
             splits: self.row_splits(&batch.id, rows)?,
-            items: taken_items(rows, self.item_facts(&ids.collect())?)?,
+            items: taken_items(rows, self.item_facts(&ids.collect())?),
             has_card_days: days.flatten().is_some(),
             categories: match batch.status == wire(ImportStatus::Staged) {
                 true => Some(self.categories()?),

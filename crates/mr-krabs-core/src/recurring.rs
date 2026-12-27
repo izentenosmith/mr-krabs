@@ -76,10 +76,9 @@ pub(crate) struct ItemTaken {
 }
 
 impl ItemTaken {
-    pub(crate) fn from_json(json: Option<&str>) -> Result<Option<Self>, ApiError> {
-        let taken = json.map(serde_json::from_str).transpose();
-        // serde's message quotes what is stored.
-        taken.map_err(|_| ApiError::internal("what a row took from its item can't be read"))
+    /// The error quotes what is stored: never show it.
+    pub(crate) fn from_json(json: Option<&str>) -> serde_json::Result<Option<Self>> {
+        json.map(serde_json::from_str).transpose()
     }
 }
 

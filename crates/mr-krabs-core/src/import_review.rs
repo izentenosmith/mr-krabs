@@ -257,10 +257,19 @@ impl App {
                 new = back_to_the_user(&seen, &candidates);
                 is_freeing = true;
             }
+            let taken = ItemTaken::from_json(row.item_json.as_deref());
+            if taken.is_err() && new.recurring_rule_id.is_some() {
+                // What the user saw is lost, and what the item has now may be something else.
+                let seen = ImportRowRow {
+                    outcome: new,
+                    ..row.clone()
+                };
+                new = back_to_the_user(&seen, &candidates);
+            }
+            let taken = taken.ok().flatten();
             if new != row.outcome {
                 w.update_import_outcome(&m.row_id, &new)?;
             }
-            let taken = ItemTaken::from_json(row.item_json.as_deref())?;
             match new.recurring_rule_id {
                 // What it took stays, whatever the item is now (N-549).
                 Some(id) if taken.is_none_or(|t| t.rule_id != id) => paying.push((m.row_id, id)),
