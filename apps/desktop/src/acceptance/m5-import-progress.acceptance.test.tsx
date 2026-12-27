@@ -125,6 +125,28 @@ describe("C9: Cancelar", () => {
     expect(screen.getByRole("textbox", { name: "Nombre" })).toHaveValue("Cartola Banco Prueba");
   });
 
+  it("on Asociar columnas is the only one while the block shows, and the header's comes back after it", async () => {
+    await openColumns();
+    fillRequired();
+    nameFormat("Cartola Banco Prueba");
+    const late = deferred<ImportBatchDto>();
+    api.import.stage.mockReturnValueOnce(late.promise);
+    await prepare();
+    const leave = await button("Cancelar");
+    act(() => leave.focus());
+    await bar("Leyendo el archivo…");
+    expect(leave).not.toBeInTheDocument();
+    await focused(() => screen.getByRole("button", { name: "Cancelar" }));
+    await press("Cancelar");
+    expect(api.import.cancel).toHaveBeenCalledTimes(1);
+    await act(async () => late.reject(cancelled()));
+    await noBar();
+    await title("Asociar columnas");
+    await press("Cancelar");
+    await title("Importar");
+    expect(api.import.cancel).toHaveBeenCalledTimes(1);
+  });
+
   it("follows Rust's cancellable: it stays, out of reach, with its reason", async () => {
     await reading();
     await say({ step: "reading", cancellable: true });

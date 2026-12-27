@@ -182,13 +182,16 @@ function MatchColumns({ matching }: { matching: Matching }) {
       <header className="flex min-h-11 flex-wrap items-center gap-3">
         <PageTitle takeLostFocus>{t("import.columns.title")}</PageTitle>
         <div className="ml-auto flex items-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void (replaces ? navigate({ to: "/import/$batchId", params: { batchId: replaces.id } }) : navigate({ to: "/import" }))}
-          >
-            {t("import.cancel")}
-          </Button>
+          {/* The block has its own, which stops the import; this one leaves it running. */}
+          {!running.shown && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void (replaces ? navigate({ to: "/import/$batchId", params: { batchId: replaces.id } }) : navigate({ to: "/import" }))}
+            >
+              {t("import.cancel")}
+            </Button>
+          )}
           <LockedButton ref={primary} type="submit" locked={isLocked || hasNoAccounts} aria-describedby={reason}>
             {t("import.columns.prepare")}
           </LockedButton>
