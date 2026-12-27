@@ -149,7 +149,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
             arrived.filter(|_| row.share_mode.is_some())
         }),
     };
-    let has_lost_split = split.is_some() && is_new && is_expense && !context.has_payer;
+    let has_lost_split = split.is_some() && is_new && !context.has_payer;
     // Kept aside while the row can't use it.
     let split = split.filter(|_| can_share || open.is_none());
     Ok(Shown {

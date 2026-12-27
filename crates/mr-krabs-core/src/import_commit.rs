@@ -127,6 +127,8 @@ impl App {
                 }
                 let outcome = back_to_the_user(&row, of_row(&candidates, &row.id));
                 w.update_import_outcome(&row.id, &outcome)?;
+                // It pays no item now.
+                w.set_import_row_item(&row.id, None)?;
             }
             // The other side of a transfer that went back waits too.
             w.release_import_pairs()?;

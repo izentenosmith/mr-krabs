@@ -136,9 +136,40 @@ fn c13_a_match_that_another_row_leaves_is_asked_about() {
     env.spend("checking", "2026-11-10", "Kiosco", 5_000);
     env.stage_csv("otro.csv", "savings", TWO);
     let decisions = |env: &mut Env| [2, 3].map(|line| env.row(&batch, line)["decision"].clone());
-    assert_eq!(decisions(&mut env), ["merge", "create"]);
+    // It may be either, whichever the app gives it to.
+    assert_eq!(decisions(&mut env), ["merge", "pending"]);
+    env.change(&batch, &[3], new_in(&food()));
     env.change(&batch, &[2], new_in(&food()));
-    assert_eq!(decisions(&mut env), ["create", "pending"]);
+    assert_eq!(decisions(&mut env), ["create", "create"]);
+}
+
+/// Two purchases that are the same, and a third one recorded by hand.
+#[test]
+fn c13_a_match_the_user_said_no_to_is_not_asked_about_again() {
+    let mut env = Env::new("commit-13-no");
+    env.spend("checking", "2026-11-10", "Kiosco", 5_000);
+    let line = "10/11/2026;KIOSCO;-5.000\n";
+    let csv = format!("Fecha;Detalle;Monto\n{line}{line}12/11/2026;FERIA;-7.000\n");
+    let batch = env.stage_csv("nov.csv", "checking", &csv);
+    for line in [2, 3, 4] {
+        env.change(&batch, &[line], new_in(&food()));
+    }
+    env.change(&batch, &[4], json!({ "memo": "verduras" }));
+    assert_eq!(done(&env.record(&batch)), json!([3, 0, 0]));
+}
+
+#[test]
+fn c15_a_line_two_other_imports_recorded_is_asked_about_each_time() {
+    let mut env = Env::new("commit-15-third");
+    let names = ["uno.csv", "dos.csv", "tres.csv"];
+    let batches = names.map(|name| env.stage_csv(name, "checking", KIOSK));
+    env.change(&batches[0], &[2], new_in(&food()));
+    env.record(&batches[0]);
+    for batch in &batches[1..] {
+        env.change(batch, &[2], new_in(&food()));
+    }
+    env.record(&batches[1]);
+    assert_eq!(env.row(&batches[2], 2)["decision"], "pending");
 }
 
 /// A movement above the titles, in a file that is under review twice.
@@ -265,6 +296,34 @@ fn paying(env: &mut Env) -> (Value, Value) {
     let item = env.bill("mine", &split);
     (env.stage_csv("nov.csv", "mine", RENT), item)
 }
+
+#[test]
+fn c10_a_row_follows_the_category_its_item_had_into_another() {
+    let mut env = Env::new("commit-10-merged");
+    let (batch, item) = paying(&mut env);
+    change_item(&mut env, &item);
+    // Only the row has it now.
+    let alone = env.refused("category_delete", json!({ "input": { "id": housing() } }));
+    assert_eq!(field_of(&alone), ["mergeIntoId"]);
+    let merge = json!({ "id": housing(), "mergeIntoId": pharmacy() });
+    env.ok("category_delete", json!({ "input": merge }));
+    assert_eq!(taken(&env.row(&batch, 2)), json!([pharmacy(), 2, true]));
+    env.record(&batch);
+    assert_eq!(env.tx_at(&batch, 2)["categoryId"], json!(pharmacy()));
+}
+
+#[test]
+fn c10_a_row_sent_back_takes_its_item_as_it_is_then() {
+    let mut env = Env::new("commit-10-back");
+    let (batch, item) = paying(&mut env);
+    archive(&mut env, &housing());
+    assert_eq!(env.sent_back(&batch), [2]);
+    change_item(&mut env, &item);
+    let again = json!({ "type": "create", "recurringRuleId": item["id"] });
+    env.choose(&batch, 2, again);
+    assert_eq!(taken(&env.row(&batch, 2)), json!([food(), null, true]));
+}
+
 /// The bill with another category, and no longer shared.
 fn change_item(env: &mut Env, item: &Value) {
     let input = json!({ "id": item["id"], "name": "Arriendo", "kind": "bill",
@@ -351,30 +410,76 @@ fn c14_the_archived_category_of_an_item_is_not_replaced_by_a_rules() {
     assert_eq!(env.sent_back(&batch), [2]);
 }
 
+/// The account becomes the household's.
+fn leave_to_all(env: &mut Env) {
+    let input = json!({ "name": "mine", "kind": "checking", "currency": "CLP",
+                        "scope": "household", "visibility": "shared_full" });
+    let input = json!({ "id": env.accounts["mine"], "input": input });
+    env.ok("account_update", input);
+}
+
 #[test]
 fn c14_a_split_goes_back_when_the_account_is_nobodys_now() {
-    for is_item in [true, false] {
-        let mut env = Env::new(&format!("commit-14-owner-{is_item}"));
-        let batch = if is_item {
+    for whose in ["item", "row", "account"] {
+        let mut env = Env::new(&format!("commit-14-owner-{whose}"));
+        let batch = if whose == "item" {
             paying(&mut env).0
         } else {
             env.own("mine", "checking", "shared_full");
             let split = env.household();
-            let batch = env.stage_csv("nov.csv", "mine", KIOSK);
+            let mut batch = env.stage_csv("nov.csv", "mine", KIOSK);
             env.change(&batch, &[2], new_in(&food()));
-            env.share(&batch, &[2], &split);
+            if whose == "row" {
+                env.share(&batch, &[2], &split);
+            } else {
+                env.share_usually(&batch, &split, true);
+                env.ok("import_discard", json!({ "id": batch["id"] }));
+                batch = env.stage_csv("dic.csv", "mine", KIOSK);
+                env.change(&batch, &[2], new_in(&food()));
+            }
             batch
         };
-        let input = json!({ "name": "mine", "kind": "checking", "currency": "CLP",
-                            "scope": "household", "visibility": "shared_full" });
-        let input = json!({ "id": env.accounts["mine"], "input": input });
-        env.ok("account_update", input);
-        assert_eq!(env.sent_back(&batch), [2], "{is_item}");
+        assert!(env.row(&batch, 2)["split"].is_object(), "{whose}");
+        leave_to_all(&mut env);
+        assert_eq!(env.sent_back(&batch), [2], "{whose}");
         // The user sees it without a split, and may record it so.
         assert_eq!(env.row(&batch, 2)["split"], Value::Null);
+        let parts = "SELECT row_id FROM import_row_share";
+        assert_eq!(env.lines(parts), Vec::<String>::new());
         env.change(&batch, &[2], new_in(&food()));
-        assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]), "{is_item}");
+        assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]), "{whose}");
         assert_eq!(env.tx_at(&batch, 2)["split"], Value::Null);
+    }
+}
+
+#[test]
+fn c14_a_split_the_row_does_not_use_sends_nothing_back() {
+    // The item's, whose account was nobody's already.
+    let mut env = Env::new("commit-14-unused-item");
+    let (batch, _) = paying(&mut env);
+    env.ok("import_discard", json!({ "id": batch["id"] }));
+    leave_to_all(&mut env);
+    let batch = env.stage_csv("dic.csv", "mine", RENT);
+    assert_eq!(env.row(&batch, 2)["split"], Value::Null);
+    assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]));
+
+    // One kept aside by a transfer, or by money that came in.
+    for is_transfer in [true, false] {
+        let mut env = Env::new(&format!("commit-14-unused-{is_transfer}"));
+        env.own("mine", "checking", "shared_full");
+        let split = env.household();
+        let batch = env.stage_csv("nov.csv", "mine", KIOSK);
+        env.change(&batch, &[2], new_in(&food()));
+        env.share(&batch, &[2], &split);
+        if is_transfer {
+            let to = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+            env.choose(&batch, 2, to);
+        } else {
+            env.change(&batch, &[2], json!({ "direction": "credit" }));
+            env.change(&batch, &[2], new_in(&food()));
+        }
+        leave_to_all(&mut env);
+        assert_eq!(done(&env.record(&batch)), json!([1, 0, 0]), "{is_transfer}");
     }
 }
 

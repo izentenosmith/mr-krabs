@@ -1028,11 +1028,14 @@ impl App {
                 continue;
             }
             let rule = self.rule_of(row)?;
-            let split = if rule.shares.is_empty() {
-                None
-            } else {
-                let payer = self.payer_of_account(rule.account_id())?;
-                Some(posting_split(payer.as_deref(), rule.weights()?)?)
+            // With nobody to pay, what it says of a split isn't one.
+            let payer = match rule.shares.is_empty() {
+                true => None,
+                false => self.payer_of_account(rule.account_id())?,
+            };
+            let split = match payer {
+                Some(payer) => Some(posting_split(Some(&payer), rule.weights()?)?),
+                None => None,
             };
             let is_income = rule.source.account_id.is_none();
             let amount = match rule.expectation {

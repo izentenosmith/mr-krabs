@@ -188,7 +188,8 @@ impl Store {
                   + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
                   + (SELECT count(*) FROM rule_action             WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_category_mapping WHERE deleted = 0 AND category_id = ?1)
-                  + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id))
+                  + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id,
+                                                                  item_json ->> '$.categoryId'))
                   + (SELECT count(*) FROM import_name WHERE category_id = ?1)
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
@@ -317,6 +318,12 @@ impl Store {
                 params![m.from, m.into],
             )?;
         }
+        // What a row took from its recurring item is one too.
+        tx.execute(
+            "UPDATE import_row SET item_json = json_set(item_json, '$.categoryId', ?2)
+             WHERE item_json ->> '$.categoryId' = ?1",
+            params![m.from, m.into],
+        )?;
         // A text ignored for both categories stays ignored once.
         tx.execute(
             "DELETE FROM ignored_suggestion WHERE category_id = ?1 AND text_key IN

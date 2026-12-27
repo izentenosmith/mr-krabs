@@ -295,8 +295,8 @@ impl App {
 }
 
 /// Whether a line that would be a new transaction may have been recorded meanwhile, by hand or by
-/// another import, and nobody has been asked about it (X-506). One that another row of a review has
-/// is no news until that row leaves it.
+/// another import, and nobody has been asked about it (X-506). What the row was shown isn't asked
+/// again, whichever row the app gives it to.
 fn is_news(
     old: &ImportOutcome,
     new: &ImportOutcome,
@@ -321,15 +321,17 @@ fn is_news(
     if new.seen_before == imported && !was_imported {
         return true;
     }
-    // The user who brings back a line already imported knows about that import's.
-    let may_be = |c: &&ImportCandidateRow| {
-        c.taken_by_row_id.is_none() && !(was_imported && c.is_used_by_earlier)
-    };
+    // The user who brings back a line already imported knows about that import's, though a line
+    // left out was shown no match.
+    let is_known =
+        |c: &ImportCandidateRow| was_imported && known.is_empty() && c.is_used_by_earlier;
     let recorded = |c: &ImportCandidateRow| c.entry_id.clone().or(c.installment_id.clone());
-    let known = known.iter().filter(may_be).filter_map(recorded);
-    let known: HashSet<String> = known.collect();
-    let mut found = candidates.iter().filter(may_be).filter_map(recorded);
-    found.any(|id| !known.contains(&id))
+    let shown: HashSet<String> = known.iter().filter_map(recorded).collect();
+    let mut found = candidates
+        .iter()
+        .filter(|c| !is_known(c))
+        .filter_map(recorded);
+    found.any(|id| !shown.contains(&id))
 }
 
 pub(crate) fn is_free(c: &ImportCandidateRow) -> bool {
