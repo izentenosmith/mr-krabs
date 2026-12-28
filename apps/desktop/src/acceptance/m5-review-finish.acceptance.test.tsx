@@ -227,6 +227,20 @@ describe("C24: another account, and discarding", () => {
     expect(screen.queryByText(FILE)).not.toBeInTheDocument();
     await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
   });
+
+  it("discarding one already gone ends the same way", async () => {
+    load([row(9, "CINE")]);
+    await openTable();
+    api.import.discard.mockRejectedValueOnce(refuse("NOT_FOUND"));
+    const menu = await button("Más acciones");
+    menu.focus();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Descartar…" }));
+    const d = await dialog("¿Descartar esta revisión?");
+    fireEvent.click(d.getByRole("button", { name: "Descartar" }));
+    await title("Importar");
+    await dialogGone();
+  });
 });
 
 describe("C25: ⌘Z", () => {

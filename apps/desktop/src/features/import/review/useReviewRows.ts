@@ -10,8 +10,8 @@ const NO_ROWS: Row[] = [];
  * The rows of one filter. Rust pages them, so a review of 20,000 opens with one answer; `need`
  * asks for the pages up to a place in the list, one at a time.
  */
-export function useReviewRows(batchId: string, filter: ImportFilter, total: number, enabled: boolean) {
-  const query = useInfiniteQuery({ ...rowsQuery(batchId, filter), enabled });
+export function useReviewRows(batchId: string, filter: ImportFilter, total: number) {
+  const query = useInfiniteQuery(rowsQuery(batchId, filter));
   const rows = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [query.data]);
   const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
   const [needed, setNeeded] = useState<{ filter: ImportFilter; index: number }>({ filter, index: 0 });

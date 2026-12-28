@@ -57,7 +57,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: Batch; fi
   const [opensOn] = useState<ImportFilter>(() => (batch.counts.unresolved > 0 ? "unresolved" : "all"));
   const filter = asked ?? opensOn;
   const total = batch.counts[filter];
-  const { query, rows, missing, need } = useReviewRows(batchId, filter, total, true);
+  const { query, rows, missing, need } = useReviewRows(batchId, filter, total);
 
   const [selection, setSelection] = useState<Selection>(NOTHING);
   const selected = countSelected(selection, total);
