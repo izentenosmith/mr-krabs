@@ -55,7 +55,7 @@ export function errorsAfter(errors: Errors, patch: Partial<ColumnsForm>): Errors
   const isColumn = COLUMN_FIELDS.some((field) => field in patch);
   return Object.fromEntries(
     Object.entries(errors).filter(
-      ([field, key]) => !(field in patch) && !(isColumn && key === "import.columns.usedTwice") && !("dateFormat" in patch && field === "date"),
+      ([field, key]) => !(field in patch) && !(isColumn && key === "import.columns.usedTwice") && !("dateFormat" in patch && key === "import.columns.noDates"),
     ),
   );
 }

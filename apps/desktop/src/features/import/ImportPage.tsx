@@ -24,6 +24,7 @@ import { PdfDialogs } from "./PdfDialogs";
 import { ProgressBlock, StepAnnouncer } from "./ProgressBlock";
 import { importsQuery, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
+import { RetryArea } from "./RetryArea";
 
 type OpenDialog = { type: "discard"; batch: ImportBatchDto } | { type: "edit" | "delete"; format: ImportProfileDto };
 
@@ -142,7 +143,7 @@ export function ImportPage() {
       {running.shown ? (
         <ProgressBlock progress={running.shown} fileName={running.shown.fileName} onCancel={running.cancel} />
       ) : (
-        <>
+        <RetryArea isBusy={imports.isFetching || formats.isFetching} primary={choose}>
           {isEmpty && <StateBlock icon={Inbox} title={t("import.empty")} />}
           {unfinished.length > 0 && (
             <ListSection title={t("import.unfinished")} query={imports}>
@@ -169,7 +170,7 @@ export function ImportPage() {
               />
             </ListSection>
           )}
-        </>
+        </RetryArea>
       )}
       <PdfDialogs onCancelled={focusChoose} />
       {dialog?.type === "discard" && (

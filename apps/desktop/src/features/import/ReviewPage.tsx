@@ -15,6 +15,7 @@ import { isNotImplemented } from "@/lib/api-errors";
 
 import { useRunningImport } from "./ImportProvider";
 import { importQuery } from "./queries";
+import { RetryArea } from "./RetryArea";
 
 /** `/import/{batchId}` until U2 builds the review: what it is about, and that the rest isn't here yet. */
 export function ReviewPage({ batchId }: { batchId: string }) {
@@ -63,7 +64,9 @@ export function ReviewPage({ batchId }: { batchId: string }) {
           {t("shell.loading")}
         </p>
       )}
-      {review.isError && !isGone && (isNotImplemented(review.error) ? <NotAvailable /> : <LoadError error={review.error} onRetry={() => void review.refetch()} />)}
+      <RetryArea isBusy={review.isFetching}>
+        {review.isError && !isGone && (isNotImplemented(review.error) ? <NotAvailable /> : <LoadError error={review.error} onRetry={() => void review.refetch()} />)}
+      </RetryArea>
     </section>
   );
 }

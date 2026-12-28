@@ -123,14 +123,15 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const isFollowing = run !== null || isWatching;
   const running = useRef(false);
   /** Where "Cancelar" is: Rust refuses it while it runs nothing yet, or nothing between two steps. */
-  const cancelling = useRef<"asking" | "accepted" | "refused" | null>(null);
+  const cancelling = useRef<{ state: "asking" | "accepted" | "refused" } | null>(null);
   const cancel = useCallback(() => {
-    if (cancelling.current === "asking") return;
-    cancelling.current = "asking";
+    if (cancelling.current?.state === "asking") return;
+    const mine: NonNullable<typeof cancelling.current> = { state: "asking" };
+    cancelling.current = mine; // its answer is about this import, not the next one
     api.import.cancel().then(
-      (isAccepted) => (cancelling.current = isAccepted ? "accepted" : "refused"),
+      (isAccepted) => (mine.state = isAccepted ? "accepted" : "refused"),
       (raw: unknown) => {
-        cancelling.current = null;
+        if (cancelling.current === mine) cancelling.current = null;
         toast.error(t(answerCopyKey(raw) as "errors.code.INTERNAL"));
       },
     );
@@ -140,7 +141,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     let others: ImportProgressDto | null = null;
     return api.import.onProgress((progress) => {
       setSaid(progress);
-      if (progress?.cancellable && running.current && cancelling.current === "refused") cancel();
+      if (progress?.cancellable && running.current && cancelling.current?.state === "refused") cancel();
       if (!running.current && progress) others = progress;
       if (progress) return;
       setWatching(false);
@@ -203,7 +204,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     toast(t("import.stepMissing", { file }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
   const askPdf = (next: PdfStep) => {
     const isHere = at.current === IMPORT;
-    pdf.ask(next, { isHere, keepsPassword: !hasLeft.current });
+    pdf.ask(next, { isHere, keepsPassword: isHere && !hasLeft.current });
     if (!isHere) sayStepMissing(fileNameOf(next.path));
   };
   const staged = (batch: ImportBatchDto) => {

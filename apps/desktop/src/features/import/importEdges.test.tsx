@@ -285,3 +285,82 @@ it("a file refused while its review is prepared says its own reason on Asociar c
   await prepare();
   expect(await screen.findByText("No encontramos movimientos en el archivo.")).toBeInTheDocument();
 });
+
+describe("Reintentar", () => {
+  const retry = () => screen.findByRole("button", { name: "Reintentar" }, { timeout: 5000 });
+  const pressFocused = (button: HTMLElement) => {
+    act(() => button.focus());
+    fireEvent.click(button);
+  };
+  const failure = new ApiError("INTERNAL", "x");
+
+  it("of the preview asks for it again and prepares nothing", async () => {
+    const answer = api.import.preview.getMockImplementation()!;
+    api.import.preview.mockRejectedValue(failure);
+    await openColumns();
+    await screen.findByRole("option", { name: "Visa Hogar" });
+    fillRequired();
+    fireEvent.change(screen.getByRole("textbox", { name: "Nombre" }), { target: { value: "Inventado" } });
+    const button = await retry();
+    api.import.preview.mockImplementation(answer);
+    pressFocused(button);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preparar revisión" })).toHaveFocus());
+    expect(api.import.stage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  });
+
+  it("of the accounts leaves focus on the primary", async () => {
+    const answer = api.account.list.getMockImplementation()!;
+    api.account.list.mockRejectedValue(failure);
+    await openColumns();
+    const field = within(await screen.findByRole("group", { name: "Cómo leer el archivo" }));
+    const button = await field.findByRole("button", { name: "Reintentar" }, { timeout: 4000 });
+    api.account.list.mockImplementation(answer);
+    pressFocused(button);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preparar revisión" })).toHaveFocus());
+  }, 8000);
+
+  it("of a list leaves focus on the primary, or on itself if it failed again", async () => {
+    const answer = api.import.list.getMockImplementation()!;
+    api.import.list.mockRejectedValue(failure);
+    await openImport();
+    const button = await retry();
+    const late = deferred<ImportBatchDto[]>();
+    api.import.list.mockReturnValue(late.promise);
+    pressFocused(button);
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+    await act(async () => late.reject(failure));
+    const again = await retry();
+    await waitFor(() => expect(again).toHaveFocus());
+    api.import.list.mockImplementation(answer);
+    pressFocused(await retry());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Elegir archivo" })).toHaveFocus());
+  });
+});
+
+it("a format never used with an account leaves the one the user chose", async () => {
+  found({ profiles: [profile("p-1", "Uno", { lastAccountId: null }), profile("p-2", "Dos", { lastAccountId: null })] });
+  await openColumns();
+  await screen.findByRole("option", { name: "Visa Hogar" });
+  pick(select("Cuenta"), "Visa Hogar");
+  pick(savedFormat(), "Dos");
+  expect(chosen(select("Cuenta"))).toBe("Visa Hogar");
+});
+
+it("a cancel answered after its import ended doesn't cancel the next one", async () => {
+  const late = deferred<boolean>();
+  const first = deferred<ImportDetectDto>();
+  api.import.detect.mockReturnValueOnce(first.promise);
+  api.import.cancel.mockReturnValueOnce(late.promise);
+  await openImport();
+  await chooseFile();
+  await screen.findByRole("progressbar");
+  await press("Cancelar");
+  await act(async () => first.reject(new ApiError("IMPORT_CANCELLED", "x")));
+  api.import.detect.mockReturnValueOnce(deferred<ImportDetectDto>().promise);
+  await chooseFile();
+  await screen.findByRole("progressbar");
+  await act(async () => late.resolve(false));
+  await act(async () => report(step({ step: "reading" })));
+  expect(api.import.cancel).toHaveBeenCalledTimes(1);
+});

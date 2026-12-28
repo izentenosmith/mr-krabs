@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
@@ -28,11 +28,13 @@ export type FileAccounts = ReturnType<typeof useFileAccounts>;
 export function AccountField({
   accounts: { query, offered, account, hasNone },
   noneId,
+  primary,
   error,
   onChange,
 }: {
   accounts: FileAccounts;
   noneId: string;
+  primary?: RefObject<HTMLButtonElement | null>;
   error?: string;
   onChange: (accountId: string) => void;
 }) {
@@ -53,7 +55,7 @@ export function AccountField({
           ))}
         </select>
       </Field>
-      <QueryNote query={query} id={noneId} />
+      <QueryNote query={query} id={noneId} primary={primary} />
       {query.data && hasNone && (
         <p id={noneId} className="text-muted-foreground text-xs">
           {t("import.columns.noAccounts")}

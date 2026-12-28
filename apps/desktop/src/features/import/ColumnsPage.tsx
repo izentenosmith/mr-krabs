@@ -167,9 +167,11 @@ function MatchColumns({ matching }: { matching: Matching }) {
   }, [form, t]);
 
   const pickFormat = (id: string) => {
+    // The account the format before brought goes with it; one the user chose stays.
+    const ownAccountId = form.accountId === saved?.lastAccountId ? "" : form.accountId;
     const next = profiles.find((p) => p.id === id);
     const fields = next?.mapping ?? found.mapping;
-    set({ formatId: id, saveAs: "update", ...(fields && fieldsOf(fields)), ...(next && !replaces && { accountId: next.lastAccountId ?? "" }) });
+    set({ formatId: id, saveAs: "update", ...(fields && fieldsOf(fields)), ...(next && !replaces && { accountId: next.lastAccountId ?? ownAccountId }) });
   };
 
   const noAccountId = useId();
@@ -277,13 +279,14 @@ function MatchColumns({ matching }: { matching: Matching }) {
               {columnSelect("category", t("import.columns.category"), true)}
               {columnSelect("installment", t("import.columns.installment"), true)}
               {columnSelect("balance", t("import.columns.balance"), true)}
-              <AccountField accounts={accounts} noneId={noAccountId} error={errorOf("accountId")} onChange={(accountId) => set({ accountId })} />
+              <AccountField accounts={accounts} noneId={noAccountId} primary={primary} error={errorOf("accountId")} onChange={(accountId) => set({ accountId })} />
             </Section>
             <PreviewPanel
               preview={live.preview}
               isBusy={live.isBusy}
               error={unreadable ? null : previewError}
               onRetry={live.retry}
+              primary={primary}
               headerRow={draft?.headerRow ?? null}
               uses={uses}
               columnName={columnName}

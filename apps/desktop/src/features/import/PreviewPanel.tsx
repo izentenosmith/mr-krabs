@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { CircleAlertIcon } from "lucide-react";
@@ -11,6 +11,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { cn } from "@/lib/utils";
 
+import { RetryArea } from "./RetryArea";
+
 /** Past this many lines only those near the view are drawn (MASTER §7.3 R3): a title row can be far down. */
 const VIRTUALIZE_AFTER = 50;
 const LINE_HEIGHT = 32;
@@ -21,6 +23,7 @@ export interface PreviewPanelProps {
   isBusy: boolean;
   error: unknown;
   onRetry: () => void;
+  primary?: RefObject<HTMLButtonElement | null>;
   /** 0 = the file has no titles. */
   headerRow: number | null;
   /** What each chosen column is used for, by column. */
@@ -32,7 +35,7 @@ export interface PreviewPanelProps {
 }
 
 /** pages/importar.md "Vista previa": the file as it comes, and as Mr Krabs reads it. Presentational. */
-export function PreviewPanel({ preview, isBusy, error, onRetry, isReadable, ...file }: PreviewPanelProps) {
+export function PreviewPanel({ preview, isBusy, error, onRetry, primary, isReadable, ...file }: PreviewPanelProps) {
   const { t } = useTranslation();
   const id = useId();
   const [view, setView] = useState<"file" | "result">("file");
@@ -56,9 +59,10 @@ export function PreviewPanel({ preview, isBusy, error, onRetry, isReadable, ...f
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
-      {error ? (
-        <LoadError error={error} onRetry={onRetry} />
-      ) : view === "file" ? (
+      <RetryArea isBusy={isBusy} primary={primary}>
+        {!!error && <LoadError error={error} onRetry={onRetry} />}
+      </RetryArea>
+      {error ? null : view === "file" ? (
         <FileLines lines={preview.lines} columnCount={preview.columns.length} {...file} />
       ) : isReadable ? (
         <ResultRows rows={preview.rows} />
@@ -94,7 +98,8 @@ function Scroller<T>({ items, children, head }: { items: readonly T[]; children:
   });
   const shown = virtualizer.getVirtualItems();
   const before = shown[0]?.start ?? 0;
-  const after = shown.length > 0 ? virtualizer.getTotalSize() - shown.at(-1)!.end : 0;
+  // Its height is kept even before any line is drawn: a box with no height shows none.
+  const after = virtualizer.getTotalSize() - (shown.at(-1)?.end ?? 0);
   return (
     <div
       ref={box}
