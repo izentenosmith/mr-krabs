@@ -121,12 +121,12 @@ impl Table {
 
 // ── Reading ──
 
-/// A group with something the other Mac lacks.
+/// A group with something to claim that the other Mac lacks.
 struct Pending {
     table: &'static Table,
     id: String,
     rows: usize,
-    /// Oldest first.
+    /// What the batch may claim of it, oldest first.
     lacks: Vec<Stamp>,
 }
 
@@ -188,6 +188,11 @@ impl Store {
             catalogue: Vec::new(),
             groups: Vec::new(),
         };
+        // This Mac may have one of a third device's later changes and still lack an earlier one. A
+        // batch claims no more than its sender holds, or the peer would never ask for that one.
+        let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
+        let held = self.held()?;
+        let can_claim = |s: &Stamp| s.device == me || held.holds(s);
         let mut lacks = Vec::new();
         let mut pending = Vec::new();
         // Accounts whose currency the peer has to change.
@@ -201,6 +206,7 @@ impl Store {
             if lacking.is_empty() {
                 continue;
             }
+            let claimed: Vec<Stamp> = lacking.iter().filter(|s| can_claim(s)).cloned().collect();
             if table.place == Place::Catalogue {
                 let currency = rows[0].fields.get("currency_code");
                 if table.name == "account"
@@ -211,21 +217,24 @@ impl Store {
                     converted.insert(id);
                 }
                 payload.catalogue.extend(rows);
-                lacks.extend(lacking);
+                lacks.extend(claimed);
             } else if follows_a_currency(&rows, &converted) {
                 payload.groups.push(Group {
                     seen: seen(conn, &rows)?,
                     rows,
                 });
-                lacks.extend(lacking);
-            } else {
+                lacks.extend(claimed);
+            } else if !claimed.is_empty() {
                 pending.push(Pending {
                     table,
                     id,
                     rows: rows.len(),
-                    lacks: lacking,
+                    lacks: claimed,
                 });
             }
+        }
+        if lacks.is_empty() && pending.is_empty() {
+            return Ok(None);
         }
         pending.sort_by(|a, b| (&a.lacks, &a.id).cmp(&(&b.lacks, &b.id)));
 
