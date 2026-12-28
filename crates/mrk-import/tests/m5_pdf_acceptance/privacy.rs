@@ -74,6 +74,10 @@ fn ac27_neither_the_password_nor_the_file_is_ever_said() {
     let wrong = password("clave-mala-352");
     for (written, _) in LAYOUTS {
         let locked = locked(PdfOptions::default());
+        let newest = PdfOptions {
+            password: Some((PdfLock::Aes256, PASSWORD)),
+            ..PdfOptions::default()
+        };
         let other = PdfOptions {
             password: Some((PdfLock::SaysV4, PASSWORD)),
             ..PdfOptions::default()
@@ -83,6 +87,9 @@ fn ac27_neither_the_password_nor_the_file_is_ever_said() {
             (&locked, None),
             (&locked, Some(&right)),
             (&locked, Some(&wrong)),
+            (&newest, None),
+            (&newest, Some(&right)),
+            (&newest, Some(&wrong)),
             (&other, Some(&right)),
         ] {
             let bytes = pdf_statement(written, options).bytes;
@@ -94,8 +101,8 @@ fn ac27_neither_the_password_nor_the_file_is_ever_said() {
         }
     }
     assert_eq!(
-        read, 8,
-        "the open ones, and the locked ones with their password"
+        read, 12,
+        "the open ones, and those of both locks with their password"
     );
     let log = LOG.0.lock().unwrap_or_else(PoisonError::into_inner);
     let said = (said + &String::from_utf8_lossy(&log)).to_lowercase();
@@ -112,6 +119,12 @@ fn ac27_neither_the_password_nor_the_file_is_ever_said() {
         "158835",
         PASSWORD,
         "clave-mala",
+        // The start of the newest lock's key, "llave ficticia", as bytes and as hexadecimal; then the
+        // password's.
+        "108, 108, 97, 118",
+        "6c6c6176",
+        "99, 108, 97, 118",
+        "636c6176",
     ] {
         assert!(!said.contains(word), "{word}");
     }

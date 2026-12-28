@@ -11,6 +11,7 @@ use super::{MAX_BYTES, ReadError, Refusal, Spent, Statement};
 mod file;
 mod fonts;
 mod layouts;
+mod lock;
 mod objects;
 mod text;
 
@@ -50,7 +51,8 @@ impl Password {
     /// Longest one, in characters.
     pub const MAX: usize = 127;
 
-    /// `None` when it is longer than any PDF's.
+    /// `None` when it is too long. The newest lock allows any length and looks at 127 bytes; a
+    /// longer one is refused all the same.
     pub fn new(text: String) -> Option<Self> {
         (text.chars().count() <= Self::MAX).then_some(Self(text))
     }

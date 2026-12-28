@@ -287,8 +287,10 @@ fn file(layout: PdfLayout, mut pages: Vec<Page>, options: &PdfOptions) -> Vec<u8
         objects.push(PdfObject::stream("", content));
     }
     objects.extend(others);
-    if layout == PdfLayout::CardTwo && options.password.is_none() && options.extra.is_empty() {
-        packed_pdf_of(&objects)
+    // The oldest lock is older than packing.
+    let can_pack = matches!(options.password, None | Some((PdfLock::Aes256, _)));
+    if layout == PdfLayout::CardTwo && can_pack && options.extra.is_empty() {
+        packed_pdf_of(&objects, options.password)
     } else {
         pdf_of(&objects, options.password)
     }

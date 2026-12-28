@@ -1,13 +1,13 @@
-//! A PDF's index, its lock and its streams. Nothing outside the file is ever read, and what it
+//! A PDF's index and its streams. Nothing outside the file is ever read, and what it
 //! asks to be run or opened is not looked at.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 use flate2::read::ZlibDecoder;
-use md5::{Digest, Md5};
 
 use super::super::Refusal;
+use super::lock::Key;
 use super::objects::{Dict, Lexer, Object};
 use super::{Budget, Password};
 
@@ -15,14 +15,11 @@ use super::{Budget, Password};
 const HEADER_WITHIN: usize = 1_024;
 /// Most objects that only name another.
 const MAX_HOPS: u32 = 8;
-/// What the format completes a short password with.
-const PADDING: [u8; 32] = *b"\x28\xBF\x4E\x5E\x4E\x75\x8A\x41\x64\x00\x4E\x56\xFF\xFA\x01\x08\
-                             \x2E\x2E\x00\xB6\xD0\x68\x3E\x80\x2F\x0C\xA9\xFE\x64\x53\x69\x7A";
 
 pub(super) struct File<'a> {
     bytes: &'a [u8],
     objects: BTreeMap<u32, Entry>,
-    key: Option<[u8; 5]>,
+    key: Option<Key>,
     trailer: Dict,
 }
 
@@ -256,51 +253,28 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    /// The key of the file's streams, when it is locked. Only the oldest lock is known: RC4 with
-    /// 40 bits, V1 R2.
-    fn unlock(&self, password: Option<&Password>) -> Result<Option<[u8; 5]>, Refusal> {
-        let lock = match self.resolve(self.trailer.get("Encrypt"))? {
-            Object::Null => return Ok(None),
-            Object::Dict(lock) => lock,
-            _ => return Err(Refusal::Damaged),
-        };
-        let version = (lock.get("V").whole(), lock.get("R").whole());
-        if !lock.get("Filter").is_name("Standard") || version != (Some(1), Some(2)) {
-            return Err(Refusal::LockUnsupported);
+    /// The key of the file's streams, when it is locked.
+    fn unlock(&self, password: Option<&Password>) -> Result<Option<Key>, Refusal> {
+        let named = self.trailer.get("Encrypt");
+        if matches!(named, Object::Null) {
+            return Ok(None);
         }
-        let (Object::Text(owner), Object::Text(user)) = (lock.get("O"), lock.get("U")) else {
+        // One that isn't in the file is damage: without it, what is locked would be read as it is.
+        let Object::Dict(lock) = self.resolve(named)? else {
             return Err(Refusal::Damaged);
         };
-        // Written with its sign or without it.
-        let permissions = lock.get("P").whole().ok_or(Refusal::Damaged)?;
-        let id = match self.resolve(self.trailer.get("ID"))? {
+        Key::of(lock, || self.first_id(), password).map(Some)
+    }
+
+    /// Empty when the file has none.
+    fn first_id(&self) -> Result<&[u8], Refusal> {
+        Ok(match self.resolve(self.trailer.get("ID"))? {
             Object::List(ids) => match ids.first() {
-                Some(Object::Text(id)) => &**id,
+                Some(Object::Text(id)) => id,
                 _ => &[],
             },
             _ => &[],
-        };
-        let wrong = match password {
-            None => Refusal::PasswordNeeded,
-            Some(_) => Refusal::PasswordWrong,
-        };
-        // One with a letter that the format can't write opens nothing.
-        let typed = password.map_or("", |p| p.0.as_str()).chars();
-        let typed: Result<Vec<u8>, _> = typed.map(u8::try_from).collect();
-        let padded = typed.map_err(|_| wrong)?.into_iter().chain(PADDING);
-        let sum = Md5::new()
-            .chain_update(padded.take(PADDING.len()).collect::<Vec<u8>>())
-            .chain_update(owner)
-            .chain_update(&permissions.to_le_bytes()[..4])
-            .chain_update(id)
-            .finalize();
-        let mut key = [0; 5];
-        key.copy_from_slice(&sum[..5]);
-        if rc4(&key, &PADDING)[..] == **user {
-            Ok(Some(key))
-        } else {
-            Err(wrong)
-        }
+        })
     }
 
     /// What `object` is, or what it names; `Null` when that isn't in the file.
@@ -330,21 +304,15 @@ impl<'a> File<'a> {
             return Err(Refusal::Damaged);
         };
         let start = entry.stream.ok_or(Refusal::Damaged)?;
-        let key = self.key.map(|key| {
-            Md5::new()
-                .chain_update(key)
-                .chain_update(&id.to_le_bytes()[..3])
-                .chain_update(entry.generation.to_le_bytes())
-                .finalize()
-        });
-        self.content(dict, start, key.as_ref().map(|key| &key[..10]), budget)
+        let lock = self.key.as_ref().map(|key| (key, id, entry.generation));
+        self.content(dict, start, lock, budget)
     }
 
     fn content(
         &self,
         dict: &Dict,
         start: usize,
-        key: Option<&[u8]>,
+        lock: Option<(&Key, u32, u16)>,
         budget: &mut Budget,
     ) -> Result<Vec<u8>, Refusal> {
         let length = self.resolve(dict.get("Length"))?.count();
@@ -357,7 +325,10 @@ impl<'a> File<'a> {
         }
         budget.object()?;
         budget.gone_through(after.at - start)?;
-        let unlocked = key.map(|key| rc4(key, raw));
+        // It is never longer than what was gone through.
+        let unlocked = lock
+            .map(|(key, id, generation)| key.unlocked(id, generation, raw))
+            .transpose()?;
         let raw = unlocked.as_deref().unwrap_or(raw);
 
         let only = |object| -> Result<&Object, Refusal> {
@@ -492,24 +463,6 @@ fn nearest(left: u8, above: u8, above_left: u8) -> u8 {
     nearest.min_by_key(|b| distance(*b)).unwrap_or(left)
 }
 
-fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut state: [u8; 256] = std::array::from_fn(|i| u8::try_from(i).unwrap_or(0));
-    let mut j = 0_u8;
-    for (i, key) in (0..256).zip(key.iter().cycle()) {
-        j = j.wrapping_add(state[i]).wrapping_add(*key);
-        state.swap(i, usize::from(j));
-    }
-    let (mut i, mut j) = (0_u8, 0_u8);
-    let unlocked = data.iter().map(|byte| {
-        i = i.wrapping_add(1);
-        j = j.wrapping_add(state[usize::from(i)]);
-        state.swap(usize::from(i), usize::from(j));
-        let at = state[usize::from(i)].wrapping_add(state[usize::from(j)]);
-        byte ^ state[usize::from(at)]
-    });
-    unlocked.collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,11 +482,5 @@ mod tests {
         assert_eq!(whole, wanted.as_flattened());
         assert!(from_differences(&[5, 0], 1).is_err());
         assert!(from_differences(&[0, 0], 0).is_err());
-    }
-
-    #[test]
-    fn rc4_gives_a_known_text() {
-        let known = [0xBB, 0xF3, 0x16, 0xE8, 0xD9, 0x40, 0xAF, 0x0A, 0xD3];
-        assert_eq!(rc4(b"Key", b"Plaintext"), known);
     }
 }
