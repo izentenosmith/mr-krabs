@@ -69,7 +69,6 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-HH-06 | S | Per-member contribution targets for household (e.g. proportional to income). |
 | FR-HH-07 | M | An expense can be **attributed to a member** (e.g. "car maintenance — Member A") independently of which account paid it. |
 | FR-HH-08 | S | Split an expense with **external participants** (friends/family outside the household): only the household share is an expense; the remainder is tracked as a receivable until reimbursed. |
-
 | FR-HH-09 | M | **Usual split** of a personal account: how its imported purchases arrive shared, saved from the import's review with "Usar siempre para {cuenta}" and changeable per row (M5/DEC-550). |
 
 ### Income
@@ -110,7 +109,6 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-TX-10 | S | **Rules engine**: ordered rules in stages (*pre* → *default* → *post*); conditions on description, payee, amount, account and date (*is*, *contains*, *starts with*, *matches* regex, *one of*, *between*); actions set category, payee, memo, tags or status. Rules are created by hand or when the user accepts "create rule" after re-categorizing, never on their own; they can be disabled, and can be applied to existing transactions as a bulk edit after a preview. **M5 (DEC-503):** conditions on description, amount, account and date; actions set category, note or status. One ordered list: the first rule that matches wins, separately for category, note and status; stages are stored but not shown (DEC-508). Payees and tags wait until the app has screens for them. |
 | FR-TX-11 | C | Attachments (receipt images) stored locally. |
 | FR-TX-12 | S | **Local learned categorizer** (no AI): suggests a category for an imported row from the words in its description, learned from the household's own past categorizations. Runs fully on-device, is on by default, and explains each suggestion; rules (FR-TX-10) take precedence over it. |
-
 | FR-TX-13 | After v1 | Payees and tags on a transaction (part of FR-TX-01 until Design/DEC-1013). |
 | FR-TX-14 | M | **Refunds**: money that comes back on an expense category lowers what was spent there and is never income. It is shown as "Devolución" and can't be shared (M5/DEC-501). |
 
@@ -125,7 +123,6 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-BU-06 | M | Recurring/fixed bills can carry an **expected amount, an approximate amount (± %) or a min–max range**; actuals outside it are flagged. |
 | FR-BU-07 | M | Deleting a category that has transactions or budgets requires choosing another category to **merge** them into; archiving hides it from pickers but keeps it in history and reports. Renames apply everywhere, including past periods, because everything references the category ID. |
 | FR-BU-08 | M | Reports and budgets **roll up** through the tree: a parent's actual and planned amounts include all its descendants, at every depth. |
-
 | FR-BU-09 | M | Copy last month's budget: only the empty slots are filled, and only those of the lens in view (M2/DEC-30, M3/DEC-202). |
 
 ### Reports
@@ -139,7 +136,6 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-RP-06 | M | **Month calendar view**: daily spend per category for a month (the spreadsheet's day grid), with quick-add on a day. |
 | FR-RP-07 | M | **Annual plan-vs-real matrix**: the page "Presupuesto". **Mes** shows one month's planned, actual and difference; **Año** shows the actuals of the 12 months and their total. Both have group subtotals, monthly cash flow and total expenses rows. |
 | FR-RP-08 | C | Cash-flow **Sankey** diagram for a period: income sources → category groups → savings. |
-
 | FR-RP-09 | After v1 | Spending by payee for a period (part of FR-RP-03 until Design/DEC-1013). |
 
 ### Currency
@@ -150,7 +146,6 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-CU-03 | M | Exchange rates entered manually or imported from a CSV; stored per date; conversions done in Rust with `rust_decimal` and explicit rounding, half to even ([ADR-0014](adr/0014-fx-conversion-per-posting.md)). |
 | FR-CU-04 | M | Cross-currency transfers record both amounts (no implied rate). |
 | FR-CU-05 | C | Optional rate fetch from a free public source (e.g. mindicador.cl) — opt-in, the only outbound call besides AI. |
-
 | FR-CU-06 | After v1 | Users can add ISO-4217 currencies (part of FR-CU-02 until Design/DEC-1013). |
 
 ### Import
