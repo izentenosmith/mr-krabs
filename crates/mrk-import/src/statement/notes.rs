@@ -70,9 +70,9 @@ impl<'a> Parts<'a> {
             sheets: HashMap::new(),
         };
         let workbook = workbook.unwrap_or_else(|| "xl/workbook.xml".to_owned());
-        let looked_for = |name: &String| roots.relations.contains(name.as_bytes());
-        if !is_plain(&workbook) || !(roots.names.is_empty() || looked_for(&relations_of(&workbook)))
-        {
+        // The library takes the name as it is written: it must look for the same relationships.
+        let relations = relations_of(&workbook);
+        if !roots.names.is_empty() && !roots.relations.contains(relations.as_bytes()) {
             return Err(Refusal::Damaged);
         }
         parts.find_sheets(&workbook, spent)?;

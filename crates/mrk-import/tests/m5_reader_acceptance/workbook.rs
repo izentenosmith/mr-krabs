@@ -1387,6 +1387,11 @@ fn workbook_ac14_a_file_that_can_be_read_in_two_ways_is_damaged() {
     ] {
         let mut coded = noted();
         replace(&mut coded, &part, from, to);
+        // A part really called so is not the one that a spreadsheet opens.
+        for (folder, real) in [("xl/worksheets/", JANUARY), ("xl/", ITS_NOTES)] {
+            let content = coded[real].clone();
+            coded.insert(format!("{folder}{to}"), content);
+        }
         assert_eq!(notes_read(&coded), damaged, "{to}");
     }
 
@@ -2831,7 +2836,8 @@ fn workbook_ac04_what_is_around_the_days_does_not_hide_them() {
     assert_eq!(with(days("Semana 1")), Some(-30));
     let of_the_year = days("").with(TOTAL, Cell::Text("TOTAL 2026"));
     assert_eq!(with(of_the_year), Some(-30));
-    assert_eq!(with(days("Total por día")), Some(-30));
+    let named = days("Total por día").with(TOTAL, Cell::Text("TOTAL 2026"));
+    assert_eq!(with(named), Some(-30));
     // One that is only "total" goes before another that starts so.
     for only_total in ["TOTAL", "Totales"] {
         let two = days("")
@@ -2903,4 +2909,82 @@ fn workbook_ac01_a_month_with_two_digits_after_it_is_no_month() {
         sheet.name = Box::leak(format!("{} 26", sheet.name).into_boxed_str());
     }
     assert_eq!(sheets_found(&bytes(&sheets)), Ok(None));
+}
+
+/// F82: spaces inside a name, and amounts beside a name above the days.
+#[test]
+fn workbook_ac07_a_name_above_the_days_with_amounts_is_no_heading() {
+    let with = |above: Line<'static>| {
+        let algo = line("Algo   ficticio", &[(1, "10")]);
+        let mut sheets = only(4, &[heading("INGRESOS"), days_line("", 31, false), algo]);
+        for sheet in &mut sheets[1..] {
+            sheet.has_days = false;
+            sheet.lines[0] = above.clone();
+            sheet.lines[1] = days_line("", 31, false);
+        }
+        let labels = told(&sheets).into_iter();
+        labels
+            .filter(|l| l.0 == "Algo ficticio")
+            .map(|l| l.2)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(with(heading("INGRESOS")), [false]);
+    assert_eq!(with(line("INGRESOS", &[(1, "10")])), [true]);
+}
+
+/// F93.
+#[test]
+fn workbook_ac08_a_generated_year_has_each_label_whole() {
+    use SheetPart::{Expense, Savings};
+    let mut wanted = vec![
+        sure("Fondo ficticio", Savings),
+        sure("Acciones imaginarias", Savings),
+    ];
+    let expenses = [
+        "Arriendo ficticio",
+        "Luz inventada",
+        "Agua imaginaria",
+        "Farmacia inventada",
+        "Regalos imaginarios",
+        "Supermercado ficticio",
+        "Feria inventada",
+        "Delivery imaginario",
+        "Bencina ficticia",
+        "Peajes imaginarios",
+        "Música inventada",
+        "Películas ficticias",
+        "Cine imaginario",
+        "Viajes inventados",
+        "Bicicleta ficticia",
+        "Computador imaginario",
+    ];
+    wanted.extend(expenses.map(|name| (name.to_owned(), Expense, name == "Peajes imaginarios")));
+    let read = read_bytes(&files::household_year(SEED).bytes, YEAR).unwrap();
+    let labels = read.labels.into_iter();
+    let labels: Vec<_> = labels.map(|l| (l.name, l.part, l.is_unsure)).collect();
+    assert_eq!(labels, wanted);
+}
+
+/// F65: what adds up the rows below it is no row, though others are in capitals.
+#[test]
+fn workbook_ac07_a_name_with_only_its_subtotal_is_a_heading() {
+    let lines = |food: Line<'static>| {
+        let rent = line("ARRIENDO", &[(1, "300")]);
+        let mut sheets = only(
+            4,
+            &[
+                heading("INGRESOS"),
+                line("SUELDO", &[(1, "100")]),
+                food,
+                rent,
+            ],
+        );
+        for month in (1..=12).filter(|month| *month != 4) {
+            sheets[month].lines[2] = heading("COMIDA");
+        }
+        asked(&sheets)
+    };
+    assert_eq!(lines(heading("COMIDA")), ["ARRIENDO"]);
+    let below = heading("COMIDA").with(TOTAL, Cell::Of("SUM(AG5:AG5)", "300"));
+    assert!(lines(below).is_empty());
 }
