@@ -54,4 +54,4 @@ installments. Schema v3 already has `installment_plan` (with its own `budget_mod
 
 ## Amendment (2026-12-28)
 - **Installments of different amounts** (Design/DEC-1015). This closes the question left open above: every installment stays at the typed amount. When the bank's first or last one differs by a rounding remainder, the plan's total differs from the bank's by that much. This is a known limit.
-- **Statement import** (M5/DEC-502 Q6). It did not need ledger lines per installment. A statement line that is an installment of a recorded purchase is recognised and writes nothing, so one entry per purchase stands.
+- **Statement import** (M5/DEC-502 Q6). It did not need ledger lines per installment. A statement line that is an installment of a recorded purchase is recognised and writes nothing, so one entry per purchase stands. The first installment of a purchase that isn't recorded creates that purchase, as one entry.
