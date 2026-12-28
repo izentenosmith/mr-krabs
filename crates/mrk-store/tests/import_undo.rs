@@ -64,7 +64,7 @@ fn only_a_later_import_that_is_not_undone_joined_a_transaction() {
     };
     assert_eq!(joined(&s, 50), ["dos.csv"]);
     assert!(joined(&s, 70).is_empty());
-    s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z"))
+    s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z", Visibility::Household))
         .unwrap();
     assert!(joined(&s, 50).is_empty());
 }
@@ -79,7 +79,7 @@ fn an_undone_import_keeps_the_privacy_of_its_record_and_moves_its_stamp() {
         )
         .unwrap();
     for (id, visibility) in [("b1", "household"), ("b2", "private")] {
-        s.write(|w| w.revert_import_batch(id, "2026-12-03T10:00:00Z"))
+        s.write(|w| w.revert_import_batch(id, "2026-12-03T10:00:00Z", Visibility::Household))
             .unwrap();
         let last =
             "SELECT entity_id || ' ' || visibility FROM change_log ORDER BY seq DESC LIMIT 1";
@@ -109,7 +109,7 @@ fn a_category_an_undo_may_give_back_is_in_use_and_follows_its_merge() {
     assert_eq!(changes[1].old_json, "\"into\"");
     // p2 and the change; once undone, only p2.
     assert_eq!(s.category_reference_count("into").unwrap(), 2);
-    s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z"))
+    s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z", Visibility::Household))
         .unwrap();
     assert_eq!(s.category_reference_count("into").unwrap(), 1);
 }

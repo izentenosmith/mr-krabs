@@ -26,6 +26,8 @@ struct Undo {
     /// What it changed, as it goes back.
     restored: Vec<(Tx, Visibility)>,
     unpaid: Vec<RuleWrite>,
+    /// Of the import's record, by its accounts as they are now.
+    vis: Visibility,
 }
 
 /// A live transaction and its live postings.
@@ -78,7 +80,8 @@ impl App {
                 w.update_recurring_rule(&item.rule, item.vis)?;
             }
             self.ensure_balances(false)?;
-            w.revert_import_batch(id, &format!("{:.6}", jiff::Timestamp::now()))?;
+            let now = format!("{:.6}", jiff::Timestamp::now());
+            w.revert_import_batch(id, &now, undo.vis)?;
             Ok::<_, ApiError>(())
         })?;
         self.rematch_reviews();
@@ -103,6 +106,10 @@ impl App {
         let joined: HashSet<&str> = joined.iter().map(|j| j.entry_id.as_str()).collect();
         let restored = self.restored(&changed, &changes, &joined)?;
 
+        let rows = match items.is_empty() {
+            true => Vec::new(),
+            false => self.store.import_rows(&batch.id)?,
+        };
         let mut unpaid = Vec::new();
         for item in &items {
             let dates = (item.field == "next_date")
@@ -111,7 +118,12 @@ impl App {
             let Some((Some(was), Some(next))) = dates else {
                 return Err(unknown_change());
             };
-            unpaid.extend(self.unpay_item(&item.entity_id, &was, &next)?);
+            let row = rows
+                .iter()
+                .find(|r| r.outcome.recurring_rule_id.as_ref() == Some(&item.entity_id));
+            let paid_by = row.and_then(|r| r.outcome.matched_entry_id.as_deref());
+            let paid_by = paid_by.ok_or_else(unknown_change)?;
+            unpaid.extend(self.unpay_item(&item.entity_id, paid_by, &was, &next)?);
         }
 
         let mut touched = created_ids.clone();
@@ -158,17 +170,23 @@ impl App {
             let vis = now.visibility(&accounts);
             (tx, vis)
         });
+        let restored: Vec<_> = restored.collect();
+        let created = created.into_iter().map(|tx| {
+            let vis = tx.visibility(&accounts);
+            (tx, vis)
+        });
+        let created: Vec<_> = created.collect();
+        let mut written = created.iter().chain(&restored);
+        let vis = match batch.account_id.as_ref().and_then(|id| accounts.get(id)) {
+            Some(a) if written.all(|(_, vis)| *vis == Visibility::Household) => a.log_visibility(),
+            _ => Visibility::Private,
+        };
         Ok(Undo {
             preview,
-            restored: restored.collect(),
-            created: created
-                .into_iter()
-                .map(|tx| {
-                    let vis = tx.visibility(&accounts);
-                    (tx, vis)
-                })
-                .collect(),
+            created,
+            restored,
             unpaid,
+            vis,
         })
     }
 
@@ -247,7 +265,7 @@ impl App {
             // since (DEC-553).
             let stays = is_conversion
                 && (joined.contains(tx.id())
-                    || tx.entry.recurring_rule_id.is_some()
+                    || self.live_link(&tx.entry)?.is_some()
                     || !used.all(|id| categories.contains(id)));
             if !stays {
                 *tx = before;
@@ -316,6 +334,8 @@ impl Tx {
     /// This transaction before the unit; `None` when any part of what it changed was changed
     /// since.
     fn without(&self, unit: &[ImportChangeRow]) -> Result<Option<Self>, ApiError> {
+        let is_conversion = unit.iter().any(|c| c.field == "leg");
+        let reconciled = Some(wire(LegStatus::Reconciled));
         let mut tx = self.clone();
         for c in unit {
             let (old, new) = (value(&c.old_json)?, value(&c.new_json)?);
@@ -331,6 +351,12 @@ impl Tx {
                 match c.field.as_str() {
                     "account_id" => &mut leg.account_id,
                     "category_id" => &mut leg.category_id,
+                    // Closed in a statement since, a conversion still has to change: that blocks
+                    // the undo. A merge changed only the status, and it is the user's now.
+                    "status" if is_conversion && leg.status == reconciled => {
+                        leg.status = old;
+                        continue;
+                    }
                     "status" => &mut leg.status,
                     "leg" => {
                         if new.as_ref() != Some(&leg.leg) {

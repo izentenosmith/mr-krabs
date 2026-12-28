@@ -65,6 +65,12 @@ impl Env {
         }
         seen
     }
+    /// Pays one date of a bill by hand.
+    fn pay(&mut self, item: &Value, date: &str) {
+        let input = json!({ "ruleId": item["id"], "occurrenceDate": date, "date": date,
+                            "amount": clp(400_000) });
+        self.ok("recurring_post", json!({ "input": input }));
+    }
     fn delete(&mut self, entry: &Value) {
         self.ok("tx_delete", json!({ "id": entry }));
     }
@@ -249,6 +255,22 @@ fn c30_a_merged_transaction_is_pending_again_only_if_nobody_changed_it() {
     assert_eq!(env.statuses(&entries[1]), ["reconciled"]);
 }
 
+/// What keeps a conversion says nothing of a merge.
+#[test]
+fn c30_a_merged_transaction_that_pays_an_item_since_is_pending_again() {
+    let mut env = Env::new("undo-30-item");
+    let entry = env.spend_in(&housing(), "checking", "2026-11-05", "Arriendo", 400_000);
+    env.sql("UPDATE posting SET status = 'pending' WHERE account_id IS NOT NULL");
+    let batch = env.stage_csv("nov.csv", "checking", RENT);
+    env.record(&batch);
+    assert_eq!(env.statuses(&entry), ["cleared"]);
+    let item = env.bill("checking", &Value::Null);
+    let link = json!({ "ruleId": item["id"], "occurrenceDate": "2026-11-05", "entryId": entry });
+    env.ok("recurring_link", json!({ "input": link }));
+    assert_eq!(counts(&env.undo(&batch)), json!([0, 0, 1, 0]));
+    assert_eq!(env.statuses(&entry), ["pending"]);
+}
+
 #[test]
 fn c30_a_merge_that_changed_nothing_is_not_counted() {
     let mut env = Env::new("undo-30-cleared");
@@ -335,9 +357,29 @@ fn c31_a_converted_transaction_that_pays_an_item_since_stays() {
     let item = env.ok("recurring_upsert", json!({ "input": item }));
     let link = json!({ "ruleId": item["id"], "occurrenceDate": "2026-11-10", "entryId": entry });
     env.ok("recurring_link", json!({ "input": link }));
-    let before = env.tx(&entry);
-    assert_eq!(counts(&env.undo(&batch)), json!([0, 0, 0, 0]));
-    assert_eq!(env.tx(&entry), before);
+    let shown = env.preview(&batch);
+    assert_eq!(counts(&shown), json!([0, 0, 0, 0]));
+    // The item is gone, so it needs nothing.
+    env.ok("recurring_delete", json!({ "id": item["id"] }));
+    let stale = env.ok("import_undo", with(&shown));
+    assert_eq!(stale["type"], "preview_changed");
+    assert_eq!(counts(&env.undo(&batch)), json!([0, 0, 1, 0]));
+    assert_eq!(env.tx(&entry)["kind"], "expense");
+}
+
+#[test]
+fn c31_a_conversion_goes_back_to_an_archived_category_and_not_to_one_that_is_gone() {
+    for (change, kind) in [("is_archived", "expense"), ("deleted", "transfer")] {
+        let mut env = Env::new(&format!("undo-31-category-{change}"));
+        let (entry, batch) = conversion(&mut env, "checking");
+        env.record(&batch);
+        env.sql(&format!(
+            "UPDATE category SET {change} = 1 WHERE id = '{}'",
+            food()
+        ));
+        env.undo(&batch);
+        assert_eq!(env.tx(&entry)["kind"], kind);
+    }
 }
 
 #[test]
@@ -475,6 +517,48 @@ fn c34_a_paid_item_is_unpaid_again_unless_it_moved_on() {
 }
 
 #[test]
+fn c34_an_item_paid_later_stays_paid() {
+    let mut env = Env::new("undo-34-later");
+    let item = env.bill("checking", &Value::Null);
+    let batch = env.stage_csv("nov.csv", "checking", RENT);
+    env.record(&batch);
+    env.pay(&item, "2026-12-05");
+    assert_eq!(counts(&env.undo(&batch)), json!([1, 0, 0, 0]));
+    assert_eq!(env.item(&item["id"])["nextDate"], "2027-01-05");
+}
+
+/// Its payment became a refund, so the same date was free, and it was paid or skipped again.
+#[test]
+fn c34_a_date_paid_or_skipped_again_since_stays_so() {
+    for again in ["paid", "skipped", "linked"] {
+        let mut env = Env::new(&format!("undo-34-again-{again}"));
+        let item = env.bill("checking", &Value::Null);
+        let batch = env.stage_csv("nov.csv", "checking", RENT);
+        env.record(&batch);
+        let entry = env.row(&batch, 2)["matchedEntryId"].clone();
+        let refund = json!({ "type": "refund", "accountId": env.accounts["checking"],
+            "categoryId": housing(), "amount": clp(400_000), "date": "2026-11-05",
+            "description": "Arriendo" });
+        env.ok("tx_update", json!({ "id": entry, "input": refund }));
+        assert_eq!(env.item(&item["id"])["nextDate"], "2026-11-05");
+        let mut date = json!({ "ruleId": item["id"], "occurrenceDate": "2026-11-05" });
+        match again {
+            "paid" => env.pay(&item, "2026-11-05"),
+            "skipped" => {
+                env.ok("recurring_skip", json!({ "input": date }));
+            }
+            _ => {
+                let other = env.spend_in(&housing(), "checking", "2026-11-05", "Otro", 400_000);
+                date["entryId"] = json!(other);
+                env.ok("recurring_link", json!({ "input": date }));
+            }
+        }
+        assert_eq!(counts(&env.undo(&batch)), json!([1, 1, 0, 0]), "{again}");
+        assert_eq!(env.item(&item["id"])["nextDate"], "2026-12-05", "{again}");
+    }
+}
+
+#[test]
 fn c35_a_purchase_goes_with_its_cuotas_and_their_lines_are_free() {
     let mut env = Env::new("undo-35");
     let first = "Fecha;Detalle;Monto;Cuota\n02/11/2026;TELEVISOR;-10.000;01/03\n";
@@ -503,9 +587,9 @@ fn c35_a_purchase_goes_with_its_cuotas_and_their_lines_are_free() {
 
 #[test]
 fn c36_a_reconciled_transaction_blocks_the_undo() {
-    // Created, and converted: both would have to change.
-    for is_converted in [false, true] {
-        let mut env = Env::new(&format!("undo-36-{is_converted}"));
+    // Created, and converted, closed on either side: each would have to change.
+    for (is_converted, side) in [(false, "checking"), (true, "checking"), (true, "savings")] {
+        let mut env = Env::new(&format!("undo-36-{is_converted}-{side}"));
         let (entry, batch) = if is_converted {
             let (entry, batch) = conversion(&mut env, "checking");
             env.record(&batch);
@@ -514,7 +598,7 @@ fn c36_a_reconciled_transaction_blocks_the_undo() {
             let batch = env.recorded("nov.csv", "checking", KIOSK);
             (text(&env.tx_at(&batch, 2)["id"]), batch)
         };
-        let side = env.accounts["checking"].clone();
+        let side = env.accounts[side].clone();
         env.sql(&format!(
             "INSERT INTO reconciliation (id, account_id, statement_date, statement_balance_minor,
                  status, hlc, hlc_device) VALUES ('c', '{side}', '2026-11-30', 0, 'balanced', 1, 'd');
@@ -531,6 +615,22 @@ fn c36_a_reconciled_transaction_blocks_the_undo() {
         let error = env.refused("import_undo", with(&preview));
         assert_eq!(error.code, ErrorCode::Conflict);
     }
+}
+
+#[test]
+fn c36_every_transaction_that_blocks_is_listed_by_date() {
+    let mut env = Env::new("undo-36-many");
+    let csv = "Fecha;Detalle;Monto\n12/11/2026;FERIA;-7.000\n10/11/2026;KIOSCO;-5.000\n";
+    let batch = env.recorded("nov.csv", "checking", csv);
+    let first = text(&env.row(&batch, 2)["matchedEntryId"]);
+    env.reconcile(&first);
+    env.sql(
+        "UPDATE posting SET status = 'reconciled', reconciliation_id = 'closed'
+             WHERE account_id IS NOT NULL",
+    );
+    let blockers = array(&env.preview(&batch)["blockers"]);
+    let dates: Vec<&Value> = blockers.iter().map(|b| &b["date"]).collect();
+    assert_eq!(dates, ["2026-11-10", "2026-11-12"]);
 }
 
 #[test]
@@ -586,6 +686,31 @@ fn c37_a_later_import_that_joined_is_named() {
     assert_eq!(env.balance("card"), "0");
 }
 
+/// What a later import wrote isn't an edit of the user's.
+#[test]
+fn c37_a_created_transaction_that_a_later_import_converted_was_not_edited() {
+    let mut env = Env::new("undo-37-converted");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;A MIS AHORROS;-5.000\n";
+    let first = env.recorded("cuenta.csv", "checking", csv);
+    let entry = text(&env.row(&first, 2)["matchedEntryId"]);
+    let csv = "Fecha;Detalle;Monto\n11/11/2026;ABONO;5.000\n";
+    let second = env.stage_csv("ahorro.csv", "savings", csv);
+    env.choose(&second, 2, json!({ "type": "convert", "entryId": entry }));
+    env.record(&second);
+    assert_eq!(env.tx(&entry)["kind"], "transfer");
+    let preview = env.preview(&first);
+    assert_eq!(counts(&preview), json!([1, 0, 0, 0]));
+    assert_eq!(
+        preview["laterMerges"],
+        json!([{ "count": 1, "fileName": "ahorro.csv" }])
+    );
+    let input = json!({ "type": "transfer", "fromAccountId": env.accounts["checking"],
+        "toAccountId": env.accounts["savings"], "amount": clp(5_000), "date": "2026-11-10",
+        "description": "Texto nuevo" });
+    env.ok("tx_update", json!({ "id": entry, "input": input }));
+    assert_eq!(counts(&env.undo(&first)), json!([1, 1, 0, 0]));
+}
+
 #[test]
 fn c37_a_settlement_since_is_warned_about() {
     for is_since in [true, false] {
@@ -631,9 +756,15 @@ fn c37_a_settlement_since_says_nothing_of_what_is_not_shared() {
                 "visibility": "shared_full" }),
     );
     let mut shared = expense(&env, "mine", "2026-11-01", "Antes", 2_000);
-    shared["split"] = split;
+    shared["split"] = split.clone();
     env.ok("tx_create", json!({ "input": shared }));
-    let batch = env.recorded("nov.csv", "mine", TWO);
+    // One line is nobody else's, and the other is shared with a friend.
+    let mut friend = split;
+    friend["parts"][1] = json!({ "newParticipantName": "Amistad Inventada" });
+    let batch = env.stage_csv("nov.csv", "mine", TWO);
+    env.change(&batch, &[2, 3], json!({ "categoryId": food() }));
+    env.share(&batch, &[2], &friend);
+    env.record(&batch);
     let input = json!({ "fromAccountId": env.accounts["theirs"],
         "toAccountId": env.accounts["mine"], "amount": clp(1_000), "date": "2026-11-25" });
     env.ok("settlement_create", json!({ "input": input }));
@@ -674,6 +805,44 @@ fn c38_what_changed_since_the_preview_is_shown_again_first() {
     }
 }
 
+/// None of these writes to a transaction of the import.
+#[test]
+fn c38_what_changed_around_the_import_is_shown_again_first() {
+    let stale = |env: &mut Env, old: &Value| {
+        let contents = env.contents();
+        assert_eq!(env.ok("import_undo", with(old))["type"], "preview_changed");
+        assert_eq!(env.contents(), contents);
+    };
+    let mut env = Env::new("undo-38-item");
+    let item = env.bill("checking", &Value::Null);
+    let batch = env.stage_csv("nov.csv", "checking", RENT);
+    env.record(&batch);
+    let old = env.preview(&batch);
+    let next = json!({ "ruleId": item["id"], "occurrenceDate": "2026-12-05" });
+    env.ok("recurring_skip", json!({ "input": next }));
+    stale(&mut env, &old);
+
+    let mut env = Env::new("undo-38-category");
+    let (_, batch) = conversion(&mut env, "checking");
+    env.record(&batch);
+    let old = env.preview(&batch);
+    env.merge_category(&food(), &housing());
+    stale(&mut env, &old);
+
+    let mut env = Env::new("undo-38-later");
+    let csv = "Fecha;Detalle;Monto\n20/11/2026;ABONO;9.000\n";
+    let card = env.stage_csv("tarjeta.csv", "card", csv);
+    let from = json!({ "type": "transfer", "accountId": env.accounts["checking"] });
+    env.choose(&card, 2, from);
+    env.record(&card);
+    let old = env.preview(&card);
+    let csv = "Fecha;Detalle;Monto\n20/11/2026;PAGO TARJETA;-9.000\n";
+    let checking = env.stage_csv("cuenta.csv", "checking", csv);
+    env.record(&checking);
+    assert_eq!(env.entries(), 1);
+    stale(&mut env, &old);
+}
+
 #[test]
 fn c39_only_a_committed_import_of_this_mac_can_be_undone() {
     let mut env = Env::new("undo-39");
@@ -701,6 +870,27 @@ fn c39_only_a_committed_import_of_this_mac_can_be_undone() {
 }
 
 // ───────────────────────────── all or nothing, privacy and time ─────────────────────────────
+
+#[test]
+fn c40_a_balance_out_of_range_is_refused_whole() {
+    let mut env = Env::new("undo-40-range");
+    let huge = env.spend("checking", "2026-10-01", "Enorme", 1);
+    env.spend("checking", "2026-10-02", "Otro", 3_000);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;ABONO;5.000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let from = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+    env.choose(&batch, 2, from);
+    env.record(&batch);
+    // Only what the import brought keeps the account within range.
+    env.sql(&format!(
+        "UPDATE posting SET amount_minor = CASE WHEN account_id IS NULL THEN {0} ELSE -{0} END
+             WHERE entry_id = '{huge}'",
+        i64::MAX
+    ));
+    let preview = env.preview(&batch);
+    let error = env.refused("import_undo", with(&preview));
+    assert_eq!(error.code, ErrorCode::Validation);
+}
 
 #[test]
 fn c40_a_failure_while_undoing_leaves_everything_as_it_was() {
@@ -798,6 +988,81 @@ fn c41_what_undo_writes_is_logged_and_as_private_as_its_rows() {
 }
 
 #[test]
+fn c41_each_row_is_logged_as_private_as_what_it_touches() {
+    // By row: its entity, its id and its label, from the undo on.
+    let labels = |env: &Env, skip: usize| {
+        let sql = "SELECT entity || ' ' || entity_id || ' ' || visibility FROM change_log
+                       ORDER BY seq";
+        env.lines(sql).split_off(skip)
+    };
+    let of = |env: &Env, logged: &[String], entry: &str| -> BTreeSet<String> {
+        let legs = format!("SELECT id FROM posting WHERE entry_id = '{entry}'");
+        let mut ids = env.lines(&legs);
+        ids.push(entry.to_owned());
+        let its = logged
+            .iter()
+            .filter(|l| ids.iter().any(|id| l.contains(id)));
+        its.map(|l| l.rsplit(' ').next().unwrap().to_owned())
+            .collect()
+    };
+    let only = |label: &str| BTreeSet::from([label.to_owned()]);
+
+    // Two that the import created, one of them with a leg on a private account.
+    let mut env = Env::new("undo-41-created");
+    env.own("hidden", "checking", "private");
+    let batch = env.stage_csv("nov.csv", "checking", TWO);
+    env.change(&batch, &[2], json!({ "categoryId": food() }));
+    let to = json!({ "type": "transfer", "accountId": env.accounts["hidden"] });
+    env.choose(&batch, 3, to);
+    env.record(&batch);
+    let [open, hidden] = [2, 3].map(|line| text(&env.row(&batch, line)["matchedEntryId"]));
+    let skip = env.logged(0).len();
+    env.undo(&batch);
+    let logged = labels(&env, skip);
+    assert_eq!(of(&env, &logged, &open), only("household"));
+    assert_eq!(of(&env, &logged, &hidden), only("private"));
+
+    // One that it converted, and an item that it paid.
+    for (account, label) in [("checking", "household"), ("hidden", "private")] {
+        let mut env = Env::new(&format!("undo-41-changed-{account}"));
+        env.own("hidden", "checking", "private");
+        let (entry, batch) = conversion(&mut env, account);
+        env.record(&batch);
+        let skip = env.logged(0).len();
+        env.undo(&batch);
+        let logged = labels(&env, skip);
+        assert_eq!(of(&env, &logged, &entry), only(label));
+
+        let item = env.bill(account, &Value::Null);
+        let batch = env.stage_csv("nov.csv", account, RENT);
+        env.record(&batch);
+        let skip = env.logged(0).len();
+        env.undo(&batch);
+        let wanted = format!("recurring_rule {} {label}", text(&item["id"]));
+        assert!(labels(&env, skip).contains(&wanted), "{wanted}");
+    }
+}
+
+#[test]
+fn c41_an_account_made_private_since_makes_the_record_private() {
+    let mut env = Env::new("undo-41-since");
+    env.own("own", "checking", "shared_full");
+    let batch = env.recorded("nov.csv", "own", KIOSK);
+    let me = env.ok("app_bootstrap", json!({}))["me"]["id"].clone();
+    let input = json!({ "name": "own", "kind": "checking", "currency": "CLP",
+        "scope": "personal", "ownerMemberId": me, "visibility": "private" });
+    env.ok(
+        "account_update",
+        json!({ "id": env.accounts["own"], "input": input }),
+    );
+    let skip = env.logged(0).len();
+    env.undo(&batch);
+    let logged = env.logged(skip);
+    assert!(logged.contains(&"import_batch|upsert|private".to_owned()));
+    assert!(logged.iter().all(|l| l.ends_with("|private")), "{logged:?}");
+}
+
+#[test]
 fn c41_neither_a_log_nor_an_error_says_what_the_import_holds() {
     let mut env = Env::new("undo-41-log");
     let log = Sink::default();
@@ -833,9 +1098,17 @@ fn c41_neither_a_log_nor_an_error_says_what_the_import_holds() {
         errors.push(env.refused("import_undo", with(&preview)));
     });
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert!(log.contains("import_undo"));
+    assert!(log.contains("\"import_undo\""));
     let said = format!("{log}{errors:?}{}", json!(errors)).to_lowercase();
-    for word in ["reservado", ".csv", "secreto", "7654321", "8765432"] {
+    for word in [
+        "reservado",
+        ".csv",
+        "secreto",
+        "7654321",
+        "7.654.321",
+        "8765432",
+        "8.765.432",
+    ] {
         assert!(!said.contains(word), "{word}");
     }
 }
@@ -869,12 +1142,21 @@ fn c42_many_rows_are_undone_with_the_clock_behind() {
     let batch = many_shared(&mut env, "checking", 20_000);
     env.record(&batch);
     env.sql(
-        "UPDATE change_log SET hlc = (SELECT max(hlc) FROM change_log) + (3600000 << 16)
+        "UPDATE change_log SET hlc = (((max >> 16) + 3600000) << 16) + 10000
+         FROM (SELECT max(hlc) AS max FROM change_log)
          WHERE seq = (SELECT max(seq) FROM change_log)",
     );
+    let ahead = "SELECT CAST(max(hlc >> 16) AS TEXT) FROM change_log";
+    let before = env.lines(ahead);
     let preview = env.undo(&batch);
     assert_eq!(preview["deletedCount"], 20_000);
     assert_eq!(env.entries(), 0);
+    // The counter did fill up, and every change still comes after the one before.
+    assert_ne!(env.lines(ahead), before);
+    let out_of_order = "SELECT CAST(seq AS TEXT) FROM
+        (SELECT seq, hlc, lag(hlc) OVER (ORDER BY seq) AS last FROM change_log)
+        WHERE hlc <= last";
+    assert_eq!(env.lines(out_of_order), Vec::<String>::new());
 }
 
 #[test]

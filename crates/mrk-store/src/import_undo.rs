@@ -130,10 +130,11 @@ impl Store {
 }
 
 impl Write<'_> {
-    /// Marks an import undone, as private as its record was. Last of all: its stamp then counts
-    /// as the import's, so what the undo wrote isn't taken for the user's.
-    pub fn revert_import_batch(&self, id: &str, reverted_at: &str) -> Result<()> {
-        let visibility: Option<String> = self
+    /// Marks an import undone, as private as its record was or as `now`, the more private of the
+    /// two. Last of all: its stamp then counts as the import's, so what the undo wrote isn't
+    /// taken for the user's.
+    pub fn revert_import_batch(&self, id: &str, reverted_at: &str, now: Visibility) -> Result<()> {
+        let recorded: Option<String> = self
             .tx()
             .query_row(
                 "SELECT visibility FROM change_log WHERE entity = 'import_batch' \
@@ -142,8 +143,8 @@ impl Write<'_> {
                 |r| r.get(0),
             )
             .optional()?;
-        let visibility = match visibility.as_deref() {
-            Some("household") => Visibility::Household,
+        let visibility = match recorded.as_deref() {
+            Some("household") => now,
             _ => Visibility::Private,
         };
         let status = "reverted";

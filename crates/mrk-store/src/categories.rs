@@ -186,8 +186,9 @@ impl Store {
     /// How many rows a merge would re-point (`apply_category_merge`): postings and recurring
     /// postings (soft-deleted ones too, so a deleted transaction stays restorable), payee
     /// defaults, rows of any import and what the undo of one may give back, plus live rule
-    /// actions, remembered import categories, budget lines and children. Ignored suggestions and the rest of a workbook
-    /// under review follow a merge but never ask for one (`delete_category` resets them).
+    /// actions, remembered import categories, budget lines and children. Ignored suggestions and
+    /// the rest of a workbook under review follow a merge but never ask for one
+    /// (`delete_category` resets them).
     /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
         let sql = format!(

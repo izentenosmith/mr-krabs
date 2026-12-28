@@ -99,7 +99,7 @@ const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
 /// The commands whose slice has landed: `m5_reader_acceptance.rs`, `m5_staging_acceptance.rs` and
 /// `rules_commands.rs` prove what they do.
-const BUILT: [&str; 29] = [
+const BUILT: [&str; 31] = [
     "import_detect",
     "import_preview",
     "import_profile_list",

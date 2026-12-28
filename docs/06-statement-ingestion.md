@@ -215,11 +215,11 @@ All or nothing, after a preview, on the Mac that made the import:
 | Created by the import | Deleted, also when edited since (counted apart) |
 | Created by it, and merged since by a later import | Deleted, after a warning that names that import's file |
 | Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since. A conversion goes back whole or not at all: to the category its own was merged into, and not when a later import joined the transfer *(DEC-553)* or it pays a recurring item since. The preview counts only those that go back |
-| Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
+| Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link. One that the import only merged doesn't: its status changed since, so nothing of it goes back |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
 | Opening balances | The amount this import moved is given back, whatever changed since, so today's balance stays right in any order of undoing. A result of zero removes it (DEC-509). The date moves back toward the original one, but never past the first movement of a workbook import that stays; with none left, it is the original date (DEC-510). It only knows the workbook imports made on this Mac |
 | Budgets | Go back, unless they changed since |
-| A recurring item it marked paid | Unpaid again, unless it was paid or skipped later |
+| A recurring item it marked paid | Unpaid again, unless it was paid or skipped later, that date or another |
 | Categories, profiles and rules made along the way | Stay |
 
 The same file can be imported again afterwards.
