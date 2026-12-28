@@ -380,6 +380,56 @@ fn the_position_counter_moves_with_the_log_and_passes_to_the_next_store() {
     assert_eq!(a.batch(&b), None);
 }
 
+/// `a` makes two expenses and then `later`, and `b` gets only the first batch: one expense, and
+/// `later` with it, because the household, accounts and categories go ahead.
+fn cut_after_one_batch(later: impl FnOnce(&Mac)) -> (Mac, Mac, Mac) {
+    let (a, b, c) = (Mac::new(1), Mac::new(2), Mac::new(3));
+    a.expense("e", "open");
+    a.expense("f", "open");
+    later(&a);
+    let batch = a
+        .store
+        .next_batch(&b.device, "h", b.store.held().unwrap(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(batch.remaining, 3);
+    let schema = a.store.schema_version().unwrap();
+    b.merge(&Payload::decode(&batch.bytes, schema).unwrap())
+        .unwrap();
+    (a, b, c)
+}
+
+/// The second Mac has the later change without the expense before it, and must not tell the third
+/// that it is up to date with the first.
+#[test]
+fn a_relay_claims_no_more_than_it_holds() {
+    let (a, b, c) = cut_after_one_batch(|a| a.set("household", "h", "name = 'Hogar'"));
+    assert_eq!(b.text("SELECT name FROM household"), "Hogar");
+    c.merge(&b.payload(&c)).unwrap();
+    assert_eq!(c.store.held().unwrap(), b.store.held().unwrap());
+    assert_eq!(b.batch(&c), None, "what it can't claim is not sent forever");
+    c.merge(&a.payload(&c)).unwrap();
+    assert_eq!(c.int("SELECT count(*) FROM journal_entry"), 2);
+}
+
+#[test]
+fn a_relay_still_sends_the_account_its_own_entry_needs() {
+    let (a, b, c) = cut_after_one_batch(|a| {
+        a.write(
+            "account",
+            "new",
+            "INSERT INTO account (id,name,kind,currency_code,scope,owner_member_id,visibility,\
+             hlc,hlc_device) \
+             VALUES ('new','Nueva','checking','CLP','personal','m1','shared_full',0,'')",
+        );
+    });
+    b.expense("g", "new");
+    c.merge(&b.payload(&c)).unwrap();
+    assert_eq!(c.text("SELECT name FROM account WHERE id = 'new'"), "Nueva");
+    c.merge(&a.payload(&c)).unwrap();
+    assert_eq!(c.int("SELECT count(*) FROM journal_entry"), 3);
+}
+
 #[test]
 fn a_position_never_goes_back() {
     let (a, b) = pair();
