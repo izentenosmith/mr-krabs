@@ -91,7 +91,7 @@ impl<'a> Parts<'a> {
         })?;
         let place = self.place(workbook).ok_or(Refusal::Damaged)?;
         let sheets = &mut self.sheets;
-        let is_whole = each_tag(&mut self.archive, place, |tag| {
+        each_tag(&mut self.archive, place, |tag| {
             if tag.local_name().as_ref() != "sheet" {
                 return Ok(());
             }
@@ -106,7 +106,7 @@ impl<'a> Parts<'a> {
             }
             Ok(())
         })?;
-        is_whole.then_some(()).ok_or(Refusal::Damaged)
+        Ok(())
     }
 
     /// Counts a sheet's bytes before it is gone through: many can be the same large part.

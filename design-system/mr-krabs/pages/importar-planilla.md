@@ -1,6 +1,7 @@
 # Page: Importar planilla (the household workbook)
 
-> **Status:** approved by the owner (DEC-513), without budgets since DEC-559 and without savings transfers since DEC-565. The
+> **Status:** approved by the owner (DEC-513), without budgets since DEC-559 and without savings transfers since DEC-565, and with
+> unsure rows since DEC-571. The
 > behaviour is ruled by DEC-503 Q8 as those changed it, and FR-IM-06; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U4.
 
 Overrides and extends [MASTER.md](../MASTER.md) and [importar.md](importar.md): choosing the file, refusals,
@@ -94,6 +95,10 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
 - "No importar" leaves the label out *(DEC-513)*.
+- **An unsure row** *(DEC-571)*: when the sheet doesn't make clear what a row is (docs/06 says when), its label starts with Tipo empty,
+  showing "Elige un tipo" (wording proposed, for U4 to confirm), and counts as a row without a target. The user picks Gasto, Ingreso or No importar before going on.
+- **Rows that add others up** *(DEC-571)* are left out. When there are any, a line under the list says how many: "Se dejaron fuera {n} filas
+  que solo suman otras." (`text-xs text-muted-foreground`; wording proposed, for U4 to confirm).
 - Changing Tipo empties Va a when its choice no longer fits.
 - Because every label is matched here, the review's unknown-categories panel does not show for a workbook.
 
@@ -150,8 +155,11 @@ before Commit (DEC-503).
 - **Loading:** "Cargando…" in each card with `aria-busy`; the header shows at once with the primary `aria-disabled`.
 - **Empty:** a workbook with no movements is refused: the dialog comes back with "La planilla no
   tiene datos para {año}." under Año.
-- **Workbook not as expected** (a missing monthly sheet, or two for one month, or no sheet that says its days): the dialog's form-level message "No
+- **Workbook not as expected** (a missing monthly sheet, or two for one month): the dialog's form-level message "No
   encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar." Nothing is kept.
+- **Days or names not understood** *(DEC-571)* (a row of days that can't be read, no sheet that says its days, or an amount with neither a
+  name nor a heading): the dialog's form-level message "No pudimos leer los días de la planilla. Cada mes necesita una fila con los días 1, 2,
+  3… y un nombre en cada fila con montos." Nothing is kept.
 - **Not yet available:** the Hourglass block replaces the cards; the primary is disabled.
 - **Load error:** `ErrorAlert` with an outline "Reintentar", one for the page (one read feeds the three cards).
 - **Archived elsewhere after it was chosen:** a label whose category is archived counts as a row without a target
@@ -185,6 +193,7 @@ before Commit (DEC-503).
 | types | Gasto / Ingreso / No importar | Expense / Income / Don't import |
 | by default | Por defecto | Default |
 | choose category | Elige una categoría | Choose a category |
+| choose type | Elige un tipo | Choose a type |
 | months card | Meses | Months |
 | month count | {n} movimientos | {n} transactions |
 | month empty | Sin movimientos | No transactions |
@@ -210,6 +219,8 @@ before Commit (DEC-503).
 | archived default account | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Cambiar cuenta…». | The account {account} is archived. Reactivate it or choose another in “Change account…”. |
 | year empty | La planilla no tiene datos para {año}. | The workbook has no data for {year}. |
 | sheets missing | No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar. | We couldn't find the twelve monthly sheets. Check that it is the household workbook. |
+| days unreadable | No pudimos leer los días de la planilla. Cada mes necesita una fila con los días 1, 2, 3… y un nombre en cada fila con montos. | We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts. |
+| sums left out | Se dejaron fuera {n} filas que solo suman otras. | {n} rows that only add others up were left out. |
 
 ### Copy: singular forms (n = 1)
 
@@ -218,6 +229,7 @@ before Commit (DEC-503).
 | month count | {n} movimiento | {n} transaction |
 | month in use | Ya tienes {n} movimiento en este mes | You already have {n} transaction this month |
 | commit transactions only | Importar {n} movimiento | Import {n} transaction |
+| sums left out | Se dejó fuera {n} fila que solo suma otras. | {n} row that only adds others up was left out. |
 | undo balances | A {n} saldo inicial se le devuelve lo que movió esta importación. | {n} opening balance gets back what this import moved. |
 
 ## Keyboard

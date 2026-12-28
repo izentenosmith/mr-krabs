@@ -37,7 +37,10 @@ pub use workbook::{
 
 mod cells;
 mod csv;
+mod days;
+mod formulas;
 mod grid;
+mod headings;
 mod month_sheet;
 mod notes;
 mod package;
@@ -141,6 +144,8 @@ pub enum Refusal {
     UnknownLayout,
     #[error("the workbook doesn't have a sheet for each month")]
     SheetsMissing,
+    #[error("the workbook's days, or the name of an amount, can't be read")]
+    DaysUnreadable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

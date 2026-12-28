@@ -1,0 +1,170 @@
+//! Where a month's sheet has its days and its total.
+
+use mrk_domain::category::normalize_name;
+
+use super::Refusal;
+use super::grid::{Cell, Grid, Line};
+
+const LAST_DAY: u32 = 31;
+/// The days of the shortest month, which any row of days has.
+const FEWEST_DAYS: u32 = 28;
+/// How many days one after another make a line one that says the days, however it does it.
+const DAYS_IN_A_ROW: u32 = 7;
+
+/// The names come before the days.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Columns {
+    first_day: u32,
+    last_day: u32,
+    total: Option<u32>,
+}
+
+impl Columns {
+    /// Of a row of days: 1 to the last one of a month, one after another.
+    fn of(line: &Line, month: u8) -> Option<Self> {
+        let says = |column, day| line.cell(column).and_then(|c| day_of(c, month)) == Some(day);
+        let days_from = |first: u32| (0..LAST_DAY).take_while(|n| says(first + n, n + 1)).count();
+        let mut starts = line.cells().map(|(column, _)| column);
+        let (first_day, days) = starts.find_map(|first| {
+            let days = u32::try_from(days_from(first)).ok()?;
+            (days >= FEWEST_DAYS).then_some((first, days))
+        })?;
+        let last_day = first_day + days - 1;
+        // A day that can't be read is not the end of them.
+        let next = line.cell(last_day + 1).map(Cell::text).unwrap_or_default();
+        if days < LAST_DAY && next.contains(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let mut after = line.cells().filter(|(at, _)| *at > last_day);
+        let total = after.find(|(_, cell)| normalize_name(&cell.text()).starts_with("total"));
+        Some(Self {
+            first_day,
+            last_day,
+            total: total.map(|(column, _)| column),
+        })
+    }
+
+    /// Whether another row of days says the same. It may not say where the total is.
+    fn agrees(self, other: Self) -> bool {
+        self.first_day == other.first_day && (other.total.is_none() || self.total == other.total)
+    }
+
+    fn day(self, column: u32) -> Option<u8> {
+        let is_day = (self.first_day..=self.last_day).contains(&column);
+        u8::try_from(column.checked_sub(self.first_day)? + 1)
+            .ok()
+            .filter(|_| is_day)
+    }
+
+    /// The cells of a line's days, each with its day and its column.
+    pub(super) fn days(self, line: &Line) -> impl Iterator<Item = (u8, u32, &Cell)> {
+        let cells = line.cells();
+        cells.filter_map(move |(column, cell)| Some((self.day(column)?, column, cell)))
+    }
+
+    pub(super) fn total(self, line: &Line) -> Option<(u32, &Cell)> {
+        let column = self.total?;
+        Some((column, line.cell(column)?))
+    }
+
+    /// The texts before its days, but for their spaces, as the sheet writes them. A number there is
+    /// no name.
+    pub(super) fn names(self, line: &Line) -> Vec<String> {
+        let before = line
+            .cells()
+            .take_while(|(column, _)| *column < self.first_day);
+        let texts = before.filter(|(_, cell)| !is_number(cell));
+        let texts = texts.map(|(_, cell)| {
+            let text = cell.text();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        texts.filter(|text| !text.is_empty()).collect()
+    }
+
+    /// Numbers that are neither a day's nor the total.
+    pub(super) fn numbers_outside(self, line: &Line) -> usize {
+        let numbers = line.cells().filter(|(_, cell)| is_number(cell));
+        let is_outside = |column| self.day(column).is_none() && Some(column) != self.total;
+        numbers.filter(|(column, _)| is_outside(*column)).count()
+    }
+}
+
+pub(super) fn is_number(cell: &Cell) -> bool {
+    matches!(cell, Cell::Number(_))
+}
+
+/// Written `1`, `01` or as a date of that month.
+fn day_of(cell: &Cell, month: u8) -> Option<u32> {
+    match cell {
+        Cell::Date(date) => (date.month() == u32::from(month)).then(|| date.day()),
+        Cell::Number(text) | Cell::Text(text) => {
+            let text = text.trim();
+            let is_short = text.len() <= 2 && text.bytes().all(|b| b.is_ascii_digit());
+            text.parse().ok().filter(|_| is_short)
+        }
+        Cell::NoResult => None,
+    }
+}
+
+/// The only number of a cell, such as that of `Lun 1`, or the day of any date.
+fn number_in(cell: &Cell) -> Option<u32> {
+    if let Cell::Date(date) = cell {
+        return Some(date.day());
+    }
+    let text = cell.text();
+    let mut numbers = text.split(|c: char| !c.is_ascii_digit());
+    let mut numbers = numbers.by_ref().filter(|number| !number.is_empty());
+    let number = numbers.next()?.parse().ok()?;
+    numbers.next().is_none().then_some(number)
+}
+
+/// Whether a line says days, though it may not be known where.
+fn seems_of_days(line: &Line) -> bool {
+    let mut in_a_row = 0;
+    line.cells().any(|(_, cell)| {
+        in_a_row = match number_in(cell) {
+            Some(number) if number == in_a_row + 1 => number,
+            Some(1) => 1,
+            _ => 0,
+        };
+        in_a_row == DAYS_IN_A_ROW
+    })
+}
+
+/// The rows of days of a month's sheet, by their number, and what they say.
+pub(super) struct DayRows {
+    pub(super) lines: Vec<u32>,
+    pub(super) columns: Option<Columns>,
+}
+
+/// Refuses one that can't be understood, or that says something else than the first.
+pub(super) fn day_rows(grid: &Grid, month: u8) -> Result<DayRows, Refusal> {
+    let mut rows = DayRows {
+        lines: Vec::new(),
+        columns: None,
+    };
+    for line in grid.lines.iter().filter(|line| seems_of_days(line)) {
+        let columns = Columns::of(line, month).ok_or(Refusal::DaysUnreadable)?;
+        let first = *rows.columns.get_or_insert(columns);
+        if !first.agrees(columns) {
+            return Err(Refusal::DaysUnreadable);
+        }
+        rows.lines.push(line.number);
+    }
+    Ok(rows)
+}
+
+/// Those of a month without a row of days: what all the others say, with the longest of them.
+/// `None` when they don't all say the same, or none says it.
+pub(super) fn columns_of_all(own: &[DayRows]) -> Option<Columns> {
+    let mut known = own.iter().filter_map(|rows| rows.columns);
+    let first = known.next()?;
+    known.try_fold(first, |longest, columns| {
+        let is_same = (longest.first_day, longest.total) == (columns.first_day, columns.total);
+        let last_day = longest.last_day.max(columns.last_day);
+        is_same.then_some(Columns {
+            last_day,
+            ..longest
+        })
+    })
+}

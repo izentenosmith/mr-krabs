@@ -9,8 +9,9 @@ use mrk_domain::category::normalize_name;
 use mrk_domain::recurring::Date;
 use mrk_money::{Currency, Money};
 
-use super::grid::{Cell, Grid};
-use super::month_sheet::{Columns, Month, Section, months};
+use super::days::Columns;
+use super::grid::Cell;
+use super::month_sheet::{Month, Section, SheetLines, months};
 use super::notes::Notes;
 use super::row_names::RowNames;
 use super::{
@@ -41,7 +42,11 @@ pub enum SheetPart {
 #[derive(Clone, PartialEq, Eq)]
 pub struct WorkbookLabel {
     pub name: String,
+    /// The likeliest one when it is unsure.
     pub part: SheetPart,
+    /// Whether some row of it could be something else, a sum or money the other way, so that the
+    /// user must say what it is (DEC-571).
+    pub is_unsure: bool,
 }
 
 /// An amount in a day's cell.
@@ -73,14 +78,17 @@ pub struct WorkbookCounts {
     pub not_in_every_month: u32,
     /// Notes on cells that are no row.
     pub notes_elsewhere: u32,
-    /// In any column but the names', the days' and the total's, or above the row of days.
+    /// In any column but the days' and the total's, or above the row of days.
     pub numbers_outside: u32,
     /// Rows whose line has no name.
     pub without_name: u32,
     /// Named lines without a total, in every month.
     pub without_total: u32,
-    /// Lines called "Total" or "Totales", which add others up and are not read.
+    /// Lines that add others up, by their formulas or because they are called "Total" or "Totales".
+    /// Their sums are not read.
     pub sums: u32,
+    /// Labels that the user must say what they are.
+    pub unsure: u32,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -98,7 +106,7 @@ pub struct Workbook {
 redacted!(WorkbookLabel, WorkbookRow, Workbook);
 
 /// As [`normalize_name`] leaves them.
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "enero",
     "febrero",
     "marzo",
@@ -152,9 +160,9 @@ impl SourceFile {
             return Err(Refusal::SheetsMissing.into());
         };
         let places = month_places(&self.sheets).ok_or(Refusal::SheetsMissing)?;
-        let read = quiet::while_reading(|| book.lines_and_notes(&places, spent))?;
-        let (grids, notes): (Vec<Grid>, Vec<Notes>) = read.into_iter().unzip();
-        let months = months(&grids)?;
+        let read = quiet::while_reading(|| book.months(&places, spent))?;
+        let (sheets, notes): (Vec<SheetLines>, Vec<Notes>) = read.into_iter().unzip();
+        let months = months(&sheets, currency)?;
         let mut reading = Reading::new(&months, year, currency);
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
             reading.notes = notes;
@@ -235,6 +243,7 @@ struct Place {
     /// `None` when neither its row nor a heading has a name.
     label: Option<usize>,
     has_name: bool,
+    is_unsure: bool,
 }
 
 struct Reading {
@@ -334,11 +343,12 @@ impl Reading {
                     part,
                     label,
                     has_name: row.name.is_some(),
+                    is_unsure: row.is_unsure,
                 };
                 self.cell(place, cell, on_row)?;
             }
             let total = columns.total(row.line);
-            let total = total.and_then(|cell| self.amount(cell, part));
+            let total = total.and_then(|(_, cell)| self.amount(cell, part));
             if total.is_none() && row.name.is_some() {
                 self.workbook.counts.without_total += 1;
             }
@@ -365,7 +375,9 @@ impl Reading {
         if rows >= MAX_ROWS {
             return Err(Refusal::TooManyRows.into());
         }
-        let label = place.label.ok_or(Refusal::SheetsMissing)?;
+        // The user can only be told to write a name.
+        let label = place.label.ok_or(Refusal::DaysUnreadable)?;
+        self.workbook.labels[label].is_unsure |= place.is_unsure;
         self.label_months[label] |= 1 << month;
         self.workbook.counts.without_name += u32::from(!place.has_name);
         let date = Date::new(self.year.into(), month.into(), day.into());
@@ -418,7 +430,11 @@ impl Reading {
     fn label(&mut self, name: String, part: SheetPart) -> usize {
         let place = self.places.entry((normalize_name(&name), part));
         *place.or_insert_with(|| {
-            self.workbook.labels.push(WorkbookLabel { name, part });
+            self.workbook.labels.push(WorkbookLabel {
+                name,
+                part,
+                is_unsure: false,
+            });
             self.label_months.push(0);
             self.label_months.len() - 1
         })
@@ -443,6 +459,7 @@ impl Reading {
         let is_partial = |months: &&u16| (1..12).contains(&months.count_ones());
         let partial = self.label_months.iter().filter(is_partial);
         workbook.counts.not_in_every_month = count(partial.count());
+        workbook.counts.unsure = count(workbook.labels.iter().filter(|l| l.is_unsure).count());
         workbook
     }
 }
