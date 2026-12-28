@@ -23,6 +23,15 @@ pub struct LaterJoinRow {
     pub entry_id: String,
 }
 
+/// A date of a recurring item that a transaction of an import paid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportPayment {
+    pub rule_id: String,
+    pub date: String,
+    /// When it did, the last time.
+    pub hlc: i64,
+}
+
 impl Store {
     /// The stamp of an import's record, once it was committed: what came later has a larger one.
     pub fn import_stamp(&self, batch_id: &str) -> Result<Option<i64>> {
@@ -115,6 +124,27 @@ impl Store {
         )?;
         rows.retain(|(committed, _)| committed.is_some_and(|c| c > stamp));
         Ok(rows.into_iter().map(|(_, join)| join).collect())
+    }
+
+    /// The dates of recurring items that an import's transactions paid, with the last time each did:
+    /// from the log, so also of those deleted or unlinked since.
+    pub fn payments_of_import(&self, batch_id: &str) -> Result<Vec<ImportPayment>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.fields_json ->> '$.recurring_rule_id.new' AS rule_id, \
+                    c.fields_json ->> '$.recurring_date.new' AS date, max(c.hlc) \
+             FROM journal_entry e \
+             JOIN change_log c ON c.entity = 'journal_entry' AND c.entity_id = e.id \
+             WHERE e.import_batch_id = ?1 AND rule_id IS NOT NULL AND date IS NOT NULL \
+             GROUP BY rule_id, date",
+        )?;
+        let rows = stmt.query_map([batch_id], |r| {
+            Ok(ImportPayment {
+                rule_id: r.get(0)?,
+                date: r.get(1)?,
+                hlc: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Whether a recurring item got this date as its next one after `stamp`

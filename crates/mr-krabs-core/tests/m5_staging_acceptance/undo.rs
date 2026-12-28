@@ -97,7 +97,7 @@ impl Env {
 }
 
 /// The input that undoes what a preview shows.
-fn with(preview: &Value) -> Value {
+pub(super) fn with(preview: &Value) -> Value {
     json!({ "input": { "batchId": preview["batchId"], "token": preview["token"] } })
 }
 /// `[deleted, edited, restored, unpaid]`.

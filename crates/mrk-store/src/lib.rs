@@ -39,7 +39,7 @@ pub use import_review::{
     ImportBatchRow, ImportCandidateRow, ImportNameRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow,
 };
-pub use import_undo::{EntryStampRow, LaterJoinRow};
+pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};

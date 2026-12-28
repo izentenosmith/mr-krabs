@@ -18,7 +18,8 @@ use mrk_domain::recurring::{
 use mrk_domain::{Leg, Participant, Posting, StoredLeg, is_equal_weights, roles};
 use mrk_money::{Money, format_percent_es_cl};
 use mrk_store::{
-    EntryFilter, EntryRow, RecurringRuleRow, RuleShareRow, TemplateLegRow, Visibility,
+    EntryFilter, EntryRow, ImportPayment, RecurringRuleRow, RuleShareRow, TemplateLegRow,
+    Visibility,
 };
 
 use crate::api::{
@@ -940,15 +941,14 @@ impl App {
         self.moved_back(rule, previous).map(Some)
     }
 
-    /// What the undo of an import writes to an item it paid: its dates are due again from the last
-    /// one back to `was`, the one the import paid, while only `deleted` transactions paid them.
-    /// `is_held` when something else paid or skipped `was` since; if not, `was` is due again even
-    /// with no transaction linked to it now. `None` when nothing moves, or the item is gone.
+    /// What the undo of an import writes to an item it paid: its last dates are due again while it
+    /// was the import's transactions that paid them, whatever became of these since. `payments` are
+    /// all that they paid, and `deleted` those that the undo deletes. `None` when nothing moves, or
+    /// the item is gone.
     pub(crate) fn unpay_item(
         &self,
         rule_id: &str,
-        was: &str,
-        is_held: bool,
+        payments: &[ImportPayment],
         deleted: &[String],
     ) -> Result<Option<RuleWrite>, ApiError> {
         let row = self.store.recurring_rule(rule_id)?;
@@ -956,20 +956,27 @@ impl App {
             return Ok(None);
         };
         let rule = self.rule_of(row)?;
-        let was: Date = was.parse().map_err(ApiError::internal)?;
-        // A link with no date stored (DEC-525) can't hold a date against the undo.
-        let (mut going, mut staying) = (Vec::new(), Vec::new());
+        // A link made by `tx_update` stores no date (DEC-525), so it gives way to one that does.
+        let (mut guessed, mut stored) = (Vec::new(), Vec::new());
         for entry in self.store.entries_paying(rule_id)? {
-            if deleted.contains(&entry.id) {
-                going.push(rule.paid_date(&entry)?);
-            } else {
-                staying.extend(entry.recurring_date);
+            match &entry.recurring_date {
+                Some(date) => stored.push(date.clone()),
+                None if deleted.contains(&entry.id) => guessed.push(rule.paid_date(&entry)?),
+                None => {}
             }
         }
         let mut due = rule.next;
-        while let Some(previous) = rule.rec.step(due, -1).filter(|d| *d >= was) {
-            let is_free = going.contains(&previous) || (previous == was && !is_held);
-            if !is_free || staying.contains(&previous.to_string()) {
+        while let Some(previous) = rule.rec.step(due, -1) {
+            let date = previous.to_string();
+            let paid = payments
+                .iter()
+                .find(|p| p.rule_id == rule_id && p.date == date);
+            // Due again since, it was paid or skipped by something else.
+            let is_free = match paid {
+                Some(p) => !self.store.was_due_since(rule_id, &date, p.hlc)?,
+                None => false,
+            };
+            if !is_free && (stored.contains(&date) || !guessed.contains(&previous)) {
                 break;
             }
             due = previous;

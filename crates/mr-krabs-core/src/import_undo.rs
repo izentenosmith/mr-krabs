@@ -106,17 +106,16 @@ impl App {
         let joined: HashSet<&str> = joined.iter().map(|j| j.entry_id.as_str()).collect();
         let restored = self.restored(&changed, &changes, &joined)?;
 
+        let payments = match items.is_empty() {
+            true => Vec::new(),
+            false => self.store.payments_of_import(&batch.id)?,
+        };
         let mut unpaid = Vec::new();
         for item in &items {
-            let dates = (item.field == "next_date")
-                .then(|| Ok::<_, ApiError>((value(&item.old_json)?, value(&item.new_json)?)))
-                .transpose()?;
-            let Some((Some(was), Some(_))) = dates else {
+            if item.field != "next_date" {
                 return Err(unknown_change());
-            };
-            // Due again since, the date was paid or skipped by something else.
-            let is_held = self.store.was_due_since(&item.entity_id, &was, stamp)?;
-            unpaid.extend(self.unpay_item(&item.entity_id, &was, is_held, &created_ids)?);
+            }
+            unpaid.extend(self.unpay_item(&item.entity_id, &payments, &created_ids)?);
         }
 
         let mut touched = created_ids.clone();

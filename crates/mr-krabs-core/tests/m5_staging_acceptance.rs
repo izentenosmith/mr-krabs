@@ -30,6 +30,8 @@ mod edits;
 mod kept;
 #[path = "m5_staging_acceptance/undo.rs"]
 mod undo;
+#[path = "m5_staging_acceptance/undo_orders.rs"]
+mod undo_orders;
 
 const CHECKING: &str = "month-checking-csv";
 const SAVINGS: &str = "month-savings-csv";
