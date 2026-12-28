@@ -4,6 +4,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tracing::debug;
+
 use crate::{Limits, NetError, Session, StaticKey, Trust, handshake, lock};
 
 /// Dials the paired Mac. Calling [`Dialer::next`] in a loop is the reconnection.
@@ -55,7 +57,12 @@ impl Dialer {
     pub fn next(&mut self, address: SocketAddr) -> Result<Session, NetError> {
         let wait = self.waits.next(Instant::now(), &self.limits);
         self.shared.wait(wait)?;
+        let since = Instant::now();
         let session = self.attempt(address);
+        if let Err(e) = &session {
+            let ms = since.elapsed().as_millis();
+            debug!(code = e.code(), ms, "dial failed");
+        }
         self.shared.set(Attempt::None)?;
         match session {
             Ok(_) => self.waits.succeeded(Instant::now()),

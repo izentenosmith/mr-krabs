@@ -5,6 +5,7 @@ use std::thread;
 use std::time::Instant;
 
 use snow::TransportState;
+use tracing::info;
 
 use crate::handshake::Agreed;
 use crate::timed::Timed;
@@ -16,6 +17,7 @@ struct Link {
     stream: Arc<TcpStream>,
     noise: Mutex<TransportState>,
     limits: Limits,
+    opened: Instant,
     /// When the last frame went out. Held for a whole frame, so that frames never mix.
     last_sent: Mutex<Instant>,
     /// Why it ended: whatever fails afterwards fails for this.
@@ -34,6 +36,8 @@ impl Link {
         // It fails only when the other Mac has closed it already.
         let _ = self.stream.shutdown(Shutdown::Both);
         self.has_ended.notify_all();
+        let seconds = self.opened.elapsed().as_secs();
+        info!(code = reason.code(), seconds, "session ended");
         reason
     }
 
@@ -130,12 +134,14 @@ impl Session {
             stream,
             noise: Mutex::new(noise),
             limits: limits.clone(),
+            opened: Instant::now(),
             last_sent: Mutex::new(Instant::now()),
             ended: Mutex::default(),
             has_ended: Condvar::new(),
         });
         let pinging = link.clone();
         thread::Builder::new().spawn(move || pinging.keep_alive())?;
+        info!(is_dialer, "session opened");
         Ok(Self {
             open: Arc::new(Open(link)),
             peer,

@@ -3,9 +3,9 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::{Closer, Limits, NetError, Session, StaticKey, Trust, handshake, lock};
 
@@ -160,7 +160,12 @@ impl Shared {
         let shared = self.clone();
         let greeted = guest.clone();
         let started = thread::Builder::new().spawn(move || {
+            let since = Instant::now();
             let outcome = shared.shake_hands(&greeted);
+            if let Err(e) = &outcome {
+                let ms = since.elapsed().as_millis();
+                debug!(code = e.code(), ms, "incoming connection refused");
+            }
             shared.see_in(&greeted, outcome);
         });
         if started.is_err() {
