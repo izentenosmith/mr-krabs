@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::process::Command;
 
 use mrk_fixtures as files;
@@ -1061,6 +1062,7 @@ fn workbook_ac15_a_spoiled_workbook_gives_rows_or_a_reason() {
     sheets[1].lines[4].notes.push((2, "algo".into()));
     let good = parts(&sheets);
     let names: Vec<&String> = good.keys().collect();
+    let whole = read_bytes(&zipped(&good), YEAR).unwrap();
     let (mut read, mut refused_too) = (0, 0);
     for seed in 0..600usize {
         let mut parts = good.clone();
@@ -1077,9 +1079,15 @@ fn workbook_ac15_a_spoiled_workbook_gives_rows_or_a_reason() {
         // Every part here is ASCII but for its accents.
         let xml = String::from_utf8_lossy(&xml).into_owned();
         parts.insert(name.clone(), xml);
-        match refused(&zipped(&parts)) {
-            None => read += 1,
-            Some(_) => refused_too += 1,
+        match read_bytes(&zipped(&parts), YEAR) {
+            Ok(found) => {
+                read += 1;
+                // One cut short lost something, so it must have been of no use.
+                if seed / names.len() % 4 == 0 {
+                    assert!(found == whole, "{name} cut at {at}");
+                }
+            }
+            Err(_) => refused_too += 1,
         }
     }
     assert!(read > 50 && refused_too > 50, "{read}, {refused_too}");
@@ -1129,6 +1137,18 @@ fn probe(name: &str, bytes: &[u8], arguments: &[&str]) -> (String, bool) {
         .map(|dir| dir.join("examples/workbook_probe"));
     let built = places.into_iter().find(|p| p.is_file());
     let built = built.expect("build it first: --example workbook_probe");
+    let changed = |file: &Path| file.metadata().unwrap().modified().unwrap();
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut sources = vec![here.join("src"), here.join("examples")];
+    while let Some(source) = sources.pop() {
+        if source.is_dir() {
+            let inside = std::fs::read_dir(source).unwrap();
+            sources.extend(inside.map(|entry| entry.unwrap().path()));
+        } else {
+            let is_old = changed(&source) > changed(&built);
+            assert!(!is_old, "build it again: --example workbook_probe");
+        }
+    }
     let dir = std::env::temp_dir().join(format!("mrk-workbook-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("planilla-inventada.xlsx");
@@ -1387,10 +1407,25 @@ fn workbook_ac15_relationships_cut_short_are_damaged() {
     assert_eq!(notes_read(&drawn), Ok(vec![]));
     drawn.remove(&its_relations);
     assert_eq!(notes_read(&drawn), damaged);
+    // Nor what its end would have named.
+    let mut cut = noted();
+    cut.remove(&its_relations);
+    replace(&mut cut, JANUARY, "</worksheet>", "");
+    assert_eq!(notes_read(&cut), damaged);
     // And one without any drawing has none either.
     let mut plain = noted();
     plain.remove(&its_relations);
     assert_eq!(notes_read(&plain), Ok(vec![]));
+}
+
+/// Links to other sites have what no part's name has.
+#[test]
+fn workbook_ac14_a_month_with_a_link_keeps_its_notes() {
+    let mut linked = noted();
+    let link = "<Relationship Id=\"rId7\" Type=\"/hyperlink\" TargetMode=\"External\" \
+                Target=\"https://example.invalid/?a=1&amp;b=2\"/></Rel";
+    replace(&mut linked, &relations_of(2), "</Rel", link);
+    assert_eq!(notes_read(&linked), Ok(vec![(2, "algo".into())]));
 }
 
 /// F13 and F30.
@@ -1498,6 +1533,11 @@ fn workbook_ac05_a_month_s_sheet_may_have_the_year_after_its_name() {
         ..sheets[1].clone()
     });
     assert_eq!(sheets_found(&bytes(&sheets)), Err(Refusal::SheetsMissing));
+
+    // A bank's file for one month is still a statement.
+    let mut statement = ordinary()[..2].to_vec();
+    statement[1].name = "Marzo 2026";
+    assert_eq!(sheets_found(&bytes(&statement)), Ok(None));
 }
 
 #[test]
@@ -1546,4 +1586,237 @@ fn workbook_ac17_amounts_too_large_to_add_do_not_stop_the_probe() {
         is_ok && said.ends_with("totals: 11 of 12 match\n"),
         "{said}"
     );
+}
+
+// ─── rules that no test held ───
+
+/// F18.
+#[test]
+fn workbook_ac07_a_name_in_capitals_with_a_total_of_zero_is_a_row() {
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            line("SPA FICTICIO", &[]),
+            line("Sueldo inventado", &[(1, "30")]),
+        ],
+    );
+    let wanted = [("Sueldo inventado".to_owned(), SheetPart::Income, 1)];
+    assert_eq!(labels_of(&sheets), wanted);
+}
+
+/// F19.
+#[test]
+fn workbook_ac04_each_month_has_its_own_columns() {
+    let mut sheets = ordinary();
+    for sheet in sheets.iter_mut().skip(2).step_by(2) {
+        sheet.before = 3;
+    }
+    assert_eq!(good_rows(&sheets), ordinary_rows());
+    // March could have the columns of either.
+    sheets[3].has_days = false;
+    assert_eq!(refused(&bytes(&sheets)), Some(Refusal::SheetsMissing));
+
+    // The total is where its title is.
+    let wrong = line("Feria ficticia", &[(1, "10")]).with(TOTAL, Cell::Number("11"));
+    let mut parts = parts(&only(4, &[heading("COMIDA"), wrong]));
+    for sheet in 2..=13 {
+        let part = format!("xl/worksheets/month{sheet}.xml");
+        replace(&mut parts, &part, "r=\"AG", "r=\"AK");
+    }
+    let read = read_bytes(&zipped(&parts), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[3].map(|t| t.minor), Some(-11));
+    assert_eq!(read.counts.numbers_outside, 0);
+}
+
+/// F20.
+#[test]
+fn workbook_ac10_a_heading_without_spare_amounts_is_no_label() {
+    let read = read_bytes(&bytes(&ordinary()), YEAR).unwrap();
+    let names: Vec<&str> = read.labels.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Luz inventada", "Feria ficticia"]);
+}
+
+/// F21.
+#[test]
+fn workbook_ac11_savings_go_out_and_a_dash_is_nothing() {
+    let sheets = only(
+        4,
+        &[
+            heading("AHORRO"),
+            line("Fondo ficticio", &[(1, "10")]).with(2, Cell::Text("-")),
+            heading("INGRESOS"),
+            line("Sueldo inventado", &[(1, "100")]),
+            heading("COMIDA"),
+            line("Feria ficticia", &[])
+                .with(3, Cell::Text("$ 12.500"))
+                .without_total(),
+        ],
+    );
+    assert_eq!(
+        good_rows(&sheets),
+        [
+            row(4, 1, "Fondo ficticio", -10),
+            row(4, 1, "Sueldo inventado", 100),
+            row(4, 3, "Feria ficticia", -12_500),
+        ]
+    );
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[3].map(|t| t.minor), Some(-12_410));
+}
+
+#[test]
+fn workbook_ac12_a_bad_cell_says_its_side_and_what_it_had() {
+    let bad = |name| line(name, &[(31, "5")]).with(2, Cell::Text("doce mil"));
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            bad("Sueldo inventado"),
+            heading("AHORRO"),
+            bad("Fondo ficticio"),
+        ],
+    );
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    let issues = read.rows.iter().flat_map(|r| &r.issues);
+    let issues: Vec<_> = issues.map(|i| (i.cell.as_deref(), i.is_charge)).collect();
+    let (amount, day) = (Some("doce mil"), (Some("31"), None));
+    assert_eq!(
+        issues,
+        [(amount, Some(false)), day, (amount, Some(true)), day]
+    );
+}
+
+/// F22: with the generator's own mixed year.
+#[test]
+fn workbook_ac03_a_generated_year_with_every_part_keeps_each_direction() {
+    let file = files::household_mixed(SEED);
+    let read = read_bytes(&file.bytes, file.year).expect("a workbook");
+    let wanted = file.rows.iter().map(|r| {
+        let (part, amount) = match r.part {
+            files::Part::Income => (SheetPart::Income, r.amount_minor),
+            files::Part::Savings => (SheetPart::Savings, -r.amount_minor),
+            files::Part::Expense => (SheetPart::Expense, -r.amount_minor),
+        };
+        let day = (r.month.unsigned_abs(), r.day.unsigned_abs());
+        (day, r.label, part, Some(amount), r.note.clone())
+    });
+    let found = read.rows.iter().map(|r| {
+        let label = &read.labels[r.label];
+        let amount = r.amount.map(|a| a.minor);
+        (
+            (r.month, r.day),
+            &*label.name,
+            label.part,
+            amount,
+            r.note.clone(),
+        )
+    });
+    assert_eq!(found.collect::<Vec<_>>(), wanted.collect::<Vec<_>>());
+    assert_eq!(read.labels.len(), 5);
+    let differ = (1..).zip(read.sheet_totals).filter(|(month, total)| {
+        let rows = read.rows.iter().filter(|r| r.month == *month);
+        let sum: i64 = rows.filter_map(|r| r.amount).map(|a| a.minor).sum();
+        total.map(|t| t.minor) != Some(sum)
+    });
+    assert_eq!(differ.map(|(month, _)| month).collect::<Vec<u8>>(), [5]);
+}
+
+/// F39.
+#[test]
+fn workbook_ac03_the_template_is_a_workbook_with_no_rows() {
+    let file = files::household_template(SEED);
+    let year = Some(file.year);
+    assert_eq!(sheets_found(&file.bytes), Ok(Some(MonthSheets { year })));
+    let read = read_bytes(&file.bytes, file.year).expect("a workbook");
+    assert!(read.rows.is_empty() && read.labels.len() == 20);
+    assert!(
+        read.sheet_totals
+            .iter()
+            .all(|t| t.is_some_and(|t| t.minor == 0))
+    );
+}
+
+/// F33.
+#[test]
+fn workbook_ac17_each_count_counts_its_own() {
+    let mut sheets = year(|month| {
+        let mut lines = vec![
+            heading("COMIDA"),
+            line("Feria ficticia", &[]),
+            line("", &[]).without_total(),
+            // A name that is a number.
+            line("", &[]).with(0, Cell::Number("7")),
+        ];
+        if month > 6 {
+            lines.push(line("Luz inventada", &[]));
+        }
+        lines
+    });
+    sheets[4].lines[2] = line("", &[(1, "10"), (2, "20")]).without_total();
+    let mut parts = parts(&sheets);
+    // A number above the row of days of June.
+    let june = "xl/worksheets/month7.xml".to_owned();
+    let mut shifted = parts[&june].clone();
+    for row in (1..=5).rev() {
+        let (from, to) = (
+            format!("<row r=\"{row}\">"),
+            format!("<row r=\"{}\">", row + 1),
+        );
+        shifted = shifted.replace(&from, &to);
+        for column in 0..=TOTAL {
+            let at = |row| format!("r=\"{}{row}\"", letters(column));
+            shifted = shifted.replace(&at(row), &at(row + 1));
+        }
+    }
+    let above = "<sheetData><row r=\"1\"><c r=\"C1\"><v>7</v></c></row>";
+    parts.insert(june, shifted.replace("<sheetData>", above));
+    let counts = read_bytes(&zipped(&parts), YEAR).unwrap().counts;
+    let wanted = WorkbookCounts {
+        headings: 1,
+        without_days: 0,
+        // "Luz inventada", in six months, and what has no name, in one.
+        not_in_every_month: 2,
+        notes_elsewhere: 0,
+        numbers_outside: 1,
+        without_name: 2,
+        without_total: 0,
+        sums: 0,
+    };
+    assert_eq!(counts, wanted);
+}
+
+/// F37.
+#[test]
+fn workbook_ac08_a_remark_repeated_in_a_month_is_the_same_name() {
+    let twice = ["Luz inventada (a)", "Luz inventada (a)"];
+    let one = vec![("Luz inventada".to_owned(), 3)];
+    assert_eq!(names(&[&twice, &["Luz inventada"]]), one);
+}
+
+/// F38.
+#[test]
+fn workbook_ac05_two_sheets_of_a_month_are_refused_without_a_summary() {
+    let mut sheets = ordinary();
+    sheets[0].name = "enero ";
+    assert_eq!(sheets_found(&bytes(&sheets)), Err(Refusal::SheetsMissing));
+}
+
+/// F40.
+#[test]
+fn workbook_ac14_a_note_s_text_and_its_limit() {
+    let with = |text: &str| {
+        let mut parts = noted();
+        let note = format!(
+            "<comments xmlns=\"{MAIN}\"><commentList><comment ref=\"C6\"><text>{text}</text></comment>\
+             </commentList></comments>"
+        );
+        parts.insert(ITS_NOTES.into(), note);
+        notes_read(&parts)
+    };
+    let said = with("<r><t>uno&#10;d&#xF3;s</t></r><rPh sb=\"0\" eb=\"1\"><t>no</t></rPh>");
+    assert_eq!(said, Ok(vec![(2, "uno\ndós".into())]));
+    let long = |letters| with(&format!("<t>{}</t>", "ñ".repeat(letters)));
+    assert_eq!(long(100_000), Ok(vec![(2, "ñ".repeat(MAX_NOTE))]));
+    assert_eq!(long(100_001), Err(Some(Refusal::NotATable)));
 }

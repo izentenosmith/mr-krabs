@@ -82,7 +82,7 @@ impl<'a> Parts<'a> {
     fn find_sheets(&mut self, workbook: &str, spent: &mut Spent) -> Result<(), Refusal> {
         let mut targets = HashMap::new();
         self.each_relationship(workbook, |relationship| {
-            let target = relationship.part();
+            let target = relationship.part()?;
             count_text(target.len(), spent)?;
             match targets.insert(relationship.id.to_owned(), target) {
                 Some(_) => Err(Refusal::Damaged),
@@ -128,7 +128,7 @@ impl<'a> Parts<'a> {
             for (writing, part) in &mut found {
                 // A sheet has one part of each, and more would be gone through whole.
                 if relationship.kind.ends_with(writing.relationship)
-                    && part.replace(relationship.part()).is_some()
+                    && part.replace(relationship.part()?).is_some()
                 {
                     return Err(Refusal::Damaged);
                 }
@@ -182,8 +182,8 @@ impl<'a> Parts<'a> {
             };
             let id = attribute(tag, "Id")?.unwrap_or_default();
             let target = attribute(tag, "Target")?.ok_or(Refusal::Damaged)?;
-            // The library takes both as they are written.
-            if id.contains('&') || target.contains('&') {
+            // The library takes it as it is written.
+            if id.contains('&') {
                 return Err(Refusal::Damaged);
             }
             on_each(Relationship {
@@ -254,8 +254,12 @@ struct Relationship<'a> {
 }
 
 impl Relationship<'_> {
-    fn part(&self) -> String {
-        resolved(self.folder, self.target)
+    /// The library takes a target as it is written, so one with an entity could be two parts.
+    fn part(&self) -> Result<String, Refusal> {
+        match self.target.contains('&') {
+            true => Err(Refusal::Damaged),
+            false => Ok(resolved(self.folder, self.target)),
+        }
     }
 }
 

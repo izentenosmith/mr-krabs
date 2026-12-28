@@ -131,7 +131,9 @@ impl SourceFile {
             return Ok(Some(MonthSheets { year }));
         }
         let found: BTreeSet<usize> = names.iter().filter_map(|name| month_of(name)).collect();
-        if found.len() == 12 || (!found.is_empty() && summaries.count() > 0) {
+        // With its year, a month alone can be the name of a statement's sheet.
+        let has_month = names.iter().any(|name| MONTHS.contains(&name.as_str()));
+        if found.len() == 12 || (has_month && summaries.count() > 0) {
             return Err(Refusal::SheetsMissing);
         }
         Ok(None)

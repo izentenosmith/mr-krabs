@@ -51,7 +51,7 @@ fn sections(seed: u64) -> Vec<Movement> {
         .collect()
 }
 
-fn workbooks(seed: u64) -> [Fixture; 2] {
+fn workbooks(seed: u64) -> [Fixture; 3] {
     let fixture = |name, purpose, make, rows| Fixture {
         name,
         file_name: file_name(name),
@@ -67,6 +67,13 @@ fn workbooks(seed: u64) -> [Fixture; 2] {
              a month without its row of days",
             |seed| household::household_year(seed).bytes,
             household::rows(seed),
+        ),
+        fixture(
+            "household-mixed-xlsx",
+            "Household workbook with income, savings and expenses, one label in two parts and one \
+             total that doesn't match",
+            |seed| household::household_mixed(seed).bytes,
+            household::mixed_rows(seed),
         ),
         fixture(
             "household-template-xlsx",

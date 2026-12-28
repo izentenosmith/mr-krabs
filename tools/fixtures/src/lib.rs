@@ -32,7 +32,9 @@ use std::path::{Path, PathBuf};
 pub use jiff::civil::Date;
 pub use mrk_money::Currency;
 
-pub use household::{HouseholdRow, HouseholdYear, Part, household_template, household_year};
+pub use household::{
+    HouseholdRow, HouseholdYear, Part, household_mixed, household_template, household_year,
+};
 pub use layout::*;
 pub use month::*;
 pub use pdf::{PDF_OWNER, PdfLock, PdfObject, pdf_of};

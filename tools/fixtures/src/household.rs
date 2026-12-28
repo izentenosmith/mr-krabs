@@ -69,6 +69,25 @@ const HEADINGS: [Heading; 8] = [
     expenses("DEUDAS", &[BICYCLE, COMPUTER]),
 ];
 
+/// A name that is in two parts (DEC-511).
+const OTHERS: &str = "Otros inventados";
+/// Income, savings and expenses, all with amounts.
+const MIXED: [Heading; 3] = [
+    Heading {
+        name: "INGRESOS",
+        part: Part::Income,
+        labels: &["Sueldo ficticio", OTHERS],
+    },
+    Heading {
+        name: "AHORRO",
+        part: Part::Savings,
+        labels: &["Fondo ficticio"],
+    },
+    expenses("COMIDA", &["Feria inventada", OTHERS]),
+];
+/// The month of the mixed year where the first row with amounts says a total of one peso more.
+const WRONG_TOTAL: i8 = 5;
+
 // Those that the sheets don't write the same all year.
 const LIGHT: &str = "Luz inventada";
 const CINEMA: &str = "Cine imaginario";
@@ -125,7 +144,18 @@ pub fn household_year(seed: u64) -> HouseholdYear {
     let rows = rows(seed);
     HouseholdYear {
         year: YEAR,
-        bytes: write(&HEADINGS.each_ref(), &rows),
+        bytes: write(&HEADINGS.each_ref(), &rows, None),
+        rows,
+    }
+}
+
+/// A year with amounts in the three parts, one label in two of them, and in May a total that is
+/// not the sum of its row.
+pub fn household_mixed(seed: u64) -> HouseholdYear {
+    let rows = rows_of(seed, &MIXED.each_ref());
+    HouseholdYear {
+        year: YEAR,
+        bytes: write(&MIXED.each_ref(), &rows, Some(WRONG_TOTAL)),
         rows,
     }
 }
@@ -136,15 +166,24 @@ pub fn household_template(_seed: u64) -> HouseholdYear {
     HouseholdYear {
         year: YEAR,
         rows: Vec::new(),
-        bytes: write(&headings, &[]),
+        bytes: write(&headings, &[], None),
     }
 }
 
 pub(crate) fn rows(seed: u64) -> Vec<HouseholdRow> {
+    let expenses = HEADINGS.iter().filter(|h| h.part == Part::Expense);
+    rows_of(seed, &expenses.collect::<Vec<_>>())
+}
+
+pub(crate) fn mixed_rows(seed: u64) -> Vec<HouseholdRow> {
+    rows_of(seed, &MIXED.each_ref())
+}
+
+fn rows_of(seed: u64, headings: &[&Heading]) -> Vec<HouseholdRow> {
     let mut random = Random::new(seed, "household");
     let mut rows = Vec::new();
     for month in 1..=12 {
-        for heading in HEADINGS.iter().filter(|h| h.part == Part::Expense) {
+        for heading in headings {
             for label in heading.labels {
                 let count = match *label {
                     BICYCLE | COMPUTER => 1,
@@ -199,11 +238,11 @@ fn written(label: &str, month: i8, amount_minor: Option<i64>) -> String {
     }
 }
 
-fn write(headings: &[&Heading], rows: &[HouseholdRow]) -> Vec<u8> {
+fn write(headings: &[&Heading], rows: &[HouseholdRow], wrong_total: Option<i8>) -> Vec<u8> {
     let summary_name = format!("RESUMEN {YEAR}");
     let summary = summary(headings, rows);
     let months: Vec<_> = (1i8..=12)
-        .map(|month| month_sheet(headings, rows, month))
+        .map(|month| month_sheet(headings, rows, month, wrong_total == Some(month)))
         .collect();
     let mut sheets = vec![Sheet {
         name: &summary_name,
@@ -223,6 +262,7 @@ fn month_sheet(
     headings: &[&Heading],
     rows: &[HouseholdRow],
     month: i8,
+    mut has_wrong_total: bool,
 ) -> (Vec<Vec<Value>>, Vec<Note>) {
     let (mut lines, mut notes) = (Vec::new(), Vec::new());
     if month != WITHOUT_DAYS {
@@ -233,7 +273,9 @@ fn month_sheet(
     for heading in headings {
         lines.push(vec![Value::Text(heading.name.into())]);
         for label in heading.labels {
-            let is_here = |r: &&HouseholdRow| r.month == month && r.label == *label;
+            let is_here = |r: &&HouseholdRow| {
+                r.month == month && r.heading == heading.name && r.label == *label
+            };
             let here: Vec<&HouseholdRow> = rows.iter().filter(is_here).collect();
             let name = here.first().map(|r| r.written.clone());
             let name = name.unwrap_or_else(|| written(label, month, None));
@@ -247,7 +289,15 @@ fn month_sheet(
                 text: text.clone(),
             }));
             let days = here.iter().map(|r| (r.day, r.amount_minor)).collect();
-            lines.push(line(Value::Text(name), &days, *label != WITHOUT_TOTAL, at));
+            let mut line = line(Value::Text(name), &days, *label != WITHOUT_TOTAL, at);
+            if let Some(Value::Formula {
+                saved: Some(total), ..
+            }) = line.last_mut()
+                && std::mem::take(&mut has_wrong_total)
+            {
+                *total += 1;
+            }
+            lines.push(line);
         }
         // Kept for a row to come.
         let at = lines.len();
@@ -280,7 +330,7 @@ fn summary(headings: &[&Heading], rows: &[HouseholdRow]) -> Vec<Vec<Value>> {
             let sum = |month: i8| {
                 let here = rows
                     .iter()
-                    .filter(|r| r.month == month && r.label == *label);
+                    .filter(|r| r.month == month && r.heading == heading.name && r.label == *label);
                 Value::Amount(here.map(|r| r.amount_minor).sum())
             };
             let mut line = vec![text(label), text("Servicio inventado 000-1")];

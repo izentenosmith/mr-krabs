@@ -81,7 +81,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - One row per label of the workbook, unmatched ones first, then the file's order. A label is its name and the part of the sheet it is
   in (DEC-511), so "Otros" can be there twice, each row with its own Tipo, Va a and Cuenta. Every row says its part under the name:
   "Ingresos", "Gastos" or "Ahorro" (`text-xs text-muted-foreground`). The part is what the sheet says and never changes, also when
-  the user picks another Tipo. Wherever else a label is named (control names, "¿Cambiar «{nombre}»?", the added-up line, Reglas), the
+  the user picks another Tipo. Wherever else a label is named (control names, "¿Cambiar «{nombre}»?", Reglas), the
   part follows in parentheses when the name is in more than one: "Otros (Ingresos)". **Tipo** (Gasto, Ingreso,
   No importar) is preset by Rust and can be changed (FR-IM-06). A row of Ahorro starts as "No importar": there are no savings transfers
   in M5 (DEC-565). **Va a** is a category of that kind (DEC-55 groups, with

@@ -751,7 +751,7 @@ proptest::proptest! {
         // Another: the titles are those with the most rows, even if they are of a summary that comes
         // again and again. These are the ones with one row each, and the total that adds one more.
         let of_summaries = above.iter().chain(&below).filter(|i| [0, 1, 2, 9].contains(*i)).count();
-        proptest::prop_assume!(of_summaries < own.len() + undated.len());
+        proptest::prop_assume!(of_summaries <= own.len() + undated.len());
 
         let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
         // A second line of titles may not say which column has the balance; the user does.

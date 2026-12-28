@@ -24,6 +24,7 @@ card-xls | card.xls | 5632 bytes | f24fcab7 | Card in .xls: charges without a si
 card-dollars-xls | card-dollars.xls | 5632 bytes | d69b91ee | Card in dollars in .xls: number cells with cents
 card-sections-xls | card-sections.xls | 5632 bytes | 5b786812 | Card in .xls made to be printed: empty first column and sheets, titles on line 18, merged descriptions, a section named as if it were a category, 21 charges in no order
 household-xlsx | household.xlsx | 1018397 bytes | 8dc04818 | Household workbook: a sheet per month, eight headings, notes, names that change, a month without its row of days
+household-mixed-xlsx | household-mixed.xlsx | 1010793 bytes | 5093efc9 | Household workbook with income, savings and expenses, one label in two parts and one total that doesn't match
 household-template-xlsx | household-template.xlsx | 1006895 bytes | 26c8714c | Household workbook not used yet, with a heading of income
 month-checking-csv | month-checking.csv | 684 bytes | 01d4f5c8 | The month, account: recorded, ambiguous, recurring and card payment lines, and one side of a transfer
 month-savings-csv | month-savings.csv | 245 bytes | 91e2a7a8 | The month, savings: the other side of the transfer

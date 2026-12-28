@@ -208,3 +208,44 @@ fn workbook_ac02_the_template_has_income_and_no_amounts() {
     }
     assert_eq!(fixture("household-template-xlsx").bytes(), file.bytes);
 }
+
+/// What the two layouts of before had, but for the planned amounts (DEC-559).
+#[test]
+fn workbook_ac01_a_generated_year_has_every_part_and_one_wrong_total() {
+    let file = household_mixed(SEED);
+    assert_eq!(file, household_mixed(SEED), "the same seed");
+    check_sheets(&file);
+    let (mut read, mut wrong) = (Vec::new(), 0);
+    for (month, name) in (1i8..).zip(MONTHS) {
+        let sheet = sheet_rows(&file.bytes, name);
+        for (day, heading, written, amount) in amounts(&sheet) {
+            read.push((month, day, heading, written, amount));
+        }
+        for line in sheet.iter().filter(|line| !is_day_row(line)) {
+            let days = line.iter().skip(1).take(31).filter(|cell| !cell.is_empty());
+            let sum: i64 = days.map(|c| c.text().parse::<i64>().unwrap()).sum();
+            let total = line.get(32).filter(|cell| !cell.is_empty());
+            wrong += usize::from(total.is_some_and(|total| total.text() != sum.to_string()));
+        }
+    }
+    let wanted = file.rows.iter().map(|r| {
+        (
+            r.month,
+            r.day,
+            r.heading.to_owned(),
+            r.written.clone(),
+            r.amount_minor,
+        )
+    });
+    assert_eq!(read, wanted.collect::<Vec<_>>());
+    assert_eq!(wrong, 1, "one total that doesn't match");
+    let labels = |part: Part| -> BTreeSet<&str> {
+        let used = file.rows.iter().filter(|r| r.part == part);
+        used.map(|r| r.label).collect()
+    };
+    for part in [Part::Income, Part::Expense, Part::Savings] {
+        assert!(!labels(part).is_empty(), "{part:?}");
+    }
+    assert!(!labels(Part::Income).is_disjoint(&labels(Part::Expense)));
+    assert_eq!(fixture("household-mixed-xlsx").bytes(), file.bytes);
+}
