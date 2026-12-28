@@ -180,6 +180,7 @@ pub(crate) fn stored_leg(p: &PostingRow) -> Result<StoredLeg, ApiError> {
         ("account", Some(a), None) => Leg::Account(a.clone()),
         ("category", None, Some(c)) => Leg::Category(c.clone()),
         ("fx", None, None) => Leg::FxTrading,
+        ("hidden", None, None) => Leg::Hidden,
         _ => return Err(ApiError::internal(format!("malformed posting {}", p.id))),
     };
     let status = match p.status.as_deref() {
@@ -210,6 +211,7 @@ pub(crate) fn posting_row(
         Leg::Account(a) => ("account", Some(a.clone()), None),
         Leg::Category(c) => ("category", None, Some(c.clone())),
         Leg::FxTrading => ("fx", None, None),
+        Leg::Hidden => ("hidden", None, None),
     };
     let status = (leg == "account").then(|| {
         match status {

@@ -333,6 +333,8 @@ fn leg_key(leg: &Leg) -> String {
         Leg::Account(a) => format!("a:{a}"),
         Leg::Category(c) => format!("c:{c}"),
         Leg::FxTrading => "fx".to_owned(),
+        // No template has one, so an entry with a hidden account never matches a rule.
+        Leg::Hidden => "hidden".to_owned(),
     }
 }
 
@@ -1229,6 +1231,8 @@ impl App {
                     Leg::Account(a) => ("account", Some(a.clone()), None),
                     Leg::Category(c) => ("category", None, Some(c.clone())),
                     Leg::FxTrading => ("fx", None, None),
+                    // Never built from what a user enters; the table refuses it.
+                    Leg::Hidden => ("hidden", None, None),
                 };
                 TemplateLegRow {
                     id: String::new(),

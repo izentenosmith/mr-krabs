@@ -1221,7 +1221,7 @@ pub(crate) fn tx_row(
     let (category_id, counter_account_id) = match &other.posting.leg {
         Leg::Category(c) => (Some(c.clone()), None),
         Leg::Account(a) => (None, Some(a.clone())),
-        Leg::FxTrading => (None, None),
+        Leg::FxTrading | Leg::Hidden => (None, None),
     };
     let status = seen
         .status
@@ -1665,7 +1665,7 @@ fn internal(e: DomainError) -> ApiError {
 fn target(leg: &Leg) -> Option<String> {
     match leg {
         Leg::Account(a) | Leg::Category(a) => Some(a.clone()),
-        Leg::FxTrading => None,
+        Leg::FxTrading | Leg::Hidden => None,
     }
 }
 
