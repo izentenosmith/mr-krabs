@@ -2391,3 +2391,32 @@ fn workbook_ac15_a_long_formula_is_read_once() {
     assert_eq!(good_rows(&sheets), [row(4, 1, "Feria ficticia", -10)]);
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
+
+/// F49: one part can be the notes of every month, and of both kinds.
+#[test]
+fn workbook_ac15_a_part_of_notes_counts_each_time_it_is_gone_through() {
+    let mut parts = noted();
+    let (both, part) = ("/xl/worksheets/c.xml", "xl/worksheets/c.xml");
+    for month in 2..=13 {
+        let one = |kind: &str| format!("<Relationship Type=\"/{kind}\" Target=\"{both}\"/>");
+        let named = one("comments") + &one("threadedComment");
+        parts.insert(
+            relations_of(month),
+            format!("<Relationships>{named}</Relationships>"),
+        );
+    }
+    let mut searched = |tags: usize| {
+        let notes = format!("<comments>{}</comments>", "<a/>".repeat(tags));
+        parts.insert(part.into(), notes);
+        let mut spent = Spent::default();
+        let file = open_bytes(&zipped(&parts), "xlsx", &mut spent).unwrap();
+        let read = file.read_workbook(YEAR, Currency::CLP, &mut spent, &mut |_| {
+            ControlFlow::Continue(())
+        });
+        assert!(read.is_ok());
+        spent.searched_bytes
+    };
+    // Four bytes more for each tag: twice for each month, and once when it is opened as the largest.
+    let more = searched(20_000) - searched(10_000);
+    assert!(more >= 24 * 40_000, "{more}");
+}

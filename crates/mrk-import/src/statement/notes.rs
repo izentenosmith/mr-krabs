@@ -112,7 +112,11 @@ impl<'a> Parts<'a> {
     /// Counts a sheet's bytes before it is gone through: many can be the same large part.
     pub(super) fn count(&mut self, sheet: &str, spent: &mut Spent) -> Result<(), Refusal> {
         let place = self.sheets.get(sheet).and_then(|part| self.place(part));
-        let part = self.archive.by_index_raw(place.ok_or(Refusal::Damaged)?);
+        self.count_part(place.ok_or(Refusal::Damaged)?, spent)
+    }
+
+    fn count_part(&mut self, place: usize, spent: &mut Spent) -> Result<(), Refusal> {
+        let part = self.archive.by_index_raw(place);
         spent.searched_bytes += part.map_err(|_| Refusal::Damaged)?.size();
         match spent.searched_bytes > MAX_SEARCHED_BYTES {
             true => Err(Refusal::NotATable),
@@ -204,6 +208,7 @@ impl<'a> Parts<'a> {
         spent: &mut Spent,
     ) -> Result<Notes, Refusal> {
         let place = self.place(part).ok_or(Refusal::Damaged)?;
+        self.count_part(place, spent)?;
         let part = (self.archive.by_index(place)).map_err(|_| Refusal::Damaged)?;
         let mut xml = XmlReader::from_reader(BufReader::new(part));
         xml.config_mut().expand_empty_elements = true;
