@@ -10,7 +10,7 @@ use super::*;
 const KIOSK: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n";
 const TWO: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n12/11/2026;FERIA;-7.000\n";
 
-fn new_in(category: &str) -> Value {
+pub(super) fn new_in(category: &str) -> Value {
     json!({ "choice": { "type": "create" }, "categoryId": category })
 }
 fn archive(env: &mut Env, category: &str) {

@@ -116,6 +116,21 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
     out
 }
 
+/// Whether a line that is no cuota may be the payment of its own card: some files write it as one
+/// more charge (DEC-549).
+pub fn may_be_card_payment(is_card: bool, amount: Money, text: &str) -> bool {
+    if !is_card || amount.minor >= 0 {
+        return false;
+    }
+    let text = normalize_name(text);
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+    let text = format!(" {} ", words.join(" "));
+    PAYMENT_PHRASES
+        .iter()
+        .any(|phrase| text.contains(&format!(" {phrase} ")))
+}
+
 /// The number and total of a line that is a cuota: a charge on a card, with one that can exist.
 pub fn card_cuota(is_card: bool, amount: Money, installment: Option<(u8, u8)>) -> Option<(u8, u8)> {
     installment.filter(|(number, total)| {
@@ -750,18 +765,8 @@ impl Review<'_> {
         card_cuota(self.is_on_a_card(l), l.amount, l.installment)
     }
 
-    /// Some files write the payment of the card as one more charge.
     fn may_be_the_payment(&self, l: &Line) -> bool {
-        if !self.is_on_a_card(l) || l.amount.minor >= 0 || l.installment.is_some() {
-            return false;
-        }
-        let text = normalize_name(&l.text);
-        let words = text.split(|c: char| !c.is_alphanumeric());
-        let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
-        let text = format!(" {} ", words.join(" "));
-        PAYMENT_PHRASES
-            .iter()
-            .any(|phrase| text.contains(&format!(" {phrase} ")))
+        l.installment.is_none() && may_be_card_payment(self.is_on_a_card(l), l.amount, &l.text)
     }
 
     fn is_on_a_card(&self, l: &Line) -> bool {

@@ -2,6 +2,7 @@
 
 use pretty_assertions::assert_eq;
 
+use super::commit_since::new_in;
 use super::*;
 
 impl Env {
@@ -1638,4 +1639,167 @@ fn an_omitted_line_says_why_and_whether_it_can_come_back() {
     env.choose(&batch, 4, json!({ "type": "restore" }));
     assert_eq!(says(&mut env, 4)[0], "pending");
     assert_eq!(says(&mut env, 4)[1], false);
+}
+
+// ───────────────────────────── what the page has to know (REQ-516) ─────────────────────────────
+
+/// DEC-571 (4): each archived account is named, with the rows of the transfers that go there.
+#[test]
+fn each_archived_account_is_named_with_the_rows_that_go_there() {
+    let mut env = Env::new("archived-each");
+    env.account("old", json!({ "kind": "checking" }));
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;UNO;-100\n11/11/2026;DOS;-200\n\
+               12/11/2026;TRES;-300\n13/11/2026;CUATRO;-400\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    for (line, account) in [(2, "savings"), (3, "old"), (4, "savings")] {
+        let to = json!({ "type": "transfer", "accountId": env.accounts[account] });
+        env.choose(&batch, line, to);
+    }
+    env.change(&batch, &[5], new_in(&food()));
+    for account in ["savings", "old"] {
+        env.ok("account_archive", json!({ "id": env.accounts[account] }));
+    }
+    let goes = |env: &mut Env, account: &str, lines: &[u32]| {
+        let rows: Vec<Value> = lines
+            .iter()
+            .map(|line| env.row(&batch, *line)["id"].clone())
+            .collect();
+        json!([
+            "account_archived",
+            [env.accounts[account]],
+            rows.len(),
+            rows
+        ])
+    };
+    let says = |env: &mut Env| {
+        let batch = env.get(&batch);
+        let named = array(&batch["warnings"]).into_iter();
+        let mut named: Vec<Value> = named
+            .map(|w| json!([w["code"], w["accountIds"], w["rowCount"], w["rowIds"]]))
+            .collect();
+        named.sort_by_key(|w| w[1].to_string());
+        (batch["canCommit"].clone(), named)
+    };
+    let mut both = vec![
+        goes(&mut env, "savings", &[2, 4]),
+        goes(&mut env, "old", &[3]),
+    ];
+    both.sort_by_key(|w| w[1].to_string());
+    assert_eq!(says(&mut env), (json!(false), both.clone()));
+
+    // The review's own has no rows to change.
+    env.ok("account_archive", json!({ "id": env.accounts["checking"] }));
+    both.push(goes(&mut env, "checking", &[]));
+    both.sort_by_key(|w| w[1].to_string());
+    assert_eq!(says(&mut env), (json!(false), both));
+
+    env.ok(
+        "account_unarchive",
+        json!({ "id": env.accounts["checking"] }),
+    );
+    env.ok("account_unarchive", json!({ "id": env.accounts["old"] }));
+    let last = vec![goes(&mut env, "savings", &[2, 4])];
+    assert_eq!(says(&mut env), (json!(false), last));
+    // A row that goes there no more needs nothing.
+    env.change(&batch, &[2, 4], json!({ "choice": { "type": "skip" } }));
+    assert_eq!(says(&mut env), (json!(true), Vec::new()));
+}
+
+/// N-557 (MASTER §2): a transfer already recorded has no sign, as a match and once joined.
+#[test]
+fn a_recorded_transfer_shows_no_sign() {
+    let mut env = Env::new("signs-recorded");
+    let transfer = json!({ "type": "transfer", "fromAccountId": env.accounts["checking"],
+        "toAccountId": env.accounts["savings"], "amount": clp(5_000), "date": "2026-11-10",
+        "description": "A mis ahorros" });
+    env.ok("tx_create", json!({ "input": transfer }));
+    env.spend("checking", "2026-11-12", "Kiosco", 900);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;A MIS AHORROS;-5000\n12/11/2026;KIOSCO;-900\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let shows = |env: &mut Env, line: u32| {
+        let row = env.row(&batch, line);
+        let shown = &row["candidates"][0];
+        json!([
+            row["decision"],
+            row["amount"]["display"],
+            row["amount"]["minor"],
+            shown["kind"],
+            shown["amount"]["display"],
+        ])
+    };
+    assert_eq!(
+        shows(&mut env, 2),
+        json!(["merge", "$5.000", "-5000", "recorded_transfer", "$5.000"])
+    );
+    let spent = "\u{2212}$900";
+    assert_eq!(
+        shows(&mut env, 3),
+        json!(["merge", spent, "-900", "duplicate", spent])
+    );
+    // Not joined, it is a charge like any other.
+    env.change(&batch, &[2], new_in(&food()));
+    assert_eq!(
+        shows(&mut env, 2),
+        json!([
+            "create",
+            "\u{2212}$5.000",
+            "-5000",
+            "recorded_transfer",
+            "$5.000"
+        ])
+    );
+}
+
+/// DEC-549: a charge that reads like the card's payment says so whatever was chosen for it.
+#[test]
+fn a_charge_that_may_be_the_payment_says_so_after_it_is_decided() {
+    let mut env = Env::new("maybe-payment");
+    let csv = "Fecha;Detalle;Monto;Cuota\n01/11/2026;PAGO TARJETA;-1.000;\n\
+               02/11/2026;KIOSCO;-900;\n03/11/2026;PAGO TARJETA;1.200;\n\
+               04/11/2026;PAGO TARJETA;-2.200;01/03\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let may = |env: &mut Env| -> Vec<Value> {
+        let rows = env.rows(&batch).into_iter();
+        rows.map(|r| r["mayBePayment"].clone()).collect()
+    };
+    let only_the_first = [true, false, false, false].map(Value::from);
+    assert_eq!(may(&mut env), only_the_first);
+    env.change(&batch, &[2], new_in(&food()));
+    assert_eq!(may(&mut env), only_the_first);
+    let checking = json!({ "type": "transfer", "accountId": env.accounts["checking"] });
+    env.choose(&batch, 2, checking);
+    assert_eq!(may(&mut env), only_the_first);
+
+    let elsewhere = "Fecha;Detalle;Monto\n01/11/2026;PAGO TARJETA;-1.000\n";
+    let elsewhere = env.stage_csv("cuenta.csv", "checking", elsewhere);
+    assert_eq!(env.row(&elsewhere, 2)["mayBePayment"], false);
+}
+
+/// F30: "Con error" means that there is a cell left to fix.
+#[test]
+fn a_category_that_could_not_be_read_is_corrected_by_what_the_row_becomes() {
+    let mut env = Env::new("category-cell");
+    let batch = env.stage_csv("nov.csv", "checking", SMALL);
+    env.sql(
+        "UPDATE import_row SET issues_json = '[{\"code\":\"formula_no_result\",\
+             \"field\":\"category\",\"cell\":null,\"isCorrected\":false}]' WHERE row_no IN (2, 3)",
+    );
+    let says = |env: &mut Env, line: u32| {
+        let is_corrected = env.row(&batch, line)["issues"][0]["isCorrected"].clone();
+        let failed = env.rows_by(&batch, "errors", 500);
+        let is_failed = failed.iter().any(|r| r["line"] == line);
+        json!([is_corrected, is_failed, env.get(&batch)["counts"]["errors"]])
+    };
+    assert_eq!(says(&mut env, 2), json!([false, true, 2]));
+    env.change(&batch, &[2], new_in(&pharmacy()));
+    assert_eq!(says(&mut env, 2), json!([true, false, 1]));
+    // It is missing again without its category.
+    let archive = |is: bool| json!({ "input": { "id": pharmacy(), "archived": is } });
+    env.ok("category_archive", archive(true));
+    assert_eq!(says(&mut env, 2), json!([false, true, 2]));
+    env.ok("category_archive", archive(false));
+    // A transfer takes none.
+    let savings = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+    env.choose(&batch, 3, savings);
+    assert_eq!(says(&mut env, 3), json!([true, false, 0]));
 }

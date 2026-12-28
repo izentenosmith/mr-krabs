@@ -574,7 +574,8 @@ pub enum ImportWarningCode {
     WorkbookMonths,
     /// `rowIds` are from before the opening balance of `accountIds`, dated `date`.
     BeforeOpeningBalance,
-    /// `accountIds` were archived meanwhile; Commit waits for them.
+    /// The account of `accountIds` was archived meanwhile; Commit waits for it. One for each:
+    /// `rowIds` are the transfers that go there, none for the review's own.
     AccountArchived,
     /// A workbook moves the opening balances of `accountIds`.
     OpeningBalanceChanges,
@@ -685,7 +686,7 @@ pub struct ImportRowDto {
     pub file_description: String,
     /// What is recorded: the file's text unless the user edited it.
     pub description: String,
-    /// Signed: a charge is negative.
+    /// Signed: a charge is negative. A transfer's `display` has no sign (MASTER §2).
     pub amount: Option<MoneyDto>,
     pub account_id: Option<String>,
     pub category_id: Option<String>,
@@ -708,6 +709,8 @@ pub struct ImportRowDto {
     pub pending_reason: Option<ImportPendingReason>,
     /// What the user may choose for this row, in order.
     pub options: Vec<ImportDecision>,
+    /// A charge on a card that reads like its payment, whatever was chosen for it (DEC-549).
+    pub may_be_payment: bool,
     /// It is omitted and `restore` brings it back: never one of 0 (DEC-553).
     pub can_restore: bool,
     /// It is omitted because it moves no money: a total, a heading or a line of 0.

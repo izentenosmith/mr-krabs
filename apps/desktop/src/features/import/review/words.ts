@@ -94,7 +94,7 @@ export function useRowWords(names: RuleNames) {
 export type RowWords = ReturnType<typeof useRowWords>;
 
 /** What the row's dialog says of each answer and of what it can be joined with. */
-export function useAnswerWords(row: ImportRowDto, names: RuleNames, { asksPayment, isPayment }: { asksPayment: boolean; isPayment: boolean }) {
+export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: boolean) {
   const { t } = useTranslation();
   const dates = usePeriodNames();
   const count = useCount();
@@ -103,7 +103,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, { asksPaymen
     switch (is) {
       case "create":
         if (candidate) return t("import.review.row.recurring", { name: candidate.description, date: candidate.date ? dates.dayShort(candidate.date) : "" });
-        return t(asksPayment ? "import.review.row.cardPurchase" : "import.review.row.create");
+        return t(row.mayBePayment ? "import.review.row.cardPurchase" : "import.review.row.create");
       case "transfer":
         return t(isPayment ? "import.review.row.cardPayment" : "import.review.row.transfer");
       case "installment_known": {

@@ -142,10 +142,9 @@ function RowFields({
   const shown = fieldsOf(row, form);
   const has = (field: keyof RowForm) => shown.includes(field);
   const account = accounts.find((a) => a.id === row.accountId);
-  const asksPayment = row.decision === "pending" && row.pendingReason === "maybe_payment";
-  const isPayment = asksPayment || (account?.kind === "credit_card" && isIncoming);
+  const isPayment = row.mayBePayment || (account?.kind === "credit_card" && isIncoming);
   const cuota = row.installment;
-  const words = useAnswerWords(row, names, { asksPayment, isPayment });
+  const words = useAnswerWords(row, names, isPayment);
   const { labelOf, describe, takenBy } = words;
 
   const pick = (a: Answer) => {
@@ -255,7 +254,7 @@ function RowFields({
               {issues.map((i, at) => i.cell !== null && <p key={at} className="bg-muted rounded-md px-2 py-1 font-mono text-xs break-all">{i.cell}</p>)}
             </div>
           )}
-          {asksPayment && <p className="text-muted-foreground text-sm">{t("import.review.row.maybePayment")}</p>}
+          {row.pendingReason === "maybe_payment" && <p className="text-muted-foreground text-sm">{t("import.review.row.maybePayment")}</p>}
           {row.candidates
             .filter((c) => c.kind === "whole_purchase")
             .map((c) => (

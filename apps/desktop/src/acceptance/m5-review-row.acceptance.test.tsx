@@ -372,6 +372,14 @@ describe("C19: a card's lines", () => {
     await dialogGone();
     expect(patch().patch).toMatchObject({ choice: { type: "create" } });
   });
+
+  it("and keeps its two answers once it is saved", async () => {
+    const d = await opened({ mayBePayment: true, decision: "transfer", transferAccountId: "a-save" });
+    expect(option(d, PAYMENT)).toBeChecked();
+    expect(option(d, "Es una compra")).toBeInTheDocument();
+    expect(d.getByRole("combobox", { name: "Cuenta que pagó" })).toHaveDisplayValue("Ahorro casa");
+    expect(d.queryByText(/^Puede ser el pago de la tarjeta/)).toBeNull();
+  });
 });
 
 describe("C20: recurring items and refunds", () => {

@@ -551,7 +551,7 @@ movimiento nuevo"; they are drawn here to place them.
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
-| A charge that reads like the card's payment | **none chosen:** "Es una compra" · "Es el pago de la tarjeta", under "Puede ser el pago de la tarjeta: el archivo lo trae como un cargo." The table says "¿Compra o pago?" *(DEC-548, DEC-549, DEC-551)* |
+| A charge that reads like the card's payment | **none chosen:** "Es una compra" · "Es el pago de la tarjeta", under "Puede ser el pago de la tarjeta: el archivo lo trae como un cargo." The table says "¿Compra o pago?" Once saved it keeps these two names, without the line above them. *(DEC-548, DEC-549, DEC-551)* |
 | Fits an unpaid recurring item | "Registrar y marcar como pagado: {recurrente}, {fecha}" · "Crear un movimiento nuevo" |
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust

@@ -57,6 +57,7 @@ export const row = (n: number, fileDescription: string, over: Partial<Row> = {})
   pairedRowId: null,
   candidates: [],
   issues: [],
+  mayBePayment: over.pendingReason === "maybe_payment",
   canRestore: false,
   isNotMovement: false,
   restCount: null,
