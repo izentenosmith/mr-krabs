@@ -1,0 +1,1042 @@
+//! Acceptance tests for M7 slice 3, the exchange (REQ-701 in part, REQ-703). One test per
+//! criterion of the build plan, through the engine's contract (`mrk_sync::SyncEngine`) and the
+//! app's commands, on real database files. Batches stay opaque: a wrong one is made by a sender
+//! whose database was changed behind the app's back, or by replacing a word in a good one.
+//! Names and amounts are synthetic.
+
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use mrk_sync::{MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, PeerId, SyncEngine, SyncError};
+use pretty_assertions::assert_eq;
+use proptest::prelude::*;
+use serde_json::json;
+
+#[path = "sync_exchange/mac.rs"]
+mod mac;
+#[path = "sync_exchange/simulation.rs"]
+mod simulation;
+
+use mac::{Mac, T0, couple, delivery, food, link_partner, offer, pair, push, sync};
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Makes an entry so large that no other one fits in its batch.
+fn fill_a_batch(mac: &Mac, account: &str) -> String {
+    let id = mac.spend(account, &food(), "1000", "relleno");
+    let size = MAX_BATCH_BYTES * 5 / 8;
+    mac.exec(&format!(
+        "UPDATE journal_entry SET memo = replace(hex(zeroblob({})), '00', 'xx') WHERE id = '{id}'",
+        size / 2
+    ));
+    id
+}
+
+fn replaced(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains(from), "{from} is not in the batch");
+    text.replace(from, to).into_bytes()
+}
+
+/// `apply` refuses with `error` and `to` stays exactly as it was.
+fn assert_refused(from: &Mac, to: &Mac, batch: &[u8], error: &SyncError) {
+    let before = to.everything();
+    let answer = to.engine.apply(&from.peer(), batch);
+    assert_eq!(answer.as_ref().map(|a| a.changed), Err(error));
+    assert_eq!(to.everything(), before);
+}
+
+/// What `from` has for `to` is refused with `error`, and `to` stays as it was.
+fn assert_offer_refused(from: &Mac, to: &Mac, error: &SyncError) {
+    let state = to.hello_for(from);
+    let batch = from.batch_for(to, &state).expect("something to send");
+    assert_refused(from, to, &batch.bytes, error);
+}
+
+// ── The exchange ──
+
+#[test]
+fn an_expense_with_its_account_and_category_reaches_an_empty_mac() {
+    let a = Mac::new("tracer", 1);
+    let b = Mac::new("tracer", 2);
+    a.ok(
+        "household_create",
+        json!({ "input": { "name": "Casa", "myName": "Ana", "baseCurrency": "CLP" } }),
+    );
+    pair(&a, &b);
+    let account = a.account("Corriente", "shared_full");
+    let category = a.category("Mascotas");
+    let entry = a.spend(&account, &category, "12000", "veterinaria");
+    assert_eq!(push(&a, &b), 1);
+    assert_eq!(b.shared(), a.shared());
+    let read = |mac: &Mac| mac.ok("tx_get", json!({ "id": entry }));
+    assert_eq!(read(&b), read(&a));
+    assert_eq!(read(&b)["amount"]["minor"], "12000");
+    // Created once, on each Mac by itself, and not once more by the exchange.
+    let seeded = "SELECT count(*) FROM category WHERE seed_key IS NOT NULL";
+    assert_eq!((a.int(seeded), b.int(seeded)), (33, 33));
+}
+
+#[test]
+fn edits_travel_both_ways_and_then_nothing_is_left_to_send() {
+    let (a, b) = couple("both-ways");
+    let (mine, theirs) = (
+        a.account("De Ana", "shared_full"),
+        b.account("De Beto", "shared_full"),
+    );
+    a.spend(&mine, &food(), "1000", "pan");
+    let shared = b.spend(&theirs, &food(), "3000", "cena");
+    b.edit(&shared, json!({ "split": b.halves() }));
+    push(&a, &b);
+    push(&b, &a);
+    assert_eq!(a.shared(), b.shared());
+    assert_eq!(
+        a.int("SELECT count(*) FROM entry_share WHERE deleted = 0"),
+        2
+    );
+    assert!(a.batch_for(&b, &b.hello_for(&a)).is_none());
+    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
+}
+
+#[test]
+fn different_fields_both_survive_and_the_later_edit_of_one_field_wins_whichever_comes_first() {
+    for a_sends_first in [true, false] {
+        for b_edits_later in [true, false] {
+            let (mut a, mut b) = couple("fields");
+            let account = a.account("Corriente", "shared_full");
+            let entry = a.spend(&account, &food(), "1000", "pan");
+            sync(&a, &b);
+            let late = T0 + 60_000;
+            a.set_now(if b_edits_later { late } else { late + 5_000 });
+            b.set_now(if b_edits_later { late + 5_000 } else { late });
+            a.edit(
+                &entry,
+                json!({ "description": "de A", "memo": "nota de A" }),
+            );
+            b.edit(
+                &entry,
+                json!({ "description": "de B", "date": "2026-11-20" }),
+            );
+            if a_sends_first {
+                sync(&a, &b);
+            } else {
+                sync(&b, &a);
+            }
+            assert_eq!(a.shared(), b.shared());
+            let tx = a.ok("tx_get", json!({ "id": entry }));
+            let winner = if b_edits_later { "de B" } else { "de A" };
+            assert_eq!(tx["description"], winner);
+            assert_eq!(
+                (&tx["memo"], &tx["date"]),
+                (&json!("nota de A"), &json!("2026-11-20"))
+            );
+        }
+    }
+}
+
+/// The same stamp on both Macs: the higher device id decides, on both.
+#[test]
+fn the_same_stamp_on_both_macs_is_decided_by_the_device() {
+    let (mut a, mut b) = couple("tie");
+    let category = a.category("Mascotas");
+    sync(&a, &b);
+    a.set_now(T0 + 60_000);
+    b.set_now(T0 + 60_000);
+    a.rename_category(&category, "De A");
+    b.rename_category(&category, "De B");
+    let stamp =
+        format!("SELECT hlc FROM field_clock WHERE entity_id = '{category}' AND field = 'name'");
+    assert_eq!(a.int(&stamp), b.int(&stamp));
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    let name = format!("SELECT name FROM category WHERE id = '{category}'");
+    assert_eq!(a.text(&name), "De B");
+}
+
+#[test]
+fn a_deleted_entry_stays_deleted_when_the_other_mac_edits_its_description() {
+    for edited_later in [true, false] {
+        let (mut a, mut b) = couple("tombstone");
+        let account = a.account("Corriente", "shared_full");
+        let entry = a.spend(&account, &food(), "1000", "pan");
+        sync(&a, &b);
+        a.set_now(T0 + if edited_later { 60_000 } else { 65_000 });
+        b.set_now(T0 + if edited_later { 65_000 } else { 60_000 });
+        a.delete(&entry);
+        b.edit(&entry, json!({ "description": "editado" }));
+        sync(&a, &b);
+        assert_eq!(a.shared(), b.shared());
+        for mac in [&a, &b] {
+            let deleted = |table: &str, column: &str| {
+                mac.int(&format!(
+                    "SELECT min(deleted) FROM {table} WHERE {column} = '{entry}'"
+                ))
+            };
+            assert_eq!(
+                (
+                    deleted("journal_entry", "id"),
+                    deleted("posting", "entry_id")
+                ),
+                (1, 1)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_entry_is_never_split_and_no_batch_passes_a_cap() {
+    let (a, b) = couple("caps");
+    let account = a.account("Corriente", "shared_full");
+    // By rows: 350 entries of five rows, more than one batch takes.
+    let halves = a.halves();
+    for i in 0..350 {
+        let id = a.spend(&account, &food(), "1000", &format!("gasto {i}"));
+        a.edit(&id, json!({ "split": halves }));
+    }
+    // By bytes: three entries, each over half the cap.
+    for _ in 0..3 {
+        fill_a_batch(&a, &account);
+    }
+    let rows = |mac: &Mac| {
+        ["journal_entry", "posting", "entry_share"]
+            .map(|t| mac.int(&format!("SELECT count(*) FROM {t}")))
+            .iter()
+            .sum::<i64>()
+    };
+    let half_entries = "SELECT count(*) FROM journal_entry e WHERE \
+         (SELECT count(*) FROM posting p WHERE p.entry_id = e.id) <> 2 OR \
+         (SELECT count(*) FROM entry_share s WHERE s.entry_id = e.id) \
+           <> (CASE WHEN e.description = 'relleno' THEN 0 ELSE 2 END)";
+    let (mut state, mut batches, mut left) = (b.hello_for(&a), 0, u64::MAX);
+    while let Some(batch) = a.batch_for(&b, &state) {
+        assert!(batch.bytes.len() <= MAX_BATCH_BYTES);
+        assert!(batch.remaining < left, "remaining goes down");
+        left = batch.remaining;
+        let before = rows(&b);
+        state = b.take(&a, &batch).unwrap().receipt;
+        assert!(rows(&b) - before <= MAX_BATCH_ROWS as i64);
+        assert_eq!(b.int(half_entries), 0);
+        batches += 1;
+    }
+    assert_eq!(left, 0);
+    assert!(
+        batches >= 5,
+        "{batches} batches: two by rows, three by size"
+    );
+    assert_eq!(a.shared(), b.shared());
+}
+
+#[test]
+fn a_batch_cut_anywhere_applies() {
+    let (a, b) = couple("cuts");
+    let account = a.account("Corriente", "shared_full");
+    let opening = |currency: &str, amount: &str| {
+        json!({ "name": "Viajes", "kind": "savings", "currency": currency, "scope": "personal",
+                "visibility": "shared_full",
+                "openingBalance": { "amount": { "amount": amount, "currency": currency },
+                                    "date": "2026-11-01" } })
+    };
+    let trips = a.ok(
+        "account_create",
+        json!({ "input": opening("CLP", "50000") }),
+    )["id"]
+        .clone();
+    let (one, two) = (a.category("Uno"), a.category("Dos"));
+    let merged = a.category("Por fusionar");
+    let moved = a.spend(&account, &merged, "2000", "se mueve");
+    sync(&a, &b);
+    // After each step one entry fills a batch, so every step falls in another one.
+    fill_a_batch(&a, &account);
+    a.rename_category(&one, "Uno provisorio");
+    fill_a_batch(&a, &account);
+    a.rename_category(&two, "Uno");
+    fill_a_batch(&a, &account);
+    a.rename_category(&one, "Dos");
+    fill_a_batch(&a, &account);
+    a.ok(
+        "account_update",
+        json!({ "id": trips, "input": opening("USD", "60") }),
+    );
+    fill_a_batch(&a, &account);
+    a.ok(
+        "category_delete",
+        json!({ "input": { "id": merged, "mergeIntoId": two } }),
+    );
+    fill_a_batch(&a, &account);
+    a.spend(&account, &two, "3000", "en la fusionada");
+    assert!(push(&a, &b) >= 6, "each batch applied on its own");
+    assert_eq!(a.shared(), b.shared());
+    let category = b.ok("tx_get", json!({ "id": moved }))["categoryId"].clone();
+    assert_eq!(category, json!(two));
+}
+
+#[test]
+fn a_batch_applied_twice_changes_nothing_the_second_time() {
+    let (a, b) = couple("twice");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    fill_a_batch(&a, &account);
+    fill_a_batch(&a, &account);
+    a.edit(&entry, json!({ "memo": "después" }));
+    a.rate("2026-11-05", "950,12");
+    let (mut state, mut batches) = (b.hello_for(&a), Vec::new());
+    while let Some(batch) = a.batch_for(&b, &state) {
+        let first = b.take(&a, &batch).unwrap();
+        assert!(first.changed > 0);
+        let before = b.everything();
+        let again = b.take(&a, &batch).unwrap();
+        assert_eq!((again.changed, again.conflicts), (0, 0));
+        assert_eq!(again.receipt, first.receipt);
+        assert_eq!(b.everything(), before);
+        state = first.receipt;
+        batches.push(batch);
+    }
+    assert!(batches.len() > 1);
+    // And all of them once more, late, last one first.
+    let before = b.everything();
+    for batch in batches.iter().rev() {
+        assert_eq!(b.take(&a, batch).unwrap().changed, 0);
+    }
+    assert_eq!(b.everything(), before);
+}
+
+#[test]
+fn a_third_copy_gets_the_changes_from_the_second_with_their_authors_stamps() {
+    let (a, b) = couple("relay");
+    let c = Mac::new("relay", 3);
+    pair(&a, &c);
+    pair(&b, &c);
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    sync(&a, &b);
+    b.edit(&entry, json!({ "memo": "de B" }));
+    push(&b, &c);
+    assert_eq!(c.shared(), b.shared());
+    let author = |field: &str| {
+        c.text(&format!(
+            "SELECT device_id FROM field_clock WHERE entity_id = '{entry}' AND field = '{field}'"
+        ))
+    };
+    assert_eq!(
+        (author("description"), author("memo")),
+        (a.device.clone(), b.device.clone())
+    );
+    assert!(a.batch_for(&c, &c.hello_for(&a)).is_none());
+    // The third copy brings the second one's edit to the first.
+    push(&c, &a);
+    assert_eq!(a.shared(), b.shared());
+}
+
+#[test]
+fn the_same_state_gives_the_same_bytes_and_a_new_batch_moves_the_receipt() {
+    let (a, b) = couple("bytes");
+    let account = a.account("Corriente", "shared_full");
+    for i in 0..20 {
+        a.spend(&account, &food(), "1000", &format!("gasto {i}"));
+    }
+    let state = b.hello_for(&a);
+    let batch = a.batch_for(&b, &state).unwrap();
+    assert!(a.batch_for(&b, &state).unwrap() == batch);
+    let a = a.reopened(|_| {});
+    assert!(
+        a.batch_for(&b, &state).unwrap() == batch,
+        "also after opening the app again"
+    );
+    let receipt = b.take(&a, &batch).unwrap().receipt;
+    assert_ne!(receipt, state);
+    a.rate("2026-11-05", "950,12");
+    let next = a.batch_for(&b, &receipt).unwrap();
+    assert_ne!(b.take(&a, &next).unwrap().receipt, receipt);
+}
+
+#[test]
+fn position_moves_with_every_logged_change_and_never_waits_for_the_app() {
+    let (a, b) = couple("position");
+    let mut last = a.engine.position();
+    let mut moved = |what: &str, mac: &Mac| {
+        let now = mac.engine.position();
+        assert_ne!(now, last, "{what}");
+        last = now;
+    };
+    let account = a.account("Corriente", "shared_full");
+    moved("an account", &a);
+    let category = a.category("Mascotas");
+    moved("a category", &a);
+    a.ok("category_delete", json!({ "input": { "id": category } }));
+    moved("a deleted category", &a);
+    a.spend(&account, &food(), "1000", "pan");
+    moved("an expense", &a);
+    b.category("De Beto");
+    push(&b, &a);
+    moved("an apply", &a);
+
+    let folder = a.dir.join("respaldos");
+    std::fs::create_dir_all(&folder).unwrap();
+    let pass = "frase de prueba larga";
+    let made = a.ok(
+        "backup_create",
+        json!({ "input": { "folder": folder, "passphrase": pass } }),
+    );
+    let file = folder.join(made["fileName"].as_str().unwrap());
+    a.ok(
+        "backup_restore",
+        json!({ "input": { "path": file, "passphrase": pass } }),
+    );
+    last = a.engine.position();
+    a.category("Después del respaldo");
+    assert_ne!(a.engine.position(), last, "after a restore");
+
+    let (held, is_held) = channel();
+    let (release, released) = channel();
+    let app = a.app.clone();
+    let holder = std::thread::spawn(move || {
+        let _app = app.lock().unwrap();
+        held.send(()).unwrap();
+        // Times out, and fails the test, when reading the position waits for this lock.
+        released.recv_timeout(Duration::from_secs(20)).is_ok()
+    });
+    is_held.recv().unwrap();
+    a.engine.position();
+    let _ = release.send(());
+    assert!(holder.join().unwrap(), "position waited for the app");
+}
+
+#[test]
+fn an_empty_mac_has_nothing_to_send_and_gets_the_household_first() {
+    let a = Mac::new("join", 1);
+    let b = Mac::new("join", 2);
+    a.ok(
+        "household_create",
+        json!({ "input": { "name": "Casa", "myName": "Ana", "baseCurrency": "CLP" } }),
+    );
+    a.ok(
+        "member_add",
+        json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
+    );
+    let account = a.account("Corriente", "shared_full");
+    fill_a_batch(&a, &account);
+    fill_a_batch(&a, &account);
+    pair(&a, &b);
+    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
+    let first = a.batch_for(&b, &b.hello_for(&a)).unwrap();
+    assert!(first.remaining > 0);
+    b.take(&a, &first).unwrap();
+    let who = "SELECT h.name || ':' || m.display_name FROM household h JOIN member m \
+               ON m.household_id = h.id ORDER BY m.display_name";
+    assert_eq!(b.lines(who), ["Casa:Ana", "Casa:Beto"]);
+    push(&a, &b);
+    link_partner(&a, &b);
+    assert_eq!(
+        b.ok("app_bootstrap", json!({}))["me"]["displayName"],
+        "Beto"
+    );
+    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
+}
+
+// ── Refusals ──
+
+#[test]
+fn a_missed_batch_changes_nothing_and_the_receipt_says_where_to_resume() {
+    let (a, b) = couple("gap");
+    let account = a.account("Corriente", "shared_full");
+    for _ in 0..3 {
+        fill_a_batch(&a, &account);
+    }
+    // The twin gets the first batch, so `a` goes on to the second; `b` never saw the first.
+    let twin = b.twin("gap");
+    let state = b.hello_for(&a);
+    let first = a.batch_for(&b, &state).unwrap();
+    let second = a
+        .batch_for(&b, &twin.take(&a, &first).unwrap().receipt)
+        .unwrap();
+    let before = b.everything();
+    let gap = b.take(&a, &second).unwrap();
+    assert_eq!((gap.changed, gap.conflicts), (0, 0));
+    assert_eq!(b.everything(), before);
+    assert!(a.batch_for(&b, &gap.receipt).unwrap() == first);
+    push(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+}
+
+#[test]
+fn different_schema_versions_refuse_and_name_the_mac_to_update() {
+    let (a, b) = couple("versions");
+    a.category("De Ana");
+    b.category("De Beto");
+    let now = a.int("SELECT user_version FROM pragma_user_version");
+    let set = |mac: &Mac, version: i64| mac.exec(&format!("PRAGMA user_version = {version}"));
+    // Each one's bytes, made while the other was older or newer.
+    let (hello_of_b, batch_of_b) = (
+        b.hello_for(&a),
+        b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes,
+    );
+    set(&a, now + 1);
+    let hello_of_newer = a.hello_for(&b);
+    let refused = |this_mac| SyncError::UpdateNeeded { this_mac };
+    assert_eq!(
+        a.engine.next_batch(&b.peer(), &hello_of_b).err(),
+        Some(refused(false))
+    );
+    assert_refused(&b, &a, &batch_of_b, &refused(false));
+    assert_eq!(
+        b.engine.next_batch(&a.peer(), &hello_of_newer).err(),
+        Some(refused(true))
+    );
+    set(&b, now + 1);
+    let batch_of_newer = a.batch_for(&b, &b.hello_for(&a)).unwrap().bytes;
+    set(&b, now);
+    assert_refused(&a, &b, &batch_of_newer, &refused(true));
+    // Equal again, it goes through.
+    set(&a, now);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+}
+
+#[test]
+fn another_household_is_refused() {
+    let (a, b) = couple("households");
+    let other = Mac::new("households", 3);
+    other.ok(
+        "household_create",
+        json!({ "input": { "name": "Otra", "myName": "Carla", "baseCurrency": "CLP" } }),
+    );
+    let empty = Mac::new("households", 4);
+    pair(&a, &other);
+    pair(&a, &empty);
+    let foreign = other.hello_for(&a);
+    assert_eq!(
+        a.engine.next_batch(&other.peer(), &foreign).err(),
+        Some(SyncError::OtherHousehold)
+    );
+    let batch = a.batch_for(&empty, &empty.hello_for(&a)).unwrap();
+    assert_refused(&a, &other, &batch.bytes, &SyncError::OtherHousehold);
+    // The same bytes are fine for a Mac with no household.
+    empty.take(&a, &batch).unwrap();
+    drop(b);
+}
+
+#[test]
+fn an_entry_too_large_for_a_batch_stops_the_sync_by_name() {
+    let (a, b) = couple("too-large");
+    let account = a.account("Corriente", "shared_full");
+    let id = fill_a_batch(&a, &account);
+    a.exec(&format!(
+        "UPDATE journal_entry SET memo = memo || memo WHERE id = '{id}'"
+    ));
+    match a.engine.next_batch(&b.peer(), &b.hello_for(&a)) {
+        Err(SyncError::TooLarge { id: named, bytes }) => {
+            assert_eq!(named, id);
+            assert!(bytes > MAX_BATCH_BYTES as u64);
+        }
+        other => panic!("{:?}", other.map(|b| b.map(|b| b.remaining))),
+    }
+}
+
+#[test]
+fn stamps_over_24_hours_ahead_are_refused_and_exactly_24_hours_are_not() {
+    for (ahead, refused) in [(DAY_MS + 1, true), (DAY_MS, false)] {
+        let (mut a, mut b) = couple("clock");
+        let now = T0 + 60_000;
+        b.set_now(now);
+        a.set_now(now + ahead);
+        a.category("Del futuro");
+        if refused {
+            assert_offer_refused(&a, &b, &SyncError::ClockAhead);
+        } else {
+            offer(&a, &b).unwrap();
+            assert_eq!(a.shared(), b.shared());
+        }
+    }
+}
+
+#[test]
+fn a_database_put_back_by_hand_is_noticed_by_that_mac_only() {
+    for changed_since in [false, true] {
+        let (mut a, b) = couple("put-back");
+        let account = a.account("Corriente", "shared_full");
+        a.spend(&account, &food(), "1000", "pan");
+        sync(&a, &b);
+        let old = a.dir.join("antes.sqlite");
+        a.raw().snapshot_to(&old).unwrap();
+        a.tick();
+        a.spend(&account, &food(), "2000", "se pierde");
+        push(&a, &b);
+        a = a.reopened(|live| {
+            std::fs::copy(&old, live).unwrap();
+        });
+        if changed_since {
+            a.tick();
+            a.spend(&account, &food(), "3000", "nuevo");
+        }
+        let before = a.everything();
+        assert_eq!(
+            a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
+            Some(SyncError::IdentityReset)
+        );
+        assert_eq!(a.everything(), before);
+        // The other Mac sees nothing wrong by itself.
+        assert!(b.engine.next_batch(&a.peer(), &a.hello_for(&b)).is_ok());
+    }
+}
+
+#[test]
+fn a_poisoned_app_answers_storage_and_position_still_works() {
+    let (a, b) = couple("poison");
+    a.category("Mascotas");
+    let state = b.hello_for(&a);
+    let batch = a.batch_for(&b, &state).unwrap();
+    let position = a.engine.position();
+    let app = a.app.clone();
+    let panicked = std::thread::spawn(move || {
+        let _held = app.lock().unwrap();
+        panic!("on purpose");
+    })
+    .join();
+    assert!(panicked.is_err());
+    assert_eq!(a.engine.hello(&b.peer()).err(), Some(SyncError::Storage));
+    assert_eq!(
+        a.engine.next_batch(&b.peer(), &state).err(),
+        Some(SyncError::Storage)
+    );
+    assert_eq!(
+        a.engine.apply(&b.peer(), &batch.bytes).err(),
+        Some(SyncError::Storage)
+    );
+    assert_eq!(a.engine.position(), position);
+}
+
+// ── What slices 6 and 8 will merge is refused until then (DEC-718, Q-3) ──
+
+/// Both Macs refuse what the other has, and both stay as they were.
+fn assert_neither_takes(a: &Mac, b: &Mac) {
+    assert_offer_refused(a, b, &SyncError::Storage);
+    assert_offer_refused(b, a, &SyncError::Storage);
+}
+
+#[test]
+fn what_is_not_merged_yet_the_money_side_of_one_entry_changed_on_both() {
+    let (a, b) = couple("money");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    sync(&a, &b);
+    // One after the other is no conflict.
+    a.edit(
+        &entry,
+        json!({ "amount": { "amount": "1500", "currency": "CLP" } }),
+    );
+    sync(&a, &b);
+    b.edit(
+        &entry,
+        json!({ "amount": { "amount": "1700", "currency": "CLP" } }),
+    );
+    sync(&b, &a);
+    assert_eq!(a.shared(), b.shared());
+    a.edit(
+        &entry,
+        json!({ "amount": { "amount": "2000", "currency": "CLP" } }),
+    );
+    b.edit(&entry, json!({ "split": b.halves() }));
+    assert_neither_takes(&a, &b);
+}
+
+#[test]
+fn what_is_not_merged_yet_an_entry_deleted_on_one_and_its_money_changed_on_the_other() {
+    let (a, b) = couple("delete-money");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    sync(&a, &b);
+    a.delete(&entry);
+    b.edit(
+        &entry,
+        json!({ "amount": { "amount": "2000", "currency": "CLP" } }),
+    );
+    assert_neither_takes(&a, &b);
+}
+
+#[test]
+fn what_is_not_merged_yet_equal_names_and_keys() {
+    let made: [(&str, fn(&Mac)); 3] = [
+        ("name", |m| drop(m.category("Mascotas"))),
+        ("budget", |m| {
+            m.budget("2026-11", &food(), "household", "100000")
+        }),
+        ("rate", |m| drop(m.rate("2026-11-05", "950,12"))),
+    ];
+    for (what, make) in made {
+        let (a, b) = couple(what);
+        make(&a);
+        make(&b);
+        assert_neither_takes(&a, &b);
+    }
+}
+
+#[test]
+fn what_is_not_merged_yet_two_moves_that_form_a_loop() {
+    let (a, b) = couple("loop");
+    let (x, y) = (a.category("Equis"), a.category("Ye"));
+    sync(&a, &b);
+    let under = |mac: &Mac, id: &str, parent: &str| {
+        mac.ok(
+            "category_move",
+            json!({ "input": { "id": id, "parentId": parent, "index": 0 } }),
+        );
+    };
+    under(&a, &x, &y);
+    under(&b, &y, &x);
+    assert_neither_takes(&a, &b);
+}
+
+// ── Privacy and trust ──
+
+#[test]
+fn private_changes_leave_no_trace_in_what_is_sent() {
+    let (a, b) = couple("private");
+    let open = a.account("Corriente", "shared_full");
+    a.spend(&open, &food(), "1000", "a la vista");
+    sync(&a, &b);
+    let quiet = b.hello_for(&a);
+    let last = a.int("SELECT max(hlc) FROM change_log");
+
+    let hidden = a.account("SECRETO cuenta", "private");
+    let summary = a.account("SECRETO resumen", "shared_summary");
+    a.spend(&hidden, &food(), "7654321", "SECRETO gasto");
+    a.spend(&summary, &food(), "8765432", "SECRETO resumido");
+    a.budget("2026-11", &food(), "personal", "6543219");
+    a.ok(
+        "rule_save",
+        json!({ "input": { "name": "SECRETO regla", "isEnabled": true, "scope": "device",
+            "conditions": [{ "type": "description", "op": "contains", "text": "SECRETO" }],
+            "actions": [{ "type": "category", "categoryId": food() }] } }),
+    );
+    // Not even an entry no batch could take.
+    a.exec(&format!(
+        "UPDATE journal_entry SET memo = replace(hex(zeroblob({MAX_BATCH_BYTES})), '00', 'xx') \
+         WHERE description = 'SECRETO gasto'"
+    ));
+    assert!(a.batch_for(&b, &quiet).is_none());
+
+    let mut marks = a.lines(&format!(
+        "SELECT entity_id FROM change_log WHERE hlc > {last} \
+         UNION SELECT hlc FROM change_log WHERE hlc > {last}"
+    ));
+    assert!(marks.len() > 10);
+    marks.extend(["SECRETO", "7654321", "8765432", "6543219"].map(str::to_owned));
+    let clean = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        for mark in &marks {
+            assert!(!text.contains(mark.as_str()), "{mark} was sent");
+        }
+    };
+    clean(&a.hello_for(&b));
+    a.spend(&open, &food(), "2000", "también a la vista");
+    let batch = a.batch_for(&b, &quiet).unwrap();
+    assert_eq!(batch.remaining, 0);
+    clean(&batch.bytes);
+    clean(&b.take(&a, &batch).unwrap().receipt);
+    assert_eq!(a.shared(), b.shared());
+    assert_eq!(
+        b.int("SELECT count(*) FROM account WHERE name LIKE 'SECRETO%'"),
+        0
+    );
+}
+
+#[test]
+fn a_table_without_an_entry_is_not_sent_and_is_refused_on_arrival() {
+    let (a, b) = couple("tables");
+    let state = b.hello_for(&a);
+    a.ok(
+        "rule_save",
+        json!({ "input": { "name": "Farmacia", "isEnabled": true, "scope": "household",
+            "conditions": [{ "type": "description", "op": "contains", "text": "farmacia" }],
+            "actions": [{ "type": "category", "categoryId": food() }] } }),
+    );
+    assert!(a.batch_for(&b, &state).is_none());
+    a.rate("2026-11-05", "950,12");
+    let batch = a.batch_for(&b, &state).unwrap().bytes;
+    for table in [
+        "rule",
+        "device",
+        "local_setting",
+        "change_log",
+        "no_such_table",
+    ] {
+        let wrong = replaced(&batch, "fx_rate", table);
+        assert_refused(&a, &b, &wrong, &SyncError::Malformed);
+    }
+    b.engine.apply(&a.peer(), &batch).unwrap();
+}
+
+#[test]
+fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
+    let narrow = |mac: &Mac, id: &str| {
+        mac.ok(
+            "account_update",
+            json!({ "id": id, "input": { "name": "Corriente", "kind": "checking",
+                "currency": "CLP", "scope": "personal", "visibility": "private" } }),
+        );
+    };
+    let writes: [(&str, fn(&Mac, &str)); 2] = [
+        ("archive", |mac, id| {
+            mac.ok("account_archive", json!({ "id": id }));
+        }),
+        ("post", |mac, id| {
+            drop(mac.spend(id, &food(), "1000", "ajeno"))
+        }),
+    ];
+    for (what, write) in writes {
+        let (a, b) = couple(what);
+        let account = a.account("Corriente", "shared_full");
+        sync(&a, &b);
+        narrow(&a, &account);
+        write(&b, &account);
+        assert_offer_refused(&b, &a, &SyncError::Malformed);
+    }
+}
+
+#[test]
+fn a_stamp_of_this_mac_newer_than_its_own_record_is_an_identity_reset() {
+    let (a, b) = couple("forged-stamp");
+    let category = a.category("Mascotas");
+    sync(&a, &b);
+    b.rename_category(&category, "Animales");
+    b.exec(&format!(
+        "UPDATE field_clock SET device_id = '{}', hlc = hlc + 1 \
+         WHERE entity_id = '{category}' AND field = 'kind'",
+        a.device
+    ));
+    assert_offer_refused(&b, &a, &SyncError::IdentityReset);
+}
+
+#[test]
+fn a_wrong_batch_is_refused_whole() {
+    let (a, b) = couple("wrong");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "PALABRA");
+    a.edit(&entry, json!({ "split": a.halves() }));
+    a.rate("2026-11-05", "950,12");
+    let good = a.batch_for(&b, &b.hello_for(&a)).unwrap().bytes;
+    // An unknown column, one that is never sent, and a number where a text goes.
+    for (from, to) in [
+        ("\"rate_date\"", "\"rate_dato\""),
+        ("\"institution\"", "\"usual_split_json\""),
+        ("\"PALABRA\"", "7"),
+    ] {
+        assert_refused(&a, &b, &replaced(&good, from, to), &SyncError::Malformed);
+    }
+    // An entry that doesn't balance, and shares that don't add up.
+    for sql in [
+        "UPDATE posting SET amount_minor = amount_minor + 1 WHERE leg = 'category'",
+        "UPDATE entry_share SET amount_minor = amount_minor + 1",
+    ] {
+        let twin = a.twin("wrong");
+        twin.exec(sql);
+        assert_offer_refused(&twin, &b, &SyncError::Malformed);
+    }
+    b.engine.apply(&a.peer(), &good).unwrap();
+}
+
+#[test]
+fn bytes_that_cannot_be_read_are_malformed_and_never_a_panic() {
+    let (a, b) = couple("bytes-fuzz");
+    a.category("Mascotas");
+    let state = b.hello_for(&a);
+    let batch = a.batch_for(&b, &state).unwrap().bytes;
+    let before = b.everything();
+    let unreadable = |bytes: &[u8]| {
+        assert_eq!(
+            b.engine.apply(&a.peer(), bytes).map(|a| a.changed),
+            Err(SyncError::Malformed)
+        );
+        assert_eq!(
+            a.engine.next_batch(&b.peer(), bytes).map(|b| b.is_some()),
+            Err(SyncError::Malformed)
+        );
+    };
+    for len in 0..batch.len().min(400) {
+        unreadable(&batch[..len]);
+    }
+    for len in 0..state.len() {
+        unreadable(&state[..len]);
+    }
+    proptest!(ProptestConfig::with_cases(200), |(bytes in prop::collection::vec(any::<u8>(), 0..300))| {
+        unreadable(&bytes);
+    });
+    // A changed byte may still make sense; it must not panic, nor break an entry.
+    proptest!(ProptestConfig::with_cases(200), |(at in any::<prop::sample::Index>(), byte in any::<u8>())| {
+        let (mut wrong, mut wrong_state) = (batch.clone(), state.clone());
+        let i = at.index(wrong_state.len());
+        wrong_state[i] = byte;
+        let _ = a.engine.next_batch(&b.peer(), &wrong_state);
+        let i = at.index(wrong.len());
+        wrong[i] = byte;
+        let twin = b.twin("bytes-fuzz");
+        let _ = twin.engine.apply(&a.peer(), &wrong);
+        prop_assert_eq!(twin.broken(), Vec::<String>::new());
+    });
+    // Over the caps, by one byte, with bytes that are otherwise good.
+    let padded = |bytes: &[u8], size: usize| {
+        let mut out = bytes.to_vec();
+        out.resize(size, b' ');
+        out
+    };
+    let over = padded(&batch, MAX_BATCH_BYTES + 1);
+    assert_refused(&a, &b, &over, &SyncError::Malformed);
+    let over = padded(&state, MAX_HELLO_BYTES + 1);
+    assert_eq!(
+        a.engine.next_batch(&b.peer(), &over).err(),
+        Some(SyncError::Malformed)
+    );
+    assert_eq!(b.everything(), before);
+    b.engine.apply(&a.peer(), &batch).unwrap();
+}
+
+#[test]
+fn only_a_paired_mac_is_answered() {
+    let (a, b) = couple("paired");
+    b.category("De Beto");
+    a.category("De Ana");
+    let state = b.hello_for(&a);
+    let batch = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
+    let unpaired = "0190d000-0000-7000-8000-000000000008";
+    a.exec(&format!(
+        "INSERT INTO device (id, name, is_local) VALUES ('{unpaired}', 'a medio parear', 0)"
+    ));
+    let refused = |id: &str| {
+        let peer = PeerId::from_device_id(id);
+        let before = a.everything();
+        assert_eq!(
+            a.engine.hello(&peer).err(),
+            Some(SyncError::UnknownPeer),
+            "{id}"
+        );
+        assert_eq!(
+            a.engine.next_batch(&peer, &state).err(),
+            Some(SyncError::UnknownPeer),
+            "{id}"
+        );
+        assert_eq!(
+            a.engine.apply(&peer, &batch).err(),
+            Some(SyncError::UnknownPeer),
+            "{id}"
+        );
+        assert_eq!(a.everything(), before);
+    };
+    refused("0190d000-0000-7000-8000-000000000009");
+    refused(unpaired);
+    refused(&a.device);
+    // The paired one is answered, until it is revoked between two calls.
+    assert!(a.engine.hello(&b.peer()).is_ok());
+    assert!(a.batch_for(&b, &state).is_some());
+    a.exec(&format!(
+        "UPDATE device SET revoked_at = '2026-11-02T00:00:00Z' WHERE id = '{}'",
+        b.device
+    ));
+    refused(&b.device);
+    a.exec("UPDATE device SET revoked_at = NULL");
+    a.engine.apply(&b.peer(), &batch).unwrap();
+}
+
+/// Every event at `info` and above that `f` emits (as in `tests/household_commands.rs`).
+fn info_log(f: impl FnOnce() + Send) -> String {
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    static LOG: OnceLock<Buf> = OnceLock::new();
+    let buf = LOG.get_or_init(|| {
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_thread_names(true)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        buf
+    });
+    const THREAD: &str = "sync-info-capture";
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name(THREAD.into())
+            .spawn_scoped(s, f)
+            .unwrap()
+            .join()
+            .unwrap();
+    });
+    let bytes = buf.0.lock().unwrap().clone();
+    let text = String::from_utf8(bytes).unwrap();
+    let mine: Vec<&str> = text.lines().filter(|l| l.contains(THREAD)).collect();
+    mine.join("\n")
+}
+
+#[test]
+fn no_name_description_or_amount_is_logged_or_in_an_error() {
+    let (a, b) = couple("log");
+    let account = a.account("RESERVADO cuenta", "shared_full");
+    let entry = a.spend(&account, &food(), "7654321", "RESERVADO gasto");
+    let mut errors = Vec::new();
+    let log = info_log(|| {
+        sync(&a, &b);
+        a.edit(
+            &entry,
+            json!({ "amount": { "amount": "7654322", "currency": "CLP" } }),
+        );
+        b.edit(
+            &entry,
+            json!({ "amount": { "amount": "7654323", "currency": "CLP" } }),
+        );
+        errors.push(offer(&a, &b).unwrap_err());
+        a.category("RESERVADO nombre");
+        b.category("RESERVADO nombre");
+        errors.push(offer(&b, &a).unwrap_err());
+        b.exec("UPDATE posting SET amount_minor = amount_minor + 1 WHERE leg = 'category'");
+        errors.push(offer(&b, &a).unwrap_err());
+    });
+    assert_eq!(errors.len(), 3);
+    for text in errors.iter().map(|e| format!("{e} {e:?}")).chain([log]) {
+        for secret in ["RESERVADO", "765432"] {
+            assert!(!text.contains(secret), "{text}");
+        }
+    }
+}
+
+// ── Any order ──
+
+#[test]
+fn simulation_two_copies_end_identical() {
+    simulation::run(2, 32);
+}
+
+#[test]
+fn simulation_three_copies_end_identical() {
+    simulation::run(3, 24);
+}
+
+/// The sweep above never moves a category; this one does, on one Mac at a time.
+#[test]
+fn a_moved_category_and_a_changed_member_arrive() {
+    let (a, b) = couple("moved");
+    let category = a.category("Mascotas");
+    a.ok(
+        "category_move",
+        json!({ "input": { "id": category, "parentId": delivery(), "index": 0 } }),
+    );
+    let me = a.me();
+    a.ok(
+        "member_update",
+        json!({ "input": { "id": me, "displayName": "Ana María" } }),
+    );
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    let parent = format!("SELECT parent_id FROM category WHERE id = '{category}'");
+    assert_eq!(b.text(&parent), delivery());
+}

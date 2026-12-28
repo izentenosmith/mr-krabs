@@ -1,0 +1,454 @@
+//! One Mac of the sync tests: an app on a database file, its engine, and a second connection to
+//! read what is stored. Everything the app writes goes through its commands; what the network
+//! (M8) will write, the rows of `device`, goes in directly.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use mr_krabs_core::commands::dispatch;
+use mr_krabs_core::seed::seed_id;
+use mr_krabs_core::sync::SyncHandle;
+use mr_krabs_core::{ApiError, App};
+use mrk_store::Store;
+use mrk_sync::{Applied, Batch, PeerId, SyncEngine, SyncError};
+use serde_json::{Value, json};
+
+/// The time every test starts at, on every Mac.
+pub const T0: u64 = 1_800_000_000_000;
+
+/// The tables this slice sends, the columns it never sends, and which rows may be sent.
+const SHARED: [(&str, &[&str], &str); 9] = [
+    ("household", &[], "1"),
+    ("member", &[], "1"),
+    ("category", &[], "1"),
+    (
+        "account",
+        &["linked_account_id", "usual_split_json"],
+        "visibility = 'shared_full'",
+    ),
+    (
+        "journal_entry",
+        &[
+            "payee_id",
+            "recurring_rule_id",
+            "recurring_date",
+            "import_batch_id",
+            "installment_plan_id",
+            "fingerprint",
+        ],
+        "id NOT IN (SELECT entry_id FROM hidden_entry)",
+    ),
+    (
+        "posting",
+        &["reconciliation_id"],
+        "entry_id NOT IN (SELECT entry_id FROM hidden_entry)",
+    ),
+    (
+        "entry_share",
+        &["settled_entry_id"],
+        "entry_id NOT IN (SELECT entry_id FROM hidden_entry)",
+    ),
+    ("budget_line", &[], "scope = 'household'"),
+    ("fx_rate", &[], "1"),
+];
+
+/// Entries that touch an account which is not fully shared.
+const HIDDEN_ENTRY: &str = "CREATE TEMP TABLE hidden_entry AS SELECT DISTINCT p.entry_id \
+     FROM posting p JOIN account a ON a.id = p.account_id WHERE a.visibility <> 'shared_full'";
+
+pub struct Mac {
+    pub dir: PathBuf,
+    pub path: PathBuf,
+    pub app: Arc<Mutex<App>>,
+    pub engine: SyncHandle,
+    pub device: String,
+    now: u64,
+    batch_rows: Option<usize>,
+}
+
+impl Mac {
+    /// A Mac just installed: no household. `n` gives its device id.
+    pub fn new(test: &str, n: u8) -> Self {
+        let dir = std::env::temp_dir().join(format!("mrk-sync-{test}-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("mrkrabs.sqlite");
+        let device = format!("0190d000-0000-7000-8000-00000000000{n}");
+        drop(App::open(&path).unwrap());
+        Store::open(&path)
+            .unwrap()
+            .connection()
+            .execute("UPDATE device SET id = ?1 WHERE is_local = 1", [&device])
+            .unwrap();
+        Self::open(dir, path, device, T0, None)
+    }
+
+    fn open(
+        dir: PathBuf,
+        path: PathBuf,
+        device: String,
+        now: u64,
+        batch_rows: Option<usize>,
+    ) -> Self {
+        let mut app = App::open(&path).unwrap();
+        app.set_now_ms(Some(now));
+        let app = Arc::new(Mutex::new(app));
+        let engine = match batch_rows {
+            Some(rows) => SyncHandle::with_batch_rows(app.clone(), rows),
+            None => SyncHandle::new(app.clone()),
+        };
+        Self {
+            dir,
+            path,
+            app,
+            engine,
+            device,
+            now,
+            batch_rows,
+        }
+    }
+
+    /// Closes the app, lets `change` touch the closed files, and opens it again.
+    pub fn reopened(self, change: impl FnOnce(&PathBuf)) -> Self {
+        let (dir, path, device) = (self.dir.clone(), self.path.clone(), self.device.clone());
+        let (now, rows) = (self.now, self.batch_rows);
+        self.raw().empty_log().unwrap();
+        // Dropping `self` would delete the folder.
+        let mut old = std::mem::ManuallyDrop::new(self);
+        let spare = Arc::new(Mutex::new(App::open_in_memory().unwrap()));
+        old.engine = SyncHandle::new(spare.clone());
+        old.app = spare;
+        change(&path);
+        Self::open(dir, path, device, now, rows)
+    }
+
+    /// The same data and the same device in another folder.
+    pub fn twin(&self, test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("mrk-sync-{test}-twin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mrkrabs.sqlite");
+        self.raw().snapshot_to(&path).unwrap();
+        Self::open(dir, path, self.device.clone(), self.now, self.batch_rows)
+    }
+
+    pub fn with_batch_rows(mut self, rows: usize) -> Self {
+        self.batch_rows = Some(rows);
+        self.engine = SyncHandle::with_batch_rows(self.app.clone(), rows);
+        self
+    }
+
+    pub fn peer(&self) -> PeerId {
+        PeerId::from_device_id(&self.device)
+    }
+
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+    pub fn set_now(&mut self, ms: u64) {
+        self.now = ms;
+        self.app.lock().unwrap().set_now_ms(Some(ms));
+    }
+    /// One second later.
+    pub fn tick(&mut self) {
+        self.set_now(self.now + 1_000);
+    }
+
+    // ── Commands ──
+
+    pub fn call(&self, name: &str, args: Value) -> Result<Value, ApiError> {
+        dispatch(&mut self.app.lock().unwrap(), name, args)
+    }
+    pub fn ok(&self, name: &str, args: Value) -> Value {
+        self.call(name, args.clone())
+            .unwrap_or_else(|e| panic!("{name} {args} failed: {e} {:?}", e.fields))
+    }
+    fn id_of(&self, name: &str, input: Value) -> String {
+        let made = self.ok(name, json!({ "input": input }));
+        made["id"].as_str().unwrap().to_owned()
+    }
+
+    pub fn me(&self) -> String {
+        self.text("SELECT member_id FROM device WHERE is_local = 1")
+    }
+    /// A personal account of this Mac's member.
+    pub fn account(&self, name: &str, visibility: &str) -> String {
+        self.id_of(
+            "account_create",
+            json!({ "name": name, "kind": "checking", "currency": "CLP",
+                    "scope": "personal", "visibility": visibility }),
+        )
+    }
+    pub fn category(&self, name: &str) -> String {
+        self.id_of(
+            "category_create",
+            json!({ "kind": "expense", "name": name }),
+        )
+    }
+    pub fn rename_category(&self, id: &str, name: &str) {
+        self.ok(
+            "category_update",
+            json!({ "input": { "id": id, "name": name } }),
+        );
+    }
+    pub fn spend(&self, account: &str, category: &str, amount: &str, description: &str) -> String {
+        self.id_of(
+            "tx_create",
+            json!({ "type": "expense", "accountId": account, "categoryId": category,
+                    "amount": { "amount": amount, "currency": "CLP" }, "date": "2026-11-05",
+                    "description": description }),
+        )
+    }
+    /// Saves an expense again with these fields changed, as the dialog does.
+    pub fn edit(&self, id: &str, changes: Value) {
+        let mut input = self.stored_input(id);
+        for (key, value) in changes.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        self.ok("tx_update", json!({ "id": id, "input": input }));
+    }
+    /// What `tx_update` takes to save an expense as it is.
+    fn stored_input(&self, id: &str) -> Value {
+        let tx = self.ok("tx_get", json!({ "id": id }));
+        let mut input = json!({
+            "type": tx["kind"], "accountId": tx["accountId"], "categoryId": tx["categoryId"],
+            "amount": { "amount": tx["amount"]["minor"], "currency": tx["amount"]["currency"] },
+            "date": tx["date"], "description": tx["description"], "memo": tx["memo"],
+        });
+        if !tx["split"].is_null() {
+            input["split"] = self.halves();
+        }
+        input
+    }
+    /// An equal split between the two members.
+    pub fn halves(&self) -> Value {
+        let members = self.ok("app_bootstrap", json!({}))["members"].clone();
+        let parts: Vec<Value> = members
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| json!({ "memberId": m["id"] }))
+            .collect();
+        json!({ "mode": "equal", "parts": parts })
+    }
+    pub fn delete(&self, id: &str) {
+        self.ok("tx_delete", json!({ "id": id }));
+    }
+    pub fn budget(&self, period: &str, category: &str, scope: &str, amount: &str) {
+        self.ok(
+            "budget_set",
+            json!({ "input": { "period": period, "categoryId": category, "scope": scope,
+                               "amount": amount } }),
+        );
+    }
+    pub fn rate(&self, date: &str, rate: &str) -> String {
+        self.id_of(
+            "fx_rate_upsert",
+            json!({ "base": "USD", "quote": "CLP", "date": date, "rate": rate }),
+        )
+    }
+
+    // ── The database, through a second connection ──
+
+    pub fn raw(&self) -> Store {
+        Store::open(&self.path).unwrap()
+    }
+    pub fn exec(&self, sql: &str) {
+        self.raw().connection().execute_batch(sql).unwrap();
+    }
+    pub fn text(&self, sql: &str) -> String {
+        self.raw()
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+    pub fn int(&self, sql: &str) -> i64 {
+        self.raw()
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+    /// What `sql` selects, a line per row.
+    pub fn lines(&self, sql: &str) -> Vec<String> {
+        lines_of(&self.raw(), sql)
+    }
+
+    /// Every table, whole: to prove that nothing was written.
+    pub fn everything(&self) -> Vec<String> {
+        let raw = self.raw();
+        let mut out = Vec::new();
+        for table in raw.table_names().unwrap() {
+            for line in lines_of(&raw, &format!("SELECT * FROM {table}")) {
+                out.push(format!("{table}: {line}"));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The rows both members may see, their stamps, and the clock of each of their fields.
+    pub fn shared(&self) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN_ENTRY).unwrap();
+        let mut out = Vec::new();
+        for (table, withheld, visible) in SHARED {
+            let columns: Vec<String> = lines_of(
+                &raw,
+                &format!("SELECT name FROM pragma_table_info('{table}') ORDER BY name"),
+            )
+            .into_iter()
+            .filter(|c| !withheld.contains(&c.as_str()))
+            .collect();
+            let columns = columns.join(", ");
+            for line in lines_of(
+                &raw,
+                &format!("SELECT {columns} FROM {table} WHERE {visible}"),
+            ) {
+                out.push(format!("{table}: {line}"));
+            }
+            let withheld: Vec<String> = withheld.iter().map(|c| format!("'{c}'")).collect();
+            let withheld = withheld.join(", ");
+            for line in lines_of(
+                &raw,
+                &format!(
+                    "SELECT entity_id, field, hlc, device_id FROM field_clock \
+                     WHERE entity = '{table}' AND field NOT IN ({withheld}) \
+                       AND entity_id IN (SELECT id FROM {table} WHERE {visible})"
+                ),
+            ) {
+                out.push(format!("clock of {table}: {line}"));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Live entries whose live postings don't add up to zero in each currency, and foreign keys
+    /// that point nowhere.
+    pub fn broken(&self) -> Vec<String> {
+        let mut out = self.lines(
+            "SELECT p.entry_id, p.currency_code, sum(p.amount_minor) FROM posting p \
+             JOIN journal_entry e ON e.id = p.entry_id WHERE p.deleted = 0 AND e.deleted = 0 \
+             GROUP BY p.entry_id, p.currency_code HAVING sum(p.amount_minor) <> 0",
+        );
+        out.extend(self.lines("SELECT \"table\", rowid FROM pragma_foreign_key_check"));
+        out
+    }
+
+    // ── Sync ──
+
+    pub fn hello_for(&self, other: &Mac) -> Vec<u8> {
+        self.engine.hello(&other.peer()).unwrap()
+    }
+    pub fn batch_for(&self, other: &Mac, state: &[u8]) -> Option<Batch> {
+        self.engine.next_batch(&other.peer(), state).unwrap()
+    }
+    pub fn take(&self, from: &Mac, batch: &Batch) -> Result<Applied, SyncError> {
+        self.engine.apply(&from.peer(), &batch.bytes)
+    }
+}
+
+fn lines_of(store: &Store, sql: &str) -> Vec<String> {
+    let mut stmt = store.connection().prepare(sql).unwrap();
+    let columns = stmt.column_count();
+    let rows = stmt
+        .query_map([], |r| {
+            (0..columns)
+                .map(|i| {
+                    let value: Value = match r.get_ref(i)?.data_type().to_string().as_str() {
+                        "Null" => Value::Null,
+                        "Integer" => json!(r.get::<_, i64>(i)?),
+                        "Text" => json!(r.get::<_, String>(i)?),
+                        _ => json!(r.get::<_, Vec<u8>>(i)?),
+                    };
+                    Ok(value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(|cells| cells.join("|"))
+        })
+        .unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+impl Drop for Mac {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// What M8 leaves behind when two Macs pair.
+pub fn pair(a: &Mac, b: &Mac) {
+    for (mac, other) in [(a, b), (b, a)] {
+        mac.exec(&format!(
+            "INSERT INTO device (id, member_id, name, public_key, is_local, paired_at) \
+             VALUES ('{}', NULL, 'otro Mac', NULL, 0, '2026-11-01T00:00:00Z')",
+            other.device
+        ));
+    }
+}
+
+/// Sends everything `from` has for `to`, from its hello on. Answers how many batches it took.
+pub fn push(from: &Mac, to: &Mac) -> usize {
+    let mut state = to.hello_for(from);
+    let mut batches = 0;
+    while let Some(batch) = from.batch_for(to, &state) {
+        let applied = to.take(from, &batch).unwrap();
+        assert_ne!(applied.receipt, state, "a new batch must move the receipt");
+        assert_eq!(to.broken(), Vec::<String>::new());
+        state = applied.receipt;
+        batches += 1;
+        assert!(batches < 10_000, "the exchange doesn't end");
+    }
+    batches
+}
+
+/// Both directions until neither has anything left.
+pub fn sync(a: &Mac, b: &Mac) {
+    push(a, b);
+    push(b, a);
+    assert_eq!(push(a, b), 0);
+}
+
+/// The first batch `from` has for `to`, and what `to` answers to it.
+pub fn offer(from: &Mac, to: &Mac) -> Result<Applied, SyncError> {
+    let state = to.engine.hello(&from.peer())?;
+    let batch = from.engine.next_batch(&to.peer(), &state)?;
+    to.take(from, &batch.expect("there is something to send"))
+}
+
+/// Two paired Macs of one household, in sync. The first made it; the second joined it empty and is
+/// the partner's.
+pub fn couple(test: &str) -> (Mac, Mac) {
+    let mut a = Mac::new(test, 1);
+    let mut b = Mac::new(test, 2);
+    a.ok(
+        "household_create",
+        json!({ "input": { "name": "Casa", "myName": "Ana", "baseCurrency": "CLP" } }),
+    );
+    a.ok(
+        "member_add",
+        json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
+    );
+    pair(&a, &b);
+    push(&a, &b);
+    link_partner(&a, &b);
+    a.tick();
+    b.tick();
+    (a, b)
+}
+
+/// M8 links a Mac that joined to the member its user chose: here, the partner.
+pub fn link_partner(a: &Mac, joined: &Mac) {
+    joined.exec(&format!(
+        "UPDATE device SET member_id = (SELECT id FROM member WHERE id <> '{}') WHERE is_local = 1",
+        a.me()
+    ));
+}
+
+pub fn food() -> String {
+    seed_id("expense.food.supermarket")
+}
+pub fn delivery() -> String {
+    seed_id("expense.food.delivery")
+}

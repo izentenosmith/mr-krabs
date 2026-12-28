@@ -2564,6 +2564,7 @@ dependencies = [
  "mrk-store",
  "mrk-sync",
  "pretty_assertions",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.10.9",

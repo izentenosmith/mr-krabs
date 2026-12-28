@@ -42,6 +42,7 @@ pub mod seed;
 mod settle_up;
 mod shares;
 mod support;
+pub mod sync;
 mod transactions;
 mod upcoming;
 
@@ -97,6 +98,13 @@ impl App {
             })
             .transpose()?;
         Ok(())
+    }
+
+    /// Fixes the time, in milliseconds since 1970, that changes are stamped with and that the sync
+    /// engine takes for now; `None` returns to the device's clock. For tests: stamps that can be
+    /// repeated, and Macs whose clocks differ.
+    pub fn set_now_ms(&mut self, _now_ms: Option<u64>) {
+        // Declared for the acceptance tests; built with the engine.
     }
 
     /// Today's civil date: the fixed one, else the device's local date (a household's day
