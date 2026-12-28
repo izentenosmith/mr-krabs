@@ -164,7 +164,7 @@ chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rul
 | Body (default) | 14 / 20 | 400 | `text-sm` |
 | Section title, dialog title (§7.4) | 16 / 24 | 600 | `text-base font-semibold` |
 | Page title | 20 / 28 | 600 | `text-xl font-semibold` |
-| Hero figure (net worth, cash flow; the pairing code, `pages/vincular.md`, *proposed, M8 D0*) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
+| Hero figure (net worth, cash flow; the pairing code, `pages/vincular.md`, *approved, M8/DEC-822*) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
 
 A name inside a sentence sits on the sentence's baseline, with or without a member dot *(approved, Design/DEC-1016)*.
 
@@ -522,7 +522,7 @@ and Dueño shown (M9/DEC-903 Q8).
 - Brand mark (`/favicon.png`, 40px) above the page title "Te damos la bienvenida a Mr Krabs"
   (`text-xl font-semibold`) and a one-line `muted-foreground` description.
 - Fields stacked, 16px apart; one primary full-width button "Comenzar".
-- **Joining** *(proposed, M8 D0)*: under "Comenzar", 24px apart and after a `border` line, "¿Tu hogar ya está en otro Mac?" (`text-sm text-muted-foreground`; en "Is your household already on another Mac?")
+- **Joining** *(approved, M8/DEC-822)*: under "Comenzar", 24px apart and after a `border` line, "¿Tu hogar ya está en otro Mac?" (`text-sm text-muted-foreground`; en "Is your household already on another Mac?")
   and a full-width `outline` button "Unirme a un hogar" ("Join a household"). It changes the card's content to the steps of `pages/vincular.md`; "Volver" ("Back") returns with what was typed still there, and focus on that button.
 
 ### 5.3 Language toggle
@@ -542,7 +542,7 @@ and Dueño shown (M9/DEC-903 Q8).
 - **Sidebar footer:** Ajustes (`Settings`), a ghost icon button with `aria-label` "Ajustes", then the
   language toggle (§5.3). While its page is shown, Ajustes takes §5's active style as far as an icon
   button can: the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav
-  rows) *(approved, M4/DEC-115)*. While a Mac is paired, the sync status is at the left end of this row (§5.6) *(proposed, M8 D0; not built)*.
+  rows) *(approved, M4/DEC-115)*. While a Mac is paired, the sync status is at the left end of this row (§5.6) *(approved, M8/DEC-822; not built)*.
 - **Period stepper** (Presupuesto, Calendario, Resumen, Patrimonio): in the page's header row, a
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
   ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
@@ -667,7 +667,7 @@ sidebar's adds the Conflictos item and a balance-only row.
 
 ### 5.6 Sync status (M8)
 
-*(proposed, M8 D0; the plan is M8/DEC-819)*. One state, chosen by Rust, shown in the sidebar footer and in Ajustes → Otro Mac (`pages/settings.md`), so they never disagree.
+*(approved, M8/DEC-822; not built)*. One state, chosen by Rust, shown in the sidebar footer and in Ajustes → Otro Mac (`pages/settings.md`), so they never disagree.
 {nombre} is the other member's name. New here: `CircleAlert` in `warning`, for something that waits for a person. It isn't `destructive`, because nothing is wrong with the data, nor `TriangleAlert`, which in the sidebar means conflicts (§5.5).
 
 | State | Icon | Word | When |

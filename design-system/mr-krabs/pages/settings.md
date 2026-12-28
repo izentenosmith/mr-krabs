@@ -6,7 +6,7 @@
 Overrides and extends [MASTER.md](../MASTER.md) for household settings (DEC-104 Q11, DEC-100 Q2,
 ADR-0013). Data: `settings_get` → `SettingsDto` (`budgetMode` and the household's base currency),
 `settings_update` (C0's patch shape). The page has four cards: Presupuesto, Hogar (its members in
-"M3: Hogar — miembros"), Otro Mac ("M8: Otro Mac", proposed) and Respaldo ("M9: Respaldo"). Later settings add sections, not pages.
+"M3: Hogar — miembros"), Otro Mac ("M8: Otro Mac", not built) and Respaldo ("M9: Respaldo"). Later settings add sections, not pages.
 
 ## Layout
 
@@ -355,7 +355,7 @@ Window scroll (R1). Both dialogs fit at 1024×700 without scrolling inside.
 
 # M8: Otro Mac
 
-*(proposal, waiting for the owner; the plan is M8/DEC-819)* — ruled by M8/DEC-807 (unpairing only cuts access), DEC-809 (sync only while the app is open), DEC-810 (the paired
+*(approved, M8/DEC-822; not built)* — ruled by M8/DEC-807 (unpairing only cuts access), DEC-809 (sync only while the app is open), DEC-810 (the paired
 Mac always shows, a second one is refused, no extra password), DEC-813 (it is the partner's) and M7/DEC-706 Q9 (a restored Mac is paired again).
 Builder: U1 `feat/ui-sync`; data from C1 and N4. A card between Hogar and Respaldo. Lens-independent (M3). Pairing itself is `pages/vincular.md`; the states
 and the problems, with their icons and texts, are MASTER §5.6's.
