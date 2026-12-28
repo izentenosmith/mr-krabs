@@ -124,12 +124,7 @@ impl<'a> Table<'a> {
             .lines
             .iter()
             .partition(|line| line.number < start);
-        let titles = above.iter().rev();
-        let mut titles = titles.filter(|line| columns.days(line).next().is_none());
-        let title = titles.find_map(|line| {
-            let name = columns.names(line).join(" ");
-            is_heading_of_days(&name, true).then_some(name)
-        });
+        let title = title_in(columns, &above);
         let above = above.iter().flat_map(|line| line.cells());
         let above = above.filter(|(_, cell)| is_number(cell)).count();
         let entry = |line: &&'a Line| {
@@ -325,6 +320,16 @@ impl SumOfRows {
         let amounts = days.iter().filter(|amount| **amount != 0).count();
         *days == self.days && amounts > 0 && (self.rows > 1 || amounts > 1)
     }
+}
+
+/// The heading above the row of days: the nearest one, that has no amounts.
+fn title_in(columns: Columns, above: &[&Line]) -> Option<String> {
+    let titles = above.iter().rev();
+    let mut titles = titles.filter(|line| columns.days(line).next().is_none());
+    titles.find_map(|line| {
+        let name = columns.names(line).join(" ");
+        is_heading_of_days(&name, true).then_some(name)
+    })
 }
 
 fn shown(columns: Columns, line: &Line, currency: Currency) -> Days {
