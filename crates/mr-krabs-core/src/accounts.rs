@@ -116,6 +116,24 @@ impl App {
             self.set_card_fields(&mut row, &input)?;
             let stored = self.stored_opening(&id)?;
             let currency_changed = row.currency_code != existing.currency_code;
+            // The amounts under review are in it too.
+            if currency_changed && self.has_open_review(&id)? {
+                return Err(field_error(
+                    ErrorCode::CurrencyMismatch,
+                    "currency",
+                    "lockedByPostings",
+                    "the account has a review in its currency",
+                ));
+            }
+            // Its lines were prepared as a card's, or as another account's (N-547).
+            if row.kind != existing.kind && self.has_open_review(&id)? {
+                return Err(field_error(
+                    ErrorCode::Validation,
+                    "kind",
+                    "lockedByPostings",
+                    "the account has a review open",
+                ));
+            }
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
             let opening_changed = opening != stored.as_ref().and_then(StoredOpening::live);
             if (currency_changed || opening_changed)
@@ -165,7 +183,12 @@ impl App {
     /// Brings back this account only: a linked USD section archived on its own stays archived.
     /// Its days, links and recurring rules were never removed (X-118).
     pub fn account_unarchive(&mut self, id: String) -> Result<AccountDto, ApiError> {
-        command("account_unarchive", || self.set_archived(&id, false))
+        command("account_unarchive", || {
+            let account = self.set_archived(&id, false)?;
+            // A transfer under review may have been waiting for it.
+            self.rematch_reviews();
+            Ok(account)
+        })
     }
 
     fn set_archived(&mut self, id: &str, archived: bool) -> Result<AccountDto, ApiError> {
@@ -339,6 +362,18 @@ impl App {
         account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
     }
 
+    /// The account's balance at the end of `date`, in minor units; `None` when it is too large.
+    /// Nothing wrong with another account's stops it.
+    pub(crate) fn balance_until(&self, id: &str, date: &str) -> Result<Option<i64>, ApiError> {
+        let legs = self.store.account_legs()?;
+        let sum: i128 = legs
+            .iter()
+            .filter(|l| l.live && l.account_id == id && l.entry_date.as_str() <= date)
+            .map(|l| i128::from(l.amount_minor))
+            .sum();
+        Ok(i64::try_from(sum).ok())
+    }
+
     /// Every account leg with its entry's date and liveness, as balances read them.
     pub(crate) fn balance_rows(&self) -> Result<Vec<BalanceRow>, ApiError> {
         self.store
@@ -381,10 +416,10 @@ fn account_from_input(
     let currency = f.currency("currency", &input.currency);
     let institution = f.optional("institution", input.institution.as_deref(), INSTITUTION_MAX);
     let number_mask = f.optional("numberMask", input.number_mask.as_deref(), NUMBER_MASK_MAX);
-    if let Some(mask) = &number_mask {
-        if mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS {
-            f.add("numberMask", "fullNumber");
-        }
+    if let Some(mask) = &number_mask
+        && mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
+    {
+        f.add("numberMask", "fullNumber");
     }
     let scope = input.scope.unwrap_or(AccountScope::Household);
     if scope == AccountScope::Household && input.owner_member_id.is_some() {
@@ -454,6 +489,7 @@ fn account_from_input(
         due_day: None,
         linked_account_id: None,
         system_role: existing.and_then(|a| a.system_role.clone()),
+        usual_split_json: existing.and_then(|a| a.usual_split_json.clone()),
     };
     if let Some(o) = &opening {
         // Expanding checks the date and the legs before anything is written.
@@ -510,6 +546,7 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         deleted: false,
         recurring_rule_id: None,
         recurring_date: None,
+        import_batch_id: None,
     };
     let postings: Vec<PostingRow> = entry
         .postings()

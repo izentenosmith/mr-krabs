@@ -26,6 +26,8 @@ pub struct AccountRow {
     pub sort_order: i64,
     /// `receivable` on the "Por cobrar" account core creates (DEC-201 Q5); `None` otherwise.
     pub system_role: Option<String>,
+    /// How its imported purchases arrive shared (DEC-550), as JSON.
+    pub usual_split_json: Option<String>,
 }
 
 /// One account leg, for balances.
@@ -42,7 +44,7 @@ pub struct AccountLegRow {
 const ACCOUNT_COLS: &str = "id, name, kind, currency_code, scope, owner_member_id, visibility, \
                             institution, number_mask, is_archived, sort_order, \
                             credit_limit_minor, statement_day, due_day, linked_account_id, \
-                            system_role";
+                            system_role, usual_split_json";
 
 fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountRow> {
     Ok(AccountRow {
@@ -62,6 +64,7 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountRow> {
         due_day: r.get(13)?,
         linked_account_id: r.get(14)?,
         system_role: r.get(15)?,
+        usual_split_json: r.get(16)?,
     })
 }
 
@@ -148,7 +151,7 @@ impl Write<'_> {
     }
 }
 
-fn account_cols(a: &AccountRow) -> [crate::write::Col<'_>; 16] {
+fn account_cols(a: &AccountRow) -> [crate::write::Col<'_>; 17] {
     [
         ("id", &a.id),
         ("name", &a.name),
@@ -166,5 +169,6 @@ fn account_cols(a: &AccountRow) -> [crate::write::Col<'_>; 16] {
         ("due_day", &a.due_day),
         ("linked_account_id", &a.linked_account_id),
         ("system_role", &a.system_role),
+        ("usual_split_json", &a.usual_split_json),
     ]
 }

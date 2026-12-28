@@ -514,9 +514,8 @@ pub struct BudgetCopyInput {
     pub from: String,
     pub to: String,
     /// The lens whose lines are copied (DEC-202 Q7): `personal` or `household` copies only
-    /// that lens's lines (`NOT_IMPLEMENTED` until the lens slice); `combined` copies none
-    /// (`VALIDATION` on `view`, Q-m3-contract-2-1). Omitted = today's copy (household lines
-    /// and my personal lines), so the M2 page is unchanged until it sends a lens.
+    /// that lens's lines; `combined` copies none (`VALIDATION` on `view`,
+    /// Q-m3-contract-2-1). Omitted = household lines and my personal lines.
     #[specta(optional)]
     pub view: Option<View>,
     /// Only `false` (or omitted) is accepted in M2: copying fills empty slots only (DEC-30
@@ -1122,6 +1121,25 @@ pub struct TxQuery {
 pub struct Page<T> {
     pub items: Vec<T>,
     pub next_cursor: Option<String>,
+}
+
+// ───────────────────────────── M9: CSV export ─────────────────────────────
+
+/// `tx_export_csv` (DEC-902 Q5): every `tx_list` row for `query` (the page's lens and
+/// filters; no `cursor` or `limit`), written as an es-CL spreadsheet CSV to `path`, the file
+/// the shell's save dialog returned. The path is untrusted input and is never logged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TxExportCsvInput {
+    pub query: TxQuery,
+    pub path: String,
+}
+
+/// What `tx_export_csv` wrote: the number of data lines (rows), header excluded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TxExportCsvDto {
+    pub rows: u32,
 }
 
 // ───────────────────────────── M4: settings ─────────────────────────────

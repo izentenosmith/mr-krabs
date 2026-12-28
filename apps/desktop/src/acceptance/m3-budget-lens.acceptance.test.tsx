@@ -109,10 +109,14 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(screen.queryByText(/^En Todo, Planificado suma/)).not.toBeInTheDocument();
   });
 
-  it.each(["personal", "household"] as const)("B3 Copiar mes anterior in %s sends budget_copy_month with the lens's view", async (view) => {
+  it.each(["personal", "household"] as const)("B3 Copiar mes anterior in %s sends budget_copy_month with the lens's view, tells the count and refetches", async (view) => {
     await openIn(view);
+    const before = api.budget.matrix.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Copiar mes anterior" }));
     expect(api.budget.copyMonth).toHaveBeenCalledWith({ from: "2026-10", to: "2026-11", overwrite: false, view });
+    expect(await screen.findByText("Se copiaron 2 montos de octubre 2026")).toBeInTheDocument();
+    await waitFor(() => expect(api.budget.matrix.mock.calls.length).toBeGreaterThan(before));
+    expect(api.budget.matrix.mock.calls.at(-1)?.[0]).toMatchObject({ view });
   });
 
   it("B3 in Todo Copiar mes anterior is aria-disabled with its reason line and sends nothing", async () => {

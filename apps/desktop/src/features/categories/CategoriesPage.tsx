@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Link } from "@tanstack/react-router";
 import { Inbox, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -28,14 +29,12 @@ import { CategoryTree, type Renaming } from "./CategoryTree";
 import { CreateCategoryDialog } from "./CreateCategoryDialog";
 import { DeleteCategoryDialog } from "./DeleteCategoryDialog";
 import { MoveCategoryDialog } from "./MoveCategoryDialog";
+import { categoryTreeKey, categoryTreeQuery } from "./queries";
 import { ancestorsOf, moveTarget, parentOptions, visibleRows, type TreeRow } from "./tree";
 import type { TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
 
 const UNDO_MS = 8000; // MASTER §7.2 undo toast
 const NO_NODES: CategoryNodeDto[] = [];
-
-/** Both kinds' trees: the page filters for display only, so it sees every sibling Rust orders. */
-export const categoryTreeKey = ["categories", "tree", "all"] as const;
 
 type OpenDialog =
   | { type: "create"; parentId: string | null }
@@ -56,7 +55,8 @@ function neighbour(rows: TreeRow[], id: string, prefer: "next" | "previous"): st
 export function CategoriesPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const tree = useQuery({ queryKey: categoryTreeKey, queryFn: () => api.category.tree({}) });
+  // Both kinds: the page filters for display only, so it sees every sibling Rust orders.
+  const tree = useQuery(categoryTreeQuery);
   const nodes = tree.data ?? NO_NODES;
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [showArchived, setShowArchived] = useState(false);
@@ -320,6 +320,9 @@ export function CategoriesPage() {
           <ToggleGroupItem value="expense">{t("categories.expense")}</ToggleGroupItem>
           <ToggleGroupItem value="income">{t("categories.income")}</ToggleGroupItem>
         </ToggleGroup>
+        <Button asChild variant="outline">
+          <Link to="/rules">{t("rules.open")}</Link>
+        </Button>
         <Button ref={newButton} onClick={() => setDialog({ type: "create", parentId: null })} disabled={notAvailable || !tree.data}>
           <Plus aria-hidden />
           {t("categories.new")}

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef } from "react";
 
 /**
  * Focus around a page's dialogs (MASTER §7.3 R6, M4/DEC-112):
- * - `opened()` when a dialog opens remembers its opener; `closed()` when it closes, for any
+ * - `opened()` when a dialog opens remembers its opener (the focused element, or the one given: a
+ *   menu item is gone once its menu closes); `closed()` when it closes, for any
  *   reason, gives focus back to that opener once the dialog is gone (R11 b) — explicitly, as
  *   Radix's own return focus does not land when the whole dialog unmounts (as CategoriesPage
  *   does, F15/F21);
@@ -30,8 +31,8 @@ export function useFocusAfterRefetch(
   const latest = useRef({ ids, updatedAt });
   latest.current = { ids, updatedAt };
 
-  const opened = useCallback(() => {
-    opener.current = document.activeElement;
+  const opened = useCallback((from: Element | null = document.activeElement) => {
+    opener.current = from;
   }, []);
 
   const arm = useCallback((target: string | undefined, fallback: () => void) => {

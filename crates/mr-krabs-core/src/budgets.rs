@@ -101,8 +101,10 @@ impl App {
     pub fn budget_copy_month(&mut self, input: BudgetCopyInput) -> Result<u32, ApiError> {
         command("budget_copy_month", || {
             // DEC-202 Q7 (X-200 d): a lens copies its own lines; Todo copies none.
-            match input.view {
-                None => {}
+            let scope = match input.view {
+                None => None,
+                Some(View::Personal) => Some(wire(BudgetScope::Personal)),
+                Some(View::Household) => Some(wire(BudgetScope::Household)),
                 Some(View::Combined) => {
                     return Err(field_error(
                         ErrorCode::Validation,
@@ -111,12 +113,7 @@ impl App {
                         "the combined view copies no budget lines",
                     ));
                 }
-                Some(View::Personal | View::Household) => {
-                    return Err(ApiError::not_implemented(
-                        "budget_copy_month with a personal or household view",
-                    ));
-                }
-            }
+            };
             period("from", &input.from)?;
             period("to", &input.to)?;
             if input.overwrite == Some(true) {
@@ -139,7 +136,9 @@ impl App {
                         .collect()
                 };
                 let (source, target) = (load(&input.from)?, load(&input.to)?);
-                let copies = plan_copy(&source, &target, &me, |c| budgetable.contains(c));
+                let copies = plan_copy(&source, &target, &me, scope.as_deref(), |c| {
+                    budgetable.contains(c)
+                });
                 for l in &copies {
                     w.insert_budget_line(&BudgetLineAmount {
                         id: new_id(),

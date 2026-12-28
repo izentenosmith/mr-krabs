@@ -141,6 +141,20 @@ impl CategoryTree {
         false
     }
 
+    /// The names from the root as placed (X-16) down to `id`: `["Comida", "Supermercado"]`.
+    /// `None` for an id outside the tree.
+    pub fn path(&self, id: &str) -> Option<Vec<&str>> {
+        let mut names = Vec::new();
+        let mut cur = Some(self.get(id)?);
+        // The tree is acyclic as placed (X-16), so the walk up ends at a root.
+        while let Some(row) = cur {
+            names.push(row.name.as_str());
+            cur = row.parent_id.as_deref().and_then(|p| self.get(p));
+        }
+        names.reverse();
+        Some(names)
+    }
+
     /// Rolls `own` amounts up the tree: every row = its own amount + all its descendants'.
     /// Every row of the tree is in the result (zero when nothing is under it); amounts on ids
     /// outside the tree are ignored. All amounts must be in `base`.
@@ -215,6 +229,27 @@ mod tests {
         for id in ["other", "orphan", "x", "y", "unknown"] {
             assert!(!tree.archived_in_effect(id), "{id}");
         }
+    }
+
+    /// M9/DEC-902 Q5: a category's path runs from its root as placed down to it, so an
+    /// orphan or a cycle's cut member starts a path; an archived category keeps its path.
+    #[test]
+    fn path_runs_from_the_placed_root_down_to_the_category() {
+        let tree = CategoryTree::new(&[
+            cat("root", None, false),
+            cat("mid", Some("root"), false),
+            cat("leaf", Some("mid"), true),
+            cat("orphan", Some("gone"), false),
+            cat("x", Some("y"), false),
+            cat("y", Some("x"), false),
+        ]);
+        assert_eq!(tree.path("leaf"), Some(vec!["root", "mid", "leaf"]));
+        assert_eq!(tree.path("root"), Some(vec!["root"]));
+        assert_eq!(tree.path("orphan"), Some(vec!["orphan"]));
+        // The cycle is cut at x (smallest by sibling order), which becomes y's root.
+        assert_eq!(tree.path("x"), Some(vec!["x"]));
+        assert_eq!(tree.path("y"), Some(vec!["x", "y"]));
+        assert_eq!(tree.path("gone"), None);
     }
 
     /// A subtree is its root and everything placed under it, in tree order; a leaf is alone,

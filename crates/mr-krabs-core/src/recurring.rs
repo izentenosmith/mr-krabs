@@ -8,8 +8,9 @@
 //! `recurring_rule_id`; nothing is matched automatically. A link to a deleted rule reads as
 //! no link (DEC-118).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use mrk_domain::import_match::{PaidItem, UnpaidItem};
 use mrk_domain::recurring::{
     Date, DetectEntry, Expectation, Flag, Freq, Recurrence, RecurrenceError, Suggestion, detect,
     window_end,
@@ -54,6 +55,41 @@ pub(crate) struct RuleWrite {
     pub(crate) vis: Visibility,
     /// The occurrence the entry pays; `None` when the date moved back.
     pub(crate) pays: Option<Date>,
+}
+
+/// A transaction that paid a recurring item.
+pub(crate) struct Payment {
+    /// The first and the last day its own date may be: the same one, unless it can't be read.
+    pub dates: (Date, Date),
+    /// Of a date it paid that can't be read, the last one it may be.
+    pub item: PaidItem,
+    pub is_item_readable: bool,
+}
+
+/// What a row under review took from the recurring item it pays, when it started to (N-549).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemTaken {
+    pub rule_id: String,
+    pub category_id: Option<String>,
+    pub split: Option<SplitInput>,
+}
+
+impl ItemTaken {
+    /// The error quotes what is stored: never show it.
+    pub(crate) fn from_json(json: Option<&str>) -> serde_json::Result<Option<Self>> {
+        json.map(serde_json::from_str).transpose()
+    }
+}
+
+/// What a line that pays a recurring item takes from it, and how the item is shown.
+pub(crate) struct ItemFacts {
+    pub name: String,
+    pub account_id: String,
+    pub category_id: Option<String>,
+    /// Only when it always has the same amount; signed, as a line of the account.
+    pub amount: Option<Money>,
+    pub split: Option<SplitInput>,
 }
 
 /// A stored rule, read back and checked.
@@ -267,6 +303,27 @@ fn ensure_template(rule: &Rule, postings: &[Posting]) -> Result<(), ApiError> {
             "the transaction does not use the rule's accounts and category",
         ))
     }
+}
+
+/// The first and the last day a stored date may be: itself, or all of its month, or of its year,
+/// when there is no such day.
+fn days_of(text: &str) -> Result<(Date, Date), ApiError> {
+    if let Ok(date) = text.parse() {
+        return Ok((date, date));
+    }
+    let month = text.get(..7).unwrap_or_default();
+    let year = text.get(..4).unwrap_or_default();
+    let whole_month = (28..=31).rev().find_map(|day| {
+        let first = format!("{month}-01").parse().ok()?;
+        Some((first, format!("{month}-{day}").parse().ok()?))
+    });
+    let whole_year = || {
+        let first = format!("{year}-01-01").parse().ok()?;
+        Some((first, format!("{year}-12-31").parse().ok()?))
+    };
+    whole_month
+        .or_else(whole_year)
+        .ok_or_else(crate::import_match::unreadable_date)
 }
 
 /// A leg's target as a comparable key.
@@ -840,6 +897,14 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an imported line that pays `rule_id` writes to it, and the date it pays, the oldest
+    /// unpaid one. The review showed the line's category, the item's or another one (N-531), so it
+    /// isn't compared with the template.
+    pub(crate) fn pay_item(&self, rule_id: &str) -> Result<(RuleWrite, String), ApiError> {
+        let rule = self.live_rule(rule_id, "recurringLink")?;
+        Ok((self.advance(&rule)?, rule.next.to_string()))
+    }
+
     /// What an expense that becomes a refund writes to the rule it paid: its next date moved
     /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
     /// Nothing either while another live entry is known to have paid that date. Among entries with
@@ -897,6 +962,98 @@ impl App {
             Some(row) if !row.deleted => ensure_template(&self.rule_of(row)?, new),
             _ => Ok(()),
         }
+    }
+
+    /// What an imported line may pay: every live expense or income at its next date, its oldest
+    /// unpaid one (DEC-523). A transfer follows the rules for transfers instead.
+    pub(crate) fn unpaid_items(&self) -> Result<Vec<UnpaidItem>, ApiError> {
+        self.live_rules()?
+            .into_iter()
+            .filter(|rule| rule.to_account_id().is_none())
+            .map(|rule| {
+                Ok(UnpaidItem {
+                    account_id: rule.account_id().to_owned(),
+                    is_income: rule.dest.account_id.is_some(),
+                    currency: currency_code(rule.currency())?,
+                    due: rule.next,
+                    window_days: rule.window(),
+                    expected: rule.expectation,
+                    text: format!("{} {}", rule.row.name, rule.row.description),
+                    rule_id: rule.row.id,
+                })
+            })
+            .collect()
+    }
+
+    /// Every live entry linked to a live rule, by id. A date that can't be read doesn't fail here:
+    /// it is enough to tell an old payment from one that may still be open.
+    pub(crate) fn paid_items(&self) -> Result<HashMap<String, Payment>, ApiError> {
+        let mut paid = HashMap::new();
+        for rule in self.live_rules()? {
+            for mut entry in self.store.entries_paying(&rule.row.id)? {
+                let dates = days_of(&entry.entry_date)?;
+                entry.entry_date = dates.1.to_string();
+                let mut is_item_readable = true;
+                if let Some(paid) = &mut entry.recurring_date {
+                    let (first, last) = days_of(paid)?;
+                    is_item_readable = first == last;
+                    *paid = last.to_string();
+                }
+                let payment = Payment {
+                    dates,
+                    item: PaidItem {
+                        occurrence_date: rule.paid_date(&entry)?,
+                        window_days: rule.window(),
+                    },
+                    is_item_readable,
+                };
+                paid.insert(entry.id, payment);
+            }
+        }
+        Ok(paid)
+    }
+
+    /// The live items of `ids`, by id.
+    pub(crate) fn item_facts(
+        &self,
+        ids: &BTreeSet<&str>,
+    ) -> Result<HashMap<String, ItemFacts>, ApiError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut out = HashMap::new();
+        for row in self.store.recurring_rules()? {
+            if !ids.contains(row.id.as_str()) {
+                continue;
+            }
+            let rule = self.rule_of(row)?;
+            // With nobody to pay, what it says of a split isn't one.
+            let payer = match rule.shares.is_empty() {
+                true => None,
+                false => self.payer_of_account(rule.account_id())?,
+            };
+            let split = match payer {
+                Some(payer) => Some(posting_split(Some(&payer), rule.weights()?)?),
+                None => None,
+            };
+            let is_income = rule.source.account_id.is_none();
+            let amount = match rule.expectation {
+                Some(Expectation::Exact(minor)) => Some(Money::new(
+                    if is_income { minor } else { -minor },
+                    currency_code(rule.currency())?,
+                )),
+                _ => None,
+            };
+            let facts = ItemFacts {
+                name: rule.row.name.clone(),
+                account_id: rule.account_id().to_owned(),
+                category_id: rule.category_id().map(str::to_owned),
+                amount,
+                split,
+            };
+            out.insert(rule.row.id, facts);
+        }
+        Ok(out)
     }
 
     fn live_rules(&self) -> Result<Vec<Rule>, ApiError> {
@@ -975,12 +1132,11 @@ impl App {
     /// Change-log visibility of a rule: private when its template touches a private account.
     fn legs_visibility(&self, legs: &[TemplateLegRow]) -> Result<Visibility, ApiError> {
         for l in legs {
-            if let Some(a) = &l.account_id {
-                if let Some(a) = self.store.account(a)? {
-                    if a.log_visibility() == Visibility::Private {
-                        return Ok(Visibility::Private);
-                    }
-                }
+            if let Some(a) = &l.account_id
+                && let Some(a) = self.store.account(a)?
+                && a.log_visibility() == Visibility::Private
+            {
+                return Ok(Visibility::Private);
             }
         }
         Ok(Visibility::Household)

@@ -24,7 +24,9 @@ pub(crate) fn command<T>(
     name: &'static str,
     run: impl FnOnce() -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
-    let span = tracing::info_span!("command", command = name);
+    // A command that writes rows records how many (`rows`, M9 E1); others leave it empty,
+    // and an empty field is not printed.
+    let span = tracing::info_span!("command", command = name, rows = tracing::field::Empty);
     let _entered = span.enter();
     let started = Instant::now();
     let out = run();
@@ -127,6 +129,14 @@ pub(crate) fn field_error(
     message: impl std::fmt::Display,
 ) -> ApiError {
     ApiError::new(code, message.to_string()).with_field(field, format!("errors.field.{reason}"))
+}
+
+/// Says which field named what isn't there; any other error stays as it is.
+pub(crate) fn not_found_on(field: &'static str) -> impl Fn(ApiError) -> ApiError {
+    move |e| match e.code {
+        ErrorCode::NotFound => e.with_field(field, "errors.field.notFound"),
+        _ => e,
+    }
 }
 
 /// Ids are UUIDs; anything else is refused before it reaches SQL.

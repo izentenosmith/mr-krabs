@@ -24,7 +24,7 @@ use crate::shares::{
 };
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
-    posting_row, stored_leg,
+    posting_row, stored_leg, wire,
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -61,6 +61,37 @@ pub(crate) struct PreparedTx {
     vis: Visibility,
     link: Option<RuleWrite>,
     part: HouseholdPart,
+}
+
+impl PreparedTx {
+    /// As an import brings it: its bank confirms the leg on `account_id`, or not yet.
+    pub(crate) fn imported(
+        mut self,
+        batch_id: &str,
+        account_id: &str,
+        status: api::LegStatus,
+    ) -> Self {
+        self.row.import_batch_id = Some(batch_id.to_owned());
+        for leg in &mut self.legs {
+            if leg.account_id.as_deref() == Some(account_id) {
+                leg.status = Some(wire(status));
+            }
+        }
+        self
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.row.id
+    }
+
+    pub(crate) fn visibility(&self) -> Visibility {
+        self.vis
+    }
+
+    pub(crate) fn accounts(&self) -> Vec<String> {
+        let accounts = self.legs.iter().filter_map(|l| l.account_id.clone());
+        accounts.collect()
+    }
 }
 
 impl App {
@@ -126,6 +157,7 @@ impl App {
                 .map(|date| date.to_string()),
             payer_member_id: part.payer.clone(),
             attributed_member_id: part.attributed.clone(),
+            import_batch_id: None,
             deleted: false,
         };
         self.prepare_tx(Some(input), row, &c.entry, link, part)
@@ -136,60 +168,64 @@ impl App {
     }
 
     pub fn tx_list(&self, query: TxQuery) -> Result<Page<TxRowDto>, ApiError> {
-        command("tx_list", || {
-            let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
-            let Some(filter) = self.list_filter(&query, limit)? else {
-                return Ok(Page {
-                    items: Vec::new(),
-                    next_cursor: None,
-                });
-            };
-            let mut entries = self.store.entry_page(&filter)?;
-            let next_cursor = (entries.len() > limit as usize).then(|| {
-                entries.truncate(limit as usize);
-                entries
-                    .last()
-                    .map(|e| format!("{}{CURSOR_SEP}{}", e.entry_date, e.id))
-                    .unwrap_or_default()
+        command("tx_list", || self.list_page(&query))
+    }
+
+    /// One page of `tx_list`, outside its command span: the CSV export (M9 E1) reads every
+    /// page through here under its own.
+    pub(crate) fn list_page(&self, query: &TxQuery) -> Result<Page<TxRowDto>, ApiError> {
+        let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
+        let Some(filter) = self.list_filter(query, limit)? else {
+            return Ok(Page {
+                items: Vec::new(),
+                next_cursor: None,
             });
-            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
-            let installment: BTreeSet<&str> = entries
-                .iter()
-                .filter(|e| e.kind == INSTALLMENT_PURCHASE)
-                .map(|e| e.id.as_str())
-                .collect();
-            let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
-            // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
-            let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
-            for p in self
-                .store
-                .postings_of(&ids)?
-                .into_iter()
-                .filter(|p| !p.deleted)
-            {
-                if installment.contains(p.entry_id.as_str()) {
-                    rows.entry(p.entry_id.clone()).or_default().push(p);
-                } else {
-                    legs.entry(p.entry_id.clone())
-                        .or_default()
-                        .push(stored_leg(&p)?);
-                }
+        };
+        let mut entries = self.store.entry_page(&filter)?;
+        let next_cursor = (entries.len() > limit as usize).then(|| {
+            entries.truncate(limit as usize);
+            entries
+                .last()
+                .map(|e| format!("{}{CURSOR_SEP}{}", e.entry_date, e.id))
+                .unwrap_or_default()
+        });
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let installment: BTreeSet<&str> = entries
+            .iter()
+            .filter(|e| e.kind == INSTALLMENT_PURCHASE)
+            .map(|e| e.id.as_str())
+            .collect();
+        let mut legs: BTreeMap<String, Vec<StoredLeg>> = BTreeMap::new();
+        // An installment purchase's row reads its raw legs (3 of them, ADR-0013).
+        let mut rows: BTreeMap<String, Vec<PostingRow>> = BTreeMap::new();
+        for p in self
+            .store
+            .postings_of(&ids)?
+            .into_iter()
+            .filter(|p| !p.deleted)
+        {
+            if installment.contains(p.entry_id.as_str()) {
+                rows.entry(p.entry_id.clone()).or_default().push(p);
+            } else {
+                legs.entry(p.entry_id.clone())
+                    .or_default()
+                    .push(stored_leg(&p)?);
             }
-            let names = self.names_for(&ids)?;
-            let items = entries
-                .iter()
-                .map(|e| {
-                    if e.kind == INSTALLMENT_PURCHASE {
-                        let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                        let n = self.installment_count(&e.id)?;
-                        return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
-                    }
-                    let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
-                    tx_row(e, legs, query.account_id.as_deref(), &names)
-                })
-                .collect::<Result<_, _>>()?;
-            Ok(Page { items, next_cursor })
-        })
+        }
+        let names = self.names_for(&ids)?;
+        let items = entries
+            .iter()
+            .map(|e| {
+                if e.kind == INSTALLMENT_PURCHASE {
+                    let legs = rows.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+                    let n = self.installment_count(&e.id)?;
+                    return installment_row(e, legs, filter.category_ids.as_deref(), n, &names);
+                }
+                let legs = legs.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+                tx_row(e, legs, query.account_id.as_deref(), &names)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Page { items, next_cursor })
     }
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
@@ -487,6 +523,7 @@ impl App {
             // An FX exchange pays no recurring rule (R1: no link on its input).
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         let rows: Vec<PostingRow> = postings
             .iter()
@@ -897,12 +934,11 @@ impl App {
     /// account, otherwise household.
     pub(crate) fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
         for p in postings {
-            if let Leg::Account(id) = &p.leg {
-                if let Some(a) = self.store.account(id)? {
-                    if a.log_visibility() == Visibility::Private {
-                        return Ok(Visibility::Private);
-                    }
-                }
+            if let Leg::Account(id) = &p.leg
+                && let Some(a) = self.store.account(id)?
+                && a.log_visibility() == Visibility::Private
+            {
+                return Ok(Visibility::Private);
             }
         }
         Ok(Visibility::Household)
@@ -1284,7 +1320,7 @@ pub(crate) fn status_of(p: &PostingRow) -> Result<api::LegStatus, ApiError> {
 
 /// The row's money: `minor` signed as seen from its account; `display` per MASTER §2 (X-7):
 /// expense `−$45.990`, income `+$1.000`, transfer unsigned, opening balance by its sign.
-fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiError> {
+pub(crate) fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiError> {
     let unsigned = abs(amount)?.display_es_cl();
     let sign = match kind {
         TxKind::Expense => Some(MINUS),
@@ -1743,6 +1779,7 @@ mod tests {
             deleted: false,
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         let before = (
             count(&app, "journal_entry"),

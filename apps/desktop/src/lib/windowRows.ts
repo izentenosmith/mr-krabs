@@ -1,8 +1,28 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { defaultRangeExtractor, useWindowVirtualizer, type Range } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useWindowVirtualizer, type Range, type VirtualItem } from "@tanstack/react-virtual";
 
 /** Lists over 50 rows virtualize with the window (MASTER R3; recurring.md, cards.md "Scrolling"). */
 const VIRTUALIZE_AFTER = 50;
+
+/** The range to render, with the row of `list` that holds focus (marked `data-window-index`) kept in it. */
+export function withFocusedRow(range: Range, list: Element | null) {
+  const base = defaultRangeExtractor(range);
+  const active = document.activeElement;
+  const row = active && list?.contains(active) ? active.closest("[data-window-index]") : null;
+  const p = row ? Number(row.getAttribute("data-window-index")) : -1;
+  return p < 0 || p >= range.count || base.includes(p) ? base : [...base, p].sort((x, y) => x - y);
+}
+
+/** Rendered rows with the space each leaves before it, and the space after the last. */
+export function placedRows(rows: VirtualItem[], totalSize: number, scrollMargin: number) {
+  let end = scrollMargin;
+  const items = rows.map((v) => {
+    const item = { index: v.index, padBefore: v.start - end };
+    end = v.end;
+    return item;
+  });
+  return { items, padBottom: rows.length > 0 ? totalSize - (end - scrollMargin) : 0 };
+}
 
 /**
  * The rows of a fixed-height list that the window shows. Up to 50 rows: all of them. Past 50,
@@ -12,8 +32,11 @@ const VIRTUALIZE_AFTER = 50;
  * says whether it scrolled (only a virtualized list does).
  * A row marked `data-window-index={i}` that holds focus stays rendered while the window scrolls
  * away from it (cards.md "Scrolling"); `items` then has a gap before the rows after it.
+ * With `rowId`, `rowHeight` is only the first guess: each row passes `measureRow` as its `ref` and
+ * carries `data-window-index`, and the row with that id takes the height it has, wherever it moves.
+ * `rowId` keeps its identity while the rows stay the same.
  */
-export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: number) {
+export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: number, rowId?: (index: number) => string) {
   const virtual = count > VIRTUALIZE_AFTER;
   const ref = useRef<T>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -25,14 +48,7 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     observer?.observe(document.body);
     return () => observer?.disconnect();
   }, [virtual]);
-  // The focused row, read when the range is computed, is kept in it.
-  const rangeExtractor = useCallback((range: Range) => {
-    const base = defaultRangeExtractor(range);
-    const active = document.activeElement;
-    const row = active && ref.current?.contains(active) ? active.closest("[data-window-index]") : null;
-    const p = row ? Number(row.getAttribute("data-window-index")) : -1;
-    return p < 0 || p >= range.count || base.includes(p) ? base : [...base, p].sort((x, y) => x - y);
-  }, []);
+  const rangeExtractor = useCallback((range: Range) => withFocusedRow(range, ref.current), []);
   const virtualizer = useWindowVirtualizer({
     count,
     estimateSize: () => rowHeight,
@@ -40,7 +56,14 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     scrollMargin,
     rangeExtractor,
     enabled: virtual,
+    ...(rowId && {
+      getItemKey: rowId,
+      indexAttribute: "data-window-index",
+      // No layout yet: the guess, never a height of 0, which would render every row.
+      measureElement: (el: Element) => (el as HTMLElement).offsetHeight || rowHeight,
+    }),
   });
+  const measureRow = virtual && rowId ? virtualizer.measureElement : undefined;
   const scrollToIndex = useCallback(
     (index: number) => {
       if (!virtual || count === 0) return false;
@@ -49,24 +72,21 @@ export function useWindowRows<T extends HTMLElement>(count: number, rowHeight: n
     },
     [virtual, count, virtualizer],
   );
-  if (!virtual) {
+  const rows = virtualizer.getVirtualItems();
+  // On the render that starts virtualizing, the window isn't measured yet: a focused row stays.
+  const isStarting = virtual && rows.length === 0 && !!ref.current?.contains(document.activeElement);
+  if (!virtual || isStarting) {
     const indices = Array.from({ length: count }, (_, i) => i);
-    return { ref, scrollToIndex, indices, items: indices.map((index) => ({ index, padBefore: 0 })), padTop: 0, padBottom: 0 };
+    return { ref, scrollToIndex, measureRow, indices, items: indices.map((index) => ({ index, padBefore: 0 })), padTop: 0, padBottom: 0 };
   }
-  const virtualItems = virtualizer.getVirtualItems();
-  let end = scrollMargin;
-  const items = virtualItems.map((v) => {
-    const item = { index: v.index, padBefore: v.start - end };
-    end = v.end;
-    return item;
-  });
-  const last = virtualItems.at(-1);
+  const { items, padBottom } = placedRows(rows, virtualizer.getTotalSize(), scrollMargin);
   return {
     ref,
     scrollToIndex,
+    measureRow,
     indices: items.map((i) => i.index),
     items,
     padTop: items[0]?.padBefore ?? 0,
-    padBottom: last ? virtualizer.getTotalSize() - (last.end - scrollMargin) : 0,
+    padBottom,
   };
 }

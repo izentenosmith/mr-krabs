@@ -363,3 +363,29 @@ describe("M3 U3 — Transacciones: a settlement without a description (Q-4, K2 A
     expect(await rowOf(/Payment between members/)).toBeInTheDocument();
   });
 });
+
+describe("DEC-273 — Transacciones: a shared expense without a description (U3 F48, F50)", () => {
+  const cellText = (row: HTMLElement) => within(row).getAllByRole("cell")[1]!.textContent ?? "";
+
+  it("AC1 a shared row Rust sent with no description reads 'Gasto compartido' (en 'Shared expense'), before its shared mark", async () => {
+    const shared = txRow("sh1", "", { isShared: true, payerMemberId: "m-1", amount: money("−$30.000") });
+    api.tx.list.mockResolvedValue(txPage(shared, expenseRow));
+    renderApp("/transactions");
+    const row = await rowOf(/\$30\.000/);
+    expect(cellText(row)).toMatch(/^Gasto compartido/);
+
+    await act(async () => i18n.changeLanguage("en"));
+    await waitFor(() => expect(cellText(row)).toMatch(/^Shared expense/));
+  });
+
+  it("AC1 contrast (F50): a blank expense that is not shared and a blank ordinary transfer get no copy; a typed shared description shows as typed", async () => {
+    const blankExpense = txRow("bx1", "", { amount: money("−$11.111") });
+    const blankTransfer = { ...plainTransfer, id: "tr3", description: "", amount: money("$22.222") } as TxRowDto;
+    const typed = txRow("sh2", "Cena Prueba", { isShared: true, amount: money("−$33.333") });
+    api.tx.list.mockResolvedValue(txPage(blankExpense, blankTransfer, typed));
+    renderApp("/transactions");
+    expect(cellText(await rowOf(/\$11\.111/))).toBe("");
+    expect(cellText(await rowOf(/\$22\.222/))).toBe("");
+    expect(cellText(await rowOf(/\$33\.333/))).toMatch(/^Cena Prueba/);
+  });
+});

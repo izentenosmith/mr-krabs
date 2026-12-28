@@ -34,6 +34,7 @@ use mr_krabs_core::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
 };
+use mr_krabs_core::api::{TxExportCsvDto, TxExportCsvInput};
 use mr_krabs_core::{ApiError, App, HealthDto, ImportControl, MoneyDto, MoneyInput};
 use tauri::{Emitter, Manager, State};
 
@@ -419,6 +420,16 @@ fn reimbursement_create(
     with_core_mut(&core, |app| app.reimbursement_create(input))
 }
 
+/// Off the main thread, and the core lock is released before the file is written: the file
+/// may go to a slow volume (M9 E1 F7, F19).
+#[tauri::command(async)]
+fn tx_export_csv(
+    core: State<'_, Core>,
+    input: TxExportCsvInput,
+) -> Result<TxExportCsvDto, ApiError> {
+    App::tx_export_csv_shared(&core, input)
+}
+
 // M9 (REQ-903–905): async, so the ~1 s of scrypt runs off the main thread. The folder and the
 // file come from the dialog; core treats them as untrusted and never logs them.
 #[tauri::command(async)]
@@ -773,6 +784,7 @@ pub fn run() {
             settle_up_summary,
             settlement_create,
             reimbursement_create,
+            tx_export_csv,
             backup_create,
             backup_restore,
             import_detect,

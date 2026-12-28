@@ -296,6 +296,15 @@ impl App {
         Ok((domain, new))
     }
 
+    /// The recorded friend that a typed name means.
+    pub(crate) fn participant_named(&self, name: &str) -> Result<Option<String>, ApiError> {
+        let key = participant_key(name.trim());
+        let mut stored = self.store.participants()?.into_iter();
+        Ok(stored
+            .find(|p| participant_key(&p.name) == key)
+            .map(|p| p.id))
+    }
+
     /// A recurring rule's weights (DEC-202 Q8): the split `input` makes of 10 000 basis points
     /// when the rule is paid from `account`, checked by the rules a shared expense is checked
     /// with and refused with the same keys; friends typed by name resolve as for an expense
@@ -381,6 +390,7 @@ impl App {
                     is_archived: false,
                     sort_order: 0,
                     system_role: Some(RECEIVABLE.to_owned()),
+                    usual_split_json: None,
                 },
                 write: true,
             },

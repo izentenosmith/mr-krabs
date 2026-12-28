@@ -5,13 +5,13 @@ use crate::catalogue::file_name;
 use crate::compound;
 use crate::layout::*;
 use crate::layouts::{
-    ACCOUNT, ACCOUNT_CARGO_ABONO, ACCOUNT_DOLLARS_XLSX, ACCOUNT_WINDOWS_1252, ACCOUNT_XLSX, CARD,
-    CARD_DOLLARS, CARD_XLSX,
+    ACCOUNT, ACCOUNT_CARGO_ABONO, ACCOUNT_DOLLARS_XLS, ACCOUNT_DOLLARS_XLSX, ACCOUNT_WINDOWS_1252,
+    ACCOUNT_XLS, ACCOUNT_XLSX, CARD, CARD_DOLLARS, CARD_SECTIONS_XLS, CARD_XLS, CARD_XLSX,
 };
 use crate::sized;
 use crate::statement::{Table, Value};
 use crate::xlsx::{self, FIRST_SHEET, Part};
-use crate::{Content, Expected, Fixture, Layout, Movement, Refusal, RowIssue, csv, movements};
+use crate::{Content, Expected, Fixture, Layout, Movement, Refusal, RowIssue, csv, movements, xls};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -19,8 +19,12 @@ pub(crate) fn accepted(seed: u64) -> Vec<Fixture> {
     vec![
         bad_card_rows(seed),
         bad_cargo_abono_rows(seed),
-        bad_xlsx_rows(seed),
-        formulas(seed),
+        bad_spreadsheet_rows(seed, "bad-rows-xlsx", &CARD_XLSX),
+        bad_spreadsheet_rows(seed, "bad-rows-xls", &CARD_XLS),
+        formulas(seed, "formulas-xlsx", &ACCOUNT_XLSX),
+        formulas(seed, "formulas-xls", &ACCOUNT_XLS),
+        no_results(seed, "no-results-xlsx", &CARD_XLSX),
+        no_results(seed, "no-results-xls", &CARD_XLS),
         external_link(seed),
         text_like_formulas(seed, "formula-text-csv", &ACCOUNT),
         text_like_formulas(seed, "formula-text-xlsx", &ACCOUNT_XLSX),
@@ -31,12 +35,16 @@ pub(crate) fn accepted(seed: u64) -> Vec<Fixture> {
             &ACCOUNT_DOLLARS_XLSX,
             &DOLLARS,
         ),
+        decimals(seed, "decimals-pesos-xls", &ACCOUNT_XLS, &PESOS),
+        decimals(seed, "decimals-dollars-xls", &ACCOUNT_DOLLARS_XLS, &DOLLARS),
         too_many_decimals(seed),
         last_date_unreadable(seed),
         long_text(seed),
+        long_texts_xls(seed),
         mixed_encoding(seed),
         rows_500(seed, "rows-500-csv", &ACCOUNT),
         rows_500(seed, "rows-500-xlsx", &ACCOUNT_XLSX),
+        rows_500(seed, "rows-500-xls", &ACCOUNT_XLS),
     ]
 }
 
@@ -126,8 +134,11 @@ fn bad_cargo_abono_rows(seed: u64) -> Fixture {
     )
 }
 
-fn bad_xlsx_rows(seed: u64) -> Fixture {
-    let layout = &CARD_XLSX;
+fn bad_spreadsheet_rows(
+    seed: u64,
+    name: &'static str,
+    layout: &'static StatementLayout,
+) -> Fixture {
     let mut table = Table::new(layout, &eight(seed, layout));
     spoil_date(&mut table, 1, layout, text("ayer"));
     spoil_amount(&mut table, 3, layout, text("s/i"));
@@ -138,15 +149,14 @@ fn bad_xlsx_rows(seed: u64) -> Fixture {
     };
     spoil_amount(&mut table, 5, layout, no_result);
     Fixture::statement(
-        "bad-rows-xlsx",
+        name,
         "Card with a date and an amount that are words, and a formula with no saved result",
         layout,
         &table,
     )
 }
 
-fn formulas(seed: u64) -> Fixture {
-    let layout = &ACCOUNT_XLSX;
+fn formulas(seed: u64, name: &'static str, layout: &'static StatementLayout) -> Fixture {
     let movements = eight(seed, layout);
     let mut table = Table::new(layout, &movements);
     for (row, movement) in movements.iter().enumerate().step_by(2) {
@@ -165,8 +175,34 @@ fn formulas(seed: u64) -> Fixture {
         );
     }
     Fixture::statement(
-        "formulas-xlsx",
+        name,
         "Account whose amounts are formulas with their saved result, every other row",
+        layout,
+        &table,
+    )
+}
+
+/// Rows 1, 3 and 5: a date, a description and a cuota that are formulas nobody calculated.
+fn no_results(seed: u64, name: &'static str, layout: &'static StatementLayout) -> Fixture {
+    let mut table = Table::new(layout, &eight(seed, layout));
+    for (row, holds) in [(1, Holds::Date), (3, Holds::Text), (5, Holds::Installment)] {
+        let formula = "A1&A2".into();
+        let value = Value::Formula {
+            formula,
+            saved: None,
+        };
+        set(&mut table, layout, row, holds, value);
+        let expected = &mut table.rows[row];
+        expected.issues.push(RowIssue::FormulaNoResult);
+        match holds {
+            Holds::Date => expected.date = None,
+            Holds::Text => expected.text = String::new(),
+            _ => expected.installment = None,
+        }
+    }
+    Fixture::statement(
+        name,
+        "Card with a date, a description and a cuota that are formulas with no saved result",
         layout,
         &table,
     )
@@ -284,8 +320,8 @@ fn last_date_unreadable(seed: u64) -> Fixture {
     spoil_date(&mut table, 7, layout, text("30/02/2026"));
     Fixture::statement(
         "last-date-unreadable-csv",
-        "Account whose last movement has an impossible date: it arrives skipped, like a closing \
-         line (DEC-519)",
+        "Account whose last movement has an impossible date: with its amount and its own \
+         balance, it is a bad row and not a closing line (DEC-545)",
         layout,
         &table,
     )
@@ -299,6 +335,22 @@ fn long_text(seed: u64) -> Fixture {
     Fixture::statement(
         "long-text-csv",
         "Account with one description of 100,000 characters",
+        layout,
+        &Table::new(layout, &movements),
+    )
+}
+
+/// The longest text an `.xls` can hold is 32,767 characters, over several records.
+fn long_texts_xls(seed: u64) -> Fixture {
+    let layout = &ACCOUNT_XLS;
+    let mut movements = eight(seed, layout);
+    let name = "TIENDA INVENTADA ";
+    movements[2].text = name.to_owned() + &"ñ".repeat(32_767 - name.len());
+    movements[4].text = name.to_owned() + &"€".repeat(20_000);
+    Fixture::statement(
+        "long-texts-xls",
+        "Account with two descriptions that go on over several records, in letters of one byte \
+         and of two",
         layout,
         &Table::new(layout, &movements),
     )
@@ -384,7 +436,7 @@ pub(crate) fn refused(seed: u64) -> Vec<Fixture> {
         ..fixture
     };
 
-    vec![
+    let mut all = vec![
         Fixture {
             layout: account,
             ..ready(
@@ -499,16 +551,190 @@ pub(crate) fn refused(seed: u64) -> Vec<Fixture> {
         ready(
             "old-excel-xls",
             "An old Excel container, empty inside",
-            OldExcel,
-            compound::write(&["Workbook"]),
+            Damaged,
+            compound::write(&[("Workbook", b"")]),
         ),
         ready(
             "password-xlsx",
             "The container Excel uses for a workbook with a password, empty inside",
             Password,
-            compound::write(&["EncryptionInfo", "EncryptedPackage"]),
+            compound::write(&[("EncryptionInfo", b""), ("EncryptedPackage", b"")]),
+        ),
+    ];
+    all.extend(refused_xls(seed));
+    all
+}
+
+/// The same in `.xls`, and what only an `.xls` can do. Also a small file of each kind that says
+/// one long text many times over.
+fn refused_xls(seed: u64) -> Vec<Fixture> {
+    use Refusal::*;
+
+    let fixture = |name, file_name: &str, purpose, reason, content| Fixture {
+        name,
+        file_name: file_name.into(),
+        purpose,
+        layout: Layout::None,
+        expected: Expected::Refused(reason),
+        content,
+    };
+    let ready = |name, purpose, reason, bytes| {
+        fixture(
+            name,
+            &file_name(name),
+            purpose,
+            reason,
+            Content::Ready(bytes),
+        )
+    };
+    let large = |name, purpose, reason, make| {
+        fixture(
+            name,
+            &file_name(name),
+            purpose,
+            reason,
+            Content::Large { seed, make },
+        )
+    };
+    let table = Table::new(&ACCOUNT_XLS, &eight(seed, &ACCOUNT_XLS));
+    let records = table.workbook(&ACCOUNT_XLS, &[]);
+    let in_container = |records: &[u8]| compound::write(&[("Workbook", records)]);
+    let whole = in_container(&records);
+    let spoiled = |change: &dyn Fn(&mut [u8])| {
+        let mut file = whole.clone();
+        change(&mut file);
+        file
+    };
+    let sheet_outside = {
+        let mut records = records.clone();
+        let at = xls::find(&records, xls::SHEET);
+        records[at..at + 4].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes());
+        in_container(&records)
+    };
+    let with_password = {
+        let mut password = Vec::new();
+        // RC4 encryption, version 1.1, then a salt and its check, all zeros.
+        password.extend([1, 0, 1, 0, 1, 0]);
+        password.resize(54, 0);
+        let mut extra = Vec::new();
+        xls::push(&mut extra, xls::PASSWORD, &password);
+        in_container(&table.workbook(&ACCOUNT_XLS, &extra))
+    };
+    let false_merge = {
+        let layout = &CARD_SECTIONS_XLS;
+        let mut records = Table::new(layout, &eight(seed, layout)).workbook(layout, &[]);
+        let sheet = xls::find(&records, xls::SHEET);
+        let start = u32::from_le_bytes(records[sheet..sheet + 4].try_into().expect("4 bytes"));
+        let start = usize::try_from(start).expect("a place");
+        let at = start + xls::find(&records[start..], xls::MERGED);
+        records[at..at + 2].copy_from_slice(&5_000u16.to_le_bytes());
+        in_container(&records)
+    };
+    let page = "<html><body><table><tr><td>Fecha</td><td>Monto</td></tr>\
+                <tr><td>01/11/2026</td><td>-5.990</td></tr></table></body></html>";
+    let normal = Table::new(&ACCOUNT_XLSX, &eight(seed, &ACCOUNT_XLSX));
+
+    vec![
+        ready(
+            "password-xls",
+            "An .xls that says its records are encrypted",
+            Password,
+            with_password,
+        ),
+        ready(
+            "truncated-xls",
+            "An .xls cut at two thirds, as a download that stopped",
+            Damaged,
+            whole[..whole.len() * 2 / 3].to_vec(),
+        ),
+        ready(
+            "sector-loop-xls",
+            "An .xls whose sectors lead back to the first one, without end",
+            Damaged,
+            spoiled(&compound::spoil::loop_sectors),
+        ),
+        ready(
+            "false-size-xls",
+            "An .xls of a few KB that says it holds 2 GB",
+            Damaged,
+            spoiled(&|file| compound::spoil::declare_size(file, 0x7FFF_FFFF)),
+        ),
+        ready(
+            "sheet-outside-xls",
+            "An .xls whose sheet starts after the end of the file",
+            Damaged,
+            sheet_outside,
+        ),
+        ready(
+            "false-merge-xls",
+            "An .xls that lists 5,000 merged areas and holds eight",
+            Damaged,
+            false_merge,
+        ),
+        fixture(
+            "text-named-xls",
+            "cartola.xls",
+            "A CSV with the name of an .xls",
+            TypeMismatch,
+            Content::Ready(csv_bytes(seed)),
+        ),
+        fixture(
+            "page-named-xls",
+            "pagina.xls",
+            "A web page with the name of an .xls, as some sites download their tables",
+            TypeMismatch,
+            Content::Ready(page.into()),
+        ),
+        fixture(
+            "xlsx-named-xls",
+            "planilla.xls",
+            "An XLSX with the name of an .xls",
+            TypeMismatch,
+            Content::Ready(normal.write(&ACCOUNT_XLSX)),
+        ),
+        fixture(
+            "xls-named-xlsx",
+            "planilla.xlsx",
+            "An .xls with the name of an XLSX",
+            TypeMismatch,
+            Content::Ready(whole.clone()),
+        ),
+        fixture(
+            "xls-named-csv",
+            "cartola-xls.csv",
+            "An .xls with the name of a CSV",
+            TypeMismatch,
+            Content::Ready(whole.clone()),
+        ),
+        large(
+            "repeated-text-xls",
+            "Under 1 MB: 4,000 movements that share one text of 32,000 characters, 128 MB in all",
+            UnpacksTooLarge,
+            |seed| repeated_text(seed, &ACCOUNT_XLS),
+        ),
+        large(
+            "repeated-text-xlsx",
+            "Under 1 MB: 4,000 movements that share one text of 32,000 characters, 128 MB in all",
+            UnpacksTooLarge,
+            |seed| repeated_text(seed, &ACCOUNT_XLSX),
         ),
     ]
+}
+
+fn repeated_text(seed: u64, layout: &StatementLayout) -> Vec<u8> {
+    let mut table = Table::new(layout, &movements(seed, 4_000, layout.currency));
+    for row in 0..4_000 {
+        // 16 characters.
+        let text = "TIENDA FICTICIA ";
+        set(
+            &mut table,
+            layout,
+            row,
+            Holds::Text,
+            Value::Repeated { text, times: 2_000 },
+        );
+    }
+    table.write(layout)
 }
 
 fn csv_bytes(seed: u64) -> Vec<u8> {

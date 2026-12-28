@@ -177,6 +177,8 @@ async fn shutdown_signal() {
 }
 
 #[cfg(test)]
+mod acceptance_e1;
+#[cfg(test)]
 mod backup_acceptance;
 #[cfg(test)]
 mod journey;

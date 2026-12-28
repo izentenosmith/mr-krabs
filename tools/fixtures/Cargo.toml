@@ -3,20 +3,23 @@ name = "mrk-fixtures"
 description = "Synthetic bank statements and household workbook, for development and tests only"
 version.workspace = true
 edition.workspace = true
-# Its own: calamine and zip need it, and this crate never ships (N-517).
-rust-version = "1.89"
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
 
 [dependencies]
+aes.workspace = true
+cbc.workspace = true
 crc32fast.workspace = true
 jiff.workspace = true
 miniz_oxide.workspace = true
 mrk-money.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 calamine.workspace = true
+cfb.workspace = true
 insta.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true

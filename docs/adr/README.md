@@ -20,5 +20,6 @@
 | [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Accepted (DEC-202, DEC-219) |
 | [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Proposed (DEC-902, DEC-903, DEC-907) |
 | [0018](0018-release-signing.md) | Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater | Proposed (DEC-901, DEC-902, DEC-904, DEC-916) |
+| [0019](0019-own-pdf-reader.md) | Bank PDFs are read by a small reader of our own | Accepted (DEC-548, DEC-549, DEC-550); amended (DEC-559) |
 
 Template: Context → Decision → Consequences.

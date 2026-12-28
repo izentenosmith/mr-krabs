@@ -29,7 +29,12 @@ read, so it has to be useless without a secret the owner holds.
   1. read the header;
   2. decrypt into a temp file in the data dir;
   3. check, in order: SQLite magic, `user_version` ≤ the latest, header agreement,
-     `integrity_check`, `foreign_key_check`;
+     `integrity_check`, `foreign_key_check`, no triggers or views, and (DEC-925, M9 B2) a
+     schema that is exactly what the first `user_version` migrations build: the same tables and
+     indexes with the same normalized definitions, so the same columns, types and constraints.
+     SQLite's own tables count too: the app never runs ANALYZE, so `sqlite_stat*` is refused
+     (N-904). `integrity_check` validates rows only against the copy's own constraints, so this
+     is what makes them the app's;
   4. migrate the copy forward;
   5. then copy the live database to `mrkrabs.pre-restore-<UTC timestamp with ms>Z.sqlite`
      (newest 3 kept), close it, remove its `-wal`/`-shm`, rename the copy over it atomically,
@@ -38,7 +43,8 @@ read, so it has to be useless without a secret the owner holds.
   Every refusal happens before the rename, and the live file stays byte-identical.
 - **Error codes:**
   - `BACKUP_INVALID`: no magic or an unreadable header; a decrypted payload that is not SQLite or
-    fails a check; a header that disagrees with its database; a migration that fails.
+    fails a check (a schema that is not the app's included); a header that disagrees with its
+    database; a migration that fails.
   - `BACKUP_TOO_NEW`: `format` > 1, or a newer schema in the header or in the database.
   - `BACKUP_PASSPHRASE`: a valid header that does not decrypt. A wrong passphrase, a truncated
     stream and a tampered one are indistinguishable by design.

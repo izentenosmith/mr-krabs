@@ -363,14 +363,25 @@ fn strip_currency_marker(s: &str, currency: Currency) -> &str {
         .unwrap_or(s)
 }
 
-/// Formats minor units in Chilean style: `$1.234.567`, `-US$12,50`, `UF 1.234,5678`.
-pub fn format_es_cl(minor: i64, minor_units: u8, symbol: &str) -> String {
+/// `minor` split for display: its sign, the integer digits, and the fraction padded to
+/// `minor_units` digits (`None` for a currency without minor units).
+fn digits(minor: i64, minor_units: u8) -> (&'static str, String, Option<String>) {
     let abs = minor.unsigned_abs();
     let divisor = 10u64.pow(u32::from(minor_units));
-    let int_part = abs / divisor;
-    let frac_part = abs % divisor;
+    let sign = if minor < 0 { "-" } else { "" };
+    let frac = (minor_units > 0).then(|| {
+        format!(
+            "{:0width$}",
+            abs % divisor,
+            width = usize::from(minor_units)
+        )
+    });
+    (sign, (abs / divisor).to_string(), frac)
+}
 
-    let raw = int_part.to_string();
+/// Formats minor units in Chilean style: `$1.234.567`, `-US$12,50`, `UF 1.234,5678`.
+pub fn format_es_cl(minor: i64, minor_units: u8, symbol: &str) -> String {
+    let (sign, raw, frac) = digits(minor, minor_units);
     let mut grouped = String::with_capacity(raw.len() + raw.len() / 3);
     for (i, ch) in raw.chars().enumerate() {
         if i > 0 && (raw.len() - i) % 3 == 0 {
@@ -378,15 +389,20 @@ pub fn format_es_cl(minor: i64, minor_units: u8, symbol: &str) -> String {
         }
         grouped.push(ch);
     }
+    match frac {
+        Some(frac) => format!("{sign}{symbol}{grouped},{frac}"),
+        None => format!("{sign}{symbol}{grouped}"),
+    }
+}
 
-    let sign = if minor < 0 { "-" } else { "" };
-    if minor_units == 0 {
-        format!("{sign}{symbol}{grouped}")
-    } else {
-        format!(
-            "{sign}{symbol}{grouped},{frac_part:0width$}",
-            width = usize::from(minor_units)
-        )
+/// Minor units as a spreadsheet reads them in es-CL (M9/DEC-902 Q5): the sign, the integer
+/// digits with no grouping, then a decimal comma and the zero-padded fraction when the
+/// currency has minor units: `-45990`, `-12,50`, `1234,5678`. No currency symbol.
+pub fn format_plain_es_cl(minor: i64, minor_units: u8) -> String {
+    let (sign, int, frac) = digits(minor, minor_units);
+    match frac {
+        Some(frac) => format!("{sign}{int},{frac}"),
+        None => format!("{sign}{int}"),
     }
 }
 
@@ -628,6 +644,31 @@ mod tests {
 }
 
 #[cfg(test)]
+mod plain {
+    use super::*;
+
+    /// M9/DEC-902 Q5: signed, decimal comma, no thousands separator, no symbol.
+    #[test]
+    fn plain_es_cl_has_a_decimal_comma_and_no_grouping_or_symbol() {
+        assert_eq!(format_plain_es_cl(-45_990, 0), "-45990");
+        assert_eq!(format_plain_es_cl(-1_250, 2), "-12,50");
+        assert_eq!(format_plain_es_cl(12_345_678, 4), "1234,5678");
+        assert_eq!(format_plain_es_cl(5, 2), "0,05");
+        assert_eq!(format_plain_es_cl(-5, 4), "-0,0005");
+        assert_eq!(format_plain_es_cl(0, 0), "0");
+        assert_eq!(format_plain_es_cl(0, 2), "0,00");
+    }
+
+    /// The extremes format without overflow (`i64::MIN` has no positive twin).
+    #[test]
+    fn plain_es_cl_formats_the_i64_extremes() {
+        assert_eq!(format_plain_es_cl(i64::MIN, 0), "-9223372036854775808");
+        assert_eq!(format_plain_es_cl(i64::MAX, 4), "922337203685477,5807");
+        assert_eq!(format_plain_es_cl(i64::MIN, 2), "-92233720368547758,08");
+    }
+}
+
+#[cfg(test)]
 mod properties {
     use super::*;
     use proptest::prelude::*;
@@ -669,6 +710,18 @@ mod properties {
             currency in prop::sample::select(Currency::BUILT_IN.to_vec()),
         ) {
             let s = format_es_cl(minor, currency.minor_units, currency.symbol);
+            prop_assert_eq!(parse_es_cl(&s, currency), Ok(minor), "{}", s);
+        }
+
+        /// M9/DEC-902 Q5: the CSV's plain amount parses back to the same minor units for
+        /// every built-in currency, across the whole `i64` range.
+        #[test]
+        fn plain_round_trips_for_every_built_in_currency(
+            minor in any::<i64>(),
+            currency in prop::sample::select(Currency::BUILT_IN.to_vec()),
+        ) {
+            let s = format_plain_es_cl(minor, currency.minor_units);
+            prop_assert!(!s.contains('.'), "{}", s);
             prop_assert_eq!(parse_es_cl(&s, currency), Ok(minor), "{}", s);
         }
 
