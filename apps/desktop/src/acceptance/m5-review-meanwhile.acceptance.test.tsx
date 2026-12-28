@@ -353,3 +353,17 @@ describe("Another import starts with the review open", () => {
     await waitFor(() => expect(api.import.resolveCategory).toHaveBeenCalledWith(expect.objectContaining({ name: "Taxi", target: { type: "category", categoryId: "c-new" } })));
   });
 });
+
+describe("C9, C23: its own Commit, and back", () => {
+  it.each([["recorded", "committed"], ["undone since", "reverted"]] as const)("back to a review just recorded leads to Importar: %s", async (_, status) => {
+    load(two);
+    const app = await openTable();
+    await press("Importar 2 en Visa Hogar");
+    await title("Importar");
+    db.batches = db.batches.map((b) => ({ ...b, status }));
+    app.back();
+    expect(await screen.findByText("Esa revisión ya no existe.")).toBeInTheDocument();
+    await title("Importar");
+    expect(app.at()).toBe("/import");
+  });
+});

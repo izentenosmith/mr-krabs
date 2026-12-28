@@ -37,7 +37,9 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const hasEnded = useRef(false);
   useEffect(watch, [watch]);
 
-  const isOurs = committed === batchId;
+  /** Already recorded as the page opened: the user came back to it. */
+  const [wasRecorded] = useState(committed === batchId);
+  const isOurs = committed === batchId && !wasRecorded;
   // Discarded, committed or undone, here or in another window, or an address no review can have. The last copy stays after a
   // refused refetch. While this window records it, the end is for Commit to tell.
   const isRefused = review.isError && (ApiError.from(review.error).code === "NOT_FOUND" || (!batch && ApiError.from(review.error).code === "VALIDATION"));
