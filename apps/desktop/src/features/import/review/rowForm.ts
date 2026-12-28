@@ -181,7 +181,9 @@ export function patchOf(row: ImportRowDto, form: RowForm): ImportRowPatch {
   const choice = choiceOf(row, form);
   const patch: ImportRowPatch = {};
   if (choice && JSON.stringify(choice) !== JSON.stringify(choiceOf(row, before))) patch.choice = choice;
-  if (shown.includes("categoryId") && form.categoryId !== categoryGiven(row, answerIn(row, form))) patch.categoryId = form.categoryId;
+  // Rust works the category out again for a row that takes one from now on: what the user saw goes with it.
+  const isWorkedOut = patch.choice !== undefined && row.decision !== "pending" && !WITH_CATEGORY.includes(row.decision);
+  if (shown.includes("categoryId") && (isWorkedOut || form.categoryId !== categoryGiven(row, answerIn(row, form)))) patch.categoryId = form.categoryId;
   for (const field of ["description", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
     if (shown.includes(field) && form[field] !== before[field]) patch[field] = form[field];
   if (shown.includes("status") && form.status !== before.status) patch.status = form.status;

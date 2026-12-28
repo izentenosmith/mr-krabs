@@ -714,3 +714,14 @@ describe("C14, C15: what was archived or taken meanwhile, and what each answer s
     await focused(() => screen.getByText("DOS").closest<HTMLElement>('[role="row"]')!);
   });
 });
+
+it("C14: the category on screen goes with the choice of a row that had none to record", async () => {
+  // Rust works it out again for such a row, and a rule may have changed since.
+  load([doubtful(9, "FARMACIA", { decision: "merge", pendingReason: null, matchedEntryId: "e-1", categoryId: "c-food", categorySource: "rule", ruleId: "r-1" })]);
+  await openTable();
+  const d = await openRow("FARMACIA");
+  choose(d, "Crear un movimiento nuevo");
+  save(d);
+  await saved();
+  expect(patch().patch).toEqual({ choice: { type: "create" }, categoryId: "c-food" });
+});
