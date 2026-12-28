@@ -686,7 +686,7 @@ sidebar's adds the Conflictos item and a balance-only row.
   content. The word is never cut: the widest, "Sincronizando", measures 107px, and an ellipsis after it wouldn't fit (116px).
 - It opens a `Popover` (288px, above the button): "Mac de {nombre}" (`text-sm font-medium`), the state's sentence or the problem's text, the last sync (or that the first one isn't finished, as in Ajustes), "Sincronizar ahora" (`outline`, small; it works as in Ajustes, and it is missing in the same cases) and the
   link "Ver en Ajustes", which goes to the card. When nothing is found it says only "No se encontró el Mac de {nombre}."; the list of what to check is in Ajustes. Problems are solved there: no pairing or unpairing starts from the popover.
-- **Pair again, this Mac:** the popover's title is "Otro Mac", with no name. The copy may be of {nombre}'s own data (`pages/vincular.md`, 4b), and then the name would be the wrong one.
+- **Pair again, this Mac** *(proposed)*: the popover's title is "Otro Mac", with no name. The copy may be of {nombre}'s own data (`pages/vincular.md`, 4b), and then the name would be the wrong one.
 - **No number in the row:** how much is left shows only in a first sync, on its own screen (`pages/vincular.md`).
 - A change of state is announced (`role="status"`) only when it becomes "Revisar", or as the answer to "Sincronizar ahora". Syncing goes on in silence, with no toast.
 - A state shorter than a second isn't drawn, so the word doesn't flicker with every change that is sent.

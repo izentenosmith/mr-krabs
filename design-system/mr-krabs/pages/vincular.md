@@ -189,8 +189,8 @@ An earlier copy can also hold whole accounts of the partner's: then the texts an
 
 - The versions differ: which of the two to update. Each Mac says it from its side.
 - One of the Macs couldn't save its pairing key: each says which one. The remedy is open, as in MASTER §5.6's last problem.
-- This same household, but this Mac's member is one the first Mac doesn't know. It happens when the first Mac restored a backup from before the partner was added, and step 1 added them again. Pairing would leave three members or replace the wrong data, so it is
-  refused, and the first Mac says the way out.
+- *(proposed)* This same household, but the two Macs together would have more than two members. It happens when a backup from before the partner was added is restored and the partner is added again, on either Mac. Pairing would leave the partner twice, so it is
+  refused, with the same text on both Macs: the app can't tell which one was restored. A copy that only lacks the partner is fine: that is c.
 
 **Other endings of this step,** back on "Buscar y escribir el código" with a form-level message: cancelled on the first Mac, or the connection was lost (both need another code). If it is lost just as this Mac confirms, it can't know whether the first one heard: the
 message says to unpair there if it shows as paired.
@@ -299,8 +299,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | pairing, update there | El otro Mac tiene una versión anterior de Mr Krabs. Actualízalo allá y vincula de nuevo. | The other Mac has an earlier version of Mr Krabs. Update it there and pair again. |
 | key not saved, this Mac *(proposed)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
 | key not saved, the other Mac *(proposed)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
-| other members, new Mac *(proposed)* | Este Mac ya tiene «{hogar}», pero con otros miembros, así que no se vinculó nada. El otro Mac dice qué hacer. | This Mac already has “{household}”, but with other members, so nothing was paired. The other Mac says what to do. |
-| other members, first Mac *(proposed)* | El otro Mac ya tiene este hogar, pero con otros miembros, así que no se vinculó nada. Restaura aquí el respaldo de nuevo y, sin agregar a nadie, elige «Escribir un código…» con un código del otro Mac. | The other Mac already has this household, but with other members, so nothing was paired. Restore the backup here again and, without adding anyone, choose “Type a code…” with a code from the other Mac. |
+| other members *(proposed)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restáuralo de nuevo y, sin agregar a nadie, elige «Escribir un código…» con un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore it again and, without adding anyone, choose “Type a code…” with a code from the other one. |
 | first sync title | Copiando «{hogar}» a este Mac | Copying “{household}” to this Mac |
 | first sync left one / other | Queda {n} dato / Quedan {n} datos | {n} item left / {n} items left |
 | first sync connecting / ending | Conectando… / Terminando… | Connecting… / Finishing… |
@@ -366,5 +365,5 @@ Not for the reader of the screens: what each slice has to make true for the text
 | M7, C2 | **the first Mac removes nothing until the new Mac's first sync has finished and it can no longer cancel** (X-807, M7/N-710), even for an account already confirmed. Then C2 calls M7's function for that peer; it is safe to call twice |
 | C2, N4 | the new Mac first saves for good that it stays, and only then sends "first sync finished"; it repeats it at every connection until the first Mac confirms it. A Mac that keeps its data (4c) sends it too, once it has what it lacked |
 | C2, N4 | **in 4c the new Mac may remove too** (an earlier copy with the partner's accounts whole), so the first Mac sends it the same signal once it has received what it lacked. Without it nothing is ever removed there |
-| C2 | a Mac of this same household whose member the first Mac doesn't know is told apart from b and c, and refused before anything changes |
+| C2 | for this same household, the members of both Macs are compared by id before a, b or c is offered: more than two in all is refused, and nothing changes |
 | N4 | how much is left on the receiving Mac |
