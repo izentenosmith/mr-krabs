@@ -728,6 +728,32 @@ fn c34_each_item_goes_by_its_own_payments() {
     assert_eq!(env.item(&power["id"])["nextDate"], "2026-12-05");
 }
 
+/// Of two items for one bill, one is deleted and its payment linked to the other: the same date.
+#[test]
+fn c34_a_payment_moved_from_a_deleted_item_is_the_imports_too() {
+    let mut env = Env::new("undo-34-moved");
+    let kept = json!({ "name": "Arriendo viejo", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["checking"],
+            "categoryId": housing() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-10-05",
+        "amount": { "mode": "exact", "amount": clp(390_000) } });
+    let kept = env.ok("recurring_upsert", json!({ "input": kept }));
+    let double = env.bill("checking", &Value::Null);
+    let csv = format!("{RENT}05/10/2026;ARRIENDO VIEJO;-390.000\n");
+    let batch = env.stage_csv("dos.csv", "checking", &csv);
+    env.record(&batch);
+    assert_eq!(env.item(&kept["id"])["nextDate"], "2026-11-05");
+    assert_eq!(env.item(&double["id"])["nextDate"], "2026-12-05");
+    let paid = env.row(&batch, 2)["matchedEntryId"].clone();
+    env.ok("recurring_delete", json!({ "id": double["id"] }));
+    let link = json!({ "ruleId": kept["id"], "occurrenceDate": "2026-11-05", "entryId": paid });
+    env.ok("recurring_link", json!({ "input": link }));
+    assert_eq!(env.item(&kept["id"])["nextDate"], "2026-12-05");
+    assert_eq!(counts(&env.undo(&batch))[3], 1);
+    assert_eq!(env.item(&kept["id"])["nextDate"], "2026-10-05");
+}
+
 #[test]
 fn c34_an_item_that_is_gone_or_no_longer_has_the_date_stays_as_it_is() {
     let weekly = json!({ "freq": "weekly", "interval": 1 });
