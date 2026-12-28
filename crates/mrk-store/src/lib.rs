@@ -82,8 +82,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0008_usual_split.sql"),
     ),
     (
-        "pending_m5-commit__import_row_item",
-        include_str!("../migrations/pending_m5-commit__import_row_item.sql"),
+        "0009_import_checks",
+        include_str!("../migrations/0009_import_checks.sql"),
+    ),
+    (
+        "0010_import_row_item",
+        include_str!("../migrations/0010_import_row_item.sql"),
     ),
 ];
 

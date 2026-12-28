@@ -14,13 +14,14 @@ use crate::api::{
     ImportNotConvertible, ImportPendingReason, ImportSeenBefore, ImportStageInput, ImportStatus,
     ImportStep,
 };
+use crate::import_checks::checks_json;
 use crate::import_match::{
     ImportMatch, MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
 };
 use crate::import_prepare::{Preparer, is_left_out, undecided};
 use crate::import_read::open_import_file;
 use crate::import_split::split_json;
-use crate::imports::{built_in, issue_dto};
+use crate::imports::{built_in, check_currency, issue_dto, last_account_key};
 use crate::recurring::ItemTaken;
 use crate::support::{check_id, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
@@ -31,11 +32,12 @@ impl App {
         let run = self.imports.begin(ImportStep::Reading, None);
         let account = self.importable_account("accountId", &input.account_id)?;
         let currency = built_in(&account.currency_code)?;
-        let file = open_import_file(&input.path)?;
+        let file = open_import_file(&input.path, input.password.as_ref())?;
+        check_currency(&file, currency)?;
         if let Some(id) = &input.replaces_batch_id {
             self.check_same_file(id, file.sha256())?;
         }
-        let format = self.import_format(&file, &input.profile)?;
+        let format = self.import_format(&file, &input.profile, &account.name)?;
         let statement = file.read(&format, currency, &run)?;
 
         let total = u32::try_from(statement.rows.len()).ok();
@@ -46,8 +48,10 @@ impl App {
             account_id: Some(account.id.clone()),
             file_name: file.file_name().to_owned(),
             file_sha256: file.sha256().to_owned(),
+            extractor: format.extractor().to_owned(),
             status: wire(ImportStatus::Staged),
             closing_minor: statement.closing_balance.map(|b| b.minor),
+            checks_json: checks_json(&statement.totals)?,
             // Always as long, so that it sorts as text.
             created_at: format!("{:.6}", jiff::Timestamp::now()),
             ..ImportBatchRow::default()
@@ -63,7 +67,11 @@ impl App {
             rows.push(row);
         }
         self.store.write(|w| {
-            batch.profile_id = Some(App::keep_import_format(w, &format)?);
+            let profile_id = App::keep_import_format(w, &format)?;
+            if file.layout().is_some() {
+                w.set_local_setting(&last_account_key(&profile_id), &account.id)?;
+            }
+            batch.profile_id = Some(profile_id);
             if let Some(id) = &input.replaces_batch_id {
                 w.delete_import_review(id)?;
             }
@@ -148,6 +156,11 @@ impl App {
         let arrived = split_json(usual.as_ref())?;
         self.store.write(|w| {
             w.move_import_batch(&batch.id, &account.id, arrived.as_deref())?;
+            if let Some(id) = &batch.profile_id
+                && batch.extractor == "builtin"
+            {
+                w.set_local_setting(&last_account_key(id), &account.id)?;
+            }
             for mut row in rows {
                 preparer.prepare(&mut row)?;
                 self.share_as_usual(&mut row, &account, usual.as_ref())?;

@@ -73,7 +73,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 
 ## Choosing a file
 
-- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`, `.xls`; in the browser, the dev path
+- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`, `.xls`, `.pdf`; in the browser, the dev path
   prompt of `pages/settings.md`). Cancelling it does nothing.
 - Then `import_detect` runs with the progress block (below), and leads to one of:
 
@@ -83,6 +83,8 @@ Importar                                              [Reglas]  [Elegir archivo]
 | One matches and no live account was used with it before | Asociar columnas, already filled in, with only "Cuenta" to choose |
 | Several match | Asociar columnas, with "Formato" listing them and the most recently used one chosen |
 | None matches | Asociar columnas with Rust's suggestions |
+| A PDF (REQ-521) | Never Asociar columnas: it has no columns to choose. Its layout's format and account are kept by the app after the first import (DEC-550), so it goes straight to the review; the first time, only "Cuenta" is chosen |
+| A PDF with a password | The password is asked for (below) |
 | The household workbook | `importar-planilla.md` |
 | The same file is already under review | That review opens, with a notice above the others: "Ya tenías este archivo en revisión." (`Info`, `muted-foreground`, `role="status"`; gone when the user leaves). A file with several sheets adds "Para leer otra hoja, termina o descarta esta revisión." *(DEC-513)* |
 | The file is refused | Importar stays, with the refusal (below) |
@@ -118,13 +120,34 @@ The text says what is wrong and what to do; it never quotes the file (DEC-504 Q1
 | over 100 MB unpacked | El archivo ocupa más de 100 MB al abrirlo. Exporta un período más corto. | The file takes over 100 MB once opened. Export a shorter period. |
 | over 20,000 rows | El archivo tiene más de 20.000 filas. Exporta un período más corto. | The file has over 20,000 rows. Export a shorter period. |
 | damaged | El archivo está dañado y no se puede leer. Descárgalo de nuevo. | The file is damaged and can't be read. Download it again. |
-| password | El archivo tiene contraseña. Guarda una copia sin contraseña y elígela. | The file has a password. Save a copy without one and choose it. |
-| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV, XLSX o XLS. | The content doesn't match the file type. Download it again as CSV, XLSX or XLS. |
+| password, Excel | El archivo tiene contraseña. Guarda una copia sin contraseña y elígela. | The file has a password. Save a copy without one and choose it. |
+| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV, XLSX, XLS o PDF. | The content doesn't match the file type. Download it again as CSV, XLSX, XLS or PDF. |
 | old Excel | El archivo es de una versión muy antigua de Excel. Ábrelo y guárdalo como .xlsx. | The file is from a very old version of Excel. Open it and save it as .xlsx. |
 | not a list | El archivo no parece una lista de movimientos. Revisa que sea el correcto. | The file doesn't look like a list of transactions. Check that it's the right one. |
 | no dates | No pudimos leer ninguna fecha. Revisa la columna y el formato de la fecha. | We couldn't read any date. Check the date column and its format. |
 | no rows | No encontramos movimientos en el archivo. | We found no transactions in the file. |
+| PDF, password needed | El archivo tiene contraseña. Escríbela para abrirlo. | The file has a password. Enter it to open the file. |
+| PDF, wrong password | La contraseña no es correcta. Escríbela de nuevo. | The password isn't correct. Enter it again. |
+| PDF, another lock | No podemos abrir este tipo de contraseña. Guarda una copia sin contraseña y elígela. | We can't open this type of password. Save a copy without one and choose it. |
+| PDF, no text | El PDF no tiene texto que podamos leer. Descarga los movimientos como Excel o CSV. | The PDF has no text we can read. Download the transactions as Excel or CSV. |
+| PDF, unknown layout | Todavía no leemos este tipo de PDF. Descarga los movimientos como Excel o CSV. | We don't read this type of PDF yet. Download the transactions as Excel or CSV. |
 | can't open | No se pudo abrir el archivo. Elige otro. | The file couldn't be opened. Choose another. |
+
+A PDF over one of its own limits (docs/06) gives "not a list".
+
+### The password of a PDF
+
+*(DEC-551.)* With the first two reasons, the user can enter it:
+
+| Where | es-CL | en |
+|---|---|---|
+| Field | Contraseña del archivo | File password |
+| Under it | La usamos solo para abrir el archivo. No la guardamos. | We only use it to open the file. We don't keep it. |
+| Button | Abrir archivo | Open file |
+
+- The page keeps it in memory until the review is ready, so it is asked once per file. It is never in a URL, in storage or in
+  a log, and it is forgotten when the review is ready or the user leaves.
+- Where the field goes isn't decided: U1 proposes it.
 
 ## Progress and cancelling
 
@@ -292,6 +315,14 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
   coincide: {saldo}." (`Check`, `muted-foreground`). Not agreeing: the line above (`TriangleAlert`,
   `warning`). "Quedaría" is the account's balance on the period's last day with this import counted, from
   Rust; it is asked again after each change to a row, keeping the old line `aria-busy` (R9 a).
+- **A PDF's own sums** (DEC-548, DEC-551): Rust's `checks`. Each kind that doesn't match has its line, "El archivo no cuadra en
+  {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento." (`TriangleAlert`, `warning`), and of the days'
+  balances only the first. `null` reads "No encontramos los totales del archivo, así que no pudimos comprobar los movimientos."
+  When every one matches, and for a file that isn't a PDF (an empty list), none of these lines shows. It never blocks. They compare the file with what was read
+  from it, so they don't change when the user changes a row.
+- **A card's PDF** (DEC-553): always, whatever `checks` says, "Los totales del archivo no incluyen los pagos. Revisa que estén todos." /
+  "The file's totals don't include payments. Check that they're all here." It never blocks. It is a card's when `checks` has the kind
+  `billed`, or is `null` and the import's account is a credit card.
 - **Workbook warning** (DEC-503 Q8): "{mes} ya vino de la planilla. Revisa los duplicados antes de importar."
   (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
@@ -757,6 +788,13 @@ Strings already given in both languages above are not repeated.
 | change account warning | La revisión se prepara de nuevo y se pierde lo que elegiste. | The review is prepared again and your choices are lost. |
 | balance agrees | El saldo final coincide: {saldo}. | The closing balance matches: {balance}. |
 | balance differs | El saldo final no coincide: el archivo dice {archivo} y en Mr Krabs quedaría {app}. | The closing balance doesn't match: the file says {file} and Mr Krabs would have {app}. |
+| sum differs | El archivo no cuadra en {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento. | The file doesn't add up in {what}: it says {file} and we read {read}. Check for a missing or extra transaction. |
+| {qué}, `billed` | el total facturado | the total billed |
+| {qué}, `charges` | los cargos | the charges |
+| {qué}, `credits` | los abonos | the credits |
+| {qué}, `closing` | el saldo final | the closing balance |
+| {qué}, `day_balance` | el saldo del {fecha} | the balance on {date} |
+| no sums | No encontramos los totales del archivo, así que no pudimos comprobar los movimientos. | We couldn't find the file's totals, so we couldn't check the transactions. |
 | workbook months | {meses} ya vinieron de la planilla. Revisa los duplicados antes de importar. | {months} already came from the workbook. Check the duplicates before importing. |
 | workbook month | {mes} ya vino de la planilla. Revisa los duplicados antes de importar. | {month} already came from the workbook. Check the duplicates before importing. |
 | suggested count | {n} categorías sugeridas | {n} suggested categories |

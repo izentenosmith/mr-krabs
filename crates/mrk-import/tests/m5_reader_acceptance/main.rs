@@ -135,6 +135,7 @@ fn ac06_one_amount_column_or_two_say_the_same() {
             FileFormat::Csv => "csv",
             FileFormat::Xlsx => "xlsx",
             FileFormat::Xls => "xls",
+            FileFormat::Pdf => unreachable!("the catalogue has none"),
         };
         let read = read(&file.bytes, extension, &mapping(layout), layout.currency).unwrap();
         seen(&read)
@@ -540,7 +541,7 @@ fn ac19_a_file_too_large_is_not_read_whole() {
             source: std::io::repeat(b'x'),
             taken: 0,
         };
-        let opened = open(&mut endless, extension, &mut Spent::default());
+        let opened = open(&mut endless, extension, None, &mut Spent::default());
         assert!(matches!(opened, Err(Refusal::TooLarge)), "{extension}");
         assert!(endless.taken <= MAX_BYTES + BUFFER, "{}", endless.taken);
     }

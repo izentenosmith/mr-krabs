@@ -14,6 +14,7 @@ pub mod commands;
 mod export;
 mod fx;
 mod household;
+mod import_checks;
 mod import_commit;
 mod import_control;
 mod import_edit;
