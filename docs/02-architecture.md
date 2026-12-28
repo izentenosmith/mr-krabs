@@ -89,8 +89,11 @@ mr-krabs/
 ├── docs/
 ├── tools/
 │   ├── check-no-sql-logic.sh     # CI: fail on CREATE TRIGGER/VIEW/PROCEDURE in migrations
+│   ├── release/                  # .dmg build, inspection and launch check
 │   └── fixtures/                 # mrk-fixtures: synthetic statements and workbooks, test-only
-└── .github/workflows/ci.yml      # branch policy, fmt, clippy, tests, eslint, typecheck, docker, gitleaks
+└── .github/workflows/
+    ├── ci.yml                    # branch policy, fmt, clippy, tests, eslint, typecheck, docker, gitleaks
+    └── package.yml, macos-bundle.yml, release.yml   # the .dmg: on a PR, the shared build, from a tag
 ```
 
 ### Crate dependency graph (enforced by Cargo)

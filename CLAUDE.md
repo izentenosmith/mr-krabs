@@ -42,7 +42,8 @@ packages/
 design-system/
   mr-krabs/        UI design system: MASTER.md + pages/<page>.md overrides
 docs/              Design docs 00–09, ADRs, glossary
-tools/             SQL-logic guardrail, fixtures/ (mrk-fixtures: synthetic import files)
+tools/             SQL-logic guardrail, fixtures/ (mrk-fixtures: synthetic import files),
+                   release/ (.dmg build and checks)
 compose.yaml       back + front + db (+ test profile)
 ```
 
