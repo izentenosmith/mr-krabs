@@ -242,6 +242,28 @@ mod tests {
         assert_eq!((read(&batch).groups.len(), batch.remaining), (1, 1));
     }
 
+    /// They count against the batch's caps, not against `max_rows`, and don't stand for the first
+    /// group: the oldest change still goes, or the receipt would not move.
+    #[test]
+    fn groups_beside_the_catalogue_go_in_whatever_the_rest() {
+        let beside = [stamp(8, "a"), stamp(9, "a")];
+        let mut start = payload(Position::default(), vec![]);
+        start.groups.push(group(&beside, 1));
+        let f = Filling::new(start, &beside, 1).unwrap();
+        let groups = [(run("a", 1..4), 1), (run("a", 4..5), 1)];
+        let batch = fill(f, &groups).unwrap().unwrap();
+        let content = read(&batch);
+        assert_eq!((content.groups.len(), batch.remaining), (2, 1));
+        assert_eq!(content.to, position(&[("a", 3)]));
+
+        let mut start = payload(Position::default(), vec![]);
+        start.groups.push(group(&beside, 1));
+        let f = Filling::new(start, &beside, MAX_BATCH_ROWS).unwrap();
+        let groups = [(run("b", 1..998), 1), (run("b", 998..1_000), 1)];
+        let batch = fill(f, &groups).unwrap().unwrap();
+        assert_eq!((read(&batch).groups.len(), batch.remaining), (2, 2));
+    }
+
     #[test]
     fn a_group_with_too_many_rows_is_named() {
         let groups = [(run("a", 1..1_002), 0)];
