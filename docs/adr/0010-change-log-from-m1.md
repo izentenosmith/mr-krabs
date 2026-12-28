@@ -22,4 +22,4 @@ docs/05 needs every replicated change in `change_log` and `field_clock`, written
 - What would change our mind: the household choosing not to use M1 for real data before M7.
 
 ## Amendment (2026-12-28)
-An import has one exception to "every mutation" (M5/DEC-504 Q11, applied to the change log in M5/N-500). While it is under review, or when it is discarded, neither its record (`import_batch`) nor its rows are in the change log. The record enters it whole at Commit, with the transactions; the rows never do ([docs/05](../05-sync.md#visibility-filtering)).
+An import has one exception to "every mutation" (M5/DEC-504 Q11). While it is under review, or when it is discarded, neither its record (`import_batch`) nor its rows are in the change log. The record enters it whole at Commit, with the transactions; the rows never do ([docs/05](../05-sync.md#visibility-filtering)).
