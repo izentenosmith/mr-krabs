@@ -271,16 +271,14 @@ test_sign_job_picks_the_artifact_of_its_mode() {
   MODE=developer-id VERSION=1.2.3 ADHOC=mr-krabs-1.2.3-universal-dmg DMG="$T/out-dmg/Mr Krabs_1.2.3_universal.dmg" RUNNER_TEMP="$T" \
     GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" run_step "$f" "$sign" '.id == "out"'
   assert_code 0
-  grep -qx "artifact=mr-krabs-1.2.3-universal-dmg-signed" "$T/out" || fail "developer-id → the signed dmg ($(cat "$T/out"))"
-  grep -qx "sha256=$signed_sha" "$T/out" || fail "developer-id → the signed dmg's digest (F46)"
+  assert_eq "$(cat "$T/out")" "$(printf 'artifact=mr-krabs-1.2.3-universal-dmg-signed\nsha256=%s' "$signed_sha")" "developer-id → the signed dmg and its digest, nothing else (F46, F52)"
   grep -q "Developer ID" "$T/sum" || fail "summary lacks the developer-id mode"
   assert_eq "$(q "$f" "[.jobs[\"$sign\"].steps[] | select((.uses // \"\") | startswith(\"actions/upload-artifact\")) | .with.name] | first // \"\"")" "mr-krabs-\${{ env.VERSION }}-universal-dmg-signed" "the signed upload has that name"
   : >"$T/out" ; : >"$T/sum"
   MODE=adhoc VERSION=1.2.3 ADHOC=mr-krabs-1.2.3-universal-dmg RUNNER_TEMP="$T" \
     GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" run_step "$f" "$sign" '.id == "out"'
   assert_code 0
-  grep -qx "artifact=mr-krabs-1.2.3-universal-dmg" "$T/out" || fail "adhoc → the bundle's dmg ($(cat "$T/out"))"
-  grep -qx "sha256=$adhoc_sha" "$T/out" || fail "adhoc → the bundle dmg's digest (F46)"
+  assert_eq "$(cat "$T/out")" "$(printf 'artifact=mr-krabs-1.2.3-universal-dmg\nsha256=%s' "$adhoc_sha")" "adhoc → the bundle's dmg and its digest, nothing else (F46, F52)"
   grep -q "ad-hoc" "$T/sum" || fail "summary lacks the ad-hoc mode"
   assert_eq "$(q "$f" ".jobs[\"$sign\"].steps[] | select(.id == \"out\") | .env.ADHOC")" "\${{ needs.bundle.outputs.artifact }}" "ADHOC is the bundle's artifact"
   assert_eq "$(q "$f" ".jobs[\"$sign\"].outputs.sha256")" "\${{ steps.out.outputs.sha256 }}" "sign exports the digest"
@@ -357,4 +355,143 @@ test_release_docs_name_the_owner_setup() {
   assert_out_has "no repository-level \`APPLE_*\` secrets"
   assert_out_has "delete the run's artifacts"
   assert_out_has "owner check #3"
+}
+
+# The steps that run the release tooling tests, by job.
+portable_job() { job_running "$WF/package.yml" 'tests/run\\.sh'; }
+MAC_TESTS='(.run // "") | test("tests/run\\.sh")'
+
+# Criterion (DEC-929): on a PR the portable tests run on Linux and gate the bundle; the
+# Mac-only ones run on the bundle's own Apple-silicon runner, before it builds.
+test_portable_tests_gate_the_bundle_and_mac_tests_run_on_its_mac() {
+  p="$WF/package.yml" b="$WF/macos-bundle.yml"
+  job="$(portable_job)"
+  [ -n "$job" ] || fail "no package.yml job runs the tooling tests"
+  assert_eq "$(q "$p" ".jobs[\"$job\"][\"runs-on\"]")" "ubuntu-latest" "the portable tests run on Linux"
+  assert_eq "$(q "$p" '[.jobs[] | select(.["runs-on"] // "" | test("macos"))] | length')" "0" "package.yml starts no Mac of its own"
+  needs_of "$p" bundle | grep -qx "$job" || fail "the bundle needs the portable tests"
+  assert_eq "$(q "$b" '.jobs.bundle["runs-on"]')" "macos-latest" "the bundle's runner"
+  order="$(q "$b" "[.jobs.bundle.steps | to_entries[] | select(.value | $MAC_TESTS) | .key] | first // -1")"
+  build="$(q "$b" '[.jobs.bundle.steps | to_entries[] | select((.value.run // "") | test("tauri build")) | .key] | first // -1')"
+  [ "$order" -ge 0 ] || fail "the bundle job does not run the Mac-only tests"
+  [ "$order" -lt "$build" ] || fail "the Mac-only tests run after the build (step $order, build $build)"
+}
+
+# Criterion (DEC-929): each test file is run by exactly one of the two jobs. Both steps run as
+# written, against a tree with this repo's test files and a runner that prints its arguments.
+test_every_test_file_runs_in_exactly_one_job() {
+  mktmp
+  (cd "$REPO_ROOT" && find tools/release/tests -name '*.test.sh') | sort >"$T/all"
+  while read -r file; do mkdir -p "$T/$(dirname "$file")" && : >"$T/$file"; done <"$T/all"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$@"\n' >"$T/tools/release/tests/run.sh"
+  run_step "$WF/package.yml" "$(portable_job)" "$MAC_TESTS"
+  assert_code 0
+  printf '%s\n' "$OUT" >"$T/linux"
+  run_step "$WF/macos-bundle.yml" bundle "$MAC_TESTS"
+  assert_code 0
+  printf '%s\n' "$OUT" >"$T/mac"
+  assert_eq "$(sort "$T/linux" "$T/mac")" "$(cat "$T/all")" "the two jobs together run every file once"
+  for file in inspect-bundle launch-check make-dmg; do
+    grep -q "/$file.test.sh$" "$T/mac" || fail "$file.test.sh needs a Mac"
+  done
+}
+
+# Criterion: the tooling tests are a PR check; a tag or dispatch build does not run them.
+test_tooling_tests_run_for_prs_only() {
+  assert_eq "$(q "$WF/macos-bundle.yml" "[.jobs.bundle.steps[] | select($MAC_TESTS) | .if] | join(\"|\")")" "github.event_name == 'pull_request'" "the Mac-only tests' condition"
+  assert_eq "$(job_running "$WF/release.yml" 'tests/run\\.sh')" "" "release.yml runs no tooling tests"
+}
+
+# Abuse case: neither place that runs the tooling tests can read a secret.
+test_the_test_jobs_see_no_secret() {
+  job="$(portable_job)"
+  [ -n "$job" ] || fail "no portable job"
+  assert_eq "$(q "$WF/macos-bundle.yml" "[.jobs.bundle.steps[] | select($MAC_TESTS)] | length")" "1" "one Mac-only test step"
+  for f in "$WF/package.yml" "$WF/macos-bundle.yml"; do
+    assert_eq "$(q "$f" '[.. | strings | select(test("secrets[.\\[]|secrets: *inherit"))] | length')" "0" "$(basename "$f") reads a secret"
+    assert_eq "$(q "$f" '[.jobs[] | select(has("secrets") or has("environment"))] | length')" "0" "$(basename "$f"): a job takes secrets or an environment"
+  done
+}
+
+# Criterion (F53): the sign job's output step fails by itself, saying why and writing no
+# digest, unless there is exactly one .dmg it can digest.
+test_sign_job_fails_without_exactly_one_dmg_to_digest() {
+  mktmp
+  f="$WF/release.yml"
+  sign="$(sign_job)"
+  mkdir -p "$T/adhoc" "$T/bin"
+  out_step() {
+    : >"$T/out"
+    VERSION=1.2.3 ADHOC=a RUNNER_TEMP="$T" GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" run_step "$f" "$sign" '.id == "out"'
+  }
+  refused() {
+    assert_nonzero "$1"
+    assert_out_has "::error::"
+    assert_out_has "$2"
+    assert_eq "$(cat "$T/out")" "" "$1: writes no output"
+  }
+  MODE=developer-id DMG="" out_step
+  refused "developer-id, empty DMG" "no .dmg to digest"
+  MODE=developer-id DMG="$T/gone.dmg" out_step
+  refused "developer-id, missing file" "no .dmg to digest"
+  MODE=adhoc out_step
+  refused "adhoc, no .dmg" "expected one ad-hoc .dmg, found 0"
+  printf 'one' >"$T/adhoc/one.dmg"
+  MODE=adhoc out_step
+  assert_code 0 "contrast: one .dmg"
+  printf 'two' >"$T/adhoc/two.dmg"
+  MODE=adhoc out_step
+  refused "adhoc, two .dmgs" "expected one ad-hoc .dmg, found 2"
+  printf '#!/bin/bash\nexit 1\n' >"$T/bin/shasum"
+  chmod +x "$T/bin/shasum"
+  PATH="$T/bin:$PATH" MODE=developer-id DMG="$T/adhoc/one.dmg" out_step
+  refused "shasum fails" "cannot digest"
+}
+
+# sign_dmg_problems <release.yml>: how its sign job breaks the rule on .dmg files: the ad-hoc
+# one is fetched in adhoc mode only, and no .dmg is mounted, opened or run next to the secrets.
+sign_dmg_problems() {
+  local sign
+  sign="$(q "$1" '[.jobs | to_entries[] | select(.value.environment == "release") | .key] | first // ""')"
+  q "$1" ".jobs[\"$sign\"].steps[] | select((.uses // \"\") | startswith(\"actions/download-artifact\"))
+    | select((.with.name == \"\${{ needs.bundle.outputs.app-artifact }}\" and .if == \"steps.mode.outputs.mode == 'developer-id'\")
+      or (.with.name == \"\${{ needs.bundle.outputs.artifact }}\" and .if == \"steps.mode.outputs.mode == 'adhoc'\") | not)
+    | \"download: \(.with.name) if \(.if)\""
+  # Only make-dmg.sh may use hdiutil, on the image it builds; nothing else opens or runs one.
+  job_runs "$1" "$sign" | grep -nE '(^|[^a-z-])(hdiutil|diskutil|open|installer|osascript)[[:space:]]|inspect-bundle|launch-check|/Volumes'
+  # Every line that names a .dmg only picks, builds, signs, notarizes, digests or reports it.
+  job_runs "$1" "$sign" | grep -E '\$\{?#?(dmgs?|DMG)([^A-Za-z_]|$)|/adhoc|\.dmg"' | sed 's/^[[:space:]]*//' |
+    grep -Ev '^(dmg="\$(DMG|RUNNER_TEMP/out/[^"]*|\{dmgs\[0\]\})"$|dmgs=\("\$RUNNER_TEMP"/adhoc/\*\.dmg\)$|\[ "\$\{#dmgs\[@\]\}" = 1 \] \|\| \{ echo |\[ -f "\$dmg" \] \|\| \{ echo |tools/release/make-dmg\.sh "\$APP" "\$dmg"$|codesign --force |xcrun (notarytool submit|stapler staple) "\$dmg"|echo "DMG=\$dmg" >>"\$GITHUB_ENV"$|sha="\$\(shasum -a 256 "\$dmg" \| cut )'
+}
+
+# Abuse case (F61): the bundle's .dmg reaches the job that holds the secrets in adhoc mode
+# only, and nothing there mounts, opens or runs a .dmg. Each broken copy must be caught.
+test_no_foreign_dmg_is_opened_next_to_the_secrets() {
+  mktmp
+  f="$WF/release.yml"
+  assert_eq "$(sign_dmg_problems "$f")" "" "release.yml's sign job"
+  sign="$(sign_job)"
+  broken() { # <what> <jq update of the steps>
+    yjson "$f" | jq ".jobs[\"$sign\"].steps |= ($2)" >"$T/broken.yml"
+    [ "$(q "$T/broken.yml" '.jobs')" != "$(q "$f" '.jobs')" ] || fail "$1: the broken copy is not different"
+    [ -n "$(sign_dmg_problems "$T/broken.yml")" ] || fail "not caught: $1"
+  }
+  is_adhoc='.with.path == "${{ runner.temp }}/adhoc"'
+  broken "the ad-hoc download without its condition" "map(if $is_adhoc then del(.if) else . end)"
+  broken "the ad-hoc download in developer-id mode" "map(if $is_adhoc then .if = \"steps.mode.outputs.mode == 'developer-id'\" else . end)"
+  add() { printf 'map(if .id == "out" then .run += "\\n%s" else . end)' "$1"; }
+  broken "mounting it" "$(add 'hdiutil attach \"$dmg\"')"
+  broken "opening it" "$(add 'open \"$dmg\"')"
+  broken "running it" "$(add '\"$dmg\"')"
+  broken "mounting it by its folder" "$(add '/usr/bin/hdiutil attach \"$RUNNER_TEMP\"/adhoc/a.dmg')"
+}
+
+# Criterion (F51, DEC-929): docs/08 says how long a failed draft can be re-run, and where the
+# tooling tests run.
+test_release_docs_say_how_to_rerun_and_where_tests_run() {
+  OUT="$(cat "$REPO_ROOT/docs/08-development.md")"
+  assert_out_has '**Re-run failed jobs** works only within a day of the `sign` job'
+  assert_out_has '**Re-run all jobs**'
+  assert_out_has 'tools/release/tests/macos/'
+  assert_out_has 'bash tools/release/tests/run.sh'
 }
