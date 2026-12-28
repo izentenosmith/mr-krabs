@@ -86,6 +86,26 @@ export function formOf(row: ImportRowDto): RowForm {
 
 const answerIn = (row: ImportRowDto, form: RowForm) => answersOf(row).find((a) => a.key === form.answer);
 
+/**
+ * The category Rust records with an answer while the user names none: the item's when it pays one, unless
+ * the user chose the row's before. `null` when leaving an item: Rust goes back to the row's own, which
+ * isn't on this side.
+ */
+function categoryGiven(row: ImportRowDto, answer: Answer | undefined): string | null {
+  const own = row.categoryId ?? "";
+  if (row.categorySource === "user") return own;
+  const item = answer?.candidate?.kind === "recurring" ? answer.candidate : undefined;
+  if (item && item.recurringRuleId === row.recurringRuleId) return own; // what it took, whatever the item has by now
+  if (item?.categoryId) return item.categoryId;
+  return row.recurringRuleId && row.categorySource === null ? null : own;
+}
+
+/** The category to show on changing the answer: the new answer's, unless the user chose one here. */
+export function categoryAfter(row: ImportRowDto, form: RowForm, next: Answer): string {
+  const shownWith = (answer: Answer | undefined) => categoryGiven(row, answer) ?? row.categoryId ?? "";
+  return form.categoryId === shownWith(answerIn(row, form)) ? shownWith(next) : form.categoryId;
+}
+
 /** The fields the chosen answer shows. */
 export function fieldsOf(row: ImportRowDto, form: RowForm): FormField[] {
   const is = answerIn(row, form)?.is;
@@ -141,14 +161,15 @@ function choiceOf(row: ImportRowDto, form: RowForm): ImportRowChoice | null {
   }
 }
 
-/** Only what the user changed: what Rust worked out stays Rust's. */
+/** Only what differs from what Rust would record: what it worked out stays its own. */
 export function patchOf(row: ImportRowDto, form: RowForm): ImportRowPatch {
   const before = formOf(row);
   const shown = fieldsOf(row, form);
   const choice = choiceOf(row, form);
   const patch: ImportRowPatch = {};
   if (choice && JSON.stringify(choice) !== JSON.stringify(choiceOf(row, before))) patch.choice = choice;
-  for (const field of ["description", "categoryId", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
+  if (shown.includes("categoryId") && form.categoryId !== categoryGiven(row, answerIn(row, form))) patch.categoryId = form.categoryId;
+  for (const field of ["description", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
     if (shown.includes(field) && form[field] !== before[field]) patch[field] = form[field];
   if (shown.includes("status") && form.status !== before.status) patch.status = form.status;
   return patch;

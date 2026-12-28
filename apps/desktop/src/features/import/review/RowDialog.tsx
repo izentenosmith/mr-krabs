@@ -19,7 +19,7 @@ import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
-import { answersOf, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, type Answer, type Problems, type RowForm } from "./rowForm";
+import { answersOf, categoryAfter, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, type Answer, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
 import { failed, useAnswerWords } from "./words";
 
@@ -134,7 +134,8 @@ function RowFields({
   const pick = (a: Answer) => {
     const free = matchesOf(row, a.is).filter((c) => !isTaken(c));
     // With only one to choose from, the option already says which.
-    set({ answer: a.key, entryId: free.some((c) => c.entryId === form.entryId) ? form.entryId : free.length === 1 ? free[0]!.entryId : null });
+    const categoryId = categoryAfter(row, form, a);
+    set({ answer: a.key, categoryId, entryId: free.some((c) => c.entryId === form.entryId) ? form.entryId : free.length === 1 ? free[0]!.entryId : null });
   };
 
   const score = (c: ImportCandidateDto) =>

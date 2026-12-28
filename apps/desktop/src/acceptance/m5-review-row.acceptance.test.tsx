@@ -344,6 +344,53 @@ describe("C20: recurring items and refunds", () => {
     expect([choice.type, choice.recurringRuleId ?? null]).toEqual(["create", null]);
   });
 
+  describe("the category on screen is the one recorded", () => {
+    // Rust gives the row the item's category, unless the user chose the row's.
+    const item = candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: "c-pharma", score: null });
+    const pays = { recurringRuleId: "rec-1", categoryId: "c-pharma", categorySource: null, candidates: [item] };
+    const PAY = /^Registrar y marcar como pagado: Arriendo/;
+    const sends = async (d: Dialog, shown: string, categoryId?: string) => {
+      expect(d.getByRole("combobox", { name: "Categoría" })).toHaveTextContent(shown);
+      save(d);
+      await dialogGone();
+      expect((patch().patch as { categoryId?: string }).categoryId).toBe(categoryId);
+    };
+
+    it("leaving the item sends it: Rust would go back to the row's own", async () => {
+      const d = await opened(pays);
+      choose(d, CREATE);
+      await sends(d, "Farmacia", "c-pharma");
+    });
+    it("taking the item shows the item's, which Rust gives", async () => {
+      const d = await opened({ candidates: [item] });
+      choose(d, PAY);
+      await sends(d, "Farmacia");
+    });
+    it("taking it and thinking better shows the row's own again", async () => {
+      const d = await opened({ candidates: [item] });
+      choose(d, PAY);
+      choose(d, CREATE);
+      type(d, "Nota", "regalo");
+      await sends(d, "Supermercado");
+    });
+    it("one the user chose stays with either answer", async () => {
+      const d = await opened({ candidates: [item] });
+      await pickCategory(d, "Ropa");
+      choose(d, PAY);
+      await sends(d, "Ropa", "c-clothes");
+    });
+    it("the one taken from the item stays Rust's, though the item has another by now", async () => {
+      const d = await opened({ ...pays, categoryId: "c-clothes" });
+      type(d, "Nota", "regalo");
+      await sends(d, "Ropa");
+    });
+    it("one chosen before stays too, and isn't sent again", async () => {
+      const d = await opened({ candidates: [item], categoryId: "c-clothes", categorySource: "user" });
+      choose(d, PAY);
+      await sends(d, "Ropa");
+    });
+  });
+
   it("money coming in with an expense category is a refund, and says so", async () => {
     const d = await opened({ amount: clp("$12.000"), categoryId: null, categorySource: null, decision: "pending", pendingReason: "category_missing" });
     if (!option(d, CREATE).checked) choose(d, CREATE);
