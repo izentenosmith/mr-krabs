@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, bare, candidate, clp, doubtful, ID, load, resetReview, row, unread, type Row } from "./m5-review-fixtures";
-import { choose, dialogGone, focused, openRow, openTable, option, patch, pickCategory, pickNative, rowOf, save, saved, type, type Dialog } from "./m5-review-screen";
+import { choose, dialog, dialogGone, focused, openRow, openTable, option, patch, pickCategory, pickNative, rowOf, save, saved, type, type Dialog } from "./m5-review-screen";
 import { menuItem } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -724,4 +724,16 @@ it("C14: the category on screen goes with the choice of a row that had none to r
   save(d);
   await saved();
   expect(patch().patch).toEqual({ choice: { type: "create" }, categoryId: "c-food" });
+});
+
+it("C16: a next one opened from another filter gives focus back to the row it came from", async () => {
+  load([bare(12, "KIOSCO"), row(11, "AHORRO", { decision: "transfer", transferAccountId: "a-save" })]);
+  await openTable("?filter=transfers");
+  let d = await openRow("AHORRO");
+  fireEvent.click(d.getByRole("button", { name: "Guardar y ver la siguiente" }));
+  d = await dialog("KIOSCO");
+  fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+  await dialogGone();
+  const el = await rowOf("AHORRO");
+  await waitFor(() => expect(el).toHaveFocus());
 });

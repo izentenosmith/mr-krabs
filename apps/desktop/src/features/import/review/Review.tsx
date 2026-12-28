@@ -130,13 +130,14 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const update = (rowsSent: Parameters<typeof api.import.updateRows>[0]["rows"], patch: ImportRowPatch) =>
     write(() => api.import.updateRows({ batchId, rows: rowsSent, patch }));
 
-  /** The row, else the one that takes its place when the filter lets it go. */
+  const returnTo = useRef<Target | null>(null);
+  /** The row, else the one that takes its place when the filter lets it go. One that isn't here was opened from another: that one. */
   const near = (row: string): Target => {
     const order = seen.current.ids;
     const at = order.indexOf(row);
-    return { ids: at < 0 ? [row] : [...order.slice(at), ...order.slice(0, at).reverse()] };
+    if (at < 0) return returnTo.current ?? { ids: [row] };
+    return { ids: [...order.slice(at), ...order.slice(0, at).reverse()] };
   };
-  const returnTo = useRef<Target | null>(null);
   const openRow = (row: ImportRowDto) => {
     returnTo.current = near(row.id);
     setDialog({ type: "row", row, isNext: false });
