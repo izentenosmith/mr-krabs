@@ -166,6 +166,8 @@ chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rul
 | Page title | 20 / 28 | 600 | `text-xl font-semibold` |
 | Hero figure (net worth, cash flow) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
 
+A name with a mark beside it (a member dot) sits on the baseline of the sentence it is in *(approved, Design/DEC-1016)*.
+
 Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web minimum (16).
 
 ---
@@ -177,7 +179,12 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   Importar keeps the heights its spec states)*; page header row 44px; sidebar 240px; min window 1024×700.
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
-  popover/menu `shadow-md`, dialog/sheet `shadow-lg`. Max two floating layers at once.
+  popover/menu `shadow-md`, dialog `shadow-lg`. Max two floating layers at once. Controls in the
+  page (buttons, toggles) have no shadow; the lens switcher's pressed item (§5.1) is the one
+  exception *(approved, Design/DEC-1016)*.
+- **Toggle groups:** at least 8px between an item's label and its border. A group as wide as its
+  content never squeezes its items *(approved, Design/DEC-1016)*.
+- **Popovers** never leave the window: the list inside shrinks and scrolls *(approved, Design/DEC-1016)*.
 - **Z-index:** content 0 · sticky header 10 (grid corners, where a sticky row crosses a
   sticky column, 11) · sidebar 20 · popovers drawn inside a cell, a plot or a form 40 · dialog 50 ·
   menus and `Popover` 50 (they open after the dialog they belong to, so they show above it) ·
@@ -299,7 +306,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   *(approved, DEC-250)*.
 - **Explanatory hints** *(approved, Design/DEC-1010)*: a short text that explains a word or an amount
   already shown ("Esperado: {monto}", what "crédito" means) uses the same tooltip, never the native
-  `title`, and opens on hover and on keyboard focus.
+  `title`, and opens on hover and on keyboard focus. In a row with a focusable control, that
+  control's focus opens it; otherwise the text itself is a tab stop *(approved, Design/DEC-1016)*.
 - **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
@@ -536,7 +544,7 @@ and Dueño shown (M9/DEC-903 Q8).
   the UI language, e.g. "Noviembre 2026"), and `ChevronRight` ("Mes siguiente" / "Año
   siguiente"). The label button's accessible name is "Ir al período actual ({período})"; it
   is `aria-disabled` (never the native `disabled`, which would drop focus) while the current
-  period is shown. A visually hidden `aria-live="polite"`
+  period is shown, dimmed to 50% and with no hover fill *(approved, Design/DEC-1016)*. A visually hidden `aria-live="polite"`
   region announces the new period after every step. Month and weekday names come from the
   i18n catalogue (es-CL and en), never from hand-written formatting.
 - **Shared period:** one month, kept per window across Presupuesto, Calendario, Resumen and
@@ -605,22 +613,28 @@ Lists over 50 rows are virtualized (NFR-05).
   border-input bg-transparent px-3 text-sm`, focus ring per §5.
 - Short fixed lists (currency, account kind) use a native `<select>` with the same styling:
   the macOS popup menu is the native feel (§1.4). Searchable or
-  long lists use `SearchSelect` (a `Popover` with a `Command` inside).
+  long lists use `SearchSelect` (a `Popover` with a `Command` inside). Its popover is named by the
+  field's label, and "Sin resultados" is announced outside the list *(approved, Design/DEC-1016)*.
 - `MoneyInput`: text input, `inputMode="decimal"`, right-aligned `tabular-nums`, currency code
   as a `muted-foreground` suffix. Text goes to Rust as typed.
 - Field error: `text-xs text-destructive` line under the control with the `CircleAlert` icon;
   control gets `aria-invalid` and `aria-describedby` to it. Server `ApiError.fields` map to
   the same place.
+- Field hint: the control's `aria-describedby` names it, together with the error when there is one
+  *(approved, Design/DEC-1016)*.
 - Form-level error (no field): `role="alert"` block above the footer, `CircleAlert` +
   `text-destructive` text from the code → copy map (§9, never the raw code).
+  It goes away when the field or line it points to is no longer shown *(approved, Design/DEC-1016)*.
 
 ### 7.2 States and feedback
 - **Loading:** one `muted-foreground` "Cargando…" line with `aria-busy` on the region; no spinners in rows or tables.
-- **Empty:** a block with the Lucide `Inbox` icon in `muted-foreground` and inviting text pointing at the view's primary action (§9). No second primary button.
+- **In a card's place:** a loading or not-available block that stands where a card will be is drawn as a card (`bg-card`, border) *(approved, Design/DEC-1016)*.
+- **"Reintentar"** is `outline` everywhere, the sidebar included *(approved, Design/DEC-1016)*.
+- **Empty:** a block with the Lucide `Inbox` icon in `muted-foreground` and inviting text pointing at the view's primary action (§9). No second primary button. Inside a card it has no border of its own *(approved, Design/DEC-1016)*.
 - **Not yet available** (`NOT_IMPLEMENTED`, design Q12): never styled as an error, because nothing is wrong. `Hourglass` icon + "Aún no disponible" + "Esta función llega en una próxima versión.", all `muted-foreground`.
   - In a region (sidebar, page) it replaces the content, and the view's primary button is disabled.
   - In a dialog it is the form-level message, and the form stays open with its values.
-- **Errors from an action outside a form** (delete, restore, loading more rows): Sonner `toast.error` with the same per-code text as §7.1's form-level error, its icon in `destructive` *(approved, Design/DEC-1007)*.
+- **Errors from an action outside a form** (delete, restore, loading more rows): Sonner `toast.error` with the same per-code text as §7.1's form-level error, with §7.1's `CircleAlert` in `destructive` *(approved, Design/DEC-1007, DEC-1016)*.
 - **It worked** (a file saved, a rule deleted): the plain Sonner default toast, with no icon *(approved, Design/DEC-1007)*.
 - **Not yet available from an action outside a form** (an in-cell edit, a copy, a keyboard move answering `NOT_IMPLEMENTED`): Sonner default toast (never `toast.error`) with the `Hourglass` icon and "Aún no disponible" + "Esta función llega en una próxima versión."
 - **Cell error popover** (an in-cell edit answering `VALIDATION`): a popover anchored under the cell (`bg-popover`, border, `shadow-md`, `text-xs`) with `CircleAlert` + the field message in `text-destructive`. It never takes focus (the input keeps it). The input has `aria-invalid` and `aria-describedby` pointing at it (as §7.1), so the message is read whenever focus returns to the input; the popover is `role="alert"` only when focus never left the input (Enter commit), so it is announced once either way. It closes when the edit is committed, cancelled, or its text changes.
