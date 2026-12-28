@@ -22,6 +22,8 @@ import { useLeaveWhenGone } from "./useIsGone";
 
 const NO_NAMES: UnknownCategoryDto[] = [];
 const sidesOf = (u: UnknownCategoryDto): ImportSides => (u.chargeCount === 0 ? "credits" : u.creditCount === 0 ? "charges" : "both");
+/** Rust takes no income category for them. */
+const hasOnlyCharges = (u: UnknownCategoryDto) => sidesOf(u) === "charges";
 
 /** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
 export function UnknownPanel({
@@ -43,7 +45,8 @@ export function UnknownPanel({
   const names = query.data ?? NO_NAMES;
   useLeaveWhenGone(batchId, query.error);
   const { categories } = useRuleData();
-  const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
+  const both = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
+  const spending = useMemo(() => categoryChoices(t, categories, ["expense"]), [t, categories]);
   const [isOpen, setOpen] = useState(true);
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -128,7 +131,7 @@ export function UnknownPanel({
                         aria-describedby={lock["aria-describedby"]}
                         value=""
                         onChange={(id) => void choose(u, id)}
-                        options={choices}
+                        options={hasOnlyCharges(u) ? spending : both}
                         placeholder={t("import.review.unknown.choose")}
                         searchPlaceholder={t("rules.form.searchCategory")}
                         emptyText={t("rules.form.noResults")}
@@ -171,25 +174,27 @@ export function UnknownPanel({
   );
 }
 
-/** "Nueva categoría" for a name of the file, with the kind most of its rows have. */
+/** "Nueva categoría" for a name of the file, with the kind most of its rows have; an expense when all are charges. */
 function CreateFor({ unknown, onClose, onCreated }: { unknown: UnknownCategoryDto; onClose: () => void; onCreated: (id: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { categories } = useRuleData();
-  const [kind, setKind] = useState<CategoryKind>(unknown.suggestedKind);
+  const [kind, setKind] = useState<CategoryKind>(hasOnlyCharges(unknown) ? "expense" : unknown.suggestedKind);
   return (
     <CreateCategoryDialog
       kind={kind}
       kindField={
-        <Radios
-          label={t("categories.form.type")}
-          value={kind}
-          options={[
-            ["expense", t("tx.type.expense")],
-            ["income", t("tx.type.income")],
-          ]}
-          onChange={setKind}
-        />
+        hasOnlyCharges(unknown) ? undefined : (
+          <Radios
+            label={t("categories.form.type")}
+            value={kind}
+            options={[
+              ["expense", t("tx.type.expense")],
+              ["income", t("tx.type.income")],
+            ]}
+            onChange={setKind}
+          />
+        )
       }
       name={unknown.name}
       parents={parentOptions(categories, kind)}

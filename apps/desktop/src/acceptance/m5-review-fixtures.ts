@@ -239,7 +239,8 @@ export function resetReview(reject: (code: string) => Error) {
     return Promise.resolve(answer(ids.size, asked.length - ids.size));
   });
   api.import.unknownCategories.mockImplementation(() => Promise.resolve([...review.unknown]));
-  api.import.resolveCategory.mockImplementation(({ name }: ImportCategoryResolveInput) => {
+  api.import.resolveCategory.mockImplementation(({ name, appliesTo, target }: ImportCategoryResolveInput) => {
+    if (appliesTo === "charges" && target.type === "category" && target.categoryId === "c-salary") return Promise.reject(reject("VALIDATION"));
     review.unknown = review.unknown.filter((u) => u.name !== name);
     return Promise.resolve(answer(1));
   });

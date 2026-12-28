@@ -114,6 +114,29 @@ describe("C11: creating one from here", () => {
     await focused(() => screen.getByRole("combobox", { name: "Categoría para Taxi" }));
   });
 
+  it("a name with charges only takes an expense category, chosen or created; the others, both kinds", async () => {
+    load([bare(9, "KIOSCO")], {}, names);
+    await openTable();
+    const offers = async (name: string) => {
+      fireEvent.click(await picker(name));
+      const list = within(await screen.findByRole("listbox"));
+      const has = [list.queryByRole("option", { name: "Ropa" }) !== null, list.queryByRole("option", { name: "Sueldo" }) !== null];
+      fireEvent.click(await picker(name));
+      await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+      return has;
+    };
+    expect(await offers("Taxi")).toEqual([true, false]);
+    expect(await offers("Varios")).toEqual([true, true]);
+    await press("Crear categoría para Taxi");
+    const d = await dialog("Nueva categoría");
+    expect(d.queryByRole("radio")).not.toBeInTheDocument();
+    expect(d.getByText(/Gasto/)).toBeInTheDocument();
+    api.category.create.mockResolvedValue({ id: "c-made" });
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    await dialogGone();
+    expect(api.category.create).toHaveBeenCalledWith({ name: "Taxi", kind: "expense", parentId: null });
+  });
+
   it("cancelled, changes nothing and returns to its button", async () => {
     load([bare(9, "KIOSCO")], {}, names);
     await openTable();
