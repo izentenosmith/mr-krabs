@@ -166,7 +166,7 @@ chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rul
 | Page title | 20 / 28 | 600 | `text-xl font-semibold` |
 | Hero figure (net worth, cash flow) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
 
-A name with a mark beside it (a member dot) sits on the baseline of the sentence it is in *(approved, Design/DEC-1016)*.
+A name inside a sentence sits on the sentence's baseline, with or without a member dot *(approved, Design/DEC-1016)*.
 
 Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web minimum (16).
 
@@ -179,8 +179,8 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   Importar keeps the heights its spec states)*; page header row 44px; sidebar 240px; min window 1024×700.
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
-  popover/menu `shadow-md`, dialog `shadow-lg`. Max two floating layers at once. Controls in the
-  page (buttons, toggles) have no shadow; the lens switcher's pressed item (§5.1) is the one
+  popover/menu `shadow-md`, dialog `shadow-lg`. Max two floating layers at once. In-flow
+  controls (buttons, toggles, switches, fields) have no shadow; the lens switcher's pressed item (§5.1) is the one
   exception *(approved, Design/DEC-1016)*.
 - **Toggle groups:** at least 8px between an item's label and its border. A group as wide as its
   content never squeezes its items *(approved, Design/DEC-1016)*.
@@ -544,7 +544,7 @@ and Dueño shown (M9/DEC-903 Q8).
   the UI language, e.g. "Noviembre 2026"), and `ChevronRight` ("Mes siguiente" / "Año
   siguiente"). The label button's accessible name is "Ir al período actual ({período})"; it
   is `aria-disabled` (never the native `disabled`, which would drop focus) while the current
-  period is shown, dimmed to 50% and with no hover fill *(approved, Design/DEC-1016)*. A visually hidden `aria-live="polite"`
+  period is shown, dimmed to 50% like any `aria-disabled` control, with no hover fill *(approved, Design/DEC-1016)*. A visually hidden `aria-live="polite"`
   region announces the new period after every step. Month and weekday names come from the
   i18n catalogue (es-CL and en), never from hand-written formatting.
 - **Shared period:** one month, kept per window across Presupuesto, Calendario, Resumen and
