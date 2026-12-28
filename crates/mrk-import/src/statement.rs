@@ -38,9 +38,11 @@ pub use workbook::{
 mod cells;
 mod csv;
 mod grid;
+mod month_sheet;
 mod package;
 mod pdf;
 mod quiet;
+mod row_names;
 mod rows;
 mod spreadsheet;
 mod suggest;

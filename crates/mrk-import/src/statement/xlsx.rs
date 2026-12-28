@@ -44,8 +44,22 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
 
 impl Book {
     pub(super) fn lines(&self, sheet: usize, spent: &mut Spent) -> Result<Grid, Refusal> {
-        let name = self.sheets.get(sheet).ok_or(Refusal::NoRows)?;
-        lines(&mut library(&self.bytes)?, name, spent)
+        let mut grids = self.all_lines(&[sheet], spent)?;
+        grids.pop().ok_or(Refusal::NoRows)
+    }
+
+    /// Those of each of `sheets`.
+    pub(super) fn all_lines(
+        &self,
+        sheets: &[usize],
+        spent: &mut Spent,
+    ) -> Result<Vec<Grid>, Refusal> {
+        let mut library = library(&self.bytes)?;
+        let grid = |sheet: &usize| {
+            let name = self.sheets.get(*sheet).ok_or(Refusal::NoRows)?;
+            lines(&mut library, name, spent)
+        };
+        sheets.iter().map(grid).collect()
     }
 }
 
