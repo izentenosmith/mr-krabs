@@ -24,10 +24,12 @@ What a friend owes is different. It is a real asset of one member, it belongs in
 - **Sync (M7).** It is always `shared_summary`, whatever the paying account's visibility, because it collects shares paid from accounts of any visibility (DEC-211). The partner's Mac gets its balance, never its postings. The shares behind it travel with their entries ([ADR-0016](0016-shared-and-settlement-entries-are-household-data.md)).
 
 ## Alternatives
-- **A third kind of leg with no account, like `fx`.** Its balance would be in no account, so net worth would have to add it as a special case, and a reimbursement would not be a transfer. Rejected.
-- **Count the whole bill as spending and the reimbursement as income.** Both totals would be wrong in every month with a split (FR-TX-02). Rejected.
-- **Only the shares, with no leg.** The entry would not add up to zero, or the member's account would not match the bank's. Rejected.
-- **One account per friend.** The accounts list would grow with every friend, and the shares already say who owes what. Rejected.
+- **An account the user picks for what friends owe.** The option M3 weighed. A wrong pick would mix what friends owe with other money. Rejected (M3/DEC-201 Q5).
+
+The design did not weigh these; they are written here for whoever reopens this:
+- **A leg with no account, like `fx`.** Net worth would have to add it as a special case, and a reimbursement would not be a transfer between accounts.
+- **The whole bill as spending and the reimbursement as income.** Both totals would be wrong (FR-TX-02).
+- **One account per friend.** The accounts list would grow with every friend, and the shares already say who owes what.
 
 ## Consequences
 - ✅ Every entry still adds up to zero per currency, and spending, the bank's balance and net worth are all right on the same day.
