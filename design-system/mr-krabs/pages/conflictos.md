@@ -86,6 +86,7 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 
 - **One card per account**, titled "Posibles duplicados · {cuenta}" with the number of pairs. Its line says that both count until the user
   chooses. A transfer goes under the account it leaves.
+- A pair is listed only on a Mac that may see whole the account its two transactions share. For a payment between members that is the viewer's own side, and the card goes under that account. No card is ever titled with a hidden account.
 - **One row per pair**, at least 52px (MASTER §4): two versions, each on two lines. The first is who recorded it (member dot and
   initial, with a visually hidden "de {nombre}", as MASTER §5.1), then "{fecha} · {descripción}". The second is the category, or "Sin categoría", with the
   amount at its right; for a transfer, `ArrowLeftRight` and the account it goes to. Then the two buttons, stacked. On the right version, each value that differs has `EqualNot` before it and is `font-medium`.
@@ -99,8 +100,8 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 - **Many at once** *(approved, M7/DEC-714)*: the card's header has "Unir todos…" and "Mantener todos…", both `outline` small. Each shows only with two or more
   pairs it can act on, and {n} counts only those: for "Unir todos…", the pairs this Mac can join; one that can't be joined, or that only the other Mac can join, is left out. Each opens a
   `Dialog` (`sm:max-w-md`) that says how many pairs and what will happen; its footer has "Cancelar" (`outline`, default focus) and the action
-  (primary). It sends the pairs that were listed when it opened, no others. When one
-  transaction is in several pairs, "Unir todos…" takes only the first of them in the list, and {n} counts only that one. The others are not sent: they close
+  (primary). It sends the pairs that were listed when it opened, no others. "Unir todos…" goes down the pairs that can be joined and takes each one whose two transactions are in none already taken.
+  The others are not sent: they close
   by themselves if their transaction was deleted (below), else they stay to be chosen one by one.
 - **Going through them by keyboard:** see Keyboard. Enter on "Unir" joins a pair and lands on the next pair's "Unir".
 
@@ -118,6 +119,7 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 - **Two formats, one "Hogar" and one "Solo en este Mac"**: not listed. Joining them
   would delete a format the other Mac uses, or replace it with one it can't see. The private one is always the one that takes the new name, whatever docs/05 rule 8 says of their ids (a departure
   from it, for slice 8), so nothing changes on the other Mac. Either can be renamed or deleted in Importar.
+  A "Hogar" format is numbered by the names of "Hogar" formats only; a private one that is in the way takes the next number, on its own Mac.
 
 ### A category loop (docs/05 rule 9)
 
@@ -133,11 +135,13 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
   a pair, both names. Each is judged by itself, by what the sending rule (ADR-0012, ADR-0016) says of it now: a shared expense and a payment between members may be shown
   on both Macs; anything else only where every account it uses may be seen whole. This page adds no rule of its own to that. If one of them may not be shown, this Mac has no card, no
   count, no text and no amount of the conflict, **whichever version is in force**, and the losing version is never sent to it.
-- The conflict then stays on the other Mac, which chooses alone. **Each of its two choices must be possible on some Mac that lists it**; if not, or if no Mac may
+- The conflict then stays on the other Mac, which chooses alone. **Each of its two choices must be possible on some Mac that lists it, except in a pair that can't be joined because of a reimbursement: that one is listed, with "Mantener los dos"**. If not, or if no Mac may
   show all of it, nobody is asked and the version in force stands: for example, each one moved the transaction to a private account of their own. So a card never
   sends the user to a Mac that has no card.
+- When an entry one member edited leaves their Mac with no card, they can infer that the other moved it out of their sight. Accepted.
 - **An account the viewer can't see**, in an entry they may see (shared, or a payment between members), is never named: it reads as MASTER §5.5's hidden account, in both columns and in every card.
-- **A choice only the other Mac can make** (it would change the money of an entry whose account is hidden here, or bring one back: DEC-706
+  Two accounts hidden here always read as equal: no `EqualNot`, no "Distinto", and the row in its place among the equal ones. If nothing else differs, this Mac doesn't list the conflict.
+- **A choice only the other Mac can make** (it would change the money of an entry whose account, **in either version**, is hidden here, or bring one back: DEC-706
   Q8) has no button. In its place, the line "Solo {nombre} puede elegir esta, en su Mac." The other choice stays. Both Macs list such a
   conflict *(approved, M7/DEC-714)*, as long as both may have everything it shows (above).
 
@@ -171,6 +175,7 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
   - possible duplicates: one of the two is deleted, or edited so that they no longer match;
   - equal names: one of the two is renamed, joined to another or deleted;
   - category loop: the category is moved, joined to another or deleted.
+- When this Mac may no longer have everything a conflict shows, its card goes without the status text and its copy of the losing version is removed; the other Mac keeps its card.
 - **In "todos":** the pairs already resolved or changed are left alone, and the toast counts them: "Se unieron 11 pares. 1 había cambiado y quedó igual."
 - **Each Mac chose before syncing:** the later choice holds on both, with no new conflict *(approved, M7/DEC-714)*.
 
