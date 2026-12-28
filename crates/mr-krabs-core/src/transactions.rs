@@ -594,9 +594,10 @@ impl App {
             for (share, v) in &share_vis {
                 w.set_share_settled(share, None, *v)?;
             }
-            // A restored friend split brings its "Por cobrar" back, as a new split does: no
-            // live leg stays on an archived account (F13).
-            if !deleted {
+            // The "Por cobrar" comes back whenever a friend owes there again: a restored friend
+            // split (F13), or a deleted reimbursement whose shares reopen (X-1005). Deleting
+            // a split adds no debt, so its account stays as it is.
+            if !deleted || !reopened.is_empty() {
                 for mut a in archived_receivables {
                     a.is_archived = false;
                     w.update_account(&a)?;
