@@ -162,6 +162,8 @@ export interface UseTreegridKeyboardOptions {
   onKey?: (e: KeyboardEvent, at: TreegridFocus) => boolean;
   /** Enter on a cell; return true when handled. Default: click the cell's first link or button. */
   onActivate?: (at: TreegridFocus) => boolean;
+  /** Before a key moves focus; return true when the page moves it itself (a row not loaded yet). */
+  onMove?: (to: TreegridFocus) => boolean;
   /** An edit is open: no keys are handled and focus is never moved. */
   suspended?: boolean;
   /** Virtualized grids: render row `index` so it can take focus. */
@@ -185,6 +187,7 @@ export function useTreegridKeyboard({
   onToggle,
   onKey,
   onActivate,
+  onMove,
   suspended = false,
   scrollToRow,
 }: UseTreegridKeyboardOptions) {
@@ -332,8 +335,9 @@ export function useTreegridKeyboard({
     e.preventDefault();
     e.stopPropagation();
     if (move.type === "toggle") onToggle(move.rowKey, move.expanded);
-    else if (move.type === "focus") setFocus(move.at, { dom: true });
-    else if (!onActivate?.(move.at)) {
+    else if (move.type === "focus") {
+      if (!onMove?.(move.at)) setFocus(move.at, { dom: true });
+    } else if (!onActivate?.(move.at)) {
       const el = elements.current.get(elementKey(move.at.rowKey, move.at.col));
       // An aria-disabled link or button is never pressed (F35, F45).
       el?.querySelector<HTMLElement>(
