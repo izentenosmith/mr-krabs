@@ -63,7 +63,8 @@ fn ac01_a_file_locked_with_aes_gives_the_rows_of_its_open_twin() {
 }
 
 /// So that the generator's lock and the reader can't share a mistake. Of the many that program
-/// wrote, it is one whose password stops being mixed right on the limit (`last byte + 32 = round`).
+/// wrote, it is one where the sum that checks the user's password stops being mixed right on the limit
+/// (`last byte + 32 = round`).
 #[test]
 fn ac02_a_file_locked_by_another_program_is_read() {
     let bytes = from_hex(include_str!("locked_elsewhere_aes256.hex"));

@@ -73,12 +73,13 @@ A PDF is read by the place of its letters (REQ-521, [ADR-0019](adr/0019-own-pdf-
 - **Sums:** each printed sum is shown beside what the movements give. A difference warns and never blocks (DEC-548). What was left owing on a card counts as read only when it explains the whole difference. Without its sums, a file says that it couldn't be checked. The review keeps them, on this Mac only, and they go when it is discarded. Ones that can't be read back count as not found.
 - **The format kept:** the first import keeps one for its layout, named after the account, with no column, bank or part of an account's number. The account last chosen for it is suggested the next time, also after its review is moved ("Cambiar") or discarded (DEC-549, DEC-550). Two cards of one layout share it.
 - **Password:** asked for when the file has one. It opens the file and is then forgotten: it is in no table, log or error. Two locks are known: the oldest, RC4 with 40 bits (V1 R2), and the newest, AES with 256 bits (V5 R6, DEC-559), which its owner's password opens too.
-- **Limits**, besides the 10 MB and the 20,000 rows: 50 pages, 100,000 objects, 1,000,000 values, lists 32 deep, 20 MB unpacked, 50 MB gone through, 1,000,000 letters and 1,000 texts in a line. Refusing a file made to sit under them takes under 1 s and 100 MB (2026-12-26, release build); a statement of 5 pages is read in under 0.01 s. Two files that make the newest lock unlock up to the limits take 0.02 s and 43 MB (2026-12-28).
+- **Limits**, besides the 10 MB and the 20,000 rows: 50 pages, 100,000 objects, 1,000,000 values, lists 32 deep, 20 MB unpacked, 50 MB gone through, 1,000,000 letters and 1,000 texts in a line. Refusing a file made to sit under them takes under 1 s and 100 MB (2026-12-26, release build); a statement of 5 pages is read in under 0.01 s. A file that makes the newest lock unlock up to a limit takes about 0.02 s and 43 MB (two tried, 2026-12-28, release build).
 - **Refused, each with its reason:** scanned (no text), another layout, another lock, damaged, over a limit, and a file whose letters its fonts don't explain.
 
 Known limits:
 
 - **A password is used as it is typed.** With the newest lock, one with an accent written apart from its letter, or a sign such as "º", may be told that it's wrong, when the bank's program prepared it as the format asks (SASLprep). So is one of more than 127 characters.
+- **A file that names a lock it doesn't hold** is refused as damaged, even if nothing in it is locked.
 - **Text in a form inside the page** (`Do`) isn't read, nor is turned text. A layout has none.
 - **A description drawn word by word** that ends right where the next column starts takes in that column's text.
 - **A letter that the font doesn't explain** shows as "�" in the description. In a date or an amount it is a bad row.
