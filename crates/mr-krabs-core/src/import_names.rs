@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use mrk_domain::normalize_name;
 use mrk_store::{ImportMappingRow, ImportNameRow, ImportProfileRow, Write};
 
+use crate::FieldReason;
 use crate::api::{
     CategoryKind, CategorySource, ImportCategoryResolveInput, ImportDecision, ImportRowsChangeDto,
     ImportSides, ImportTarget, UnknownCategoryDto,
@@ -157,10 +158,10 @@ impl App {
         };
         let rows: Vec<_> = review.rows.iter().filter(has_name).collect();
         if rows.is_empty() {
-            return Err(refused("name", "notFound"));
+            return Err(refused("name", FieldReason::NotFound));
         }
         let ImportTarget::Category { category_id } = &input.target else {
-            return Err(refused("target", "wrongKind"));
+            return Err(refused("target", FieldReason::WrongKind));
         };
         let categories = self.categories()?;
         if let Some(reason) = categories.refusal(category_id) {
@@ -170,7 +171,7 @@ impl App {
         if categories.is_income(category_id) == Some(true) {
             // Money going out is never income: the charges stay in the list.
             if sides == ImportSides::Charges {
-                return Err(refused("target.categoryId", "wrongKind"));
+                return Err(refused("target.categoryId", FieldReason::WrongKind));
             }
             sides = ImportSides::Credits;
         }

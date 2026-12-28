@@ -5,6 +5,7 @@ use mrk_domain::EntryKind;
 use mrk_money::Money;
 use mrk_store::{AccountRow, ImportRowRow, ImportRowShareRow};
 
+use crate::FieldReason;
 use crate::api::{AccountKind, ImportRowsChangeDto, ImportRowsShareInput, ShareMode, SplitInput};
 use crate::import_edit::{each_row, is_one};
 use crate::import_row::{RowPurchase, has_friend};
@@ -42,7 +43,10 @@ impl App {
         let account = &review.account;
         if let Some(split) = split.filter(|_| !is_one(&input.rows)) {
             if split.mode == ShareMode::Fixed {
-                return Err(split_error("notAllowed", "each row has its own amount"));
+                return Err(split_error(
+                    FieldReason::NotAllowed,
+                    "each row has its own amount",
+                ));
             }
             // Wrong for all of them, not for a row.
             if review.context.has_payer {
@@ -53,8 +57,8 @@ impl App {
         let (changes, skipped) = each_row(&review, &input.rows, &chosen, |row, dto| {
             if !dto.can_share {
                 let reason = match review.context.has_payer {
-                    true => "notAnExpense",
-                    false => "householdAccount",
+                    true => FieldReason::NotAnExpense,
+                    false => FieldReason::HouseholdAccount,
                 };
                 return Err(split_error(reason, "the row can't be shared"));
             }
@@ -103,7 +107,7 @@ impl App {
         let purchase = RowPurchase::of(row, is_card(account))?;
         if purchase.is_some() && has_friend(split) {
             let message = "an installment purchase is shared between members only";
-            return Err(split_error("notWithInstallments", message));
+            return Err(split_error(FieldReason::NotWithInstallments, message));
         }
         let own = row.amount_minor.and_then(i64::checked_neg);
         let total = purchase.map(|p| p.total_minor).or(own).unwrap_or_default();
@@ -166,7 +170,12 @@ impl App {
             (Some(true), _) => {
                 let message = "only equal parts or percentages, of people already recorded";
                 let code = ErrorCode::Validation;
-                return Err(field_error(code, "isUsual", "notAllowed", message));
+                return Err(field_error(
+                    code,
+                    "isUsual",
+                    FieldReason::NotAllowed,
+                    message,
+                ));
             }
         };
         Ok(Some(AccountRow {

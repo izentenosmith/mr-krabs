@@ -32,6 +32,8 @@ export interface RuleDialogProps {
   onCloseAutoFocus?: (event: Event) => void;
 }
 
+const SCOPES = ["household", "device"] as const satisfies readonly ShareScope[];
+
 /** The select needs a value for "No cambiar": an empty one can't be searched. */
 const NO_CATEGORY = "none";
 
@@ -236,7 +238,7 @@ export function RuleDialog({
                 {t("rules.form.scope")}
               </p>
               <div role="radiogroup" aria-labelledby={`${id}-scope`} aria-describedby={`${id}-scope-hint`} className="flex gap-4">
-                {(["household", "device"] as const).map((value) => (
+                {SCOPES.map((value) => (
                   <label key={value} className="flex items-center gap-2 text-sm">
                     <input
                       type="radio"

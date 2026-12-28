@@ -36,6 +36,10 @@ jobs:
       app-artifact: ${{ steps.dmg.outputs.app-artifact }}
     steps:
       - uses: actions/checkout@v4
+      # A PR check, before the long build; package.yml runs the portable ones (DEC-929).
+      - name: Release tooling tests (Mac-only)
+        if: github.event_name == 'pull_request'
+        run: bash tools/release/tests/run.sh tools/release/tests/macos/*.test.sh
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

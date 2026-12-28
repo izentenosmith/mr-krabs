@@ -2,6 +2,8 @@
 # tooling gets the release tooling tests and an ad-hoc universal .dmg artifact, built,
 # inspected and launch-checked exactly as a release is. macos-bundle.yml takes no secrets:
 # PR builds never sign (DEC-916). Not a required check; ci.yml's jobs are unchanged.
+# The portable tooling tests gate the bundle from Linux; the Mac-only ones run on the bundle's
+# own Mac, so packaging waits for one Apple-silicon runner (DEC-929).
 name: package
 
 on:
@@ -23,12 +25,12 @@ concurrency:
 
 jobs:
   release-tooling-tests:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Release tooling tests
-        run: bash tools/release/tests/run.sh
+      - name: Release tooling tests (portable)
+        run: bash tools/release/tests/run.sh tools/release/tests/*.test.sh
 
   bundle:
     needs: release-tooling-tests

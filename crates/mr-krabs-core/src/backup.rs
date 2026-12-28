@@ -21,6 +21,7 @@ use age::secrecy::SecretString;
 use mrk_store::Store;
 use serde::{Deserialize, Serialize};
 
+use crate::FieldReason;
 use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
@@ -47,7 +48,7 @@ impl Passphrase {
                 ErrorCode::Validation,
                 "the passphrase is shorter than 8 characters",
             )
-            .with_field("passphrase", "errors.field.passphraseTooShort"));
+            .with_field("passphrase", FieldReason::PassphraseTooShort));
         }
         Ok(Self(SecretString::from(raw)))
     }
@@ -164,7 +165,7 @@ impl App {
         let folder = PathBuf::from(folder);
         if !folder.is_dir() {
             return Err(ApiError::validation("the backup folder does not exist")
-                .with_field("folder", "errors.field.notFound"));
+                .with_field("folder", FieldReason::NotFound));
         }
         let schema_version = self.store.schema_version()?;
         // The plaintext snapshot stays next to the live file (never in the user's folder).
@@ -225,7 +226,7 @@ impl App {
         // 1. Header, then decrypt into a temp file beside the live one.
         let file = File::open(&path).map_err(|_| {
             ApiError::validation("the backup file cannot be read")
-                .with_field("path", "errors.field.notFound")
+                .with_field("path", FieldReason::NotFound)
         })?;
         if !file.metadata().map_err(io_internal)?.is_file() {
             return Err(invalid("not a backup file"));
