@@ -1,6 +1,6 @@
 //! LAN sync engine (see `docs/05-sync.md`).
 //!
-//! M0 ships the Hybrid Logical Clock; change log, protocol and transport arrive in M7/M8.
+//! The Hybrid Logical Clock, and the contract between the sync engine and the network.
 
 pub mod engine;
 pub mod hlc;
