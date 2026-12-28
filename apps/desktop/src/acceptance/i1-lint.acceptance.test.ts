@@ -8,22 +8,26 @@ import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
 const appDir = path.resolve(__dirname, "../..");
-const RULE = "i18next/no-literal-string";
+/** The plugin's rule, and ours for the attributes it skips. */
+const RULES = ["i18next/no-literal-string", "no-restricted-syntax"];
 const eslint = new ESLint({ cwd: appDir });
 
 async function literalHits(code: string, file = "src/features/fixture/Fixture.tsx") {
   const [result] = await eslint.lintText(code, { filePath: path.join(appDir, file) });
-  return (result?.messages ?? []).filter((m) => m.ruleId === RULE).map((m) => m.line);
+  // Lines, once each: both rules may report the same literal.
+  return [...new Set((result?.messages ?? []).filter((m) => RULES.includes(m.ruleId ?? "")).map((m) => m.line))];
 }
 
 describe("I1 · the literal-string lint", () => {
   it("flags a literal JSX text and a literal aria-label, not className or data-testid", async () => {
     const flagged = [
       "export const Flagged = () => (",
-      "  <button aria-label=\"Cerrar\">Guardar</button>",
+      "  <button",
+      "    aria-label=\"Cerrar\"",
+      "  >Guardar</button>",
       ");",
     ].join("\n");
-    expect(await literalHits(flagged)).toEqual([2, 2]);
+    expect(await literalHits(flagged)).toEqual([3, 4]);
 
     const allowed = [
       "export const Allowed = () => (",
@@ -31,6 +35,24 @@ describe("I1 · the literal-string lint", () => {
       ");",
     ].join("\n");
     expect(await literalHits(allowed)).toEqual([]);
+  });
+
+  // The plugin alone skips these on native and SVG elements, and every template literal.
+  it.each([
+    ["aria-label", '<svg aria-label="Gráfico" />'],
+    ["aria-valuetext", '<div aria-valuetext="Cargando" />'],
+    ["aria-description", '<div aria-description="Ayuda" />'],
+    ["aria-roledescription", '<div aria-roledescription="gráfico" />'],
+    ["aria-placeholder", '<div aria-placeholder="Buscar" />'],
+    ["title", '<abbr title="Unidad" />'],
+    ["placeholder", '<input placeholder="Buscar" />'],
+    ["alt", '<img alt="Logo" />'],
+    ["label", '<optgroup label="Hogar" />'],
+    ["a braced attribute", '<optgroup label={"Hogar"} />'],
+    ["a template text", "<p>{`Hola mundo`}</p>"],
+    ["a template attribute", "<div aria-valuetext={`Fila ${1}`} />"],
+  ])("flags a literal in %s", async (_, jsx) => {
+    expect(await literalHits(`export const Flagged = () => ${jsx};`)).not.toEqual([]);
   });
 
   it("does not apply to test files", async () => {
@@ -43,7 +65,7 @@ describe("I1 · the literal-string lint", () => {
   it("finds no literal UI string in apps/desktop/src", async () => {
     const results = await eslint.lintFiles(["src/**/*.{ts,tsx}"]);
     const hits = results.flatMap((r) =>
-      r.messages.filter((m) => m.ruleId === RULE).map((m) => `${path.relative(appDir, r.filePath)}:${m.line}`),
+      r.messages.filter((m) => RULES.includes(m.ruleId ?? "")).map((m) => `${path.relative(appDir, r.filePath)}:${m.line}`),
     );
     // Contrast: the rule is configured (an unknown rule would report nothing at all).
     expect(await literalHits("export const Probe = () => <p>Hola</p>;")).toEqual([1]);

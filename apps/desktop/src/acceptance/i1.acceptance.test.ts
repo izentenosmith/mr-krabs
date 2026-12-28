@@ -51,17 +51,17 @@ describe("I1 · counts and other non-money numbers follow the active language (I
         .map(([k]) => k.replace(PLURAL, "")),
     ),
   ];
-  const vars = { count: 12345, n: 12345, m: 12345 };
+  const vars = { count: 1234, n: 1234, m: 1234 };
 
   it.each([
-    ["en", "12,345"],
-    ["es-CL", "12.345"],
+    ["en", "1,234"],
+    ["es-CL", "1.234"],
   ])("in %s, every count renders as %s", (lng, grouped) => {
     expect(keys.length).toBeGreaterThan(10);
     const t = i18n.getFixedT(lng);
     const ungrouped = keys.filter((k) => {
       const text = t(k as "shell.brand", vars) as string;
-      return !text.includes(grouped) || text.includes("12345");
+      return !text.includes(grouped) || text.includes("1234");
     });
     expect(ungrouped).toEqual([]);
   });

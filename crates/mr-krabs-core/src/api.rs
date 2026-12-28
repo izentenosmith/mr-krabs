@@ -102,15 +102,23 @@ impl ApiError {
     }
     /// Adds a field error: the field name as on the wire → the reason's `errors.field.*` key.
     pub fn with_field(self, field: impl Into<String>, reason: FieldReason) -> Self {
-        self.with_detail(field, reason.key())
+        self.insert(field.into(), reason.key().to_owned())
     }
     /// Adds a value under `fields` that is not a field error's i18n key: a code the page maps
     /// from its own typed list (the rates import's `file` reason, the export's `path`) or a
     /// line number. A field refusal uses `with_field`.
-    pub fn with_detail(mut self, field: impl Into<String>, value: impl Into<String>) -> Self {
+    pub fn with_detail(self, field: impl Into<String>, value: impl Into<String>) -> Self {
+        let value = value.into();
+        debug_assert!(
+            !value.starts_with("errors.field."),
+            "{value} is a field error's key: use with_field"
+        );
+        self.insert(field.into(), value)
+    }
+    fn insert(mut self, field: String, value: String) -> Self {
         self.fields
             .get_or_insert_with(BTreeMap::new)
-            .insert(field.into(), value.into());
+            .insert(field, value);
         self
     }
 }

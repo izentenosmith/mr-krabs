@@ -22,7 +22,8 @@ function periodNames(t: TFunction, lng: string) {
   const dayFormat = new Intl.DateTimeFormat(lng, { day: "numeric", timeZone: "UTC" });
   const yearFormat = new Intl.DateTimeFormat(lng, { year: "numeric", timeZone: "UTC" });
   const month = (ym: string) => String(monthParts(ym).month) as MonthKey;
-  const year = (ym: string) => yearFormat.format(Date.UTC(monthParts(ym).year, 0, 1));
+  // `Date.UTC` reads years 0–99 as 1900–1999.
+  const year = (ym: string) => yearFormat.format(new Date(0).setUTCFullYear(monthParts(ym).year));
   const dayNumber = (d: number) => dayFormat.format(Date.UTC(2000, 0, d));
   const names = {
     /** "Noviembre 2026" (stepper label). */

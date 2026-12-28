@@ -38,6 +38,8 @@ export const en: Messages<typeof esCL> = {
   shell: {
     brand: "Mr Krabs",
     nav: "Main",
+    /** The toast region's name for a screen reader. */
+    notifications: "Notifications",
     loading: "Loading…",
     bootstrapError: "We couldn't start the app",
     retry: "Retry",
@@ -435,10 +437,10 @@ export const en: Messages<typeof esCL> = {
       cycle: "It can't go inside itself or one of its subcategories; choose another.",
       notEditable: "This transaction can't be edited.",
       unknownMember: "This person is no longer in the household; choose someone else.",
-      sameCurrency: "Choose a different currency.",
+      sameCurrency: "The currencies must be different; choose another option.",
       invalidName: "Check the name: it can't be empty or too long.",
       externalZero: "Remove this person or give them an amount.",
-      alreadyLinked: "It's already linked; choose another.",
+      alreadyLinked: "Already linked; choose another option.",
       self: "Choose a card other than this one.",
       notACard: "Choose a credit card.",
       chained: "That card is already linked to another; choose another.",

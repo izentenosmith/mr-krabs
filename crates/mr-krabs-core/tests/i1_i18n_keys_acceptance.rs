@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use mr_krabs_core::commands::dispatch;
-use mr_krabs_core::{App, ErrorCode, FieldReason, IMPORT_REFUSAL_KEYS};
+use mr_krabs_core::{ApiError, App, ErrorCode, FieldReason, IMPORT_REFUSAL_KEYS};
 use serde_json::json;
 
 fn catalogue(file: &str) -> String {
@@ -30,8 +30,13 @@ fn section_keys(source: &str, section: &str) -> BTreeSet<String> {
             let l = l.trim_start();
             let end = l.find(':')?;
             let key = l[..end].trim_matches('"');
-            (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-                .then(|| format!("errors.{section}.{key}"))
+            // Copy, not an empty text or a nested block.
+            let value = l[end + 1..].trim().trim_end_matches(',');
+            let has_copy = value.len() > 2 && value.starts_with('"');
+            (has_copy
+                && !key.is_empty()
+                && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .then(|| format!("errors.{section}.{key}"))
         })
         .collect();
     assert!(!keys.is_empty(), "`errors.{section}` has no keys");
@@ -57,6 +62,24 @@ fn code_key(code: ErrorCode) -> String {
     format!("errors.code.{}", wire.as_str().unwrap())
 }
 
+/// The codes of the generated `ErrorCode` type, as `errors.code.<CODE>`.
+fn declared_codes() -> BTreeSet<String> {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/api-client/src/bindings.ts");
+    let source = std::fs::read_to_string(path).unwrap();
+    let start = source.find("export type ErrorCode = ").expect("ErrorCode");
+    let body = &source[start..start + source[start..].find("\";").expect("its end") + 1];
+    // Doc comments sit between the variants.
+    let codes: BTreeSet<String> = body
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|c| format!("errors.code.{c}"))
+        .collect();
+    assert!(codes.contains("errors.code.VALIDATION"));
+    codes
+}
+
 fn emitted() -> BTreeSet<String> {
     FieldReason::ALL
         .iter()
@@ -66,11 +89,10 @@ fn emitted() -> BTreeSet<String> {
         .collect()
 }
 
-fn missing_in(file: &str) -> Vec<String> {
-    let source = catalogue(file);
+fn missing_in(source: &str) -> Vec<String> {
     let known: BTreeSet<String> = ["field", "code", "import"]
         .iter()
-        .flat_map(|s| section_keys(&source, s))
+        .flat_map(|s| section_keys(source, s))
         .collect();
     emitted().difference(&known).cloned().collect()
 }
@@ -95,12 +117,12 @@ fn i1_c1_every_key_the_core_can_emit_has_copy_in_both_catalogues() {
     assert!(emitted().contains(&code_key(e.code)));
 
     assert_eq!(
-        missing_in("es-CL.ts"),
+        missing_in(&catalogue("es-CL.ts")),
         Vec::<String>::new(),
         "missing in es-CL.ts"
     );
     assert_eq!(
-        missing_in("en.ts"),
+        missing_in(&catalogue("en.ts")),
         Vec::<String>::new(),
         "missing in en.ts"
     );
@@ -109,25 +131,11 @@ fn i1_c1_every_key_the_core_can_emit_has_copy_in_both_catalogues() {
 
 #[test]
 fn i1_c2_the_emitted_set_is_every_variant() {
-    // Every `ErrorCode` is listed: a match with no wildcard fails to compile when a code is
-    // added, and the count ties it to `ALL`.
-    let listed = |c: ErrorCode| match c {
-        ErrorCode::Validation
-        | ErrorCode::NotFound
-        | ErrorCode::UnknownCommand
-        | ErrorCode::NotImplemented
-        | ErrorCode::CurrencyMismatch
-        | ErrorCode::UnbalancedEntry
-        | ErrorCode::Conflict
-        | ErrorCode::Internal
-        | ErrorCode::BackupPassphrase
-        | ErrorCode::BackupTooNew
-        | ErrorCode::BackupInvalid
-        | ErrorCode::ImportParse
-        | ErrorCode::ImportCancelled => true,
-    };
-    assert_eq!(ErrorCode::ALL.len(), 13);
-    assert!(ErrorCode::ALL.iter().all(|c| listed(*c)));
+    // Every `ErrorCode` is in `ALL`: the generated bindings name each variant (their own test
+    // keeps them fresh), so a code left out of `ALL` fails here.
+    let declared = declared_codes();
+    let listed: BTreeSet<String> = ErrorCode::ALL.iter().map(|c| code_key(*c)).collect();
+    assert_eq!(declared, listed);
     let distinct: BTreeSet<String> = ErrorCode::ALL.iter().map(|c| code_key(*c)).collect();
     assert_eq!(distinct.len(), ErrorCode::ALL.len());
     // Every reason has a distinct `errors.field.<reason>` key.
@@ -139,17 +147,21 @@ fn i1_c2_the_emitted_set_is_every_variant() {
 
 #[test]
 fn i1_c7_each_catalogue_is_checked_on_its_own() {
-    // A key present in one catalogue only is missing in the other.
-    let es = section_keys(&catalogue("es-CL.ts"), "field");
-    let mut en_like = catalogue("es-CL.ts");
-    en_like = en_like.replace("\n      required:", "\n      requiredGone:");
-    let en_keys = section_keys(&en_like, "field");
-    assert!(es.contains("errors.field.required"));
-    assert!(!en_keys.contains("errors.field.required"));
-    assert!(
-        emitted().contains("errors.field.required"),
-        "the core emits `required`"
-    );
+    // A key gone from one catalogue, or left empty, is missing there; the other still has it.
+    let required = vec!["errors.field.required".to_owned()];
+    for (file, other) in [("en.ts", "es-CL.ts"), ("es-CL.ts", "en.ts")] {
+        let source = catalogue(file);
+        let at = source.find("\n      required: ").expect("the key") + 1;
+        let line = &source[at..at + source[at..].find('\n').unwrap()];
+        for broken in ["      requiredGone: \"x\",", "      required: \"\","] {
+            assert_eq!(
+                missing_in(&source.replacen(line, broken, 1)),
+                required,
+                "{file}"
+            );
+        }
+        assert_eq!(missing_in(&catalogue(other)), Vec::<String>::new());
+    }
 }
 
 #[test]
@@ -157,4 +169,11 @@ fn i1_c7_each_catalogue_is_checked_on_its_own() {
 fn i1_c8_a_catalogue_without_the_section_fails_loudly() {
     let source = catalogue("es-CL.ts").replace("\n    field: {\n", "\n    fieldz: {\n");
     let _ = section_keys(&source, "field");
+}
+
+/// A key written by hand would skip the enum, and so the catalogue check.
+#[test]
+#[should_panic(expected = "use with_field")]
+fn i1_a_field_key_cannot_go_in_as_a_detail() {
+    let _ = ApiError::new(ErrorCode::Validation, "x").with_detail("name", "errors.field.nope");
 }

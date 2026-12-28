@@ -34,6 +34,8 @@ export const esCL = {
   shell: {
     brand: "Mr Krabs",
     nav: "Principal",
+    /** The toast region's name for a screen reader. */
+    notifications: "Notificaciones",
     loading: "Cargando…",
     bootstrapError: "No pudimos iniciar la app",
     retry: "Reintentar",
@@ -437,10 +439,10 @@ export const esCL = {
       cycle: "No puede quedar dentro de sí misma ni de una de sus subcategorías; elige otra.",
       notEditable: "Esta transacción no se puede editar.",
       unknownMember: "Esta persona ya no está en el hogar; elige otra.",
-      sameCurrency: "Elige una moneda distinta.",
+      sameCurrency: "Las monedas deben ser distintas; elige otra opción.",
       invalidName: "Revisa el nombre: no puede quedar vacío ni ser demasiado largo.",
       externalZero: "Quita a esta persona o asígnale un monto.",
-      alreadyLinked: "Ya está vinculado; elige otro.",
+      alreadyLinked: "Ya tiene un vínculo; elige otra opción.",
       self: "Elige una tarjeta distinta de esta.",
       notACard: "Elige una tarjeta de crédito.",
       chained: "Esa tarjeta ya está vinculada a otra; elige otra.",
