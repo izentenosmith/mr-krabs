@@ -271,6 +271,30 @@ describe("C13: acting on several", () => {
     expect(screen.queryByText(/seleccionada/)).not.toBeInTheDocument();
   });
 
+  it("«Omitir» tells it in English too", async () => {
+    load(three);
+    await openTable();
+    await check("CINE");
+    await act(async () => void (await i18n.changeLanguage("en")));
+    api.import.updateRows.mockResolvedValueOnce({ batch: (await api.import.get(ID)) as unknown, changed: 2, skipped: 1, askedAgain: [] });
+    await press("Skip");
+    expect(await screen.findByText("2 rows skipped. 1 left as it was.")).toBeInTheDocument();
+  });
+
+  it("«Poner categoría…» returns to the row that had focus", async () => {
+    load(three);
+    await openTable("?filter=all");
+    await check("CINE");
+    const last = await rowOf("BAZAR");
+    act(() => last.focus());
+    await press("Poner categoría…");
+    const d = await dialog("Poner categoría a 1 fila");
+    await pickCategory(d, "Ropa");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await dialogGone();
+    await focused(() => within(screen.getByRole("treegrid")).getByText("BAZAR").closest<HTMLElement>('[role="row"]')!);
+  });
+
   it("offers both kinds, asks for one, and cancelled returns to its button", async () => {
     load(three);
     await openTable();
