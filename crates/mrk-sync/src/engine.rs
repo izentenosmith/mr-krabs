@@ -129,7 +129,7 @@ pub enum SyncError {
     UnknownPeer,
     /// The other Mac's stamps are more than [`MAX_DRIFT_MS`](crate::hlc::MAX_DRIFT_MS) ahead
     /// of this Mac's clock; either clock may be the wrong one. Retry at the next connection.
-    #[error("the clocks of the two Macs are over 24 hours apart")]
+    #[error("the other Mac's changes are dated over 24 hours ahead of this Mac's clock")]
     ClockAhead,
     /// One group of rows this Mac has to send is over the caps by itself; `id` names it and
     /// `bytes` is its size, which is under the byte cap when the group has too many rows. It is
@@ -156,7 +156,8 @@ pub trait SyncEngine: Send + Sync {
     /// What this Mac already holds, for `peer`. Works before this Mac has a household.
     fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError>;
     /// The next rows `peer` lacks and may see, or `None` when there are none. `peer_state` is its
-    /// hello or its last receipt. A Mac with no household yet has nothing to send: `None`.
+    /// hello or its last receipt. A Mac with no household yet has nothing to send: `None`,
+    /// unless one of the errors applies.
     ///
     /// While nothing changes on this Mac, the same `peer_state` gives the same bytes.
     ///

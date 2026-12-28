@@ -204,7 +204,7 @@ fn every_error_says_what_is_wrong_with_ids_and_sizes_only() {
         ),
         (
             SyncError::ClockAhead,
-            "the clocks of the two Macs are over 24 hours apart",
+            "the other Mac's changes are dated over 24 hours ahead of this Mac's clock",
         ),
         (
             SyncError::TooLarge {
