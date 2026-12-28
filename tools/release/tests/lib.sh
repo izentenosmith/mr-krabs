@@ -74,9 +74,7 @@ EOF
   esac
 }
 
-# make_dmg <dir-holding-the-app> <out.dmg>
+# make_dmg <dir-holding-the-app> <out.dmg>: with the script that builds the shipped .dmg.
 make_dmg() {
-  hdiutil create -quiet -volname "Mr Krabs" -srcfolder "$1" -format UDZO -ov "$2" ||
-    fail "hdiutil create"
+  "$RELEASE_DIR/make-dmg.sh" "$1/Mr Krabs.app" "$2" >/dev/null || fail "make-dmg.sh"
 }
-

@@ -37,3 +37,25 @@ test_refuses_a_missing_app_or_an_existing_output() {
   assert_nonzero "existing output"
   [ ! -s "$T/x.dmg" ] || fail "overwrote the existing file"
 }
+
+# X-908: the .dmg's own path is never attached while building (`hdiutil create -srcfolder` did
+# that and could leave it so), and the scratch volume is detached before the .dmg is written,
+# by force when something holds it.
+test_the_scratch_volume_is_detached_before_the_dmg_is_written() {
+  mktmp
+  mkdir "$T/in" "$T/bin"
+  make_app "$T/in" "arm64 x86_64" 0.1.0 cl.mrkrabs.app adhoc
+  cat >"$T/bin/hdiutil" <<F
+#!/bin/bash
+echo "\$*" >>"$T/calls"
+[ "\$1 \$2" = "detach -quiet" ] && exit 16
+[ "\$1" = convert ] && /usr/bin/hdiutil info | grep -F "\$2" >>"$T/held"
+exec /usr/bin/hdiutil "\$@"
+F
+  chmod +x "$T/bin/hdiutil"
+  PATH="$T/bin:$PATH" run "$MAKE_DMG" "$T/in/Mr Krabs.app" "$T/x.dmg"
+  assert_code 0 "a held volume is detached by force"
+  assert_eq "$(cut -d' ' -f1 "$T/calls" | tr '\n' ' ')" "create attach detach detach convert "
+  assert_eq "$(grep -F "$T/x.dmg" "$T/calls" | cut -d' ' -f1)" "convert" "only convert names the .dmg"
+  [ ! -s "$T/held" ] || fail "converted while the scratch image was attached: $(cat "$T/held")"
+}
