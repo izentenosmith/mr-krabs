@@ -359,7 +359,7 @@ test_release_docs_name_the_owner_setup() {
 
 # The steps that run the release tooling tests, by job.
 portable_job() { job_running "$WF/package.yml" 'tests/run\\.sh'; }
-MAC_TESTS='(.run // "") | test("tests/run\\.sh")'
+RUNS_TESTS='(.run // "") | test("tests/run\\.sh")'
 
 # Criterion (DEC-929): on a PR the portable tests run on Linux and gate the bundle; the
 # Mac-only ones run on the bundle's own Apple-silicon runner, before it builds.
@@ -370,8 +370,10 @@ test_portable_tests_gate_the_bundle_and_mac_tests_run_on_its_mac() {
   assert_eq "$(q "$p" ".jobs[\"$job\"][\"runs-on\"]")" "ubuntu-latest" "the portable tests run on Linux"
   assert_eq "$(q "$p" '[.jobs[] | select(.["runs-on"] // "" | test("macos"))] | length')" "0" "package.yml starts no Mac of its own"
   needs_of "$p" bundle | grep -qx "$job" || fail "the bundle needs the portable tests"
+  assert_eq "$(q "$p" "[.jobs[\"$job\"], .jobs.bundle, (.jobs[\"$job\"].steps[] | select($RUNS_TESTS)) | .if, .[\"continue-on-error\"] | values] | length")" "0" "nothing skips the portable tests or lets the bundle run after they fail"
+  assert_eq "$(q "$b" "[.jobs.bundle, (.jobs.bundle.steps[] | select($RUNS_TESTS)) | .[\"continue-on-error\"] | values] | length")" "0" "a failing Mac-only test stops the build"
   assert_eq "$(q "$b" '.jobs.bundle["runs-on"]')" "macos-latest" "the bundle's runner"
-  order="$(q "$b" "[.jobs.bundle.steps | to_entries[] | select(.value | $MAC_TESTS) | .key] | first // -1")"
+  order="$(q "$b" "[.jobs.bundle.steps | to_entries[] | select(.value | $RUNS_TESTS) | .key] | first // -1")"
   build="$(q "$b" '[.jobs.bundle.steps | to_entries[] | select((.value.run // "") | test("tauri build")) | .key] | first // -1')"
   [ "$order" -ge 0 ] || fail "the bundle job does not run the Mac-only tests"
   [ "$order" -lt "$build" ] || fail "the Mac-only tests run after the build (step $order, build $build)"
@@ -383,11 +385,17 @@ test_every_test_file_runs_in_exactly_one_job() {
   mktmp
   (cd "$REPO_ROOT" && find tools/release/tests -name '*.test.sh') | sort >"$T/all"
   while read -r file; do mkdir -p "$T/$(dirname "$file")" && : >"$T/$file"; done <"$T/all"
+  for f in "$WF/package.yml:$(portable_job)" "$WF/macos-bundle.yml:bundle"; do
+    assert_eq "$(q "${f%:*}" "[.jobs[\"${f##*:}\"].steps[] | select($RUNS_TESTS)] | length")" "1" "${f##*:}: one step runs the tooling tests"
+    printf '#!/bin/bash\nexit 1\n' >"$T/tools/release/tests/run.sh"
+    run_step "${f%:*}" "${f##*:}" "$RUNS_TESTS"
+    assert_nonzero "${f##*:}: a failing test fails the step"
+  done
   printf '#!/bin/bash\nprintf "%%s\\n" "$@"\n' >"$T/tools/release/tests/run.sh"
-  run_step "$WF/package.yml" "$(portable_job)" "$MAC_TESTS"
+  run_step "$WF/package.yml" "$(portable_job)" "$RUNS_TESTS"
   assert_code 0
   printf '%s\n' "$OUT" >"$T/linux"
-  run_step "$WF/macos-bundle.yml" bundle "$MAC_TESTS"
+  run_step "$WF/macos-bundle.yml" bundle "$RUNS_TESTS"
   assert_code 0
   printf '%s\n' "$OUT" >"$T/mac"
   assert_eq "$(sort "$T/linux" "$T/mac")" "$(cat "$T/all")" "the two jobs together run every file once"
@@ -398,7 +406,7 @@ test_every_test_file_runs_in_exactly_one_job() {
 
 # Criterion: the tooling tests are a PR check; a tag or dispatch build does not run them.
 test_tooling_tests_run_for_prs_only() {
-  assert_eq "$(q "$WF/macos-bundle.yml" "[.jobs.bundle.steps[] | select($MAC_TESTS) | .if] | join(\"|\")")" "github.event_name == 'pull_request'" "the Mac-only tests' condition"
+  assert_eq "$(q "$WF/macos-bundle.yml" "[.jobs.bundle.steps[] | select($RUNS_TESTS) | .if] | join(\"|\")")" "github.event_name == 'pull_request'" "the Mac-only tests' condition"
   assert_eq "$(job_running "$WF/release.yml" 'tests/run\\.sh')" "" "release.yml runs no tooling tests"
 }
 
@@ -406,9 +414,8 @@ test_tooling_tests_run_for_prs_only() {
 test_the_test_jobs_see_no_secret() {
   job="$(portable_job)"
   [ -n "$job" ] || fail "no portable job"
-  assert_eq "$(q "$WF/macos-bundle.yml" "[.jobs.bundle.steps[] | select($MAC_TESTS)] | length")" "1" "one Mac-only test step"
   for f in "$WF/package.yml" "$WF/macos-bundle.yml"; do
-    assert_eq "$(q "$f" '[.. | strings | select(test("secrets[.\\[]|secrets: *inherit"))] | length')" "0" "$(basename "$f") reads a secret"
+    assert_eq "$(q "$f" '[.. | strings | select(test("\\$\\{\\{[^}]*\\bsecrets\\b"; "i"))] | length')" "0" "$(basename "$f") reads a secret"
     assert_eq "$(q "$f" '[.jobs[] | select(has("secrets") or has("environment"))] | length')" "0" "$(basename "$f"): a job takes secrets or an environment"
   done
 }
@@ -422,13 +429,14 @@ test_sign_job_fails_without_exactly_one_dmg_to_digest() {
   mkdir -p "$T/adhoc" "$T/bin"
   out_step() {
     : >"$T/out"
+    : >"$T/sum"
     VERSION=1.2.3 ADHOC=a RUNNER_TEMP="$T" GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/sum" run_step "$f" "$sign" '.id == "out"'
   }
   refused() {
     assert_nonzero "$1"
     assert_out_has "::error::"
     assert_out_has "$2"
-    assert_eq "$(cat "$T/out")" "" "$1: writes no output"
+    assert_eq "$(cat "$T/out" "$T/sum")" "" "$1: writes no output and no signing mode"
   }
   MODE=developer-id DMG="" out_step
   refused "developer-id, empty DMG" "no .dmg to digest"
@@ -448,49 +456,80 @@ test_sign_job_fails_without_exactly_one_dmg_to_digest() {
   refused "shasum fails" "cannot digest"
 }
 
-# sign_dmg_problems <release.yml>: how its sign job breaks the rule on .dmg files: the ad-hoc
-# one is fetched in adhoc mode only, and no .dmg is mounted, opened or run next to the secrets.
-sign_dmg_problems() {
-  local sign
-  sign="$(q "$1" '[.jobs | to_entries[] | select(.value.environment == "release") | .key] | first // ""')"
-  q "$1" ".jobs[\"$sign\"].steps[] | select((.uses // \"\") | startswith(\"actions/download-artifact\"))
-    | select((.with.name == \"\${{ needs.bundle.outputs.app-artifact }}\" and .if == \"steps.mode.outputs.mode == 'developer-id'\")
-      or (.with.name == \"\${{ needs.bundle.outputs.artifact }}\" and .if == \"steps.mode.outputs.mode == 'adhoc'\") | not)
-    | \"download: \(.with.name) if \(.if)\""
-  # Only make-dmg.sh may use hdiutil, on the image it builds; nothing else opens or runs one.
-  job_runs "$1" "$sign" | grep -nE '(^|[^a-z-])(hdiutil|diskutil|open|installer|osascript)[[:space:]]|inspect-bundle|launch-check|/Volumes'
-  # Every line that names a .dmg only picks, builds, signs, notarizes, digests or reports it.
-  job_runs "$1" "$sign" | grep -E '\$\{?#?(dmgs?|DMG)([^A-Za-z_]|$)|/adhoc|\.dmg"' | sed 's/^[[:space:]]*//' |
-    grep -Ev '^(dmg="\$(DMG|RUNNER_TEMP/out/[^"]*|\{dmgs\[0\]\})"$|dmgs=\("\$RUNNER_TEMP"/adhoc/\*\.dmg\)$|\[ "\$\{#dmgs\[@\]\}" = 1 \] \|\| \{ echo |\[ -f "\$dmg" \] \|\| \{ echo |tools/release/make-dmg\.sh "\$APP" "\$dmg"$|codesign --force |xcrun (notarytool submit|stapler staple) "\$dmg"|echo "DMG=\$dmg" >>"\$GITHUB_ENV"$|sha="\$\(shasum -a 256 "\$dmg" \| cut )'
+# sign_dmg_lines <release.yml>: the condition of each of its sign job's downloads, then every line
+# of that job, in any field, that could reach a .dmg or hand one to something else: naming one,
+# its folder or a wildcard, searching, changing folder, calling a script, or mounting.
+sign_dmg_lines() {
+  yjson "$1" | jq -r '[.jobs[] | select(.environment == "release")][0]
+    | ([.steps[] | select((.uses // "") | startswith("actions/download-artifact")) | "download \(.with.name) if \(.if)"]),
+      ([del(.steps[].name) | .. | strings | split("\n")[] | sub("^\\s+"; "") | select(startswith("#") | not)
+        | select(test("dmg|adhoc|\\*|\\bfind |\\bcd |\\.sh\\b|\\./|RUNNER_TEMP\"?([ ;)]|$)|runner\\.temp *}}/?$|hdiutil|diskutil|\\bopen |installer|osascript|/Volumes"; "i"))]
+        + [.. | objects | .["working-directory"]? // empty | "working-directory \(.)"] | sort)
+    | .[]'
 }
 
-# Abuse case (F61): the bundle's .dmg reaches the job that holds the secrets in adhoc mode
-# only, and nothing there mounts, opens or runs a .dmg. Each broken copy must be caught.
+# Abuse case (F61): the bundle's .dmg reaches the job that holds the secrets in adhoc mode only,
+# and nothing there mounts, opens or runs a .dmg: the lines that could are exactly these. Adding
+# one here means checking that it does not. Each broken copy must be caught.
 test_no_foreign_dmg_is_opened_next_to_the_secrets() {
   mktmp
   f="$WF/release.yml"
-  assert_eq "$(sign_dmg_problems "$f")" "" "release.yml's sign job"
+  cat >"$T/allowed" <<'LINES'
+download ${{ needs.bundle.outputs.app-artifact }} if steps.mode.outputs.mode == 'developer-id'
+download ${{ needs.bundle.outputs.artifact }} if steps.mode.outputs.mode == 'adhoc'
+LINES
+  LC_ALL=C sort >>"$T/allowed" <<'LINES'
+mode="$(tools/release/signing-mode.sh "$GITHUB_REF")" || exit 1
+app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' -type d | head -1)"
+dmg="$RUNNER_TEMP/out/Mr Krabs_${VERSION}_universal.dmg"
+tools/release/make-dmg.sh "$APP" "$dmg"
+codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/AuthKey.p8" \
+xcrun stapler staple "$dmg"
+echo "DMG=$dmg" >>"$GITHUB_ENV"
+mr-krabs-${{ env.VERSION }}-universal-dmg-signed
+${{ env.DMG }}
+steps.mode.outputs.mode == 'adhoc'
+${{ runner.temp }}/adhoc
+dmg="$DMG"
+artifact="mr-krabs-$VERSION-universal-dmg-signed"
+dmgs=("$RUNNER_TEMP"/adhoc/*.dmg)
+[ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one ad-hoc .dmg, found ${#dmgs[@]}"; exit 1; }
+dmg="${dmgs[0]}"
+artifact="$ADHOC"
+[ -f "$dmg" ] || { echo "::error::no .dmg to digest: [$dmg]"; exit 1; }
+sha="$(shasum -a 256 "$dmg" | cut -d' ' -f1)"
+[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::cannot digest the .dmg file"; exit 1; }
+LINES
+  sign_dmg_lines "$f" >"$T/lines"
+  assert_eq "$(cat "$T/lines")" "$(cat "$T/allowed")" "the sign job's lines that could reach a .dmg"
+
   sign="$(sign_job)"
   broken() { # <what> <jq update of the steps>
     yjson "$f" | jq ".jobs[\"$sign\"].steps |= ($2)" >"$T/broken.yml"
-    [ "$(q "$T/broken.yml" '.jobs')" != "$(q "$f" '.jobs')" ] || fail "$1: the broken copy is not different"
-    [ -n "$(sign_dmg_problems "$T/broken.yml")" ] || fail "not caught: $1"
+    [ -s "$T/broken.yml" ] || fail "$1: no broken copy"
+    ! sign_dmg_lines "$T/broken.yml" | cmp -s - "$T/allowed" || fail "not caught: $1"
   }
   is_adhoc='.with.path == "${{ runner.temp }}/adhoc"'
   broken "the ad-hoc download without its condition" "map(if $is_adhoc then del(.if) else . end)"
-  broken "the ad-hoc download in developer-id mode" "map(if $is_adhoc then .if = \"steps.mode.outputs.mode == 'developer-id'\" else . end)"
-  add() { printf 'map(if .id == "out" then .run += "\\n%s" else . end)' "$1"; }
-  broken "mounting it" "$(add 'hdiutil attach \"$dmg\"')"
-  broken "opening it" "$(add 'open \"$dmg\"')"
-  broken "running it" "$(add '\"$dmg\"')"
-  broken "mounting it by its folder" "$(add '/usr/bin/hdiutil attach \"$RUNNER_TEMP\"/adhoc/a.dmg')"
+  broken "the two downloads' conditions swapped" 'map(if (.uses // "" | startswith("actions/download-artifact")) then .if = (if .if == "steps.mode.outputs.mode == '"'adhoc'"'" then "steps.mode.outputs.mode == '"'developer-id'"'" else "steps.mode.outputs.mode == '"'adhoc'"'" end) else . end)'
+  broken "mounting it" '. + [{run: "hdiutil attach \"$dmg\""}]'
+  broken "running it" '. + [{run: "\"$dmg\""}]'
+  broken "a command after an allowed one" 'map(if .run then .run |= sub("stapler staple \"\\$dmg\""; "stapler staple \"$dmg\"; \"$dmg\"") else . end)'
+  broken "its path in env" '. + [{env: {F: "${{ runner.temp }}/adhoc/x.dmg"}, run: "\"$F\""}]'
+  broken "its folder in env" '. + [{env: {F: "${{ runner.temp }}/adhoc"}, run: "true"}]'
+  broken "a wildcard" '. + [{run: "for f in \"$RUNNER_TEMP\"/*/*; do \"$f\"; done"}]'
+  broken "searching for it" '. + [{run: "f=$(find \"$RUNNER_TEMP\" -type f)"}]'
+  broken "working in its folder" '. + [{"working-directory": "${{ runner.temp }}", run: "true"}]'
+  broken "a new helper script" '. + [{run: "tools/release/new-helper.sh"}]'
 }
 
 # Criterion (F51, DEC-929): docs/08 says how long a failed draft can be re-run, and where the
 # tooling tests run.
 test_release_docs_say_how_to_rerun_and_where_tests_run() {
   OUT="$(cat "$REPO_ROOT/docs/08-development.md")"
-  assert_out_has '**Re-run failed jobs** works only within a day of the `sign` job'
+  assert_out_has 'If the `sign` job failed, use **Re-run failed jobs**'
+  assert_out_has 'in Developer ID mode that works only within a day of the `sign` job'
   assert_out_has '**Re-run all jobs**'
   assert_out_has 'tools/release/tests/macos/'
   assert_out_has 'bash tools/release/tests/run.sh'

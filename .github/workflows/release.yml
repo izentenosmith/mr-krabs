@@ -171,14 +171,14 @@ jobs:
           if [ "$MODE" = developer-id ]; then
             dmg="$DMG"
             artifact="mr-krabs-$VERSION-universal-dmg-signed"
-            echo "Signing mode: Developer ID (notarized, stapled)" >>"$GITHUB_STEP_SUMMARY"
+            signing="Developer ID (notarized, stapled)"
           else
             shopt -s nullglob
             dmgs=("$RUNNER_TEMP"/adhoc/*.dmg)
             [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one ad-hoc .dmg, found ${#dmgs[@]}"; exit 1; }
             dmg="${dmgs[0]}"
             artifact="$ADHOC"
-            echo "Signing mode: ad-hoc (no signing secrets in the release environment)" >>"$GITHUB_STEP_SUMMARY"
+            signing="ad-hoc (no signing secrets in the release environment)"
           fi
           # The digest later jobs must find: this job never runs the app (F46). Without one, fail
           # here rather than let verify report a mismatch (F53).
@@ -186,6 +186,7 @@ jobs:
           sha="$(shasum -a 256 "$dmg" | cut -d' ' -f1)"
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::cannot digest the .dmg file"; exit 1; }
           { echo "artifact=$artifact"; echo "sha256=$sha"; } >>"$GITHUB_OUTPUT"
+          echo "Signing mode: $signing" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Remove the signing material
         if: always()

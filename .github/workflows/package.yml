@@ -3,7 +3,7 @@
 # inspected and launch-checked exactly as a release is. macos-bundle.yml takes no secrets:
 # PR builds never sign (DEC-916). Not a required check; ci.yml's jobs are unchanged.
 # The portable tooling tests gate the bundle from Linux; the Mac-only ones run on the bundle's
-# own Mac, so a PR waits for one macOS runner (DEC-929).
+# own Mac, so packaging waits for one Apple-silicon runner (DEC-929).
 name: package
 
 on:
