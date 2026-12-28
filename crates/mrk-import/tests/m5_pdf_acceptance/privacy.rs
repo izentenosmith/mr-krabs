@@ -119,6 +119,12 @@ fn ac27_neither_the_password_nor_the_file_is_ever_said() {
         "158835",
         PASSWORD,
         "clave-mala",
+        // The start of the newest lock's key, "llave ficticia", as bytes and as hexadecimal; then the
+        // password's.
+        "108, 108, 97, 118",
+        "6c6c6176",
+        "99, 108, 97, 118",
+        "636c6176",
     ] {
         assert!(!said.contains(word), "{word}");
     }
