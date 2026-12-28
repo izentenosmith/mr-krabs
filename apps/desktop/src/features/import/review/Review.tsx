@@ -12,21 +12,20 @@ import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { LockedButton } from "@/features/recurring/LockedButton";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { commitRefusalText, useLockedWhileRunning, useRunningImport, type CommitRefusal, type Lock } from "../ImportProvider";
+import { commitRefusalText, useLockedWhileRunning, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
 import { importQuery } from "../queries";
 import { RetryArea } from "../RetryArea";
 import { useCount } from "../useCount";
 import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
+import { Filters, SelectionBar } from "./FilterBar";
 import { Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
-import { FILTERS, nextUnresolved, refreshReview } from "./queries";
+import { nextUnresolved, refreshReview } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, EVERYTHING, NOTHING, sent, toggle, without, type Selection } from "./selection";
@@ -352,29 +351,17 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         {selected === 0 ? (
           <Filters filter={filter} counts={batch.counts} lock={whileRunning} onFilter={show} />
         ) : (
-          <div role="group" aria-label={t("import.review.selected", { count: selected, n: count(selected) })} className="flex items-center gap-2 text-sm">
-            <span role="status" className="tabular-nums">
-              {t("import.review.selected", { count: selected, n: count(selected) })}
-            </span>
-            <LockedButton {...lock} ref={setCategory} variant="outline" size="sm" onClick={() => setDialog({ type: "category" })}>
-              {t("import.review.setCategory")}
-            </LockedButton>
-            <LockedButton {...lock} variant="outline" size="sm" onClick={() => void omitSelected()}>
-              {t("import.review.skip")}
-            </LockedButton>
-            <LockedButton
-              locked={false}
-              variant="ghost"
-              size="sm"
-              data-clear=""
-              onClick={() => {
-                setSelection(NOTHING);
-                setTimeout(focusFilters, 0);
-              }}
-            >
-              {t("import.review.clearSelection")}
-            </LockedButton>
-          </div>
+          <SelectionBar
+            selected={selected}
+            lock={lock}
+            setCategory={setCategory}
+            onSetCategory={() => setDialog({ type: "category" })}
+            onOmit={omitSelected}
+            onClear={() => {
+              setSelection(NOTHING);
+              setTimeout(focusFilters, 0);
+            }}
+          />
         )}
       </div>
       <div className="flex min-h-[296px] flex-1 flex-col gap-3">
@@ -423,41 +410,3 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     </>
   );
 }
-
-function Filters({
-  filter,
-  counts,
-  lock,
-  onFilter,
-}: {
-  filter: ImportFilter;
-  counts: ImportBatchDto["counts"];
-  lock: Lock;
-  onFilter: (filter: ImportFilter) => void;
-}) {
-  const { t } = useTranslation();
-  const count = useCount();
-  return (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      value={filter}
-      onValueChange={(v) => v && !lock.locked && onFilter(v as ImportFilter)}
-      aria-label={t("import.review.filterLabel")}
-    >
-      {FILTERS.map((f) => (
-        <ToggleGroupItem
-          key={f}
-          value={f}
-          aria-disabled={lock.locked || undefined}
-          aria-describedby={lock["aria-describedby"]}
-          className="flex-none px-3 aria-disabled:opacity-50"
-        >
-          {t(`import.review.filter.${f}`)} <span className="text-muted-foreground tabular-nums">{count(counts[f])}</span>
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  );
-}
-
