@@ -155,8 +155,7 @@ impl SourceFile {
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
             reading.notes = notes;
             reading.month(number, month, on_row)?;
-            let elsewhere = u32::try_from(reading.notes.len()).unwrap_or(u32::MAX);
-            reading.workbook.counts.notes_elsewhere += elsewhere;
+            reading.workbook.counts.notes_elsewhere += count(reading.notes.len());
         }
         Ok(reading.finish())
     }
@@ -170,11 +169,34 @@ fn year_in(name: &str) -> Option<i16> {
     years.next().is_none().then_some(year)
 }
 
+fn count(things: usize) -> u32 {
+    u32::try_from(things).unwrap_or(u32::MAX)
+}
+
 /// What a month's sheet adds up to, so far.
 struct MonthTotal {
     /// `None` when it is too much to add.
     sum: Option<i64>,
     is_stated: bool,
+}
+
+impl MonthTotal {
+    /// A row that states no total counts as its own days.
+    fn add(&mut self, stated: Option<Money>, days: &[WorkbookRow]) {
+        self.is_stated |= stated.is_some();
+        let of_its_days = || {
+            let mut amounts = days.iter().filter_map(|row| row.amount);
+            amounts.try_fold(0_i64, |sum, amount| sum.checked_add(amount.minor))
+        };
+        let row = stated.map(|total| total.minor).or_else(of_its_days);
+        let sums = self.sum.zip(row);
+        self.sum = sums.and_then(|(sum, row)| sum.checked_add(row));
+    }
+
+    /// `None` when no row states one.
+    fn stated(self) -> Option<i64> {
+        self.sum.filter(|_| self.is_stated)
+    }
 }
 
 /// Where a day's cell is.
@@ -207,7 +229,6 @@ impl Reading {
         let sections = months.iter().flat_map(|month| &month.sections);
         let headings = sections.filter_map(|s| s.heading.as_deref());
         let headings: BTreeSet<String> = headings.map(normalize_name).collect();
-        let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
         let counts = WorkbookCounts {
             headings: count(headings.len()),
             without_days: count(months.iter().filter(|m| !m.has_days).count()),
@@ -243,9 +264,9 @@ impl Reading {
         for section in &month.sections {
             self.section(number, month.columns, section, &mut total, on_row)?;
         }
-        let sum = total.sum.filter(|_| total.is_stated);
-        self.workbook.sheet_totals[usize::from(number) - 1] =
-            sum.map(|minor| Money::new(minor, self.currency.code));
+        self.workbook.sheet_totals[usize::from(number) - 1] = total
+            .stated()
+            .map(|minor| Money::new(minor, self.currency.code));
         Ok(())
     }
 
@@ -254,7 +275,7 @@ impl Reading {
         number: u8,
         columns: Columns,
         section: &Section,
-        sum: &mut MonthTotal,
+        month_total: &mut MonthTotal,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
         let part = section.part;
@@ -291,20 +312,10 @@ impl Reading {
             }
             let total = columns.total(row.line);
             let total = total.and_then(|cell| self.amount(cell, part));
-            sum.is_stated |= total.is_some();
             if total.is_none() && row.name.is_some() {
                 self.workbook.counts.without_total += 1;
             }
-            let of_its_days = || {
-                let rows = self.workbook.rows[before..].iter();
-                let mut amounts = rows.filter_map(|r| r.amount);
-                amounts.try_fold(0_i64, |sum, amount| sum.checked_add(amount.minor))
-            };
-            let total = total.map(|t| t.minor).or_else(of_its_days);
-            sum.sum = sum
-                .sum
-                .zip(total)
-                .and_then(|(sum, total)| sum.checked_add(total));
+            month_total.add(total, &self.workbook.rows[before..]);
         }
         Ok(())
     }
@@ -323,8 +334,8 @@ impl Reading {
         if amount.is_some_and(|a| a.minor == 0) || cells::is_dash(cell) {
             return Ok(());
         }
-        let count = u32::try_from(self.workbook.rows.len()).unwrap_or(u32::MAX);
-        if count >= MAX_ROWS {
+        let rows = count(self.workbook.rows.len());
+        if rows >= MAX_ROWS {
             return Err(Refusal::TooManyRows.into());
         }
         let label = place.label.ok_or(Refusal::SheetsMissing)?;
@@ -360,7 +371,7 @@ impl Reading {
             note: self.notes.remove(&(place.line, place.column)).flatten(),
             issues,
         });
-        match on_row(count + 1) {
+        match on_row(rows + 1) {
             ControlFlow::Continue(()) => Ok(()),
             ControlFlow::Break(()) => Err(ReadError::Stopped),
         }
@@ -403,8 +414,8 @@ impl Reading {
         let labels = labels.filter(|(place, _)| is_used(*place));
         workbook.labels = labels.map(|(_, label)| label).collect();
         let is_partial = |months: &&u16| (1..12).contains(&months.count_ones());
-        let partial = self.label_months.iter().filter(is_partial).count();
-        workbook.counts.not_in_every_month = u32::try_from(partial).unwrap_or(u32::MAX);
+        let partial = self.label_months.iter().filter(is_partial);
+        workbook.counts.not_in_every_month = count(partial.count());
         workbook
     }
 }

@@ -100,7 +100,7 @@ impl<'a> Parts<'a> {
         Ok(sheets)
     }
 
-    /// The parts that `part` names as of a kind that ends in `kind`, each with its id. None when it names no part.
+    /// The parts that `part` names as of a kind that ends in `kind`, each with its id.
     fn related(
         &mut self,
         part: &str,
