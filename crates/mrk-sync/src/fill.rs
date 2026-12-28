@@ -11,12 +11,15 @@ use crate::{Batch, Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, Position, Stamp, SyncEr
 /// peer lacks, until one doesn't fit; the rest is only counted.
 pub struct Filling {
     payload: Payload,
-    /// Most rows in the groups. The first one goes in whatever this says.
+    /// Most rows in the groups added. The first one goes in whatever this says.
     max_rows: usize,
+    /// Rows of the catalogue and of the groups beside it.
+    base_rows: usize,
     group_rows: usize,
-    /// Bytes besides the groups and the reach.
+    is_first: bool,
+    /// Bytes besides the groups added and the reach.
     base_bytes: usize,
-    /// Bytes of the groups, with the commas between them.
+    /// Bytes of the groups added, with the commas before them.
     group_bytes: usize,
     sent: Vec<Stamp>,
     /// The last change sent of each device.
@@ -27,17 +30,20 @@ pub struct Filling {
 }
 
 impl Filling {
-    /// `payload` has no groups yet. Its catalogue is every household, member, account and category
-    /// row the peer lacks something of, and `lacks` those changes. It is never cut, so a group's
-    /// account and category are always there. `max_rows` can only lower the cap.
+    /// The catalogue of `payload` is every household, member, account and category row the peer
+    /// lacks something of; its groups, those that can't be applied before or after one of these
+    /// rows. `lacks` are the changes in both. They are never cut, so a group's account and category
+    /// are always there. `max_rows` can only lower the cap.
     pub fn new(payload: Payload, lacks: &[Stamp], max_rows: usize) -> Result<Self, SyncError> {
         let mut last_sent = Position::default();
         last_sent.raise_to(lacks);
         Ok(Self {
             base_bytes: json_len(&payload)? - json_len(&payload.to)?,
+            base_rows: payload.rows().count(),
             payload,
             max_rows,
             group_rows: 0,
+            is_first: true,
             group_bytes: 0,
             sent: lacks.to_vec(),
             last_sent,
@@ -49,26 +55,26 @@ impl Filling {
     /// Adds a group, named `id` in an error; `lacks` are its changes the peer doesn't have.
     /// `false` when it doesn't fit: the caller tells [`Self::leave`] of it and of all after it.
     pub fn add(&mut self, id: &str, group: Group, lacks: &[Stamp]) -> Result<bool, SyncError> {
-        let is_first = self.payload.groups.is_empty();
         let rows = self.group_rows + group.rows.len();
-        let group_bytes = self.group_bytes + usize::from(!is_first) + json_len(&group)?;
+        let group_bytes =
+            self.group_bytes + usize::from(!self.payload.groups.is_empty()) + json_len(&group)?;
         // The reach at its longest, as if nothing were left out: a batch never comes out larger.
         let mut last_sent = self.last_sent.clone();
         last_sent.raise_to(lacks);
         let bytes = self.base_bytes + json_len(&last_sent)? + group_bytes;
 
-        let fits =
-            self.payload.catalogue.len() + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
-        if is_first && !fits {
+        let fits = self.base_rows + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
+        if self.is_first && !fits {
             return Err(SyncError::TooLarge {
                 id: id.to_owned(),
                 bytes: bytes as u64,
             });
         }
-        if !fits || (!is_first && rows > self.max_rows) {
+        if !fits || (!self.is_first && rows > self.max_rows) {
             return Ok(false);
         }
         self.payload.groups.push(group);
+        self.is_first = false;
         self.group_rows = rows;
         self.group_bytes = group_bytes;
         self.sent.extend_from_slice(lacks);
