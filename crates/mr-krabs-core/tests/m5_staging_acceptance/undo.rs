@@ -1481,6 +1481,18 @@ fn c42_undo_is_within_its_budget() {
                     text(&batch["id"])
                 ));
             }
+            if kind == "plain" {
+                // As if it had paid an item too: the log of every row is read for it.
+                let item = env.bill("checking", &Value::Null);
+                env.sql(&format!(
+                    "INSERT INTO import_change
+                         (batch_id, seq, unit, entity, entity_id, op, field, old_json, new_json)
+                     VALUES ('{}', 99999, 99999, 'recurring_rule', '{}', 'updated', 'next_date',
+                         '\"2026-11-05\"', '\"2026-12-05\"')",
+                    text(&batch["id"]),
+                    text(&item["id"])
+                ));
+            }
             let ask = ("import_undo_preview", json!({ "id": batch["id"] }));
             let preview = timed(&mut env, &mut slow, rows, ask, most);
             let undo = ("import_undo", with(&preview));
