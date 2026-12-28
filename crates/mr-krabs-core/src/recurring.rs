@@ -940,26 +940,44 @@ impl App {
         self.moved_back(rule, previous).map(Some)
     }
 
-    /// What the undo of an import writes to an item it paid: the date `was` is due again.
-    /// `None` when `next`, the date the import left, was paid or skipped, or the item changed or
-    /// is gone.
+    /// What the undo of an import writes to an item it paid: its dates are due again from the last
+    /// one back to `was`, the one the import paid, while only `deleted` transactions paid them.
+    /// `left` is the date the import left, unless something else paid or skipped `was` since: up to
+    /// it, `was` needs no transaction. `None` when nothing moves, or the item is gone.
     pub(crate) fn unpay_item(
         &self,
         rule_id: &str,
         was: &str,
-        next: &str,
+        left: Option<&str>,
+        deleted: &[String],
     ) -> Result<Option<RuleWrite>, ApiError> {
         let row = self.store.recurring_rule(rule_id)?;
-        let Some(row) = row.filter(|r| !r.deleted && r.next_date == next) else {
+        let Some(row) = row.filter(|r| !r.deleted) else {
             return Ok(None);
         };
         let rule = self.rule_of(row)?;
-        match rule.rec.step(rule.next, -1) {
-            Some(previous) if previous.to_string() == was => {
-                self.moved_back(rule, previous).map(Some)
+        let was: Date = was.parse().map_err(ApiError::internal)?;
+        // A link with no date stored (DEC-525) can't hold a date against the undo.
+        let (mut going, mut staying) = (Vec::new(), Vec::new());
+        for entry in self.store.entries_paying(rule_id)? {
+            if deleted.contains(&entry.id) {
+                going.push(rule.paid_date(&entry)?);
+            } else {
+                staying.extend(entry.recurring_date);
             }
-            _ => Ok(None),
         }
+        let mut due = rule.next;
+        while let Some(previous) = rule.rec.step(due, -1).filter(|d| *d >= was) {
+            let is_left = previous == was && left == Some(due.to_string().as_str());
+            if staying.contains(&previous.to_string()) || !(is_left || going.contains(&previous)) {
+                break;
+            }
+            due = previous;
+        }
+        if due == rule.next {
+            return Ok(None);
+        }
+        self.moved_back(rule, due).map(Some)
     }
 
     fn moved_back(&self, rule: Rule, previous: Date) -> Result<RuleWrite, ApiError> {

@@ -622,6 +622,111 @@ fn c34_two_months_undone_from_the_last_are_both_due() {
     }
 }
 
+/// Each date that only this import's transactions paid is due again, back to the first that
+/// something else paid.
+#[test]
+fn c34_a_later_date_paid_by_the_same_import_is_due_again_too() {
+    for (november, due) in [("import", "2026-11-05"), ("hand", "2026-12-05")] {
+        let mut env = Env::new(&format!("undo-34-both-{november}"));
+        let item = env.bill("checking", &Value::Null);
+        let two = format!("{RENT}05/12/2026;ARRIENDO;-400.000\n");
+        let batch = env.stage_csv("dos.csv", "checking", &two);
+        env.change(&batch, &[3], json!({ "categoryId": housing() }));
+        env.record(&batch);
+        assert_eq!(env.item(&item["id"])["nextDate"], "2026-12-05");
+        let first = env.row(&batch, 2)["matchedEntryId"].clone();
+        let second = env.row(&batch, 3)["matchedEntryId"].clone();
+        let mut edited = 1;
+        if november == "hand" {
+            let refund = json!({ "type": "refund", "accountId": env.accounts["checking"],
+                "categoryId": housing(), "amount": clp(400_000), "date": "2026-11-05",
+                "description": "Devuelto" });
+            env.ok("tx_update", json!({ "id": first, "input": refund }));
+            env.pay(&item, "2026-11-05");
+            edited = 2;
+        }
+        let link = json!({ "ruleId": item["id"], "occurrenceDate": "2026-12-05",
+            "entryId": second });
+        env.ok("recurring_link", json!({ "input": link }));
+        assert_eq!(env.item(&item["id"])["nextDate"], "2027-01-05");
+        assert_eq!(
+            counts(&env.undo(&batch)),
+            json!([2, edited, 0, 1]),
+            "{november}"
+        );
+        assert_eq!(env.item(&item["id"])["nextDate"], due, "{november}");
+    }
+}
+
+/// Two transactions pay the date: an older payment, made a refund, had made it due again while the
+/// import's still paid it. The one that stays keeps it paid.
+#[test]
+fn c34_a_date_that_another_transaction_pays_too_stays_paid() {
+    let mut env = Env::new("undo-34-twice");
+    let input = json!({ "name": "Arriendo", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["checking"],
+            "categoryId": housing() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-10-05",
+        "amount": { "mode": "exact", "amount": clp(400_000) } });
+    let item = env.ok("recurring_upsert", json!({ "input": input }));
+    let paying = |env: &Env, date: &str, amount: i64, link: bool| {
+        let mut input = expense(env, "checking", date, "Arriendo", amount);
+        input["categoryId"] = json!(housing());
+        if link {
+            input["recurringLink"] = json!({ "ruleId": item["id"] });
+        }
+        input
+    };
+    let refund = |env: &Env, date: &str, amount: i64| {
+        let mut input = paying(env, date, amount, false);
+        input["type"] = json!("refund");
+        input
+    };
+    let input = paying(&env, "2026-11-07", 390_000, false);
+    let older = env.ok("tx_create", json!({ "input": input }))["id"].clone();
+    let input = paying(&env, "2026-11-07", 390_000, true);
+    env.ok("tx_update", json!({ "id": older, "input": input }));
+    let batch = env.stage_csv("nov.csv", "checking", RENT);
+    env.record(&batch);
+    let entry = env.row(&batch, 2)["matchedEntryId"].clone();
+    let input = refund(&env, "2026-11-05", 400_000);
+    env.ok("tx_update", json!({ "id": entry, "input": input }));
+    let input = paying(&env, "2026-11-05", 400_000, true);
+    env.ok("tx_update", json!({ "id": entry, "input": input }));
+    let input = refund(&env, "2026-11-07", 390_000);
+    env.ok("tx_update", json!({ "id": older, "input": input }));
+    assert_eq!(env.item(&item["id"])["nextDate"], "2026-11-05");
+    env.pay(&item, "2026-11-05");
+    assert_eq!(counts(&env.undo(&batch)), json!([1, 1, 0, 0]));
+    assert_eq!(env.item(&item["id"])["nextDate"], "2026-12-05");
+}
+
+#[test]
+fn c34_an_item_whose_dates_changed_or_that_is_gone_stays_as_it_is() {
+    for change in ["dates", "gone"] {
+        let mut env = Env::new(&format!("undo-34-changed-{change}"));
+        let item = env.bill("checking", &Value::Null);
+        let batch = env.stage_csv("nov.csv", "checking", RENT);
+        env.record(&batch);
+        if change == "gone" {
+            env.ok("recurring_delete", json!({ "id": item["id"] }));
+        } else {
+            let input = json!({ "id": item["id"], "name": "Arriendo", "kind": "bill",
+                "template": { "type": "expense", "accountId": env.accounts["checking"],
+                    "categoryId": housing() },
+                "recurrence": { "freq": "monthly", "interval": 2, "monthDay": 5 },
+                "startDate": "2026-12-05",
+                "amount": { "mode": "exact", "amount": clp(400_000) } });
+            env.ok("recurring_upsert", json!({ "input": input }));
+        }
+        assert_eq!(counts(&env.undo(&batch)), json!([1, 0, 0, 0]), "{change}");
+        if change == "dates" {
+            assert_eq!(env.item(&item["id"])["nextDate"], "2026-12-05");
+        }
+    }
+}
+
 /// A refund pays nothing, but these didn't make the date due again.
 #[test]
 fn c34_an_item_whose_payment_became_a_refund_without_reopening_it_is_unpaid_again() {

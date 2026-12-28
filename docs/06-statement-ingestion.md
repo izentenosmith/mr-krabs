@@ -219,7 +219,7 @@ All or nothing, after a preview, on the Mac that made the import:
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
 | Opening balances | The amount this import moved is given back, whatever changed since, so today's balance stays right in any order of undoing. A result of zero removes it (DEC-509). The date moves back toward the original one, but never past the first movement of a workbook import that stays; with none left, it is the original date (DEC-510). It only knows the workbook imports made on this Mac |
 | Budgets | Go back, unless they changed since |
-| A recurring item it marked paid | Unpaid again, unless it was paid or skipped later (another date, or the same one after it was due again) by something this undo doesn't delete, or its dates changed |
+| A recurring item it marked paid | Unpaid again, and so are the later dates that only transactions this undo deletes paid. A date that something else paid or skipped since stays so, with those before it. Nothing moves when the item's dates changed or it is gone |
 | Categories, profiles and rules made along the way | Stay |
 
 The same file can be imported again afterwards.
