@@ -1,8 +1,8 @@
--- Mr Krabs · TARGET schema (design proposal, not a migration)
+-- Mr Krabs · TARGET schema: what the database is after the latest migration (not a migration itself)
 -- Design: docs/db-review/design/design.md  ·  Audit: docs/db-review/analysis/
--- Engine: SQLite 3.45+ (rusqlite 0.37 bundled). Date: 2026-11-21. Mode: target state, full script.
--- This is the end state after migration 0002. The migration itself (rebuild steps) is written by dbbuild
--- from the accepted proposal; 0001_init.sql stays untouched (forward-only).
+-- Engine: SQLite 3.45+ (rusqlite 0.37 bundled). First written 2026-11-21. Mode: target state, full script.
+-- Every PR with a migration updates this file; the test `migrated_schema_matches_accepted_design` in
+-- crates/mrk-store/src/lib.rs fails when the two differ. Applied migrations are never edited (forward-only).
 -- Rules unchanged from 0001: storage + integrity only (ADR-0002), INTEGER minor units, UUID TEXT ids,
 -- hlc / hlc_device / deleted on every replicated table.
 -- Changes vs 0001 are tagged with the design decision that introduces them: [D-nn].

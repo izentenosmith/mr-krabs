@@ -1,5 +1,7 @@
 # mrkrabs (SQLite) — Indexes evaluation
 
+> **Historical.** This is the review of 2026-11-22, before M1. Its counts and "today" are from then: see [what is kept current](../README.md).
+
 > Evaluated against dbaudit/indexes.md (rubric v1.2).
 > Source: `crates/mrk-store/migrations/0001_init.sql` at commit `f1ff160` (2026-11-19). Engine: SQLite 3.
 > Coverage: 18 of 18 indexes read in full, cross-referenced against all 47 declared FKs in the same file. No query text exists yet (pre-M1), so predicate criteria have no in-scope object.

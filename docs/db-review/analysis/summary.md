@@ -1,5 +1,7 @@
 # mrkrabs (SQLite) — Database analysis summary
 
+> **Historical.** This is the review of 2026-11-22, before M1. Its counts and "today" are from then: see [what is kept current](../README.md).
+
 > Status: 🔬 greenfield. The schema exists but no code writes it yet (pre-M1).
 > Object counts: 31 tables, 18 indexes, 0 views, 0 procedures, 0 triggers. There are no views, procedures or triggers by design (ADR-0002), and a test and a CI check enforce that.
 > Source: `crates/mrk-store/migrations/0001_init.sql`, unchanged from `f1ff160` through `de5b7f3` / PR 14 (`b660aa1`). Requirements are read at PR 14. Rubric v1.2. Mode: database audit.

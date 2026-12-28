@@ -72,15 +72,19 @@ cargo check --locked -p mr-krabs-desktop
 
 Report it with the commit it ran on. It informs the owner's decision; it does not turn the CI job green.
 
+## Changing the UI
+
+Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and the page's own spec in [`pages/`](../design-system/mr-krabs/pages/). Read both first, and update them in the same PR.
+
 ## Endpoints (devserver)
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | Core health (version, schema). Used by the compose healthcheck. |
 | `GET` | `/api/commands` | Command catalogue. |
-| `POST` | `/api/invoke/{command}` | Same commands as Tauri, JSON args/result. Errors: `422` validation, `404` unknown, `500` internal. |
+| `POST` | `/api/invoke/{command}` | Same commands as Tauri, JSON args/result. Errors: `422` refused input or file, `404` unknown, `409` conflict or a cancelled import, `501` registered but not built, `500` internal. |
 
-The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`); the container sets `0.0.0.0` and compose publishes it on `127.0.0.1` only. It shuts down cleanly on Ctrl-C and SIGTERM (`docker stop`, cargo-watch restarts), and it is never packaged with the app.
+The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`), and its database is the file in `MRK_DB_PATH`. A request whose `Host` is not this machine or compose's `back` gets `403`. The container sets `0.0.0.0` and compose publishes it on `127.0.0.1` only. It shuts down cleanly on Ctrl-C and SIGTERM (`docker stop`, cargo-watch restarts), and it is never packaged with the app.
 
 ## Logs (desktop app)
 

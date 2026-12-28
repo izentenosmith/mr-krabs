@@ -28,10 +28,10 @@ Household finances in a couple are split across personal bank accounts, credit c
 
 ### In scope (v1)
 - Accounts: checking (*cuenta corriente*), savings, *cuenta vista / RUT*, cash, credit cards, loans/mortgages, investments (balance tracking).
-- Transactions: income, expense, transfers, split transactions, installment purchases, shared expenses with settle-up.
+- Transactions: income, expense, transfers, refunds, installment purchases, shared expenses with settle-up.
 - Categories, budgets (monthly), recurring transactions, net worth, cash flow.
-- Importers: CSV/XLSX/PDF statements, with per-bank profiles; optional AI-assisted extraction.
-- Multi-currency with configurable base currency (default **CLP**), including **UF** and **USD**.
+- Importers: CSV, XLSX, XLS and PDF statements, with per-bank profiles; optional AI-assisted extraction.
+- Multi-currency with a base currency chosen at onboarding (default **CLP**), including **UF** and **USD**.
 - Two-device LAN sync with pairing and encryption.
 - Local backups (encrypted file export) and CSV export.
 
@@ -39,6 +39,7 @@ Household finances in a couple are split across personal bank accounts, credit c
 - Direct bank connections / open-banking APIs / scraping bank websites.
 - Cloud sync, web or mobile clients (architecture keeps the door open).
 - More than two synced devices (protocol designed for N, tested for 2).
+- Splitting a transaction across categories, payees and tags, and adding currencies: [after v1](07-roadmap.md#after-v1).
 - Tax filing, investment performance analytics (beyond balances), invoicing.
 
 ## Success criteria

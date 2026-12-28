@@ -8,7 +8,7 @@ The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](.
 2. **Double entry.** A user-facing *transaction* is a `journal_entry` with ≥ 2 `posting`s. Category legs act as nominal (income/expense) accounts. Per currency, postings sum to **zero** — enforced in Rust before every write.
 3. **Integer money.** `amount_minor: i64` + `currency_code`. CLP has 0 minor units, USD 2, UF (`CLF`) 4.
 4. **SQLite is dumb storage.** Only `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL` and simple `CHECK` guards. No triggers/views/procedures.
-5. **Sync-ready from day one.** UUIDv7 IDs (UUIDv5 for seeded rows, [ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)), `hlc`/`hlc_device`/`deleted` on every replicated row, append-only `change_log`.
+5. **Sync-ready from day one.** UUIDv7 IDs (UUIDv5 for seeded rows and remembered category names, [ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)), `hlc`/`hlc_device`/`deleted` on every replicated row, append-only `change_log`.
 6. **User data vs code-owned lists.** Categories, tags, payees and rules are user data (synced tables). Account kinds and entry kinds are code-owned lists stored in `account_kind` / `entry_kind`: installed by migrations, identical on every device at the same schema version, never synced. Closed domains (leg type, statuses, sources) are `CHECK` lists.
 
 ## Entity–relationship diagram
@@ -38,11 +38,22 @@ erDiagram
     RECURRING_RULE ||--o{ JOURNAL_ENTRY : generates
     RECURRING_RULE ||--|{ RECURRING_RULE_POSTING : "template legs"
     RECURRING_RULE ||--o{ RECURRING_RULE_SHARE : "template shares"
+    IMPORT_PROFILE |o--o{ IMPORT_BATCH : "reads with"
+    IMPORT_PROFILE ||--o{ IMPORT_CATEGORY_MAPPING : remembers
+    CATEGORY |o--o{ IMPORT_CATEGORY_MAPPING : "means"
+    RULE ||--|{ RULE_CONDITION : "applies when"
+    RULE ||--|{ RULE_ACTION : sets
+    CATEGORY |o--o{ RULE_ACTION : "sets category"
     IMPORT_BATCH ||--o{ IMPORT_ROW : stages
     IMPORT_BATCH ||--o{ JOURNAL_ENTRY : committed
     CATEGORY ||--o{ BUDGET_LINE : budgets
     ACCOUNT ||--o{ RECONCILIATION : reconciles
 ```
+
+Not in the diagram:
+- **No code uses them yet:** `attachment`, `savings_goal`, `entry_tag` and `tag`; a `payee` is only carried over inside an old rule.
+- **For sync:** `change_log` and `field_clock` are written today, `peer_state` and `sync_conflict` from M7 ([docs/05](05-sync.md)).
+- **Local import tables:** under [Import and rules](#import-and-rules-m5).
 
 ## How common transactions are recorded
 
@@ -81,57 +92,22 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 
 Planned schema additions (shapes tested in [`db-review/design/schema-planned.sql`](db-review/design/schema-planned.sql)): `account_valuation` for manual asset values and partner summaries. M5's tables are listed under [Import and rules](#import-and-rules-m5). Recurring templates are already rows in v2 (`recurring_rule_posting`, `recurring_rule_share`). A template leg's `amount_minor` is ±1, its direction only (DEC-117): the rule's `amount_mode` / `expected_*` columns hold what it expects, and a posted occurrence carries the amount a person confirmed. Deleting a rule leaves the entries that paid it untouched; a link to a deleted rule reads as no link (DEC-118). `journal_entry.recurring_date` is the rule's date an entry paid, not the entry's own (DEC-525): posting, linking an existing entry and creating one with a link store it; an edit of the entry's date or amount keeps it; unlinking, linking to another rule or becoming a refund clears it. It is null, and worked out from the entry's date and the rule as it is now, for links older than the column and for links made while editing a transaction. The local categorizer (FR-TX-12) needs **no table**: its word → category model is derived in Rust from the categorized entries already in the ledger (principle 1), so it is rebuilt on demand, both devices learn from synced history, and there are no counters to conflict.
 
-## Rust domain model (sketch)
+## Rust domain model
 
-```rust
-// mrk-money
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
-pub struct CurrencyCode([u8; 8]);              // "CLP", "USD", "CLF"
+Ids are plain `String`s. The code is the reference; this is where to look:
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub struct Money { pub minor: i64, pub currency: CurrencyCode }
-
-impl Money {
-    pub fn checked_add(self, o: Money) -> Result<Money, MoneyError>;   // errors on currency mismatch / overflow
-    pub fn neg(self) -> Money;
-    pub fn allocate(self, ratios: &[u32]) -> Vec<Money>;               // largest-remainder; sums exactly (splits, cuotas)
-}
-pub struct FxRate { pub base: CurrencyCode, pub quote: CurrencyCode, pub date: NaiveDate, pub rate: Decimal }
-pub fn convert(m: Money, rate: &FxRate, to_minor_units: u8, mode: RoundingMode) -> Money;
-
-// mrk-domain
-pub struct EntryId(Uuid); pub struct AccountId(Uuid); /* … newtypes for every ID … */
-
-pub enum Leg { Account(AccountId), Category(CategoryId), FxTrading }   // FX leg: the posting's currency is the target
-pub struct Posting { pub id: PostingId, pub leg: Leg, pub amount: Money, pub memo: String }
-
-pub struct JournalEntry {
-    pub id: EntryId, pub date: NaiveDate, pub kind: EntryKind,   // status lives on account legs
-    pub payee: Option<PayeeId>, pub description: String, pub memo: String,
-    pub postings: Vec<Posting>,
-    pub sharing: Option<Sharing>,          // payer + shares (members / external participants)
-    pub attributed_to: Option<MemberId>,
-    pub installment_plan: Option<InstallmentPlanId>,
-    pub origin: EntryOrigin,               // Manual | Recurring(RuleId) | Import(BatchId)
-}
-
-impl JournalEntry {
-    /// The single place where "is this a valid transaction?" is decided.
-    pub fn validate(&self, ctx: &LedgerContext) -> Result<(), DomainError> {
-        // ≥2 postings; per-currency sum == 0; account currency == posting currency;
-        // transfers have no category legs; shares sum to expense total; archived accounts rejected; …
-    }
-}
-
-pub struct InstallmentPlan { /* total, n, rate, first_due_month */ }
-impl InstallmentPlan { pub fn schedule(&self) -> Vec<Installment>; } // exact, uses Money::allocate
-
-// Reports are pure functions over postings
-pub fn account_balances(postings: &[PostingRow], as_of: NaiveDate) -> BTreeMap<AccountId, Money>;
-pub fn cash_flow(postings: &[PostingRow], period: Period, view: Scope, fx: &FxTable) -> CashFlow;
-pub fn budget_matrix(budget: &[BudgetLine], postings: &[PostingRow], year: i32, view: Scope, mode: BudgetMode) -> BudgetMatrix;
-pub fn settle_up(entries: &[SharedEntry]) -> Vec<Debt>;  // who owes whom
-```
+| Module | Holds | Main entry points |
+|---|---|---|
+| `mrk-money` | `Money`, `CurrencyCode`, `FxRate`, es-CL text | `Money::allocate` (exact splits), `parse_es_cl`, `format_es_cl`, `convert` |
+| `mrk-domain::ledger` | `Posting`, `Leg` (`Account`, `Category`, `FxTrading`) | `validate_balanced`, `classify` |
+| `mrk-domain::entry` | `NewTx`, `JournalEntry` (an account leg and its counter leg) | `NewTx::expand`, `JournalEntry::validate`, `plan_update` |
+| `mrk-domain::balance` | balances | `account_balances` |
+| `mrk-domain::category`, `budget` | the tree, merges, budget lines | `normalize_name`, `plan_merge`, `plan_set`, `plan_copy` |
+| `mrk-domain::card` | cycles, billed and used, installments | `installment_plan`, `billed`, `used` |
+| `mrk-domain::recurring`, `upcoming` | occurrences, detection, Próximos | `Recurrence::occurrences`, `detect` |
+| `mrk-domain::share` | splits and settle-up | `split`, `settle_up` |
+| `mrk-domain::report` | every report | `budget_matrix`, `month_calendar`, `cash_flow`, `spending`, `net_worth` |
+| `mrk-domain::import_match`, `rules`, `suggest` | what an imported row already is, rules, learned categories | `match_lines`, `check_pattern`, `text_key` |
 
 Pure report functions take rows loaded by `mrk-store` (simple `SELECT … WHERE date BETWEEN` queries); SQL never aggregates money with business meaning. `SUM()` in SQL is **not** used for money results shown to users — Rust performs aggregation so rounding, FX and scope rules live in one place.
 
@@ -259,7 +235,15 @@ already held these tables; M3 added one column (`account.system_role`, migration
 
 ## Import and rules (M5)
 
-Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `import_row` and `import_row_candidate` and adds `import_name`. "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
+Migrations:
+- `0005_import`: the tables below.
+- `0006_entry_recurring_date`: `journal_entry.recurring_date`, the recurring date an entry paid.
+- `0007_import_review`: rebuilds `import_row` and `import_row_candidate`, and adds `import_name`.
+- `0008_usual_split`: `account.usual_split_json`, and the one a review arrived with.
+- `0009_import_checks`: a PDF's own sums (`checks_json`).
+- `0010_import_row_item`: what a row took from the recurring item it pays (`item_json`).
+
+"Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
 
 | Table | | Holds |
 |---|---|---|
@@ -278,11 +262,11 @@ Migration `0005_import`, and `0007_import_review` (REQ-511), which rebuilds `imp
 
 ## Indexing strategy
 - Postings by `(account_id, entry_id)` and `(category_id, entry_id)` partial indexes on `deleted = 0`.
-- Entries by `entry_date` for period scans; `fingerprint` for identical text (duplicates are matched by DEC-501's rule, not by it); `import_batch_id` for undo.
+- Entries by `entry_date` for period scans; `fingerprint` has an index, but nothing writes it: a line already imported is recognised by `import_row.line_key`; `import_batch_id` for undo.
 - `change_log(device_id, hlc)` for "send me everything after X from device D".
-- Expected scale: ~5 000 entries/year/household → 100k postings over 10 years; full scans in Rust are well under 100 ms.
+- Expected scale: ~5 000 entries/year/household → 100k postings over 10 years. The time limits are in [NFR-05](01-requirements.md#non-functional-requirements).
 
 ## Migrations
-- Embedded SQL files `NNNN_name.sql`, applied in order in one transaction, `PRAGMA user_version = N`.
+- Embedded SQL files `NNNN_name.sql`, applied in order, each in its own transaction, `PRAGMA user_version = N`.
 - CI check rejects `CREATE TRIGGER`, `CREATE VIEW`, `CREATE PROCEDURE`, `create_function` (see `tools/check-no-sql-logic.sh`).
 - Sync handshake exchanges `user_version`; peers with different schema versions sync only after both upgrade.

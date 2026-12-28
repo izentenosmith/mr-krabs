@@ -48,7 +48,7 @@ So Mr Krabs is also a project we build together — shaped around our own needs 
 
 ## Status
 
-🏗️ **M0–M4 ✅ · M5 (import) and M9 (release) in progress.** One Mac runs accounts, transactions, budgets with plan-vs-real, shared expenses with settle-up, credit cards with cuotas, recurring items, exchange rates, net worth, and encrypted backup and restore. File import and syncing two Macs are not usable yet; see the [roadmap](docs/07-roadmap.md#status).
+🏗️ **M0–M4 ✅ · M5 (import) and M9 (release) in progress.** One Mac runs accounts, transactions, budgets with plan-vs-real, shared expenses with settle-up, credit cards with cuotas, recurring items, exchange rates, net worth, category rules, CSV export, and encrypted backup and restore. A bank file can be opened and its columns matched, but the page to review and record it is not built yet. Two Macs can't sync yet; see the [roadmap](docs/07-roadmap.md#status).
 
 ## Quick start (Docker)
 
@@ -81,6 +81,7 @@ Desktop app (macOS, native): `pnpm install && pnpm tauri dev`. Details in [docs/
 | 07 | [Roadmap](docs/07-roadmap.md) | Step-by-step implementation plan |
 | 08 | [Development](docs/08-development.md) | Docker compose, native setup, devserver |
 | 09 | [Prior art](docs/09-prior-art.md) | What we took from GnuCash, Sure and Actual, and what we left out |
+| — | [Design system](design-system/mr-krabs/MASTER.md) | How the UI looks and behaves, with one spec per page |
 | — | [ADRs](docs/adr/) | Architecture decision records |
 | — | [Glossary](docs/glossary.md) | Terms (EN/ES) |
 

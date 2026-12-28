@@ -62,10 +62,10 @@ mr-krabs/
 ├── package.json / pnpm-workspace.yaml
 ├── crates/
 │   ├── mrk-money/                # Money, Currency, FxRate, rounding — no deps on anything else
-│   ├── mrk-domain/               # Entities, ledger invariants, budgets, reports (pure, no IO)
-│   ├── mrk-store/                # rusqlite repositories, migrations (*.sql, no triggers)
-│   ├── mrk-import/               # CSV/XLSX/PDF parsers, bank profiles, dedup, staging
-│   ├── mrk-ai/                   # Optional LLM extraction (feature-gated), provider trait
+│   ├── mrk-domain/               # Ledger rules, budgets, reports, cards, recurring, shares, import matching, rules, suggestions (pure, no IO)
+│   ├── mrk-store/                # rusqlite repositories, import staging, change log, migrations (*.sql, no triggers)
+│   ├── mrk-import/               # File readers: CSV, XLSX, XLS, PDF and the rate CSV
+│   ├── mrk-ai/                   # Optional LLM extraction: today only the provider type; behind a cargo feature from M6
 │   ├── mrk-sync/                 # HLC, protocol, mDNS, Noise transport, pairing (the change log is written by mrk-store)
 │   └── mr-krabs-core/            # Facade: application services + DTOs + command catalogue
 ├── apps/
@@ -135,28 +135,30 @@ sequenceDiagram
     participant C as React component
     participant A as api-client
     participant T as Tauri command
-    participant S as core::TransactionService
-    participant D as domain::Ledger
-    participant R as store::Repo
-    participant L as sync::ChangeLog
+    participant S as core::App
+    participant D as domain::JournalEntry
+    participant R as store::Store
+    participant L as store::change_log
 
-    C->>A: createTransaction(input)
+    C->>A: api.tx.create(input)
     A->>T: invoke("tx_create", { input })
-    T->>S: service.create(input)
+    T->>S: app.tx_create(input)
     S->>D: validate & build JournalEntry (balanced?)
     D-->>S: Ok(entry) / DomainError
     S->>R: BEGIN, insert entry and postings
     S->>L: append change rows (HLC, device)
     S->>R: COMMIT
-    S-->>T: TransactionDto
-    T-->>A: Result<TransactionDto, ApiError>
+    S-->>T: TxDetailDto
+    T-->>A: Result<TxDetailDto, ApiError>
     A-->>C: typed result
-    T-)A: event "ledger:changed" {accountIds}
+    C->>C: invalidate its queries
 ```
+
+The UI refreshes its own queries. An event for changes it didn't ask for, `ledger:changed`, comes with sync (M7).
 
 ### Process & threads
 - Tauri main thread: UI/IPC.
-- **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Nothing in M1–M6 runs in the background.
+- **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Commands that can take long, such as imports, backups and the CSV export, run off the main thread, so the window keeps responding. `import_progress` and `import_cancel` answer without waiting for that lock, and the shell emits `import:progress` meanwhile.
 - **From M7** (sync), the core moves onto a **tokio** runtime owned by the shell: one **writer** connection (serialized through an `mpsc` actor) + a small pool of **read** connections (WAL allows concurrent reads). The `App` API stays the same, so callers don't change.
 - Sync engine is a background task: mDNS browser/advertiser, TCP listener, per-peer session tasks.
 - AI extraction runs as a cancellable background job emitting progress events.
@@ -188,9 +190,9 @@ Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`
 |---|---|
 | Errors | `thiserror` in core → `ApiError { code, message }` (serializable, stable `code` enum; per-field `fields` added with the first forms, see [04](04-command-boundary.md#errors)). UI maps `code` to i18n text. |
 | Logging | `tracing` + `tracing-appender`: daily-rotated local file in the app log dir, 14 files kept; never logs amounts/descriptions at `info`; no remote sink. |
-| Migrations | Forward-only numbered SQL files embedded in `mrk-store`, run at startup inside a transaction; schema version in `PRAGMA user_version`. Sync refuses peers with incompatible schema. |
+| Migrations | Forward-only numbered SQL files embedded in `mrk-store`, run at startup, each in its own transaction; schema version in `PRAGMA user_version`. Sync refuses peers with incompatible schema. |
 | Time | Dates of transactions are civil `NaiveDate` (no TZ); audit timestamps are HLC (UTC ms + counter). |
-| IDs | UUIDv7 (time-ordered, globally unique, good B-tree locality), except seeded rows, which use UUIDv5 ([ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)). |
+| IDs | UUIDv7 (time-ordered, globally unique, good B-tree locality), except seeded rows and remembered category names, which use UUIDv5 ([ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)). |
 | i18n | `es-CL` default, `en`. UI strings live in typed `react-i18next` resources (`apps/desktop/src/i18n/`). Number formatting performed in Rust (`MoneyDto.display`) to guarantee consistency; UI may use `Intl` for non-money numbers. |
-| UI design | [Design system](../design-system/mr-krabs/MASTER.md): semantic tokens in `apps/desktop/src/index.css`, light/dark via macOS appearance, system fonts only (offline), color never the sole signal. |
-| Testing | Unit + property tests (proptest) in money/domain; `insta` snapshots for wire contracts; repository tests on in-memory SQLite; importer golden files; sync simulation tests (two in-process peers with random offline edits); Playwright/Tauri driver smoke tests. |
+| UI design | [Design system](../design-system/mr-krabs/MASTER.md): semantic tokens in `apps/desktop/src/index.css`, aqua, celadon, rose and orchid on a white base ([§2](../design-system/mr-krabs/MASTER.md#2-color)), light/dark via macOS appearance, system fonts only (offline), color never the sole signal. |
+| Testing | Unit + property tests (proptest) in money/domain; `insta` snapshots for wire contracts; repository tests on in-memory SQLite; importer golden files; whole months run over HTTP through the devserver (`apps/devserver/src/journey*.rs`); Vitest + Testing Library and axe-core for the UI. From M7, sync simulation tests (two in-process peers with random offline edits). |

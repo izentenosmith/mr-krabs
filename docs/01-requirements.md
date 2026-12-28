@@ -1,6 +1,6 @@
 # 01 · Requirements
 
-Requirement IDs are stable and referenced from code, tests and the roadmap. Priority: **M** = must (v1), **S** = should, **C** = could.
+Requirement IDs are stable and referenced from code, tests and the roadmap. Priority: **M** = must (v1), **S** = should, **C** = could, **After v1** = wanted, but not in v1 ([list](07-roadmap.md#after-v1)). The S and C ones that no milestone has are in [Later, not scheduled](07-roadmap.md#later-not-scheduled).
 
 ## Feature catalogue (from the household finance spreadsheet)
 
@@ -20,11 +20,11 @@ Mr Krabs replaces the household's current spreadsheet template (*Plantilla conta
 | F5 | **Food** (supermarket, delivery, restaurants). | Expense categories; rules auto-categorize delivery apps/supermarkets from statements. | FR-BU-01, FR-TX-10 |
 | F6 | **Transport** (fuel, **car maintenance per partner**). | Per-member attribution of expenses (category + member), e.g. "Car maintenance — Member A". | FR-HH-07 |
 | F7 | **Subscriptions**, including one **split among three people** (cost ÷ 3 per person). | Subscriptions as recurring rules; **split with participants outside the household** — only the household's share counts as expense, the rest is a receivable until reimbursed. | FR-TX-09, FR-HH-08 |
-| F8 | **Leisure** (travel, cinema). | Expense categories; trips can be tagged to group spending. | FR-BU-01, FR-TX-01 |
+| F8 | **Leisure** (travel, cinema). | Expense categories. Tagging a trip to group its spending comes after v1. | FR-BU-01, FR-TX-13 |
 | F9 | **Debts** block (free rows for loans/cards). | Loan, mortgage and credit-card accounts; payments are transfers (principal) + expense (interest/fees); installment plans (*cuotas*). | FR-AC-01, FR-TX-04, FR-TX-05 |
 | F10 | **Daily grid**: amounts typed per day (columns 1–31) per category. | Transactions carry a date; **month calendar view** showing daily spend per category (read-only projection of the ledger), with quick-add from a day cell. | FR-TX-01, FR-RP-06 |
 | F11 | **Monthly total per category** (`SUM` of the day columns). | Computed in Rust from the ledger. | FR-BU-03 |
-| F12 | **Annual summary: Plan vs Real per month per category**, with group subtotals. | **Budget vs. actual matrix**: rows = category groups/categories, columns = 12 months × (planned, actual, Δ); subtotals per group. | FR-BU-02, FR-BU-03, FR-RP-07 |
+| F12 | **Annual summary: Plan vs Real per month per category**, with group subtotals. | **Budget vs. actual matrix**: rows = category groups/categories, columns = one month's planned, actual and Δ, or the actuals of the 12 months; subtotals per group. | FR-BU-02, FR-BU-03, FR-RP-07 |
 | F13 | **Monthly cash flow** = income − savings − all expense groups. | Cash-flow report: income, saved/invested, expenses, **free cash flow**. | FR-RP-02 |
 | F14 | **Total expenses** per month. | Same report, plus trend chart. | FR-RP-02 |
 | F15 | Free (unnamed) rows in each group to add new items. | User-defined categories within groups; create category inline. | FR-BU-01 |
@@ -70,6 +70,8 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-HH-07 | M | An expense can be **attributed to a member** (e.g. "car maintenance — Member A") independently of which account paid it. |
 | FR-HH-08 | S | Split an expense with **external participants** (friends/family outside the household): only the household share is an expense; the remainder is tracked as a receivable until reimbursed. |
 
+| FR-HH-09 | M | **Usual split** of a personal account: how its imported purchases arrive shared, saved from the import's review with "Usar siempre para {cuenta}" and changeable per row (M5/DEC-550). |
+
 ### Income
 | ID | P | Requirement |
 |---|---|---|
@@ -96,9 +98,9 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 ### Transactions
 | ID | P | Requirement |
 |---|---|---|
-| FR-TX-01 | M | Record income, expense and transfer with date, amount, account, category, payee, memo, tags. |
+| FR-TX-01 | M | Record income, expense and transfer with date, amount, account, category, description and memo. |
 | FR-TX-02 | M | **Transfers between own accounts never count as income or expense** (no double-counting). |
-| FR-TX-03 | M | Split a transaction across multiple categories; "distribute remainder" spreads what is left evenly or proportionally, with parts always summing exactly to the total. |
+| FR-TX-03 | After v1 | Split a transaction across multiple categories; "distribute remainder" spreads what is left evenly or proportionally, with parts always summing exactly to the total. |
 | FR-TX-04 | M | **Installment purchases (*compras en cuotas*)**: record total, number of installments, installment amount, interest; generate the schedule; budget impact by month of installment (configurable: at purchase vs. per installment). |
 | FR-TX-05 | M | Credit card payment = transfer from checking to card (not an expense). |
 | FR-TX-06 | M | Status: `pending`, `cleared`, `reconciled`. |
@@ -108,6 +110,9 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-TX-10 | S | **Rules engine**: ordered rules in stages (*pre* → *default* → *post*); conditions on description, payee, amount, account and date (*is*, *contains*, *starts with*, *matches* regex, *one of*, *between*); actions set category, payee, memo, tags or status. Rules are created by hand or when the user accepts "create rule" after re-categorizing, never on their own; they can be disabled, and can be applied to existing transactions as a bulk edit after a preview. **M5 (DEC-503):** conditions on description, amount, account and date; actions set category, note or status. One ordered list: the first rule that matches wins, separately for category, note and status; stages are stored but not shown (DEC-508). Payees and tags wait until the app has screens for them. |
 | FR-TX-11 | C | Attachments (receipt images) stored locally. |
 | FR-TX-12 | S | **Local learned categorizer** (no AI): suggests a category for an imported row from the words in its description, learned from the household's own past categorizations. Runs fully on-device, is on by default, and explains each suggestion; rules (FR-TX-10) take precedence over it. |
+
+| FR-TX-13 | After v1 | Payees and tags on a transaction (part of FR-TX-01 until Design/DEC-1013). |
+| FR-TX-14 | M | **Refunds**: money that comes back on an expense category lowers what was spent there and is never income. It is shown as "Devolución" and can't be shared (M5/DEC-501). |
 
 ### Categories & budgets
 | ID | P | Requirement |
@@ -121,31 +126,37 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | FR-BU-07 | M | Deleting a category that has transactions or budgets requires choosing another category to **merge** them into; archiving hides it from pickers but keeps it in history and reports. Renames apply everywhere, including past periods, because everything references the category ID. |
 | FR-BU-08 | M | Reports and budgets **roll up** through the tree: a parent's actual and planned amounts include all its descendants, at every depth. |
 
+| FR-BU-09 | M | Copy last month's budget: only the empty slots are filled, and only those of the lens in view (M2/DEC-30, M3/DEC-202). |
+
 ### Reports
 | ID | P | Requirement |
 |---|---|---|
 | FR-RP-01 | M | Net worth over time (assets − liabilities), per scope, in base currency. |
 | FR-RP-02 | M | Cash flow per month (income, expense, net, savings rate). |
-| FR-RP-03 | M | Spending by category / payee for a period. |
+| FR-RP-03 | M | Spending by category for a period. |
 | FR-RP-04 | S | Upcoming obligations: card due dates, future installments, recurring bills. |
 | FR-RP-05 | C | Year-over-year comparison. |
 | FR-RP-06 | M | **Month calendar view**: daily spend per category for a month (the spreadsheet's day grid), with quick-add on a day. |
-| FR-RP-07 | M | **Annual plan-vs-real matrix**: categories × 12 months × (planned, actual, difference), with group subtotals, monthly cash flow and total expenses rows. |
+| FR-RP-07 | M | **Annual plan-vs-real matrix**: the page "Presupuesto". **Mes** shows one month's planned, actual and difference; **Año** shows the actuals of the 12 months and their total. Both have group subtotals, monthly cash flow and total expenses rows. |
 | FR-RP-08 | C | Cash-flow **Sankey** diagram for a period: income sources → category groups → savings. |
+
+| FR-RP-09 | After v1 | Spending by payee for a period (part of FR-RP-03 until Design/DEC-1013). |
 
 ### Currency
 | ID | P | Requirement |
 |---|---|---|
-| FR-CU-01 | M | Base (reporting) currency configurable; **default CLP**. |
-| FR-CU-02 | M | Supported out of the box: **CLP** (0 decimals), **USD** (2), **EUR** (2), **UF** (*Unidad de Fomento*, 4 decimals, as a unit of account). Users can add ISO-4217 currencies. |
-| FR-CU-03 | M | Exchange rates entered manually or imported from a CSV; stored per date; conversions done in Rust with `rust_decimal` and explicit rounding (banker's rounding, configurable). |
+| FR-CU-01 | M | Base (reporting) currency chosen at onboarding, then fixed; **default CLP**. |
+| FR-CU-02 | M | Supported out of the box: **CLP** (0 decimals), **USD** (2), **EUR** (2), **UF** (*Unidad de Fomento*, 4 decimals, as a unit of account). |
+| FR-CU-03 | M | Exchange rates entered manually or imported from a CSV; stored per date; conversions done in Rust with `rust_decimal` and explicit rounding, half to even ([ADR-0014](adr/0014-fx-conversion-per-posting.md)). |
 | FR-CU-04 | M | Cross-currency transfers record both amounts (no implied rate). |
 | FR-CU-05 | C | Optional rate fetch from a free public source (e.g. mindicador.cl) — opt-in, the only outbound call besides AI. |
+
+| FR-CU-06 | After v1 | Users can add ISO-4217 currencies (part of FR-CU-02 until Design/DEC-1013). |
 
 ### Import
 | ID | P | Requirement |
 |---|---|---|
-| FR-IM-01 | M | Import CSV / XLSX files with saved column-mapping **profiles** per bank/account. A profile can map any table of transactions (a bank statement or the household's own Excel list), including an optional **category column**. |
+| FR-IM-01 | M | Import CSV, XLSX and XLS files with saved column-mapping **profiles** per bank/account. A profile can map any table of transactions (a bank statement or the household's own Excel list), including an optional **category column**. |
 | FR-IM-02 | M | Import PDF *cartolas* and *estados de cuenta* of four known layouts, locked ones included, via deterministic parsers (REQ-521, brought forward from M6 by DEC-548). |
 | FR-IM-03 | M | All imports go to a **staging area**; user reviews, edits, dedups, then commits. |
 | FR-IM-04 | S | **Optional AI extraction** for unsupported formats — see [06](06-statement-ingestion.md). Off by default. |
@@ -169,7 +180,7 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 |---|---|---|
 | FR-DM-01 | M | Encrypted backup to a user-chosen file/folder (e.g. iCloud Drive folder — user's choice, no app server). |
 | FR-DM-02 | M | Restore from backup. |
-| FR-DM-03 | M | Export transactions to CSV. |
+| FR-DM-03 | M | Export transactions to CSV ([format](04-command-boundary.md#csv-export-m9)). |
 | FR-DM-04 | S | Language: Spanish (es-CL) and English UI; es-CL number/date formats by default. |
 
 ## Non-functional requirements
@@ -180,7 +191,7 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | NFR-02 | Privacy | No telemetry. No network calls except LAN sync and explicitly opted-in features (AI provider, FX rates). |
 | NFR-03 | Correctness | No `f32`/`f64` in money paths (enforced by `clippy::disallowed_types`). Property tests for ledger invariants. |
 | NFR-04 | Architecture | No SQL triggers / procedures / views with logic (CI check). No `@tauri-apps/api` imports outside the API client package (ESLint rule). |
-| NFR-05 | Performance | Cold start < 2s; list of 10k transactions scrolls at 60fps (virtualized); monthly report < 200ms on 100k transactions. |
+| NFR-05 | Performance | Cold start < 2s; list of 10k transactions scrolls at 60fps (virtualized); monthly report < 200ms on 100k transactions. In a release build: a 500-row page of the Mío list ≤ 1 s with 20 000 transactions, 5 000 of them shared (M3/DEC-236); import within the [time budgets of docs/06](06-statement-ingestion.md#time-budgets-dec-505) (M5/DEC-505). |
 | NFR-06 | Reliability | SQLite in WAL mode; every mutation in a single transaction; crash-safe. |
 | NFR-07 | Security | DB encryption at rest via SQLCipher (key in macOS Keychain) — *S priority*; device keys in Keychain; AI API keys in Keychain. |
 | NFR-08 | Portability | Core crate has no Tauri/macOS dependency; builds and tests on Linux CI. |
