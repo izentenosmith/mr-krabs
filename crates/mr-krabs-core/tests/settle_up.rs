@@ -401,6 +401,17 @@ fn field(e: &ApiError, code: ErrorCode, name: &str, reason: Option<&str>) {
 fn unknown() -> &'static str {
     "0190f0f0-0000-7000-8000-000000000000"
 }
+fn is_archived(env: &mut Env, account: &str) -> bool {
+    env.ok("account_get", json!({ "id": account }))["account"]["isArchived"] == json!(true)
+}
+/// The ids of the accounts among these change-log rows.
+fn accounts_in(written: &BTreeSet<(String, String)>) -> Vec<String> {
+    written
+        .iter()
+        .filter(|(entity, _)| entity == "account")
+        .map(|(_, id)| id.clone())
+        .collect()
+}
 fn log_set(log: &[(String, String)]) -> BTreeSet<(String, String)> {
     log.iter().cloned().collect()
 }
@@ -1335,6 +1346,89 @@ fn f2_a_reimbursement_unarchives_its_por_cobrar() {
         written.contains(&("journal_entry".to_owned(), rid)),
         "{written:?}"
     );
+}
+
+/// X-1005: deleting a reimbursement reopens the friend's debt, so its archived "Por cobrar"
+/// comes back in the same write, and no other account is touched.
+#[test]
+fn x1005_deleting_a_reimbursement_unarchives_its_por_cobrar() {
+    let Two {
+        mut env,
+        a,
+        b,
+        acc_a,
+        ..
+    } = two("x1005");
+    let e1 = env.create(shared(
+        &acc_a,
+        clp("15.000"),
+        "2026-11-20",
+        equal(vec![m(&a), m(&b), friend("Ana")]),
+    ));
+    let ana = env.participant("Ana");
+    let s1 = env.share(&e1, &ana);
+    let pc = env.receivable(&a, "CLP");
+    let rid = id(&env.reimburse(&ana, &[&s1], &acc_a));
+    env.ok("account_archive", json!({ "id": pc }));
+    let before = env.log().len();
+    env.ok("tx_delete", json!({ "id": rid }));
+    assert_eq!(env.balance(&pc), 5_000);
+    assert!(
+        !is_archived(&mut env, &pc),
+        "a live debt on an archived account"
+    );
+    let written = log_set(&env.log()[before..]);
+    assert_eq!(accounts_in(&written), vec![pc]);
+    assert!(
+        written.contains(&("journal_entry".to_owned(), rid)),
+        "{written:?}"
+    );
+}
+
+/// X-1005: deleting a shared expense nobody paid back leaves nothing owed on its archived
+/// "Por cobrar", which stays archived.
+#[test]
+fn x1005_deleting_an_unpaid_shared_expense_leaves_its_por_cobrar_archived() {
+    let Two {
+        mut env, a, acc_a, ..
+    } = two("x1005-expense");
+    let e1 = env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-20",
+        equal(vec![m(&a), friend("Ana")]),
+    ));
+    let pc = env.receivable(&a, "CLP");
+    env.ok("account_archive", json!({ "id": pc }));
+    let before = env.log().len();
+    env.ok("tx_delete", json!({ "id": e1 }));
+    assert_eq!(env.balance(&pc), 0);
+    assert!(is_archived(&mut env, &pc));
+    let written = log_set(&env.log()[before..]);
+    assert_eq!(accounts_in(&written), Vec::<String>::new());
+}
+
+/// X-1005: deleting a reimbursement whose "Por cobrar" is not archived writes no account row.
+#[test]
+fn x1005_deleting_a_reimbursement_on_an_active_por_cobrar_writes_no_account() {
+    let Two {
+        mut env, a, acc_a, ..
+    } = two("x1005-active");
+    let e1 = env.create(shared(
+        &acc_a,
+        clp("10.000"),
+        "2026-11-20",
+        equal(vec![m(&a), friend("Ana")]),
+    ));
+    let ana = env.participant("Ana");
+    let s1 = env.share(&e1, &ana);
+    let pc = env.receivable(&a, "CLP");
+    let rid = id(&env.reimburse(&ana, &[&s1], &acc_a));
+    let before = env.log().len();
+    env.ok("tx_delete", json!({ "id": rid }));
+    assert!(!is_archived(&mut env, &pc));
+    let written = log_set(&env.log()[before..]);
+    assert_eq!(accounts_in(&written), Vec::<String>::new());
 }
 
 /// F1 + F9: restoring a deleted settlement re-checks its accounts as `settlement_create`
