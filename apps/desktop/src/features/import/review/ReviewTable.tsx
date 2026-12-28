@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
+import { firstHere } from "./firstHere";
 import { countSelected, isSelected, type Selection } from "./selection";
 import { isQuiet, type RowWords } from "./words";
 
@@ -140,7 +141,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
     const { to, from } = target;
     const active = document.activeElement;
     if (active && active !== from && active !== document.body && from?.isConnected) return setTarget(null);
-    const found = "index" in to ? rows[to.index] : to.ids.map((id) => rows.find((r) => r.id === id)).find((r) => r);
+    const found = "index" in to ? rows[to.index] : firstHere(to.ids, rows);
     if (found) {
       setTarget(null);
       setFocus({ rowKey: found.id, col: "index" in to ? to.col : null }, { dom: true });
