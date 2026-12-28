@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
@@ -152,9 +152,17 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     if (table.current) table.current.focusLast();
     else focusPrimary();
   };
+  /** How many a bar action changed and, when some couldn't be, how many stayed. */
+  const tell = (key: "omitted" | "categorySet", { changed, skipped }: ImportRowsChangeDto) => {
+    const stayed = skipped > 0 && t("import.review.stayed", { count: skipped, n: count(skipped) });
+    toast([t(`import.review.${key}`, { count: changed, n: count(changed) }), stayed].filter(Boolean).join(" "));
+  };
   const omitSelected = async () => {
     try {
-      if (await update(sent(selection, filter), { choice: { type: "skip" } })) endSelection();
+      const answer = await update(sent(selection, filter), { choice: { type: "skip" } });
+      if (!answer) return;
+      tell("omitted", answer);
+      endSelection();
     } catch (raw) {
       failedToast(raw);
     }
@@ -162,9 +170,8 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const categorise = async (categoryId: string) => {
     const answer = await update(sent(selection, filter), { categoryId });
     if (!answer) return;
-    const { changed, skipped } = answer;
-    const stayed = skipped > 0 && ` ${t("import.review.stayed", { count: skipped, n: count(skipped) })}`;
-    toast(changed === 0 ? t("import.review.categorySetNone") : `${t("import.review.categorySet", { count: changed, n: count(changed) })}${stayed || ""}`);
+    if (answer.changed === 0) toast(t("import.review.categorySetNone"));
+    else tell("categorySet", answer);
     setSelection(NOTHING);
     setDialog(null);
   };

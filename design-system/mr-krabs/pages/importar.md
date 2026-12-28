@@ -410,6 +410,8 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
   can't take the category (an income one on money going out, transfers, merged, omitted) are left as they were, and the toast
   counts them: "Categoría puesta en {n} filas. {m} quedaron igual." None changed: "Ninguna fila puede llevar esa categoría."
   *(DEC-513)*
+- **Omitir** in the bar says how many rows it omitted and, when some couldn't be, how many: "Omitidas {n} filas. {m} quedaron igual."
+  *(DEC-569)*
 - After any bar action, and with "Quitar selección", the selection clears and the filters come back. A selection is always
   within one filter, because the filters are not there while it lasts.
 
@@ -963,6 +965,8 @@ Strings already given in both languages above are not repeated.
 | archived, workbook | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Ver planilla». | The account {account} is archived. Reactivate it or choose another in “See workbook”. |
 | both signs | {n} cargos y {m} abonos | {n} charges and {m} credits |
 | set category title | Poner categoría a {n} filas | Set the category of {n} rows |
+| rows omitted | Omitidas {n} filas. | {n} rows skipped. |
+| rows omitted partly | Omitidas {n} filas. {m} quedaron igual. | {n} rows skipped. {m} left as they were. |
 | category set | Categoría puesta en {n} filas. | Category set on {n} rows. |
 | category set partly | Categoría puesta en {n} filas. {m} quedaron igual. | Category set on {n} rows. {m} left as they were. |
 | category set none | Ninguna fila puede llevar esa categoría. | No row can take that category. |
@@ -1011,6 +1015,7 @@ Strings already given in both languages above are not repeated.
 | before opening | {n} movimiento es anterior al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya lo incluía, omítelo. | {n} transaction is from before the opening balance of {account} ({date}). If that balance already included it, skip it. |
 | both signs, each part | {n} cargo / {m} abono | {n} charge / {m} credit |
 | set category title | Poner categoría a {n} fila | Set the category of {n} row |
+| rows omitted | Omitida {n} fila. | {n} row skipped. |
 | category set | Categoría puesta en {n} fila. | Category set on {n} row. |
 | undo created | Se elimina {n} movimiento creado por la importación. | {n} transaction created by the import is deleted. |
 | undo edited | {n} de ellos lo editaste después; también se elimina. | You edited {n} of them later; it is deleted too. |

@@ -1285,6 +1285,8 @@ export const en: Messages<typeof esCL> = {
       setCategory: "Set category…",
       setCategoryTitle_one: "Set the category of {{n}} row",
       setCategoryTitle_other: "Set the category of {{n}} rows",
+      omitted_one: "{{n}} row skipped.",
+      omitted_other: "{{n}} rows skipped.",
       categorySet_one: "Category set on {{n}} row.",
       categorySet_other: "Category set on {{n}} rows.",
       stayed_one: "{{n}} left as it was.",

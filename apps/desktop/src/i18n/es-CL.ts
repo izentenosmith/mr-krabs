@@ -1292,6 +1292,8 @@ export const esCL = {
       setCategory: "Poner categoría…",
       setCategoryTitle_one: "Poner categoría a {{n}} fila",
       setCategoryTitle_other: "Poner categoría a {{n}} filas",
+      omitted_one: "Omitida {{n}} fila.",
+      omitted_other: "Omitidas {{n}} filas.",
       categorySet_one: "Categoría puesta en {{n}} fila.",
       categorySet_other: "Categoría puesta en {{n}} filas.",
       stayed_one: "{{n}} quedó igual.",

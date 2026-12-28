@@ -190,6 +190,19 @@ describe("C13: acting on several", () => {
   });
 
   it.each([
+    [2, 0, "Omitidas 2 filas."],
+    [1, 1, "Omitida 1 fila. 1 quedó igual."],
+    [1, 2, "Omitida 1 fila. 2 quedaron igual."],
+  ])("«Omitir» tells that %i changed and %i stayed", async (changed, skipped, text) => {
+    load(three);
+    await openTable();
+    api.import.updateRows.mockResolvedValueOnce({ batch: (await api.import.get(ID)) as unknown, changed, skipped, askedAgain: [] });
+    await check("CINE");
+    await press("Omitir");
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it.each([
     [2, 0, "Categoría puesta en 2 filas."],
     [1, 1, "Categoría puesta en 1 fila. 1 quedó igual."],
     [0, 2, "Ninguna fila puede llevar esa categoría."],
