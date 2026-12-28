@@ -582,7 +582,22 @@ and Dueño shown (M9/DEC-903 Q8).
 
 #### An account the viewer can't see
 
-Its label, look and dialog are being ruled for slice 2 (Q-hidden-accounts-4) and are placed here once the owner has approved them.
+A shared expense or a payment between members can use an account the other one may not see (DEC-704 Q4). With two members it is always the
+other one's, so its label says whose it is: "Cuenta de {nombre}".
+
+- **Look:** `EyeOff` (14px, `aria-hidden`) and the label, both `muted-foreground`, wherever an account name shows. It truncates as any
+  account name. Its hint: "Solo {nombre} ve cuál es." (§5.1 explanatory hints).
+- **It never says which account it is,** not even when this Mac shows that account's balance in the sidebar.
+- **Transacciones:** in Cuenta, or as the other side of a transfer. The account filter doesn't list it; the entry shows under "Todas las
+  cuentas" and the other filters. In the CSV, Rust writes "Cuenta de {nombre}" in Cuenta or Otra cuenta.
+- **The dialog of a shared expense:** a `text-sm text-muted-foreground` line at the top says what can be changed here. Fecha, Descripción,
+  Nota and Categoría are the usual fields (DEC-706 Q8). Cuenta, Monto and Partes are plain text, not disabled fields. There is no type
+  group, Compartir or "Eliminar": none of them could be saved.
+- **The read-only summary** (a purchase in cuotas, a reimbursement): no "Eliminar", and a line that says where it can be deleted. **A payment between
+  members** can be deleted from any Mac that sees one of its accounts (DEC-712): it keeps "Eliminar" and says it moves both balances.
+  A deleted one is recorded again, never restored, so its toast has no "Deshacer".
+- **Liquidar cuentas** names people, not accounts, so its cards don't change. A friend's group under the partner has "Registrar reembolso"
+  `aria-disabled`, described by a line under it, as that page does.
 
 #### The partner's balance-only account
 
@@ -617,6 +632,14 @@ sidebar's adds the Conflictos item and a balance-only row.
 |---|---|---|
 | conflicts nav label | Conflictos | Conflicts |
 | conflicts accessible name one / other | Conflictos, {n} sin resolver | Conflicts, {n} unresolved |
+| hidden account | Cuenta de {nombre} | {name}'s account |
+| hidden account, members not loaded | Cuenta de tu pareja | Your partner's account |
+| hidden account hint | Solo {nombre} ve cuál es. | Only {name} sees which one it is. |
+| dialog line | {nombre} pagó con una cuenta que no ves. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de {nombre}. | {name} paid from an account you don't see. Here you can change the date, description, note and category; the rest is changed on {name}'s Mac. |
+| summary, cuotas or reimbursement | Usa una cuenta de {nombre} que no ves. Solo se puede eliminar en el Mac de {nombre}. | It uses an account of {name}'s that you don't see. It can only be deleted on {name}'s Mac. |
+| summary, payment between members | Para cambiar este pago, elimínalo y regístralo de nuevo. Eliminarlo cambia también el saldo de {nombre}. | To change this payment, delete it and record it again. Deleting it changes {name}'s balance too. |
+| became hidden while editing | No se guardó: ahora el monto, la cuenta y las partes solo se cambian en el Mac de {nombre}. | Not saved: the amount, account and shares can now be changed only on {name}'s Mac. |
+| reimbursement on the other Mac | Este reembolso se registra en el Mac de {nombre}. | This reimbursement is recorded on {name}'s Mac. |
 | balance date | al {día} | as of {day} |
 | balance-only hint | {nombre} comparte solo el saldo de esta cuenta. | {name} shares only this account's balance. |
 | left out of net worth one | {n} cuenta de {nombre} no está incluida: comparte solo el saldo. | {n} of {name}'s accounts is not included: only its balance is shared. |
