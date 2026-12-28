@@ -1003,7 +1003,8 @@ impl App {
             RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => &t.account_id,
             RecurringTemplateInput::Transfer(t) => &t.from_account_id,
         };
-        check_id(account).map_err(|e| under_template(e.with_detail("accountId", "notFound")))?;
+        check_id(account)
+            .map_err(|e| under_template(e.with_field("accountId", FieldReason::NotFound)))?;
         // An unknown account keeps a placeholder currency: the ledger check names it.
         let currency = self
             .store
