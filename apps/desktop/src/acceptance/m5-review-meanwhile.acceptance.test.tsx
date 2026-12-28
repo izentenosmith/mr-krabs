@@ -416,3 +416,12 @@ it("Focus: from «Ver», a user who moved on isn't pulled back", async () => {
   await settle();
   expect(el).toHaveFocus();
 });
+
+it("C26: another import that takes the table that had focus leaves it on the title", async () => {
+  load(two);
+  await openTable();
+  const el = await rowOf("CINE");
+  act(() => el.focus());
+  await act(async () => report(step({ step: "matching" })));
+  await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+});

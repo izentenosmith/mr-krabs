@@ -259,9 +259,14 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   };
 
   const isOwn = running.batchId === batchId;
+  const isHeld = running.isRunning && !isOwn;
+  // Its notice takes the table's place, and the focus that was in it.
+  useEffect(() => {
+    if (isHeld && document.activeElement === document.body) focusPageTitle();
+  }, [isHeld]);
   const body = () => {
     if (isOwn && running.shown) return <ProgressBlock progress={running.shown} fileName={batch.fileName} onCancel={running.cancel} />;
-    if (running.isRunning && !isOwn) return <p className="text-muted-foreground text-sm">{t("import.review.otherRunning")}</p>;
+    if (isHeld) return <p className="text-muted-foreground text-sm">{t("import.review.otherRunning")}</p>;
     if (isMissing)
       return (
         <div id={ids.none}>
