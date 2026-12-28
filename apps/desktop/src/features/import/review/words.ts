@@ -12,6 +12,12 @@ const QUIET: readonly ImportDecision[] = ["skip", "installment_known", "in_openi
 export const failed = (row: ImportRowDto) => row.issues.filter((i) => !i.isCorrected);
 export const isQuiet = (row: ImportRowDto) => QUIET.includes(row.decision);
 
+/** It moves money between own accounts, or joins a recorded transfer that did. */
+export const isTransfer = (row: ImportRowDto) =>
+  row.decision === "transfer" ||
+  row.decision === "convert" ||
+  (row.decision === "merge" && row.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === row.matchedEntryId));
+
 /** A text of a file or of the ledger, to go inside a line: without the marks that turn the reading direction, which would turn what follows too. */
 export const inLine = (text: string) => text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 

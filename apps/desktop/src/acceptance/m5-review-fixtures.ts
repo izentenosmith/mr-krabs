@@ -147,9 +147,11 @@ export const review: { rows: Row[]; unknown: UnknownCategoryDto[]; batch: Partia
 
 /** Rust writes no sign on what moves between own accounts; `minor` keeps it. */
 const unsigned = (m: MoneyDto | null): MoneyDto | null => m && { ...m, display: m.display.replace(/^[+−]/, "") };
+const isTransfer = (r: Row) =>
+  r.decision === "transfer" || r.decision === "convert" || (r.decision === "merge" && r.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === r.matchedEntryId));
 const shown = (r: Row): Row => ({
   ...r,
-  amount: r.decision === "transfer" || r.decision === "convert" ? unsigned(r.amount) : r.amount,
+  amount: isTransfer(r) ? unsigned(r.amount) : r.amount,
   candidates: r.candidates.map((c) => (c.kind === "recorded_transfer" ? { ...c, amount: unsigned(c.amount) } : c)),
 });
 

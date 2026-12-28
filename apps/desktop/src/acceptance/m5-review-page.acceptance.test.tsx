@@ -662,3 +662,17 @@ describe("C8: a jump to the end that was left", () => {
     expect(api.import.rows).not.toHaveBeenCalled();
   });
 });
+
+it("C4: a row joined with a recorded transfer is drawn as a transfer", async () => {
+  const recorded = candidate({ kind: "recorded_transfer", entryId: "e-1", categoryId: null, amount: clp("+$5.000") });
+  load([row(9, "ABONO", { decision: "merge", matchedEntryId: "e-1", options: ["create", "merge", "skip"], candidates: [recorded], amount: clp("+$5.000"), categoryId: "c-salary" }), row(10, "SUELDO", { amount: clp("+$9.000"), categoryId: "c-salary" })]);
+  await openTable();
+  const amountOf = async (text: string) => (await rowOf(text)).querySelector<HTMLElement>("[data-amount-content]")!;
+  const joined = await amountOf("ABONO");
+  expect(joined).toHaveTextContent(/^\$5\.000$/);
+  expect(joined).toHaveClass("text-muted-foreground");
+  expect(joined.querySelector("svg")).toBeInTheDocument();
+  const income = await amountOf("SUELDO");
+  expect(income).toHaveClass("text-success");
+  expect(income.querySelector("svg")).not.toBeInTheDocument();
+});

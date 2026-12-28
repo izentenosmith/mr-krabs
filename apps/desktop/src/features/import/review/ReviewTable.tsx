@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import type { Lock } from "../ImportProvider";
 import { firstHere } from "./firstHere";
 import { countSelected, isSelected, type Selection } from "./selection";
-import { isQuiet, type RowWords } from "./words";
+import { isQuiet, isTransfer, type RowWords } from "./words";
 
 const ROW_HEIGHT = 52;
 /** Five rows and the header (pages/importar.md "Scrolling"). */
@@ -305,7 +305,7 @@ function ReviewRow({
   const decision = words.decision(row);
   const category = words.category(row);
   const notes = words.notes(row);
-  const isTransfer = row.decision === "transfer" || row.decision === "convert";
+  const isMove = isTransfer(row);
   // Only an income category makes money in income; without one yet it says nothing (design/DEC-1002).
   const isIncome = row.amount !== null && !isNegative(row.amount) && row.categoryId !== null && !row.isRefund;
   const tone = isQuiet(row) ? "text-muted-foreground" : "";
@@ -405,11 +405,11 @@ function ReviewRow({
           data-amount-content=""
           className={cn(
             "inline-flex items-center gap-1 tabular-nums",
-            isTransfer ? "text-muted-foreground" : isIncome && tone === "" && "text-success",
+            isMove ? "text-muted-foreground" : isIncome && tone === "" && "text-success",
           )}
         >
           {row.amount?.display ?? "—"}
-          {isTransfer && <ArrowLeftRight aria-hidden className="size-3.5" />}
+          {isMove && <ArrowLeftRight aria-hidden className="size-3.5" />}
         </span>
       </td>
       <td role="gridcell" className={cn(cell("last"), "px-0.5")}>
