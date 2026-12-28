@@ -63,18 +63,24 @@ pub(crate) fn is_unread(row: &ImportRowRow, issues: &[ImportIssueDto]) -> bool {
             .any(|i| !i.is_corrected && i.field != ImportField::Category)
 }
 
+/// Whether it moves no money: the ledger takes no transaction of 0, so it can only be omitted
+/// (DEC-553).
+pub(crate) fn is_zero(row: &ImportRowRow) -> bool {
+    row.amount_minor == Some(0)
+}
+
 pub(crate) fn is_taken(c: &ImportCandidateDto) -> bool {
     c.taken_by_date.is_some() || c.is_used_by_earlier_import || c.is_used_by_another_review
 }
 
 /// What the user may choose for a row, in the order it is shown.
 pub(crate) fn options(
-    is_unread: bool,
+    can_only_skip: bool,
     purchase: Option<RowPurchase>,
     candidates: &[ImportCandidateDto],
 ) -> Vec<ImportDecision> {
     use ImportDecision as D;
-    if is_unread {
+    if can_only_skip {
         return vec![D::Skip];
     }
     let has = |kinds: &[Kind]| {

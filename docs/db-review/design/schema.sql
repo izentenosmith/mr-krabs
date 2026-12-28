@@ -585,8 +585,9 @@ CREATE TABLE import_row (
     is_share_edited      INTEGER NOT NULL DEFAULT 0 CHECK (is_share_edited IN (0,1)),  -- the user set or removed the split
     issues_json          TEXT NOT NULL DEFAULT '[]',
     seen_before          TEXT CHECK (seen_before IN ('imported','skipped')),     -- what an earlier import did with this line
-    is_set_aside         INTEGER NOT NULL DEFAULT 0 CHECK (is_set_aside IN (0,1)),  -- the reader took it for no movement (DEC-519)
+    is_set_aside         INTEGER NOT NULL DEFAULT 0 CHECK (is_set_aside IN (0,1)),  -- arrived omitted as no movement (DEC-519, DEC-553)
     is_flipped           INTEGER NOT NULL DEFAULT 0 CHECK (is_flipped IN (0,1)),  -- the user turned the file's sign; line_key keeps it
+    item_json            TEXT,                      -- category and split it took from the recurring item it pays (N-549)
     CHECK (pending_reason IS NULL OR decision = 'pending'),
     CHECK (decision NOT IN ('merge','convert') OR matched_entry_id IS NOT NULL),
     CHECK (decision <> 'transfer' OR transfer_account_id IS NOT NULL),

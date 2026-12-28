@@ -27,6 +27,16 @@ impl Hlc {
     pub const fn counter(self) -> u16 {
         (self.0 & COUNTER_MASK) as u16
     }
+
+    /// The first stamp after this one that is not behind the wall clock. A full counter goes on
+    /// in the next millisecond (ADR-0005).
+    fn next(self, now_ms: u64) -> Result<Self, HlcError> {
+        if now_ms > self.millis() {
+            return Ok(Self::new(now_ms, 0));
+        }
+        let next = self.0.checked_add(1).ok_or(HlcError::CounterOverflow)?;
+        Ok(Self(next))
+    }
 }
 
 impl fmt::Display for Hlc {
@@ -37,8 +47,12 @@ impl fmt::Display for Hlc {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HlcError {
+    /// No stamp is left after the last one.
     CounterOverflow,
-    RemoteTooFarAhead { remote_ms: u64, local_ms: u64 },
+    RemoteTooFarAhead {
+        remote_ms: u64,
+        local_ms: u64,
+    },
 }
 
 impl fmt::Display for HlcError {
@@ -72,18 +86,8 @@ impl HlcClock {
 
     /// Timestamp for a local event (or a send).
     pub fn tick(&mut self, now_ms: u64) -> Result<Hlc, HlcError> {
-        let next = if now_ms > self.last.millis() {
-            Hlc::new(now_ms, 0)
-        } else {
-            let c = self
-                .last
-                .counter()
-                .checked_add(1)
-                .ok_or(HlcError::CounterOverflow)?;
-            Hlc::new(self.last.millis(), c)
-        };
-        self.last = next;
-        Ok(next)
+        self.last = self.last.next(now_ms)?;
+        Ok(self.last)
     }
 
     /// Merges a remote timestamp on receive; the result is greater than both inputs.
@@ -94,19 +98,7 @@ impl HlcClock {
                 local_ms: now_ms,
             });
         }
-        let (l, r) = (self.last, remote);
-        let max_ms = now_ms.max(l.millis()).max(r.millis());
-        let counter = if max_ms == l.millis() && max_ms == r.millis() {
-            l.counter().max(r.counter()).checked_add(1)
-        } else if max_ms == l.millis() {
-            l.counter().checked_add(1)
-        } else if max_ms == r.millis() {
-            r.counter().checked_add(1)
-        } else {
-            Some(0)
-        }
-        .ok_or(HlcError::CounterOverflow)?;
-        self.last = Hlc::new(max_ms, counter);
+        self.last = self.last.max(remote).next(now_ms)?;
         Ok(self.last)
     }
 }
@@ -148,6 +140,19 @@ mod tests {
     }
 
     #[test]
+    fn observe_never_goes_back_to_an_older_remote() {
+        let local = Hlc::new(1_000, 3);
+        for (remote, next) in [
+            (Hlc::new(500, 9), Hlc::new(1_000, 4)),
+            (Hlc::new(1_000, 1), Hlc::new(1_000, 4)),
+            (Hlc::new(1_000, 7), Hlc::new(1_000, 8)),
+        ] {
+            let mut c = HlcClock::new(local);
+            assert_eq!(c.observe(remote, 900), Ok(next), "{remote}");
+        }
+    }
+
+    #[test]
     fn rejects_far_future_remote() {
         let mut c = HlcClock::default();
         let remote = Hlc::new(1_000 + MAX_DRIFT_MS + 1, 0);
@@ -158,8 +163,39 @@ mod tests {
     }
 
     #[test]
-    fn counter_overflow_is_reported() {
-        let mut c = HlcClock::new(Hlc::new(1_000, u16::MAX));
+    fn a_full_counter_goes_on_in_the_next_millisecond() {
+        let full = Hlc::new(1_000, u16::MAX);
+        // The wall clock behind the last stamp, at it, and past it.
+        for (now, next) in [(900, 1_001), (1_000, 1_001), (1_001, 1_001), (5_000, 5_000)] {
+            let mut c = HlcClock::new(full);
+            assert_eq!(c.tick(now), Ok(Hlc::new(next, 0)), "{now}");
+            let mut c = HlcClock::new(full);
+            assert_eq!(c.observe(full, now), Ok(Hlc::new(next, 0)), "{now}");
+            let mut c = HlcClock::default();
+            assert_eq!(c.observe(full, now), Ok(Hlc::new(next, 0)), "{now}");
+        }
+    }
+
+    #[test]
+    fn stamps_keep_increasing_past_a_full_counter() {
+        for now in [0, 1_000] {
+            let mut c = HlcClock::new(Hlc::new(1_000, 0));
+            let mut last = c.last();
+            for _ in 0..200_000 {
+                let next = c.tick(now).unwrap();
+                assert!(next > last);
+                last = next;
+            }
+            assert_eq!(last.millis(), 1_003);
+            // Once the wall clock is past them, it counts again.
+            assert_eq!(c.tick(1_003), Ok(Hlc::new(1_003, last.counter() + 1)));
+            assert_eq!(c.tick(1_004), Ok(Hlc::new(1_004, 0)));
+        }
+    }
+
+    #[test]
+    fn the_last_stamp_of_all_has_no_next() {
+        let mut c = HlcClock::new(Hlc::from_u64(u64::MAX));
         assert_eq!(c.tick(1_000), Err(HlcError::CounterOverflow));
     }
 }

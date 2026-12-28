@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use mrk_domain::card::{
     self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
 };
-use mrk_domain::{EntryKind, LegStatus, Posting, validate_balanced, validate_civil_date};
+use mrk_domain::{EntryKind, LegStatus, Posting, Share, validate_balanced, validate_civil_date};
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
@@ -35,6 +35,35 @@ struct CheckedPlan {
     price: Money,
     plan: InstallmentPlan,
     first_due_month: String,
+}
+
+/// A purchase in cuotas ready to write: only [`App::prepare_installment`] makes one.
+pub(crate) struct PreparedPurchase {
+    entry: EntryRow,
+    legs: Vec<PostingRow>,
+    plan: InstallmentPlanRow,
+    installments: Vec<InstallmentRow>,
+    shares: Vec<Share>,
+    vis: Visibility,
+}
+
+impl PreparedPurchase {
+    /// As an import brings it, confirmed by its card's statement or not yet.
+    pub(crate) fn imported(mut self, batch_id: &str, status: crate::api::LegStatus) -> Self {
+        self.entry.import_batch_id = Some(batch_id.to_owned());
+        for leg in self.legs.iter_mut().filter(|l| l.account_id.is_some()) {
+            leg.status = Some(wire(status));
+        }
+        self
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.entry.id
+    }
+
+    pub(crate) fn visibility(&self) -> Visibility {
+        self.vis
+    }
 }
 
 /// The amounts and dates of an installment input, as `tx_create` and the preview share them.
@@ -185,6 +214,35 @@ impl App {
         &mut self,
         input: &InstallmentPurchaseInput,
     ) -> Result<TxDetailDto, ApiError> {
+        let purchase = self.prepare_installment(input)?;
+        self.store.write(|w| {
+            self.write_installment(w, &purchase)?;
+            // Every balance must stay representable (as `ensure_balances`).
+            self.balances().map(|_| ())
+        })?;
+        tracing::debug!(entry = %purchase.entry.id, "installment purchase created");
+        self.installment_detail(&purchase.entry.id)
+    }
+
+    /// Writes a prepared purchase inside a write already open, whose caller checks the balances.
+    pub(crate) fn write_installment(
+        &self,
+        w: &mrk_store::Write<'_>,
+        p: &PreparedPurchase,
+    ) -> Result<(), ApiError> {
+        w.insert_installment_plan(&p.plan, p.vis)?;
+        for i in &p.installments {
+            w.insert_installment(i, p.vis)?;
+        }
+        w.insert_installment_entry(&p.entry, &p.plan.id, &p.legs, p.vis)?;
+        insert_shares(w, &p.entry.id, &p.shares, p.vis)
+    }
+
+    /// Checks a purchase and works out its plan and legs.
+    pub(crate) fn prepare_installment(
+        &self,
+        input: &InstallmentPurchaseInput,
+    ) -> Result<PreparedPurchase, ApiError> {
         let mut f = Fields::default();
         if validate_civil_date(&input.date).is_err() {
             f.add("date", "invalidDate");
@@ -288,6 +346,7 @@ impl App {
             // An installment purchase never pays a recurring occurrence (M4).
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         // In order: the account leg, the price leg, then the interest leg; ids are UUIDv7, so
         // id order tells the price leg from the interest leg (also in the same category).
@@ -309,20 +368,14 @@ impl App {
             })
             .collect();
         let vis = c.card.log_visibility();
-        self.store.write(|w| {
-            w.insert_installment_plan(&plan, vis)?;
-            for i in &installments {
-                w.insert_installment(i, vis)?;
-            }
-            w.insert_installment_entry(&entry, &plan.id, &rows, vis)?;
-            if let Some((_, shares)) = &split {
-                insert_shares(w, &entry.id, shares, vis)?;
-            }
-            // Every balance must stay representable (as `ensure_balances`).
-            self.balances().map(|_| ())
-        })?;
-        tracing::debug!(entry = %entry.id, "installment purchase created");
-        self.installment_detail(&entry.id)
+        Ok(PreparedPurchase {
+            entry,
+            legs: rows,
+            plan,
+            installments,
+            shares: split.map(|(_, shares)| shares).unwrap_or_default(),
+            vis,
+        })
     }
 
     /// An installment purchase as the read-only dialog shows it (DEC-109).

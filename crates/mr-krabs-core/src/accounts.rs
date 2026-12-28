@@ -183,7 +183,12 @@ impl App {
     /// Brings back this account only: a linked USD section archived on its own stays archived.
     /// Its days, links and recurring rules were never removed (X-118).
     pub fn account_unarchive(&mut self, id: String) -> Result<AccountDto, ApiError> {
-        command("account_unarchive", || self.set_archived(&id, false))
+        command("account_unarchive", || {
+            let account = self.set_archived(&id, false)?;
+            // A transfer under review may have been waiting for it.
+            self.rematch_reviews();
+            Ok(account)
+        })
     }
 
     fn set_archived(&mut self, id: &str, archived: bool) -> Result<AccountDto, ApiError> {
@@ -541,6 +546,7 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         deleted: false,
         recurring_rule_id: None,
         recurring_date: None,
+        import_batch_id: None,
     };
     let postings: Vec<PostingRow> = entry
         .postings()

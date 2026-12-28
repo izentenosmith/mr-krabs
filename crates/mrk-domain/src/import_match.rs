@@ -668,7 +668,7 @@ impl Review<'_> {
 
     /// The recorded transaction line `i` merges into: each other's best match (DEC-524).
     fn joined(&self, i: usize, found: &[Found], winners: &Winners<'_>) -> Option<usize> {
-        let e = self.best(found)?;
+        let e = self.best(i, found)?;
         let is_enough = found[0].score >= Some(MERGE_SCORE);
         (is_enough && self.takes(i, What::Recorded(e), winners)).then_some(e)
     }
@@ -676,35 +676,51 @@ impl Review<'_> {
     /// The recorded transaction that is clearly a row's best match, with a higher score than any
     /// other (DEC-524); it may be taken, and then the row can't win it. What has no score can't be
     /// compared, and a list cut short may lack a better one: then the user chooses.
-    fn best(&self, found: &[Found]) -> Option<usize> {
+    fn best(&self, i: usize, found: &[Found]) -> Option<usize> {
         let (first, others) = found.split_first()?;
         let is_clear = others.iter().all(|f| match f.score {
             Some(_) => f.score < first.score,
-            None => self.is_something_else(f, found),
+            None => self.is_something_else(f),
         });
         match first.what {
-            What::Recorded(e) if is_clear && found.len() < MAX_CANDIDATES => Some(e),
+            What::Recorded(e)
+                if is_clear
+                    && found.len() < MAX_CANDIDATES
+                    && !self.may_be_a_converted_one(i, found) =>
+            {
+                Some(e)
+            }
             _ => None,
         }
     }
 
     /// A staged row that the user already said what it is. Leaving it out, or saying that it is
     /// new, doesn't (DEC-532).
-    fn is_something_else(&self, f: &Found, found: &[Found]) -> bool {
+    fn is_something_else(&self, f: &Found) -> bool {
         let What::Staged(s) = f.what else {
             return false;
         };
         match &self.lines[s].held {
             Some(Held::Nothing | Held::Omitted | Held::Undecided) => false,
-            // Converting another match of the line says that it is one more such transfer.
-            Some(Held::Entry(id)) => !found.iter().skip(1).any(|f| match f.what {
-                What::Recorded(e) if f.taken.is_none() => {
-                    self.entries[e].id == *id && !self.entries[e].is_transfer()
-                }
-                _ => false,
-            }),
             _ => f.taken.is_some(),
         }
+    }
+
+    /// Whether another row converts one of the transactions that line `i` fits: that is one more
+    /// transfer of this amount, so the line may be a side of it or of the others (DEC-552). When
+    /// the converted one is its best match, they are its two sides, unless it also fits a recorded
+    /// transfer or it is a savings row that fits another transaction.
+    fn may_be_a_converted_one(&self, i: usize, found: &[Found]) -> bool {
+        let l = self.lines[i];
+        let is_converted = |f: &Found| match f.what {
+            What::Recorded(e) => f.taken.is_none() && self.choices.conversion(e, l).is_some(),
+            _ => false,
+        };
+        let is_free = |f: &Found| matches!(f.what, What::Recorded(_)) && f.taken.is_none();
+        found.iter().skip(1).any(is_converted)
+            || found.first().is_some_and(is_converted)
+                && (self.transfers_of(i, found).next().is_some()
+                    || l.is_savings && found.iter().skip(1).any(is_free))
     }
 
     fn is_held_by(&self, f: &Found, l: &Line) -> bool {

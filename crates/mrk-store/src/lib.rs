@@ -16,6 +16,7 @@ mod change_log;
 mod entries;
 mod fx_rates;
 mod households;
+mod import_commit;
 mod import_match;
 mod import_profiles;
 mod import_review;
@@ -30,6 +31,7 @@ pub use accounts::{AccountLegRow, AccountRow};
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
+pub use import_commit::ImportChangeRow;
 pub use import_match::{EarlierLineRow, LabelRow, StagedLineRow, UsedSideRow};
 pub use import_profiles::{ImportProfileRow, ProfileUseRow};
 pub use import_review::{
@@ -82,6 +84,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0009_import_checks",
         include_str!("../migrations/0009_import_checks.sql"),
+    ),
+    (
+        "0010_import_row_item",
+        include_str!("../migrations/0010_import_row_item.sql"),
     ),
 ];
 
