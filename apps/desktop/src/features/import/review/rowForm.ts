@@ -1,5 +1,6 @@
 import type { ImportCandidateDto, ImportDecision, ImportRowChoice, ImportRowDto, ImportRowPatch } from "@mr-krabs/api-client";
 
+import { WITH_CATEGORY } from "./words";
 
 /** One answer to "Qué hacer". `create` and `installment_known` come once per candidate they name. */
 export interface Answer {
@@ -28,7 +29,6 @@ export interface RowForm {
 export type FormField = keyof RowForm;
 export type Problems = Partial<Record<FormField, string>>;
 
-const NEW: ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
 export const isTaken = (c: ImportCandidateDto) => c.takenByDate !== null || c.isUsedByEarlierImport || c.isUsedByAnotherReview;
 
 const kindsOf = (row: ImportRowDto, ...kinds: ImportCandidateDto["kind"][]) => row.candidates.filter((c) => kinds.includes(c.kind));
@@ -58,7 +58,7 @@ function chosenIn(row: ImportRowDto, answers: Answer[]): Answer["is"] | null {
       return "transfer";
     case "category_missing":
     case "first_due_missing":
-      return answers.find((a) => NEW.includes(a.is))?.is ?? null;
+      return answers.find((a) => WITH_CATEGORY.includes(a.is))?.is ?? null;
     default:
       return null;
   }

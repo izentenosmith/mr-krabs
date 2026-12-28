@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { ImportCandidateDto, ImportRowDto } from "@mr-krabs/api-client";
+import type { ImportCandidateDto, ImportDecision, ImportRowDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
@@ -7,9 +7,9 @@ import type { RuleNames } from "@/features/rules/names";
 import { useCount } from "../useCount";
 
 /** Rows that record a transaction of their own, so they carry a category. */
-const WITH_CATEGORY = ["create", "installment_purchase", "installment_rest"];
+export const WITH_CATEGORY: readonly ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
 /** Nothing will happen with them. */
-const QUIET = ["skip", "installment_known", "in_opening_balance"];
+const QUIET: readonly ImportDecision[] = ["skip", "installment_known", "in_opening_balance"];
 
 export const failed = (row: ImportRowDto) => row.issues.filter((i) => !i.isCorrected);
 export const isQuiet = (row: ImportRowDto) => QUIET.includes(row.decision);
