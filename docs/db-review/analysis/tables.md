@@ -1,5 +1,7 @@
 # mrkrabs (SQLite) — Tables evaluation
 
+> **Historical.** This is the review of 2026-11-22, before M1. Its counts and "today" are from then: see [what is kept current](../README.md).
+
 > Evaluated against dbaudit/tables.md (rubric v1.2).
 > Source: `crates/mrk-store/migrations/0001_init.sql` at commit `f1ff160` (2026-11-19). Engine: SQLite 3 (`STRICT` tables, inferred from syntax).
 > Coverage: 31 of 31 tables deep-read (file is 384 lines, below the triage threshold). Cross-read: `docs/01-requirements.md`, `docs/03-data-model.md`, `docs/04`, `docs/05-sync.md`, `docs/06`, `docs/09-prior-art.md`, `crates/mrk-domain/src/ledger.rs`.

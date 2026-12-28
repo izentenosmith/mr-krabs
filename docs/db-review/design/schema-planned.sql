@@ -1,5 +1,5 @@
--- Mr Krabs · PLANNED schema delta for M4 / M5 / sync (design proposal, not a migration)
--- Runs on top of schema.sql (the 0002 target). Each block becomes its own forward migration in the milestone
+-- Mr Krabs · PLANNED schema: what is still to be built (design proposal, not a migration)
+-- Runs on top of schema.sql (the schema after the latest migration). Each block becomes its own forward migration in the milestone
 -- that builds the feature (docs/07-roadmap.md); the DDL here fixes the shape so 0002 doesn't paint it into a corner.
 -- Engine: SQLite 3.45+. Date: 2026-11-22. Requirements: PR 14 (b660aa1).
 
