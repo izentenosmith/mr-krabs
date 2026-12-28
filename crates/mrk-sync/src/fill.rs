@@ -19,6 +19,8 @@ pub struct Filling {
     is_first: bool,
     /// Bytes besides the groups added and the reach.
     base_bytes: usize,
+    /// Bytes of the catalogue and of the groups beside it.
+    catalogue_bytes: usize,
     /// Bytes of the groups added, with the commas before them.
     group_bytes: usize,
     sent: Vec<Stamp>,
@@ -33,13 +35,25 @@ impl Filling {
     /// The catalogue of `payload` is every household, member, account and category row the peer
     /// lacks something of; its groups, those that can't be applied before or after one of these
     /// rows. `lacks` are the changes in both. They are never cut, so a group's account and category
-    /// are always there. `max_rows` can only lower the cap.
+    /// are always there: over the caps they are `TooLarge`, named by the household. `max_rows` can
+    /// only lower the cap.
     pub fn new(payload: Payload, lacks: &[Stamp], max_rows: usize) -> Result<Self, SyncError> {
         let mut last_sent = Position::default();
         last_sent.raise_to(lacks);
+        let empty = 2 * json_len(&[(); 0])?;
+        let base_bytes = json_len(&payload)? - json_len(&payload.to)?;
+        let base_rows = payload.rows().count();
+        let bytes = base_bytes + json_len(&last_sent)?;
+        if base_rows > MAX_BATCH_ROWS || bytes > MAX_BATCH_BYTES {
+            return Err(SyncError::TooLarge {
+                id: payload.household,
+                bytes: bytes as u64,
+            });
+        }
         Ok(Self {
-            base_bytes: json_len(&payload)? - json_len(&payload.to)?,
-            base_rows: payload.rows().count(),
+            catalogue_bytes: json_len(&payload.catalogue)? + json_len(&payload.groups)? - empty,
+            base_bytes,
+            base_rows,
             payload,
             max_rows,
             group_rows: 0,
@@ -52,7 +66,8 @@ impl Filling {
         })
     }
 
-    /// Adds a group, named `id` in an error; `lacks` are its changes the peer doesn't have.
+    /// Adds a group; `lacks` are its changes the peer doesn't have. An error names it `id`, or the
+    /// household when it is the catalogue that leaves it no room.
     /// `false` when it doesn't fit: the caller tells [`Self::leave`] of it and of all after it.
     pub fn add(&mut self, id: &str, group: Group, lacks: &[Stamp]) -> Result<bool, SyncError> {
         let rows = self.group_rows + group.rows.len();
@@ -65,6 +80,13 @@ impl Filling {
 
         let fits = self.base_rows + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
         if self.is_first && !fits {
+            let fits_alone =
+                rows <= MAX_BATCH_ROWS && bytes - self.catalogue_bytes <= MAX_BATCH_BYTES;
+            let id = if fits_alone {
+                &self.payload.household
+            } else {
+                id
+            };
             return Err(SyncError::TooLarge {
                 id: id.to_owned(),
                 bytes: bytes as u64,
