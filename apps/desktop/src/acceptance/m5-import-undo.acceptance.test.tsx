@@ -1,13 +1,13 @@
 // REQ-515, criteria 32–36 of `.workflow/brief.md` (U1): the undo preview
-// (design-system/mr-krabs/pages/importar.md "Undo preview") and the review's page until U2.
+// (design-system/mr-krabs/pages/importar.md "Undo preview") and a review that is gone.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError, type ImportUndoDto, type ImportUndoPreviewDto, type UndoBlockerDto } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, batch, committed, db, deferred, report, resetImports, step, undone, undoPreview } from "./m5-import-fixtures";
-import { button, dialogGone, focused, open, openImport, press, rowOf, title } from "./m5-import-screen";
+import { api, committed, db, deferred, report, resetImports, step, undone, undoPreview } from "./m5-import-fixtures";
+import { button, dialogGone, focused, open, openImport, press, rowOf } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -238,17 +238,7 @@ describe("C35: when it can't go on", () => {
   });
 });
 
-describe("C36: the review's page until U2", () => {
-  it("shows the title, the file, account and period, and that the rest isn't available yet", async () => {
-    db.batches = [batch("b-9", "cartola-dic.csv")];
-    open("/import/b-9");
-    await title("Revisar importación");
-    const main = screen.getByRole("main");
-    await waitFor(() => expect(main).toHaveTextContent("cartola-dic.csv · Visa Hogar · 1 – 31 dic 2026"));
-    expect(within(main).getByText("Aún no disponible")).toBeInTheDocument();
-    expect(within(main).getByText("Esta función llega en una próxima versión.")).toBeInTheDocument();
-  });
-
+describe("C36: a review that isn't open any more", () => {
   it.each([
     ["one that doesn't exist", () => {}],
     ["one already undone", () => void (db.batches = [undone("b-9", "vieja.csv")])],

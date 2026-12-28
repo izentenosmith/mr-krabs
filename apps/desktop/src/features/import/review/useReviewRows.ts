@@ -1,0 +1,31 @@
+import { useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import type { ImportFilter } from "@mr-krabs/api-client";
+
+import { rowsQuery, type Row } from "./queries";
+
+const NO_ROWS: Row[] = [];
+
+/**
+ * The rows of one filter. Rust pages them, so a review of 20,000 opens with one answer; `need`
+ * asks for the pages up to a place in the list, one at a time.
+ */
+export function useReviewRows(batchId: string, filter: ImportFilter, total: number, enabled: boolean) {
+  const query = useInfiniteQuery({ ...rowsQuery(batchId, filter), enabled });
+  const rows = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [query.data]);
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
+  const [needed, setNeeded] = useState<{ filter: ImportFilter; index: number }>({ filter, index: 0 });
+  const upTo = needed.filter === filter ? needed.index : 0;
+  useEffect(() => {
+    if (upTo >= rows.length && hasNextPage && !isFetching && !isFetchNextPageError) void fetchNextPage();
+  }, [upTo, rows.length, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
+  return {
+    query,
+    rows,
+    /** Rows still on their way: they keep their place in the table. */
+    missing: hasNextPage ? Math.max(1, total - rows.length) : 0,
+    need: (index: number) => {
+      if (index !== upTo) setNeeded({ filter, index });
+    },
+  };
+}

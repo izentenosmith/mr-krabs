@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
@@ -14,14 +15,17 @@ import {
   type ImportUndoDto,
 } from "@mr-krabs/api-client";
 
+import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { undoToast } from "@/lib/undoToast";
 
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { importQuery, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
+import { useCount } from "./useCount";
 
 const IMPORT = "/import";
 const COLUMNS = "/import/columns";
@@ -50,9 +54,14 @@ export interface UndoHandlers {
 }
 
 interface Run {
-  kind: "read" | "stage" | "undo";
+  kind: "read" | "stage" | "undo" | "commit" | "account";
   fileName?: string;
+  /** The open review it is about: only its page shows the progress in place of its rows. */
+  batchId?: string;
 }
+
+/** Why Commit recorded nothing, for the review to say. */
+export type CommitRefusal = { type: "needs_review"; rowIds: string[] } | { type: "failed"; messageKey: string };
 
 interface RunningImport {
   /** An import runs, in this window or another: nothing else may start. */
@@ -61,6 +70,10 @@ interface RunningImport {
   shown: (ImportProgressDto & { fileName?: string }) | null;
   /** The step's name describes every control that waits; `null` when nothing runs. */
   progress: ImportProgressDto | null;
+  /** The review that this window is recording or preparing again. */
+  batchId: string | null;
+  /** The import just recorded, until the user leaves Importar. */
+  committed: string | null;
   /** Why the last file chosen on Importar was refused. */
   refusal: ApiError | null;
   /** `wasOpened`: Asociar columnas already shows it, so Importar doesn't open it again. `wasLeft`: its import still runs. */
@@ -77,7 +90,11 @@ interface RunningImport {
   forgetPdf: () => void;
   /** Refuses with what the page shows; anything else it takes care of itself. */
   stage: (matching: Matching, input: Omit<ImportStageInput, "path">, form: ColumnsForm) => Promise<void>;
-  /** Opens Asociar columnas for a file, new or of an open review (U2). */
+  /** Records a review and goes to Importar. What it answers is for the review's page. */
+  commit: (batch: ImportBatchDto) => Promise<CommitRefusal | null>;
+  /** Prepares a review again with another account; refuses with what the page shows. */
+  setAccount: (batch: ImportBatchDto, accountId: string) => Promise<void>;
+  /** Opens Asociar columnas for a file, new or of an open review (U2). A PDF has no columns. */
   match: (matching: Matching) => void;
   refuse: (error: ApiError) => void;
   cancel: () => void;
@@ -92,8 +109,9 @@ export function useRunningImport() {
   return value;
 }
 
+const FIRST_STEP = { read: "reading", stage: "reading", undo: "undoing", commit: "saving", account: "preparing" } as const;
 const firstStep = (run: Run | null): ImportProgressDto | null =>
-  run && { step: run.kind === "undo" ? "undoing" : "reading", done: 0, total: null, cancellable: run.kind !== "undo" };
+  run && { step: FIRST_STEP[run.kind], done: 0, total: null, cancellable: run.kind === "read" || run.kind === "stage" };
 
 const fileNameOf = (path: string) => path.split("/").at(-1)!;
 
@@ -105,6 +123,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const count = useCount();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const at = useRef(path);
   at.current = path;
@@ -116,6 +135,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [refusal, setRefusal] = useState<ApiError | null>(null);
   const [matching, setMatching] = useState<RunningImport["matching"]>(null);
   const [alreadyOpen, setAlreadyOpen] = useState<(RunningImport["alreadyOpen"] & { wasSeen?: boolean }) | null>(null);
+  const [committed, setCommitted] = useState<string | null>(null);
   const pdf = usePdfStep(path === IMPORT);
   const [undoing, setUndoing] = useState<{ batch: ImportBatchDto; opener: Element | null; handlers: UndoHandlers } | null>(null);
 
@@ -186,6 +206,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     if (path !== IMPORT) hasLeft.current = true;
     setAlreadyOpen((o) => (!o ? o : path === `${IMPORT}/${o.batchId}` ? { ...o, wasSeen: true } : o.wasSeen ? null : o));
     if (path !== IMPORT) setRefusal(null);
+    setCommitted((id) => (path === IMPORT || path === `${IMPORT}/${id}` ? id : null));
   }, [path]);
 
   const openReview = (id: string) => void navigate({ to: "/import/$batchId", params: { batchId: id } });
@@ -292,6 +313,70 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  /** Why it recorded nothing; `null` when it recorded it, or the review is gone. */
+  const refusalOfCommit = async (raw: unknown, id: string): Promise<CommitRefusal | null> => {
+    if (ApiError.from(raw).code === "IMPORT_CANCELLED") {
+      toast(t("import.cancelled"));
+      return null;
+    }
+    try {
+      // Only its answer may have failed: the review says whether it was recorded.
+      const now = await qc.fetchQuery({ ...importQuery(id), staleTime: 0, retry: false });
+      if (now.status === "staged") return { type: "failed", messageKey: "import.review.failed" };
+    } catch (again) {
+      // Nobody knows whether it was: say only that something failed.
+      if (ApiError.from(again).code !== "NOT_FOUND") return { type: "failed", messageKey: answerCopyKey(raw) };
+    }
+    void qc.invalidateQueries();
+    return null;
+  };
+  const commit: RunningImport["commit"] = async (batch) => {
+    const isHere = () => at.current === `${IMPORT}/${batch.id}`;
+    const done = await during({ kind: "commit", fileName: batch.fileName, batchId: batch.id }, async () => {
+      try {
+        const answer = await api.import.commit(batch.id);
+        if (answer.type === "committed") return answer;
+        await qc.fetchQuery({ ...importQuery(batch.id), staleTime: 0, retry: false }).catch(() => {}); // its page says so
+        return answer;
+      } catch (raw) {
+        return refusalOfCommit(raw, batch.id);
+      }
+    });
+    const answer = done?.result;
+    if (!answer) return null;
+    if (answer.type === "committed") {
+      const n = answer.batch.transactionCount;
+      if (isHere()) {
+        setCommitted(batch.id);
+        void navigate({ to: IMPORT });
+      }
+      undoToast(
+        n === 0 ? t("import.review.importedNothing") : t("import.review.imported", { count: n, n: count(n) }),
+        t("import.review.undo"),
+        () => openUndo(answer.batch),
+      );
+      void qc.invalidateQueries(); // balances, transactions, budgets: anything may have changed
+      return null;
+    }
+    if (isHere()) return answer;
+    toast.error(commitRefusalText(t, count, answer));
+    return null;
+  };
+
+  const setAccount: RunningImport["setAccount"] = async (batch, accountId) => {
+    const run: Run = { kind: "account", fileName: batch.fileName, batchId: batch.id };
+    try {
+      const done = await during(run, () => api.import.setAccount({ batchId: batch.id, accountId }));
+      if (!done) return;
+      qc.setQueryData(importQuery(batch.id).queryKey, done.result);
+      void refreshImports(qc);
+    } catch (raw) {
+      if (ApiError.from(raw).code === "IMPORT_CANCELLED") return void toast(t("import.cancelled"));
+      if (at.current === `${IMPORT}/${batch.id}`) throw raw;
+      toast.error(t(answerCopyKey(raw)));
+    }
+  };
+
   const undo = async (input: Parameters<typeof api.import.undo>[0]): Promise<ImportUndoDto | null> => {
     const done = await during({ kind: "undo", fileName: undoing?.batch.fileName }, async () => {
       const answer = await api.import.undo(input);
@@ -316,10 +401,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     [step, done, total, cancellable],
   );
 
+  const openUndo: RunningImport["openUndo"] = (batch, handlers = {}) => setUndoing({ batch, opener: document.activeElement, handlers });
   const value: RunningImport = {
     isRunning: run !== null || said !== null,
     shown: isShown && stable ? { ...stable, fileName } : null,
     progress: stable,
+    batchId: run?.batchId ?? null,
+    committed,
     refusal,
     matching,
     pdfStep: pdf.step,
@@ -330,13 +418,16 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     preparePdf,
     forgetPdf: pdf.forget,
     stage,
+    commit,
+    setAccount,
     match: (next) => {
+      if (next.found.format === "pdf") return;
       setMatching(next);
       void navigate({ to: COLUMNS });
     },
     refuse: setRefusal,
     cancel,
-    openUndo: (batch, handlers = {}) => setUndoing({ batch, opener: document.activeElement, handlers }),
+    openUndo,
   };
 
   const closeUndo = () => {
@@ -344,7 +435,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     setUndoing(null);
     // After the dialog unmounts and after the press that closed it (R11 b).
     setTimeout(() => {
-      if (opener instanceof HTMLElement && opener.isConnected && document.activeElement === document.body) opener.focus();
+      if (document.activeElement !== document.body) return;
+      // A toast's button is gone by then (R11 d).
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
+      else focusPageTitle();
     }, 0);
   };
 
@@ -372,6 +466,14 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     </Context>
   );
 }
+
+/** What a review says when Commit recorded nothing. */
+export const commitRefusalText = (t: TFunction, count: (n: number) => string, refusal: CommitRefusal) =>
+  refusal.type === "failed"
+    ? t(refusal.messageKey as "import.review.failed")
+    : refusal.rowIds.length === 0
+      ? t("import.review.nothingImported")
+      : t("import.review.changed", { count: refusal.rowIds.length, n: count(refusal.rowIds.length) });
 
 /** The element with the running step's name. */
 export const RUNNING_STEP_ID = "running-import-step";

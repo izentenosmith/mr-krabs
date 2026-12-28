@@ -1,0 +1,174 @@
+import type { ImportCandidateDto, ImportDecision, ImportRowChoice, ImportRowPatch } from "@mr-krabs/api-client";
+
+import type { Row } from "./queries";
+
+/** One answer to "Qué hacer". `create` and `installment_known` come once per candidate they name. */
+export interface Answer {
+  key: string;
+  is: Exclude<ImportDecision, "pending">;
+  candidate?: ImportCandidateDto;
+}
+
+export interface RowForm {
+  /** Key of the answer chosen. */
+  answer: string | null;
+  /** Of "Unir" and "Convertir": the recorded transaction. */
+  entryId: string | null;
+  /** Of a transfer: the other side, when it is a row under review. */
+  sideId: string | null;
+  accountId: string;
+  description: string;
+  categoryId: string;
+  memo: string;
+  status: "pending" | "cleared";
+  cashPrice: string;
+  interestCategoryId: string;
+  firstDueMonth: string;
+}
+
+export type FormField = keyof RowForm;
+export type Problems = Partial<Record<FormField, string>>;
+
+const NEW: ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
+export const isTaken = (c: ImportCandidateDto) => c.takenByDate !== null || c.isUsedByEarlierImport || c.isUsedByAnotherReview;
+
+const kindsOf = (row: Row, ...kinds: ImportCandidateDto["kind"][]) => row.candidates.filter((c) => kinds.includes(c.kind));
+export const matchesOf = (row: Row, is: Answer["is"] | undefined) =>
+  is === "merge" ? kindsOf(row, "duplicate", "recorded_transfer") : is === "convert" ? kindsOf(row, "convertible") : [];
+export const sidesOf = (row: Row) => kindsOf(row, "staged_row");
+export const blockedOf = (row: Row) => kindsOf(row, "not_convertible");
+
+/** Rust's options in its order; "Registrar y marcar como pagado" goes before the plain one. */
+export function answersOf(row: Row): Answer[] {
+  return row.options.flatMap((is): Answer[] => {
+    if (is === "pending") return [];
+    const plain = { key: is, is };
+    const named = (kind: ImportCandidateDto["kind"], id: (c: ImportCandidateDto) => string | null) =>
+      kindsOf(row, kind).map((candidate) => ({ key: `${is}:${id(candidate)}`, is, candidate }));
+    if (is === "create") return [...named("recurring", (c) => c.recurringRuleId), plain];
+    if (is === "installment_known") return named("installment", (c) => c.installmentId);
+    return [plain];
+  });
+}
+
+/** What Rust has chosen, also when the row only lacks a field; `null` when the user has to. */
+function chosenIn(row: Row, answers: Answer[]): Answer["is"] | null {
+  if (row.decision !== "pending") return row.decision;
+  switch (row.pendingReason) {
+    case "account_missing":
+      return "transfer";
+    case "category_missing":
+    case "first_due_missing":
+      return answers.find((a) => NEW.includes(a.is))?.is ?? null;
+    default:
+      return null;
+  }
+}
+
+export function formOf(row: Row): RowForm {
+  const answers = answersOf(row);
+  const is = chosenIn(row, answers);
+  const id = is === "create" ? row.recurringRuleId : is === "installment_known" ? row.installmentId : null;
+  const key = id === null ? is : `${is}:${id}`;
+  return {
+    answer: answers.some((a) => a.key === key) ? key : null,
+    entryId: row.matchedEntryId,
+    sideId: row.pairedRowId,
+    accountId: row.transferAccountId ?? "",
+    description: row.description,
+    categoryId: row.categoryId ?? "",
+    memo: row.memo,
+    status: row.status === "pending" ? "pending" : "cleared",
+    cashPrice: row.cashPrice?.display ?? "",
+    interestCategoryId: row.interestCategoryId ?? "",
+    firstDueMonth: row.firstDueMonth ?? "",
+  };
+}
+
+const answerIn = (row: Row, form: RowForm) => answersOf(row).find((a) => a.key === form.answer);
+
+/** The fields the chosen answer shows. */
+export function fieldsOf(row: Row, form: RowForm): FormField[] {
+  const is = answerIn(row, form)?.is;
+  switch (is) {
+    case "create":
+      return ["answer", "description", "categoryId", "memo", "status"];
+    case "merge":
+    case "convert":
+      return ["answer", "entryId"];
+    case "transfer":
+      return ["answer", "sideId", "accountId"];
+    case "installment_purchase":
+    case "installment_rest": {
+      const fields: FormField[] = ["answer", "categoryId", "cashPrice"];
+      if (row.hasInterest) fields.push("interestCategoryId");
+      if (row.needsFirstDueMonth) fields.push("firstDueMonth");
+      return fields;
+    }
+    default:
+      return ["answer"];
+  }
+}
+
+const MISSING = {
+  answer: "import.review.row.pickOption",
+  entryId: "import.review.row.pickCandidate",
+  accountId: "import.review.row.pickAccount",
+  categoryId: "import.review.row.pickCategory",
+  interestCategoryId: "import.review.row.pickCategory",
+  firstDueMonth: "import.review.row.pickFirstDue",
+} as const;
+
+export function missingIn(row: Row, form: RowForm) {
+  const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f] === "";
+  return (Object.keys(MISSING) as (keyof typeof MISSING)[]).filter((f) => fieldsOf(row, form).includes(f) && isEmpty(f)).map((f) => [f, MISSING[f]] as const);
+}
+
+function choiceOf(row: Row, form: RowForm): ImportRowChoice | null {
+  const answer = answerIn(row, form);
+  if (!answer) return null;
+  switch (answer.is) {
+    case "create":
+      return answer.candidate ? { type: "create", recurringRuleId: answer.candidate.recurringRuleId } : { type: "create" };
+    case "merge":
+    case "convert":
+      return { type: answer.is, entryId: form.entryId! };
+    case "transfer":
+      return form.sideId ? { type: "transfer", accountId: form.accountId, rowId: form.sideId } : { type: "transfer", accountId: form.accountId };
+    case "installment_known":
+      return { type: "installment_known", installmentId: answer.candidate!.installmentId! };
+    default:
+      return { type: answer.is };
+  }
+}
+
+/** Only what the user changed: what Rust worked out stays Rust's. */
+export function patchOf(row: Row, form: RowForm): ImportRowPatch {
+  const before = formOf(row);
+  const shown = fieldsOf(row, form);
+  const choice = choiceOf(row, form);
+  const patch: ImportRowPatch = {};
+  if (choice && JSON.stringify(choice) !== JSON.stringify(choiceOf(row, before))) patch.choice = choice;
+  for (const field of ["description", "categoryId", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
+    if (shown.includes(field) && form[field] !== before[field]) patch[field] = form[field];
+  if (shown.includes("status") && form.status !== before.status) patch.status = form.status;
+  return patch;
+}
+
+/** The field each of Rust's refusals is about. */
+export const FIELD_OF: Partial<Record<string, FormField>> = {
+  choice: "answer",
+  "choice.installmentId": "answer",
+  "choice.recurringRuleId": "answer",
+  "choice.entryId": "entryId",
+  "choice.rowId": "sideId",
+  "choice.accountId": "accountId",
+  accountId: "accountId",
+  description: "description",
+  categoryId: "categoryId",
+  memo: "memo",
+  status: "status",
+  cashPrice: "cashPrice",
+  interestCategoryId: "interestCategoryId",
+  firstDueMonth: "firstDueMonth",
+};

@@ -1,49 +1,98 @@
-import { useEffect } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Info } from "lucide-react";
+import { Info, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
-import { ApiError } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportFilter } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
-import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { useRuleData } from "@/features/rules/queries";
+import { GridPage } from "@/components/treegrid/GridRegion";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { isNotImplemented } from "@/lib/api-errors";
 
-import { useRunningImport } from "./ImportProvider";
-import { importQuery } from "./queries";
+import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
+import { importQuery, refreshImports } from "./queries";
 import { RetryArea } from "./RetryArea";
+import type { Batch } from "./review/queries";
+import { Review } from "./review/Review";
 
-/** `/import/{batchId}` until U2 builds the review: what it is about, and that the rest isn't here yet. */
-export function ReviewPage({ batchId }: { batchId: string }) {
+/** `/import/{batchId}`: every row of a file, decided before it is recorded (pages/importar.md "Revisar importación"). */
+export function ReviewPage({ batchId, filter }: { batchId: string; filter?: ImportFilter }) {
   const { t } = useTranslation();
+  const qc = useQueryClient();
   const navigate = useNavigate();
-  const names = usePeriodNames();
-  const { alreadyOpen } = useRunningImport();
-  const { accounts } = useRuleData();
+  const loadingId = useId();
+  const { alreadyOpen, watch, committed } = useRunningImport();
+  const lock = useLockedWhileRunning();
   const review = useQuery(importQuery(batchId));
-  const batch = review.data;
+  const batch = review.data as Batch | undefined;
+  const [isDiscarding, setDiscarding] = useState(false);
+  const [primarySlot, setPrimarySlot] = useState<HTMLElement | null>(null);
+  const menu = useRef<HTMLButtonElement>(null);
+  /** This page ended it, and knows. */
+  const hasEnded = useRef(false);
+  useEffect(watch, [watch]);
+
   // Discarded, committed or undone, here or in another window.
   // The last copy stays after a refused refetch.
   const isGone = (batch && batch.status !== "staged") || (review.isError && ApiError.from(review.error).code === "NOT_FOUND");
+  const isOurs = committed === batchId;
   useEffect(() => {
-    if (!isGone) return;
+    if (!isGone || isOurs || hasEnded.current) return;
     toast.error(t("import.gone"), { id: `import-gone-${batchId}` });
     void navigate({ to: "/import", replace: true });
-  }, [isGone, batchId, navigate, t]);
+  }, [isGone, isOurs, batchId, navigate, t]);
 
-  const summary = batch && [
-    batch.fileName,
-    accounts.find((a) => a.id === batch.accountId)?.name,
-    batch.periodStart && batch.periodEnd && names.range(batch.periodStart, batch.periodEnd),
-  ];
+  const discard = async () => {
+    try {
+      await api.import.discard(batchId);
+    } catch (raw) {
+      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
+    }
+    hasEnded.current = true;
+    setDiscarding(false);
+    void refreshImports(qc);
+    void navigate({ to: "/import", replace: true });
+  };
+
+  const isOpen = batch !== undefined && !isGone;
   return (
-    <section className="flex flex-col gap-4">
-      <header className="flex min-h-11 items-center">
+    <GridPage className="gap-3">
+      <header className="flex min-h-11 shrink-0 items-center gap-2">
         <PageTitle takeLostFocus>{t("import.reviewTitle")}</PageTitle>
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          {isOpen && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button ref={menu} variant="ghost" size="icon" aria-label={t("import.review.more")}>
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  variant="destructive"
+                  aria-disabled={lock.locked || undefined}
+                  aria-describedby={lock["aria-describedby"]}
+                  className="aria-disabled:opacity-50"
+                  onSelect={(e) => (lock.locked ? e.preventDefault() : setDiscarding(true))}
+                >
+                  {t("import.discard.menu")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {!batch && (
+            <Button aria-disabled aria-describedby={loadingId} className="aria-disabled:opacity-50">
+              {t("import.review.commitLoading")}
+            </Button>
+          )}
+          <div ref={setPrimarySlot} className="contents" />
+        </div>
       </header>
       {alreadyOpen?.batchId === batchId && (
         <div role="status" className="text-muted-foreground flex items-start gap-2 text-sm">
@@ -53,20 +102,43 @@ export function ReviewPage({ batchId }: { batchId: string }) {
           </p>
         </div>
       )}
-      {summary && !isGone && (
+      {isOpen && batch.kind === "statement" ? (
+        primarySlot && <Review batch={batch} filter={filter} primarySlot={primarySlot} />
+      ) : (
         <>
-          <p className="text-muted-foreground text-sm break-words">{summary.filter(Boolean).join(" · ")}</p>
-          <NotAvailable className="justify-center rounded-lg border p-8" />
+          {isOpen && <p className="text-muted-foreground text-sm break-words">{batch.fileName}</p>}
+          {/* A workbook's review, until U4. */}
+          {isOpen && <NotAvailable className="justify-center rounded-lg border p-8" />}
+          <div id={loadingId}>
+            {review.isPending && (
+              <p aria-busy className="text-muted-foreground text-sm">
+                {t("shell.loading")}
+              </p>
+            )}
+            <RetryArea isBusy={review.isFetching}>
+              {review.isError &&
+                !batch &&
+                !isGone &&
+                (isNotImplemented(review.error) ? <NotAvailable /> : <LoadError error={review.error} onRetry={() => void review.refetch()} />)}
+            </RetryArea>
+          </div>
         </>
       )}
-      {review.isPending && (
-        <p aria-busy className="text-muted-foreground text-sm">
-          {t("shell.loading")}
-        </p>
+      {isDiscarding && (
+        <ConfirmDialog
+          title={t("import.discard.title")}
+          body={t("import.discard.body")}
+          cancelLabel={t("import.cancel")}
+          submitLabel={t("import.discard.submit")}
+          destructive
+          onCancel={() => setDiscarding(false)}
+          onConfirm={discard}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (!hasEnded.current) menu.current?.focus();
+          }}
+        />
       )}
-      <RetryArea isBusy={review.isFetching}>
-        {review.isError && !isGone && (isNotImplemented(review.error) ? <NotAvailable /> : <LoadError error={review.error} onRetry={() => void review.refetch()} />)}
-      </RetryArea>
-    </section>
+    </GridPage>
   );
 }

@@ -1,0 +1,189 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { api, type CategoryKind, type ImportSides, type UnknownCategoryDto } from "@mr-krabs/api-client";
+
+import { CUT_ROW, CutText } from "@/components/CutText";
+import { SearchSelect } from "@/components/form/SearchSelect";
+import { CreateCategoryDialog } from "@/features/categories/CreateCategoryDialog";
+import { categoryTreeKey } from "@/features/categories/queries";
+import { parentOptions } from "@/features/categories/tree";
+import { LockedButton } from "@/features/recurring/LockedButton";
+import { categoryChoices } from "@/features/rules/names";
+import { useRuleData } from "@/features/rules/queries";
+
+import { QueryNote } from "../QueryNote";
+import { Radios } from "../Radios";
+import { useCount } from "../useCount";
+import { unknownQuery } from "./queries";
+
+const NO_NAMES: UnknownCategoryDto[] = [];
+const sidesOf = (u: UnknownCategoryDto): ImportSides => (u.chargeCount === 0 ? "credits" : u.creditCount === 0 ? "charges" : "both");
+
+/** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
+export function UnknownPanel({
+  batchId,
+  lock,
+  resolve,
+  focusFilters,
+}: {
+  batchId: string;
+  lock: { locked: boolean; "aria-describedby"?: string };
+  /** Every row with this name takes the category; says whether they did. */
+  resolve: (name: string, appliesTo: ImportSides, categoryId: string) => Promise<boolean>;
+  /** Where focus goes once no name is left. */
+  focusFilters: () => void;
+}) {
+  const { t } = useTranslation();
+  const count = useCount();
+  const query = useQuery(unknownQuery(batchId));
+  const names = query.data ?? NO_NAMES;
+  const { categories } = useRuleData();
+  const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
+  const [isOpen, setOpen] = useState(true);
+  const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const control = (name: string, role: "choose" | "create") =>
+    [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
+
+  // The name just resolved goes with its row: the next one takes focus, else the one before.
+  const resolved = useRef<{ name: string; order: string[] } | null>(null);
+  const [isDone, setDone] = useState(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `resolved` says when there is something to do
+  useEffect(() => {
+    const was = resolved.current;
+    if (!was || query.isFetching) return;
+    resolved.current = null;
+    setDone(names.length === 0);
+    const at = was.order.indexOf(was.name);
+    const near = [...was.order.slice(at), ...was.order.slice(0, at).reverse()].find((name) => names.some((u) => u.name === name));
+    // After a closing list or dialog has given its own focus back.
+    setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      if (near !== undefined) control(near, "choose")?.focus();
+      else focusFilters();
+    }, 0);
+  });
+
+  const choose = async (unknown: UnknownCategoryDto, categoryId: string) => {
+    if (lock.locked) return;
+    const next = { name: unknown.name, order: names.map((u) => u.name) };
+    if (await resolve(unknown.name, sidesOf(unknown), categoryId)) resolved.current = next;
+  };
+
+  const rowsOf = (u: UnknownCategoryDto) => {
+    const side = (key: "charges" | "credits" | "rows", n: number) => t(`import.review.unknown.${key}`, { count: n, n: count(n) });
+    return sidesOf(u) === "both"
+      ? t("import.review.unknown.both", { charges: side("charges", u.chargeCount), credits: side("credits", u.creditCount) })
+      : side("rows", u.chargeCount || u.creditCount);
+  };
+  const Chevron = isOpen ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {isDone && names.length === 0 && t("import.review.unknown.done")}
+      </p>
+      {query.isError && !query.data && <QueryNote query={query} id="unknown-names" />}
+      {names.length > 0 && (
+        <section className="flex max-h-44 min-h-[72px] flex-col overflow-hidden rounded-lg border">
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => setOpen(!isOpen)}
+            className="focus-visible:ring-ring/50 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
+          >
+            <Chevron aria-hidden className="size-4 shrink-0" />
+            {t("import.review.unknown.title", { n: count(names.length) })}
+          </button>
+          {isOpen && (
+            <div className="min-h-0 overflow-y-auto px-3 pb-2">
+              {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t("import.review.unknown.notRemembered")}</p>}
+              <ul ref={list} className="flex flex-col gap-1">
+                {names.map((u) => (
+                  <li key={u.name} {...CUT_ROW} className="flex items-center gap-3 p-0.5 text-sm">
+                    <CutText className="min-w-0 flex-1">{u.name}</CutText>
+                    <span className="text-muted-foreground shrink-0 text-xs">{rowsOf(u)}</span>
+                    <div className="w-56 shrink-0">
+                      <SearchSelect
+                        data-choose={u.name}
+                        aria-label={t("import.review.unknown.chooseName", { name: u.name })}
+                        aria-disabled={lock.locked || undefined}
+                        aria-describedby={lock["aria-describedby"]}
+                        value=""
+                        onChange={(id) => void choose(u, id)}
+                        options={choices}
+                        placeholder={t("import.review.unknown.choose")}
+                        searchPlaceholder={t("rules.form.searchCategory")}
+                        emptyText={t("rules.form.noResults")}
+                        className="h-8 aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                      />
+                    </div>
+                    <LockedButton
+                      {...lock}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-create={u.name}
+                      aria-label={t("import.review.unknown.createName", { name: u.name })}
+                      onClick={() => setCreating(u)}
+                    >
+                      {t("import.review.unknown.create")}
+                    </LockedButton>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+      {creating && (
+        <CreateFor
+          unknown={creating}
+          onClose={() => {
+            const { name } = creating;
+            setCreating(null);
+            setTimeout(() => control(name, "create")?.focus(), 0);
+          }}
+          onCreated={(categoryId) => {
+            setCreating(null);
+            void choose(creating, categoryId);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** "Nueva categoría" for a name of the file, with the kind most of its rows have. */
+function CreateFor({ unknown, onClose, onCreated }: { unknown: UnknownCategoryDto; onClose: () => void; onCreated: (id: string) => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const { categories } = useRuleData();
+  const [kind, setKind] = useState<CategoryKind>(unknown.suggestedKind);
+  return (
+    <CreateCategoryDialog
+      kind={kind}
+      kindField={
+        <Radios
+          label={t("categories.form.type")}
+          value={kind}
+          options={[
+            ["expense", t("tx.type.expense")],
+            ["income", t("tx.type.income")],
+          ]}
+          onChange={setKind}
+        />
+      }
+      name={unknown.name}
+      parents={parentOptions(categories, kind)}
+      parentId={null}
+      onOpenChange={(open) => open || onClose()}
+      onSubmit={async (input) => {
+        const made = await api.category.create(input);
+        void qc.invalidateQueries({ queryKey: categoryTreeKey });
+        onCreated(made.id);
+      }}
+    />
+  );
+}

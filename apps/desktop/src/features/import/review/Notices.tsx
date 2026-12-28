@@ -1,0 +1,114 @@
+/// <reference lib="es2021.intl" />
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Check, Info, TriangleAlert } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
+import type { RuleNames } from "@/features/rules/names";
+import { cn } from "@/lib/utils";
+
+import { useCount } from "../useCount";
+import type { Batch } from "./queries";
+
+const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
+
+function Notice({ tone, isBusy, children, action }: { tone: keyof typeof ICONS; isBusy?: boolean; children: ReactNode; action?: ReactNode }) {
+  const Icon = ICONS[tone];
+  return (
+    <p aria-busy={isBusy || undefined} className={cn("flex items-start gap-2 text-sm", tone === "warning" ? "text-warning" : "text-muted-foreground")}>
+      <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span>{children}</span>
+      {action}
+    </p>
+  );
+}
+
+/** What the user should know before importing (pages/importar.md); only the archived account stops them. */
+export function Notices({
+  batch,
+  names,
+  archivedId,
+  isBusy,
+  onSee,
+}: {
+  batch: Batch;
+  names: RuleNames;
+  /** Names the archived account's notice as the reason the primary can't be used. */
+  archivedId: string;
+  /** A row is being changed: the closing balance is about to be another. */
+  isBusy: boolean;
+  onSee: (rowIds: string[]) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const dates = usePeriodNames();
+  const n = useCount();
+  const { closing, checks, warnings } = batch;
+  const wrong = checks?.filter((c) => !c.matches) ?? [];
+  const firstDay = wrong.find((c) => c.kind === "day_balance");
+  return (
+    <>
+      {closing && (
+        <Notice tone={closing.agrees ? "ok" : "warning"} isBusy={isBusy}>
+          {closing.agrees
+            ? t("import.review.closingAgrees", { balance: closing.file.display })
+            : t("import.review.closingDiffers", { file: closing.file.display, app: closing.app.display })}
+        </Notice>
+      )}
+      {checks === null && <Notice tone="warning">{t("import.review.noSums")}</Notice>}
+      {wrong
+        .filter((c) => c.kind !== "day_balance" || c === firstDay)
+        .map((c) => (
+          <Notice key={c.kind} tone="warning">
+            {t("import.review.sumDiffers", {
+              what: t(`import.review.sum.${c.kind}`, { date: c.date ? dates.dayShort(c.date) : "" }),
+              file: c.file.display,
+              read: c.read.display,
+            })}
+          </Notice>
+        ))}
+      {batch.totalsExcludePayments && <Notice tone="info">{t("import.review.noPayments")}</Notice>}
+      {warnings.map((w, i) => {
+        const account = (id: string | undefined) => names.account(id ?? batch.accountId ?? "").name;
+        switch (w.code) {
+          case "workbook_months": {
+            const months = w.months.map((m, at) => (at === 0 ? dates.label(m) : dates.inText(m)));
+            const list = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(months);
+            return (
+              <Notice key={i} tone="warning">
+                {t("import.review.workbookMonths", { count: w.months.length, months: list })}
+              </Notice>
+            );
+          }
+          case "before_opening_balance":
+            return (
+              <Notice
+                key={i}
+                tone="warning"
+                action={
+                  <Button type="button" variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={() => onSee(w.rowIds)}>
+                    {t("import.review.see")}
+                  </Button>
+                }
+              >
+                {t("import.review.beforeOpening", {
+                  count: w.rowCount,
+                  n: n(w.rowCount),
+                  account: account(w.accountIds[0]),
+                  date: w.date ? dates.dayShort(w.date) : "",
+                })}
+              </Notice>
+            );
+          case "account_archived":
+            return (
+              <div key={i} role="alert" id={archivedId}>
+                <Notice tone="warning">{t("import.review.archived", { account: account(w.accountIds[0]) })}</Notice>
+              </div>
+            );
+          default:
+            return null; // a workbook's
+        }
+      })}
+    </>
+  );
+}
