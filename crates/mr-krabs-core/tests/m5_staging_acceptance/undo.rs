@@ -609,8 +609,15 @@ fn c34_two_months_undone_from_the_last_are_both_due() {
         "startDate": "2026-11-05",
         "amount": { "mode": "exact", "amount": clp(400_000) } });
     env.ok("recurring_upsert", json!({ "input": renamed }));
-    for (batch, due) in [(december, "2026-12-05"), (november, "2026-11-05")] {
-        assert_eq!(counts(&env.undo(&batch)), json!([1, 0, 0, 1]), "{due}");
+    // Its payment deleted by hand, November still counts as paid until the undo.
+    let paid = env.row(&november, 2)["matchedEntryId"].clone();
+    env.delete(&paid);
+    for (batch, deleted, due) in [(december, 1, "2026-12-05"), (november, 0, "2026-11-05")] {
+        assert_eq!(
+            counts(&env.undo(&batch)),
+            json!([deleted, 0, 0, 1]),
+            "{due}"
+        );
         assert_eq!(env.item(&item["id"])["nextDate"], due);
     }
 }
