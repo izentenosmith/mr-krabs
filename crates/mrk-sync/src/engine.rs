@@ -1,5 +1,7 @@
 //! The boundary between the sync engine and the network that carries its bytes. Declared only.
 
+use std::fmt;
+
 pub const MAX_BATCH_ROWS: usize = 1_000;
 pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_HELLO_BYTES: usize = 64 * 1024;
@@ -21,17 +23,36 @@ impl PeerId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Batch {
     pub bytes: Vec<u8>,
     pub remaining: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Applied {
     pub receipt: Vec<u8>,
     pub changed: u64,
     pub conflicts: u64,
+}
+
+impl fmt::Debug for Batch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Batch")
+            .field("bytes", &self.bytes.len())
+            .field("remaining", &self.remaining)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Applied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Applied")
+            .field("receipt", &self.receipt.len())
+            .field("changed", &self.changed)
+            .field("conflicts", &self.conflicts)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
