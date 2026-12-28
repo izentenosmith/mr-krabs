@@ -20,6 +20,6 @@
 | [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Accepted (DEC-202, DEC-219) |
 | [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Accepted (M9/DEC-901 to 903, DEC-907, DEC-920, DEC-922; Design/DEC-1014); amended (M9/DEC-925, 2026-12-28) |
 | [0019](0019-own-pdf-reader.md) | Bank PDFs are read by a small reader of our own | Accepted (DEC-548, DEC-549, DEC-550); amended (DEC-559) |
-| [0020](0020-por-cobrar-system-account.md) | What friends owe sits in a system account, "Por cobrar" | Proposed (M3/DEC-201, DEC-210, DEC-211; Design/DEC-1014) |
+| [0020](0020-por-cobrar-system-account.md) | What friends owe sits in a system account, "Por cobrar" | Accepted (M3/DEC-201, DEC-210, DEC-211; Design/DEC-1014, DEC-1022) |
 
 Template: Context → Decision → Consequences.
