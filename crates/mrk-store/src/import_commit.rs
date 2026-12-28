@@ -10,9 +10,9 @@ use crate::{ImportBatchRow, ImportMappingRow, Result, Store, StoreError, Visibil
 #[derive(Clone, PartialEq, Eq)]
 pub struct ImportChangeRow {
     pub unit: i64,
-    pub entity: &'static str,
+    pub entity: String,
     pub entity_id: String,
-    pub field: &'static str,
+    pub field: String,
     pub old_json: String,
     pub new_json: String,
 }

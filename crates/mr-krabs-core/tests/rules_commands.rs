@@ -1941,7 +1941,7 @@ fn c34_enye_and_n_are_the_same_letter_in_a_description() {
 
 #[test]
 fn c30_a_purchase_with_interest_teaches_and_proposes_its_prices_category() {
-    let mut env = Env::new("c30b");
+    let mut env = Env::new("c30-interest");
     let card = id_of(&env.ok(
         "account_create",
         json!({ "input": { "name": "Tarjeta", "kind": "credit_card", "currency": "CLP",

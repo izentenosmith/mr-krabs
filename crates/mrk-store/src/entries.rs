@@ -73,11 +73,11 @@ pub struct ScopeFilter {
     pub owner_member_id: Option<String>,
 }
 
-const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, \
+pub(crate) const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, \
                           e.recurring_rule_id, e.payer_member_id, e.attributed_member_id, \
                           e.recurring_date, e.import_batch_id";
 
-fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
+pub(crate) fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
     Ok(EntryRow {
         id: r.get(0)?,
         entry_date: r.get(1)?,
@@ -106,7 +106,7 @@ pub(crate) fn entries_paying(conn: &rusqlite::Connection, rule_id: &str) -> Resu
     Ok(rows)
 }
 
-const POSTING_COLS: &str = "id, entry_id, leg, account_id, category_id, amount_minor, \
+pub(crate) const POSTING_COLS: &str = "id, entry_id, leg, account_id, category_id, amount_minor, \
                             currency_code, status, deleted";
 
 pub(crate) fn posting_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PostingRow> {
