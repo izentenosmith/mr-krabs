@@ -100,7 +100,6 @@ fn book() -> Book {
             categories: categories(),
             accounts: accounts(),
             postings: Vec::new(),
-            hidden_scope: None,
             budget_lines: Vec::new(),
             plans: Vec::new(),
             shares: Vec::new(),
@@ -120,6 +119,7 @@ impl Book {
                 entry_date: date.into(),
                 opening_balance,
                 leg,
+                hidden_scope: None,
                 amount,
             });
         }
@@ -1113,7 +1113,6 @@ fn empty_data_gives_zeroed_reports() {
         categories: vec![],
         accounts: vec![],
         postings: vec![],
-        hidden_scope: None,
         budget_lines: vec![],
         plans: vec![],
         shares: Vec::new(),

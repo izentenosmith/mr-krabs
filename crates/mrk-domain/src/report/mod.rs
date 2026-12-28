@@ -167,6 +167,8 @@ pub struct ReportPosting {
     /// `journal_entry.kind = 'opening_balance'`: never counted (M1/DEC-4, ADR-0011).
     pub opening_balance: bool,
     pub leg: Leg,
+    /// Of a hidden leg: the scope of the account it is on, a personal one of the entry's payer.
+    pub hidden_scope: Option<Scope>,
     pub amount: Money,
 }
 
@@ -212,9 +214,6 @@ pub struct ReportData {
     pub base: CurrencyCode,
     pub categories: Vec<ReportCategory>,
     pub accounts: Vec<ReportAccount>,
-    /// Whose account every hidden leg is on: it counts as a personal account of theirs. `None`
-    /// when nothing is hidden.
-    pub hidden_scope: Option<Scope>,
     /// The postings of the entries dated in the report's range, plus every posting of the
     /// purchase entry of each plan in `plans` (wherever it is dated).
     pub postings: Vec<ReportPosting>,

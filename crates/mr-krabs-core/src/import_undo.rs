@@ -128,8 +128,16 @@ impl App {
             .collect();
         let shares = self.store.entry_shares_of(&created_ids)?;
         let settled = self.store.currencies_of_kind_since(SETTLEMENT, stamp)?;
-        // Only what the undo has to write can stop it.
-        let to_change = restored.iter().filter_map(|tx| changed.get(&tx.entry.id));
+        // Only what the undo has to write can stop it, or what it can't write because the leg
+        // the import changed is hidden now.
+        let units: HashSet<&str> = changes.iter().map(|c| c.entity_id.as_str()).collect();
+        let to_change = changed.values().filter(|tx| {
+            restored.iter().any(|r| r.id() == tx.id())
+                || tx
+                    .legs
+                    .iter()
+                    .any(|l| l.leg == "hidden" && units.contains(l.id.as_str()))
+        });
         let mut preview = ImportUndoPreviewDto {
             batch_id: batch.id,
             token: String::new(),

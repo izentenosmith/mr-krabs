@@ -87,6 +87,8 @@ pub(crate) struct Categorized {
     pub(crate) category_leg: PostingRow,
     /// Any of its parts is, which locks it whole (as `tx_update` does).
     is_reconciled: bool,
+    /// Part of it is on an account this Mac doesn't have.
+    has_hidden_part: bool,
     vis: Visibility,
 }
 
@@ -295,6 +297,7 @@ impl App {
             };
             categorized.push(Categorized {
                 is_reconciled: legs.iter().any(|p| p.status.as_deref() == Some(RECONCILED)),
+                has_hidden_part: legs.iter().any(|p| p.leg == "hidden"),
                 vis: legs
                     .iter()
                     .filter_map(|p| accounts.get(p.account_id.as_deref()?))
@@ -318,6 +321,10 @@ impl App {
 
         let mut changes = Changes::default();
         for tx in self.categorized(&self.accounts_by_id()?)? {
+            // Its status is the other Mac's to change (REQ-705).
+            if tx.has_hidden_part {
+                continue;
+            }
             let decision = set.decide(&entry_movement(&tx.entry, &tx.account_leg)?);
             let before = tx.category_leg.category_id.as_deref();
             let status = tx.account_leg.status.as_deref().unwrap_or_default();

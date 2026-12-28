@@ -440,6 +440,8 @@ impl App {
             hidden_account_member_id: hidden_member(&card, self.hidden_owner()?.as_deref()),
             is_counter_account_hidden: false,
             hidden_counter_account_member_id: None,
+            // A purchase in cuotas is never shared with a friend.
+            is_receivable_hidden: false,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),

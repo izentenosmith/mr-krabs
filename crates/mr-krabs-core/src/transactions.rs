@@ -231,15 +231,15 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
-            // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
-            if matches!(input, NewTxInput::InstallmentPurchase(_)) {
-                return Err(installment_not_editable());
-            }
             let (entry, stored) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
             ensure_no_hidden(&stored)?;
+            // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
+            if matches!(input, NewTxInput::InstallmentPurchase(_)) {
+                return Err(installment_not_editable());
+            }
             // A shared expense's receivable leg folds back into its category leg: the entry
             // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
             let (legs, receivable_leg) = self.fold(&stored)?;
@@ -1145,9 +1145,10 @@ impl App {
                 hidden_account_member_id: None,
                 is_counter_account_hidden: false,
                 hidden_counter_account_member_id: None,
+                is_receivable_hidden: false,
             });
         }
-        let legs = self.folded(&legs)?;
+        let (legs, receivable) = self.fold(&legs)?;
         let (account, counter) = roles(&legs).map_err(internal)?;
         let kind = self.kind_of(&entry, &legs)?;
         let recurring_rule_id = self.live_link(&entry)?;
@@ -1195,6 +1196,7 @@ impl App {
             hidden_account_member_id: hidden_member(account, owner.as_deref()),
             is_counter_account_hidden: is_hidden(counter),
             hidden_counter_account_member_id: hidden_member(counter, owner.as_deref()),
+            is_receivable_hidden: receivable.as_ref().is_some_and(is_hidden),
         })
     }
 

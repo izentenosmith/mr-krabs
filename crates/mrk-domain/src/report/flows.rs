@@ -238,7 +238,7 @@ pub(crate) fn flows<'a>(
             out.converted.extend(foreign_legs(foreign));
             continue;
         }
-        let known = account_legs(legs, &accounts, data.hidden_scope.as_ref());
+        let known = account_legs(legs, &accounts);
         let entry_shares = shares
             .get(legs[0].entry_id.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -284,18 +284,16 @@ pub(crate) fn flows<'a>(
     Ok(out)
 }
 
-/// An entry's account legs on known accounts, in posting order; a hidden one is in
-/// `hidden_scope`.
+/// An entry's account legs on known accounts, in posting order; a hidden one says its scope.
 pub(crate) fn account_legs<'a>(
-    legs: &[&ReportPosting],
+    legs: &[&'a ReportPosting],
     accounts: &BTreeMap<&str, &'a ReportAccount>,
-    hidden_scope: Option<&'a Scope>,
 ) -> Vec<AccountLeg<'a>> {
     legs.iter()
         .filter_map(|p| {
             let scope = match &p.leg {
                 Leg::Account(id) => &accounts.get(id.as_str())?.scope,
-                Leg::Hidden => hidden_scope?,
+                Leg::Hidden => p.hidden_scope.as_ref()?,
                 Leg::Category(_) | Leg::FxTrading => return None,
             };
             Some(AccountLeg {

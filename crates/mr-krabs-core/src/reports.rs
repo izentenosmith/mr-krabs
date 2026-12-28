@@ -348,7 +348,6 @@ impl App {
             base,
             categories: live_categories(&self.store.category_rows()?)?,
             accounts,
-            hidden_scope: self.hidden_owner()?.map(|owner| Scope::Personal { owner }),
             postings,
             budget_lines,
             shares,
@@ -417,6 +416,14 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
         entry_id: p.posting.entry_id.clone(),
         entry_date: p.entry_date.clone(),
         opening_balance: p.entry_kind == OPENING_BALANCE,
+        // Only shared entries come with a hidden leg, and "Por cobrar" is the payer's too.
+        hidden_scope: match leg.leg {
+            Leg::Hidden => p
+                .payer_member_id
+                .clone()
+                .map(|owner| Scope::Personal { owner }),
+            _ => None,
+        },
         leg: leg.leg,
         amount: leg.amount,
     })

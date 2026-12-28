@@ -1111,6 +1111,11 @@ pub struct TxDetailDto {
     pub is_counter_account_hidden: bool,
     #[specta(optional)]
     pub hidden_counter_account_member_id: Option<String>,
+    /// Whether the friends' part of a shared expense is on a "Por cobrar" this Mac doesn't have,
+    /// `payerMemberId`'s: the entry is then changed with `tx_edit_details` also when `accountId`
+    /// is here. Always sent; optional in TS as above.
+    #[specta(optional)]
+    pub is_receivable_hidden: bool,
 }
 
 /// `tx_edit_details` (REQ-705): all that can be changed of an entry whose account is hidden.
@@ -2446,6 +2451,7 @@ mod tests {
             hidden_account_member_id: None,
             is_counter_account_hidden: false,
             hidden_counter_account_member_id: None,
+            is_receivable_hidden: false,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2476,7 +2482,8 @@ mod tests {
           "isAccountHidden": false,
           "hiddenAccountMemberId": null,
           "isCounterAccountHidden": false,
-          "hiddenCounterAccountMemberId": null
+          "hiddenCounterAccountMemberId": null,
+          "isReceivableHidden": false
         }
         "#);
     }
@@ -3495,6 +3502,7 @@ mod tests {
             hidden_account_member_id: None,
             is_counter_account_hidden: false,
             hidden_counter_account_member_id: None,
+            is_receivable_hidden: false,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],

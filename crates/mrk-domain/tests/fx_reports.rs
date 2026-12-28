@@ -57,7 +57,6 @@ fn data(rate_cents: u32) -> ReportData {
             },
         ],
         postings: Vec::new(),
-        hidden_scope: None,
         budget_lines: Vec::new(),
         plans: Vec::new(),
         shares: Vec::new(),
@@ -78,6 +77,7 @@ fn posting(entry: &str, date: &str, leg: Leg, amount: Money) -> ReportPosting {
         entry_date: date.into(),
         opening_balance: false,
         leg,
+        hidden_scope: None,
         amount,
     }
 }

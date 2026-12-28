@@ -339,7 +339,21 @@ impl Home {
     /// expense, a settlement or a reimbursement becomes a hidden part, and nothing else of
     /// those accounts is there.
     fn hidden(&self) -> Mac {
-        let ids: Vec<String> = self.hidden_ids().iter().map(|a| format!("'{a}'")).collect();
+        self.without(&self.hidden_ids())
+    }
+
+    /// The partner's Mac when the payer shares their accounts but not "Por cobrar", which never is.
+    fn hidden_receivable(&self) -> Mac {
+        let own = [&self.mine, &self.dollars, &self.card];
+        let mut ids = self.hidden_ids();
+        ids.retain(|id| !own.contains(&id));
+        assert_eq!(ids.len(), 1);
+        self.without(&ids)
+    }
+
+    /// The partner's Mac without the accounts `ids`.
+    fn without(&self, ids: &BTreeSet<String>) -> Mac {
+        let ids: Vec<String> = ids.iter().map(|a| format!("'{a}'")).collect();
         let ids = ids.join(",");
         self.copy(|raw| {
             raw.connection()
@@ -412,6 +426,13 @@ impl Home {
             if is_row {
                 out["counterAccountName"] = Value::Null;
             }
+        }
+        if !is_row {
+            // The payer's "Por cobrar" is hidden whatever they paid with.
+            let shares = tx["split"]["shares"].as_array();
+            let has_friend =
+                shares.is_some_and(|s| s.iter().any(|s| s["participantId"].is_string()));
+            out["isReceivableHidden"] = json!(has_friend && tx["payerMemberId"] == self.me);
         }
         out
     }
@@ -576,6 +597,27 @@ fn budget_calendar_spending_and_cash_flow_equal_the_full_copy_in_every_view() {
     let (mut full, mut partner) = (home.full(), home.hidden());
     // The figures are there to compare: 5.000 + 6.666 + 3.500 of food, and the dollars.
     assert!(full.november(&food()) > 15_000);
+    for ((name, wanted), (_, got)) in full.reports().into_iter().zip(partner.reports()) {
+        assert_eq!(got, wanted, "{name}");
+    }
+}
+
+#[test]
+fn an_expense_i_paid_from_an_account_only_the_other_mac_has_gives_the_same_reports() {
+    let mut home = Home::new("payer");
+    // US$10,10 are 9.595 pesos, shared in equal cents: the payer takes the odd peso.
+    let usd = json!({ "amount": "10,10", "currency": "USD" });
+    let (theirs, split) = (home.theirs.clone(), home.split(false));
+    let input = json!({ "name": "Mía en dólares", "kind": "checking", "currency": "USD",
+                        "scope": "personal", "ownerMemberId": home.partner });
+    let dollars = text(&home.payer.ok("account_create", json!({ "input": input }))["id"]);
+    home.payer
+        .create(expense(&dollars, usd, "2026-11-12", "Libro", split.clone()));
+    home.payer
+        .create(expense(&theirs, clp("7.001"), "2026-11-13", "Feria", split));
+    let mut full = home.full();
+    let mut partner = home.without(&BTreeSet::from([dollars, theirs]));
+    assert_eq!(full.november(&food()), 4_798 + 3_501);
     for ((name, wanted), (_, got)) in full.reports().into_iter().zip(partner.reports()) {
         assert_eq!(got, wanted, "{name}");
     }
@@ -913,6 +955,35 @@ fn the_partner_saves_date_description_notes_and_category_and_nothing_else_change
 }
 
 #[test]
+fn an_expense_whose_friends_part_alone_is_hidden_is_edited_as_one_with_a_hidden_account() {
+    let mut home = Home::new("receivable");
+    let entry = home.shared("30.000", "2026-11-11", true);
+    let (mine, split) = (home.mine.clone(), home.split(true));
+    let mut full = home.full();
+    let mut partner = home.hidden_receivable();
+    assert_eq!(full.get(&entry)["isReceivableHidden"], false);
+    let mut wanted = full.get(&entry);
+    wanted["isReceivableHidden"] = json!(true);
+    // Its account is here, and only the friends' part is not.
+    assert_eq!(partner.get(&entry), wanted);
+    assert_eq!(wanted["accountId"], mine);
+    assert_eq!(partner.row(&entry), full.row(&entry));
+
+    let money = money_side(&partner);
+    let mut input = partner.details(&entry);
+    input["description"] = json!("Feria");
+    input["categoryId"] = json!(fuel());
+    let answer = partner.edit(&input);
+    wanted["description"] = json!("Feria");
+    wanted["categoryId"] = json!(fuel());
+    assert_eq!(answer, wanted);
+    assert_eq!(money_side(&partner), money);
+    let same = expense(&mine, clp("30.000"), "2026-11-11", "Otra", split);
+    partner.conflict("tx_update", json!({ "id": entry, "input": same }));
+    partner.conflict("tx_delete", json!({ "id": entry }));
+}
+
+#[test]
 fn edit_details_refuses_a_bad_date_text_or_category_as_tx_update_does() {
     let mut home = Home::new("edit-invalid");
     let entry = home.shared("20.000", "2026-11-11", false);
@@ -1014,7 +1085,11 @@ fn tx_update_of_an_entry_with_a_hidden_part_is_always_a_conflict() {
     unshared["split"] = Value::Null;
     let transfer = json!({ "type": "transfer", "fromAccountId": theirs,
         "toAccountId": home.joint, "amount": clp("20.000"), "date": "2026-11-11" });
+    let cuotas = json!({ "type": "installment_purchase", "accountId": home.their_card,
+        "categoryId": food(), "price": clp("20.000"), "installments": 2,
+        "date": "2026-11-11", "description": "Supermercado" });
     for input in [
+        cuotas,
         same(&theirs),
         same(""),
         same(&mine),
@@ -1068,6 +1143,20 @@ fn only_a_settlement_with_a_visible_side_is_deleted() {
 }
 
 #[test]
+fn a_settlement_from_a_private_account_with_its_other_side_hidden_is_deleted_for_both() {
+    let mut home = Home::new("private-side");
+    let (mine, theirs) = (home.mine.clone(), home.theirs.clone());
+    let paid = home.settlement(&theirs, &mine, "4.000", "2026-11-20");
+    let mut partner = home.hidden();
+    partner.sql(&format!(
+        "UPDATE account SET visibility = 'private' WHERE id = '{theirs}'"
+    ));
+    partner.delete(&paid);
+    let logged = partner.lines("SELECT DISTINCT visibility FROM change_log");
+    assert_eq!(logged, ["household"]);
+}
+
+#[test]
 fn a_deleted_entry_with_a_hidden_part_is_not_restored() {
     let mut home = Home::new("restore");
     let entry = home.shared("20.000", "2026-11-11", false);
@@ -1076,10 +1165,16 @@ fn a_deleted_entry_with_a_hidden_part_is_not_restored() {
     let settlement = home.settlement(&theirs, &mine, "4.000", "2026-11-20");
     let own = expense(&theirs, clp("5.000"), "2026-11-11", "Feria", Value::Null);
     let own = home.payer.create(own);
+    let cuotas = home.cuotas();
+    let shared = home.shared("12.000", "2026-11-12", true);
+    let paid = home.reimbursement(&shared);
+    for id in [&cuotas, &paid] {
+        home.payer.delete(id);
+    }
     let mut partner = home.hidden();
     partner.delete(&settlement);
     partner.delete(&own);
-    for id in [&entry, &settlement] {
+    for id in [&entry, &settlement, &cuotas, &paid] {
         partner.conflict("tx_restore", json!({ "id": id }));
     }
     partner.ok("tx_restore", json!({ "id": own }));
@@ -1227,6 +1322,32 @@ fn an_import_whose_entry_has_a_hidden_part_now_is_not_undone() {
 }
 
 #[test]
+fn an_import_that_confirmed_a_leg_hidden_now_is_not_undone() {
+    let mut home = Home::new("undo-changed");
+    let (mine, theirs) = (home.mine.clone(), home.theirs.clone());
+    let entry = home.settlement(&mine, &theirs, "10.000", "2026-11-20");
+    let mut partner = home.full();
+    partner.sql("UPDATE posting SET status = 'pending' WHERE leg = 'account'");
+    let batch = partner.stage(&mine, "Fecha;Detalle;Monto\n20/11/2026;CARGO;-10.000\n");
+    let choice = json!({ "type": "merge", "entryId": entry });
+    partner.commit(&batch, json!({ "choice": choice }));
+    let preview = partner.ok("import_undo_preview", json!({ "id": batch["id"] }));
+    assert_eq!(preview["blockers"], json!([]));
+    partner.sql(&format!(
+        "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL
+             WHERE account_id = '{mine}'"
+    ));
+    let preview = partner.ok("import_undo_preview", json!({ "id": batch["id"] }));
+    let reasons: Vec<Value> = array(&preview["blockers"])
+        .iter()
+        .map(|b| json!([b["entryId"], b["reason"]]))
+        .collect();
+    assert_eq!(reasons, [json!([entry, "account_hidden"])]);
+    let undo = json!({ "input": { "batchId": batch["id"], "token": preview["token"] } });
+    partner.conflict("import_undo", undo);
+}
+
+#[test]
 fn a_rule_from_a_hidden_expense_starts_on_this_mac_and_none_lists_it() {
     let mut home = Home::new("rules");
     let entry = home.shared("20.000", "2026-11-11", false);
@@ -1256,6 +1377,26 @@ fn a_rule_from_a_hidden_expense_starts_on_this_mac_and_none_lists_it() {
         .map(|r| r["entryId"].clone())
         .collect();
     assert_eq!(listed, [json!(common)]);
+}
+
+#[test]
+fn a_rule_leaves_out_an_expense_whose_friends_part_alone_is_hidden() {
+    let mut home = Home::new("rules-receivable");
+    home.shared("30.000", "2026-11-11", true);
+    let (theirs, split) = (home.theirs.clone(), home.split(false));
+    let own = expense(&theirs, clp("8.000"), "2026-11-12", "Supermercado", split);
+    let own = home.payer.create(own);
+    let mut partner = home.hidden_receivable();
+    let rule = json!({ "name": "Super", "isEnabled": true, "scope": "household",
+        "conditions": [{ "type": "description", "op": "contains", "text": "supermercado" }],
+        "actions": [{ "type": "status", "status": "pending" }] });
+    let rule = partner.ok("rule_save", json!({ "input": rule }))["rule"]["id"].clone();
+    let preview = partner.ok("rule_apply_preview", json!({ "input": { "ruleId": rule } }));
+    let listed: Vec<Value> = array(&preview["rows"])
+        .iter()
+        .map(|r| r["entryId"].clone())
+        .collect();
+    assert_eq!(listed, [json!(own)]);
 }
 
 #[test]
