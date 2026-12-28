@@ -8,6 +8,7 @@ use mrk_domain::rules::{Movement, proposal_texts};
 use mrk_money::Money;
 use mrk_store::{AccountRow, EntryRow, PostingRow, Visibility};
 
+use crate::FieldReason;
 use crate::api::{
     CategoryChangeDto, MemoChangeDto, RuleApplyDto, RuleApplyInput, RuleApplyPreviewDto,
     RuleApplyPreviewInput, RuleApplyRowDto, RuleProposalDto, RuleProposeInput, RuleStatus,
@@ -72,7 +73,7 @@ impl Token {
                 field_error(
                     ErrorCode::Validation,
                     "token",
-                    "invalid",
+                    FieldReason::Invalid,
                     "not the token of a preview of this rule",
                 )
             })

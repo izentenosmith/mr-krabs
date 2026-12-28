@@ -12,6 +12,7 @@ use mrk_domain::{
 use mrk_money::Money;
 use mrk_store::{AccountRow, EntryRow, EntryShareRow, ParticipantRow, PostingRow};
 
+use crate::FieldReason;
 use crate::api::{
     NewTxInput, OpenShareDto, ReceivableDto, ReimbursementInput, SettleBalanceDto, SettleUpDto,
     SettleUpEntryDto, SettleUpEntryKind, SettlementInput, TransferInput, TxDetailDto,
@@ -150,12 +151,12 @@ impl App {
         command("reimbursement_create", || {
             let mut f = Fields::default();
             if validate_civil_date(&input.date).is_err() {
-                f.add("date", "invalidDate");
+                f.add("date", FieldReason::InvalidDate);
             }
             let description =
                 f.optional("description", input.description.as_deref(), DESCRIPTION_MAX);
             if input.share_ids.is_empty() {
-                f.add("shareIds", "required");
+                f.add("shareIds", FieldReason::Required);
             }
             f.finish()?;
             let chosen = self.open_shares(&input.participant_id, &input.share_ids)?;
@@ -226,7 +227,10 @@ impl App {
     ) -> Result<Vec<EntryShareRow>, ApiError> {
         let mut seen = BTreeSet::new();
         if !share_ids.iter().all(|s| seen.insert(s.as_str())) {
-            return Err(shares_error("duplicate", "a share is listed twice"));
+            return Err(shares_error(
+                FieldReason::Duplicate,
+                "a share is listed twice",
+            ));
         }
         if !self
             .store
@@ -237,7 +241,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::NotFound,
                 "participantId",
-                "notFound",
+                FieldReason::NotFound,
                 "no such participant",
             ));
         }
@@ -259,7 +263,12 @@ impl App {
                     }
                     chosen.push(s);
                 }
-                _ => return Err(shares_error("invalid", "not a share of this participant")),
+                _ => {
+                    return Err(shares_error(
+                        FieldReason::Invalid,
+                        "not a share of this participant",
+                    ));
+                }
             }
         }
         Ok(chosen)
@@ -285,7 +294,7 @@ impl App {
                 && a.id != account.id
             {
                 return Err(shares_error(
-                    "mixed",
+                    FieldReason::Mixed,
                     "the shares sit in two receivable accounts",
                 ));
             }
@@ -316,7 +325,7 @@ impl App {
                 field_error(
                     ErrorCode::Validation,
                     "toAccountId",
-                    "notAllowed",
+                    FieldReason::NotAllowed,
                     "a reimbursement goes to a live personal account of the receivable's owner \
                      in its currency",
                 )
@@ -626,12 +635,12 @@ fn settlement_error(e: ShareError, from: &AccountRow) -> ApiError {
     let from_personal = matches!(paying_scope(from), Scope::Personal { .. });
     let target = match &e {
         ShareError::SettlementNotPersonal if !from_personal => {
-            Some(("fromAccountId", "notPersonal"))
+            Some(("fromAccountId", FieldReason::NotPersonal))
         }
-        ShareError::SettlementNotPersonal => Some(("toAccountId", "notPersonal")),
-        ShareError::SettlementSameMember => Some(("toAccountId", "sameMember")),
-        ShareError::CurrencyMismatch => Some(("toAccountId", "currencyMismatch")),
-        ShareError::NotPositive => Some(("amount", "invalidAmount")),
+        ShareError::SettlementNotPersonal => Some(("toAccountId", FieldReason::NotPersonal)),
+        ShareError::SettlementSameMember => Some(("toAccountId", FieldReason::SameMember)),
+        ShareError::CurrencyMismatch => Some(("toAccountId", FieldReason::CurrencyMismatch)),
+        ShareError::NotPositive => Some(("amount", FieldReason::InvalidAmount)),
         _ => None,
     };
     match target {
@@ -641,6 +650,6 @@ fn settlement_error(e: ShareError, from: &AccountRow) -> ApiError {
 }
 
 /// `VALIDATION` on `shareIds` with `errors.field.<reason>`; no amount or name in the message.
-fn shares_error(reason: &str, message: &str) -> ApiError {
+fn shares_error(reason: FieldReason, message: &str) -> ApiError {
     field_error(ErrorCode::Validation, "shareIds", reason, message)
 }

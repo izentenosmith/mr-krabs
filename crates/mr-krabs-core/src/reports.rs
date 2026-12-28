@@ -15,6 +15,7 @@ use mrk_domain::{
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::{DatedPosting, EntryShareRow, InstallmentRow};
 
+use crate::FieldReason;
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
     BreakdownDto, BreakdownRowDto, BudgetMatrixDto, BudgetMatrixQuery, BudgetMatrixRowDto,
@@ -387,7 +388,8 @@ impl App {
 /// A `YYYY-MM` input; anything else (or a year outside 1970–9999) is `errors.field.invalid`
 /// on `field`.
 fn month(field: &str, text: &str) -> Result<Month, ApiError> {
-    Month::parse(text).map_err(|e| field_error(ErrorCode::Validation, field, "invalid", e))
+    Month::parse(text)
+        .map_err(|e| field_error(ErrorCode::Validation, field, FieldReason::Invalid, e))
 }
 
 /// `from..=to` as months; `to` before `from` is `errors.field.outOfRange` on `to`.
@@ -398,7 +400,7 @@ fn month_range(from: &str, to: &str) -> Result<(Month, Month), ApiError> {
         return Err(field_error(
             ErrorCode::Validation,
             "to",
-            "outOfRange",
+            FieldReason::OutOfRange,
             format!("the range ends ({to}) before it starts ({from})"),
         ));
     }

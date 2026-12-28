@@ -10,6 +10,7 @@ use mrk_store::{PostingRow, StoreError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::FieldReason;
 use crate::{ApiError, ErrorCode};
 
 impl From<StoreError> for ApiError {
@@ -60,21 +61,21 @@ pub(crate) fn domain_error(e: DomainError) -> ApiError {
 pub(crate) struct Fields(Option<ApiError>);
 
 impl Fields {
-    pub(crate) fn add(&mut self, field: &str, reason: &str) {
+    pub(crate) fn add(&mut self, field: &str, reason: FieldReason) {
         let e = self
             .0
             .take()
             .unwrap_or_else(|| ApiError::new(ErrorCode::Validation, "invalid input"));
-        self.0 = Some(e.with_field(field, format!("errors.field.{reason}")));
+        self.0 = Some(e.with_field(field, reason));
     }
 
     /// A required name: trimmed, non-empty, at most `max` characters.
     pub(crate) fn name(&mut self, field: &str, value: &str, max: usize) -> String {
         let v = value.trim();
         if v.is_empty() {
-            self.add(field, "required");
+            self.add(field, FieldReason::Required);
         } else if v.chars().count() > max {
-            self.add(field, "tooLong");
+            self.add(field, FieldReason::TooLong);
         }
         v.to_owned()
     }
@@ -88,7 +89,7 @@ impl Fields {
     ) -> Option<String> {
         let v = value.map(str::trim).filter(|v| !v.is_empty())?;
         if v.chars().count() > max {
-            self.add(field, "tooLong");
+            self.add(field, FieldReason::TooLong);
         }
         Some(v.to_owned())
     }
@@ -97,7 +98,7 @@ impl Fields {
     pub(crate) fn currency(&mut self, field: &str, code: &str) -> Option<Currency> {
         let c = Currency::built_in(code);
         if c.is_none() {
-            self.add(field, "unsupportedCurrency");
+            self.add(field, FieldReason::UnsupportedCurrency);
         }
         c
     }
@@ -118,23 +119,28 @@ pub(crate) fn parse_amount(field: &str, text: &str, currency: Currency) -> Resul
                 MoneyError::InvalidAmount(_) => "invalid amount".to_owned(),
                 other => other.to_string(),
             };
-            field_error(ErrorCode::Validation, field, "invalidAmount", message)
+            field_error(
+                ErrorCode::Validation,
+                field,
+                FieldReason::InvalidAmount,
+                message,
+            )
         })
 }
 
 pub(crate) fn field_error(
     code: ErrorCode,
     field: &str,
-    reason: &str,
+    reason: FieldReason,
     message: impl std::fmt::Display,
 ) -> ApiError {
-    ApiError::new(code, message.to_string()).with_field(field, format!("errors.field.{reason}"))
+    ApiError::new(code, message.to_string()).with_field(field, reason)
 }
 
 /// Says which field named what isn't there; any other error stays as it is.
 pub(crate) fn not_found_on(field: &'static str) -> impl Fn(ApiError) -> ApiError {
     move |e| match e.code {
-        ErrorCode::NotFound => e.with_field(field, "errors.field.notFound"),
+        ErrorCode::NotFound => e.with_field(field, FieldReason::NotFound),
         _ => e,
     }
 }

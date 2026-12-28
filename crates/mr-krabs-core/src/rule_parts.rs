@@ -7,6 +7,7 @@ use mrk_money::Money;
 use mrk_store::{RuleActionRow, RuleConditionRow};
 
 use crate::ApiError;
+use crate::FieldReason;
 use crate::api::{
     MoneyDto, MoneyInput, RuleActionInput, RuleConditionDto, RuleConditionInput, RuleTextOp,
 };
@@ -139,9 +140,9 @@ pub(crate) fn condition_rows(
                     continue;
                 };
                 if from.currency != to.currency {
-                    f.add(&to_field, "currencyMismatch");
+                    f.add(&to_field, FieldReason::CurrencyMismatch);
                 } else if from.minor > to.minor {
-                    f.add(&from_field, "rangeOrder");
+                    f.add(&from_field, FieldReason::RangeOrder);
                 }
                 let is_one = from == to;
                 rows.push(RuleConditionRow {
@@ -156,7 +157,7 @@ pub(crate) fn condition_rows(
                 let mut date = |field: &str, text: &str| {
                     let date = text.parse::<Date>().ok();
                     if date.is_none() {
-                        f.add(field, "invalidDate");
+                        f.add(field, FieldReason::InvalidDate);
                     }
                     date
                 };
@@ -168,7 +169,7 @@ pub(crate) fn condition_rows(
                     continue;
                 };
                 if from > to {
-                    f.add(&from_field, "invalidRange");
+                    f.add(&from_field, FieldReason::InvalidRange);
                 }
                 let is_one = from == to;
                 rows.push(RuleConditionRow {
@@ -189,7 +190,7 @@ fn limit(f: &mut Fields, field: &str, input: &MoneyInput) -> Option<Money> {
         .ok()
         .filter(|m| m.minor >= 0);
     if amount.is_none() {
-        f.add(field, "invalidAmount");
+        f.add(field, FieldReason::InvalidAmount);
     }
     amount
 }
@@ -204,12 +205,12 @@ pub(crate) fn check_values(
     is_second: bool,
 ) {
     if is_second {
-        f.add(at, "notAllowed");
+        f.add(at, FieldReason::NotAllowed);
     }
     if values.is_empty() {
-        f.add(&format!("{at}.{part}"), "required");
+        f.add(&format!("{at}.{part}"), FieldReason::Required);
     } else if values.len() > VALUES_MAX {
-        f.add(&format!("{at}.{part}"), "tooMany");
+        f.add(&format!("{at}.{part}"), FieldReason::TooMany);
     }
 }
 

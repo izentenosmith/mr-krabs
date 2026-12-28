@@ -13,6 +13,7 @@ use mrk_domain::{
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, PostingRow, Write};
 
+use crate::FieldReason;
 use crate::api::{
     AccountDetailDto, AccountDto, AccountInput, AccountKind, AccountListQuery, AccountScope,
     AccountSummaryDto, OpeningBalanceDto, View, Visibility,
@@ -121,7 +122,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::CurrencyMismatch,
                     "currency",
-                    "lockedByPostings",
+                    FieldReason::LockedByPostings,
                     "the account has a review in its currency",
                 ));
             }
@@ -130,7 +131,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "kind",
-                    "lockedByPostings",
+                    FieldReason::LockedByPostings,
                     "the account has a review open",
                 ));
             }
@@ -146,14 +147,14 @@ impl App {
                     field_error(
                         ErrorCode::CurrencyMismatch,
                         "currency",
-                        "lockedByPostings",
+                        FieldReason::LockedByPostings,
                         "the account has transactions in its currency",
                     )
                 } else {
                     field_error(
                         ErrorCode::Validation,
                         "openingBalance.amount",
-                        "lockedByPostings",
+                        FieldReason::LockedByPostings,
                         "the account has transactions: its opening balance is fixed",
                     )
                 });
@@ -263,7 +264,7 @@ impl App {
                 ("linkedAccountId", input.linked_account_id.is_some()),
             ] {
                 if set {
-                    f.add(field, "notACard");
+                    f.add(field, FieldReason::NotACard);
                 }
             }
         }
@@ -272,7 +273,7 @@ impl App {
             ("dueDay", input.due_day),
         ] {
             if day.is_some_and(|d| !card::DAYS.contains(&d)) {
-                f.add(field, "outOfRange");
+                f.add(field, FieldReason::OutOfRange);
             }
         }
         let limit = match &input.credit_limit {
@@ -281,7 +282,7 @@ impl App {
                     return Err(field_error(
                         ErrorCode::CurrencyMismatch,
                         "creditLimit",
-                        "currencyMismatch",
+                        FieldReason::CurrencyMismatch,
                         "the limit must be in the account's currency",
                     ));
                 }
@@ -289,7 +290,7 @@ impl App {
                     .ok_or_else(|| ApiError::internal("currency checked"))?;
                 let amount = parse_amount("creditLimit", &l.amount, c)?;
                 if amount.minor < 0 {
-                    f.add("creditLimit", "outOfRange");
+                    f.add("creditLimit", FieldReason::OutOfRange);
                 }
                 Some(amount.minor)
             }
@@ -298,7 +299,7 @@ impl App {
         // A card holding installment purchases, deleted ones included (their delete can be
         // undone), stays a card (F5, F11).
         if !is_card && self.store.account_has_plans(&row.id)? {
-            f.add("kind", "hasInstallments");
+            f.add("kind", FieldReason::HasInstallments);
         }
         let accounts = self.store.accounts()?;
         // The card this account is the section of, if any.
@@ -307,26 +308,28 @@ impl App {
             .find(|a| a.id != row.id && a.linked_account_id.as_deref() == Some(row.id.as_str()));
         if let Some(parent) = parent {
             if !is_card {
-                f.add("kind", "linkedSection");
+                f.add("kind", FieldReason::LinkedSection);
             }
             if parent.currency_code == row.currency_code {
-                f.add("currency", "linkedSection");
+                f.add("currency", FieldReason::LinkedSection);
             }
         }
         if let (true, Some(target)) = (is_card, input.linked_account_id.as_deref()) {
             let reason = match accounts.iter().find(|a| a.id == target) {
-                _ if target == row.id => Some("self"),
-                None => Some("notFound"),
-                Some(t) if t.is_archived => Some("archived"),
-                Some(t) if t.kind != wire(AccountKind::CreditCard) => Some("notACard"),
-                Some(t) if t.currency_code == currency.as_str() => Some("sameCurrency"),
-                Some(t) if t.linked_account_id.is_some() || parent.is_some() => Some("chained"),
+                _ if target == row.id => Some(FieldReason::SelfLink),
+                None => Some(FieldReason::NotFound),
+                Some(t) if t.is_archived => Some(FieldReason::Archived),
+                Some(t) if t.kind != wire(AccountKind::CreditCard) => Some(FieldReason::NotACard),
+                Some(t) if t.currency_code == currency.as_str() => Some(FieldReason::SameCurrency),
+                Some(t) if t.linked_account_id.is_some() || parent.is_some() => {
+                    Some(FieldReason::Chained)
+                }
                 Some(_)
                     if accounts.iter().any(|a| {
                         a.id != row.id && a.linked_account_id.as_deref() == Some(target)
                     }) =>
                 {
-                    Some("alreadyLinked")
+                    Some(FieldReason::AlreadyLinked)
                 }
                 Some(_) => None,
             };
@@ -419,11 +422,11 @@ fn account_from_input(
     if let Some(mask) = &number_mask
         && mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
     {
-        f.add("numberMask", "fullNumber");
+        f.add("numberMask", FieldReason::FullNumber);
     }
     let scope = input.scope.unwrap_or(AccountScope::Household);
     if scope == AccountScope::Household && input.owner_member_id.is_some() {
-        f.add("ownerMemberId", "notAllowed");
+        f.add("ownerMemberId", FieldReason::NotAllowed);
     }
     let visibility = match scope {
         AccountScope::Household => {
@@ -431,7 +434,7 @@ fn account_from_input(
                 .visibility
                 .is_some_and(|v| v != Visibility::SharedFull)
             {
-                f.add("visibility", "notAllowed");
+                f.add("visibility", FieldReason::NotAllowed);
             }
             Visibility::SharedFull
         }
@@ -448,7 +451,7 @@ fn account_from_input(
                 return Err(field_error(
                     ErrorCode::CurrencyMismatch,
                     "openingBalance.amount",
-                    "currencyMismatch",
+                    FieldReason::CurrencyMismatch,
                     "the opening balance must be in the account's currency",
                 ));
             }
@@ -511,7 +514,7 @@ fn opening_error(e: DomainError) -> ApiError {
         DomainError::InvalidDate(_) => field_error(
             ErrorCode::Validation,
             "openingBalance.date",
-            "invalidDate",
+            FieldReason::InvalidDate,
             e,
         ),
         e => domain_error(e),
@@ -623,7 +626,7 @@ impl App {
                 Err(field_error(
                     ErrorCode::Validation,
                     "ownerMemberId",
-                    "unknown",
+                    FieldReason::Unknown,
                     "no such member",
                 ))
             }

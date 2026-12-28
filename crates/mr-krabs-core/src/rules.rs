@@ -13,6 +13,7 @@ use mrk_domain::{CategoryTree, normalize_name, rules};
 use mrk_money::Money;
 use mrk_store::{LabelAccountRow, ReviewRow, RuleActionRow, RuleConditionRow, RuleRow, Write};
 
+use crate::FieldReason;
 use crate::api::{
     CategorySource, Locale, RuleActionDto, RuleActionInput, RuleConditionInput, RuleDto, RuleInput,
     RuleMoveInput, RuleSaveDto, RuleStatus, RuleTextOp,
@@ -60,10 +61,10 @@ impl Categories {
     }
 
     /// Why a rule or a remembered name can't point to `id`, as an `errors.field` reason.
-    pub(crate) fn refusal(&self, id: &str) -> Option<&'static str> {
+    pub(crate) fn refusal(&self, id: &str) -> Option<FieldReason> {
         match self.is_income(id) {
-            None => Some("notFound"),
-            Some(_) if self.tree.archived_in_effect(id) => Some("archived"),
+            None => Some(FieldReason::NotFound),
+            Some(_) if self.tree.archived_in_effect(id) => Some(FieldReason::Archived),
             Some(_) => None,
         }
     }
@@ -83,7 +84,7 @@ impl App {
             let old = input.id.as_deref().map(|id| book.find(id)).transpose()?;
             let mut f = Fields::default();
             if old.is_some() && input.review_id.is_some() {
-                f.add("reviewId", "notAllowed");
+                f.add("reviewId", FieldReason::NotAllowed);
             }
             let scope = wire(input.scope);
             let conditions = condition_rows(&mut f, &input.conditions);
@@ -156,8 +157,9 @@ impl App {
                 .map(|r| r.row.id.clone())
                 .filter(|r| r != id)
                 .collect();
-            let order = move_position(&others, id, index)
-                .map_err(|e| field_error(ErrorCode::Validation, "index", "outOfRange", e))?;
+            let order = move_position(&others, id, index).map_err(|e| {
+                field_error(ErrorCode::Validation, "index", FieldReason::OutOfRange, e)
+            })?;
             let mut places: Vec<(String, i64)> = book
                 .rules
                 .iter()
@@ -335,14 +337,14 @@ impl App {
         input: &RuleInput,
     ) -> Result<(), ApiError> {
         if input.conditions.is_empty() {
-            f.add("conditions", "required");
+            f.add("conditions", FieldReason::Required);
         } else if input.conditions.len() > CONDITIONS_MAX {
-            f.add("conditions", "tooMany");
+            f.add("conditions", FieldReason::TooMany);
         }
         let accounts = self.accounts_by_id()?;
         let account_refusal = |id: &String| match accounts.get(id) {
-            None => Some("notFound"),
-            Some(a) if a.is_archived => Some("archived"),
+            None => Some(FieldReason::NotFound),
+            Some(a) if a.is_archived => Some(FieldReason::Archived),
             Some(_) => None,
         };
         let (mut has_texts, mut has_accounts) = (false, false);
@@ -353,11 +355,11 @@ impl App {
                     if *op != RuleTextOp::Matches {
                         check_text(f, &at("text"), text);
                     } else if text.trim().is_empty() {
-                        f.add(&at("text"), "required");
+                        f.add(&at("text"), FieldReason::Required);
                     } else if let Err(e) = check_pattern(text) {
                         let reason = match e {
-                            PatternError::TooLong => "tooLong",
-                            PatternError::Invalid | PatternError::TooLarge => "invalid",
+                            PatternError::TooLong => FieldReason::TooLong,
+                            PatternError::Invalid | PatternError::TooLarge => FieldReason::Invalid,
                         };
                         f.add(&at("text"), reason);
                     }
@@ -392,7 +394,7 @@ impl App {
             }
         }
         if input.actions.is_empty() {
-            f.add("actions", "required");
+            f.add("actions", FieldReason::Required);
         }
         let mut seen = BTreeSet::new();
         for (i, a) in input.actions.iter().enumerate() {
@@ -410,7 +412,7 @@ impl App {
                 RuleActionInput::Status { .. } => SET_STATUS,
             };
             if !seen.insert(kind) {
-                f.add(&format!("actions.{i}"), "notAllowed");
+                f.add(&format!("actions.{i}"), FieldReason::NotAllowed);
             }
         }
         Ok(())
@@ -502,7 +504,7 @@ impl App {
 fn check_text(f: &mut Fields, field: &str, text: &str) {
     f.name(field, text, DESCRIPTION_MAX);
     if normalize_name(text).is_empty() {
-        f.add(field, "required");
+        f.add(field, FieldReason::Required);
     }
 }
 

@@ -76,7 +76,7 @@ impl App {
                 ErrorCode::Validation,
                 "the export takes the whole list: no cursor or limit",
             )
-            .with_field("query", "invalid"));
+            .with_detail("query", "invalid"));
         }
         let path = checked_path(&path)?.to_path_buf();
         let rows = self.all_rows(query)?;
@@ -122,7 +122,7 @@ fn checked_path(path: &str) -> Result<&Path, ApiError> {
             ErrorCode::Validation,
             "the export needs an absolute .csv file path in an existing folder",
         )
-        .with_field("path", "invalid"))
+        .with_detail("path", "invalid"))
     }
 }
 
@@ -145,7 +145,7 @@ fn replace_with(
             ErrorCode::Validation,
             format!("the file could not be written ({:?})", e.kind()),
         )
-        .with_field("path", "unwritable")
+        .with_detail("path", "unwritable")
     };
     let dir = path
         .parent()

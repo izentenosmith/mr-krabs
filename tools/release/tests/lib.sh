@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2016,SC2034  # sourced by run.sh; literal $ patterns and shared OUT/CODE/T are intended
-# Tiny assertion helpers for the release-tooling tests (bash 3.2, macOS /bin/bash).
+# Tiny assertion helpers for the release-tooling tests (bash 3.2 on macOS, bash 5 on CI's Linux).
 # Sourced by each *.test.sh; run.sh runs every test_* function in a fresh subshell.
 
 RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

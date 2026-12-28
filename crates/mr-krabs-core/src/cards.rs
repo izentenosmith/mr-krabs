@@ -12,6 +12,7 @@ use mrk_domain::{EntryKind, LegStatus, Posting, Share, validate_balanced, valida
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
+use crate::FieldReason;
 use crate::api::{
     AccountKind, BudgetMode, CardCycleDto, CardLimitState, CardPlanDto, CardSectionDto,
     CardSectionState, CardSummaryDto, CardSummaryQuery, ConvertedDto, ExcludedDto, InstallmentDto,
@@ -84,8 +85,9 @@ impl App {
                 Some(d) => d,
                 None => self.today()?.to_string(),
             };
-            validate_civil_date(&as_of)
-                .map_err(|e| field_error(ErrorCode::Validation, "asOf", "invalidDate", e))?;
+            validate_civil_date(&as_of).map_err(|e| {
+                field_error(ErrorCode::Validation, "asOf", FieldReason::InvalidDate, e)
+            })?;
             let days = self.card_days(&card)?;
             let section = match &card.linked_account_id {
                 Some(id) => self.store.account(id)?,
@@ -245,7 +247,7 @@ impl App {
     ) -> Result<PreparedPurchase, ApiError> {
         let mut f = Fields::default();
         if validate_civil_date(&input.date).is_err() {
-            f.add("date", "invalidDate");
+            f.add("date", FieldReason::InvalidDate);
         }
         let description = f.optional("description", input.description.as_deref(), DESCRIPTION_MAX);
         let memo = f.optional("memo", input.memo.as_deref(), MEMO_MAX);
@@ -275,7 +277,7 @@ impl App {
                 field_error(
                     ErrorCode::Validation,
                     "interestCategoryId",
-                    "required",
+                    FieldReason::Required,
                     "a purchase with interest needs an interest category",
                 )
             })?;
@@ -285,7 +287,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "accountId",
-                "archived",
+                FieldReason::Archived,
                 "the card is archived",
             ));
         }
@@ -297,7 +299,7 @@ impl App {
                     self.plan_split(&c.card, EntryKind::Expense, c.plan.total, split)?;
                 if !planned.external_total.is_zero() {
                     return Err(split_error(
-                        "notWithInstallments",
+                        FieldReason::NotWithInstallments,
                         "an installment purchase is shared between members only",
                     ));
                 }
@@ -506,7 +508,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "accountId",
-                "archived",
+                FieldReason::Archived,
                 "the card is archived",
             ));
         }
@@ -523,12 +525,12 @@ impl App {
 
     /// A live `credit_card` account by id; another kind is `VALIDATION` on `accountId`.
     fn card_account(&self, id: &str) -> Result<AccountRow, ApiError> {
-        check_id(id).map_err(|e| e.with_field("accountId", "errors.field.notFound"))?;
+        check_id(id).map_err(|e| e.with_field("accountId", FieldReason::NotFound))?;
         let a = self.store.account(id)?.ok_or_else(|| {
             field_error(
                 ErrorCode::NotFound,
                 "accountId",
-                "notFound",
+                FieldReason::NotFound,
                 "no such account",
             )
         })?;
@@ -536,7 +538,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "accountId",
-                "notACard",
+                FieldReason::NotACard,
                 "the account is not a credit card",
             ));
         }
@@ -652,7 +654,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::CurrencyMismatch,
                     field,
-                    "currencyMismatch",
+                    FieldReason::CurrencyMismatch,
                     "amounts are in the card's currency",
                 ));
             }
@@ -661,7 +663,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     field,
-                    "invalidAmount",
+                    FieldReason::InvalidAmount,
                     "the amount must be positive",
                 ));
             }
@@ -670,8 +672,9 @@ impl App {
         let price = money("price", input.price)?;
         let installment = money("installmentAmount", input.installment_amount)?;
         if let Some(date) = input.date {
-            validate_civil_date(date)
-                .map_err(|e| field_error(ErrorCode::Validation, "date", "invalidDate", e))?;
+            validate_civil_date(date).map_err(|e| {
+                field_error(ErrorCode::Validation, "date", FieldReason::InvalidDate, e)
+            })?;
         }
         let first_due_month = match (input.first_due_month, input.date) {
             (Some(m), _) => m.to_owned(),
@@ -681,7 +684,7 @@ impl App {
                     return Err(field_error(
                         ErrorCode::Validation,
                         "firstDueMonth",
-                        "required",
+                        FieldReason::Required,
                         "the card has no statement and due day",
                     ));
                 }
@@ -690,7 +693,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "date",
-                    "required",
+                    FieldReason::Required,
                     "a purchase date or a first due month is needed",
                 ));
             }
@@ -704,7 +707,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "firstDueMonth",
-                "beforePurchase",
+                FieldReason::BeforePurchase,
                 "the first installment is due before the purchase",
             ));
         }
@@ -718,21 +721,21 @@ impl App {
 
     /// A live, unarchived expense category, else `VALIDATION`/`NOT_FOUND` on `field`.
     fn check_expense_category(&self, field: &str, id: &str) -> Result<(), ApiError> {
-        check_id(id).map_err(|e| e.with_field(field, "errors.field.notFound"))?;
+        check_id(id).map_err(|e| e.with_field(field, FieldReason::NotFound))?;
         match self.store.category(id)? {
             Some(c) if !c.deleted => {
                 if c.kind != "expense" {
                     Err(field_error(
                         ErrorCode::Validation,
                         field,
-                        "wrongKind",
+                        FieldReason::WrongKind,
                         "not an expense category",
                     ))
                 } else if self.category_archived_in_effect(id)? {
                     Err(field_error(
                         ErrorCode::Validation,
                         field,
-                        "archived",
+                        FieldReason::Archived,
                         "the category is archived",
                     ))
                 } else {
@@ -742,7 +745,7 @@ impl App {
             _ => Err(field_error(
                 ErrorCode::NotFound,
                 field,
-                "notFound",
+                FieldReason::NotFound,
                 "no such category",
             )),
         }
@@ -1055,12 +1058,12 @@ fn schedule_dto(plan: &InstallmentPlan) -> Vec<InstallmentDto> {
 /// names "Valor cuota").
 fn plan_error(e: CardError) -> ApiError {
     let (field, reason) = match &e {
-        CardError::InstallmentsOutOfRange(_) => ("installments", "outOfRange"),
-        CardError::BelowPrice => ("installmentAmount", "belowPrice"),
-        CardError::Overflow => ("installmentAmount", "outOfRange"),
-        CardError::NotPositive => ("installmentAmount", "invalidAmount"),
-        CardError::InvalidMonth(_) => ("firstDueMonth", "invalidMonth"),
-        CardError::InvalidDate(_) => ("date", "invalidDate"),
+        CardError::InstallmentsOutOfRange(_) => ("installments", FieldReason::OutOfRange),
+        CardError::BelowPrice => ("installmentAmount", FieldReason::BelowPrice),
+        CardError::Overflow => ("installmentAmount", FieldReason::OutOfRange),
+        CardError::NotPositive => ("installmentAmount", FieldReason::InvalidAmount),
+        CardError::InvalidMonth(_) => ("firstDueMonth", FieldReason::InvalidMonth),
+        CardError::InvalidDate(_) => ("date", FieldReason::InvalidDate),
         CardError::DayOutOfRange(_) | CardError::Money(_) => return ApiError::internal(e),
     };
     field_error(ErrorCode::Validation, field, reason, e)
