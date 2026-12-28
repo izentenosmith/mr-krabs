@@ -259,7 +259,10 @@ impl Walk {
             "before the undo: {taken:?}"
         );
         self.count += 1;
-        let mut undone = copy(&env, &format!("{}-undo", self.name));
+        let (from, mut undone) = match more {
+            0 => (None, env),
+            _ => (Some(copy(&env, &format!("{}-from-{more}", self.name))), env),
+        };
         let preview = undone.ok("import_undo_preview", json!({ "id": self.batch }));
         let answer = undone.ok("import_undo", with(&preview));
         assert_eq!(answer["type"], "undone", "{taken:?}");
@@ -272,9 +275,10 @@ impl Walk {
         if got != wanted {
             self.wrong.push(format!("{taken:?}: {got}, not {wanted}"));
         }
-        if more > 0 {
+        // The last step needs no copy to go on from.
+        if let Some(from) = from {
             for next in self.steps.clone() {
-                self.visit(&env, &model, next, &taken, more - 1);
+                self.visit(&from, &model, next, &taken, more - 1);
             }
         }
     }
