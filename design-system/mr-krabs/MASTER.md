@@ -567,12 +567,12 @@ and Dueño shown (M9/DEC-903 Q8).
 
 ### 5.5 Two Macs (M7)
 
-*(approved, M7/DEC-713 to DEC-715)*. What the other Mac may see is ruled by M7/DEC-704, DEC-706 to DEC-708 and ADR-0012; this section says how it looks.
+*(approved, M7/DEC-713 to DEC-715; what the final review corrected is marked proposed and waits for the owner)*. What the other Mac may see is ruled by M7/DEC-704, DEC-706 to DEC-708 and ADR-0012; this section says how it looks.
 {nombre} is always the other member's name.
 
 #### Conflictos in the sidebar
 
-- **Place:** the last nav item, after Tasas de cambio, so nothing above it moves when it comes or goes. **Icon:** `TriangleAlert` in
+- **Place:** the last nav item, after Tasas de cambio (added to §5.4's order; its page is lens-independent, as those §5.1 lists), so nothing above it moves when it comes or goes. **Icon:** `TriangleAlert` in
   `warning` (§2: "sync conflict"), the only coloured icon in the nav. The label is ordinary text and the active style is §5's.
 - **Shown only while a conflict is open** (DEC-708). When the last one is resolved it goes at once, also from its own page, which stays
   (`pages/conflictos.md`). If it held focus, focus moves to the page title (§7.3 R11 d).
@@ -597,12 +597,16 @@ other one's, so its label says whose it is: "Cuenta de {nombre}". *(approved, M7
   members** can be deleted from any Mac that sees one of its accounts (DEC-712): it keeps "Eliminar" and says it moves both balances.
   A deleted one is recorded again, never restored, so its toast has no "Deshacer".
 - **Liquidar cuentas** names people, not accounts, so its cards don't change. A friend's group under the partner has "Registrar reembolso"
-  `aria-disabled`, described by a line under it, as that page does.
+  `aria-disabled`, described by a line under it, as that page does, once this Mac no longer has that member's accounts whole; until then it works as before.
 - **Undoing an import** (`pages/importar.md`): an entry that now uses a hidden account blocks the undo, with its reason among that preview's.
 
 #### The partner's balance-only account
 
-An account the partner set to "Resumen compartido" (DEC-707 Q11): this Mac has its name, its balance and that balance's date, and nothing else.
+A partner's account of which this Mac has only the name, the balance and that balance's date (DEC-707 Q11). **Rust says which accounts these are; the setting
+alone doesn't.** "Resumen compartido" is the default of every personal account, and until the partner's Mac has confirmed it has the whole account (or with no second Mac
+at all) this one still has everything (M7/N-703): such an account keeps its row, its edit button, its place in pickers and Patrimonio, as before M7. The partner's
+"Por cobrar" is `shared_summary` too (DEC-211) and follows the same rule: as before, both members' count in Patrimonio while this Mac has them whole, and once it has only
+the balance it is one of the accounts left out (an override of `pages/net-worth.md`).
 
 - **Row** (§5.1), in its usual group, in the lenses that show the partner's accounts (Todo): two lines, 52px (§4). First line: name, owner's mark, `User` and the balance,
   as any personal row. Second line, `text-xs text-muted-foreground`, right-aligned under the balance: "al {día}", with the year when it isn't this one.
@@ -648,8 +652,8 @@ sidebar's adds the Conflictos item and a balance-only row.
 | left out of net worth other | {n} cuentas de {nombre} no están incluidas: comparte solo el saldo. | {n} of {name}'s accounts are not included: only their balance is shared. |
 | less visible, to "Resumen compartido" | Al sincronizar, sus movimientos se quitan del Mac de {nombre}; seguirá viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. No alcanza a sus respaldos ni a lo que ya vio. | On the next sync, its transactions are removed from {name}'s Mac; they will still see the balance. Shared expenses stay, without naming the account. It doesn't reach their backups or what they already saw. |
 | less visible, to "Privada" | Al sincronizar, esta cuenta se quita del Mac de {nombre}. Los gastos compartidos se quedan, sin decir la cuenta. No alcanza a sus respaldos ni a lo que ya vio. | On the next sync, this account is removed from {name}'s Mac. Shared expenses stay, without naming the account. It doesn't reach their backups or what they already saw. |
-| less visible, partner's, to "Resumen compartido" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, sus movimientos se quitan de este; aquí seguirás viendo el saldo. | The account is {name}'s. Once their Mac has all of it, its transactions are removed from this one; you will still see the balance here. |
-| less visible, partner's, to "Privada" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, se quita de este. | The account is {name}'s. Once their Mac has all of it, it is removed from this one. |
+| less visible, partner's, to "Resumen compartido" *(proposed)* | La cuenta es de {nombre}. Cuando su Mac la tenga completa, sus movimientos se quitan de este; aquí seguirás viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, its transactions are removed from this one; you will still see the balance here. Shared expenses stay, without naming the account. |
+| less visible, partner's, to "Privada" *(proposed)* | La cuenta es de {nombre}. Cuando su Mac la tenga completa, se quita de este. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, it is removed from this one. Shared expenses stay, without naming the account. |
 | rule or format less visible | Al sincronizar, se quita del Mac de {nombre}. No alcanza a sus respaldos. | On the next sync, it is removed from {name}'s Mac. It doesn't reach their backups. |
 
 ## 6. Motion

@@ -1,11 +1,11 @@
 # Page: Conflictos (sync conflicts)
 
-> **Status:** *(approved, M7/DEC-714)*. What each conflict is and what the choices do was ruled before: a page of its own
+> **Status:** *(approved, M7/DEC-714; what the final review corrected is marked proposed and waits for the owner)*. What each conflict is and what the choices do was ruled before: a page of its own
 > (M7/DEC-708 Q13), the money side of an entry (DEC-704 Q5), edit against delete (DEC-706 Q7), duplicates (DEC-707 Q10), equal names
 > and category loops (docs/05 rules 8 and 9). A category deleted on one Mac and used on the other is not covered here (M7/X-705).
 > Builders: slice 9 `ui-conflicts`; data from slices 7 `conflict-commands`, 8 `row-merge` and 10 `duplicate-merge`.
 
-Overrides and extends [MASTER.md](../MASTER.md). Two Macs changed the same thing before they synced, the app already picked a
+Overrides and extends [MASTER.md](../MASTER.md). Two Macs made changes that don't fit together before they synced, the app already picked a
 result that works, and this page lets the user keep it or choose the other one.
 
 Data: `sync_conflicts` → the open conflicts this Mac lists, already in order, and their count; `sync_conflict_resolve` →
@@ -17,7 +17,7 @@ Mac may make. The page compares, adds and decides nothing (CLAUDE.md rule 5).
 
 ```
 Conflictos
-Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué quedarse.
+Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué quedarte.
 
 ┌ Supermercado Líder · 20 dic ───────────────────────────────────────────────┐
 │ Los dos cambiaron el dinero de este movimiento. Vale la última edición.      │
@@ -28,13 +28,13 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
 │                 Pedro $22.500              Pedro $10.000                     │
 │   Cuenta        Cuenta común               Cuenta común                      │
 │                 [Dejar esta]               [Usar esta]                       │
-│                 Nada cambia.               El monto, la cuenta y las partes  │
-│                                            pasan a ser estos.                │
+│                 Nada cambia.               Estos datos reemplazan a los de   │
+│                                            ahora. Lo demás no cambia.        │
 └──────────────────────────────────────────────────────────────────────────────┘
-┌ Posibles duplicados · Cuenta corriente · 12 ─ [Mantener todos…] [Unir todos…] ┐
-│ Mientras no elijas, los dos cuentan. Si los unes, queda uno solo.             │
+┌ Posibles duplicados · Cuenta corriente · 12 ─ [Unir todos…] [Mantener todos…] ┐
+│ Mientras no elijas, los dos cuentan en los saldos.                            │
 │ Queda este                 Se elimina este                                    │
-│ 8 dic · Farmacia Sur       ≠ 9 dic · ≠ FARMACIA SUR 0123   [Unir]             │
+│ ● A 8 dic · Farmacia Sur   ● P ≠ 9 dic · ≠ FARMACIA SUR 01… [Unir]            │
 │ Salud          −$8.500     ≠ Sin categoría      −$8.500    [Mantener los dos] │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -54,18 +54,22 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
     font-medium`; neither is `success`, because in force is not better.
   - Under each header: the member's dot and name, and when, "{día}, {hora}" in this Mac's time.
   - **What differs** comes first and is marked three ways, none of them a colour alone: Lucide `EqualNot` (14px) before the label,
-    with a visually hidden "Distinto"; the values in `font-medium text-foreground`; and equal rows in `text-muted-foreground`.
-  - Amounts follow MASTER §2, left-aligned under their version, so each is read with its column.
+    with a visually hidden "Distinto"; the values in `font-medium`; and their place above the equal ones, whose text is `text-muted-foreground`.
+  - An amount keeps MASTER §2's sign and colour whether it differs or not; only its weight changes. It is left-aligned under its version (an
+    override of §3's right-aligned amounts), so it is read with its column.
 - **The choices** are `outline` small buttons at the foot of their own column. Under each, a `text-xs text-muted-foreground` line says
-  what it does (the button's `aria-describedby`), always in view, never in a tooltip. None is `destructive` in colour.
+  what it does (the button's `aria-describedby`), always in view, never in a tooltip. None is `destructive` in colour, and "Unir" and
+  "Unir las dos" stand in the page, not in a menu or dialog (an override of MASTER §5's rule on destructive actions): going through many has to be quick.
 - **A choice takes effect at once**, without a second dialog, except "todos" (below). There is no undo *(approved, M7/DEC-714)*: the line beside the button
   says beforehand what will change, and says "No se puede deshacer." where the result can't be put back by hand.
 
 ### The money of one entry (DEC-704 Q5)
 
-- Title: "{descripción} · {fecha}". Rows: Monto (with its currency), Cuenta (or Desde and Hacia), Partes (one line per person). Date,
-  description, note and category are not listed: they merged on their own.
-- "Dejar esta": nothing changes. "Usar esta": those rows become the other version's; the rest of the entry stays.
+- Title: "{descripción} · {fecha}"; with no description, the text the list shows for it (`pages/transactions.md`), else its category. Rows: Monto (with its currency), Cuenta (or Desde and Hacia), Partes (one line per person). Partes shows
+  only when at least one version is shared; the one that isn't reads "Sin compartir". Date, description, note and category are not listed: they merged on their own.
+- **The two versions are of different types** (one Mac turned an expense into a transfer): Tipo is the first row, and Categoría is listed too, because it
+  comes with the type. The rows are both types' together; one a version doesn't have reads "—".
+- "Dejar esta": nothing changes. "Usar esta": every row of the card becomes the other version's; the rest of the entry stays.
 - Afterwards the entry can still be edited in Transacciones, so neither says "No se puede deshacer."
 
 ### Edited on one Mac, deleted on the other (DEC-706 Q7)
@@ -73,47 +77,57 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
 - It stays deleted, whichever came later. The left column says "Eliminado" under its header, with who and when; the right column shows the
   entry as edited: Monto, Cuenta, Categoría, Fecha, Descripción, Nota, only those with a value. No row carries `EqualNot`: there is
   nothing to compare them with.
+- **Transactions only.** What a rule, a saved format or a recurring item edited on one Mac and deleted on the other does is not ruled yet (docs/05 rule 2), so
+  none is raised as a conflict until it is.
 - "Dejar eliminado": nothing changes. "Recuperar": the entry returns to the list and to the balances with that edit.
 
 ### Possible duplicates (DEC-707 Q10)
 
 - **One card per account**, titled "Posibles duplicados · {cuenta}" with the number of pairs. Its line says that both count until the user
   chooses. A transfer goes under the account it leaves.
-- **One row per pair**, at least 52px (MASTER §4): two versions, each on two lines, "{fecha} · {descripción}" and "{categoría}" with the
-  amount at its right, then the two buttons, stacked. On the right version, each value that differs has `EqualNot` before it and is `font-medium`.
-  "Compartido" and "Devolución" show as on the list (`pages/transactions.md`).
+- **One row per pair**, at least 52px (MASTER §4): two versions, each on two lines. The first is who recorded it (member dot and
+  initial, with a visually hidden "de {nombre}", as MASTER §5.1), then "{fecha} · {descripción}". The second is the category, or "Sin categoría", with the
+  amount at its right; for a transfer, `ArrowLeftRight` and the account it goes to. Then the two buttons, stacked. On the right version, each value that differs has `EqualNot` before it and is `font-medium`.
+  "Compartido" and "Devolución" show as on the list (`pages/transactions.md`); on either side, `EqualNot` before "Compartido" says only that one is shared.
+- **A pair that can't be joined** (the one that would go has a part already reimbursed) has the line "No se puede unir: ya hay un reembolso de una de sus partes."
+  in the place of "Unir". "Unir todos…" leaves those out of its number.
 - The column headers are "Queda este" and "Se elimina este". Which one stays is Rust's to say, and is always the left one *(approved, M7/DEC-714)*. A user
   who wants the other text edits the one that stays.
 - "Unir": the right one is deleted, on both Macs. "Mantener los dos": both stay, and that pair is never asked about again.
   The two lines that say so are the card's, once, not one per row; every button's `aria-describedby` names its line.
 - **Many at once** *(approved, M7/DEC-714)*: with two pairs or more, the card's header has "Unir todos…" and "Mantener todos…", both `outline` small. Each opens a
   `Dialog` (`sm:max-w-md`) that says how many pairs and what will happen; its footer has "Cancelar" (`outline`, default focus) and the action
-  (primary). It sends the pairs that were listed when it opened, no others.
+  (primary). It sends the pairs that were listed when it opened, no others. When one
+  transaction is in several pairs and joining the first deletes it, the others close by themselves (below) and are counted as changed.
 - **Going through them by keyboard:** see Keyboard. Enter on "Unir" joins a pair and lands on the next pair's "Unir".
 
 ### Two with the same name (docs/05 rule 8)
 
 - Title: "Dos categorías se llaman «{nombre}»" (also for import formats, tags and payees; tags and payees have no screen yet, so theirs waits
-  for one). The left column is the one that kept its name, the right one the one renamed "{nombre} (2)".
-  Rows: Nombre, Dentro de (categories only), En uso ("{n} movimientos").
-- Neither is "in force", so the headers are the two names, without `Check`.
+  for one). The left column is the one that kept its name, the right one the one renamed.
+  Rows: Dentro de (categories only) and En uso ("{n} movimientos"; not for formats).
+- Neither is "in force", so the headers are the two names, without `Check`, each with who created it and when under it, as in "Two versions" above.
+- **The new name is Rust's**, `{nuevo nombre}` in the copy: "(2)", or the next free number when "(2)" was already taken. It is never put together on the page.
 - "Unir las dos", at the foot of the left column: everything that uses the right one moves to the left one, and budgets of the same month are added up
   (DEC-707 D7). For a format: the left one stays and the right one is deleted. It says "No se puede deshacer."
-- "Mantener las dos", at the foot of the right column: they stay as they are now, "(2)" included; the names can be changed in Categorías or in Importar.
+- "Mantener las dos", at the foot of the right column: they stay as they are now, the new name included; the names can be changed in Categorías or in Importar.
 
 ### A category loop (docs/05 rule 9)
 
-- Title: "«{categoría}» volvió al primer nivel". There are no versions to compare: one sentence says that each moved a category inside the
-  other, and that this one was taken out so both have a place.
+- Title: "«{categoría}» volvió al primer nivel". There are no versions to compare: one sentence names every category
+  of the loop (two or more, as Rust lists them) and says that this one was taken out so all have a place.
 - "Dejarla ahí": nothing changes. "Moverla…": opens Categorías' "Mover…" dialog for it (`pages/categories.md`); saving it closes the conflict,
   cancelling leaves it open.
 
 ### What this Mac can't see or can't choose
 
-- **An account the viewer can't see** is never named: it reads as MASTER §5.5's hidden account, in both columns and in every card.
+- **A conflict is listed only on a Mac that may still have what it is about**, decided as for sending (ADR-0012), from the row as it is now. An
+  unshared transaction that moved to an account this Mac may not see leaves this Mac together with its conflict: no card, no count, no text and no amount
+  of it. The conflict stays on the Mac that has it. The same holds for a format that is "Solo en este Mac".
+- **An account the viewer can't see**, in an entry they may see (shared, or a payment between members), is never named: it reads as MASTER §5.5's hidden account, in both columns and in every card.
 - **A choice only the other Mac can make** (it would change the money of an entry whose account is hidden here, or bring one back: DEC-706
-  Q8) has no button. In its place, the line "Solo {nombre} puede elegir esta, en su Mac." The other choice stays. A conflict
-  is listed on both Macs even then, so none is left where nobody sees it *(approved, M7/DEC-714)*.
+  Q8) has no button. In its place, the line "Solo {nombre} puede elegir esta, en su Mac." The other choice stays. When both
+  Macs have the entry, both list the conflict even then, so none is left where nobody sees it *(approved, M7/DEC-714)*.
 
 ## The sidebar item
 
@@ -124,7 +138,7 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 - **Loading:** "Cargando…" with `aria-busy`.
 - **Load error:** `ErrorAlert` + "Reintentar". **Not yet available:** the Hourglass block.
 - **The last one is resolved while the page is open:** the item leaves the sidebar and the page stays, with an `Inbox` block: "No quedan conflictos."
-  and "Lo que elegiste llega al otro Mac la próxima vez que se sincronicen.", and an `outline` small "Ir a Resumen". The page
+  and "Lo que elegiste llega al otro Mac la próxima vez que se sincronicen." (only when a choice was made here since the page was opened), and an `outline` small "Ir a Resumen". The page
   never navigates by itself.
 - **Opened with none** (Back, or a window left open): the same block with "No hay conflictos." and no second sentence.
 - **Choosing:** the pressed button is locked (MASTER §7.3 R4), and so are the other choices of the page (R5): they are one command.
@@ -138,6 +152,9 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
   el otro Mac; no se cambió nada." and the list refetches.
 - **What it is about changed since it was shown** (edited in another window): Rust refuses and writes nothing. The card refetches and shows, above its
   versions, "Cambió mientras lo veías; revisa de nuevo." (`role="alert"`, `CircleAlert`, `warning`).
+- **The user settles it somewhere else** (or the other Mac does): a conflict closes by itself, on both Macs, when what it asks no longer holds. That is: the entry
+  is deleted, or its money is edited again; one of a pair is deleted; one of the two names is
+  changed, or one of the two is deleted; the category is moved. On the page it goes as when resolved on the other Mac, without the status text.
 - **In "todos":** the pairs already resolved or changed are left alone, and the toast counts them: "Se unieron 11 pares. 1 había cambiado y quedó igual."
 - **Each Mac chose before syncing:** the later choice holds on both, with no new conflict *(approved, M7/DEC-714)*.
 
@@ -146,18 +163,19 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 | Key | es-CL | en |
 |---|---|---|
 | title / nav label | Conflictos | Conflicts |
-| intro | Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué quedarse. | You both changed the same thing before syncing. Nothing was lost: choose what to keep. |
+| intro *(proposed)* | Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué quedarte. | Some changes didn't fit together when syncing. Nothing was lost: choose what to keep. |
 | in force | Vale ahora | In use now |
 | other version | La otra versión | The other version |
 | made by | {nombre} · {día}, {hora} | {name} · {day}, {time} |
 | differs (hidden) | Distinto | Different |
-| rows | Monto / Cuenta / Desde / Hacia / Partes / Categoría / Fecha / Descripción / Nota / Nombre / Dentro de / En uso | Amount / Account / From / To / Shares / Category / Date / Description / Note / Name / Inside / Used by |
+| rows *(proposed)* | Tipo / Monto / Cuenta / Desde / Hacia / Partes / Categoría / Fecha / Descripción / Nota / Dentro de / En uso | Type / Amount / Account / From / To / Shares / Category / Date / Description / Note / Inside / Used by |
+| not shared *(proposed)* | Sin compartir | Not shared |
+| no category *(proposed)* | Sin categoría | No category |
 | money sentence | Los dos cambiaron el dinero de este movimiento. Vale la última edición. | You both changed the money of this transaction. The latest edit is in use. |
 | keep this | Dejar esta | Keep this one |
 | keep effect | Nada cambia. | Nothing changes. |
 | use this | Usar esta | Use this one |
-| use effect | El monto, la cuenta y las partes pasan a ser estos. | The amount, account and shares become these. |
-| use effect (transfer) | El monto y las cuentas pasan a ser estos. | The amount and accounts become these. |
+| use effect *(proposed)* | Estos datos reemplazan a los de ahora. Lo demás no cambia. | These details replace the ones in use. Nothing else changes. |
 | deleted sentence | {nombre} lo eliminó y {otro} lo editó. Sigue eliminado. | {name} deleted it and {other} edited it. It stays deleted. |
 | deleted | Eliminado | Deleted |
 | keep deleted | Dejar eliminado | Leave it deleted |
@@ -167,12 +185,13 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 | duplicates count (hidden) one / other | {n} par / {n} pares | {n} pair / {n} pairs |
 | duplicates sentence | Mientras no elijas, los dos cuentan en los saldos. | Until you choose, both count in the balances. |
 | join effect | Unir: queda el de la izquierda y el otro se elimina de los dos Mac. No se puede deshacer. | Merge: the one on the left stays and the other is deleted from both Macs. It can't be undone. |
+| can't join *(proposed)* | No se puede unir: ya hay un reembolso de una de sus partes. | Can't merge: one of its shares has been paid back. |
 | keep both effect | Mantener los dos: son movimientos distintos y no se vuelve a preguntar. | Keep both: they are different transactions, and you won't be asked again. |
 | stays / goes | Queda este / Se elimina este | This one stays / This one is deleted |
 | join / keep both | Unir / Mantener los dos | Merge / Keep both |
 | join all / keep all | Unir todos… / Mantener todos… | Merge all… / Keep all… |
 | join all title | ¿Unir {n} pares? | Merge {n} pairs? |
-| join all body | De cada par queda el de la izquierda; los otros {n} se eliminan de los dos Mac. No se puede deshacer. | The one on the left of each pair stays; the other {n} are deleted from both Macs. It can't be undone. |
+| join all body *(proposed)* | De cada par queda el de la izquierda y el otro se elimina de los dos Mac. No se puede deshacer. | The one on the left of each pair stays and the other is deleted from both Macs. It can't be undone. |
 | join all action | Unir {n} pares | Merge {n} pairs |
 | keep all title | ¿Mantener los {n} pares? | Keep all {n} pairs? |
 | keep all body | Todos quedan como movimientos distintos y siguen contando. No se vuelve a preguntar por ellos. | They all stay as different transactions and keep counting. You won't be asked about them again. |
@@ -184,19 +203,19 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 | same name, format | Dos formatos se llaman «{nombre}» | Two formats are called “{name}” |
 | same name, tag | Dos etiquetas se llaman «{nombre}» | Two tags are called “{name}” |
 | same name, payee | Dos beneficiarios se llaman «{nombre}» | Two payees are called “{name}” |
-| same name sentence | Cada uno creó la suya. Quedaron las dos, y una pasó a llamarse «{nombre} (2)». | You each created one. Both stayed, and one is now called “{name} (2)”. |
-| same name sentence (format, payee) | Cada uno creó el suyo. Quedaron los dos, y uno pasó a llamarse «{nombre} (2)». | You each created one. Both stayed, and one is now called “{name} (2)”. |
+| same name sentence *(proposed)* | Al sincronizar quedaron dos con el mismo nombre, y una pasó a llamarse «{nuevo nombre}». | After syncing, two had the same name, and one is now called “{new name}”. |
+| same name sentence (format, payee) *(proposed)* | Al sincronizar quedaron dos con el mismo nombre, y uno pasó a llamarse «{nuevo nombre}». | After syncing, two had the same name, and one is now called “{new name}”. |
 | used by one / other | {n} movimiento / {n} movimientos | {n} transaction / {n} transactions |
 | merge two | Unir las dos | Merge them |
 | merge two (format, payee) | Unir los dos | Merge them |
-| merge category effect | Todo lo que usa «{nombre} (2)» pasa a «{nombre}», y los presupuestos del mismo mes se suman. No se puede deshacer. | Everything that uses “{name} (2)” moves to “{name}”, and budgets for the same month are added up. It can't be undone. |
-| merge format effect | Queda «{nombre}» y se elimina «{nombre} (2)». No se puede deshacer. | “{name}” stays and “{name} (2)” is deleted. It can't be undone. |
-| merge tag or payee effect | Todo lo que usa «{nombre} (2)» pasa a «{nombre}». No se puede deshacer. | Everything that uses “{name} (2)” moves to “{name}”. It can't be undone. |
+| merge category effect *(proposed)* | Todo lo que usa «{nuevo nombre}» pasa a «{nombre}», y los presupuestos del mismo mes se suman. No se puede deshacer. | Everything that uses “{new name}” moves to “{name}”, and budgets for the same month are added up. It can't be undone. |
+| merge format effect *(proposed)* | Queda «{nombre}» y se elimina «{nuevo nombre}». No se puede deshacer. | “{name}” stays and “{new name}” is deleted. It can't be undone. |
+| merge tag or payee effect *(proposed)* | Todo lo que usa «{nuevo nombre}» pasa a «{nombre}». No se puede deshacer. | Everything that uses “{new name}” moves to “{name}”. It can't be undone. |
 | keep two | Mantener las dos | Keep both |
 | keep two (format, payee) | Mantener los dos | Keep both |
 | keep two effect | Quedan con estos nombres; puedes cambiarlos en {página}. | They keep these names; you can change them in {page}. |
 | loop title | «{categoría}» volvió al primer nivel | “{category}” went back to the top level |
-| loop sentence | Cada uno movió una categoría dentro de la otra, y las dos cosas no pueden ser. Sus subcategorías y movimientos siguen con ella. | You each moved one category inside the other, and both can't be true. Its subcategories and transactions stay with it. |
+| loop sentence *(proposed)* | Al juntar lo que movió cada uno, estas categorías quedaban una dentro de otra: {lista}. Por eso «{categoría}» volvió al primer nivel, con sus subcategorías y movimientos. | Put together, your moves left these categories inside one another: {list}. So “{category}” went back to the top level, with its subcategories and transactions. |
 | leave there | Dejarla ahí | Leave it there |
 | move | Moverla… | Move it… |
 | move effect | Eliges dentro de qué categoría va. | You choose which category it goes inside. |
@@ -204,14 +223,14 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 | all done | No quedan conflictos. | No conflicts left. |
 | all done next | Lo que elegiste llega al otro Mac la próxima vez que se sincronicen. | What you chose reaches the other Mac the next time they sync. |
 | none | No hay conflictos. | There are no conflicts. |
-| go home | Ir a Resumen | Go to Dashboard |
+| go home *(proposed)* | Ir a Resumen | Go to Overview |
 | resolved there (hidden) | Se resolvió en el otro Mac: {título}. | Resolved on the other Mac: {title}. |
 | resolved there, several (hidden) | {n} se resolvieron en el otro Mac. | {n} were resolved on the other Mac. |
 | already resolved | Ya estaba resuelto en el otro Mac; no se cambió nada. | It was already resolved on the other Mac; nothing was changed. |
 | changed meanwhile | Cambió mientras lo veías; revisa de nuevo. | It changed while you were looking; check it again. |
 
-**Accessible names.** Every button starts with its visible text and adds what it acts on: "Usar esta: versión de Pedro, Supermercado Líder", "Unir:
-Farmacia Sur, 8 dic, −$8.500" (en "Use this one: Pedro's version, …", "Merge: …"). The word for the Resumen link is the nav's own in each language.
+**Accessible names.** Every choice is named "{texto del botón}: {de qué}" ("{button text}: {what about}"), so it starts with what is seen. {de qué} is the card's title; in a pair, the left version's description, date and amount;
+for the "todos" buttons, the account. "Usar esta: Supermercado Líder · 20 dic", "Unir: Farmacia Sur, 8 dic, −$8.500", "Unir todos…: Cuenta corriente".
 
 ## Keyboard
 
@@ -221,11 +240,11 @@ Farmacia Sur, 8 dic, −$8.500" (en "Use this one: Pedro's version, …", "Merge
 - **Enter, Enter, Enter:** after a choice, focus lands on the same button of the next pair, so a list is gone through with one key and Tab only where the
   answer changes. A held key counts once (repeats are ignored), and so does a double click: the row that moves up under the pointer never
   takes the second click.
-- Esc closes the "todos" dialogs. ⌘Z does nothing here.
+- Esc closes the "todos" dialogs. ⌘Z keeps its meaning (MASTER §5): it never undoes a choice made here.
 
 ## Focus (MASTER §7.3)
 
-- **After a choice** (R6), once the list shows it. In a duplicates card: the same button of the next pair, else of the previous one. When the card is gone, and in
+- **After a choice** (R6), once the list shows it. In a duplicates card: the same button of the next pair, else of the previous one; a pair without "Unir" is entered at "Mantener los dos". When the card is gone, and in
   every other card: the next card's title (`tabIndex=-1`), else the previous card's, else the page title (R11 d). Landing on a title, not on
   its first button, means a repeated Enter never answers a different question. Unlike a page title, a card title shows the focus ring, so its place is seen.
 - **"Todos" dialogs:** cancelled, back to the button that opened them (R11 b). Done: as when the card is gone; if pairs are left, the first one's "Unir".
