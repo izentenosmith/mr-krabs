@@ -18,6 +18,8 @@ const useViewMode = viewStore.useViewMode;
 
 /** MASTER §8 net worth → one line, `chart-1`. */
 const config = { net: { color: "var(--chart-1)" } } satisfies ChartConfig;
+/** The table view's value columns, as `netWorth.<column>` keys. */
+const TABLE_COLUMNS = ["assets", "liabilities", "net"] as const;
 
 export interface NetWorthChartProps {
   /** The title id: the view toggle is named by the card title. */
@@ -192,7 +194,7 @@ function NetWorthTable({ points, range }: { points: NetWorthPointDto[]; range: {
           <th scope="col" className={`${head} text-left`}>
             {t("netWorth.month")}
           </th>
-          {(["assets", "liabilities", "net"] as const).map((c) => (
+          {TABLE_COLUMNS.map((c) => (
             <th key={c} scope="col" className={`${head} text-right`}>
               {t(`netWorth.${c}`)}
             </th>

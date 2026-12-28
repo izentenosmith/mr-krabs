@@ -5,7 +5,7 @@ import { ApiError, type RuleConditionDto } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { renderApp } from "./harness";
+import { afterTurns, renderApp } from "./harness";
 import { api, db, deferred, mapping, money, resetApi, rule } from "./m5-rules-fixtures";
 import { choose, dialogGone, menuItem, names, openRules, rowOf, ruleName } from "./m5-rules-screen";
 
@@ -259,9 +259,12 @@ describe("C28: over 50 rows", () => {
 
   it("closing a rule opened by a link focuses its name though its row wasn't rendered", async () => {
     db.rules = Array.from({ length: 80 }, (_, i) => rule(`r-${i}`, `Regla ${i + 1}`));
-    await openRules("/rules?rule=r-79");
-    const dialog = within(await screen.findByRole("dialog", { name: "Editar regla" }));
+    renderApp("/rules?rule=r-79");
+    const dialog = within(await afterTurns(() => screen.getByRole("dialog", { name: "Editar regla" })));
     fireEvent.click(dialog.getByRole("button", { name: "Cancelar" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Regla 80" })).toHaveFocus());
+    // Focus lands a frame after the row renders: a stalled worker loses that gap to a 1 s clock.
+    await afterTurns(() => expect(document.activeElement).toHaveAccessibleName("Regla 80"));
+    expect(screen.getByRole("button", { name: "Regla 80" })).toHaveFocus();
+    expect(window.scrollY).toBeGreaterThan(0); // the navigation that closes it scrolls to the top
   });
 });

@@ -2,6 +2,7 @@
 
 use mrk_store::{MemberRow, ParticipantRow};
 
+use crate::FieldReason;
 use crate::api::{
     MemberColor, MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     SplitPreviewDto, SplitPreviewInput,
@@ -40,7 +41,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "color",
-                    "taken",
+                    FieldReason::Taken,
                     "the other member holds that colour",
                 ));
             }
@@ -157,7 +158,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "name",
-                    "invalidName",
+                    FieldReason::InvalidName,
                     "a participant name is required",
                 ));
             }
@@ -168,7 +169,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Conflict,
                     "name",
-                    "taken",
+                    FieldReason::Taken,
                     "another participant has that name",
                 ));
             }

@@ -264,6 +264,14 @@ fn ac4_a_rule_outside_the_subset_is_validation() {
         field(&e, "template.toAccountId").as_deref(),
         Some("errors.field.sameAccount")
     );
+    // An account id that is not one: the reason is an i18n key like every other (REQ-907).
+    let mut input = base.clone();
+    input["template"]["accountId"] = json!("not-an-id");
+    let e = env.err("recurring_upsert", json!({ "input": input }));
+    assert_eq!(
+        field(&e, "template.accountId").as_deref(),
+        Some("errors.field.notFound")
+    );
     assert!(env.since().is_empty());
     assert_eq!(env.ok("recurring_list", json!({})), json!([]));
 }
