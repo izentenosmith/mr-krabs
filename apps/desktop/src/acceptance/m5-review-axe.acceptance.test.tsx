@@ -36,15 +36,13 @@ const mixed = [
 ];
 
 describe("C26: axe finds nothing on the review", () => {
-  it("in each filter", async () => {
+  it.each(["Por resolver", "Duplicadas", "Transferencias", "Con error", "Todas"])("in the filter %s", async (name) => {
     load(mixed);
     await openTable();
-    for (const name of ["Por resolver", "Duplicadas", "Transferencias", "Con error", "Todas"]) {
-      fireEvent.click(await filter(name));
-      await waitFor(async () => expect(await filter(name)).toBeChecked());
-      await screen.findByRole("treegrid");
-      await expectNoAxeViolations();
-    }
+    fireEvent.click(await filter(name));
+    await waitFor(async () => expect(await filter(name)).toBeChecked());
+    await screen.findByRole("treegrid");
+    await expectNoAxeViolations();
   });
 
   it("with a selection", async () => {
