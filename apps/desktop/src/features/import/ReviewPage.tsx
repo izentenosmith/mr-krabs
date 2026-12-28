@@ -26,7 +26,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const qc = useQueryClient();
   const navigate = useNavigate();
   const loadingId = useId();
-  const { alreadyOpen, watch, committed } = useRunningImport();
+  const { alreadyOpen, watch, committed, batchId: runs } = useRunningImport();
   const lock = useLockedWhileRunning();
   const review = useQuery(importQuery(batchId));
   const batch = review.data;
@@ -37,10 +37,11 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const hasEnded = useRef(false);
   useEffect(watch, [watch]);
 
-  // Discarded, committed or undone, here or in another window.
-  // The last copy stays after a refused refetch.
-  const isGone = (batch && batch.status !== "staged") || (review.isError && ApiError.from(review.error).code === "NOT_FOUND");
   const isOurs = committed === batchId;
+  // Discarded, committed or undone, here or in another window, or an address no review can have. The last copy stays after a
+  // refused refetch. While this window records it, the end is for Commit to tell.
+  const isRefused = review.isError && (ApiError.from(review.error).code === "NOT_FOUND" || (!batch && ApiError.from(review.error).code === "VALIDATION"));
+  const isGone = runs !== batchId && ((batch && batch.status !== "staged") || isRefused);
   useEffect(() => {
     if (!isGone || isOurs || hasEnded.current) return;
     toast.error(t("import.gone"), { id: `import-gone-${batchId}` });

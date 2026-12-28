@@ -17,12 +17,12 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
-import { importQuery } from "../queries";
 import { RetryArea } from "../RetryArea";
 import { useCount } from "../useCount";
 import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
 import { Filters, SelectionBar } from "./FilterBar";
+import { focusGuard } from "./focusGuard";
 import { Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview } from "./queries";
@@ -31,6 +31,7 @@ import { RowDialog } from "./RowDialog";
 import { countSelected, everything, picked, sent, toggle, without, type Selection } from "./selection";
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
+import { useIsGone, useLeaveWhenGone } from "./useIsGone";
 import { useReviewRows } from "./useReviewRows";
 import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
@@ -58,6 +59,8 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const filter = asked ?? opensOn;
   const total = batch.counts[filter];
   const { query, rows, missing, need } = useReviewRows(batchId, filter, total);
+  const isGone = useIsGone(batchId);
+  useLeaveWhenGone(batchId, query.error);
 
   const [ticked, setSelection] = useState<Selection>(() => picked(filter));
   // One made in another filter is of rows that aren't here.
@@ -65,7 +68,6 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const selected = countSelected(selection, total, rows);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [refusal, setRefusal] = useState<CommitRefusal | null>(null);
-  const [isCommitting, setCommitting] = useState(false);
 
   const table = useRef<ReviewTableHandle>(null);
   const primary = useRef<HTMLButtonElement>(null);
@@ -87,14 +89,14 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const show = (next: ImportFilter) => {
     if (next !== filter) void navigate({ to: "/import/$batchId", params: { batchId }, search: { filter: next }, replace: true });
   };
-  /** A row to focus once the table that shows it is there. */
-  const [awaited, setAwaited] = useState<{ target: Target; filter: ImportFilter } | null>(null);
+  /** A row to focus once the table that shows it is there, if focus is still free to go (`mayMove`). */
+  const [awaited, setAwaited] = useState<{ target: Target; filter: ImportFilter; mayMove?: () => boolean } | null>(null);
   // The table comes with its rows, on a render of its own.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!awaited || awaited.filter !== filter || !table.current) return;
     setAwaited(null);
-    table.current.focus(awaited.target);
+    if (awaited.mayMove?.() !== false) table.current.focus(awaited.target);
   });
 
   // Rows that left the filter are no longer picked: nothing acts on what isn't there.
@@ -103,7 +105,12 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     const before = seen.current;
     const ids = rows.map((r) => r.id);
     seen.current = { filter, ids };
-    if (before.filter !== filter) return setSelection((s) => (s.filter === filter ? s : picked(filter))); // nor when the user goes back
+    if (before.filter !== filter) {
+      // What was meant for another filter isn't there when the user goes back to it.
+      setSelection((s) => (s.filter === filter ? s : picked(filter)));
+      setAwaited((a) => (a?.filter === filter ? a : null));
+      return;
+    }
     const now = new Set(ids);
     setSelection((s) => without(s, before.ids.filter((row) => !now.has(row))));
   }, [rows, filter]);
@@ -116,6 +123,9 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   });
 
   const failedToast = (raw: unknown) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(answerCopyKey(raw))));
+  const failedToRead = async (raw: unknown) => {
+    if (!(await isGone(raw))) failedToast(raw);
+  };
   const update = (rowsSent: Parameters<typeof api.import.updateRows>[0]["rows"], patch: ImportRowPatch) =>
     write(() => api.import.updateRows({ batchId, rows: rowsSent, patch }));
 
@@ -134,7 +144,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     const back = near(row.id);
     if (Object.keys(patch).length > 0 && !(await update({ type: "ids", ids: [row.id] }, patch))) return;
     returnTo.current = back;
-    const next = goesOn ? await nextUnresolved(batchId, row.line).catch(failedToast) : undefined;
+    const next = goesOn ? await nextUnresolved(batchId, row.line).catch(failedToRead) : undefined;
     if (next && typeof next === "object" && next.id !== row.id) {
       returnTo.current = near(next.id);
       setDialog({ type: "row", row: next, isNext: true });
@@ -142,15 +152,18 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   };
   const omit = async (row: ImportRowDto, isOmitted: boolean) => {
     const back = near(row.id);
+    const mayMove = focusGuard(`[data-treegrid-row="${row.id}"]`, '[role="menu"]');
     try {
-      if (await update({ type: "ids", ids: [row.id] }, { choice: { type: isOmitted ? "skip" : "restore" } })) setAwaited({ target: back, filter });
+      if (!(await update({ type: "ids", ids: [row.id] }, { choice: { type: isOmitted ? "skip" : "restore" } }))) return;
+      if (seen.current.filter === filter) setAwaited({ target: back, filter, mayMove });
     } catch (raw) {
       failedToast(raw);
     }
   };
 
-  const endSelection = () => {
+  const endSelection = (mayMove: () => boolean) => {
     setSelection(picked(filter));
+    if (!mayMove()) return;
     if (table.current) table.current.focusLast();
     else focusPrimary();
   };
@@ -160,11 +173,12 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     toast([t(`import.review.${key}`, { count: changed, n: count(changed) }), stayed].filter(Boolean).join(" "));
   };
   const omitSelected = async () => {
+    const mayMove = focusGuard(filters.current);
     try {
       const answer = await update(sent(selection), { choice: { type: "skip" } });
       if (!answer) return;
       tell("omitted", answer);
-      endSelection();
+      endSelection(mayMove);
     } catch (raw) {
       failedToast(raw);
     }
@@ -180,44 +194,50 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
 
   const isArchived = batch.warnings.some((w) => w.code === "account_archived");
   const goToUnresolved = async () => {
+    const mayMove = focusGuard();
     const isPending = (r: ImportRowDto) => r.decision === "pending";
     const here = rows.find(isPending);
     // Of a filter that has them all, the first loaded is the first there is.
-    const first = here ?? (await nextUnresolved(batchId).catch(failedToast));
+    const first = here ?? (await nextUnresolved(batchId).catch(failedToRead));
     if (!first || typeof first !== "object") return;
     const shows = here || filter === "unresolved" ? filter : "all";
     show(shows);
-    setAwaited({ target: { ids: [first.id], isAwaited: true }, filter: shows });
+    setAwaited({ target: { ids: [first.id], isAwaited: true }, filter: shows, mayMove });
   };
-  const commit = async () => {
+  const commitFocus = useRef<(() => boolean) | null>(null);
+  const commit = () => {
     setRefusal(null);
-    setCommitting(true);
-    const answer = await running.commit(batch);
-    setCommitting(false);
-    if (!answer) return;
-    setRefusal(answer);
-    void refreshReview(qc, batchId);
-    const now = qc.getQueryData<ImportBatchDto>(importQuery(batchId).queryKey);
-    if (answer.type === "needs_review" && answer.rowIds.length > 0) {
-      setSelection(picked(filter));
-      show("unresolved");
-      setAwaited({ target: { ids: answer.rowIds, isAwaited: true }, filter: "unresolved" });
-    } else if (now?.warnings.some((w) => w.code === "account_archived")) change.current?.focus();
-    else primary.current?.focus();
+    commitFocus.current = focusGuard();
+    void running.commit(batch);
   };
   const prepareAgain = async (accountId: string) => {
     setDialog(null);
     if (accountId === batch.accountId) return;
-    try {
-      await running.setAccount(batch, accountId);
-      setRefusal(null);
-      setSelection(picked(filter));
-      void refreshReview(qc, batchId);
-      if (document.activeElement === document.body || document.activeElement === change.current) focusPageTitle();
-    } catch (raw) {
-      setDialog({ type: "account", accountId, refusal: ApiError.from(raw) });
-    }
+    if (!(await running.setAccount(batch, accountId))) return;
+    setRefusal(null);
+    setSelection(picked(filter));
+    void refreshReview(qc, batchId);
+    if (document.activeElement === document.body || document.activeElement === change.current) focusPageTitle();
   };
+  // Why one of them recorded nothing: this page may be another one than asked, if the user left and came back.
+  const { refused, takeRefused } = running;
+  useEffect(() => {
+    if (refused?.batchId !== batchId) return;
+    takeRefused();
+    if (refused.of === "account") return setDialog({ type: "account", accountId: refused.accountId, refusal: refused.error });
+    const { why } = refused;
+    const mayMove = commitFocus.current ?? focusGuard("[data-page-title]");
+    commitFocus.current = null;
+    setRefusal(why);
+    void refreshReview(qc, batchId);
+    if (why.type === "needs_review" && why.rowIds.length > 0) {
+      setSelection(picked(filter));
+      show("unresolved");
+      setAwaited({ target: { ids: why.rowIds, isAwaited: true }, filter: "unresolved", mayMove });
+    } else if (!mayMove()) return;
+    else if (isArchived) change.current?.focus();
+    else primary.current?.focus();
+  }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
   const ids = { left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none` };
   const { unresolved } = batch.counts;
@@ -229,7 +249,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     if (waits) return;
     if (unresolved > 0) void goToUnresolved();
     else if (isArchived) change.current?.focus();
-    else if (batch.canCommit) void commit();
+    else if (batch.canCommit) commit();
   };
 
   const isOwn = running.batchId === batchId;
@@ -292,7 +312,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
           transactions={batch.transactionCount}
           unresolved={unresolved}
           isStopped={isStopped || waits}
-          isBusy={isCommitting}
+          isBusy={isOwn && running.isCommitting}
           aria-describedby={reasons.filter(Boolean).join(" ") || undefined}
           onClick={press}
         />,
@@ -316,6 +336,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         names={names}
         archivedId={ids.archived}
         isBusy={isSaving}
+        lock={whileRunning}
         onSee={(rowIds) => {
           show("all");
           setSelection(picked("all", rowIds));

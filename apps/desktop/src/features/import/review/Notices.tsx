@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next";
 import { Check, Info, TriangleAlert } from "lucide-react";
 import type { ImportBatchDto } from "@mr-krabs/api-client";
 
-import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
+import { LockedButton } from "@/features/recurring/LockedButton";
 import { cn } from "@/lib/utils";
 
+import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 
 const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
@@ -30,6 +31,7 @@ export function Notices({
   names,
   archivedId,
   isBusy,
+  lock,
   onSee,
 }: {
   batch: ImportBatchDto;
@@ -38,6 +40,7 @@ export function Notices({
   archivedId: string;
   /** A row is being changed: the closing balance is about to be another. */
   isBusy: boolean;
+  lock: Lock;
   onSee: (rowIds: string[]) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -86,9 +89,9 @@ export function Notices({
                 key={i}
                 tone="warning"
                 action={
-                  <Button type="button" variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={() => onSee(w.rowIds)}>
+                  <LockedButton {...lock} type="button" variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={() => onSee(w.rowIds)}>
                     {t("import.review.see")}
-                  </Button>
+                  </LockedButton>
                 }
               >
                 {t("import.review.beforeOpening", {

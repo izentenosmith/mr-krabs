@@ -18,6 +18,7 @@ import { QueryNote } from "../QueryNote";
 import { Radios } from "../Radios";
 import { useCount } from "../useCount";
 import { unknownQuery } from "./queries";
+import { useLeaveWhenGone } from "./useIsGone";
 
 const NO_NAMES: UnknownCategoryDto[] = [];
 const sidesOf = (u: UnknownCategoryDto): ImportSides => (u.chargeCount === 0 ? "credits" : u.creditCount === 0 ? "charges" : "both");
@@ -40,6 +41,7 @@ export function UnknownPanel({
   const count = useCount();
   const query = useQuery(unknownQuery(batchId));
   const names = query.data ?? NO_NAMES;
+  useLeaveWhenGone(batchId, query.error);
   const { categories } = useRuleData();
   const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
   const [isOpen, setOpen] = useState(true);
@@ -75,6 +77,15 @@ export function UnknownPanel({
     if (await resolve(unknown.name, sidesOf(unknown), categoryId)) resolved.current = next;
     setSaving(null);
   };
+
+  // A category just created waits for its name while another import runs.
+  const [made, setMade] = useState<{ unknown: UnknownCategoryDto; categoryId: string } | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `made` says when there is something to do
+  useEffect(() => {
+    if (!made || lock.locked) return;
+    setMade(null);
+    void choose(made.unknown, made.categoryId);
+  });
 
   const rowsOf = (u: UnknownCategoryDto) => {
     const side = (key: "charges" | "credits" | "rows", n: number) => t(`import.review.unknown.${key}`, { count: n, n: count(n) });
@@ -152,7 +163,7 @@ export function UnknownPanel({
           }}
           onCreated={(categoryId) => {
             setCreating(null);
-            void choose(creating, categoryId);
+            setMade({ unknown: creating, categoryId });
           }}
         />
       )}
