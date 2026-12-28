@@ -1192,7 +1192,7 @@ fn a_bank_line_confirms_my_side_of_a_settlement_and_leaves_the_hidden_one() {
 #[test]
 fn an_import_whose_entry_has_a_hidden_part_now_is_not_undone() {
     for is_hidden in [true, false] {
-        let mut home = Home::new(&format!("undo-{is_hidden}"));
+        let home = Home::new(&format!("undo-{is_hidden}"));
         let (theirs, split) = (home.theirs.clone(), home.split(false));
         let mut partner = home.full();
         let batch = partner.stage(&theirs, "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n");
