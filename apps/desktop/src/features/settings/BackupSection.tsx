@@ -58,6 +58,7 @@ export function BackupSection() {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground text-sm">{t("backup.desc")}</p>
+      <p className="text-muted-foreground text-xs">{t("backup.reviewText")}</p>
       <div className="flex gap-2">
         <Button
           ref={createRef}
