@@ -4,21 +4,22 @@
 |---|---|---|
 | [0001](0001-local-first-no-servers.md) | Local-first, zero infrastructure | Accepted |
 | [0002](0002-logic-in-rust-sqlite-as-storage.md) | All logic in Rust; SQLite as storage only | Accepted |
-| [0003](0003-double-entry-integer-minor-units.md) | Double-entry ledger with integer minor units | Accepted |
+| [0003](0003-double-entry-integer-minor-units.md) | Double-entry ledger with integer minor units | Accepted; amended (2026-12-28) |
 | [0004](0004-noise-protocol-for-lan.md) | Noise XX + SPAKE2 pairing for LAN sync | Accepted |
-| [0005](0005-hlc-per-field-lww.md) | HLC + per-field LWW change log | Accepted |
-| [0006](0006-ai-optional-extractor-only.md) | AI is optional and only proposes | Accepted |
-| [0007](0007-devserver-http-shell.md) | Dev-only HTTP shell for Docker development | Accepted |
-| [0008](0008-deterministic-ids-for-seeded-rows.md) | Deterministic ids for seeded rows | Accepted |
-| [0009](0009-posting-legs-and-per-leg-status.md) | Posting legs and per-leg status | Accepted |
-| [0010](0010-change-log-from-m1.md) | Change log written from M1 | Accepted |
-| [0011](0011-opening-balance-fx-leg.md) | Opening balances balance against an FX-trading leg | Accepted |
-| [0012](0012-sync-visibility-decided-at-send-time.md) | Sync visibility is decided at send time | Accepted |
-| [0013](0013-installment-purchase-one-entry.md) | An installment purchase is one entry; budget mode attributes at report time | Accepted |
+| [0005](0005-hlc-per-field-lww.md) | HLC + per-field LWW change log | Accepted; amended (2026-12-27) |
+| [0006](0006-ai-optional-extractor-only.md) | AI is optional and only proposes | Accepted; amended (2026-12-28) |
+| [0007](0007-devserver-http-shell.md) | Dev-only HTTP shell for Docker development | Accepted; amended (2026-12-28) |
+| [0008](0008-deterministic-ids-for-seeded-rows.md) | Deterministic ids for seeded rows | Accepted; amended (2026-12-28) |
+| [0009](0009-posting-legs-and-per-leg-status.md) | Posting legs and per-leg status | Accepted; amended (M5/DEC-501, 2026-12-28) |
+| [0010](0010-change-log-from-m1.md) | Change log written from M1 | Accepted; amended (2026-12-28) |
+| [0011](0011-opening-balance-fx-leg.md) | Opening balances balance against an FX-trading leg | Accepted; amended (2026-12-28) |
+| [0012](0012-sync-visibility-decided-at-send-time.md) | Sync visibility is decided at send time | Accepted; amended (0016, M5/DEC-513) |
+| [0013](0013-installment-purchase-one-entry.md) | An installment purchase is one entry; budget mode attributes at report time | Accepted; amended (2026-12-28) |
 | [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at the latest rate on or before its date, then sum | Accepted |
 | [0015](0015-one-household-create-per-household.md) | One `household_create` per household; later devices join and link to an existing member | Accepted (DEC-200, DEC-219) |
 | [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Accepted (DEC-202, DEC-219) |
-| [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Proposed (DEC-902, DEC-903, DEC-907) |
+| [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Accepted (M9/DEC-901 to 903, DEC-907, DEC-920, DEC-922; Design/DEC-1014); amended (M9/DEC-925, 2026-12-28) |
 | [0019](0019-own-pdf-reader.md) | Bank PDFs are read by a small reader of our own | Accepted (DEC-548, DEC-549, DEC-550); amended (DEC-559) |
+| [0020](0020-por-cobrar-system-account.md) | What friends owe sits in a system account, "Por cobrar" | Proposed (M3/DEC-201, DEC-210, DEC-211; Design/DEC-1014) |
 
 Template: Context → Decision → Consequences.

@@ -1,6 +1,6 @@
 # ADR-0008 · Deterministic ids for seeded rows
 
-**Status:** Accepted (2026-11-22, with the schema review proposal rev. 3)
+**Status:** Accepted (2026-11-22, with the schema review proposal rev. 3) · amended 2026-12-28, see [Amendment](#amendment-2026-12-28)
 
 ## Context
 The household starts with a default category tree and default savings/investment accounts (docs/01). Each paired device creates them on its own: on household creation, and on adoption when a second device joins. With random UUIDv7 ids, two devices would produce two copies of every default row, and pairing would duplicate the whole tree.
@@ -26,3 +26,6 @@ The household starts with a default category tree and default savings/investment
 - ✅ Any user edit (hlc > 0) beats the seed under per-field LWW.
 - ❌ An exception to "IDs are UUIDv7" that every reviewer must know about. A test pins the namespace.
 - ❌ A new default in a later release needs a new `seed_key`; changing an old seed's content does not reach existing households.
+
+## Amendment (2026-12-28)
+A category name remembered from a bank's file (`import_category_mapping`, M5) also gets a UUIDv5, made from its format, the name and the side it applies to, so that the same name remembered on two Macs is one row. Unlike a seeded row it is user data: it carries a normal HLC and is in the change log. Every other row that a user creates keeps UUIDv7.

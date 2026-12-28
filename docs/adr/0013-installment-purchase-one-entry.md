@@ -1,6 +1,6 @@
 # ADR-0013 · An installment purchase is one entry; budget mode attributes at report time
 
-**Status:** Accepted (2026-12-06, owner decisions DEC-100 Q2 and DEC-102 Q5 during M4)
+**Status:** Accepted (2026-12-06, owner decisions DEC-100 Q2 and DEC-102 Q5 during M4) · amended 2026-12-28, see [Amendment](#amendment-2026-12-28)
 
 ## Context
 Chilean cards sell in *cuotas*: a purchase of 600.000 in 6 installments of 104.500. The bank owes
@@ -51,3 +51,7 @@ installments. Schema v3 already has `installment_plan` (with its own `budget_mod
 - What would change our mind: statement import (M5) needs per-installment ledger lines to
   reconcile, or the household asks to change a plan's mode after the fact (then a plan-level
   command, still not an entry rewrite).
+
+## Amendment (2026-12-28)
+- **Installments of different amounts** (Design/DEC-1015). This closes the question left open above: every installment stays at the typed amount. When the bank's first or last one differs by a rounding remainder, the plan's total differs from the bank's by that much. This is a known limit.
+- **Statement import** (M5/DEC-502 Q6). It did not need ledger lines per installment. A statement line that is an installment of a recorded purchase is recognised and writes nothing, so one entry per purchase stands.

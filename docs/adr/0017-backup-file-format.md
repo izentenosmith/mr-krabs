@@ -1,6 +1,6 @@
 # ADR-0017 · Backup file format v1: an age/scrypt passphrase stream behind a versioned header, read forever
 
-**Status:** Proposed (M9 B1; DEC-901 Q1, DEC-902 Q4, DEC-903 Q7, DEC-907).
+**Status:** Accepted (M9/DEC-901 Q1, DEC-902 Q4, DEC-903 Q7, DEC-907, DEC-920, DEC-922; Design/DEC-1014) · amended (M9/DEC-925) and 2026-12-28, see [Amendment](#amendment-2026-12-28)
 
 ## Context
 The household's ledger is one SQLite file. M9 needs a backup the owner can keep in a folder of
@@ -73,3 +73,6 @@ read, so it has to be useless without a secret the owner holds.
   header leaks only a version number. Rejected.
 - **A homegrown scrypt + AEAD format.** Rejected: age is a specified, audited format with
   independent implementations, which is what "read forever" needs.
+
+## Amendment (2026-12-28)
+The finished file is not hard-linked into place, because exFAT and FAT drives have no hard links. The app first creates an empty file under the first free name, which fails if the name is taken, and then renames the finished file over it. An existing backup is still never replaced, and a half-written one never has a final name. If the app stops between the two steps, an empty file keeps the name; restoring it is refused (`BACKUP_INVALID`).
