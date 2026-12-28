@@ -14,6 +14,7 @@ use mrk_store::{
     PostingRow,
 };
 
+use crate::FieldReason;
 use crate::api::{
     CategorySource, ImportBatchDto, ImportCandidateDto, ImportCandidateKind, ImportCheckDto,
     ImportCheckKind, ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter,
@@ -483,12 +484,12 @@ impl App {
         let mut f = Fields::default();
         let limit = query.limit.unwrap_or(LIMIT_DEFAULT);
         if !(1..=LIMIT_MAX).contains(&limit) {
-            f.add("limit", "outOfRange");
+            f.add("limit", FieldReason::OutOfRange);
         }
         // The last line of the page before.
         let after = query.cursor.as_deref().map(str::parse::<i64>);
         if matches!(after, Some(Err(_))) {
-            f.add("cursor", "invalid");
+            f.add("cursor", FieldReason::Invalid);
         }
         f.finish()?;
         let after = after.and_then(Result::ok);

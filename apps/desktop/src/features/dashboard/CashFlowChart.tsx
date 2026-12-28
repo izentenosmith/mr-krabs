@@ -25,6 +25,8 @@ const config = {
 } satisfies ChartConfig;
 
 const SERIES = ["income", "expense", "saved"] as const;
+/** The table view's value columns, as `dashboard.<column>` keys. */
+const TABLE_COLUMNS = ["income", "expense", "saved", "free", "savingsRate"] as const;
 
 export interface CashFlowChartProps {
   /** The card's title row content (title and window), shown left of the view toggle. */
@@ -272,7 +274,7 @@ export function CashFlowTable({ months, range }: { months: CashFlowMonthDto[]; r
           <th scope="col" className={`${head} text-left`}>
             {t("dashboard.month")}
           </th>
-          {(["income", "expense", "saved", "free", "savingsRate"] as const).map((c) => (
+          {TABLE_COLUMNS.map((c) => (
             <th key={c} scope="col" className={`${head} text-right`}>
               {t(`dashboard.${c}`)}
             </th>

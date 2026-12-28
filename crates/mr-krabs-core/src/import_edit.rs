@@ -9,6 +9,7 @@ use mrk_domain::report::Month;
 use mrk_import::statement::installment;
 use mrk_store::{AccountRow, ImportBatchRow, ImportOutcome, ImportRowRow};
 
+use crate::FieldReason;
 use crate::api::{
     CategorySource, ImportAskedAgainDto, ImportCandidateDto, ImportCandidateKind as Kind,
     ImportDecision, ImportDirection, ImportDroppedField as Dropped, ImportField,
@@ -85,10 +86,10 @@ fn cuota(row: &ImportRowRow) -> Cuota {
     (row.installment_no, row.installment_total)
 }
 
-pub(crate) fn refused(field: &str, reason: &str) -> ApiError {
+pub(crate) fn refused(field: &str, reason: FieldReason) -> ApiError {
     let code = match reason {
-        "notFound" => ErrorCode::NotFound,
-        "currencyMismatch" => ErrorCode::CurrencyMismatch,
+        FieldReason::NotFound => ErrorCode::NotFound,
+        FieldReason::CurrencyMismatch => ErrorCode::CurrencyMismatch,
         _ => ErrorCode::Validation,
     };
     field_error(code, field, reason, "the review can't take this")
@@ -242,11 +243,11 @@ impl App {
         let memo = text("memo", &patch.memo, MEMO_MAX);
         // A statement has one account.
         if patch.account_id.is_some() {
-            f.add("accountId", "notAllowed");
+            f.add("accountId", FieldReason::NotAllowed);
         }
         let date = patch.date.as_ref().map(|d| d.trim().parse::<Date>());
         if matches!(date, Some(Err(_))) {
-            f.add("date", "invalidDate");
+            f.add("date", FieldReason::InvalidDate);
         }
         let cuota = patch.installment.as_ref().map(|text| match text.trim() {
             "" => Ok(None),
@@ -256,19 +257,19 @@ impl App {
                 .ok_or(()),
         });
         if matches!(cuota, Some(Err(()))) {
-            f.add("installment", "invalid");
+            f.add("installment", FieldReason::Invalid);
         }
         if let Some(month) = &patch.first_due_month
             && Month::parse(month).is_err()
         {
-            f.add("firstDueMonth", "invalid");
+            f.add("firstDueMonth", FieldReason::Invalid);
         }
         f.finish()?;
         let amount = |field, text: &String, is_ok: fn(i64) -> bool| {
             let amount = parse_amount(field, text, currency)?.minor;
             is_ok(amount)
                 .then_some(amount)
-                .ok_or_else(|| refused(field, "invalidAmount"))
+                .ok_or_else(|| refused(field, FieldReason::InvalidAmount))
         };
         let cash_price = patch.cash_price.as_ref().map(|text| {
             (!text.trim().is_empty())
@@ -278,10 +279,10 @@ impl App {
         if let Some(Choice::Transfer { account_id, .. }) = &patch.choice {
             let other = self.importable_account("choice.accountId", account_id)?;
             if other.id == account.id {
-                return Err(refused("choice.accountId", "sameAccount"));
+                return Err(refused("choice.accountId", FieldReason::SameAccount));
             }
             if other.currency_code != account.currency_code {
-                return Err(refused("choice.accountId", "currencyMismatch"));
+                return Err(refused("choice.accountId", FieldReason::CurrencyMismatch));
             }
         }
         Ok(Patch {
@@ -391,7 +392,7 @@ fn is_same((marked, its_cuota): &(ImportOutcome, Cuota), row: &ImportRowRow) -> 
 impl Editor<'_> {
     fn change(&mut self, old: &ImportRowRow, dto: &ImportRowDto) -> Result<Change, ApiError> {
         if is_zero(old) && matches!(self.patch.choice, Some(Choice::Restore {})) {
-            return Err(refused("choice", "notAllowed"));
+            return Err(refused("choice", FieldReason::NotAllowed));
         }
         let mut row = old.clone();
         let is_corrected = self.correct(&mut row, dto)?;
@@ -445,7 +446,7 @@ impl Editor<'_> {
         let mut correct = |field, name: &str, is_new: bool| {
             let mut failed = issues.iter_mut().filter(|i| i.field == field).peekable();
             if failed.peek().is_none() {
-                return Err(refused(name, "notAllowed"));
+                return Err(refused(name, FieldReason::NotAllowed));
             }
             for issue in failed {
                 is_changed |= is_new || !issue.is_corrected;
@@ -484,7 +485,7 @@ impl Editor<'_> {
             let amount = row.amount_minor.filter(|minor| *minor != 0);
             let turned = amount.and_then(i64::checked_neg);
             let (Some(amount), Some(turned)) = (amount, turned) else {
-                return Err(refused("direction", "notAllowed"));
+                return Err(refused("direction", FieldReason::NotAllowed));
             };
             if (amount < 0) != (direction == ImportDirection::Charge) {
                 row.amount_minor = Some(turned);
@@ -565,7 +566,7 @@ impl Editor<'_> {
     ) -> Result<Option<String>, ApiError> {
         let is_option = |o: &ImportOutcome| dto.options.iter().any(|d| wire(*d) == o.decision);
         if outcome_of(choice).is_some_and(|o| !is_option(&o)) {
-            return Err(refused("choice", "notAllowed"));
+            return Err(refused("choice", FieldReason::NotAllowed));
         }
         type Link = fn(&ImportCandidateDto) -> Option<&String>;
         let find = |kinds: &[Kind], link: Link, id: &String, field: &str| {
@@ -575,7 +576,7 @@ impl Editor<'_> {
             let found = dto.candidates.iter().find(is_free);
             found
                 .filter(|_| !self.used.contains(id))
-                .ok_or_else(|| refused(field, "notFound"))
+                .ok_or_else(|| refused(field, FieldReason::NotFound))
         };
         let entry: Link = |c| c.entry_id.as_ref();
         let id = match choice {
@@ -607,7 +608,7 @@ impl Editor<'_> {
                 let link: Link = |c| c.row_id.as_ref();
                 let side = find(&[Kind::StagedRow], link, id, "choice.rowId")?;
                 if side.account_id.as_ref() != Some(account_id) {
-                    return Err(refused("choice.accountId", "mismatch"));
+                    return Err(refused("choice.accountId", FieldReason::Mismatch));
                 }
                 id
             }
@@ -615,7 +616,7 @@ impl Editor<'_> {
             Choice::Transfer { row_id: None, .. }
                 if !dto.options.contains(&ImportDecision::Create) =>
             {
-                return Err(refused("choice.rowId", "required"));
+                return Err(refused("choice.rowId", FieldReason::Required));
             }
             _ => return Ok(None),
         };
@@ -652,7 +653,7 @@ impl Editor<'_> {
             D::InstallmentRest,
         ];
         if patch.category_id.is_some() && !takes.map(wire).contains(&row.outcome.decision) {
-            return Err(refused("categoryId", "notAllowed"));
+            return Err(refused("categoryId", FieldReason::NotAllowed));
         }
         for field in ENTERED {
             let (is_sent, name) = match field {
@@ -679,14 +680,16 @@ impl Editor<'_> {
     }
 
     /// Why the row can't keep what the user entered in this field.
-    fn misfit(&self, field: Dropped, row: &ImportRowRow) -> Result<Option<&'static str>, ApiError> {
+    fn misfit(&self, field: Dropped, row: &ImportRowRow) -> Result<Option<FieldReason>, ApiError> {
         let categories = self.review.context.categories.as_ref();
         let categories =
             categories.ok_or_else(|| ApiError::internal("an open review has its categories"))?;
         let purchase = self.purchase(row)?;
         let refusal = |id: &String, is_charge: bool| {
             let is_wrong = is_charge && categories.is_income(id) == Some(true);
-            categories.refusal(id).or(is_wrong.then_some("wrongKind"))
+            categories
+                .refusal(id)
+                .or(is_wrong.then_some(FieldReason::WrongKind))
         };
         Ok(match field {
             Dropped::Category => {
@@ -696,24 +699,24 @@ impl Editor<'_> {
                 id.and_then(|id| refusal(id, is_charge))
             }
             Dropped::CashPrice => row.cash_price_minor.and_then(|price| match purchase {
-                None => Some("notAllowed"),
-                Some(p) => (price > p.total_minor).then_some("outOfRange"),
+                None => Some(FieldReason::NotAllowed),
+                Some(p) => (price > p.total_minor).then_some(FieldReason::OutOfRange),
             }),
             Dropped::InterestCategory => {
                 let id = row.interest_category_id.as_ref();
                 id.and_then(|id| match has_interest(row, purchase) {
                     true => refusal(id, true),
-                    false => Some("notAllowed"),
+                    false => Some(FieldReason::NotAllowed),
                 })
             }
             _ => row.first_due_month.as_ref().and_then(|month| {
                 let bought = row.txn_date.as_ref().and_then(|d| d.get(..7));
                 if purchase.is_none() || self.review.context.has_card_days {
-                    Some("notAllowed")
+                    Some(FieldReason::NotAllowed)
                 } else {
                     // A plan never owes a cuota from before it was bought.
                     let is_early = bought.is_some_and(|b| month.as_str() < b);
-                    is_early.then_some("beforePurchase")
+                    is_early.then_some(FieldReason::BeforePurchase)
                 }
             }),
         })

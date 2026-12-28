@@ -12,6 +12,7 @@ use mrk_domain::{
 use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
 
+use crate::FieldReason;
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
     self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View,
@@ -481,7 +482,7 @@ impl App {
     fn create_fx_exchange(&self, x: &FxExchangeInput) -> Result<TxDetailDto, ApiError> {
         let mut f = Fields::default();
         if validate_civil_date(&x.date).is_err() {
-            f.add("date", "invalidDate");
+            f.add("date", FieldReason::InvalidDate);
         }
         let description = f.optional("description", x.description.as_deref(), DESCRIPTION_MAX);
         let memo = f.optional("memo", x.memo.as_deref(), MEMO_MAX);
@@ -497,7 +498,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "toAmount",
-                "sameCurrency",
+                FieldReason::SameCurrency,
                 DomainError::SameCurrencyExchange,
             ));
         }
@@ -535,8 +536,8 @@ impl App {
             // A balance pushed out of range names the exchange's own amount fields (F28).
             self.ensure_balances(false).map_err(|e| match e.code {
                 ErrorCode::Validation => e
-                    .with_field("fromAmount", "errors.field.outOfRange")
-                    .with_field("toAmount", "errors.field.outOfRange"),
+                    .with_field("fromAmount", FieldReason::OutOfRange)
+                    .with_field("toAmount", FieldReason::OutOfRange),
                 _ => e,
             })
         })?;
@@ -641,19 +642,19 @@ impl App {
     fn list_filter(&self, query: &TxQuery, limit: u32) -> Result<Option<EntryFilter>, ApiError> {
         let mut f = Fields::default();
         if !(1..=LIMIT_MAX).contains(&limit) {
-            f.add("limit", "outOfRange");
+            f.add("limit", FieldReason::OutOfRange);
         }
         for (field, date) in [("from", &query.from), ("to", &query.to)] {
             if date
                 .as_deref()
                 .is_some_and(|d| validate_civil_date(d).is_err())
             {
-                f.add(field, "invalidDate");
+                f.add(field, FieldReason::InvalidDate);
             }
         }
         let after = query.cursor.as_deref().map(decode_cursor);
         if after.as_ref().is_some_and(Option::is_none) {
-            f.add("cursor", "invalid");
+            f.add("cursor", FieldReason::Invalid);
         }
         f.finish()?;
         if let Some(a) = &query.account_id {
@@ -718,7 +719,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "categoryId",
-                "invalid",
+                FieldReason::Invalid,
                 "categoryId is not a UUID",
             ));
         }
@@ -867,7 +868,7 @@ impl App {
         match self.balances() {
             Ok(_) => Ok(()),
             Err(e) if has_input && e.code == ErrorCode::Validation => {
-                Err(e.with_field("amount", "errors.field.outOfRange"))
+                Err(e.with_field("amount", FieldReason::OutOfRange))
             }
             Err(e) => Err(e),
         }
@@ -917,14 +918,14 @@ impl App {
                     Err(field_error(
                         ErrorCode::Validation,
                         "categoryId",
-                        "wrongKind",
+                        FieldReason::WrongKind,
                         format!("the category is not an {expected} category"),
                     ))
                 } else if refuse_archived && self.category_archived_in_effect(id)? {
                     Err(field_error(
                         ErrorCode::Validation,
                         "categoryId",
-                        "archived",
+                        FieldReason::Archived,
                         "the category is archived",
                     ))
                 } else {
@@ -934,7 +935,7 @@ impl App {
             _ => Err(field_error(
                 ErrorCode::NotFound,
                 "categoryId",
-                "notFound",
+                FieldReason::NotFound,
                 "no such category",
             )),
         }
@@ -1367,7 +1368,7 @@ fn installment_not_editable() -> ApiError {
     field_error(
         ErrorCode::Validation,
         "type",
-        "notEditable",
+        FieldReason::NotEditable,
         "an installment purchase cannot be edited",
     )
 }
@@ -1527,7 +1528,7 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
     let mut f = Fields::default();
     // The ledger's one date rule for every entry_date written (X-6 F19).
     if validate_civil_date(date).is_err() {
-        f.add("date", "invalidDate");
+        f.add("date", FieldReason::InvalidDate);
     }
     let description = f.optional("description", description.as_deref(), DESCRIPTION_MAX);
     let memo = f.optional("memo", memo.as_deref(), MEMO_MAX);
@@ -1576,7 +1577,7 @@ fn positive_amount(field: &str, text: &str, currency: Currency) -> Result<Money,
         return Err(field_error(
             ErrorCode::Validation,
             field,
-            "invalidAmount",
+            FieldReason::InvalidAmount,
             DomainError::NonPositiveAmount,
         ));
     }
@@ -1590,37 +1591,37 @@ fn checked_id(id: &str) -> Result<String, ApiError> {
 
 /// A ledger refusal as its wire code (design Q6), with the input field it concerns.
 pub(crate) fn tx_error(input: Option<&NewTxInput>, e: DomainError) -> ApiError {
-    let field = |reason: &str, account: &str| {
+    let field = |reason: FieldReason, account: &str| {
         let path = match input {
             Some(NewTxInput::Transfer(t)) if t.from_account_id == account => "fromAccountId",
             Some(NewTxInput::Transfer(_)) => "toAccountId",
             _ => "accountId",
         };
-        (path, reason.to_owned())
+        (path, reason)
     };
     let target = match &e {
         DomainError::NonPositiveAmount | DomainError::ZeroAmount => {
-            Some(("amount", "invalidAmount".to_owned()))
+            Some(("amount", FieldReason::InvalidAmount))
         }
-        DomainError::Money(_) => Some(("amount", "invalidAmount".to_owned())),
-        DomainError::SameAccountTransfer => Some(("toAccountId", "sameAccount".to_owned())),
-        DomainError::InvalidDate(_) => Some(("date", "invalidDate".to_owned())),
+        DomainError::Money(_) => Some(("amount", FieldReason::InvalidAmount)),
+        DomainError::SameAccountTransfer => Some(("toAccountId", FieldReason::SameAccount)),
+        DomainError::InvalidDate(_) => Some(("date", FieldReason::InvalidDate)),
         // The amount carries the source's currency check; a transfer that passes it and still
         // mismatches is the destination's (F9).
         DomainError::CurrencyMismatch { account, .. } => match input {
             Some(NewTxInput::Transfer(t)) if t.to_account_id == *account => {
-                Some(("toAccountId", "currencyMismatch".to_owned()))
+                Some(("toAccountId", FieldReason::CurrencyMismatch))
             }
-            _ => Some(("amount", "currencyMismatch".to_owned())),
+            _ => Some(("amount", FieldReason::CurrencyMismatch)),
         },
-        DomainError::ArchivedAccount(a) => Some(field("archived", a)),
-        DomainError::AppOwnedAccount(a) => Some(field("notAllowed", a)),
-        DomainError::UnknownAccount(a) => Some(field("notFound", a)),
+        DomainError::ArchivedAccount(a) => Some(field(FieldReason::Archived, a)),
+        DomainError::AppOwnedAccount(a) => Some(field(FieldReason::NotAllowed, a)),
+        DomainError::UnknownAccount(a) => Some(field(FieldReason::NotFound, a)),
         _ => None,
     };
     let api = domain_error(e);
     match (input, target) {
-        (Some(_), Some((path, reason))) => api.with_field(path, format!("errors.field.{reason}")),
+        (Some(_), Some((path, reason))) => api.with_field(path, reason),
         _ => api,
     }
 }
@@ -1634,23 +1635,23 @@ fn fx_error(input: Option<&FxExchangeInput>, e: DomainError) -> ApiError {
     };
     let target = match &e {
         DomainError::CurrencyMismatch { account, .. } => {
-            side(account, "fromAmount", "toAmount").map(|f| (f, "currencyMismatch"))
+            side(account, "fromAmount", "toAmount").map(|f| (f, FieldReason::CurrencyMismatch))
         }
         DomainError::ArchivedAccount(a) => {
-            side(a, "fromAccountId", "toAccountId").map(|f| (f, "archived"))
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, FieldReason::Archived))
         }
         DomainError::AppOwnedAccount(a) => {
-            side(a, "fromAccountId", "toAccountId").map(|f| (f, "notAllowed"))
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, FieldReason::NotAllowed))
         }
         DomainError::UnknownAccount(a) => {
-            side(a, "fromAccountId", "toAccountId").map(|f| (f, "notFound"))
+            side(a, "fromAccountId", "toAccountId").map(|f| (f, FieldReason::NotFound))
         }
-        DomainError::SameAccountTransfer => Some(("toAccountId", "sameAccount")),
+        DomainError::SameAccountTransfer => Some(("toAccountId", FieldReason::SameAccount)),
         _ => None,
     };
     let api = domain_error(e);
     match target {
-        Some((path, reason)) => api.with_field(path, format!("errors.field.{reason}")),
+        Some((path, reason)) => api.with_field(path, reason),
         None => api,
     }
 }

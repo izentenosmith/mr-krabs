@@ -76,17 +76,20 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
       />
     );
     if (c.op === "is") return input("from", fieldName, errorOf("from") ? "from" : "to");
+    const from = input("from", t("rules.form.from"), "from");
+    const to = input("to", t("rules.form.to"), "to");
     return (
       <>
-        {input("from", t("rules.form.from"), "from")}
+        {from}
         <span className="text-sm">{t("rules.form.and")}</span>
-        {input("to", t("rules.form.to"), "to")}
+        {to}
       </>
     );
   };
 
   let control: ReactNode;
   if (c.field === "description") {
+    const props = value(fieldName, oneOf ? "texts" : "text");
     control = (
       <input
         autoComplete="off"
@@ -95,13 +98,14 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
         onChange={(e) => onChange({ text: e.target.value })}
         onKeyDown={oneOf ? addText : undefined}
         className={cn(controlClass, "w-0 min-w-40 flex-1")}
-        {...value(fieldName, oneOf ? "texts" : "text")}
+        {...props}
       />
     );
   } else if (c.field === "amount") {
+    const ends = range("text");
     control = (
       <>
-        {range("text")}
+        {ends}
         <select
           aria-label={t("rules.form.currency")}
           value={c.currency || currency}
@@ -120,12 +124,13 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
     control = range("date");
   } else {
     const options = oneOf ? live.filter((o) => !c.accountIds.includes(o.value)) : withCurrent(t, live, c.accountId, names.account);
+    const props = value(fieldName, oneOf ? "accountIds" : "accountId");
     control = (
       <select
         value={oneOf ? "" : c.accountId}
         onChange={(e) => onChange(oneOf ? { accountIds: [...c.accountIds, e.target.value] } : { accountId: e.target.value })}
         className={cn(controlClass, "w-0 min-w-40 flex-1")}
-        {...value(fieldName, oneOf ? "accountIds" : "accountId")}
+        {...props}
       >
         <option value="" disabled={oneOf}>
           {t(oneOf ? "rules.form.addAccount" : "rules.form.choose")}

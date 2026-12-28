@@ -100,10 +100,12 @@ function Scroller<T>({ items, children, head }: { items: readonly T[]; children:
   const before = shown[0]?.start ?? 0;
   // Its height is kept even before any line is drawn: a box with no height shows none.
   const after = virtualizer.getTotalSize() - (shown.at(-1)?.end ?? 0);
+  // Reached by keyboard only while there is something to scroll.
+  const scrollable = { tabIndex: 0, role: "group", "aria-label": t("import.columns.preview") };
   return (
     <div
       ref={box}
-      {...(overflows && { tabIndex: 0, role: "group", "aria-label": t("import.columns.preview") })}
+      {...(overflows && scrollable)}
       className="focus-visible:ring-ring/50 max-h-[calc(100vh-14rem)] overflow-auto outline-none focus-visible:ring-[3px]"
     >
       <table className="text-sm">

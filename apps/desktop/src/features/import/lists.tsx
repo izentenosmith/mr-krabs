@@ -90,14 +90,13 @@ function HistoryRow({
   const { t } = useTranslation();
   const names = usePeriodNames();
   const reasonId = useId();
-  const n = useCount();
   const lock = useLockedWhileRunning();
   const isUndone = batch.status === "reverted";
   const isElsewhere = !isUndone && !batch.canUndo;
   const counts = [
-    t("import.created", { count: batch.createdCount, n: n(batch.createdCount) }),
-    t("import.merged", { count: batch.mergedCount, n: n(batch.mergedCount) }),
-    t("import.skipped", { count: batch.skippedCount, n: n(batch.skippedCount) }),
+    t("import.created", { count: batch.createdCount }),
+    t("import.merged", { count: batch.mergedCount }),
+    t("import.skipped", { count: batch.skippedCount }),
   ];
   return (
     <BatchRow

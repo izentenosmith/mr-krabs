@@ -290,7 +290,7 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
           currencyLabel={label(dialog.currency)}
           baseLabel={label(dialog.base)}
           onOpenChange={(o) => o || setDialog(null)}
-          pickFile={() => api.dialog.openFile({ filters: [{ name: "CSV", extensions: ["csv", "txt"] }] })}
+          pickFile={() => api.dialog.openFile({ filters: [{ name: t("tx.export.filterName"), extensions: ["csv", "txt"] }] })}
           onImport={(path, overwrite) => importCsv(dialog, path, overwrite)}
           onCloseAutoFocus={closeFocus}
         />

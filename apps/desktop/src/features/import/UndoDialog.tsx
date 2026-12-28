@@ -16,7 +16,6 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
 import { importsKey } from "./queries";
-import { useCount } from "./useCount";
 
 export interface UndoDialogProps {
   batch: ImportBatchDto;
@@ -128,11 +127,10 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onLateError }: Un
 
 function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
   const { t } = useTranslation();
-  const n = useCount();
   const lines = [
-    p.deletedCount > 0 && t("import.undoing.created", { count: p.deletedCount, n: n(p.deletedCount) }),
-    p.editedCount > 0 && t("import.undoing.edited", { count: p.editedCount, n: n(p.editedCount) }),
-    p.restoredCount > 0 && t("import.undoing.restored", { count: p.restoredCount, n: n(p.restoredCount) }),
+    p.deletedCount > 0 && t("import.undoing.created", { count: p.deletedCount }),
+    p.editedCount > 0 && t("import.undoing.edited", { count: p.editedCount }),
+    p.restoredCount > 0 && t("import.undoing.restored", { count: p.restoredCount }),
     p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: p.unpaidRecurring.names.join(", ") }),
   ].filter((line) => line !== false);
   const isNothing = lines.length === 0 && p.openingBalanceCount === 0 && p.budgetCount === 0;

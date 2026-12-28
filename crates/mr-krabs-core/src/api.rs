@@ -14,7 +14,9 @@ use mrk_money::{Money, format_es_cl};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod field_reason;
 mod import;
+pub use field_reason::FieldReason;
 pub use import::*;
 
 // ───────────────────────────── errors ─────────────────────────────
@@ -48,6 +50,25 @@ pub enum ErrorCode {
     ImportCancelled,
 }
 
+impl ErrorCode {
+    /// Every code the core can emit; each needs copy under `errors.code` in both catalogues.
+    pub const ALL: &'static [ErrorCode] = &[
+        ErrorCode::Validation,
+        ErrorCode::NotFound,
+        ErrorCode::UnknownCommand,
+        ErrorCode::NotImplemented,
+        ErrorCode::CurrencyMismatch,
+        ErrorCode::UnbalancedEntry,
+        ErrorCode::Conflict,
+        ErrorCode::Internal,
+        ErrorCode::BackupPassphrase,
+        ErrorCode::BackupTooNew,
+        ErrorCode::BackupInvalid,
+        ErrorCode::ImportParse,
+        ErrorCode::ImportCancelled,
+    ];
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
 #[error("{code:?}: {message}")]
 pub struct ApiError {
@@ -79,11 +100,25 @@ impl ApiError {
             format!("{command} is not implemented yet"),
         )
     }
-    /// Adds a field error (field name as on the wire → i18n key).
-    pub fn with_field(mut self, field: impl Into<String>, i18n_key: impl Into<String>) -> Self {
+    /// Adds a field error: the field name as on the wire → the reason's `errors.field.*` key.
+    pub fn with_field(self, field: impl Into<String>, reason: FieldReason) -> Self {
+        self.insert(field.into(), reason.key().to_owned())
+    }
+    /// Adds a value under `fields` that is not a field error's i18n key: a code the page maps
+    /// from its own typed list (the rates import's `file` reason, the export's `path`) or a
+    /// line number. A field refusal uses `with_field`.
+    pub fn with_detail(self, field: impl Into<String>, value: impl Into<String>) -> Self {
+        let value = value.into();
+        debug_assert!(
+            !value.starts_with("errors.field."),
+            "{value} is a field error's key: use with_field"
+        );
+        self.insert(field.into(), value)
+    }
+    fn insert(mut self, field: String, value: String) -> Self {
         self.fields
             .get_or_insert_with(BTreeMap::new)
-            .insert(field.into(), i18n_key.into());
+            .insert(field, value);
         self
     }
 }
@@ -2922,7 +2957,7 @@ mod tests {
     #[test]
     fn errors_carry_codes_and_fields() {
         let e = ApiError::new(ErrorCode::CurrencyMismatch, "USD amount on a CLP account")
-            .with_field("amount", "errors.field.currencyMismatch");
+            .with_field("amount", FieldReason::CurrencyMismatch);
         insta::assert_json_snapshot!(e, @r#"
         {
           "code": "CURRENCY_MISMATCH",

@@ -14,6 +14,7 @@ use mrk_domain::{
 use mrk_money::{Currency, Money, format_percent_es_cl, parse_percent_es_cl};
 use mrk_store::{AccountRow, EntryShareRow, ParticipantRow};
 
+use crate::FieldReason;
 use crate::api::{
     self, CategoryTxInput, PercentDto, RemainderKind, ShareDto, ShareMode, SplitDto,
     SplitPreviewDto, SplitPreviewInput, SplitPreviewPartDto,
@@ -77,8 +78,9 @@ impl HouseholdPart {
             .as_ref()
             .and_then(|s| Some((s, s.receivable.as_ref()?)))
         {
-            Some((s, r)) => with_receivable(entry, s.external_total, &r.account.id)
-                .map_err(|_| split_error("noHouseholdPart", "the household keeps no part")),
+            Some((s, r)) => with_receivable(entry, s.external_total, &r.account.id).map_err(|_| {
+                split_error(FieldReason::NoHouseholdPart, "the household keeps no part")
+            }),
             None => Ok(entry.postings().to_vec()),
         }
     }
@@ -100,7 +102,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "attributedMemberId",
-                "notWithSplit",
+                FieldReason::NotWithSplit,
                 "a shared expense is not attributed",
             ));
         }
@@ -110,7 +112,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "attributedMemberId",
-                    "notAllowed",
+                    FieldReason::NotAllowed,
                     "only an expense is attributed",
                 ));
             }
@@ -118,7 +120,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "attributedMemberId",
-                    "unknown",
+                    FieldReason::Unknown,
                     "no such member",
                 ));
             }
@@ -186,7 +188,7 @@ impl App {
         let (domain, new_participants) = self.resolve(input, total)?;
         let outcome = match split(total, &payer, &members, &domain) {
             Ok(s) if s.member_total.is_zero() && !s.external_total.is_zero() => Err(split_error(
-                "noHouseholdPart",
+                FieldReason::NoHouseholdPart,
                 "the household keeps no part",
             )),
             Ok(s) => Ok(s),
@@ -231,7 +233,11 @@ impl App {
                 (Some(m), None, None) => Participant::Member(m.clone()),
                 (None, Some(id), None) => {
                     if check_id(id).is_err() || !known_ids.contains(id.as_str()) {
-                        return Err(part_error(i, "unknownParticipant", "no such participant"));
+                        return Err(part_error(
+                            i,
+                            FieldReason::UnknownParticipant,
+                            "no such participant",
+                        ));
                     }
                     Participant::External(id.clone())
                 }
@@ -242,7 +248,7 @@ impl App {
                     if key.is_empty() || name.chars().count() > NAME_MAX {
                         return Err(part_error(
                             i,
-                            "invalidName",
+                            FieldReason::InvalidName,
                             "a participant name is required",
                         ));
                     }
@@ -263,7 +269,7 @@ impl App {
                 _ => {
                     return Err(part_error(
                         i,
-                        "invalidPart",
+                        FieldReason::InvalidPart,
                         "a part names exactly one person",
                     ));
                 }
@@ -276,8 +282,9 @@ impl App {
                 people
                     .into_iter()
                     .map(|(i, p, v)| {
-                        let bp = parse_percent_es_cl(required(i, v)?)
-                            .map_err(|_| part_error(i, "invalidPercent", "not a percentage"))?;
+                        let bp = parse_percent_es_cl(required(i, v)?).map_err(|_| {
+                            part_error(i, FieldReason::InvalidPercent, "not a percentage")
+                        })?;
                         Ok((p, bp))
                     })
                     .collect::<Result<_, ApiError>>()?,
@@ -286,8 +293,10 @@ impl App {
                 people
                     .into_iter()
                     .map(|(i, p, v)| {
-                        let amount = parse_amount("split", required(i, v)?, currency)
-                            .map_err(|_| part_error(i, "invalidAmount", "not an amount"))?;
+                        let amount =
+                            parse_amount("split", required(i, v)?, currency).map_err(|_| {
+                                part_error(i, FieldReason::InvalidAmount, "not an amount")
+                            })?;
                         Ok((p, amount))
                     })
                     .collect::<Result<_, ApiError>>()?,
@@ -332,7 +341,7 @@ impl App {
         };
         if !kept(true) && kept(false) {
             return Err(split_error(
-                "noHouseholdPart",
+                FieldReason::NoHouseholdPart,
                 "the household keeps no part",
             ));
         }
@@ -406,7 +415,7 @@ impl App {
             field_error(
                 ErrorCode::NotFound,
                 "accountId",
-                "notFound",
+                FieldReason::NotFound,
                 "no such account",
             )
         })?;
@@ -414,7 +423,7 @@ impl App {
             field_error(
                 ErrorCode::Validation,
                 "amount",
-                "unsupportedCurrency",
+                FieldReason::UnsupportedCurrency,
                 "unsupported currency",
             )
         })?;
@@ -422,7 +431,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::CurrencyMismatch,
                 "amount",
-                "currencyMismatch",
+                FieldReason::CurrencyMismatch,
                 "the amount is not in the account's currency",
             ));
         }
@@ -431,7 +440,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "amount",
-                "invalidAmount",
+                FieldReason::InvalidAmount,
                 "the amount must be positive",
             ));
         }
@@ -481,7 +490,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::Validation,
                 "memberId",
-                "invalid",
+                FieldReason::Invalid,
                 "memberId is not a UUID",
             ));
         }
@@ -606,7 +615,13 @@ pub(crate) fn paying_scope(account: &AccountRow) -> Scope {
 
 /// A percent or fixed part's value, which those modes require.
 fn required(i: usize, v: Option<&str>) -> Result<&str, ApiError> {
-    v.ok_or_else(|| part_error(i, "valueRequired", "a percent or fixed part needs a value"))
+    v.ok_or_else(|| {
+        part_error(
+            i,
+            FieldReason::ValueRequired,
+            "a percent or fixed part needs a value",
+        )
+    })
 }
 
 /// A stored share as money.
@@ -645,12 +660,12 @@ pub(crate) fn share_row(entry_id: &str, s: &Share) -> EntryShareRow {
 
 /// `VALIDATION` on `split` with `errors.field.<reason>`. Messages name no amount or name
 /// (DEC-202 Q9).
-pub(crate) fn split_error(reason: &str, message: &str) -> ApiError {
+pub(crate) fn split_error(reason: FieldReason, message: &str) -> ApiError {
     field_error(ErrorCode::Validation, "split", reason, message)
 }
 
 /// `VALIDATION` on the part at index `i` of the parts sent, `split.parts.<i>` (X-206).
-fn part_error(i: usize, reason: &str, message: &str) -> ApiError {
+fn part_error(i: usize, reason: FieldReason, message: &str) -> ApiError {
     field_error(
         ErrorCode::Validation,
         &format!("split.parts.{i}"),
@@ -663,15 +678,15 @@ fn part_error(i: usize, reason: &str, message: &str) -> ApiError {
 /// (an unknown payer is not a part).
 fn split_refused(e: ShareError, input: &SplitInput) -> ApiError {
     let (who, reason, message) = match &e {
-        ShareError::NegativeShare(p) => (p.clone(), "negative", "a share is negative"),
+        ShareError::NegativeShare(p) => (p.clone(), FieldReason::Negative, "a share is negative"),
         ShareError::UnknownMember(id) => (
             Participant::Member(id.clone()),
-            "unknownMember",
+            FieldReason::UnknownMember,
             "no such member",
         ),
         ShareError::ExternalZero(id) => (
             Participant::External(id.clone()),
-            "externalZero",
+            FieldReason::ExternalZero,
             "a friend's share is zero",
         ),
         _ => return share_error(e),
@@ -679,7 +694,7 @@ fn split_refused(e: ShareError, input: &SplitInput) -> ApiError {
     let Some(i) = input.participants().iter().position(|q| **q == who) else {
         return share_error(e);
     };
-    tracing::debug!(rule = reason, part = i, "split refused");
+    tracing::debug!(rule = reason.as_str(), part = i, "split refused");
     part_error(i, reason, message)
 }
 
@@ -687,35 +702,47 @@ fn split_refused(e: ShareError, input: &SplitInput) -> ApiError {
 pub(crate) fn share_error(e: ShareError) -> ApiError {
     tracing::debug!(rule = ?std::mem::discriminant(&e), "split refused");
     let (reason, message) = match e {
-        ShareError::NotAnExpense => ("notAnExpense", "only an expense can be shared"),
+        ShareError::NotAnExpense => (FieldReason::NotAnExpense, "only an expense can be shared"),
         ShareError::HouseholdAccount => (
-            "householdAccount",
+            FieldReason::HouseholdAccount,
             "an expense paid from a household account cannot be shared",
         ),
-        ShareError::NotPositive => ("notPositive", "the amount must be positive"),
-        ShareError::EmptySplit => ("empty", "a split needs at least one participant"),
-        ShareError::NoSecondPerson => ("noSecondPerson", "a split needs a second person"),
-        ShareError::NoMember => ("noMember", "a split needs a household member"),
-        ShareError::DuplicateParticipant(_) => ("duplicate", "a participant appears twice"),
-        ShareError::UnknownMember(_) => ("unknownMember", "no such member"),
-        ShareError::NegativeShare(_) => ("negative", "a share is negative"),
-        ShareError::ExternalZero(_) => ("externalZero", "a friend's share is zero"),
-        ShareError::PercentNotHundred { .. } => {
-            ("percentNotHundred", "percentages must add up to 100")
+        ShareError::NotPositive => (FieldReason::NotPositive, "the amount must be positive"),
+        ShareError::EmptySplit => (FieldReason::Empty, "a split needs at least one participant"),
+        ShareError::NoSecondPerson => {
+            (FieldReason::NoSecondPerson, "a split needs a second person")
         }
-        ShareError::FixedMismatch { remainder } if remainder.minor > 0 => {
-            ("missing", "the shares leave part of the amount unassigned")
+        ShareError::NoMember => (FieldReason::NoMember, "a split needs a household member"),
+        ShareError::DuplicateParticipant(_) => {
+            (FieldReason::Duplicate, "a participant appears twice")
         }
-        ShareError::FixedMismatch { .. } => ("over", "the shares add up to more than the amount"),
-        ShareError::CurrencyMismatch => ("currencyMismatch", "a share is in another currency"),
+        ShareError::UnknownMember(_) => (FieldReason::UnknownMember, "no such member"),
+        ShareError::NegativeShare(_) => (FieldReason::Negative, "a share is negative"),
+        ShareError::ExternalZero(_) => (FieldReason::ExternalZero, "a friend's share is zero"),
+        ShareError::PercentNotHundred { .. } => (
+            FieldReason::PercentNotHundred,
+            "percentages must add up to 100",
+        ),
+        ShareError::FixedMismatch { remainder } if remainder.minor > 0 => (
+            FieldReason::Missing,
+            "the shares leave part of the amount unassigned",
+        ),
+        ShareError::FixedMismatch { .. } => (
+            FieldReason::Over,
+            "the shares add up to more than the amount",
+        ),
+        ShareError::CurrencyMismatch => (
+            FieldReason::CurrencyMismatch,
+            "a share is in another currency",
+        ),
         ShareError::FixedWeights => (
-            "fixedNotAllowed",
+            FieldReason::FixedNotAllowed,
             "a recurring rule is split by percentages, not fixed amounts",
         ),
         ShareError::SettlementSameMember | ShareError::SettlementNotPersonal => {
-            ("invalid", "not a split")
+            (FieldReason::Invalid, "not a split")
         }
-        ShareError::Money(_) => ("outOfRange", "the amount is out of range"),
+        ShareError::Money(_) => (FieldReason::OutOfRange, "the amount is out of range"),
     };
     split_error(reason, message)
 }
