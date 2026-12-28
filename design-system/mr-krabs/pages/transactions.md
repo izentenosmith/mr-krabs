@@ -477,7 +477,8 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     In Mío a shared row adds, under the amount, `text-xs text-muted-foreground` "mi parte {monto}"
     with my share's `display` as Rust computes it for `tx_list {view: "personal"}` (DEC-200 Q2);
     list rows never compute a share *(approved, DEC-207)* — the row field is a requirement on C0
-    (cross-slice X-200).
+    (cross-slice X-200). The row stays 36px, an exception to MASTER §4's two-line rows
+    *(approved, Design/DEC-1017)*.
   - **Attributed** (`attributedMemberId`): the member dot + `text-xs text-muted-foreground`
     "{nombre}" after the description.
   - **Narrow rows:** only the description gives way: it truncates with "…" and its full text as

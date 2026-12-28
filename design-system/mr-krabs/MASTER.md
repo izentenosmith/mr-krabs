@@ -176,7 +176,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 
 - **Spacing:** 4px grid. Component gaps 8/12/16; section gaps 24/32.
 - **Density:** table rows 36px; rows with two lines at least 52px *(approved, Design/DEC-1010;
-  Importar keeps the heights its spec states)*; page header row 44px; sidebar 240px; min window 1024×700.
+  Importar keeps the heights its spec states, and Transacciones its 36px, Design/DEC-1017)*; page header row 44px; sidebar 240px; min window 1024×700.
 - **Radius:** `--radius: 0.5rem` (8px) — controls `rounded-md`, cards `rounded-lg`.
 - **Elevation:** borders separate in-flow content. Shadows only for floating layers:
   popover/menu `shadow-md`, dialog `shadow-lg`. Max two floating layers at once. In-flow
@@ -308,11 +308,14 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   already shown ("Esperado: {monto}", what "crédito" means) uses the same tooltip, never the native
   `title`, and opens on hover and on keyboard focus. In a row with a focusable control, that
   control's focus opens it; otherwise the text itself is a tab stop *(approved, Design/DEC-1016)*.
+  On keyboard focus a row still shows one tooltip: its cut names, then its hints, one per line
+  *(approved, Design/DEC-1018)*.
 - **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
   column headers, above the first cut name (a rule's two-line sentence in Reglas opens it below, so
   the focused name stays visible: M5/DEC-545); a row with a single cut name shows that name alone.
+  A row's hints follow its names in the same tooltip (above, Design/DEC-1018).
   Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
   included) opens no tooltip and closes an open one, so typing is never covered; the names
   show on hover *(approved, DEC-275)*.
