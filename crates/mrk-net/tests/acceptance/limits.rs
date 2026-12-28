@@ -71,6 +71,20 @@ fn ac16_handshakes_in_progress_are_capped_by_address_and_in_all() {
 }
 
 #[test]
+fn a_place_comes_back_even_when_the_callers_answer_panics() {
+    let trust: Trust = std::sync::Arc::new(|peer| {
+        assert!(*peer == key(2).public(), "as a broken caller would");
+        true
+    });
+    let listener = Listener::start(local(), &key(1), trust, Limits::default()).unwrap();
+    for _ in 0..Limits::default().handshakes {
+        let (_, verdict) = Raw::connect(listener.local_address()).dial(&key(3), 1);
+        assert_eq!(verdict, None);
+    }
+    assert!(dial(listener.local_address(), Limits::default()).is_ok());
+}
+
+#[test]
 fn an_address_with_every_place_taken_leaves_room_for_another() {
     let anywhere = "[::]:0".parse().unwrap();
     let listener = Listener::start(anywhere, &key(1), trusts(&key(2)), Limits::default()).unwrap();

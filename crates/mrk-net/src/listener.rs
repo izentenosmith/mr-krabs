@@ -46,6 +46,34 @@ struct Guest {
     address: IpAddr,
 }
 
+/// A guest's place among the handshakes in progress, given back when dropped, however the
+/// handshake ends.
+struct Place {
+    shared: Arc<Shared>,
+    guest: Arc<Guest>,
+}
+
+impl Place {
+    fn greet(self) {
+        let shared = self.shared.clone();
+        let since = Instant::now();
+        let outcome = shared.shake_hands(&self.guest);
+        drop(self);
+        if let Err(e) = &outcome {
+            let ms = since.elapsed().as_millis();
+            debug!(code = e.code(), ms, "incoming connection refused");
+        }
+        shared.pass_on(outcome);
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut state = lock(&self.shared.state);
+        state.greeting.retain(|one| !Arc::ptr_eq(one, &self.guest));
+    }
+}
+
 impl Listener {
     /// Listens on exactly this address; the caller chooses the interface.
     pub fn start(
@@ -158,19 +186,9 @@ impl Shared {
         state.greeting.push(guest.clone());
         drop(state);
         let shared = self.clone();
-        let greeted = guest.clone();
-        let started = thread::Builder::new().spawn(move || {
-            let since = Instant::now();
-            let outcome = shared.shake_hands(&greeted);
-            if let Err(e) = &outcome {
-                let ms = since.elapsed().as_millis();
-                debug!(code = e.code(), ms, "incoming connection refused");
-            }
-            shared.see_in(&greeted, outcome);
-        });
-        if started.is_err() {
-            self.see_in(&guest, Err(NetError::Closed));
-        }
+        let place = Place { shared, guest };
+        // A thread that can't start drops the place with it.
+        let started = thread::Builder::new().spawn(move || place.greet());
         started.ok()
     }
 
@@ -183,10 +201,9 @@ impl Shared {
         Session::start(stream.clone(), agreed, false, &self.limits)
     }
 
-    /// Gives back the guest's place, and passes on what the caller should know.
-    fn see_in(&self, guest: &Arc<Guest>, outcome: Result<Session, NetError>) {
+    /// Passes on what the caller should know.
+    fn pass_on(&self, outcome: Result<Session, NetError>) {
         let mut state = lock(&self.state);
-        state.greeting.retain(|one| !Arc::ptr_eq(one, guest));
         if state.is_closed {
             return;
         }
