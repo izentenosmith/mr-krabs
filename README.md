@@ -30,7 +30,7 @@ Mr Krabs is a desktop app for managing your **own** and your **household's** mon
 | Storage | SQLite — storage & querying only (no triggers, no business logic in SQL) |
 | UI | React + TypeScript + shadcn/ui — presentation only |
 | Sync | mDNS discovery, explicit pairing, encrypted P2P, HLC change log |
-| Default currency | **CLP** (configurable; multi-currency supported) |
+| Base currency | **CLP** by default, chosen at onboarding; accounts can be in other currencies |
 | AI | **Optional**, off by default — assists importing bank *estados de cuenta* |
 
 ## Why I built this
