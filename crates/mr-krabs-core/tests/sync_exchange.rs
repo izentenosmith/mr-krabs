@@ -548,6 +548,43 @@ fn a_deletion_arrives_after_a_split_with_a_friend_was_undone() {
     assert_eq!(a.shared(), b.shared());
 }
 
+/// The exchange tells a posting that died with its entry from an older one by this order. An undone
+/// import has the same test beside its own.
+#[test]
+fn an_entry_is_deleted_before_its_postings() {
+    let (mac, _) = couple("delete-order");
+    let account = mac.account("Corriente", "shared_full");
+    let entry = mac.spend(&account, &food(), "9000", "cena");
+    mac.edit(&entry, json!({ "split": mac.halves() }));
+    mac.delete(&entry);
+    let input = json!({ "name": "Viajes", "kind": "savings", "currency": "CLP",
+        "scope": "personal", "visibility": "shared_full" });
+    let mut opened = input.clone();
+    opened["openingBalance"] =
+        json!({ "amount": { "amount": "50000", "currency": "CLP" }, "date": "2026-11-01" });
+    let trips = mac.ok("account_create", json!({ "input": opened }))["id"].clone();
+    mac.ok("account_update", json!({ "id": trips, "input": input }));
+    let order = "SELECT e.kind || ' ' || (e.deleted = 1 AND p.deleted = 1 AND ce.hlc < cp.hlc)
+         FROM journal_entry e JOIN posting p ON p.entry_id = e.id
+         JOIN field_clock ce ON ce.entity = 'journal_entry' AND ce.entity_id = e.id
+             AND ce.field = 'deleted'
+         JOIN field_clock cp ON cp.entity = 'posting' AND cp.entity_id = p.id
+             AND cp.field = 'deleted'
+         ORDER BY e.kind";
+    let kind = mac.text(&format!(
+        "SELECT kind FROM journal_entry WHERE id = '{entry}'"
+    ));
+    let mut expected = [
+        kind.as_str(),
+        kind.as_str(),
+        "opening_balance",
+        "opening_balance",
+    ]
+    .map(|k| format!("{k} 1"));
+    expected.sort();
+    assert_eq!(mac.lines(order), expected);
+}
+
 #[test]
 fn an_edit_is_no_conflict_with_a_split_undone_before_it_was_sent() {
     let (a, b, entry) = split_undone_before_it_is_sent("undone-edit");
