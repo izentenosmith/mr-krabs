@@ -1593,3 +1593,29 @@ fn c37_a_later_cuota_names_the_expense_it_may_be_part_of() {
     }
     assert_eq!(env.ledger(), before);
 }
+
+/// REQ-516 (N-552): the page tells a line that is no movement from one the user omitted, and knows
+/// which of them can come back.
+#[test]
+fn an_omitted_line_says_why_and_whether_it_can_come_back() {
+    let mut env = Env::new("omitted");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-900\n11/11/2026;COMISION;0\n;TOTAL;-700\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let says = |env: &mut Env, line: u32| {
+        let row = env.row(&batch, line);
+        json!([row["decision"], row["canRestore"], row["isNotMovement"]])
+    };
+    assert_eq!(says(&mut env, 2), json!(["pending", false, false]));
+    assert_eq!(says(&mut env, 3), json!(["skip", false, true]));
+    assert_eq!(says(&mut env, 4), json!(["skip", true, true]));
+
+    env.choose(&batch, 2, json!({ "type": "skip" }));
+    assert_eq!(says(&mut env, 2), json!(["skip", true, false]));
+    // What it says is what happens.
+    env.choose(&batch, 2, json!({ "type": "restore" }));
+    assert_eq!(says(&mut env, 2), json!(["pending", false, false]));
+    env.change_refused(&batch, 3, json!({ "choice": { "type": "restore" } }));
+    env.choose(&batch, 4, json!({ "type": "restore" }));
+    assert_eq!(says(&mut env, 4)[0], "pending");
+    assert_eq!(says(&mut env, 4)[1], false);
+}

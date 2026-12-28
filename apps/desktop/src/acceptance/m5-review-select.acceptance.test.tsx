@@ -1,0 +1,240 @@
+// REQ-516, criteria 10–13 of `.workflow/brief.md` (U2): the names the file brings and choosing several rows.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
+import { ApiError } from "@mr-krabs/api-client";
+
+import i18n from "@/i18n";
+
+import { api, bare, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
+import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openTable, pickCategory, pickIn, press, rowOf } from "./m5-review-screen";
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api: (await import("./m5-review-fixtures")).api,
+  transport: "http",
+}));
+
+beforeEach(() => {
+  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(async () => {
+  toast.dismiss();
+  await i18n.changeLanguage("es-CL");
+});
+
+const heading = (n: number) => `Categorías del archivo que no reconocemos (${n})`;
+const picker = (name: string) => screen.findByRole("combobox", { name: `Categoría para ${name}` });
+const names = [unknown("Super", 14), unknown("Varios", 14, 2), unknown("Taxi", 1)];
+
+describe("C10: names the app doesn't know", () => {
+  it("lists each with its rows, and closes", async () => {
+    load([bare(9, "KIOSCO")], {}, names);
+    await openTable();
+    const head = await button(heading(3));
+    expect(head).toHaveAttribute("aria-expanded", "true");
+    for (const text of ["14 filas", "14 cargos y 2 abonos", "1 fila"]) expect(screen.getByText(text)).toBeInTheDocument();
+    fireEvent.click(head);
+    expect(head).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("14 filas")).not.toBeInTheDocument();
+  });
+
+  it("sends the choice for the sides it still has, and moves on to the next name", async () => {
+    load([bare(9, "KIOSCO")], {}, names);
+    await openTable();
+    await pickIn(await picker("Super"), "Supermercado");
+    await waitFor(() =>
+      expect(api.import.resolveCategory).toHaveBeenCalledWith({ batchId: ID, name: "Super", appliesTo: "charges", target: { type: "category", categoryId: "c-food" } }),
+    );
+    await button(heading(2));
+    await focused(() => screen.getByRole("combobox", { name: "Categoría para Varios" }));
+    await pickIn(await picker("Varios"), "Ropa");
+    await waitFor(() => expect(api.import.resolveCategory).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Varios", appliesTo: "both" })));
+    await focused(() => screen.getByRole("combobox", { name: "Categoría para Taxi" }));
+    await pickIn(await picker("Taxi"), "Salud");
+    await waitFor(() => expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("Todas las categorías están asociadas."))).toBe(true));
+    expect(screen.queryByText(/que no reconocemos/)).not.toBeInTheDocument();
+    await focused(() => within(screen.getByRole("main")).getByRole("radio", { checked: true }));
+  });
+
+  it("keeps a name with the side that is left, as Rust answers", async () => {
+    load([bare(9, "KIOSCO")], {}, [unknown("Varios", 14, 2)]);
+    api.import.resolveCategory.mockImplementationOnce(() => {
+      api.import.unknownCategories.mockResolvedValue([unknown("Varios", 14)]);
+      return Promise.resolve({ batch: null, changed: 2, skipped: 0, askedAgain: [] });
+    });
+    await openTable();
+    await pickIn(await picker("Varios"), "Sueldo");
+    expect(await screen.findByText("14 filas")).toBeInTheDocument();
+    expect(await button(heading(1))).toBeInTheDocument();
+  });
+
+  it("says that they serve only this import when Rust doesn't remember them, and only then", async () => {
+    const text = "Sirven solo para esta importación: el formato es del hogar y la cuenta no se comparte completa.";
+    load([bare(9, "KIOSCO")], {}, [unknown("Super", 14, 0, { isRemembered: false })]);
+    const first = await openTable();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    first.unmount();
+    load([bare(9, "KIOSCO")], {}, names);
+    await openTable();
+    await button(heading(3));
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  });
+
+  it("isn't there with every name known", async () => {
+    load([row(9, "CINE")], {}, [unknown("Super", 1)]);
+    const first = await openTable();
+    await button(heading(1));
+    first.unmount();
+    load([row(9, "CINE")]);
+    await openTable();
+    expect(screen.queryByText(/que no reconocemos/)).not.toBeInTheDocument();
+  });
+});
+
+describe("C11: creating one from here", () => {
+  it("opens with the name and Rust's kind, which can change, and uses it at once", async () => {
+    load([bare(9, "KIOSCO")], {}, [unknown("Intereses", 0, 3, { suggestedKind: "income" }), unknown("Taxi", 1)]);
+    api.category.create.mockImplementation((input: { name: string; kind: string }) =>
+      Promise.resolve({ id: "c-made", parentId: null, kind: input.kind, name: input.name, icon: null, isArchived: false, sortOrder: 9 }),
+    );
+    await openTable();
+    await press("Crear categoría para Intereses");
+    const d = await dialog("Nueva categoría");
+    expect(d.getByLabelText("Nombre")).toHaveValue("Intereses");
+    expect(d.getByRole("radio", { name: "Ingreso" })).toBeChecked();
+    fireEvent.click(d.getByRole("radio", { name: "Gasto" }));
+    fireEvent.click(d.getByRole("button", { name: "Crear" }));
+    await dialogGone();
+    expect(api.category.create).toHaveBeenCalledWith({ name: "Intereses", kind: "expense", parentId: null });
+    await waitFor(() =>
+      expect(api.import.resolveCategory).toHaveBeenCalledWith({ batchId: ID, name: "Intereses", appliesTo: "credits", target: { type: "category", categoryId: "c-made" } }),
+    );
+    await focused(() => screen.getByRole("combobox", { name: "Categoría para Taxi" }));
+  });
+
+  it("cancelled, changes nothing and returns to its button", async () => {
+    load([bare(9, "KIOSCO")], {}, names);
+    await openTable();
+    await press("Crear categoría para Super");
+    fireEvent.click((await dialog("Nueva categoría")).getByRole("button", { name: "Cancelar" }));
+    await dialogGone();
+    expect(api.category.create).not.toHaveBeenCalled();
+    await focused(() => screen.getByRole("button", { name: "Crear categoría para Super" }));
+  });
+});
+
+const three = [row(9, "CINE"), row(10, "FERIA"), row(11, "BAZAR")];
+const omitted = { choice: { type: "skip" } };
+
+describe("C12: selecting", () => {
+  it("puts the bar in the filters' place, with its count, and gives them back", async () => {
+    load(three);
+    await openTable();
+    await check("CINE");
+    expect(await screen.findByText("1 seleccionada")).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /^Todas/ })).not.toBeInTheDocument();
+    await check("BAZAR");
+    expect(await screen.findByText("2 seleccionadas")).toBeInTheDocument();
+    await press("Quitar selección");
+    expect(await filter("Todas")).toHaveFocus();
+    expect(screen.queryByText(/seleccionada/)).not.toBeInTheDocument();
+  });
+
+  it("selects the whole filter without loading it, less the ones unticked", async () => {
+    load(Array.from({ length: 1200 }, (_, i) => row(i + 1, `COMPRA ${i + 1}`)));
+    await openTable();
+    await rowOf("COMPRA 2");
+    const reads = api.import.rows.mock.calls.length;
+    await checkAll();
+    expect(await screen.findByText("1.200 seleccionadas")).toBeInTheDocument();
+    await check("COMPRA 2");
+    expect(await screen.findByText("1.199 seleccionadas")).toBeInTheDocument();
+    expect(api.import.rows.mock.calls.length).toBe(reads);
+    await press("Omitir");
+    await waitFor(() =>
+      expect(api.import.updateRows).toHaveBeenCalledWith({ batchId: ID, rows: { type: "filter", filter: "all", exceptIds: ["r-2"] }, patch: omitted }),
+    );
+  });
+
+  it("⌘A selects the filter and Space one row, from the table", async () => {
+    load([...three, bare(12, "KIOSCO")]);
+    await openTable("?filter=unresolved");
+    const kiosk = await rowOf("KIOSCO");
+    act(() => kiosk.focus());
+    fireEvent.keyDown(kiosk, { key: " " });
+    expect(await screen.findByText("1 seleccionada")).toBeInTheDocument();
+    fireEvent.keyDown(kiosk, { key: " " });
+    fireEvent.click(await filter("Todas"));
+    const cinema = await rowOf("CINE");
+    act(() => cinema.focus());
+    fireEvent.keyDown(cinema, { key: "a", metaKey: true });
+    expect(await screen.findByText("4 seleccionadas")).toBeInTheDocument();
+  });
+});
+
+describe("C13: acting on several", () => {
+  it("«Omitir» omits them, clears the selection and returns to the row", async () => {
+    load(three);
+    await openTable();
+    await check("CINE");
+    await check("BAZAR");
+    const last = await rowOf("BAZAR");
+    act(() => last.focus());
+    await press("Omitir");
+    await waitFor(() => expect(api.import.updateRows).toHaveBeenCalledWith({ batchId: ID, rows: { type: "ids", ids: ["r-9", "r-11"] }, patch: omitted }));
+    await filter("Todas");
+    await waitFor(async () => expect(await rowOf("CINE")).toHaveTextContent("Omitir"));
+    await focused(() => within(screen.getByRole("treegrid")).getByText("BAZAR").closest<HTMLElement>('[role="row"]')!);
+  });
+
+  it.each([
+    [2, 0, "Categoría puesta en 2 filas."],
+    [1, 1, "Categoría puesta en 1 fila. 1 quedó igual."],
+    [0, 2, "Ninguna fila puede llevar esa categoría."],
+  ])("«Poner categoría…» tells that %i changed and %i stayed", async (changed, skipped, text) => {
+    load([bare(9, "CINE"), doubtful(10, "FERIA")]);
+    api.import.updateRows.mockResolvedValueOnce({ batch: (await api.import.get(ID)) as unknown, changed, skipped, askedAgain: [] });
+    await openTable();
+    await checkAll();
+    await press("Poner categoría…");
+    const d = await dialog("Poner categoría a 2 filas");
+    await pickCategory(d, "Ropa");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await dialogGone();
+    expect(api.import.updateRows).toHaveBeenCalledWith({ batchId: ID, rows: { type: "filter", filter: "unresolved", exceptIds: [] }, patch: { categoryId: "c-clothes" } });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(/seleccionada/)).not.toBeInTheDocument();
+  });
+
+  it("offers both kinds, asks for one, and cancelled returns to its button", async () => {
+    load(three);
+    await openTable();
+    await check("CINE");
+    await press("Poner categoría…");
+    const d = await dialog("Poner categoría a 1 fila");
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(await d.findByText("Elige una categoría.")).toBeInTheDocument();
+    const field = d.getByRole("combobox", { name: "Categoría" });
+    fireEvent.click(field);
+    const list = within(await screen.findByRole("listbox"));
+    for (const name of ["Supermercado", "Sueldo"]) expect(list.getByRole("option", { name })).toBeInTheDocument();
+    fireEvent.click(field);
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await dialogGone();
+    expect(api.import.updateRows).not.toHaveBeenCalled();
+    await focused(() => screen.getByRole("button", { name: "Poner categoría…" }));
+  });
+
+  it("a refused action says so, and the selection stays", async () => {
+    load(three);
+    await openTable();
+    await check("CINE");
+    api.import.updateRows.mockRejectedValueOnce(new ApiError("INTERNAL", "developer message"));
+    await press("Omitir");
+    expect(await screen.findByText(/^(?!.*developer).*(error|intenta|inténtalo).*$/i)).toBeInTheDocument();
+    expect(screen.getByText("1 seleccionada")).toBeInTheDocument();
+    expect(await grid()).toBeInTheDocument();
+  });
+});

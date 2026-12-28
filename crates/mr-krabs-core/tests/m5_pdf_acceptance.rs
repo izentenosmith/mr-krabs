@@ -703,3 +703,38 @@ fn ac27_sums_that_cannot_be_read_never_close_a_review() {
     }
     dispatch(&mut env.app, "import_discard", json!({ "id": id })).unwrap();
 }
+
+/// REQ-516 (DEC-559): a card's totals leave its payments out, and the review says so for every PDF
+/// of a card: by its sums, its layout or, without either, its account.
+#[test]
+fn a_review_says_when_the_files_totals_leave_payments_out() {
+    let mut env = Env::new("payments-out");
+    let bank = env.account("Banco", "CLP");
+    let card = json!({ "name": "Tarjeta", "kind": "credit_card", "currency": "CLP" });
+    let card = env.call("account_create", card).unwrap()["id"].clone();
+    let card = card.as_str().unwrap().to_owned();
+    for layout in PdfLayout::ALL {
+        let is_card = matches!(layout, PdfLayout::CardOne | PdfLayout::CardTwo);
+        for has_no_totals in [false, true] {
+            let options = PdfOptions {
+                has_no_totals,
+                ..PdfOptions::default()
+            };
+            let bytes = pdf_statement(layout, &options).bytes;
+            let staged = env
+                .stage(&bytes, &bank, json!({ "type": "built_in" }))
+                .unwrap();
+            let case = format!("{layout:?}, no totals: {has_no_totals}");
+            assert_eq!(staged["totalsExcludePayments"], is_card, "{case}");
+            let id = &staged["id"];
+            let read = dispatch(&mut env.app, "import_get", json!({ "id": id })).unwrap();
+            assert_eq!(read["totalsExcludePayments"], is_card, "{case}");
+
+            let moved = json!({ "batchId": id, "accountId": card });
+            let moved = env.call("import_account_set", moved).unwrap();
+            let wanted = is_card || has_no_totals;
+            assert_eq!(moved["totalsExcludePayments"], wanted, "{case}, on a card");
+            dispatch(&mut env.app, "import_discard", json!({ "id": id })).unwrap();
+        }
+    }
+}

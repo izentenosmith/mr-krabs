@@ -1,0 +1,122 @@
+// REQ-516, criterion 26 of `.workflow/brief.md` (U2): axe on every state of the review PR 1 has (M9/DEC-903 Q8).
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
+import { ApiError } from "@mr-krabs/api-client";
+
+import i18n from "@/i18n";
+
+import { expectNoAxeViolations } from "@/test/axe";
+
+import { api, bare, candidate, clp, db, doubtful, load, report, resetReview, row, step, unknown, unread, warning, type Row } from "./m5-review-fixtures";
+import { button, checkAll, choose, dialog, filter, openRow, openTable, press, rowOf } from "./m5-review-screen";
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api: (await import("./m5-review-fixtures")).api,
+  transport: "http",
+}));
+
+beforeEach(() => {
+  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(async () => {
+  toast.dismiss();
+  await i18n.changeLanguage("es-CL");
+});
+
+const mixed = [
+  row(9, "CINE", { categorySource: "rule", ruleId: "r-1" }),
+  bare(10, "KIOSCO"),
+  row(11, "FARMACIA", { decision: "merge", matchedEntryId: "e-1", candidates: [candidate()] }),
+  row(12, "TRASPASO", { decision: "transfer", transferAccountId: "a-save" }),
+  unread(13, "AYER"),
+  row(14, "TOTAL", { decision: "skip", isNotMovement: true, canRestore: true }),
+];
+
+describe("C26: axe finds nothing on the review", () => {
+  it("in each filter, full and empty, and with a selection", async () => {
+    load(mixed);
+    const view = await openTable();
+    for (const name of ["Por resolver", "Duplicadas", "Transferencias", "Con error", "Todas"]) {
+      fireEvent.click(await filter(name));
+      await waitFor(async () => expect(await filter(name)).toBeChecked());
+      await screen.findByRole("treegrid");
+      await expectNoAxeViolations();
+    }
+    await checkAll();
+    await screen.findByText("6 seleccionadas");
+    await expectNoAxeViolations();
+    await press("Poner categoría…");
+    await dialog("Poner categoría a 6 filas");
+    await expectNoAxeViolations();
+    view.unmount();
+    load([row(9, "CINE")]);
+    await openTable();
+    for (const [name, text] of [["Por resolver", /^Todo resuelto/], ["Duplicadas", "No hay filas con este filtro."]] as const) {
+      fireEvent.click(await filter(name));
+      await screen.findByText(text);
+      await expectNoAxeViolations();
+    }
+  });
+
+  it("with the unknown names and every notice", async () => {
+    load(mixed, {
+      totalsExcludePayments: true,
+      closing: { date: "2026-12-31", file: clp("$2"), app: clp("$1"), agrees: false },
+      checks: [{ kind: "billed", date: null, file: clp("$2"), read: clp("$1"), matches: false }],
+      warnings: [
+        warning("workbook_months", { months: ["2026-11"] }),
+        warning("before_opening_balance", { rowCount: 1, rowIds: ["r-9"], accountIds: ["a-home"], date: "2026-12-05" }),
+        warning("account_archived", { accountIds: ["a-old"] }),
+      ],
+    }, [unknown("Super", 14), unknown("Varios", 1, 2, { isRemembered: false })]);
+    await openTable();
+    await button(/que no reconocemos/);
+    await screen.findByText(/está archivada/);
+    await expectNoAxeViolations();
+    await press("Crear categoría para Super");
+    await dialog("Nueva categoría");
+    await expectNoAxeViolations();
+  });
+
+  it("after the data changed, while another import runs, and on changing the account", async () => {
+    load([row(9, "CINE")]);
+    await openTable();
+    api.import.commit.mockResolvedValueOnce({ type: "needs_review", rowIds: [], budgetsChanged: false });
+    await press("Importar 1 en Visa Hogar");
+    await screen.findByText(/^No se importó nada\./);
+    await expectNoAxeViolations();
+    await press("Cambiar");
+    const d = await dialog("Cambiar cuenta");
+    await expectNoAxeViolations();
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    db.progress = step({ step: "matching" });
+    await act(async () => report(db.progress));
+    await screen.findByText(/^Hay otra importación en curso\./);
+    await expectNoAxeViolations();
+  });
+
+  const cuota = { installment: { number: 3, total: 12 }, cashPrice: clp("$85.000") };
+  it.each<[string, Partial<Row>, string | RegExp | null]>([
+    ["new", {}, "Crear un movimiento nuevo"],
+    ["join", { ...doubtful(9, "LINEA") }, "Unir con uno que ya existe"],
+    ["transfer", {}, "Es una transferencia"],
+    ["convert", { decision: "pending", options: ["create", "convert", "transfer", "skip"], candidates: [candidate({ kind: "convertible" })] }, "Convertir en transferencia"],
+    ["first cuota", { ...cuota, installment: { number: 1, total: 12 }, needsFirstDueMonth: true, hasInterest: true, decision: "pending", options: ["installment_purchase", "skip"] }, "Crear la compra en 12 cuotas"],
+    ["later cuota", { ...cuota, restCount: 10, decision: "pending", options: ["installment_rest", "in_opening_balance", "skip"] }, "Crear las 10 cuotas que faltan"],
+    ["a cell that failed", { ...unread(9, "LINEA") }, null],
+  ])("in a row's dialog: %s, also with something missing", async (_, over, answer) => {
+    load([row(9, "LINEA", { ...over, categoryId: null, categorySource: null })]);
+    await openTable("?filter=all");
+    await rowOf("LINEA");
+    const d = await openRow("LINEA");
+    await expectNoAxeViolations();
+    if (answer) choose(d, answer);
+    await expectNoAxeViolations();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    if (answer) await d.findByText(/^Elige /);
+    await expectNoAxeViolations();
+  });
+});

@@ -322,7 +322,7 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 ```
 
 - **Header row:** the title, an actions menu `MoreHorizontal` ("Más acciones": "Usar otras columnas…",
-  "Descartar…"), and the primary "Importar {n} en {cuenta}" with Rust's Commit count (DEC-505 Q14): the rows that
+  which a PDF's review doesn't have (DEC-559), and "Descartar…"), and the primary "Importar {n} en {cuenta}" with Rust's Commit count (DEC-505 Q14): the rows that
   create or change a transaction, merges and conversions included. The toast after Commit says the same number. It names the
   account because the app may have picked it (DEC-508). The button is at most 20rem wide: a longer account name truncates with
   DEC-247's tooltip, never the count, and the button's accessible name is always the whole text. Before the review has loaded it reads "Importar",
@@ -348,11 +348,13 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **A PDF's own sums** (DEC-548, DEC-551): Rust's `checks`. Each kind that doesn't match has its line, "El archivo no cuadra en
   {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento." (`TriangleAlert`, `warning`), and of the days'
   balances only the first. `null` reads "No encontramos los totales del archivo, así que no pudimos comprobar los movimientos."
+  (`TriangleAlert`, `warning`, DEC-559).
   When every one matches, and for a file that isn't a PDF (an empty list), none of these lines shows. It never blocks. They compare the file with what was read
   from it, so they don't change when the user changes a row.
 - **A card's PDF** (DEC-553): always, whatever `checks` says, "Los totales del archivo no incluyen los pagos. Revisa que estén todos." /
-  "The file's totals don't include payments. Check that they're all here." It never blocks. It is a card's when `checks` has the kind
-  `billed`, or is `null` and the import's account is a credit card.
+  "The file's totals don't include payments. Check that they're all here." (`Info`,
+  `muted-foreground`). It never blocks. Rust says which review it is with `totalsExcludePayments`: its sums have the kind `billed`,
+  its format is a card's, or no sums were found and the account is a credit card *(DEC-559)*.
 - **Workbook warning** (DEC-503 Q8): "{mes} ya vino de la planilla. Revisa los duplicados antes de importar."
   (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
@@ -578,6 +580,7 @@ movimiento nuevo"; they are drawn here to place them.
   before. It is sent only when the user changed the tick, or changed the split with it on. It can't be on with "Montos fijos",
   with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
 - When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
+  (`Info`, `muted-foreground`, DEC-559)
   Each row is changed like any other.
 - **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(DEC-551)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
