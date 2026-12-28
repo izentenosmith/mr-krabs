@@ -41,15 +41,22 @@ pub struct Applied {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not implemented")]
 pub enum SyncError {
+    #[error("{} needs an update before it can sync", if *this_mac { "this Mac" } else { "the other Mac" })]
     UpdateNeeded { this_mac: bool },
+    #[error("the other Mac is in another household")]
     OtherHousehold,
+    #[error("this Mac lacks changes of its own and must pair again")]
     IdentityReset,
+    #[error("the other Mac is not paired with this one")]
     UnknownPeer,
+    #[error("the other Mac's clock is over 24 hours ahead")]
     ClockAhead,
+    #[error("{id} is too large to send: {bytes} bytes")]
     TooLarge { id: String, bytes: u64 },
+    #[error("the bytes received can't be read")]
     Malformed,
+    #[error("the database failed")]
     Storage,
 }
 
