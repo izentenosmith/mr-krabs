@@ -778,8 +778,8 @@ impl App {
     }
 }
 
-/// An installment purchase's legs: its one account leg (hidden when its card is), then its category legs in id order —
-/// the price leg first, the interest leg (if any) second.
+/// An installment purchase's legs: its one account leg (hidden when its card is), then its
+/// category legs in id order — the price leg first, the interest leg (if any) second.
 pub(crate) struct InstallmentLegs<'a> {
     pub account: &'a PostingRow,
     pub price: &'a PostingRow,
