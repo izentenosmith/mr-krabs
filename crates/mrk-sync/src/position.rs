@@ -33,6 +33,12 @@ impl Position {
         let held = self.0.entry(device.to_owned()).or_default();
         *held = hlc.max(*held);
     }
+    /// Moves up to each of these changes.
+    pub fn raise_to(&mut self, stamps: &[Stamp]) {
+        for s in stamps {
+            self.raise(&s.device, s.hlc);
+        }
+    }
     /// Nothing `other` holds is missing here. A batch that starts at `other` leaves no gap.
     pub fn covers(&self, other: &Position) -> bool {
         other.iter().all(|(d, hlc)| self.get(d) >= Some(hlc))

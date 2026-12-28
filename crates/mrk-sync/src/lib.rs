@@ -3,6 +3,7 @@
 //! The Hybrid Logical Clock, and the contract between the sync engine and the network.
 
 pub mod engine;
+pub mod fill;
 pub mod hlc;
 pub mod merge;
 pub mod position;
