@@ -11,7 +11,7 @@ use super::{MAX_NAME_BYTES, Refusal, SheetPart, cells};
 use mrk_domain::category::normalize_name;
 
 /// The names, as keys, of a row that adds others up.
-const SUMS: [&str; 2] = ["total", "totales"];
+pub(super) const SUMS: [&str; 2] = ["total", "totales"];
 
 /// The lines of a sheet, and what its formulas add up.
 pub(super) struct SheetLines {

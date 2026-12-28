@@ -1092,7 +1092,8 @@ fn workbook_ac15_a_spoiled_workbook_gives_rows_or_a_reason() {
                     assert!(found == whole, "{name} cut at {at}");
                 }
             }
-            Err(_) => refused_too += 1,
+            Err(ReadError::Refused(_)) => refused_too += 1,
+            Err(ReadError::Stopped) => panic!("nobody stopped it: {name}"),
         }
     }
     assert!(read > 50 && refused_too > 50, "{read}, {refused_too}");
@@ -1269,10 +1270,16 @@ fn workbook_ac15_many_targets_from_a_long_folder_take_no_memory() {
         zipped(&parts)
     };
     assert_eq!(refused(&named(0)), None);
-    let many = named(40_000);
-    let start = std::time::Instant::now();
-    assert_eq!(refused(&many), Some(Refusal::Damaged));
-    assert!(start.elapsed().as_millis() < 1_000, "{:?}", start.elapsed());
+    let copied = |more| {
+        let mut spent = Spent::default();
+        let file = open_bytes(&named(more), "xlsx", &mut spent).unwrap();
+        let read = file.read_workbook(YEAR, Currency::CLP, &mut spent, &mut |_| {
+            ControlFlow::Continue(())
+        });
+        assert_eq!(read.err(), Some(Refusal::Damaged.into()));
+        spent.text_bytes
+    };
+    assert_eq!(copied(40_000), copied(1));
 
     // The same from the workbook's own folder, with targets that no sheet has.
     let mut parts = noted();
@@ -1372,6 +1379,16 @@ fn workbook_ac14_a_file_that_can_be_read_in_two_ways_is_damaged() {
     replace(&mut chart, ITS_SHEETS, "</Rel", &relation);
     chart.insert("xl/chartsheets/c.xml".into(), "<chartsheet/>".into());
     assert_eq!(notes_read(&chart), damaged);
+
+    // The library takes a target as it is written, with its codes.
+    for (part, from, to) in [
+        (ITS_SHEETS.to_owned(), "month2.xml", "month&#50;.xml"),
+        (relations_of(2), "comments2.xml", "comments&#50;.xml"),
+    ] {
+        let mut coded = noted();
+        replace(&mut coded, &part, from, to);
+        assert_eq!(notes_read(&coded), damaged, "{to}");
+    }
 
     // Two targets for one sheet, whether by its id or by its attribute.
     for (from, to) in [
@@ -1822,9 +1839,16 @@ fn workbook_ac14_a_note_s_text_and_its_limit() {
     };
     let said = with("<r><t>uno&#10;d&#xF3;s</t></r><rPh sb=\"0\" eb=\"1\"><t>no</t></rPh>");
     assert_eq!(said, Ok(vec![(2, "uno\ndós".into())]));
+    let written = with("<t>uno <![CDATA[& <dos>]]></t>");
+    assert_eq!(written, Ok(vec![(2, "uno & <dos>".into())]));
     let long = |letters| with(&format!("<t>{}</t>", "ñ".repeat(letters)));
-    assert_eq!(long(100_000), Ok(vec![(2, "ñ".repeat(MAX_NOTE))]));
+    assert_eq!(long(100_000), Ok(vec![(2, "ñ".repeat(2_000))]));
     assert_eq!(long(100_001), Err(Some(Refusal::NotATable)));
+    // Two on one cell are cut together.
+    let one = |letter: &str| format!("<t>{}</t>", letter.repeat(1_500));
+    let two = with(&(one("a") + "</text></comment><comment ref=\"C6\"><text>" + &one("b")));
+    let cut = format!("{}\n{}", "a".repeat(1_500), "b".repeat(499));
+    assert_eq!(two, Ok(vec![(2, cut)]));
 }
 
 // ─── what a sheet doesn't make clear (DEC-571) ───
@@ -2563,4 +2587,320 @@ fn workbook_ac13_a_cell_written_twice_keeps_its_last_formula() {
     // A blank result is no cell, so it changes nothing.
     let blank = "<c r=\"B4\" t=\"str\"><f>SUM(B3:B3)</f><v> </v></c>";
     assert_eq!(with(&(typed.to_owned() + blank)), [feria, otra]);
+}
+
+/// F78: the library copies the workbook's folder for each sheet.
+#[test]
+fn workbook_ac15_many_sheets_in_a_long_folder_are_too_many() {
+    let folder = "f".repeat(60_000);
+    let with = |more: usize| {
+        let mut parts = noted();
+        let another = |n| format!("<sheet name=\"Hoja {n}\" sheetId=\"{n}\" r:id=\"r1\"/>");
+        let others: String = (100..100 + more).map(another).collect();
+        replace(&mut parts, BOOK, "</sheets>", &(others + "</sheets>"));
+        replace(&mut parts, ITS_SHEETS, "worksheets/", "/xl/worksheets/");
+        for part in [BOOK, ITS_SHEETS] {
+            let content = parts.remove(part).unwrap();
+            parts.insert(part.replace("xl/", &format!("xl/{folder}/")), content);
+        }
+        let named = relations("officeDocument", &format!("xl/{folder}/workbook.xml"));
+        parts.insert("_rels/.rels".into(), named);
+        notes_read(&parts)
+    };
+    assert_eq!(with(10), Ok(vec![(2, "algo".into())]));
+    assert_eq!(with(3_600), Err(Some(Refusal::NotATable)));
+}
+
+/// The names of the unsure labels.
+fn asked(sheets: &[Sheet]) -> Vec<String> {
+    let unsure = told(sheets).into_iter().filter(|label| label.2);
+    unsure.map(|label| label.0).collect()
+}
+
+/// F63.
+#[test]
+fn workbook_ac13_a_typed_sum_of_one_section_is_unsure() {
+    let sheets = only(
+        4,
+        &[
+            heading("COMIDA"),
+            line("Feria ficticia", &[(1, "10"), (2, "20")]),
+            heading("OCIO"),
+            line("Cine imaginario", &[(1, "5"), (3, "7")]),
+            line("Libros inventados", &[(4, "9")]),
+            line("Todo el ocio", &[(1, "5"), (3, "7"), (4, "9")]),
+        ],
+    );
+    assert_eq!(asked(&sheets), ["Todo el ocio"]);
+}
+
+/// F64.
+#[test]
+fn workbook_ac13_a_formula_of_totals_alone_is_a_sum() {
+    let mut sheets = only(
+        4,
+        &[
+            heading("COMIDA"),
+            line("Feria ficticia", &[(1, "10")]),
+            line("Luz inventada", &[(2, "5")]),
+            heading("Todo junto"),
+        ],
+    );
+    sheets[4].lines[3] = heading("Todo junto").with(TOTAL, Cell::Of("SUM(AG3:AG4)", "15"));
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[3].map(|t| t.minor), Some(-15));
+    assert_eq!((read.counts.sums, read.counts.unsure), (1, 0));
+}
+
+/// F65: the same name is a row in July.
+#[test]
+fn workbook_ac07_a_heading_with_its_subtotal_or_an_amount_loses_nothing() {
+    let file = |other: &'static str| {
+        let sheets = year(|month| {
+            let subtotal = |total| heading("COMIDA").with(TOTAL, Cell::Number(total));
+            let (food, amount) = match month {
+                4 => (subtotal("30"), "30"),
+                7 => (line("COMIDA", &[(3, "500")]), "10"),
+                _ if other.is_empty() => (heading("COMIDA"), "10"),
+                _ => (subtotal(other), "10"),
+            };
+            vec![
+                heading("INGRESOS"),
+                line("Sueldo inventado", &[(1, "100")]),
+                food,
+                line("Luz inventada", &[(1, amount)]),
+            ]
+        });
+        let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+        let of = |month: u8| {
+            let rows = rows_of(&read).into_iter().filter(move |r| r.0 == month);
+            rows.map(|r| (r.2, r.3.unwrap().abs())).collect::<Vec<_>>()
+        };
+        let named = |name: &str, amount| (name.to_owned(), amount);
+        let (pay, light) = (named("Sueldo inventado", 100), "Luz inventada");
+        assert_eq!(of(4), [pay.clone(), named(light, 30)]);
+        assert_eq!(of(7), [pay, named("COMIDA", 500), named(light, 10)]);
+        let mut unsure = asked(&sheets);
+        unsure.sort();
+        assert_eq!(unsure, ["COMIDA", light]);
+        // What is marked stays with the part above, and the subtotal is not added.
+        assert_eq!(read.sheet_totals[3].map(|t| t.minor), Some(130));
+        read.counts.sums
+    };
+    assert_eq!((file("10"), file("")), (11, 1));
+}
+
+/// F66.
+#[test]
+fn workbook_ac07_a_subtotal_ends_at_the_next_heading() {
+    let lines = [
+        heading("COMIDA").with(TOTAL, Cell::Number("30")),
+        line("Feria ficticia", &[(1, "30")]),
+        heading("OCIO"),
+        line("Cine imaginario", &[(1, "5")]),
+    ];
+    let mut sheets = only(4, &lines);
+    for month in (1..=12).filter(|month| *month != 4) {
+        sheets[month].lines[0] = heading("COMIDA");
+    }
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[3].map(|t| t.minor), Some(-35));
+    assert_eq!((read.counts.sums, read.counts.unsure), (1, 0));
+}
+
+/// F67.
+#[test]
+fn workbook_ac04_months_that_differ_in_their_total_say_nothing_of_another() {
+    let mut sheets = ordinary();
+    sheets[1].has_days = false;
+    assert_eq!(good_rows(&sheets), ordinary_rows());
+    sheets[2].has_days = false;
+    sheets[2].lines.insert(0, days_line("", 28, true));
+    assert_eq!(refused(&bytes(&sheets)), Some(Refusal::DaysUnreadable));
+}
+
+/// F68.
+#[test]
+fn workbook_ac13_a_second_sum_is_unsure_too() {
+    let sums = [(1, "15"), (2, "20")];
+    let sheets = only(
+        4,
+        &[
+            heading("COMIDA"),
+            line("Feria ficticia", &[(1, "10"), (2, "20")]),
+            line("Luz inventada", &[(1, "5")]),
+            line("Gasto diario", &sums),
+            line("Lo mismo", &sums),
+        ],
+    );
+    assert_eq!(asked(&sheets), ["Gasto diario", "Lo mismo"]);
+}
+
+/// F69.
+#[test]
+fn workbook_ac13_a_formula_on_a_later_day_makes_a_line_unsure() {
+    let mixed = line("Gasto diario", &[(1, "8")]).with(2, Cell::Of("SUM(C3:C4)", "7"));
+    let sheets = only(
+        4,
+        &[
+            heading("COMIDA"),
+            line("Feria ficticia", &[(1, "10"), (2, "2")]),
+            line("Luz inventada", &[(1, "5"), (2, "5")]),
+            mixed,
+        ],
+    );
+    assert_eq!(asked(&sheets), ["Gasto diario"]);
+}
+
+/// F70.
+#[test]
+fn workbook_ac07_each_known_word_says_its_part_and_each_title_none() {
+    use SheetPart::{Expense, Income, Savings};
+    let algo = || line("Algo ficticio", &[(1, "10")]);
+    for (word, part) in [
+        ("Gasto", Expense),
+        ("Gastos", Expense),
+        ("Egreso", Expense),
+        ("Egresos", Expense),
+        ("Impuesto", Expense),
+        ("Impuestos", Expense),
+        ("Ingreso", Income),
+        ("Ingresos", Income),
+        ("Ahorro", Savings),
+        ("Ahorros", Savings),
+        ("Inversión", Savings),
+        ("Inversiones", Savings),
+    ] {
+        let read = told(&only(4, &[heading(word), algo()]));
+        assert_eq!(read, [sure("Algo ficticio", part)], "{word}");
+    }
+    let on_the_days = |name: &'static str| {
+        let mut sheets = only(4, &[algo()]);
+        for sheet in &mut sheets[1..] {
+            sheet.has_days = false;
+            sheet.lines.insert(0, days_line(name, 31, false));
+        }
+        told(&sheets)
+    };
+    assert_eq!(on_the_days("COMIDA"), [sure("Algo ficticio", Expense)]);
+    let titles = [
+        "CATEGORÍA",
+        "CATEGORÍAS",
+        "CONCEPTO",
+        "CONCEPTOS",
+        "DESCRIPCIÓN",
+        "DETALLE",
+        "DÍA",
+        "DÍAS",
+        "ÍTEM",
+        "NOMBRE",
+        "PLANILLA",
+        "PRESUPUESTO",
+        "RESUMEN",
+        "2026",
+    ];
+    let months = MONTHS.map(|month| &*Box::leak(month.to_uppercase().into_boxed_str()));
+    for title in titles.into_iter().chain(months) {
+        let wanted = [unsure("Algo ficticio", Expense)];
+        assert_eq!(on_the_days(title), wanted, "{title}");
+    }
+}
+
+/// F71, F76 and F82.
+#[test]
+fn workbook_ac04_what_is_around_the_days_does_not_hide_them() {
+    let with = |days: Line<'static>| {
+        let mut sheets = only(
+            4,
+            &[
+                heading("COMIDA"),
+                line("Feria ficticia", &[(1, "10"), (31, "20")]).with(TOTAL + 1, Cell::Number("7")),
+            ],
+        );
+        for sheet in &mut sheets[1..] {
+            sheet.has_days = false;
+            sheet.lines.insert(0, days.clone());
+        }
+        let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+        assert_eq!((read.rows.len(), read.counts.unsure), (2, 0));
+        read.sheet_totals[3].map(|t| t.minor)
+    };
+    let days = |name| days_line(name, 31, false);
+    // A number just before the 1st, a title with a number after the 31st, and a name that says
+    // "total".
+    assert_eq!(with(days("Semana 1")), Some(-30));
+    let of_the_year = days("").with(TOTAL, Cell::Text("TOTAL 2026"));
+    assert_eq!(with(of_the_year), Some(-30));
+    assert_eq!(with(days("Total por día")), Some(-30));
+    // One that is only "total" goes before another that starts so.
+    for only_total in ["TOTAL", "Totales"] {
+        let two = days("")
+            .with(TOTAL, Cell::Text("TOTAL ACUMULADO"))
+            .with(TOTAL + 1, Cell::Text(only_total));
+        assert_eq!(with(two), Some(-7), "{only_total}");
+    }
+}
+
+/// F82.
+#[test]
+fn workbook_ac04_texts_with_two_numbers_are_no_days() {
+    let mut paid = line("Cuota ficticia", &[]);
+    for (day, text) in (1..).zip([
+        "1 de 9", "2 de 9", "3 de 9", "4 de 9", "5 de 9", "6 de 9", "7 de 9",
+    ]) {
+        paid = paid.with(day, Cell::Text(text));
+    }
+    let read = read_bytes(&bytes(&only(4, &[heading("COMIDA"), paid])), YEAR).unwrap();
+    assert_eq!(read.rows.len(), 7);
+    assert!(read.rows.iter().all(|row| row.amount.is_none()));
+}
+
+/// F82.
+#[test]
+fn workbook_ac07_the_nearest_heading_above_the_days_counts() {
+    let mut sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            heading("AHORRO"),
+            days_line("", 31, false),
+            line("Algo ficticio", &[(1, "10")]),
+        ],
+    );
+    for sheet in &mut sheets[1..] {
+        sheet.has_days = false;
+        sheet.lines[2] = days_line("", 31, false);
+    }
+    assert_eq!(told(&sheets), [sure("Algo ficticio", SheetPart::Savings)]);
+}
+
+/// F83.
+#[test]
+fn workbook_ac10_a_total_too_big_to_add_is_none() {
+    let huge = "9000000000000000000";
+    let lines = |days: &[(u32, &'static str)]| {
+        let with =
+            |line: Line<'static>, day: &(u32, &'static str)| line.with(day.0, Cell::Number(day.1));
+        let big = days.iter().fold(heading("Compra ficticia"), with);
+        only(4, &[heading("COMIDA"), line("Feria ficticia", &[]), big])
+    };
+    let april = |sheets: &[Sheet]| {
+        let read = read_bytes(&bytes(sheets), YEAR).unwrap();
+        read.sheet_totals[3].map(|t| t.minor)
+    };
+    assert_eq!(
+        april(&lines(&[(1, huge)])),
+        Some(-9_000_000_000_000_000_000)
+    );
+    assert_eq!(april(&lines(&[(1, huge), (2, huge)])), None);
+}
+
+/// F83.
+#[test]
+fn workbook_ac01_a_month_with_two_digits_after_it_is_no_month() {
+    let mut sheets = ordinary();
+    for sheet in &mut sheets[1..] {
+        sheet.name = Box::leak(format!("{} 26", sheet.name).into_boxed_str());
+    }
+    assert_eq!(sheets_found(&bytes(&sheets)), Ok(None));
 }

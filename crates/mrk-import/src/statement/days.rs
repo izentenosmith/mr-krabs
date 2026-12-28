@@ -4,6 +4,7 @@ use mrk_domain::category::normalize_name;
 
 use super::Refusal;
 use super::grid::{Cell, Grid, Line};
+use super::month_sheet::SUMS;
 
 const LAST_DAY: u32 = 31;
 /// The days of the shortest month, which any row of days has.
@@ -35,8 +36,11 @@ impl Columns {
         if days < LAST_DAY && next.contains(|c: char| c.is_ascii_digit()) {
             return None;
         }
-        let mut after = line.cells().filter(|(at, _)| *at > last_day);
-        let total = after.find(|(_, cell)| normalize_name(&cell.text()).starts_with("total"));
+        let after = line.cells().filter(|(at, _)| *at > last_day);
+        let titles = after.map(|(at, cell)| (at, normalize_name(&cell.text())));
+        let totals = titles.filter(|(_, title)| title.starts_with("total"));
+        // The first one, but one that only says so goes before a "total acumulado".
+        let total = totals.min_by_key(|(_, title)| !SUMS.contains(&title.as_str()));
         Some(Self {
             first_day,
             last_day,
