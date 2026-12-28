@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { EyeOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -10,15 +11,22 @@ import { CUT_ROW, CutText } from "@/components/CutText";
  */
 export function HiddenAccount({ name, label, isTabStop = false }: { name: string | undefined; label?: string; isTabStop?: boolean }) {
   const { t } = useTranslation();
+  const hintId = useId();
+  const hint = name && t("tx.hidden.hint", { name });
   return (
     <span
-      {...(isTabStop ? { ...CUT_ROW, tabIndex: 0 } : {})}
+      {...(isTabStop ? { ...CUT_ROW, tabIndex: 0, "aria-describedby": hint ? hintId : undefined } : {})}
       className="text-muted-foreground focus-visible:ring-ring/50 flex min-w-0 items-center gap-1 rounded-sm outline-none focus-visible:ring-[3px]"
     >
       <EyeOff aria-hidden="true" className="size-3.5 shrink-0" />
-      <CutText label={label} explanation={name && t("tx.hidden.hint", { name })}>
+      <CutText label={label} explanation={hint}>
         {name ? t("tx.hidden.account", { name }) : t("tx.hidden.accountUnnamed")}
       </CutText>
+      {isTabStop && hint && (
+        <span id={hintId} hidden>
+          {hint}
+        </span>
+      )}
     </span>
   );
 }

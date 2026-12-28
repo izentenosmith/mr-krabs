@@ -6,10 +6,15 @@ import type { MemberDto, TxDetailDto, TxRowDto } from "@mr-krabs/api-client";
  */
 type Entry = TxRowDto | TxDetailDto;
 
-export const hasHiddenAccount = (entry: Entry | undefined) => !!entry?.isAccountHidden || !!entry?.isCounterAccountHidden;
+/** The friends' part of a shared expense is on the payer's "Por cobrar", which this Mac may lack alone. */
+const isReceivableHidden = (entry: Entry | undefined) => !!entry && "isReceivableHidden" in entry && !!entry.isReceivableHidden;
+
+export const hasHiddenAccount = (entry: Entry | undefined) =>
+  !!entry?.isAccountHidden || !!entry?.isCounterAccountHidden || isReceivableHidden(entry);
 
 /** Whose the hidden account is; with two members both sides can only be the other one's. */
-export const hiddenOwnerId = (entry: Entry | undefined) => entry?.hiddenAccountMemberId ?? entry?.hiddenCounterAccountMemberId ?? null;
+export const hiddenOwnerId = (entry: Entry | undefined) =>
+  entry?.hiddenAccountMemberId ?? entry?.hiddenCounterAccountMemberId ?? (isReceivableHidden(entry) ? (entry?.payerMemberId ?? null) : null);
 
 /** A payment between members with one of its accounts here: the only such entry this Mac may delete (DEC-712). */
 export const isHalfHiddenPayment = (entry: Entry) => entry.isSettlement && hasHiddenAccount(entry) && !(entry.isAccountHidden && entry.isCounterAccountHidden);

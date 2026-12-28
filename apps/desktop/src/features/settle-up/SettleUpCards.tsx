@@ -11,7 +11,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { settleDescription, shareDescription } from "@/features/transactions/settlement";
 import { useWindowRows } from "@/lib/windowRows";
 
-import { focusKey, isEven, livePersonal, memberById } from "./model";
+import { focusKey, groupKey, isEven, livePersonal, memberById } from "./model";
 import { Member, Sentence } from "./Sentence";
 
 /** One of the page's three stacked cards (settle-up.md): a labelled region, `aria-busy` while it refetches. */
@@ -219,7 +219,7 @@ export function ReceivableGroups({
           ? t("settleUp.reimburseNameFor", { participant: r.participantName, currency: r.currency, owner: owner?.displayName ?? "" })
           : t("settleUp.reimburseName", { participant: r.participantName, currency: r.currency });
         return (
-          <div key={`${r.participantId}|${r.ownerMemberId}|${r.currency}`} role="group" aria-labelledby={headId} className="flex flex-col gap-1">
+          <div key={groupKey(r)} role="group" aria-labelledby={headId} className="flex flex-col gap-1">
             <div className="flex min-h-8 items-center gap-3 text-sm">
               <span id={headId} className="font-medium">
                 {t("settleUp.group", { participant: r.participantName, currency: r.currency })}

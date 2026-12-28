@@ -47,6 +47,7 @@ export function DetailsForm({
   detail,
   draft,
   notice,
+  accountName,
   members,
   categories,
   onSubmit,
@@ -56,6 +57,8 @@ export function DetailsForm({
   detail: TxDetailDto;
   draft?: DetailsDraft;
   notice: ReactNode;
+  /** Of the account it was paid with, when only the friends' part is hidden. */
+  accountName: string | undefined;
   members: MemberDto[];
   categories: CategoryOptions;
   onSubmit: (input: TxEditDetailsInput) => Promise<void>;
@@ -99,9 +102,9 @@ export function DetailsForm({
   return (
     <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
       <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
-        {owner && <p className="text-muted-foreground text-sm">{t("tx.hidden.detailsOnly", { name: owner })}</p>}
+        {owner && detail.isAccountHidden && <p className="text-muted-foreground text-sm">{t("tx.hidden.detailsOnly", { name: owner })}</p>}
         <Fixed label={t("tx.form.account")}>
-          <HiddenAccount name={owner} isTabStop />
+          {detail.isAccountHidden ? <HiddenAccount name={owner} isTabStop /> : (accountName ?? "—")}
         </Fixed>
         <Field label={t("tx.form.category")} error={err("categoryId")}>
           <select {...register("categoryId", { onChange: () => clearErrors("categoryId") })} className={controlClass}>

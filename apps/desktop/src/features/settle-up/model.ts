@@ -19,9 +19,10 @@ export function livePersonal(accounts: readonly AccountDto[], memberId: string, 
 /** A currency's balance is even when Rust names no debtor (both ids are `null` at 0). */
 export const isEven = (b: SettleBalanceDto | undefined) => !b || b.debtorMemberId === null || b.creditorMemberId === null;
 
-/** One "Lo que te deben" group: one Por cobrar account (participant, owner, currency). */
-export const groupKey = (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency">) =>
-  `${r.participantId}|${r.ownerMemberId}|${r.currency}`;
+type Group = Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency" | "isAccountHidden">;
+
+/** One "Lo que te deben" group: one Por cobrar account (participant, owner, currency), or its part hidden from this Mac. */
+export const groupKey = (r: Group) => `${r.participantId}|${r.ownerMemberId}|${r.currency}${r.isAccountHidden ? "|hidden" : ""}`;
 
 /** The focus keys of the page's controls (`data-settle-focus`), found again after a refetch. */
 const REIMBURSE = "reimburse:";
@@ -31,7 +32,7 @@ export const focusKey = {
   /** A Movimientos description link, so a refetch that removes it follows R11. */
   entry: (entryId: string) => `entry:${entryId}`,
   /** A group's "Registrar reembolso", by the group or its `groupKey`. */
-  reimburse: (r: Pick<ReceivableDto, "participantId" | "ownerMemberId" | "currency"> | string) =>
+  reimburse: (r: Group | string) =>
     REIMBURSE + (typeof r === "string" ? r : groupKey(r)),
   /** The `groupKey` a reimburse focus key names, else `undefined`. */
   groupOf: (key: string) => (key.startsWith(REIMBURSE) ? key.slice(REIMBURSE.length) : undefined),
