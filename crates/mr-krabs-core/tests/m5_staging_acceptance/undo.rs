@@ -243,7 +243,8 @@ fn c30_a_merged_transaction_is_pending_again_only_if_nobody_changed_it() {
     // Closed in a statement since: undo has nothing to change there, so it isn't blocked.
     env.reconcile(&entries[1]);
     let preview = env.undo(&batch);
-    assert_eq!(counts(&preview), json!([0, 0, 2, 0]));
+    // One goes back and one stays: only the first is counted (N-551).
+    assert_eq!(counts(&preview), json!([0, 0, 1, 0]));
     assert_eq!(env.statuses(&entries[0]), ["pending"]);
     assert_eq!(env.statuses(&entries[1]), ["reconciled"]);
 }
@@ -306,7 +307,8 @@ fn c31_a_conversion_changed_since_goes_back_whole_or_stays_whole() {
         env.ok("tx_update", json!({ "id": entry, "input": input }));
         let edited = env.tx(&entry);
         let preview = env.undo(&batch);
-        assert_eq!(counts(&preview), json!([0, 0, 1, 0]), "{to}");
+        let goes_back = u8::from(kind == "expense");
+        assert_eq!(counts(&preview), json!([0, 0, goes_back, 0]), "{to}");
         let tx = env.tx(&entry);
         assert_eq!(
             json!([tx["kind"], tx["description"]]),
@@ -317,6 +319,25 @@ fn c31_a_conversion_changed_since_goes_back_whole_or_stays_whole() {
             _ => assert_eq!(tx["categoryId"], json!(food())),
         }
     }
+}
+
+/// The item would be left paid by an expense that isn't what it asks for.
+#[test]
+fn c31_a_converted_transaction_that_pays_an_item_since_stays() {
+    let mut env = Env::new("undo-31-item");
+    let (entry, batch) = conversion(&mut env, "checking");
+    env.record(&batch);
+    let item = json!({ "name": "Ahorro", "kind": "transfer",
+        "template": { "type": "transfer", "fromAccountId": env.accounts["checking"],
+            "toAccountId": env.accounts["savings"] },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 10 },
+        "startDate": "2026-11-10" });
+    let item = env.ok("recurring_upsert", json!({ "input": item }));
+    let link = json!({ "ruleId": item["id"], "occurrenceDate": "2026-11-10", "entryId": entry });
+    env.ok("recurring_link", json!({ "input": link }));
+    let before = env.tx(&entry);
+    assert_eq!(counts(&env.undo(&batch)), json!([0, 0, 0, 0]));
+    assert_eq!(env.tx(&entry), before);
 }
 
 #[test]
@@ -376,7 +397,7 @@ fn c33_a_converted_transaction_that_a_later_import_joined_stays_a_transfer() {
         env.record(&second);
         let before = env.tx(&entry);
         let preview = env.undo(&first);
-        assert_eq!(counts(&preview), json!([0, 0, 1, 0]));
+        assert_eq!(counts(&preview), json!([0, 0, u8::from(!is_joined), 0]));
         // It is about the ones that are deleted.
         assert_eq!(preview["laterMerges"], json!([]));
         if !is_joined {
@@ -388,10 +409,12 @@ fn c33_a_converted_transaction_that_a_later_import_joined_stays_a_transfer() {
             ["checking", "savings"].map(|a| env.balance(a)),
             ["-5000", "5000"]
         );
-        // The same file joins it, and adds nothing.
+        // The same file is offered the transfer, and joined it adds nothing.
         let csv = "Fecha;Detalle;Monto\n11/11/2026;ABONO;5.000\n";
         let again = env.stage_csv("otra.csv", "savings", csv);
-        assert_eq!(env.row(&again, 2)["matchedEntryId"], json!(entry));
+        assert_eq!(env.row(&again, 2)["candidates"][0]["entryId"], json!(entry));
+        env.choose(&again, 2, json!({ "type": "merge", "entryId": entry }));
+        env.record(&again);
         assert_eq!(env.entries(), 1);
     }
 }
@@ -753,7 +776,7 @@ fn c41_what_undo_writes_is_logged_and_as_private_as_its_rows() {
     ] {
         let mut env = Env::new(&format!("undo-41-{account}-{other}"));
         env.own("hidden", "checking", "private");
-        env.own("summary", "checking", "shared_balance");
+        env.own("summary", "checking", "shared_summary");
         let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n11/11/2026;TRASPASO;-6.000\n";
         let batch = env.stage_csv("nov.csv", account, csv);
         env.change(&batch, &[2], json!({ "categoryId": food() }));
@@ -789,6 +812,9 @@ fn c41_neither_a_log_nor_an_error_says_what_the_import_holds() {
                01/11/2026;Secreto Uno;-7.654.321\n\
                02/11/2026;Secreto Dos;-8.765.432\n";
     let mut errors = Vec::new();
+    // With one subscriber alive, a test on another thread that logs first turns the line off for
+    // all. With two, each is asked.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     tracing::subscriber::with_default(subscriber, || {
         let batch = env.recorded("reservado.csv", "checking", csv);
         let preview = env.preview(&batch);

@@ -10,7 +10,7 @@ use mrk_domain::{
     fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
-use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility};
+use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{

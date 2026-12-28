@@ -131,7 +131,7 @@ impl App {
             token: String::new(),
             deleted_count: count(created.len())?,
             edited_count: count(created.iter().filter(|t| edited.contains(t.id())).count())?,
-            restored_count: count(changed.len())?,
+            restored_count: count(restored.len())?,
             opening_balance_count: 0,
             budget_count: 0,
             unpaid_recurring: UnpaidRecurringDto {
