@@ -650,6 +650,7 @@ fn ac06_friend_shares_are_receivables_never_balance() {
         json!([{
             "ownerMemberId": a, "participantId": ana, "participantName": "Ana",
             "currency": "CLP", "amount": s["receivables"][0]["amount"],
+            "isAccountHidden": false,
             "shares": [{ "shareId": s1, "entryId": e1, "date": "2026-11-20",
                          "description": "Supermercado",
                          "amount": s["receivables"][0]["shares"][0]["amount"] }]
