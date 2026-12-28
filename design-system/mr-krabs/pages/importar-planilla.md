@@ -97,8 +97,11 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - "No importar" leaves the label out *(DEC-513)*.
 - **An unsure row** *(DEC-571)*: when the sheet doesn't make clear what a row is (docs/06 says when), its label starts with Tipo empty,
   showing "Elige un tipo" *(DEC-572)*, and counts as a row without a target. The user picks Gasto, Ingreso or No importar before going on.
+  An empty Tipo goes before any other start: also in Ahorro, which otherwise starts as "No importar", and also when last year's Tipo is
+  remembered, because the doubt is about this file.
 - **Rows that add others up** *(DEC-571)* are left out. When there are any, a line under the list says how many: "Se dejaron fuera {n} filas
   que solo suman otras.", or for one "Se dejó fuera {n} fila que solo suma otras." (`text-xs text-muted-foreground`) *(DEC-572)*.
+  {n} counts each one in each month, a heading's own subtotal included.
 - Changing Tipo empties Va a when its choice no longer fits.
 - Because every label is matched here, the review's unknown-categories panel does not show for a workbook.
 
@@ -157,6 +160,7 @@ before Commit (DEC-503).
   tiene datos para {año}." under Año.
 - **Workbook not as expected** (a missing monthly sheet, or two for one month): the dialog's form-level message "No
   encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar." Nothing is kept.
+  When the months that are there all have their year ("Enero 2026"), it is taken for a statement instead (docs/06).
 - **Days or names not understood** *(DEC-571)* (a row of days that can't be read, no sheet that says its days, or an amount with neither a
   name nor a heading): the dialog's form-level message "No pudimos leer los días de la planilla. Cada mes necesita una fila con los días 1, 2,
   3… y un nombre en cada fila con montos." Nothing is kept.
@@ -252,8 +256,8 @@ before Commit (DEC-503).
 - Choosing Tipo, Va a or Cuenta keeps focus on that select. A row that is no longer unmatched keeps its place until
   the page is opened again, so it never moves under the user.
 - A month's checkbox keeps focus (R4: it ignores input while saving).
-- "Revisar movimientos" is `aria-disabled` while rows are missing; pressing it then moves focus to the Va a
-  of the first unmatched row that blocks.
+- "Revisar movimientos" is `aria-disabled` while rows are missing; pressing it then moves focus to the first
+  unmatched row that blocks: to its Tipo when that is empty, else to its Va a.
 - "Cambiar cuenta…" opens on Cuenta por defecto. It and "Cambiar año…" cancelled: the actions menu button (R11 b);
   saved: the page title.
 
