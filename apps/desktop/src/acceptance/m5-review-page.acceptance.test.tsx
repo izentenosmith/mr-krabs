@@ -132,7 +132,7 @@ describe("C4: what each row says", () => {
     ["new, by a rule", { categorySource: "rule", ruleId: "r-1" }, ["Regla"]],
     ["new, suggested", { categorySource: "suggested" }, ["Sugerida"]],
     ["new, chosen by the user", { categorySource: "user" }, ["Elegida por ti"]],
-    ["a refund", { amount: clp("$12.000"), isRefund: true }, ["Nuevo · Devolución", "$12.000"]],
+    ["a refund", { amount: clp("+$12.000"), isRefund: true }, ["Nuevo · Devolución", "+$12.000"]],
     ["paying a recurring item", { recurringRuleId: "rec-1", candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", score: null })] }, ["Paga Arriendo"]],
     ["a merge", { decision: "merge", matchedEntryId: "e-1", candidates: [known] }, ["Unir", /Farmacia · 8 dic/]],
     ["a transfer", { decision: "transfer", transferAccountId: "a-save", categoryId: null, categorySource: null }, ["Transferencia", "Ahorro casa", "—"]],
@@ -158,6 +158,20 @@ describe("C4: what each row says", () => {
     load([row(9, "LINEA", over)]);
     await openTable("?filter=all");
     await shows("LINEA", ...parts);
+  });
+
+  it.each<[string, Parameters<typeof row>[2], boolean]>([
+    ["with an income category", { categoryId: "c-salary" }, true],
+    ["with no category yet", { categoryId: null, categorySource: null, decision: "pending", pendingReason: "category_missing" }, false],
+    ["as a refund", { isRefund: true }, false],
+    ["in a row that is omitted", { categoryId: "c-salary", decision: "skip", canRestore: true }, false],
+  ])("colours money in as income only when it is: %s", async (_, over, isGreen) => {
+    load([row(9, "LINEA", { amount: clp("+$12.000"), ...over })]);
+    await openTable("?filter=all");
+    await shows("LINEA", "+$12.000");
+    const amount = screen.getByText("+$12.000");
+    if (isGreen) expect(amount).toHaveClass("text-success");
+    else expect(amount).not.toHaveClass("text-success");
   });
 
   it("doesn't call a line the user omitted «no movimiento», nor an unknown reason anything", async () => {

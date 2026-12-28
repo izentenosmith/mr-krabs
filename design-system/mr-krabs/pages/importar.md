@@ -428,7 +428,8 @@ truncating with the tooltip of DEC-247.
   categoría" with `CircleAlert` in `warning`, is unresolved ("Elige qué hacer", "Falta la categoría") and blocks Commit
   (FR-IM-07), also after "No sugerir más esta categoría".
 - **Qué se hará:** the choice; the second line says with what.
-- **Monto:** MASTER §2, refunds included (DEC-501 Q1).
+- **Monto:** MASTER §2, refunds included (DEC-501 Q1). Money in always has its leading "+": `success` with an income category,
+  `foreground` as a refund or while it has no category *(design/DEC-1002)*.
 - **Suggested categories** count as resolved and the summary line adds "{n} categorías sugeridas"
   (DEC-508).
 

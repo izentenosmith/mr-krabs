@@ -301,6 +301,8 @@ function ReviewRow({
   const category = words.category(row);
   const notes = words.notes(row);
   const isTransfer = row.decision === "transfer" || row.decision === "convert";
+  // Only an income category makes money in income; without one yet it says nothing (design/DEC-1002).
+  const isIncome = row.amount !== null && !isNegative(row.amount) && row.categoryId !== null && !row.isRefund;
   const tone = isQuiet(row) ? "text-muted-foreground" : "";
   const cell = (edge: "first" | "middle" | "last") => cn("h-[52px] border-b p-0 px-2 align-middle group-hover/row:bg-accent/50", rowRing(edge));
   const under = "text-muted-foreground flex min-w-0 items-center gap-1 text-xs";
@@ -398,7 +400,7 @@ function ReviewRow({
           data-amount-content=""
           className={cn(
             "inline-flex items-center gap-1 tabular-nums",
-            isTransfer ? "text-muted-foreground" : row.amount && !isNegative(row.amount) && !row.isRefund && tone === "" && "text-success",
+            isTransfer ? "text-muted-foreground" : isIncome && tone === "" && "text-success",
           )}
         >
           {row.amount?.display ?? "—"}
