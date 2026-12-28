@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
@@ -15,7 +15,7 @@ import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { commitRefusalText, useLockedWhileRunning, useRunningImport, type CommitRefusal } from "../ImportProvider";
+import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
 import { importQuery } from "../queries";
 import { RetryArea } from "../RetryArea";
@@ -32,6 +32,7 @@ import { countSelected, EVERYTHING, NOTHING, sent, toggle, without, type Selecti
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
 import { useReviewRows } from "./useReviewRows";
+import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
 
 type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
@@ -62,7 +63,6 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const selected = countSelected(selection, total);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [refusal, setRefusal] = useState<CommitRefusal | null>(null);
-  const [isSaving, setSaving] = useState(false);
   const [isCommitting, setCommitting] = useState(false);
 
   const table = useRef<ReviewTableHandle>(null);
@@ -76,9 +76,11 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     else primary.current?.focus();
   };
 
-  // One change of rows at a time (R5), and none while an import runs.
-  const whileRunning = useLockedWhileRunning();
-  const lock = whileRunning.locked ? whileRunning : { locked: isSaving };
+  const hasChanged = useRef(false);
+  const { write, isSaving, lock, whileRunning } = useRowChanges(batchId, () => {
+    setRefusal(null);
+    hasChanged.current = true;
+  });
 
   const show = (next: ImportFilter) => {
     if (next !== filter) void navigate({ to: "/import/$batchId", params: { batchId }, search: { filter: next }, replace: true });
@@ -105,38 +107,12 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   }, [rows, filter]);
 
   // A change that leaves the filter empty takes the row, and the table, that had focus.
-  const hasChanged = useRef(false);
   useEffect(() => {
     if (!hasChanged.current || query.isFetching) return;
     hasChanged.current = false;
     if (rows.length === 0 && document.activeElement === document.body && !dialog) focusPrimary();
   });
 
-  /** Sends one change; `null` when it can't start, or the review is gone and the page says so. */
-  const write = async (call: () => Promise<ImportRowsChangeDto>) => {
-    if (lock.locked) return null;
-    setSaving(true);
-    try {
-      const answer = await call();
-      setRefusal(null);
-      if (answer.batch) qc.setQueryData(importQuery(batchId).queryKey, answer.batch);
-      else void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
-      hasChanged.current = true;
-      void refreshReview(qc, batchId);
-      return answer;
-    } catch (raw) {
-      if (ApiError.from(raw).code === "NOT_FOUND") {
-        const isOpen = await qc.fetchQuery({ ...importQuery(batchId), staleTime: 0, retry: false }).then(
-          (now) => now.status === "staged",
-          (again: unknown) => ApiError.from(again).code !== "NOT_FOUND",
-        );
-        if (!isOpen) return null;
-      }
-      throw raw;
-    } finally {
-      setSaving(false);
-    }
-  };
   const failedToast = (raw: unknown) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(answerCopyKey(raw))));
   const update = (rowsSent: Parameters<typeof api.import.updateRows>[0]["rows"], patch: ImportRowPatch) =>
     write(() => api.import.updateRows({ batchId, rows: rowsSent, patch }));
