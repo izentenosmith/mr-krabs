@@ -28,7 +28,7 @@ import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
-import { countSelected, EVERYTHING, NOTHING, sent, toggle, without, type Selection } from "./selection";
+import { countSelected, everything, picked, sent, toggle, without, type Selection } from "./selection";
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
 import { useReviewRows } from "./useReviewRows";
@@ -59,8 +59,10 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const total = batch.counts[filter];
   const { query, rows, missing, need } = useReviewRows(batchId, filter, total);
 
-  const [selection, setSelection] = useState<Selection>(NOTHING);
-  const selected = countSelected(selection, total);
+  const [ticked, setSelection] = useState<Selection>(() => picked(filter));
+  // One made in another filter is of rows that aren't here.
+  const selection = ticked.filter === filter ? ticked : picked(filter);
+  const selected = countSelected(selection, total, rows);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [refusal, setRefusal] = useState<CommitRefusal | null>(null);
   const [isCommitting, setCommitting] = useState(false);
@@ -101,7 +103,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     const before = seen.current;
     const ids = rows.map((r) => r.id);
     seen.current = { filter, ids };
-    if (before.filter !== filter) return;
+    if (before.filter !== filter) return setSelection((s) => (s.filter === filter ? s : picked(filter))); // nor when the user goes back
     const now = new Set(ids);
     setSelection((s) => without(s, before.ids.filter((row) => !now.has(row))));
   }, [rows, filter]);
@@ -148,7 +150,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   };
 
   const endSelection = () => {
-    setSelection(NOTHING);
+    setSelection(picked(filter));
     if (table.current) table.current.focusLast();
     else focusPrimary();
   };
@@ -159,7 +161,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   };
   const omitSelected = async () => {
     try {
-      const answer = await update(sent(selection, filter), { choice: { type: "skip" } });
+      const answer = await update(sent(selection), { choice: { type: "skip" } });
       if (!answer) return;
       tell("omitted", answer);
       endSelection();
@@ -168,11 +170,11 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     }
   };
   const categorise = async (categoryId: string) => {
-    const answer = await update(sent(selection, filter), { categoryId });
+    const answer = await update(sent(selection), { categoryId });
     if (!answer) return;
     if (answer.changed === 0) toast(t("import.review.categorySetNone"));
     else tell("categorySet", answer);
-    setSelection(NOTHING);
+    setSelection(picked(filter));
     setDialog(null);
   };
 
@@ -197,7 +199,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     void refreshReview(qc, batchId);
     const now = qc.getQueryData<ImportBatchDto>(importQuery(batchId).queryKey);
     if (answer.type === "needs_review" && answer.rowIds.length > 0) {
-      setSelection(NOTHING);
+      setSelection(picked(filter));
       show("unresolved");
       setAwaited({ target: { ids: answer.rowIds, isAwaited: true }, filter: "unresolved" });
     } else if (now?.warnings.some((w) => w.code === "account_archived")) change.current?.focus();
@@ -209,7 +211,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     try {
       await running.setAccount(batch, accountId);
       setRefusal(null);
-      setSelection(NOTHING);
+      setSelection(picked(filter));
       void refreshReview(qc, batchId);
       if (document.activeElement === document.body || document.activeElement === change.current) focusPageTitle();
     } catch (raw) {
@@ -265,8 +267,11 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         lock={lock}
         words={words}
         selection={selection}
-        onSelect={(row) => setSelection((s) => toggle(s, row))}
-        onSelectAll={() => setSelection(selected === total ? NOTHING : EVERYTHING)}
+        onSelect={(row) => {
+          const next = toggle(selection, row);
+          setSelection(countSelected(next, total, rows) === 0 ? picked(filter) : next);
+        }}
+        onSelectAll={() => setSelection(selected === total ? picked(filter) : everything(filter))}
         onOpen={openRow}
         onOmit={(row, isOmitted) => void omit(row, isOmitted)}
       />
@@ -313,7 +318,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         isBusy={isSaving}
         onSee={(rowIds) => {
           show("all");
-          setSelection({ type: "ids", ids: new Set(rowIds) });
+          setSelection(picked("all", rowIds));
           setAwaited({ target: { ids: rowIds, isAwaited: true }, filter: "all" });
         }}
       />
@@ -341,7 +346,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
             onSetCategory={() => setDialog({ type: "category" })}
             onOmit={omitSelected}
             onClear={() => {
-              setSelection(NOTHING);
+              setSelection(picked(filter));
               setTimeout(focusFilters, 0);
             }}
           />

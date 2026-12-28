@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, bare, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
-import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openRow, openTable, pickCategory, pickIn, press, rowOf, save } from "./m5-review-screen";
+import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -171,6 +171,56 @@ describe("C12: selecting", () => {
     act(() => cinema.focus());
     fireEvent.keyDown(cinema, { key: "a", metaKey: true });
     expect(await screen.findByText("4 seleccionadas")).toBeInTheDocument();
+  });
+});
+
+describe("C12: a selection is always within one filter", () => {
+  const some = [...["AHORRO", "FONDO"].map((text, i) => row(9 + i, text, { decision: "transfer", transferAccountId: "a-save" })), row(11, "CINE"), bare(12, "KIOSCO")];
+  const none = () => waitFor(() => expect(screen.queryByText(/seleccionada/)).not.toBeInTheDocument());
+  const unticked = async (...texts: string[]) => {
+    for (const text of texts) expect(await screen.findByRole("checkbox", { name: `Seleccionar ${text}` })).not.toBeChecked();
+  };
+
+  it("a press on the primary that shows another filter leaves nothing ticked, there or back", async () => {
+    load(some);
+    await openTable("?filter=transfers");
+    await checkAll();
+    await screen.findByText("2 seleccionadas");
+    fireEvent.click(await primary());
+    await focused(() => within(screen.getByRole("treegrid")).getByText("KIOSCO").closest<HTMLElement>('[role="row"]')!);
+    await none();
+    await unticked("AHORRO", "CINE", "KIOSCO");
+    fireEvent.click(await filter("Transferencias"));
+    await waitFor(() => expect(screen.queryByText("CINE")).not.toBeInTheDocument());
+    await unticked("AHORRO", "FONDO");
+    await none();
+  });
+
+  it("with every row unticked nothing is selected, and the next filter has nothing ticked", async () => {
+    load(some);
+    await openTable("?filter=transfers");
+    await checkAll();
+    await check("AHORRO");
+    await check("FONDO");
+    fireEvent.click(await filter("Todas"));
+    await unticked("AHORRO", "CINE");
+    await none();
+  });
+
+  it("an unticked row that its filter lets go doesn't count twice", async () => {
+    load([bare(9, "CINE"), bare(10, "FERIA"), bare(11, "BAZAR")]);
+    await openTable();
+    await checkAll();
+    await check("CINE");
+    const d = await openRow("CINE");
+    await pickCategory(d, "Ropa");
+    save(d);
+    await dialogGone();
+    await waitFor(() => expect(within(screen.getByRole("treegrid")).queryByText("CINE")).not.toBeInTheDocument());
+    expect(await screen.findByText("2 seleccionadas")).toBeInTheDocument();
+    await press("Omitir");
+    await waitFor(() => expect(api.import.updateRows).toHaveBeenLastCalledWith({ batchId: ID, rows: { type: "filter", filter: "unresolved", exceptIds: ["r-9"] }, patch: omitted }));
+    expect(await screen.findByText("Omitidas 2 filas.")).toBeInTheDocument();
   });
 });
 

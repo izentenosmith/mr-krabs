@@ -161,7 +161,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
 
   const widths = useWidths(view.scrollRef, rows);
   const total = slots.length;
-  const picked = countSelected(selection, total);
+  const picked = countSelected(selection, total, rows);
   return (
     <GridRegion ref={view.scrollRef} className="rounded-lg border" style={view.scrollPadding}>
       <table
