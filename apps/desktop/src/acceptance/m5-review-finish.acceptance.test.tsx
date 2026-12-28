@@ -228,15 +228,18 @@ describe("C24: another account, and discarding", () => {
     await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
   });
 
-  it("discarding one already gone ends the same way", async () => {
+  it("a refused discard stays and says so, and one already gone ends the same way", async () => {
     load([row(9, "CINE")]);
     await openTable();
-    api.import.discard.mockRejectedValueOnce(refuse("NOT_FOUND"));
     const menu = await button("Más acciones");
     menu.focus();
     fireEvent.keyDown(menu, { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Descartar…" }));
     const d = await dialog("¿Descartar esta revisión?");
+    api.import.discard.mockRejectedValueOnce(refuse("INTERNAL"));
+    fireEvent.click(d.getByRole("button", { name: "Descartar" }));
+    expect(await d.findByRole("alert")).not.toHaveTextContent("developer message");
+    api.import.discard.mockRejectedValueOnce(refuse("NOT_FOUND"));
     fireEvent.click(d.getByRole("button", { name: "Descartar" }));
     await title("Importar");
     await dialogGone();
