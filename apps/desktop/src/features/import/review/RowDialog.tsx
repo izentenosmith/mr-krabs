@@ -19,7 +19,7 @@ import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
-import { answersOf, categoryAfter, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, type Answer, type Problems, type RowForm } from "./rowForm";
+import { answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
 import { failed, useAnswerWords } from "./words";
 
@@ -274,6 +274,11 @@ function RowFields({
                 </Option>
                 {form.answer === a.key && <div className="flex flex-col gap-2 pl-6 empty:hidden">{under(a)}</div>}
               </div>
+            ))}
+            {takenOf(row).map((c) => (
+              <Option key={c.entryId ?? c.installmentId} group={`${id}-answer`} isChosen={false} reason={takenBy(c)} onChoose={() => {}}>
+                {c.kind === "installment" ? labelOf({ key: "", is: "installment_known", candidate: c }) : describe(c)}
+              </Option>
             ))}
             {blockedOf(row).map((c) => (
               <Option

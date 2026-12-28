@@ -193,6 +193,33 @@ describe("C17: duplicates", () => {
   });
 });
 
+describe("C17: every match is taken, so Rust doesn't offer to join it", () => {
+  const taken = { takenByDate: "2026-12-03" };
+  const [again, reason] = [{ decision: "pending", pendingReason: "choose_match" } as const, /^Ya lo usa la fila del 3 dic/];
+  it.each<[string, Partial<Row>, RegExp[]]>([
+    ["duplicates", { options: ["create", "transfer", "skip"], candidates: [candidate({ description: "Usada", ...taken }), candidate({ entryId: "e-2", description: "Otra", ...taken })] }, [/Usada/, /Otra/]],
+    ["one to convert", { options: ["create", "transfer", "skip"], candidates: [candidate({ kind: "convertible", description: "Usada", ...taken })] }, [/Usada/]],
+    ["a cuota", { installment: { number: 3, total: 12 }, options: ["installment_rest", "skip"], candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", installment: { number: 3, total: 12 }, description: "Usada", ...taken })] }, [/Usada/]],
+  ])("%s are still listed, with the reason", async (_, over, names) => {
+    const d = await opened({ ...again, ...over });
+    for (const name of names) {
+      const el = option(d, name);
+      expect(el).toHaveAttribute("aria-disabled", "true");
+      expect(el).toHaveAccessibleDescription(reason);
+      fireEvent.click(el);
+      expect(el).not.toBeChecked();
+    }
+    nothingMarked(d);
+  });
+
+  it("one still free is listed once, under its option", async () => {
+    const d = await opened({ ...again, options: ["create", "merge", "transfer", "skip"], candidates: [candidate({ description: "Usada", ...taken }), candidate({ entryId: "e-2", description: "Libre" })] });
+    expect(d.queryByRole("radio", { name: /Usada/ })).not.toBeInTheDocument();
+    choose(d, MERGE);
+    expect(d.getAllByRole("radio", { name: /Usada/ })).toHaveLength(1);
+  });
+});
+
 describe("C18: transfers", () => {
   it("offers live accounts of the same currency, never this one", async () => {
     const d = await opened({ decision: "pending", pendingReason: "account_missing", categoryId: null, categorySource: null });
@@ -286,6 +313,21 @@ describe("C19: a card's lines", () => {
     save(d);
     await dialogGone();
     expect(patch().patch).toMatchObject({ firstDueMonth: "2027-01", interestCategoryId: "c-health" });
+  });
+
+  it.each([
+    ["cleared, with no category", "", null],
+    ["raised, with one saved", "$102.000", "c-health"],
+  ])("a price %s, asks for no interest until Rust has seen it", async (_, price, interestCategoryId) => {
+    const pending = interestCategoryId ? {} : ({ decision: "pending", pendingReason: "category_missing" } as const);
+    const d = await opened({ ...first, cashPrice: clp("$60.000"), hasInterest: true, decision: "installment_purchase", options: ["installment_purchase", "skip"], interestCategoryId, ...pending });
+    expect(d.getByRole("combobox", { name: "Categoría de intereses" })).toBeInTheDocument();
+    if (!interestCategoryId) await pickCategory(d, "Salud", "Categoría de intereses");
+    type(d, "Precio al contado", price);
+    expect(d.queryByRole("combobox", { name: "Categoría de intereses" })).not.toBeInTheDocument();
+    save(d);
+    await dialogGone();
+    expect(patch().patch).toEqual({ cashPrice: price });
   });
 
   it("a later cuota of an unknown purchase marks nothing", async () => {

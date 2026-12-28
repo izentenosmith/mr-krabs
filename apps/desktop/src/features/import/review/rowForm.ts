@@ -35,6 +35,12 @@ const kindsOf = (row: ImportRowDto, ...kinds: ImportCandidateDto["kind"][]) => r
 export const matchesOf = (row: ImportRowDto, is: Answer["is"] | undefined) =>
   is === "merge" ? kindsOf(row, "duplicate", "recorded_transfer") : is === "convert" ? kindsOf(row, "convertible") : [];
 export const sidesOf = (row: ImportRowDto) => kindsOf(row, "staged_row");
+/** The matches of an answer that Rust doesn't offer because each one is taken. */
+export const takenOf = (row: ImportRowDto) =>
+  (["merge", "convert", "installment_known"] as const)
+    .filter((is) => !row.options.includes(is))
+    .flatMap((is) => (is === "installment_known" ? kindsOf(row, "installment") : matchesOf(row, is)))
+    .filter(isTaken);
 export const blockedOf = (row: ImportRowDto) => kindsOf(row, "not_convertible");
 
 /** Rust's options in its order; "Registrar y marcar como pagado" goes before the plain one. */
@@ -49,6 +55,8 @@ export function answersOf(row: ImportRowDto): Answer[] {
     return [plain];
   });
 }
+
+const priceIn = (row: ImportRowDto) => row.cashPrice?.display ?? "";
 
 /** What Rust has chosen, also when the row only lacks a field; `null` when the user has to. */
 function chosenIn(row: ImportRowDto, answers: Answer[]): Answer["is"] | null {
@@ -78,7 +86,7 @@ export function formOf(row: ImportRowDto): RowForm {
     categoryId: row.categoryId ?? "",
     memo: row.memo,
     status: row.status === "pending" ? "pending" : "cleared",
-    cashPrice: row.cashPrice?.display ?? "",
+    cashPrice: priceIn(row),
     interestCategoryId: row.interestCategoryId ?? "",
     firstDueMonth: row.firstDueMonth ?? "",
   };
@@ -120,7 +128,8 @@ export function fieldsOf(row: ImportRowDto, form: RowForm): FormField[] {
     case "installment_purchase":
     case "installment_rest": {
       const fields: FormField[] = ["answer", "categoryId", "cashPrice"];
-      if (row.hasInterest) fields.push("interestCategoryId");
+      // Whether another price leaves interest is for Rust to say, once it has it.
+      if (row.hasInterest && form.cashPrice === priceIn(row)) fields.push("interestCategoryId");
       if (row.needsFirstDueMonth) fields.push("firstDueMonth");
       return fields;
     }
