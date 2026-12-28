@@ -1906,6 +1906,12 @@ export type ReceivableDto = {
 	currency: string,
 	amount: MoneyDto,
 	shares: OpenShareDto[],
+	/**
+	 *  Whether that account is one this Mac doesn't have (REQ-704): the reimbursement is
+	 *  recorded on its owner's Mac. Always sent; optional in TS only so rows built by hand need
+	 *  not spell it.
+	 */
+	isAccountHidden?: boolean,
 };
 
 /**
@@ -2502,6 +2508,25 @@ export type TxDetailDto = {
 	 *  `false` when it pays an older date or nothing. Always sent; optional in TS as above.
 	 */
 	refundReopensDate?: boolean,
+	/**
+	 *  Whether `accountId` is an account this Mac doesn't have (REQ-704): it is then empty.
+	 *  Always sent; optional in TS as above, like the next three.
+	 */
+	isAccountHidden?: boolean,
+	/**  Whose account that is; `null` when it isn't hidden. */
+	hiddenAccountMemberId?: string | null,
+	/**  The same for `toAccountId`, whose fields are then `null`. */
+	isCounterAccountHidden?: boolean,
+	hiddenCounterAccountMemberId?: string | null,
+};
+
+/**  `tx_edit_details` (REQ-705): all that can be changed of an entry whose account is hidden. */
+export type TxEditDetailsInput = {
+	id: string,
+	date: string,
+	description: string,
+	memo: string,
+	categoryId: string,
 };
 
 /**  What `tx_export_csv` wrote: the number of data lines (rows), header excluded. */
@@ -2602,11 +2627,24 @@ export type TxRowDto = {
 	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
 	 */
 	reimbursedParticipantId?: string | null,
+	/**
+	 *  Whether `accountId` is an account this Mac doesn't have (REQ-704): its id and name are
+	 *  then empty.
+	 *  Always sent; optional in TS as above, like the next three.
+	 */
+	isAccountHidden?: boolean,
+	/**  Whose account that is; `null` when it isn't hidden. */
+	hiddenAccountMemberId?: string | null,
+	/**  The same for a transfer's other account, whose fields are then `null`. */
+	isCounterAccountHidden?: boolean,
+	hiddenCounterAccountMemberId?: string | null,
 };
 
 export type UndoBlockReason = "reconciled" | 
 /**  `participantName` already paid back their share. */
-"reimbursed";
+"reimbursed" | 
+/**  It uses an account this Mac doesn't have now (REQ-705). */
+"account_hidden";
 
 /**  A transaction that keeps the import from being undone (DEC-502 Q4). */
 export type UndoBlockerDto = {

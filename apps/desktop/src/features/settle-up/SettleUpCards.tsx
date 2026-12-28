@@ -206,11 +206,15 @@ export function ReceivableGroups({
         const headId = `${baseId}-h${i}`;
         const reasonId = `${baseId}-r${i}`;
         const lacks = livePersonal(accounts, r.ownerMemberId, r.currency).length === 0;
-        const reason = !lacks
-          ? undefined
-          : r.ownerMemberId === people.meId
-            ? t("settleUp.noOwnerAccountMe", { currency: r.currency })
-            : t("settleUp.noOwnerAccount", { owner: owner?.displayName ?? "", currency: r.currency });
+        // Its accounts are on the owner's Mac alone (MASTER §5.5): recorded there.
+        const hidden = !!r.isAccountHidden;
+        const reason = hidden
+          ? t("settleUp.recordedElsewhere", { owner: owner?.displayName ?? "" })
+          : !lacks
+            ? undefined
+            : r.ownerMemberId === people.meId
+              ? t("settleUp.noOwnerAccountMe", { currency: r.currency })
+              : t("settleUp.noOwnerAccount", { owner: owner?.displayName ?? "", currency: r.currency });
         const name = two
           ? t("settleUp.reimburseNameFor", { participant: r.participantName, currency: r.currency, owner: owner?.displayName ?? "" })
           : t("settleUp.reimburseName", { participant: r.participantName, currency: r.currency });
@@ -229,7 +233,7 @@ export function ReceivableGroups({
               <LockedButton
                 variant="outline"
                 size="sm"
-                locked={lacks || !!locked}
+                locked={hidden || lacks || !!locked}
                 aria-label={name}
                 aria-describedby={reason ? reasonId : undefined}
                 data-settle-focus={focusKey.reimburse(r)}

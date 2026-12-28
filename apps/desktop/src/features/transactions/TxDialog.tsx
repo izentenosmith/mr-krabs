@@ -16,6 +16,7 @@ import {
   type SplitPreviewDto,
   type SplitPreviewInput,
   type TxDetailDto,
+  type TxEditDetailsInput,
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
@@ -31,6 +32,10 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
+import { CategoryOptionList } from "./CategoryOptionList";
+import { keepsCategory, listFor } from "./categoryOptions";
+import { DetailsForm, type DetailsDraft } from "./DetailsForm";
+import { hasHiddenAccount, hiddenOwnerId, isDetailsOnly, isHalfHiddenPayment, nameOf } from "./hiddenEntry";
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
 import { initialSplit, splitText, toSplitInput } from "./splitForm";
@@ -71,25 +76,8 @@ export interface CategoryOptions {
   income: CategoryOption[] | undefined;
 }
 
-/** The picker's list for a type: a purchase takes expense categories; transfers take none. */
-const listFor = (categories: CategoryOptions, type: string) =>
-  type === "income"
-    ? categories.income
-    : type === "transfer" || type === "fx_exchange"
-      ? []
-      : categories.expense;
-
 /** Types whose category list is empty: switching to them keeps a hidden category (F41). */
 const categoryless = (type: string) => type === "transfer" || type === "fx_exchange";
-
-/**
- * Whether an edited transaction's stored category can stay: it is in its kind's list, or
- * that list is unavailable (so nothing can be checked and the edit must still save, F10).
- */
-function keepsCategory(categories: CategoryOptions, initial: TxDetailDto) {
-  const list = listFor(categories, initial.kind);
-  return list === undefined || list.some((c) => c.id === initial.categoryId);
-}
 
 /**
  * The transaction dialog's interface (U1, DEC-105; M3 builds on it). Every M4 prop is
@@ -106,6 +94,10 @@ export interface TxDialogProps {
   categories: CategoryOptions;
   /** Rejects with the core's error, which the form shows. Resolves to Rust's saved detail. */
   onSubmit: (input: NewTxInput) => Promise<TxDetailDto | void>;
+  /** Edit mode only: saves what can change of an entry whose account is hidden (`tx_edit_details`, REQ-705). */
+  onEditDetails?: (input: TxEditDetailsInput) => Promise<void>;
+  /** Reads `initial` again after a CONFLICT: its account may have been hidden while the dialog was open. */
+  reread?: () => Promise<TxDetailDto>;
   /** Create mode only: a quick-add's day and row, or the card page's purchase preset. */
   preset?: TxPreset;
   /** Edit mode only (and the read-only summary's Eliminar); undo is the caller's. */
@@ -145,32 +137,6 @@ export type HouseholdState =
 export const askSplitPreview = (input: SplitPreviewInput) => api.split.preview(input);
 
 
-/** Options in order, consecutive ones of the same root inside one `<optgroup>`. */
-function CategoryOptionList({ options }: { options: CategoryOption[] }) {
-  const runs: Array<{ group?: string; key: string; items: CategoryOption[] }> = [];
-  for (const o of options) {
-    const last = runs.at(-1);
-    const key = o.groupId ?? o.group ?? "";
-    if (last && o.group && last.key === key) last.items.push(o);
-    else runs.push({ group: o.group, key, items: [o] });
-  }
-  const opts = (items: CategoryOption[]) =>
-    items.map((c) => (
-      <option key={c.id} value={c.id}>
-        {c.name}
-      </option>
-    ));
-  return runs.map((run, i) =>
-    run.group ? (
-      <optgroup key={`${run.key}-${i}`} label={run.group}>
-        {opts(run.items)}
-      </optgroup>
-    ) : (
-      opts(run.items)
-    ),
-  );
-}
-
 /** `<option>`s for the household's accounts. */
 export function AccountOptions({ accounts }: { accounts: AccountDto[] }) {
   return accounts.map((a) => (
@@ -182,9 +148,20 @@ export function AccountOptions({ accounts }: { accounts: AccountDto[] }) {
 
 /** Add/edit dialog for every transaction type. Presentational: input out, errors in. */
 export function TxDialog(props: TxDialogProps) {
-  const { open, onOpenChange, mode, initial } = props;
+  const { open, onOpenChange, mode } = props;
   const { t } = useTranslation();
-  const readOnly = mode === "edit" && isReadOnly(initial);
+  // Set when a save finds the account hidden meanwhile: what the entry is now, and what was typed.
+  const [turned, setTurned] = useState<{ detail: TxDetailDto; draft: DetailsDraft } | null>(null);
+  const initial = turned?.detail ?? props.initial;
+  const members = props.household?.status === "ready" ? props.household.members : [];
+  const hiddenOwner = nameOf(members, hiddenOwnerId(initial));
+  const notSaved = turned && hiddenOwner !== undefined && (
+    <ErrorAlert>
+      <p>{t("tx.hidden.notSaved", { name: hiddenOwner })}</p>
+    </ErrorAlert>
+  );
+  const detailsOnly = mode === "edit" && !!props.onEditDetails && !isReadOnly(initial) && isDetailsOnly(initial);
+  const readOnly = mode === "edit" && !detailsOnly && (isReadOnly(initial) || hasHiddenAccount(initial));
   // A write in flight: Escape, the overlay and Cancelar can't close the dialog (#31 F42, R4).
   const [busy, setBusy] = useState(false);
   // The read-only summary opens on "Cerrar" (DEC-109). Through Radix's open autofocus, not an
@@ -237,9 +214,20 @@ export function TxDialog(props: TxDialogProps) {
             {t("shell.loading")}
           </p>
         ) : readOnly ? (
-          <ReadOnlyBody {...props} detail={initial!} onBusy={setBusy} closeRef={closeButton} />
+          <ReadOnlyBody {...props} detail={initial!} members={members} notice={notSaved} onBusy={setBusy} closeRef={closeButton} />
+        ) : detailsOnly ? (
+          <DetailsForm
+            detail={initial!}
+            draft={turned?.draft}
+            notice={notSaved}
+            members={members}
+            categories={props.categories}
+            onSubmit={props.onEditDetails!}
+            onCancel={() => onOpenChange(false)}
+            onBusy={setBusy}
+          />
         ) : (
-          <TxForm {...props} onBusy={setBusy} onRefund={setFormRefund} />
+          <TxForm {...props} onBusy={setBusy} onRefund={setFormRefund} onHidden={(detail, draft) => setTurned({ detail, draft })} />
         )}
       </DialogContent>
     </Dialog>
@@ -327,18 +315,23 @@ function ReadOnlyBody({
   onOpenChange,
   onBusy,
   closeRef,
-}: BodyProps & { detail: TxDetailDto; closeRef: React.Ref<HTMLButtonElement> }) {
+  members,
+  notice,
+}: BodyProps & { detail: TxDetailDto; closeRef: React.Ref<HTMLButtonElement>; members: MemberDto[]; notice: React.ReactNode }) {
   const { t } = useTranslation();
   const { deleting, remove, refusal, button } = useDelete(onDelete);
   useEffect(() => onBusy(deleting), [deleting, onBusy]);
+  // An entry with a hidden account is deleted on its member's Mac, but a payment from any that has a side of it.
+  const canDelete = !!onDelete && (!hasHiddenAccount(detail) || isHalfHiddenPayment(detail));
   return (
     <>
       <div className="min-h-0 overflow-y-auto">
-        <TxSummary detail={detail} accounts={accounts} categories={categories} categoryName={categoryName} />
+        <TxSummary detail={detail} accounts={accounts} members={members} categories={categories} categoryName={categoryName} />
       </div>
+      {notice}
       <DeleteRefusal error={refusal} />
       <DialogFooter>
-        {onDelete && (
+        {canDelete && (
           <DeleteButton buttonRef={button} disabled={deleting} deleting={deleting} onClick={() => void remove()} />
         )}
         <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
@@ -365,7 +358,13 @@ function TxForm({
   previewSplit = askSplitPreview,
   onBusy,
   onRefund,
-}: BodyProps & { onRefund: (refund: boolean | null) => void }) {
+  reread,
+  onHidden,
+}: BodyProps & {
+  onRefund: (refund: boolean | null) => void;
+  /** The entry's account was hidden since it was opened: `detail` is the entry now. */
+  onHidden: (detail: TxDetailDto, draft: DetailsDraft) => void;
+}) {
   const { t } = useTranslation();
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
@@ -561,6 +560,11 @@ function TxForm({
       await onSubmit(toInput(v, accounts, split.on ? { split: toSplitInput(split, payerId) } : {}));
     } catch (raw) {
       const error = ApiError.from(raw);
+      if (error.code === "CONFLICT" && initial && reread) {
+        // A failed read leaves the refusal's own copy below.
+        const now = await reread().catch(() => undefined);
+        if (now && hasHiddenAccount(now)) return onHidden(now, v);
+      }
       const onReason = (reason: string) => {
         if (reason === "householdAccount") {
           setError(sourceField, { type: "server", message: "errors.field.householdAccount" });

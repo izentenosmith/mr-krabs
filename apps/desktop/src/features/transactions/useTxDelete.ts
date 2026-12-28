@@ -34,9 +34,10 @@ export function useTxDelete() {
   /**
    * Deletes `id`; on success `onDeleted` runs (arm focus, close the dialog) before the refresh.
    * `inDialog`: a refusal is thrown back for the dialog to show (an entry with shares,
-   * transactions.md "Reimbursed external share") instead of a toast.
+   * transactions.md "Reimbursed external share") instead of a toast. `noUndo`: Rust won't restore
+   * it (a payment with a hidden account is recorded again, MASTER §5.5), so none is offered.
    */
-  const remove = async (id: string, onDeleted: () => void, inDialog = false) => {
+  const remove = async (id: string, onDeleted: () => void, { inDialog = false, noUndo = false } = {}) => {
     try {
       await api.tx.delete(id);
     } catch (raw) {
@@ -48,7 +49,7 @@ export function useTxDelete() {
     void refresh();
     toast(t("tx.deleted"), {
       duration: UNDO_MS,
-      action: { label: t("tx.undo"), onClick: () => void restore(id) },
+      action: noUndo ? undefined : { label: t("tx.undo"), onClick: () => void restore(id) },
     });
   };
 

@@ -8,6 +8,7 @@ import {
   ApiError,
   type NewTxInput,
   type TxDetailDto,
+  type TxEditDetailsInput,
   type TxRowDto,
 } from "@mr-krabs/api-client";
 
@@ -26,6 +27,7 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { categoryName } from "./categoryOptions";
 import { DrillDownLine } from "./DrillDownLine";
 import { ExportCsvButton } from "./ExportCsvButton";
+import { hasHiddenAccount } from "./hiddenEntry";
 import { refreshAfterTxWrite, txListKey } from "./refresh";
 import { useParticipantNames } from "./settlement";
 import { StateBlock } from "./StateBlock";
@@ -283,10 +285,18 @@ export function TransactionsPage({
     if (result.isError) toastError(result.error);
   };
 
-  const save = async (target: OpenDialog, input: NewTxInput) => {
-    // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
-    const saved =
-      target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input) : await api.tx.create(input);
+  // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
+  const save = async (target: OpenDialog, input: NewTxInput) =>
+    afterSave(target, target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input) : await api.tx.create(input));
+  const saveDetails = async (target: OpenDialog, input: TxEditDetailsInput) => afterSave(target, await api.tx.editDetails(input));
+  /** The entry as it is now, for a refused save; the list shows it too once its account is hidden. */
+  const reread = async (id: string) => {
+    const now = await api.tx.get(id);
+    if (hasHiddenAccount(now)) void refresh();
+    return now;
+  };
+
+  const afterSave = (target: OpenDialog, saved: TxDetailDto) => {
     focusAfter.arm(saved.id, focusNuevo);
     close(target.key, true);
     void refresh();
@@ -315,7 +325,7 @@ export function TransactionsPage({
         focusAfter.arm(detail.id, focusNuevo);
         close(key, true);
       },
-      !!detail.split,
+      { inDialog: !!detail.split, noUndo: hasHiddenAccount(detail) },
     );
 
   return (
@@ -432,6 +442,8 @@ export function TransactionsPage({
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
+          onEditDetails={(input) => saveDetails(dialog, input)}
+          reread={dialog.mode === "edit" && dialog.detail ? () => reread(dialog.detail!.id) : undefined}
           onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
         />
       )}

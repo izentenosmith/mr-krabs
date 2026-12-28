@@ -157,7 +157,7 @@ export function CardPage({ accountId }: { accountId: string }) {
         focusAfter.arm(detail.id, focusNew);
         close();
       },
-      !!detail.split,
+      { inDialog: !!detail.split },
     );
 
   // By id from the whole tree, archived categories included, as Transacciones names them.
