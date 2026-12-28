@@ -942,21 +942,20 @@ impl App {
 
     /// What the undo of an import writes to an item it paid: the date `was` is due again.
     /// `None` when `next`, the date the import left, was paid or skipped, or the item changed or
-    /// is gone. Nor when `paid_by`, the import's transaction, became a refund: that made `was` due
-    /// again (`reopen_write`), so someone else paid or skipped it since.
+    /// is gone. Nor when `was` was due again after `stamp`, the import's: then something else paid
+    /// or skipped it since.
     pub(crate) fn unpay_item(
         &self,
         rule_id: &str,
-        paid_by: &str,
         was: &str,
         next: &str,
+        stamp: i64,
     ) -> Result<Option<RuleWrite>, ApiError> {
         let row = self.store.recurring_rule(rule_id)?;
         let Some(row) = row.filter(|r| !r.deleted && r.next_date == next) else {
             return Ok(None);
         };
-        let (entry, legs) = self.stored_entry(paid_by)?;
-        if self.kind_of(&entry, &legs)? == TxKind::Refund {
+        if self.store.was_due_since(rule_id, was, stamp)? {
             return Ok(None);
         }
         let rule = self.rule_of(row)?;

@@ -117,6 +117,17 @@ impl Store {
         Ok(rows.into_iter().map(|(_, join)| join).collect())
     }
 
+    /// Whether a recurring item got this date as its next one after `stamp`
+    /// (`ix_change_log_entity`).
+    pub fn was_due_since(&self, rule_id: &str, date: &str, stamp: i64) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM change_log WHERE entity = 'recurring_rule' \
+                     AND entity_id = ?1 AND hlc > ?3 AND fields_json ->> '$.next_date.new' = ?2)";
+        let row = self
+            .conn
+            .query_row(sql, params![rule_id, date, stamp], |r| r.get(0));
+        Ok(row?)
+    }
+
     /// The currencies of the live entries of one kind recorded or changed after `stamp`.
     pub fn currencies_of_kind_since(&self, kind: &str, stamp: i64) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(

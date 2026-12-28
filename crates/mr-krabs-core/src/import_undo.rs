@@ -26,7 +26,7 @@ struct Undo {
     /// What it changed, as it goes back.
     restored: Vec<(Tx, Visibility)>,
     unpaid: Vec<RuleWrite>,
-    /// Of the import's record, by its accounts as they are now.
+    /// Of the import's record, by its account as it is now.
     vis: Visibility,
 }
 
@@ -106,10 +106,6 @@ impl App {
         let joined: HashSet<&str> = joined.iter().map(|j| j.entry_id.as_str()).collect();
         let restored = self.restored(&changed, &changes, &joined)?;
 
-        let rows = match items.is_empty() {
-            true => Vec::new(),
-            false => self.store.import_rows(&batch.id)?,
-        };
         let mut unpaid = Vec::new();
         for item in &items {
             let dates = (item.field == "next_date")
@@ -118,12 +114,7 @@ impl App {
             let Some((Some(was), Some(next))) = dates else {
                 return Err(unknown_change());
             };
-            let row = rows
-                .iter()
-                .find(|r| r.outcome.recurring_rule_id.as_ref() == Some(&item.entity_id));
-            let paid_by = row.and_then(|r| r.outcome.matched_entry_id.as_deref());
-            let paid_by = paid_by.ok_or_else(unknown_change)?;
-            unpaid.extend(self.unpay_item(&item.entity_id, paid_by, &was, &next)?);
+            unpaid.extend(self.unpay_item(&item.entity_id, &was, &next, stamp)?);
         }
 
         let mut touched = created_ids.clone();
@@ -176,10 +167,12 @@ impl App {
             (tx, vis)
         });
         let created: Vec<_> = created.collect();
-        let mut written = created.iter().chain(&restored);
-        let vis = match batch.account_id.as_ref().and_then(|id| accounts.get(id)) {
-            Some(a) if written.all(|(_, vis)| *vis == Visibility::Household) => a.log_visibility(),
-            _ => Visibility::Private,
+        // It has the file's name, so its account must still be open to the household. Where its
+        // transactions were moved since doesn't count: the other Mac has the record already.
+        let account = batch.account_id.as_ref().and_then(|id| accounts.get(id));
+        let vis = match account.is_some_and(|a| a.visibility == "shared_full") {
+            true => Visibility::Household,
+            false => Visibility::Private,
         };
         Ok(Undo {
             preview,
