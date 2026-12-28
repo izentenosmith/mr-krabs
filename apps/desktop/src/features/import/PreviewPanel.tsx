@@ -198,8 +198,8 @@ function ResultRows({ rows }: { rows: ImportPreviewRowDto[] }) {
           <td className={cell}>
             <CutText className="block max-w-44">{row.description}</CutText>
             {row.isSkipped && <span className="block text-xs">{t("import.columns.skipped")}</span>}
-            {/* `both_amounts` comes once for each cell; its reason is said once. */}
-            {[...new Set(row.issues.map((i) => i.code))].map((code) => (
+            {/* An omitted line doesn't fail. `both_amounts` comes once for each cell; its reason is said once. */}
+            {[...new Set(row.isSkipped ? [] : row.issues.map((i) => i.code))].map((code) => (
               <span key={code} className="text-destructive flex items-center gap-1 text-xs">
                 <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
                 <span>{t(`import.issue.${code}`)}</span>
