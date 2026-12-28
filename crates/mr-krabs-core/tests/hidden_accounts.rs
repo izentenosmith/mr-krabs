@@ -362,8 +362,8 @@ impl Home {
                      UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL
                          WHERE account_id IN ({ids}) AND entry_id IN (
                              SELECT entry_id FROM entry_share
-                             UNION SELECT settled_entry_id FROM entry_share
-                                 WHERE settled_entry_id IS NOT NULL
+                             UNION SELECT p.entry_id FROM posting p JOIN account a
+                                 ON a.id = p.account_id WHERE a.system_role = 'receivable'
                              UNION SELECT id FROM journal_entry WHERE kind = 'settlement');
                      UPDATE installment_plan SET account_id = NULL WHERE account_id IN ({ids});
                      CREATE TEMP TABLE private AS
@@ -428,11 +428,15 @@ impl Home {
             }
         }
         if !is_row {
-            // The payer's "Por cobrar" is hidden whatever they paid with.
-            let shares = tx["split"]["shares"].as_array();
-            let has_friend =
-                shares.is_some_and(|s| s.iter().any(|s| s["participantId"].is_string()));
-            out["isReceivableHidden"] = json!(has_friend && tx["payerMemberId"] == self.me);
+            // The payer's "Por cobrar" is hidden whatever they paid with. Read from the shares
+            // stored: a deleted entry shows none.
+            let friends = self.payer.lines(&format!(
+                "SELECT id FROM entry_share WHERE entry_id = '{}' AND participant_id IS NOT NULL
+                     AND deleted = 0",
+                text(&tx["id"])
+            ));
+            let is_theirs = tx["payerMemberId"] == self.me;
+            out["isReceivableHidden"] = json!(!friends.is_empty() && is_theirs);
         }
         out
     }
@@ -956,7 +960,7 @@ fn the_partner_saves_date_description_notes_and_category_and_nothing_else_change
 
 #[test]
 fn an_expense_whose_friends_part_alone_is_hidden_is_edited_as_one_with_a_hidden_account() {
-    let mut home = Home::new("receivable");
+    let mut home = Home::new("edit-receivable");
     let entry = home.shared("30.000", "2026-11-11", true);
     let (mine, split) = (home.mine.clone(), home.split(true));
     let mut full = home.full();
@@ -1087,7 +1091,7 @@ fn tx_update_of_an_entry_with_a_hidden_part_is_always_a_conflict() {
         "toAccountId": home.joint, "amount": clp("20.000"), "date": "2026-11-11" });
     let cuotas = json!({ "type": "installment_purchase", "accountId": home.their_card,
         "categoryId": food(), "price": clp("20.000"), "installments": 2,
-        "date": "2026-11-11", "description": "Supermercado" });
+        "installmentAmount": clp("10.000"), "date": "2026-11-11", "description": "Supermercado" });
     for input in [
         cuotas,
         same(&theirs),

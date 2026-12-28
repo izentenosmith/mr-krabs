@@ -128,7 +128,7 @@ M1/DEC-6 from C0's brief.)*
 | | `tx_get` | `{ id }` | `TxDetailDto` |
 | | `tx_create` | `NewTxInput`, one of `expense`, `income`, `transfer`, `installment_purchase`, `fx_exchange` and `refund`; `split` and `attributedMemberId` are fields, not types | `TxDetailDto` |
 | | `tx_update` | `{ id, input: NewTxInput }` (the whole transaction, not a patch: a split or an attribution left out is removed. Only `recurringLink` differs: left out, the link stays, and `{ ruleId: null }` clears it; an entry that becomes a refund always loses it) | `TxDetailDto` |
-| | `tx_edit_details` | `{ id, date, description, memo, categoryId }`: all that can change of a shared expense whose account is hidden on this Mac (M7, REQ-705); for an entry whose accounts are all here it is `VALIDATION` | `TxDetailDto` |
+| | `tx_edit_details` | `{ id, date, description, memo, categoryId }`: all that can change of a shared expense whose account, or only its friends' part, is hidden on this Mac (M7, REQ-705, DEC-722); for an entry whose accounts are all here it is `VALIDATION` | `TxDetailDto` |
 | | `tx_delete` / `tx_restore` | `{ id }` | `()` |
 | | `tx_set_status` *(not built; comes with reconciliation, not scheduled)* | `{ ids, status }` | `()` |
 | | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, remainderKind, isValid }` |
