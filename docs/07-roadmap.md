@@ -34,7 +34,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: 4 of 15 slices merged; nothing can be imported yet |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the Importar page chooses a file and matches its columns; the review page and the workbook import are to come |
 | Reconciliation | Not scheduled |
 | M6 Import II (PDF + AI) | Not started |
 | M7 Sync core | Not started (the HLC and change log exist since M1) |
@@ -156,7 +156,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
   - In progress on their branches: M1 (`feat/m5-matching`) and L1 (`feat/m5-rules`).
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); showing them is U2's.
-  - K2 is in progress: Commit answers `import_commit`; undo (`import_undo_preview`, `import_undo`) is next.
+  - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances and budgets comes with W1.
   - Not started: W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
 
 ### Reconciliation (after M5, not scheduled)

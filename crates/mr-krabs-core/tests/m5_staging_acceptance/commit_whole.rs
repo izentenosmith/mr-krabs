@@ -327,7 +327,7 @@ fn c21_a_name_said_again_takes_the_place_of_the_remembered_one() {
 // ───────────────────────────── the change log ─────────────────────────────
 
 /// `entity id`, with every replicated row as it is.
-fn replicated(env: &Env) -> BTreeMap<String, String> {
+pub(super) fn replicated(env: &Env) -> BTreeMap<String, String> {
     let raw = env.raw();
     let mut rows = BTreeMap::new();
     for table in raw.table_names().unwrap() {
@@ -555,7 +555,7 @@ fn c25_neither_a_log_nor_an_error_says_what_the_import_holds() {
 }
 
 /// A review of `rows` new movements, each with its category.
-fn many(env: &mut Env, rows: usize) -> Value {
+pub(super) fn many(env: &mut Env, rows: usize) -> Value {
     let file = sized::csv_of_movements(7, rows);
     let mapping = month_mapping(CHECKING);
     let batch = env.stage(&format!("{rows}.csv"), "checking", &file.bytes, mapping);
@@ -567,7 +567,7 @@ fn many(env: &mut Env, rows: usize) -> Value {
 }
 
 /// A review of `rows` shared expenses, each the first of 12 cuotas on a card.
-fn many_shared(env: &mut Env, kind: &str, rows: usize) -> Value {
+pub(super) fn many_shared(env: &mut Env, kind: &str, rows: usize) -> Value {
     env.own("own", kind, "shared_full");
     let mut csv = "Fecha;Detalle;Monto;Cuota\n".to_owned();
     for i in 0..rows {

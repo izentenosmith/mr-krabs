@@ -50,7 +50,7 @@ impl Env {
             .len()
     }
     /// Closes the statement that holds a transaction (nothing in the app does yet).
-    fn reconcile(&self, entry: &str) {
+    pub(super) fn reconcile(&self, entry: &str) {
         self.sql(&format!(
             "INSERT INTO reconciliation (id, account_id, statement_date, statement_balance_minor,
                  status, hlc, hlc_device)
