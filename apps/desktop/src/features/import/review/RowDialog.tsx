@@ -18,6 +18,7 @@ import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
 import { useFileAccounts } from "../AccountField";
+import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 import { answersOf, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, sidesOf, type Answer, type Problems, type RowForm } from "./rowForm";
 import { failed } from "./words";
@@ -28,7 +29,7 @@ export interface RowDialogProps {
   isNext: boolean;
   /** Another row is unresolved. */
   hasNext: boolean;
-  lock: { locked: boolean; "aria-describedby"?: string };
+  lock: Lock;
   onCancel: () => void;
   /** Refuses with Rust's error, which the dialog shows. */
   onSave: (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => Promise<void>;

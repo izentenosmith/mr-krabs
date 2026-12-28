@@ -13,6 +13,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 
+import type { Lock } from "../ImportProvider";
 import { QueryNote } from "../QueryNote";
 import { Radios } from "../Radios";
 import { useCount } from "../useCount";
@@ -29,7 +30,7 @@ export function UnknownPanel({
   focusFilters,
 }: {
   batchId: string;
-  lock: { locked: boolean; "aria-describedby"?: string };
+  lock: Lock;
   /** Every row with this name takes the category; says whether they did. */
   resolve: (name: string, appliesTo: ImportSides, categoryId: string) => Promise<boolean>;
   /** Where focus goes once no name is left. */

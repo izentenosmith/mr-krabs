@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
+import type { Lock } from "../ImportProvider";
 import { countSelected, isSelected, type Selection } from "./selection";
 import { isQuiet, type RowWords } from "./words";
 
@@ -58,7 +59,7 @@ interface Props {
   need: (index: number) => void;
   isBusy: boolean;
   /** Nothing can be changed now. */
-  lock: { locked: boolean; "aria-describedby"?: string };
+  lock: Lock;
   words: RowWords;
   selection: Selection;
   onSelect: (id: string) => void;

@@ -6,6 +6,7 @@ import { CUT_ROW, CutText } from "@/components/CutText";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/features/recurring/LockedButton";
 
+import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 
 /** File, account and period, and how many rows still hold Commit back. */
@@ -21,7 +22,7 @@ export function SummaryLine({
   account?: string;
   /** Names the line that says what is left, the primary's reason. */
   leftId: string;
-  lock: { locked: boolean; "aria-describedby"?: string };
+  lock: Lock;
   change: RefObject<HTMLButtonElement | null>;
   onChange: () => void;
 }) {

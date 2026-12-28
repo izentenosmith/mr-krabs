@@ -17,7 +17,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { commitRefusalText, useLockedWhileRunning, useRunningImport, type CommitRefusal } from "../ImportProvider";
+import { commitRefusalText, useLockedWhileRunning, useRunningImport, type CommitRefusal, type Lock } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
 import { importQuery } from "../queries";
 import { RetryArea } from "../RetryArea";
@@ -432,7 +432,7 @@ function Filters({
 }: {
   filter: ImportFilter;
   counts: ImportBatchDto["counts"];
-  lock: { locked: boolean; "aria-describedby"?: string };
+  lock: Lock;
   onFilter: (filter: ImportFilter) => void;
 }) {
   const { t } = useTranslation();

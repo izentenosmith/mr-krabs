@@ -11,6 +11,7 @@ import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 
+import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 
 /** "Poner categoría a {n} filas". */
@@ -22,7 +23,7 @@ export function CategoryDialog({
   onCloseAutoFocus,
 }: {
   count: number;
-  lock: { locked: boolean; "aria-describedby"?: string };
+  lock: Lock;
   onCancel: () => void;
   /** Refuses with Rust's error, which the dialog shows. */
   onSave: (categoryId: string) => Promise<void>;

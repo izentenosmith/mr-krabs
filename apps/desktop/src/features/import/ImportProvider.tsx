@@ -478,8 +478,14 @@ export const commitRefusalText = (t: TFunction, count: (n: number) => string, re
 /** The element with the running step's name. */
 export const RUNNING_STEP_ID = "running-import-step";
 
+/** Whether a control can't be used now, and the element that says why. */
+export interface Lock {
+  locked: boolean;
+  "aria-describedby"?: string;
+}
+
 /** Props of a control that can't start while an import runs: reachable, with the step as its reason. */
-export function useLockedWhileRunning() {
+export function useLockedWhileRunning(): Lock {
   const { isRunning } = useRunningImport();
   return { locked: isRunning, "aria-describedby": isRunning ? RUNNING_STEP_ID : undefined };
 }
