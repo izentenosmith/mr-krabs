@@ -13,7 +13,6 @@ mod catalogue;
 mod compound;
 mod csv;
 mod household;
-mod household_year;
 mod invented;
 mod layout;
 mod month;
@@ -33,7 +32,7 @@ use std::path::{Path, PathBuf};
 pub use jiff::civil::Date;
 pub use mrk_money::Currency;
 
-pub use household_year::*;
+pub use household::{HouseholdRow, HouseholdYear, Part, household_template, household_year};
 pub use layout::*;
 pub use month::*;
 pub use pdf::{PDF_OWNER, PdfLock, PdfObject, pdf_of};
@@ -97,7 +96,8 @@ impl Fixture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
     Statement(&'static StatementLayout),
-    Workbook(&'static WorkbookLayout),
+    /// The household's.
+    Workbook,
     /// Not readable as either.
     None,
 }
@@ -108,7 +108,7 @@ pub enum Expected {
     Rows(Vec<ExpectedRow>),
     /// Accepted, with at least one bad row that is not skipped.
     RowsWithIssues(Vec<ExpectedRow>),
-    Workbook(WorkbookContent),
+    Workbook(Vec<HouseholdRow>),
     Refused(Refusal),
 }
 
@@ -200,10 +200,4 @@ pub fn movements(seed: u64, count: usize, currency: Currency) -> Vec<Movement> {
 /// Writes `movements` in `layout`.
 pub fn statement(layout: &StatementLayout, movements: &[Movement]) -> StatementFile {
     statement::file(layout, movements)
-}
-
-/// Writes `content` as an XLSX workbook in `layout`. A total listed in `wrong_totals` is written
-/// different from the sum of its rows.
-pub fn workbook(layout: &WorkbookLayout, content: &WorkbookContent) -> Vec<u8> {
-    household::write(layout, content)
 }
