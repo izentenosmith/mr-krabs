@@ -9,7 +9,7 @@ use mr_krabs_core::commands::dispatch;
 use mr_krabs_core::seed::seed_id;
 use mr_krabs_core::sync::SyncHandle;
 use mr_krabs_core::{ApiError, App};
-use mrk_store::Store;
+use mrk_store::{Store, Visibility};
 use mrk_sync::{Applied, Batch, PeerId, SyncEngine, SyncError};
 use serde_json::{Value, json};
 
@@ -41,20 +41,33 @@ const SHARED: [(&str, &[&str], &str); 9] = [
     (
         "posting",
         &["reconciliation_id"],
-        "entry_id NOT IN (SELECT entry_id FROM hidden_entry)",
+        "entry_id NOT IN (SELECT entry_id FROM hidden_entry) \
+         AND id NOT IN (SELECT id FROM hidden_posting)",
     ),
     (
         "entry_share",
         &["settled_entry_id"],
-        "entry_id NOT IN (SELECT entry_id FROM hidden_entry)",
+        "entry_id NOT IN (SELECT entry_id FROM hidden_entry) AND participant_id IS NULL",
     ),
     ("budget_line", &[], "scope = 'household'"),
     ("fx_rate", &[], "1"),
 ];
 
-/// Entries that touch an account which is not fully shared.
-const HIDDEN_ENTRY: &str = "CREATE TEMP TABLE hidden_entry AS SELECT DISTINCT p.entry_id \
-     FROM posting p JOIN account a ON a.id = p.account_id WHERE a.visibility <> 'shared_full'";
+/// Postings on an account that is not fully shared, and the entries that stay home: those with one
+/// of them or a friend's share, live or deleted with the entry. One deleted before leaves no mark.
+const HIDDEN: &str = "
+    CREATE TEMP TABLE hidden_posting AS SELECT p.id, p.entry_id, p.deleted FROM posting p
+        JOIN account a ON a.id = p.account_id WHERE a.visibility <> 'shared_full';
+    CREATE TEMP TABLE hidden_entry AS
+        SELECT entry_id FROM hidden_posting WHERE deleted = 0
+        UNION SELECT entry_id FROM entry_share WHERE participant_id IS NOT NULL AND deleted = 0
+        UNION SELECT h.entry_id FROM hidden_posting h
+            JOIN journal_entry e ON e.id = h.entry_id AND e.deleted = 1
+            JOIN field_clock p ON p.entity = 'posting' AND p.entity_id = h.id
+                AND p.field = 'deleted'
+            JOIN field_clock d ON d.entity = 'journal_entry' AND d.entity_id = e.id
+                AND d.field = 'deleted'
+            WHERE p.hlc > d.hlc;";
 
 pub struct Mac {
     pub dir: PathBuf,
@@ -230,6 +243,11 @@ impl Mac {
             .collect();
         json!({ "mode": "equal", "parts": parts })
     }
+    /// An equal split between this Mac's member and a friend, who is not in the household.
+    pub fn with_a_friend(&self) -> Value {
+        json!({ "mode": "equal",
+                "parts": [{ "memberId": self.me() }, { "newParticipantName": "Amiga Prueba" }] })
+    }
     pub fn delete(&self, id: &str) {
         self.ok("tx_delete", json!({ "id": id }));
     }
@@ -267,6 +285,20 @@ impl Mac {
             .query_row(sql, [], |r| r.get(0))
             .unwrap()
     }
+    /// Writes the row `id` of `entity` with `sql` and logs it as a change of this Mac one second
+    /// from now, without the app's rules.
+    pub fn forge(&self, entity: &str, id: &str, sql: &str) {
+        let mut raw = self.raw();
+        raw.ensure_local_device().unwrap();
+        raw.set_now_ms(Some(self.now + 1_000));
+        let tx = raw.connection().unchecked_transaction().unwrap();
+        raw.track(&tx, entity, id, Visibility::Household, |tx| {
+            tx.execute_batch(sql)?;
+            Ok(())
+        })
+        .unwrap();
+        tx.commit().unwrap();
+    }
     /// What `sql` selects, a line per row.
     pub fn lines(&self, sql: &str) -> Vec<String> {
         lines_of(&self.raw(), sql)
@@ -288,7 +320,7 @@ impl Mac {
     /// The rows both members may see, their stamps, and the clock of each of their fields.
     pub fn shared(&self) -> Vec<String> {
         let raw = self.raw();
-        raw.connection().execute_batch(HIDDEN_ENTRY).unwrap();
+        raw.connection().execute_batch(HIDDEN).unwrap();
         let mut out = Vec::new();
         for (table, withheld, visible) in SHARED {
             let columns: Vec<String> = lines_of(
@@ -322,14 +354,23 @@ impl Mac {
         out
     }
 
-    /// Live entries whose live postings don't add up to zero in each currency, and foreign keys
-    /// that point nowhere.
+    /// Live entries whose live postings don't add up to zero in each currency, or whose shares
+    /// between members don't add up to what was spent, and foreign keys that point nowhere.
     pub fn broken(&self) -> Vec<String> {
         let mut out = self.lines(
             "SELECT p.entry_id, p.currency_code, sum(p.amount_minor) FROM posting p \
              JOIN journal_entry e ON e.id = p.entry_id WHERE p.deleted = 0 AND e.deleted = 0 \
              GROUP BY p.entry_id, p.currency_code HAVING sum(p.amount_minor) <> 0",
         );
+        out.extend(self.lines(
+            "SELECT s.entry_id, sum(s.amount_minor) AS shared, \
+                 (SELECT sum(c.amount_minor) FROM posting c WHERE c.entry_id = s.entry_id \
+                  AND c.leg = 'category' AND c.deleted = 0) AS spent \
+             FROM entry_share s JOIN journal_entry e ON e.id = s.entry_id \
+             WHERE s.deleted = 0 AND e.deleted = 0 AND NOT EXISTS (SELECT 1 FROM entry_share f \
+                 WHERE f.entry_id = s.entry_id AND f.deleted = 0 AND f.participant_id IS NOT NULL) \
+             GROUP BY s.entry_id HAVING shared <> spent",
+        ));
         out.extend(self.lines("SELECT \"table\", rowid FROM pragma_foreign_key_check"));
         out
     }

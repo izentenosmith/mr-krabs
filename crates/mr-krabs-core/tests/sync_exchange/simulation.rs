@@ -10,15 +10,23 @@
 //! - equal names and keys, moved and deleted categories (8): names, budget months and rate dates
 //!   are each copy's own;
 //! - a change of an account's visibility, and an entry moved to an account that is not fully
-//!   shared (5).
+//!   shared (5). A split with a friend has the same effect, so only an entry that was never in a
+//!   batch gets one;
+//! - the type of an entry changed on one copy and its category on another (6): an entry gets one
+//!   or the other;
+//! - the currency of an account changed while another copy posts to it: only an account that
+//!   nothing else posts to changes it.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_sync::{Batch, SyncEngine};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
+
+use mr_krabs_core::seed::seed_id;
 
 use super::mac::{Mac, couple, food, pair, push};
 
@@ -31,6 +39,15 @@ enum Edit {
     Account,
     RenameAccount(Index),
     ArchiveAccount(Index),
+    ChangeKind {
+        account: Index,
+        kind: Index,
+    },
+    /// Of the copy's own account that has nothing but an opening balance.
+    ChangeCurrency {
+        amount: u32,
+        usd: bool,
+    },
     Category,
     RenameCategory(Index),
     ArchiveCategory(Index),
@@ -38,8 +55,20 @@ enum Edit {
         split: bool,
         amount: u32,
     },
+    /// With somebody who is not in the household: it stays on this copy until that is undone.
+    SpendWithFriend {
+        amount: u32,
+    },
+    AddFriend(Index),
+    DropFriend(Index),
     Transfer {
         amount: u32,
+    },
+    /// An expense, an income or a transfer becomes any of the three.
+    Retype {
+        entry: Index,
+        amount: u32,
+        to: Index,
     },
     ChangeMoney {
         entry: Index,
@@ -93,6 +122,8 @@ enum Delivery {
     Dropped,
     /// Before it, an old one of the same direction arrives again.
     AfterOld(Index),
+    /// One made for what a third copy holds arrives in its place, usually past a gap.
+    ForAnother,
 }
 
 #[derive(Clone, Debug)]
@@ -121,11 +152,19 @@ fn edits() -> impl Strategy<Value = Edit> {
         1 => Just(Edit::Account),
         1 => at().prop_map(Edit::RenameAccount),
         1 => at().prop_map(Edit::ArchiveAccount),
+        1 => (at(), at()).prop_map(|(account, kind)| Edit::ChangeKind { account, kind }),
+        1 => (amount(), any::<bool>())
+            .prop_map(|(amount, usd)| Edit::ChangeCurrency { amount, usd }),
         1 => Just(Edit::Category),
         2 => at().prop_map(Edit::RenameCategory),
         1 => at().prop_map(Edit::ArchiveCategory),
         5 => (any::<bool>(), amount()).prop_map(|(split, amount)| Edit::Spend { split, amount }),
+        2 => amount().prop_map(|amount| Edit::SpendWithFriend { amount }),
+        1 => at().prop_map(Edit::AddFriend),
+        3 => at().prop_map(Edit::DropFriend),
         1 => amount().prop_map(|amount| Edit::Transfer { amount }),
+        2 => (at(), amount(), at())
+            .prop_map(|(entry, amount, to)| Edit::Retype { entry, amount, to }),
         3 => (at(), amount(), any::<bool>())
             .prop_map(|(entry, amount, split)| Edit::ChangeMoney { entry, amount, split }),
         3 => (at(), any::<u8>()).prop_map(|(entry, text)| Edit::Describe { entry, text }),
@@ -149,6 +188,7 @@ fn deliveries() -> impl Strategy<Value = Delivery> {
         1 => Just(Delivery::AppliedTwice),
         1 => Just(Delivery::Dropped),
         1 => any::<Index>().prop_map(Delivery::AfterOld),
+        1 => Just(Delivery::ForAnother),
     ]
 }
 
@@ -171,7 +211,18 @@ struct World {
     made: Vec<Vec<Batch>>,
     /// Makes every name of the run its own.
     names: u32,
+    /// Each copy's own account whose currency changes.
+    coins: Vec<String>,
+    retyped: BTreeSet<String>,
+    recategorized: BTreeSet<String>,
 }
+
+/// Per kind of edit, how many were asked for and how many changed something.
+type Tally = BTreeMap<String, (u32, u32)>;
+
+/// Accounts that take new entries.
+const ACCOUNTS: &str = "SELECT id FROM account WHERE deleted = 0 AND visibility = 'shared_full' \
+     AND scope = 'personal' AND name NOT LIKE 'Moneda%' ORDER BY id";
 
 impl World {
     fn new(copies: usize) -> Self {
@@ -199,12 +250,42 @@ impl World {
                 )
             })
             .collect();
-        Self {
+        let mut world = Self {
             made: vec![Vec::new(); copies * copies],
+            coins: Vec::new(),
+            retyped: BTreeSet::new(),
+            recategorized: BTreeSet::new(),
             macs,
             accounts,
             names: 0,
+        };
+        // Something for every kind of edit to act on.
+        for on in 0..copies {
+            let coin = world.macs[on].account(&format!("Moneda {on}"), "shared_full");
+            world.coins.push(coin);
+            for edit in [
+                Edit::Spend {
+                    split: false,
+                    amount: 700,
+                },
+                Edit::Account,
+                Edit::Category,
+                Edit::Budget {
+                    month: 1,
+                    amount: 700,
+                },
+                Edit::Rate { day: 1, value: 700 },
+            ] {
+                world.edit(on, &edit);
+            }
+            let deleted = world.expenses(on, true).remove(0);
+            world.macs[on].delete(&deleted);
+            for split in [false, true] {
+                world.edit(on, &Edit::Spend { split, amount: 900 });
+            }
+            world.edit(on, &Edit::SpendWithFriend { amount: 900 });
         }
+        world
     }
 
     fn name(&mut self, what: &str) -> String {
@@ -212,10 +293,20 @@ impl World {
         format!("{what} {}", self.names)
     }
 
-    fn step(&mut self, step: &Step) {
+    fn step(&mut self, step: &Step, tally: &mut Tally) {
         let n = self.macs.len();
         match step {
-            Step::Edit { on, edit } => self.edit(on.index(n), edit),
+            Step::Edit { on, edit } => {
+                let on = on.index(n);
+                let logged = |w: &Self| w.macs[on].int("SELECT count(*) FROM change_log");
+                let before = logged(self);
+                self.edit(on, edit);
+                let name = format!("{edit:?}");
+                let kind = name.split(|c: char| !c.is_alphanumeric()).next().unwrap();
+                let (asked, done) = tally.entry(kind.to_owned()).or_default();
+                *asked += 1;
+                *done += u32::from(logged(self) > before);
+            }
             Step::Wait { on, seconds } => {
                 let mac = &mut self.macs[on.index(n)];
                 mac.set_now(mac.now() + u64::from(*seconds) * 1_000);
@@ -235,9 +326,19 @@ impl World {
 
     fn exchange(&mut self, from: usize, to: usize, deliveries: &[Delivery]) {
         let (sender, receiver) = (&self.macs[from], &self.macs[to]);
+        let third = (0..self.macs.len()).find(|i| *i != from && *i != to);
         let made = &mut self.made[from * self.macs.len() + to];
         let mut state = receiver.hello_for(sender);
         for delivery in deliveries {
+            if let (Delivery::ForAnother, Some(third)) = (delivery, third) {
+                let elsewhere = self.macs[third].hello_for(sender);
+                if let Some(batch) = sender.batch_for(receiver, &elsewhere) {
+                    state = receiver.take(sender, &batch).unwrap().receipt;
+                    made.push(batch);
+                    assert_eq!(receiver.broken(), Vec::<String>::new());
+                }
+                continue;
+            }
             let Some(batch) = sender.batch_for(receiver, &state) else {
                 return;
             };
@@ -265,9 +366,7 @@ impl World {
         let (open, private) = self.accounts[on].clone();
         let mac = &self.macs[on];
         let clp = |amount: u32| json!({ "amount": amount.to_string(), "currency": "CLP" });
-        // Accounts that take new entries, and the user's own categories.
-        let accounts = "SELECT id FROM account WHERE deleted = 0 AND visibility = 'shared_full' \
-             AND scope = 'personal' ORDER BY id";
+        // The user's own.
         let categories = "SELECT id FROM category WHERE deleted = 0 AND seed_key IS NULL \
              ORDER BY id";
         match edit {
@@ -276,21 +375,28 @@ impl World {
                 self.macs[on].account(&name, "shared_full");
             }
             Edit::RenameAccount(at) => {
-                if let Some(id) = pick(mac.lines(accounts), at) {
-                    let account = mac.ok("account_get", json!({ "id": id }));
-                    let account = &account["account"];
-                    let input = json!({
-                        "name": self.name("Cuenta"), "kind": account["kind"],
-                        "currency": account["currency"], "scope": account["scope"],
-                        "visibility": account["visibility"],
-                    });
-                    self.macs[on].ok("account_update", json!({ "id": id, "input": input }));
+                if let Some(id) = pick(mac.lines(ACCOUNTS), at) {
+                    let name = self.name("Cuenta");
+                    self.save_account(on, &id, json!({ "name": name }));
                 }
+            }
+            Edit::ChangeKind { account, kind } => {
+                if let Some(id) = pick(mac.lines(ACCOUNTS), account) {
+                    let kind = kind.get(&["checking", "savings", "cash"]);
+                    self.save_account(on, &id, json!({ "kind": kind }));
+                }
+            }
+            Edit::ChangeCurrency { amount, usd } => {
+                let currency = if *usd { "USD" } else { "CLP" };
+                let opening = json!({ "date": "2026-11-01",
+                    "amount": { "amount": amount.to_string(), "currency": currency } });
+                let changes = json!({ "currency": currency, "openingBalance": opening });
+                self.save_account(on, &self.coins[on], changes);
             }
             Edit::ArchiveAccount(at) => {
                 // Not the ones the run posts to.
                 let posted: BTreeSet<&String> = self.accounts.iter().map(|(o, _)| o).collect();
-                let mut ids = mac.lines(accounts);
+                let mut ids = mac.lines(ACCOUNTS);
                 ids.retain(|id| !posted.contains(id));
                 if let Some(id) = pick(ids, at) {
                     let archived = mac.int(&format!(
@@ -330,13 +436,69 @@ impl World {
                 }
                 mac.ok("tx_create", json!({ "input": input }));
             }
+            Edit::SpendWithFriend { amount } => {
+                // Enough for two parts.
+                let amount = clp(*amount + 10);
+                mac.ok(
+                    "tx_create",
+                    json!({ "input": { "type": "expense", "accountId": open,
+                        "categoryId": food(), "amount": amount, "date": "2026-11-05",
+                        "description": "con amiga", "split": mac.with_a_friend() } }),
+                );
+            }
+            Edit::AddFriend(at) => {
+                let mut ids = self.expenses(on, true);
+                ids.retain(|id| !self.was_in_a_batch(id));
+                if let Some(id) = pick(ids, at) {
+                    let split = mac.with_a_friend();
+                    mac.edit(&id, json!({ "amount": clp(900), "split": split }));
+                }
+            }
+            Edit::DropFriend(at) => {
+                let friends = mac.lines(
+                    "SELECT entry_id FROM entry_share WHERE deleted = 0 \
+                     AND participant_id IS NOT NULL",
+                );
+                let mut ids = self.expenses(on, true);
+                ids.retain(|id| friends.contains(id));
+                if let Some(id) = pick(ids, at) {
+                    mac.edit(&id, json!({ "split": null }));
+                }
+            }
+            Edit::Retype { entry, amount, to } => {
+                // The entries this copy made: another's transfer may also touch its account.
+                let mut ids = mac.lines(&format!(
+                    "SELECT DISTINCT p.entry_id FROM posting p JOIN journal_entry e \
+                         ON e.id = p.entry_id AND e.deleted = 0 \
+                     JOIN field_clock c ON c.entity = 'posting' AND c.entity_id = p.id \
+                         AND c.field = 'entry_id' AND c.device_id = '{}' \
+                     WHERE p.deleted = 0 AND p.account_id = '{open}' ORDER BY p.entry_id",
+                    mac.device
+                ));
+                ids.retain(|id| !self.recategorized.contains(id));
+                let Some(id) = pick(ids, entry) else { return };
+                let mut input = json!({ "type": to.get(&["expense", "income", "transfer"]),
+                    "amount": clp(*amount), "date": "2026-11-05", "description": "otro tipo" });
+                if input["type"] == "transfer" {
+                    let Some(to) = self.transfer_target(on) else {
+                        return;
+                    };
+                    input["fromAccountId"] = json!(open);
+                    input["toAccountId"] = json!(to);
+                } else {
+                    let is_income = input["type"] == "income";
+                    input["accountId"] = json!(open);
+                    input["categoryId"] = json!(if is_income {
+                        seed_id("income.salary")
+                    } else {
+                        food()
+                    });
+                }
+                mac.ok("tx_update", json!({ "id": id, "input": input }));
+                self.retyped.insert(id);
+            }
             Edit::Transfer { amount } => {
-                if let Some(to) = mac.lines(accounts).into_iter().find(|id| {
-                    *id != open
-                        && mac.int(&format!(
-                            "SELECT is_archived FROM account WHERE id = '{id}'"
-                        )) == 0
-                }) {
+                if let Some(to) = self.transfer_target(on) {
                     mac.ok(
                         "tx_create",
                         json!({ "input": { "type": "transfer", "fromAccountId": open,
@@ -371,7 +533,12 @@ impl World {
                 let mut ids = mac.lines(&free);
                 ids.push(food());
                 let to = category.get(&ids).clone();
-                self.edit_any(on, entry, json!({ "categoryId": to }));
+                let mut entries = self.expenses(on, false);
+                entries.retain(|id| !self.retyped.contains(id));
+                if let Some(id) = pick(entries, entry) {
+                    mac.edit(&id, json!({ "categoryId": to }));
+                    self.recategorized.insert(id);
+                }
             }
             Edit::Delete(at) => {
                 if let Some(id) = pick(self.expenses(on, true), at) {
@@ -425,6 +592,34 @@ impl World {
         }
     }
 
+    /// Saves an account with these fields changed, as the dialog does.
+    fn save_account(&self, on: usize, id: &str, changes: Value) {
+        let mac = &self.macs[on];
+        let account = &mac.ok("account_get", json!({ "id": id }))["account"];
+        let mut input = json!({
+            "name": account["name"], "kind": account["kind"], "currency": account["currency"],
+            "scope": account["scope"], "visibility": account["visibility"],
+        });
+        for (key, value) in changes.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        mac.ok("account_update", json!({ "id": id, "input": input }));
+    }
+
+    fn transfer_target(&self, on: usize) -> Option<String> {
+        let mac = &self.macs[on];
+        mac.lines(ACCOUNTS).into_iter().find(|id| {
+            let archived = format!("SELECT is_archived FROM account WHERE id = '{id}'");
+            *id != self.accounts[on].0 && mac.int(&archived) == 0
+        })
+    }
+
+    /// Whether another copy has this entry, or may still get it from a batch that arrives late.
+    fn was_in_a_batch(&self, id: &str) -> bool {
+        let mut batches = self.made.iter().flatten();
+        batches.any(|b| b.bytes.windows(id.len()).any(|w| w == id.as_bytes()))
+    }
+
     /// Live expenses this copy holds; `own`: only the ones it made.
     fn expenses(&self, on: usize, own: bool) -> Vec<String> {
         let accounts: Vec<String> = self
@@ -438,7 +633,7 @@ impl World {
             "SELECT e.id FROM journal_entry e \
              JOIN posting p ON p.entry_id = e.id AND p.deleted = 0 AND p.leg = 'account' \
              JOIN posting c ON c.entry_id = e.id AND c.deleted = 0 AND c.leg = 'category' \
-             WHERE e.deleted = 0 AND p.account_id IN ({}) ORDER BY e.id",
+             WHERE e.deleted = 0 AND p.amount_minor < 0 AND p.account_id IN ({}) ORDER BY e.id",
             accounts.join(", ")
         ))
     }
@@ -477,11 +672,12 @@ pub fn run(copies: usize, cases: u32) {
         source_file: Some(file!()),
         ..Config::default()
     };
+    let tally = RefCell::new(Tally::new());
     TestRunner::new(config)
         .run(&steps(), |steps| {
             let mut world = World::new(copies);
             for step in &steps {
-                world.step(step);
+                world.step(step, &mut tally.borrow_mut());
             }
             world.settle();
             let (first, others) = world.macs.split_first().unwrap();
@@ -502,10 +698,13 @@ pub fn run(copies: usize, cases: u32) {
                 let made = steps_with_private(&steps, i, copies);
                 prop_assert_eq!(private, made);
                 // Making the app write outside the tables that travel is not for a sync to do.
-                let others = "SELECT count(*) FROM change_log WHERE entity NOT IN ('household', \
-                     'member', 'category', 'account', 'journal_entry', 'posting', 'entry_share', \
-                     'budget_line', 'fx_rate')";
-                prop_assert_eq!(mac.int(others), 0);
+                let others = format!(
+                    "SELECT count(*) FROM change_log WHERE device_id <> '{}' AND entity NOT IN \
+                     ('household', 'member', 'category', 'account', 'journal_entry', 'posting', \
+                     'entry_share', 'budget_line', 'fx_rate')",
+                    mac.device
+                );
+                prop_assert_eq!(mac.int(&others), 0);
                 // It answers whoever asks once more with nothing.
                 for other in world.macs.iter().filter(|o| o.device != mac.device) {
                     let state = other.engine.hello(&mac.peer()).unwrap();
@@ -515,6 +714,13 @@ pub fn run(copies: usize, cases: u32) {
             Ok(())
         })
         .unwrap();
+    // A kind of edit that never finds anything to change would prove nothing.
+    for (kind, (asked, done)) in tally.into_inner() {
+        assert!(
+            done > 0 || asked < 10,
+            "{kind}: none of {asked} did anything"
+        );
+    }
 }
 
 fn steps_with_private(steps: &[Step], copy: usize, copies: usize) -> i64 {

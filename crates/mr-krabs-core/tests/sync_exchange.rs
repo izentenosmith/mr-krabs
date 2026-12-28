@@ -8,6 +8,7 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use mr_krabs_core::seed::seed_id;
 use mrk_sync::{MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, PeerId, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
@@ -73,7 +74,7 @@ fn an_expense_with_its_account_and_category_reaches_an_empty_mac() {
     let read = |mac: &Mac| mac.ok("tx_get", json!({ "id": entry }));
     assert_eq!(read(&b), read(&a));
     assert_eq!(read(&b)["amount"]["minor"], "12000");
-    // Created once, on each Mac by itself, and not once more by the exchange.
+    // They came with the first batch, once.
     let seeded = "SELECT count(*) FROM category WHERE seed_key IS NOT NULL";
     assert_eq!((a.int(seeded), b.int(seeded)), (33, 33));
 }
@@ -432,6 +433,91 @@ fn an_empty_mac_has_nothing_to_send_and_gets_the_household_first() {
     assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
 }
 
+fn new_household(test: &str) -> (Mac, Mac) {
+    let (a, b) = (Mac::new(test, 1), Mac::new(test, 2));
+    a.ok(
+        "household_create",
+        json!({ "input": { "name": "Casa", "myName": "Ana", "baseCurrency": "CLP" } }),
+    );
+    pair(&a, &b);
+    (a, b)
+}
+
+/// Nobody ever changed the default accounts and categories, so no change says they exist.
+#[test]
+fn an_empty_mac_joins_with_an_entry_on_a_default_account() {
+    let (a, b) = new_household("join-default");
+    let account = a.account("Corriente", "shared_full");
+    a.ok(
+        "tx_create",
+        json!({ "input": { "type": "transfer", "fromAccountId": account,
+            "toAccountId": seed_id("account.savings"),
+            "amount": { "amount": "5000", "currency": "CLP" }, "date": "2026-11-05" } }),
+    );
+    push(&a, &b);
+    assert_eq!(b.shared(), a.shared());
+}
+
+/// The defaults of the Mac that joins are the household's, changed or not, and one made private
+/// is not made again.
+#[test]
+fn an_empty_mac_gets_the_defaults_as_the_household_has_them() {
+    let (a, b) = new_household("join-renamed");
+    let account = a.account("Corriente", "shared_full");
+    a.rename_category(&seed_id("expense.food"), "Alimentación");
+    let own = a.category("Comida");
+    a.ok(
+        "category_create",
+        json!({ "input": { "kind": "expense", "name": "Supermercado", "parentId": own } }),
+    );
+    a.spend(&account, &food(), "1000", "pan");
+    let savings = seed_id("account.savings");
+    a.ok(
+        "account_update",
+        json!({ "id": savings, "input": { "name": "Ahorro", "kind": "savings",
+            "currency": "CLP", "scope": "personal", "visibility": "private" } }),
+    );
+    push(&a, &b);
+    assert_eq!(b.shared(), a.shared());
+    let there = format!("SELECT count(*) FROM account WHERE id = '{savings}'");
+    assert_eq!(b.int(&there), 0);
+}
+
+/// An expense split with a friend on `a` and then not, and only then sent.
+fn split_undone_before_it_is_sent(test: &str) -> (Mac, Mac, String) {
+    let (a, b) = couple(test);
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "9000", "cena");
+    a.edit(&entry, json!({ "split": a.with_a_friend() }));
+    a.edit(&entry, json!({ "split": null }));
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    (a, b, entry)
+}
+
+#[test]
+fn a_deletion_arrives_after_a_split_with_a_friend_was_undone() {
+    let (a, b, entry) = split_undone_before_it_is_sent("undone-delete");
+    a.delete(&entry);
+    sync(&a, &b);
+    let deleted = format!("SELECT deleted FROM journal_entry WHERE id = '{entry}'");
+    assert_eq!(b.int(&deleted), 1);
+    assert_eq!(a.shared(), b.shared());
+}
+
+#[test]
+fn an_edit_is_no_conflict_with_a_split_undone_before_it_was_sent() {
+    let (a, b, entry) = split_undone_before_it_is_sent("undone-edit");
+    b.edit(
+        &entry,
+        json!({ "amount": { "amount": "9500", "currency": "CLP" } }),
+    );
+    sync(&a, &b);
+    let read = a.ok("tx_get", json!({ "id": entry }));
+    assert_eq!(read["amount"]["minor"], "9500");
+    assert_eq!(a.shared(), b.shared());
+}
+
 // ── Refusals ──
 
 #[test]
@@ -652,6 +738,31 @@ fn what_is_not_merged_yet_an_entry_deleted_on_one_and_its_money_changed_on_the_o
     assert_neither_takes(&a, &b);
 }
 
+/// Its category says what an entry is, so a change of type and one of category are the same thing
+/// changed on both.
+#[test]
+fn what_is_not_merged_yet_the_type_of_an_entry_changed_on_one_and_its_category_on_the_other() {
+    for what in ["income", "transfer"] {
+        let (a, mut b) = couple(&format!("type-{what}"));
+        let account = a.account("Corriente", "shared_full");
+        let entry = a.spend(&account, &food(), "1000", "pan");
+        sync(&a, &b);
+        let mut input = json!({ "type": what, "date": "2026-11-05",
+            "amount": { "amount": "1000", "currency": "CLP" } });
+        if what == "income" {
+            input["accountId"] = json!(account);
+            input["categoryId"] = json!(seed_id("income.salary"));
+        } else {
+            input["fromAccountId"] = json!(account);
+            input["toAccountId"] = json!(seed_id("account.savings"));
+        }
+        a.ok("tx_update", json!({ "id": entry, "input": input }));
+        b.tick();
+        b.edit(&entry, json!({ "categoryId": delivery() }));
+        assert_neither_takes(&a, &b);
+    }
+}
+
 #[test]
 fn what_is_not_merged_yet_equal_names_and_keys() {
     type Make = fn(&Mac);
@@ -776,7 +887,16 @@ fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
                 "currency": "CLP", "scope": "personal", "visibility": "private" } }),
         );
     };
-    let writes: [(&str, Write); 2] = [
+    let writes: [(&str, Write); 3] = [
+        ("open-again", |mac, id| {
+            for visibility in ["shared_summary", "shared_full"] {
+                mac.ok(
+                    "account_update",
+                    json!({ "id": id, "input": { "name": "Corriente", "kind": "checking",
+                        "currency": "CLP", "scope": "personal", "visibility": visibility } }),
+                );
+            }
+        }),
         ("archive", |mac, id| {
             mac.ok("account_archive", json!({ "id": id }));
         }),
@@ -785,13 +905,165 @@ fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
         }),
     ];
     for (what, write) in writes {
-        let (a, b) = couple(what);
+        let (a, mut b) = couple(what);
         let account = a.account("Corriente", "shared_full");
         sync(&a, &b);
         narrow(&a, &account);
+        b.tick();
         write(&b, &account);
         assert_offer_refused(&b, &a, &SyncError::Malformed);
     }
+}
+
+/// The sender says it knew of the move, so nothing looks changed on both.
+#[test]
+fn an_entry_moved_to_a_private_account_is_not_moved_back_by_the_other() {
+    let (a, mut b) = couple("move-back");
+    let (one, two) = (
+        a.account("Corriente", "shared_full"),
+        a.account("Vista", "shared_full"),
+    );
+    let hidden = a.account("Reservada", "private");
+    let entry = a.spend(&one, &food(), "1000", "pan");
+    sync(&a, &b);
+    a.edit(
+        &entry,
+        json!({ "accountId": hidden, "description": "RESERVADO" }),
+    );
+    let known = a.int("SELECT max(hlc) FROM change_log");
+    b.tick();
+    b.edit(&entry, json!({ "accountId": two }));
+    b.exec(&format!(
+        "INSERT INTO change_log (change_id, hlc, device_id, entity, entity_id, op, fields_json, \
+         visibility, applied_at) VALUES ('forged', {known}, '{}', 'journal_entry', '{entry}', \
+         'upsert', '{{\"memo\":{{}}}}', 'household', '2026-11-05')",
+        a.device
+    ));
+    assert_offer_refused(&b, &a, &SyncError::Malformed);
+}
+
+/// An old batch arrives again after the account in it was made private here: nothing in it is new.
+#[test]
+fn a_batch_from_before_an_account_was_made_private_changes_nothing() {
+    let (a, b) = couple("old-and-private");
+    let account = b.account("Conjunta", "shared_full");
+    let old = b.batch_for(&a, &a.hello_for(&b)).unwrap();
+    a.take(&b, &old).unwrap();
+    a.ok(
+        "account_update",
+        json!({ "id": account, "input": { "name": "Conjunta", "kind": "checking",
+            "currency": "CLP", "scope": "personal", "visibility": "private" } }),
+    );
+    assert_eq!(a.take(&b, &old).unwrap().changed, 0);
+}
+
+/// Values the schema takes and the app never writes: each would leave a screen or a command broken.
+#[test]
+fn values_this_macs_screens_cannot_show_are_malformed() {
+    let (a, b) = couple("values");
+    let account = b.account("Corriente", "shared_full");
+    let category = b.category("Mascotas");
+    let entry = b.spend(&account, &category, "1000", "uno");
+    let other = b.spend(&account, &category, "2000", "dos");
+    b.rate("2026-11-05", "950,12");
+    b.budget("2026-11", &category, "household", "100000");
+    sync(&a, &b);
+    let rate = b.text("SELECT id FROM fx_rate");
+    let line = b.text("SELECT id FROM budget_line");
+    let set = |table: &'static str, id: &str, set: &str| {
+        let sql = format!("UPDATE {table} SET {set} WHERE id = '{id}'");
+        vec![(table, id.to_owned(), sql)]
+    };
+    let huge = [&entry, &other]
+        .iter()
+        .flat_map(|e| {
+            b.lines(&format!(
+                "SELECT id, sign(amount_minor) FROM posting WHERE entry_id = '{e}'"
+            ))
+        })
+        .flat_map(|line| {
+            let (id, sign) = line.split_once('|').unwrap();
+            let amount = sign.parse::<i64>().unwrap() * (i64::MAX - 1);
+            set("posting", id, &format!("amount_minor = {amount}"))
+        })
+        .collect();
+    let cases = [
+        (
+            "account-order",
+            set("account", &account, "sort_order = 1099511627776"),
+        ),
+        (
+            "category-order",
+            set("category", &category, "sort_order = 1099511627776"),
+        ),
+        ("name-key", set("category", &category, "name_key = 'otra'")),
+        (
+            "entry-date",
+            set("journal_entry", &entry, "entry_date = '2026-02-31'"),
+        ),
+        (
+            "rate-date",
+            set("fx_rate", &rate, "rate_date = '2026-02-31'"),
+        ),
+        ("period", set("budget_line", &line, "period = '2026-13'")),
+        ("balance", huge),
+        (
+            "id",
+            vec![(
+                "category",
+                "suelta".to_owned(),
+                "INSERT INTO category (id, kind, name, name_key, hlc, hlc_device) \
+                 VALUES ('suelta', 'expense', 'Suelta', 'suelta', 0, '')"
+                    .to_owned(),
+            )],
+        ),
+    ];
+    for (what, writes) in cases {
+        let twin = b.twin(&format!("values-{what}"));
+        for (table, id, sql) in writes {
+            twin.forge(table, &id, &sql);
+        }
+        let before = a.everything();
+        let answer = offer(&twin, &a).map(|x| x.changed);
+        assert_eq!(answer, Err(SyncError::Malformed), "{what}");
+        assert_eq!(a.everything(), before, "{what}");
+    }
+}
+
+/// "Por cobrar" is the app's own and never fully shared: one that comes from the other Mac would
+/// take this Mac's friends' debts with it.
+#[test]
+fn an_account_only_the_app_makes_is_refused() {
+    let (a, b) = couple("planted");
+    let account = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    let planted = "0190d000-0000-7000-8000-0000000000aa";
+    b.forge(
+        "account",
+        planted,
+        &format!(
+            "INSERT INTO account (id, name, kind, currency_code, scope, owner_member_id, \
+             visibility, sort_order, system_role, hlc, hlc_device) VALUES ('{planted}', \
+             'Por cobrar', 'other_asset', 'CLP', 'personal', '{}', 'shared_full', -1, \
+             'receivable', 0, '')",
+            a.me()
+        ),
+    );
+    let answer = offer(&b, &a).map(|x| x.changed);
+    let entry = a.spend(&account, &food(), "9000", "cena");
+    a.edit(&entry, json!({ "split": a.with_a_friend() }));
+    let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+    let friend = a.text("SELECT id FROM external_participant");
+    a.ok(
+        "reimbursement_create",
+        json!({ "input": { "participantId": friend, "shareIds": [share], "toAccountId": account,
+            "date": "2026-11-06", "description": "RESERVADO reembolso" } }),
+    );
+    if let Some(batch) = a.batch_for(&b, &b.hello_for(&a)) {
+        let text = String::from_utf8(batch.bytes).unwrap();
+        assert!(!text.contains("RESERVADO"), "the reimbursement was sent");
+    }
+    assert_eq!(answer, Err(SyncError::Malformed));
 }
 
 #[test]
