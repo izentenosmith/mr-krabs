@@ -50,10 +50,9 @@ erDiagram
     ACCOUNT ||--o{ RECONCILIATION : reconciles
 ```
 
-No command fills these tables yet: `payee`, `tag`, `entry_tag`, `reconciliation`, `attachment` and `savings_goal`. The first four are in the diagram because the schema links them to entries. Code handles a `payee` only where an old rule or a category in use refers to one.
+No command fills these tables yet: `payee`, `tag`, `entry_tag`, `reconciliation`, `attachment` and `savings_goal`. The first four are in the diagram and the last two are not. Code touches a `payee` in two places: to show its name in an old rule, and to count or move its default category when a category is deleted or merged.
 
 Not in the diagram:
-- **Not used yet:** `attachment` and `savings_goal`.
 - **For sync:** `change_log` and `field_clock` are written today, `peer_state` and `sync_conflict` from M7 ([docs/05](05-sync.md)).
 - **Local import tables:** under [Import and rules](#import-and-rules-m5).
 

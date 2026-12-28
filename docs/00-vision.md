@@ -43,7 +43,7 @@ Household finances in a couple are split across personal bank accounts, credit c
 - Tax filing, investment performance analytics (beyond balances), invoicing.
 
 ## Success criteria
-- A full month for a two-person household can be imported, reviewed and reconciled in **< 15 minutes**.
-- Account balances match bank statements **to the peso** after reconciliation, which [has no milestone yet](07-roadmap.md#reconciliation-after-m5-not-scheduled).
+- A full month for a two-person household can be imported, reviewed and reconciled in **< 15 minutes**. (Reconciliation [has no milestone yet](07-roadmap.md#reconciliation-after-m5-not-scheduled).)
+- Account balances match bank statements **to the peso** after reconciliation.
 - Two devices edited offline for a week converge with **no lost edits** and no duplicate transactions after one sync.
 - App works with the network cable unplugged.
