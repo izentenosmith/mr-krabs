@@ -26,6 +26,7 @@ afterEach(async () => {
   await i18n.changeLanguage("es-CL");
 });
 
+type Late = ReturnType<typeof deferred<unknown>>;
 type App = Awaited<ReturnType<typeof openTable>>;
 const refuse = (code: string) => new ApiError(code as "NOT_FOUND", "developer message");
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 60)));
@@ -365,5 +366,38 @@ describe("C9, C23: its own Commit, and back", () => {
     expect(await screen.findByText("Esa revisión ya no existe.")).toBeInTheDocument();
     await title("Importar");
     expect(app.at()).toBe("/import");
+  });
+});
+
+describe("C23: refused after coming back", () => {
+  const NEEDS = { type: "needs_review", rowIds: ["r-9"] };
+  it.each([
+    ["a failure", (late: Late) => late.reject(refuse("INTERNAL"))],
+    [
+      "what has to be chosen again",
+      (late: Late) => {
+        change("r-9", { decision: "pending", pendingReason: "category_missing", categoryId: null });
+        late.resolve(NEEDS);
+      },
+    ],
+  ])("refused after coming back, focus stays where the user put it: %s", async (_, end) => {
+    const { late, ...app } = await saving();
+    await leaveAndComeBack(app);
+    const el = await button("Más acciones");
+    act(() => el.focus());
+    await act(async () => end(late));
+    await act(async () => report(null));
+    await rowOf("CINE");
+    await settle();
+    expect(el).toHaveFocus();
+  });
+
+  it("refused after coming back, and on the title, it goes to the first to choose", async () => {
+    const { late, ...app } = await saving();
+    await leaveAndComeBack(app);
+    change("r-9", { decision: "pending", pendingReason: "category_missing", categoryId: null });
+    await act(async () => late.resolve(NEEDS));
+    await act(async () => report(null));
+    await focused(() => line("CINE"));
   });
 });

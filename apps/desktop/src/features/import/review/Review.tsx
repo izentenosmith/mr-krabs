@@ -22,7 +22,7 @@ import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
 import { Filters, SelectionBar } from "./FilterBar";
-import { focusGuard } from "./focusGuard";
+import { focusGuard, isFocusFree } from "./focusGuard";
 import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview } from "./queries";
@@ -230,7 +230,8 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     takeRefused();
     if (refused.of === "account") return setDialog({ type: "account", accountId: refused.accountId, refusal: refused.error });
     const { why } = refused;
-    const mayMove = commitFocus.current ?? focusGuard("[data-page-title]");
+    // Asked before the user left: only the title that took focus on coming back gives it up.
+    const mayMove = commitFocus.current ?? (() => isFocusFree("[data-page-title]"));
     commitFocus.current = null;
     setRefusal(why);
     void refreshReview(qc, batchId);
