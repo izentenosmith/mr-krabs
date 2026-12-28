@@ -7,10 +7,9 @@ use super::commit::expense;
 use super::undo::with;
 use super::*;
 
-/// Two months of a bill. The import pays November; December's line is only recorded.
-const TWO: &str =
-    "Fecha;Detalle;Monto\n05/11/2026;ARRIENDO;-400.000\n05/12/2026;ARRIENDO;-400.000\n";
-const DATES: [&str; 7] = [
+/// The fifth of each month from October 2026.
+const DATES: [&str; 8] = [
+    "2026-10-05",
     "2026-11-05",
     "2026-12-05",
     "2027-01-05",
@@ -19,23 +18,26 @@ const DATES: [&str; 7] = [
     "2027-04-05",
     "2027-05-05",
 ];
+const NOVEMBER: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Who {
     /// The import's transaction of each month.
     Import(usize),
-    /// The last one recorded by hand from the item.
+    /// The last one recorded by hand from an item.
     Hand,
 }
-const ALL: [Who; 3] = [Who::Import(0), Who::Import(1), Who::Hand];
 
+/// What the user can do. An item goes by its place in the model.
 #[derive(Clone, Copy, Debug)]
 enum Step {
-    Pay,
-    Skip,
+    Pay(usize),
+    Skip(usize),
+    DeleteItem(usize),
     Refund(Who),
-    /// Makes a refund an expense again, if it is one, and links it to the date due.
-    Link(Who),
+    /// Makes a refund an expense again, if it is one, and links it to the date due of an item.
+    Link(Who, usize),
+    Unlink(Who),
     Delete(Who),
 }
 
@@ -52,31 +54,58 @@ struct Tx {
     id: Value,
     month: usize,
     state: State,
-    /// The place in `paid` of the date it is linked to.
-    pays: Option<usize>,
+    /// The item and the month it is linked to.
+    pays: Option<(usize, usize)>,
 }
 
-/// The dates paid or skipped, oldest first: true for one that a transaction of the import paid.
+#[derive(Clone)]
+struct Item {
+    id: Value,
+    first: usize,
+    /// Its months paid or skipped, from the first: true when a transaction of the import paid it.
+    paid: Vec<bool>,
+    is_gone: bool,
+}
+
+impl Item {
+    fn due(&self) -> usize {
+        self.first + self.paid.len()
+    }
+}
+
 #[derive(Clone)]
 struct Model {
-    paid: Vec<bool>,
+    items: Vec<Item>,
     txs: Vec<Tx>,
 }
 
 impl Model {
-    fn due(&self) -> &'static str {
-        DATES[self.paid.len()]
+    /// The date due of each item, and nothing for one that is gone.
+    fn due(&self) -> Vec<Value> {
+        let due = |i: &Item| (!i.is_gone).then(|| DATES[i.due()]);
+        self.items.iter().map(|i| json!(due(i))).collect()
     }
-    /// What the undo has to leave: no date at the end that only the import paid.
-    fn undone(&self) -> Self {
+    /// What the undo has to leave, and how many items it moves: no month at the end of an item
+    /// that only the import paid.
+    fn undone(&self) -> (Self, usize) {
         let mut model = self.clone();
-        while model.paid.last() == Some(&true) {
-            model.paid.pop();
+        let mut moved = 0;
+        for item in model.items.iter_mut().filter(|i| !i.is_gone) {
+            let before = item.paid.len();
+            while item.paid.last() == Some(&true) {
+                item.paid.pop();
+            }
+            moved += usize::from(item.paid.len() != before);
         }
-        model
+        (model, moved)
     }
     fn find(&mut self, who: Who) -> Option<&mut Tx> {
         self.txs.iter_mut().rev().find(|t| t.who == who)
+    }
+    /// The item and month that a transaction pays; a link to an item that is gone is none.
+    fn paying(&mut self, who: Who) -> Option<(usize, usize)> {
+        let pays = self.find(who)?.pays;
+        pays.filter(|(item, _)| !self.items[*item].is_gone)
     }
 }
 
@@ -100,59 +129,90 @@ fn copy(env: &Env, name: &str) -> Env {
 }
 
 /// Takes the step in both, or says that nobody could take it now.
-fn take(env: &mut Env, model: &mut Model, item: &Value, step: Step) -> bool {
-    let due = model.paid.len();
-    let occurrence = json!({ "ruleId": item, "occurrenceDate": model.due() });
+fn take(env: &mut Env, model: &mut Model, step: Step) -> bool {
     let input = |env: &Env, tx: &Tx, kind: &str| {
         let mut input = expense(env, "checking", DATES[tx.month], "Arriendo", 400_000);
         input["categoryId"] = json!(housing());
         input["type"] = json!(kind);
         json!({ "id": tx.id, "input": input })
     };
+    let occurrence = |item: &Item| {
+        let date = DATES[item.due()];
+        json!({ "ruleId": item.id, "occurrenceDate": date })
+    };
+    if let Step::Pay(i) | Step::Skip(i) | Step::DeleteItem(i) | Step::Link(_, i) = step
+        && model.items[i].is_gone
+    {
+        return false;
+    }
     match step {
-        Step::Pay => {
-            let mut post = occurrence;
-            post["date"] = json!(model.due());
+        Step::Pay(i) => {
+            let item = &mut model.items[i];
+            let mut post = occurrence(item);
+            post["date"] = post["occurrenceDate"].clone();
             post["amount"] = clp(400_000);
             let id = env.ok("recurring_post", json!({ "input": post }))["id"].clone();
-            model.paid.push(false);
             model.txs.push(Tx {
                 who: Who::Hand,
                 id,
-                month: due,
+                month: item.due(),
                 state: State::Expense,
-                pays: Some(due),
+                pays: Some((i, item.due())),
             });
+            item.paid.push(false);
         }
-        Step::Skip => {
-            env.ok("recurring_skip", json!({ "input": occurrence }));
-            model.paid.push(false);
+        Step::Skip(i) => {
+            let item = &mut model.items[i];
+            env.ok("recurring_skip", json!({ "input": occurrence(item) }));
+            item.paid.push(false);
+        }
+        Step::DeleteItem(i) => {
+            env.ok("recurring_delete", json!({ "id": model.items[i].id }));
+            model.items[i].is_gone = true;
         }
         Step::Refund(who) => {
+            let paying = model.paying(who);
             let Some(tx) = model.find(who).filter(|t| t.state == State::Expense) else {
                 return false;
             };
             env.ok("tx_update", input(env, tx, "refund"));
-            tx.state = State::Refund;
-            if tx.pays.take().is_some_and(|date| date + 1 == due) {
-                model.paid.pop();
+            (tx.state, tx.pays) = (State::Refund, None);
+            // The last month that was paid is due again.
+            if let Some((i, month)) = paying
+                && month + 1 == model.items[i].due()
+            {
+                model.items[i].paid.pop();
             }
         }
-        Step::Link(who) => {
+        Step::Link(who, i) => {
+            let is_paying = model.paying(who).is_some();
+            let item = model.items[i].clone();
             // A transaction pays only the date it falls on.
-            let free =
-                |t: &&mut Tx| t.state != State::Deleted && t.pays.is_none() && t.month == due;
-            let Some(tx) = model.find(who).filter(free) else {
+            let is_free = |t: &&mut Tx| t.state != State::Deleted && t.month == item.due();
+            let Some(tx) = model.find(who).filter(is_free).filter(|_| !is_paying) else {
                 return false;
             };
             if tx.state == State::Refund {
                 env.ok("tx_update", input(env, tx, "expense"));
             }
-            let mut link = occurrence;
+            let mut link = occurrence(&item);
             link["entryId"] = tx.id.clone();
             env.ok("recurring_link", json!({ "input": link }));
-            (tx.state, tx.pays) = (State::Expense, Some(due));
-            model.paid.push(who != Who::Hand);
+            (tx.state, tx.pays) = (State::Expense, Some((i, item.due())));
+            model.items[i].paid.push(who != Who::Hand);
+        }
+        Step::Unlink(who) => {
+            // Its date still counts as paid.
+            if model.paying(who).is_none() {
+                return false;
+            }
+            let Some(tx) = model.find(who).filter(|t| t.state == State::Expense) else {
+                return false;
+            };
+            let mut input = input(env, tx, "expense");
+            input["input"]["recurringLink"] = json!({ "ruleId": null });
+            env.ok("tx_update", input);
+            tx.pays = None;
         }
         Step::Delete(who) => {
             // Its date still counts as paid.
@@ -166,8 +226,17 @@ fn take(env: &mut Env, model: &mut Model, item: &Value, step: Step) -> bool {
     true
 }
 
+/// The date due of each item of the model.
+fn due(env: &mut Env, model: &Model) -> Vec<Value> {
+    let items = array(&env.ok("recurring_list", json!({})));
+    let due = |i: &Item| {
+        let found = items.iter().find(|shown| shown["id"] == i.id);
+        found.map_or(Value::Null, |shown| shown["nextDate"].clone())
+    };
+    model.items.iter().map(due).collect()
+}
+
 struct Walk {
-    item: Value,
     batch: Value,
     steps: Vec<Step>,
     name: String,
@@ -176,82 +245,119 @@ struct Walk {
 }
 
 impl Walk {
-    /// Undoes the import after these steps, then goes on with each step more.
-    fn visit(&mut self, env: &Env, model: &Model, taken: &mut Vec<Step>, more: usize) {
+    /// Takes one step, undoes the import, and goes on from the step with each one more.
+    fn visit(&mut self, from: &Env, model: &Model, step: Step, taken: &[Step], more: usize) {
+        let mut env = copy(from, &format!("{}-{more}", self.name));
+        let mut model = model.clone();
+        if !take(&mut env, &mut model, step) {
+            return;
+        }
+        let taken = [taken, &[step]].concat();
+        assert_eq!(
+            due(&mut env, &model),
+            model.due(),
+            "before the undo: {taken:?}"
+        );
         self.count += 1;
-        let mut undone = copy(env, &format!("{}-undo", self.name));
+        let mut undone = copy(&env, &format!("{}-undo", self.name));
         let preview = undone.ok("import_undo_preview", json!({ "id": self.batch }));
         let answer = undone.ok("import_undo", with(&preview));
         assert_eq!(answer["type"], "undone", "{taken:?}");
-        let wanted = model.undone();
-        let moved = usize::from(wanted.paid.len() != model.paid.len());
-        let got = json!([next(&mut undone), preview["unpaidRecurring"]["count"]]);
-        if got != json!([wanted.due(), moved]) {
-            let wanted = wanted.due();
+        let (wanted, moved) = model.undone();
+        let got = json!([
+            due(&mut undone, &model),
+            preview["unpaidRecurring"]["count"]
+        ]);
+        let wanted = json!([wanted.due(), moved]);
+        if got != wanted {
             self.wrong.push(format!("{taken:?}: {got}, not {wanted}"));
         }
-        if more == 0 {
-            return;
-        }
-        for step in self.steps.clone() {
-            let mut env = copy(env, &format!("{}-{more}", self.name));
-            let mut model = model.clone();
-            if take(&mut env, &mut model, &self.item, step) {
-                taken.push(step);
-                assert_eq!(next(&mut env), model.due(), "before the undo: {taken:?}");
-                self.visit(&env, &model, taken, more - 1);
-                taken.pop();
+        if more > 0 {
+            for next in self.steps.clone() {
+                self.visit(&env, &model, next, &taken, more - 1);
             }
         }
     }
 }
 
-fn next(env: &mut Env) -> Value {
-    env.ok("recurring_list", json!({}))[0]["nextDate"].clone()
-}
-
-#[test]
-fn c34_every_order_of_four_steps_leaves_due_what_nothing_that_stays_paid() {
-    let mut env = Env::new("undo-orders");
-    let item = env.bill("checking", &Value::Null)["id"].clone();
-    let batch = env.stage_csv("dos.csv", "checking", TWO);
-    env.change(&batch, &[3], json!({ "categoryId": housing() }));
+/// Every order of up to `most` steps after an import that paid the first month of each item, with
+/// one line more, of December, that is only recorded.
+fn every_order(name: &str, items: usize, most: usize) {
+    let mut env = Env::new(name);
+    let mut model = Model {
+        items: Vec::new(),
+        txs: Vec::new(),
+    };
+    let mut csv = "Fecha;Detalle;Monto\n".to_owned();
+    // The first is due in November, and the second, for the same bill, since October.
+    for (first, amount, text) in [
+        (NOVEMBER, 400_000, "ARRIENDO"),
+        (0, 390_000, "ARRIENDO VIEJO"),
+    ]
+    .into_iter()
+    .take(items)
+    {
+        let input = json!({ "name": text, "kind": "bill",
+            "template": { "type": "expense", "accountId": env.accounts["checking"],
+                "categoryId": housing() },
+            "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+            "startDate": DATES[first],
+            "amount": { "mode": "exact", "amount": clp(amount) } });
+        let id = env.ok("recurring_upsert", json!({ "input": input }))["id"].clone();
+        csv += &format!("05/{}/2026;{text};-{amount}\n", 10 + first);
+        model.items.push(Item {
+            id,
+            first,
+            paid: vec![true],
+            is_gone: false,
+        });
+    }
+    csv += "05/12/2026;ARRIENDO;-400000\n";
+    let batch = env.stage_csv("meses.csv", "checking", &csv);
+    let last = u32::try_from(items).unwrap() + 2;
+    env.change(&batch, &[last], json!({ "categoryId": housing() }));
     env.record(&batch);
-    let tx = |env: &mut Env, month: usize| Tx {
-        who: Who::Import(month),
-        id: env.row(&batch, [2, 3][month])["matchedEntryId"].clone(),
-        month,
-        state: State::Expense,
-        pays: (month == 0).then_some(0),
-    };
-    let model = Model {
-        paid: vec![true],
-        txs: vec![tx(&mut env, 0), tx(&mut env, 1)],
-    };
-    assert_eq!(next(&mut env), model.due());
+    let firsts = model.items.iter().enumerate();
+    let mut months: Vec<_> = firsts.map(|(i, x)| (x.first, Some((i, x.first)))).collect();
+    months.push((NOVEMBER + 1, None));
+    for (row, (month, pays)) in (2..).zip(months) {
+        model.txs.push(Tx {
+            who: Who::Import(month),
+            id: env.row(&batch, row)["matchedEntryId"].clone(),
+            month,
+            state: State::Expense,
+            pays,
+        });
+    }
+    assert_eq!(due(&mut env, &model), model.due());
 
-    let mut steps = vec![Step::Pay, Step::Skip];
-    for who in ALL {
-        steps.extend([Step::Refund(who), Step::Link(who), Step::Delete(who)]);
+    let mut steps = Vec::new();
+    for i in 0..items {
+        steps.extend([Step::Pay(i), Step::Skip(i), Step::DeleteItem(i)]);
+    }
+    let whos = model.txs.iter().map(|t| t.who).chain([Who::Hand]);
+    for who in whos {
+        steps.extend([Step::Refund(who), Step::Delete(who)]);
+        // With one item, four steps of these too take over a minute (3,364 orders, all right).
+        if items > 1 {
+            steps.push(Step::Unlink(who));
+        }
+        steps.extend((0..items).map(|i| Step::Link(who, i)));
     }
     // One thread for each first step.
     let walks = std::thread::scope(|scope| {
         let mut threads = Vec::new();
         for (i, &first) in steps.iter().enumerate() {
-            let (mut env, mut model) = (copy(&env, &format!("orders-{i}")), model.clone());
+            let (env, model) = (copy(&env, &format!("{name}-{i}")), model.clone());
             let mut walk = Walk {
-                item: item.clone(),
                 batch: batch["id"].clone(),
                 steps: steps.clone(),
-                name: format!("orders-{i}"),
+                name: format!("{name}-{i}"),
                 count: 0,
                 wrong: Vec::new(),
             };
             threads.push(scope.spawn(move || {
-                if take(&mut env, &mut model, &walk.item, first) {
-                    assert_eq!(next(&mut env), model.due(), "before the undo: {first:?}");
-                    walk.visit(&env, &model, &mut vec![first], 3);
-                }
+                walk.visit(&env, &model, first, &[], most - 1);
                 walk
             }));
         }
@@ -260,7 +366,7 @@ fn c34_every_order_of_four_steps_leaves_due_what_nothing_that_stays_paid() {
     });
     let count: usize = walks.iter().map(|w| w.count).sum();
     let wrong: Vec<_> = walks.into_iter().flat_map(|w| w.wrong).collect();
-    println!("{count} orders");
+    println!("{name}: {count} orders");
     assert!(
         wrong.is_empty(),
         "{} of {count}:\n{}",
@@ -268,4 +374,15 @@ fn c34_every_order_of_four_steps_leaves_due_what_nothing_that_stays_paid() {
         wrong.join("\n")
     );
     assert!(count > 1_000, "only {count} orders");
+}
+
+#[test]
+fn c34_every_order_of_four_steps_leaves_due_what_nothing_that_stays_paid() {
+    every_order("orders-one", 1, 4);
+}
+
+/// Of two items for the same bill: a payment can go from one to the other, on the same date too.
+#[test]
+fn c34_every_order_of_three_steps_with_two_items_goes_by_each_ones_payments() {
+    every_order("orders-two", 2, 3);
 }
