@@ -1,6 +1,6 @@
 //! What an undo reads, and what it leaves in the import's record (REQ-513).
 
-use mrk_store::{CategoryMergeWrite, EntryStampRow, Store};
+use mrk_store::{CategoryMergeWrite, EntryStampRow, Store, Visibility};
 
 const ROWS: &str = r#"
     INSERT INTO household (id,name,base_currency_code,hlc,hlc_device) VALUES ('h','Casa','CLP',1,'a');

@@ -343,6 +343,38 @@ fn c31_a_conversion_changed_since_goes_back_whole_or_stays_whole() {
     }
 }
 
+#[test]
+fn c31_any_changed_part_keeps_the_conversion_whole() {
+    let leg = "account_id = (SELECT id FROM account WHERE name = 'savings')";
+    let member = "UPDATE journal_entry SET attributed_member_id = (SELECT id FROM member LIMIT 1)";
+    for (part, change) in [
+        (
+            "status",
+            format!("UPDATE posting SET status = 'pending' WHERE {leg}"),
+        ),
+        ("member", member.to_owned()),
+        (
+            "category",
+            format!(
+                "UPDATE posting SET leg = 'category', category_id = '{}', account_id = NULL, status = NULL WHERE {leg}",
+                food()
+            ),
+        ),
+    ] {
+        let mut env = Env::new(&format!("undo-31-part-{part}"));
+        let (_, batch) = conversion(&mut env, "checking");
+        // A transfer is nobody's: the import takes the member off it.
+        env.sql(member);
+        env.record(&batch);
+        env.sql(&change);
+        let rows = |env: &Env| env.tables(|t| ["journal_entry", "posting"].contains(&t));
+        let before = rows(&env);
+        assert_eq!(counts(&env.preview(&batch))[2], 0, "{part}");
+        env.undo(&batch);
+        assert_eq!(rows(&env), before, "{part}");
+    }
+}
+
 /// The item would be left paid by an expense that isn't what it asks for.
 #[test]
 fn c31_a_converted_transaction_that_pays_an_item_since_stays() {
@@ -622,7 +654,10 @@ fn c36_every_transaction_that_blocks_is_listed_by_date() {
     let mut env = Env::new("undo-36-many");
     let csv = "Fecha;Detalle;Monto\n12/11/2026;FERIA;-7.000\n10/11/2026;KIOSCO;-5.000\n";
     let batch = env.recorded("nov.csv", "checking", csv);
-    let first = text(&env.row(&batch, 2)["matchedEntryId"]);
+    // Created in the order of their dates, and one moved since.
+    let first = text(&env.row(&batch, 3)["matchedEntryId"]);
+    let input = expense(&env, "checking", "2026-11-14", "Kiosco", 5_000);
+    env.ok("tx_update", json!({ "id": first, "input": input }));
     env.reconcile(&first);
     env.sql(
         "UPDATE posting SET status = 'reconciled', reconciliation_id = 'closed'
@@ -630,7 +665,7 @@ fn c36_every_transaction_that_blocks_is_listed_by_date() {
     );
     let blockers = array(&env.preview(&batch)["blockers"]);
     let dates: Vec<&Value> = blockers.iter().map(|b| &b["date"]).collect();
-    assert_eq!(dates, ["2026-11-10", "2026-11-12"]);
+    assert_eq!(dates, ["2026-11-12", "2026-11-14"]);
 }
 
 #[test]
@@ -1164,19 +1199,38 @@ fn c42_many_rows_are_undone_with_the_clock_behind() {
 fn c42_undo_is_within_its_budget() {
     let mut slow = Vec::new();
     for (rows, most) in [(500_usize, 2_000), (20_000, 30_000)] {
-        for kind in ["plain", "checking", "credit_card"] {
+        for kind in ["plain", "checking", "credit_card", "merged"] {
             let mut env = Env::new(&format!("undo-42-{kind}-{rows}"));
             env.record_many();
             let batch = match kind {
                 "plain" => many(&mut env, rows),
+                "merged" => env.stage_csv("nov.csv", "savings", KIOSK),
                 kind => many_shared(&mut env, kind, rows),
             };
+            if kind == "merged" {
+                env.choose(&batch, 2, json!({ "type": "skip" }));
+            }
             env.record(&batch);
+            if kind == "merged" {
+                // As if it had marked that many recorded transactions "Liquidado".
+                env.sql(&format!(
+                    "INSERT INTO import_change
+                         (batch_id, seq, unit, entity, entity_id, op, field, old_json, new_json)
+                     SELECT '{}', n, n, 'posting', id, 'updated', 'status', '\"pending\"',
+                         '\"cleared\"'
+                     FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM posting
+                           WHERE entry_id LIKE 'e%' AND account_id IS NOT NULL LIMIT {rows})",
+                    text(&batch["id"])
+                ));
+            }
             let ask = ("import_undo_preview", json!({ "id": batch["id"] }));
             let preview = timed(&mut env, &mut slow, rows, ask, most);
             let undo = ("import_undo", with(&preview));
             let answer = timed(&mut env, &mut slow, rows, undo, most);
             assert_eq!(answer["type"], "undone", "{kind}");
+            if kind == "merged" {
+                assert_eq!(preview["restoredCount"], rows);
+            }
         }
     }
     assert!(slow.is_empty(), "{slow:#?}");
