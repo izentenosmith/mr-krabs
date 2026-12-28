@@ -111,13 +111,12 @@ impl App {
             let dates = (item.field == "next_date")
                 .then(|| Ok::<_, ApiError>((value(&item.old_json)?, value(&item.new_json)?)))
                 .transpose()?;
-            let Some((Some(was), Some(next))) = dates else {
+            let Some((Some(was), Some(_))) = dates else {
                 return Err(unknown_change());
             };
             // Due again since, the date was paid or skipped by something else.
             let is_held = self.store.was_due_since(&item.entity_id, &was, stamp)?;
-            let left = (!is_held).then_some(next.as_str());
-            unpaid.extend(self.unpay_item(&item.entity_id, &was, left, &created_ids)?);
+            unpaid.extend(self.unpay_item(&item.entity_id, &was, is_held, &created_ids)?);
         }
 
         let mut touched = created_ids.clone();

@@ -942,13 +942,13 @@ impl App {
 
     /// What the undo of an import writes to an item it paid: its dates are due again from the last
     /// one back to `was`, the one the import paid, while only `deleted` transactions paid them.
-    /// `left` is the date the import left, unless something else paid or skipped `was` since: up to
-    /// it, `was` needs no transaction. `None` when nothing moves, or the item is gone.
+    /// `is_held` when something else paid or skipped `was` since; if not, `was` is due again even
+    /// with no transaction linked to it now. `None` when nothing moves, or the item is gone.
     pub(crate) fn unpay_item(
         &self,
         rule_id: &str,
         was: &str,
-        left: Option<&str>,
+        is_held: bool,
         deleted: &[String],
     ) -> Result<Option<RuleWrite>, ApiError> {
         let row = self.store.recurring_rule(rule_id)?;
@@ -968,8 +968,8 @@ impl App {
         }
         let mut due = rule.next;
         while let Some(previous) = rule.rec.step(due, -1).filter(|d| *d >= was) {
-            let is_left = previous == was && left == Some(due.to_string().as_str());
-            if staying.contains(&previous.to_string()) || !(is_left || going.contains(&previous)) {
+            let is_free = going.contains(&previous) || (previous == was && !is_held);
+            if !is_free || staying.contains(&previous.to_string()) {
                 break;
             }
             due = previous;

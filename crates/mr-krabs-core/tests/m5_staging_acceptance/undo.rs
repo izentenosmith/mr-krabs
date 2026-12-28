@@ -703,13 +703,19 @@ fn c34_a_date_that_another_transaction_pays_too_stays_paid() {
 }
 
 #[test]
-fn c34_an_item_whose_dates_changed_or_that_is_gone_stays_as_it_is() {
+fn c34_an_item_that_is_gone_or_no_longer_has_the_date_stays_as_it_is() {
     let weekly = json!({ "freq": "weekly", "interval": 1 });
     let other_months = json!({ "freq": "monthly", "interval": 2, "monthDay": 5 });
-    for (change, recurrence, next) in [
-        ("gone", &Value::Null, ""),
-        ("weekly", &weekly, "2026-12-05"),
-        ("every other month", &other_months, "2027-01-05"),
+    for (change, recurrence, next, due) in [
+        ("gone", &Value::Null, "", ""),
+        ("weekly", &weekly, "2026-12-05", "2026-12-05"),
+        // November is still one of its dates, and nothing pays it now.
+        (
+            "every other month",
+            &other_months,
+            "2027-01-05",
+            "2026-11-05",
+        ),
     ] {
         let mut env = Env::new(&format!("undo-34-changed-{change}"));
         let item = env.bill("checking", &Value::Null);
@@ -725,9 +731,13 @@ fn c34_an_item_whose_dates_changed_or_that_is_gone_stays_as_it_is() {
                 "amount": { "mode": "exact", "amount": clp(400_000) } });
             env.ok("recurring_upsert", json!({ "input": input }));
         }
-        assert_eq!(counts(&env.undo(&batch)), json!([1, 0, 0, 0]), "{change}");
+        assert_eq!(
+            counts(&env.undo(&batch)),
+            json!([1, 0, 0, i32::from(next != due)]),
+            "{change}"
+        );
         if change != "gone" {
-            assert_eq!(env.item(&item["id"])["nextDate"], next, "{change}");
+            assert_eq!(env.item(&item["id"])["nextDate"], due, "{change}");
         }
     }
 }
