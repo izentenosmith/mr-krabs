@@ -386,7 +386,7 @@ test_every_test_file_runs_in_exactly_one_job() {
   (cd "$REPO_ROOT" && find tools/release/tests -name '*.test.sh') | sort >"$T/all"
   while read -r file; do mkdir -p "$T/$(dirname "$file")" && : >"$T/$file"; done <"$T/all"
   for f in "$WF/package.yml:$(portable_job)" "$WF/macos-bundle.yml:bundle"; do
-    assert_eq "$(q "${f%:*}" "[.jobs[\"${f##*:}\"].steps[] | select($RUNS_TESTS)] | length")" "1" "${f##*:}: one step runs the tooling tests"
+    assert_eq "$(q "${f%:*}" "[.jobs[].steps[]? | select($RUNS_TESTS)] | length")" "1" "$(basename "${f%:*}"): one step runs the tooling tests"
     printf '#!/bin/bash\nexit 1\n' >"$T/tools/release/tests/run.sh"
     run_step "${f%:*}" "${f##*:}" "$RUNS_TESTS"
     assert_nonzero "${f##*:}: a failing test fails the step"
@@ -415,7 +415,7 @@ test_the_test_jobs_see_no_secret() {
   job="$(portable_job)"
   [ -n "$job" ] || fail "no portable job"
   for f in "$WF/package.yml" "$WF/macos-bundle.yml"; do
-    assert_eq "$(q "$f" '[.. | strings | select(test("\\$\\{\\{[^}]*\\bsecrets\\b"; "i"))] | length')" "0" "$(basename "$f") reads a secret"
+    assert_eq "$(q "$f" '[.. | strings | select(test("\\$\\{\\{[\\s\\S]*\\bsecrets\\b"; "i"))] | length')" "0" "$(basename "$f") reads a secret"
     assert_eq "$(q "$f" '[.jobs[] | select(has("secrets") or has("environment"))] | length')" "0" "$(basename "$f"): a job takes secrets or an environment"
   done
 }
@@ -463,7 +463,7 @@ sign_dmg_lines() {
   yjson "$1" | jq -r '[.jobs[] | select(.environment == "release")][0]
     | ([.steps[] | select((.uses // "") | startswith("actions/download-artifact")) | "download \(.with.name) if \(.if)"]),
       ([del(.steps[].name) | .. | strings | split("\n")[] | sub("^\\s+"; "") | select(startswith("#") | not)
-        | select(test("dmg|adhoc|\\*|\\bfind |\\bcd |\\.sh\\b|\\./|RUNNER_TEMP\"?([ ;)]|$)|runner\\.temp *}}/?$|hdiutil|diskutil|\\bopen |installer|osascript|/Volumes"; "i"))]
+        | select(test("dmg|adhoc|\\*|\\bfind |\\bcd |\\.sh\\b|\\./|tools/|\\bgh |RUNNER_TEMP}?\"?([ ;)]|$)|runner\\.temp *}}/?$|hdiutil|diskutil|\\bopen |installer|osascript|/Volumes"; "i"))]
         + [.. | objects | .["working-directory"]? // empty | "working-directory \(.)"] | sort)
     | .[]'
 }
@@ -510,6 +510,8 @@ LINES
     [ -s "$T/broken.yml" ] || fail "$1: no broken copy"
     ! sign_dmg_lines "$T/broken.yml" | cmp -s - "$T/allowed" || fail "not caught: $1"
   }
+  yjson "$f" | jq . >"$T/same.yml"
+  assert_eq "$(sign_dmg_lines "$T/same.yml")" "$(cat "$T/allowed")" "contrast: an unbroken copy matches"
   is_adhoc='.with.path == "${{ runner.temp }}/adhoc"'
   broken "the ad-hoc download without its condition" "map(if $is_adhoc then del(.if) else . end)"
   broken "the two downloads' conditions swapped" 'map(if (.uses // "" | startswith("actions/download-artifact")) then .if = (if .if == "steps.mode.outputs.mode == '"'adhoc'"'" then "steps.mode.outputs.mode == '"'developer-id'"'" else "steps.mode.outputs.mode == '"'adhoc'"'" end) else . end)'
@@ -522,6 +524,8 @@ LINES
   broken "searching for it" '. + [{run: "f=$(find \"$RUNNER_TEMP\" -type f)"}]'
   broken "working in its folder" '. + [{"working-directory": "${{ runner.temp }}", run: "true"}]'
   broken "a new helper script" '. + [{run: "tools/release/new-helper.sh"}]'
+  broken "a helper in another language" '. + [{run: "python3 tools/release/check_image.py"}]'
+  broken "a download by command" '. + [{run: "gh run download -D in"}]'
 }
 
 # Criterion (F51, DEC-929): docs/08 says how long a failed draft can be re-run, and where the
