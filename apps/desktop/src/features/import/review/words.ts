@@ -5,6 +5,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
 
 import { useCount } from "../useCount";
+import type { Answer } from "./rowForm";
 
 /** Rows that record a transaction of their own, so they carry a category. */
 export const WITH_CATEGORY: readonly ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
@@ -91,3 +92,47 @@ export function useRowWords(names: RuleNames) {
   return { decision, category, notes, date: (row: ImportRowDto) => (row.date ? dates.dayShort(row.date) : "—") };
 }
 export type RowWords = ReturnType<typeof useRowWords>;
+
+/** What the row's dialog says of each answer and of what it can be joined with. */
+export function useAnswerWords(row: ImportRowDto, names: RuleNames, { asksPayment, isPayment }: { asksPayment: boolean; isPayment: boolean }) {
+  const { t } = useTranslation();
+  const dates = usePeriodNames();
+  const count = useCount();
+  const cuota = row.installment;
+  const labelOf = ({ is, candidate }: Answer) => {
+    switch (is) {
+      case "create":
+        if (candidate) return t("import.review.row.recurring", { name: candidate.description, date: candidate.date ? dates.dayShort(candidate.date) : "" });
+        return t(asksPayment ? "import.review.row.cardPurchase" : "import.review.row.create");
+      case "transfer":
+        return t(isPayment ? "import.review.row.cardPayment" : "import.review.row.transfer");
+      case "installment_known": {
+        const known = candidate!.installment ?? cuota;
+        return t("import.review.row.known", { name: candidate!.description, n: known?.number, total: known?.total });
+      }
+      case "installment_purchase":
+        return t("import.review.row.purchase", { total: cuota?.total });
+      case "installment_rest":
+        return t("import.review.row.rest", { count: row.restCount ?? 0, n: count(row.restCount ?? 0) });
+      case "in_opening_balance":
+        return t("import.review.row.inOpeningBalance");
+      default:
+        return t(`import.review.row.${is}`);
+    }
+  };
+  const describe = (c: ImportCandidateDto) =>
+    joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display);
+  const takenBy = (c: ImportCandidateDto) =>
+    c.takenByDate
+      ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })
+      : c.isUsedByAnotherReview
+        ? t("import.review.row.takenByReview")
+        : c.isUsedByEarlierImport
+          ? t("import.review.row.takenByImport")
+          : undefined;
+  /** The other side of a transfer, in a review. */
+  const sideOf = (c: ImportCandidateDto) =>
+    joined(t("import.review.row.side", { account: names.account(c.accountId ?? "").name, date: c.date ? dates.dayShort(c.date) : "" }), c.fileName);
+  return { labelOf, describe, takenBy, sideOf };
+}
+export type AnswerWords = ReturnType<typeof useAnswerWords>;

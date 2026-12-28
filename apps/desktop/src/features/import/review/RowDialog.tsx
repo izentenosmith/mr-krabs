@@ -2,26 +2,24 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Submi
 import { useTranslation } from "react-i18next";
 import { ApiError, type ImportCandidateDto, type ImportRowDto, type ImportRowPatch } from "@mr-krabs/api-client";
 
-import { controlClass, Field, FieldError } from "@/components/form/Field";
+import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { isNegative } from "@/components/report/ReportAmount";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { groupAccounts } from "@/features/accounts/groups";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices, withCurrent } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
-import { usePeople } from "@/features/shell/bootstrap";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
-import { cn } from "@/lib/utils";
 
-import { useFileAccounts } from "../AccountField";
 import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
-import { answersOf, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, sidesOf, type Answer, type Problems, type RowForm } from "./rowForm";
-import { failed } from "./words";
+import { Group, Hint, Option } from "./RadioList";
+import { answersOf, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, type Answer, type Problems, type RowForm } from "./rowForm";
+import { TransferFields } from "./TransferFields";
+import { failed, useAnswerWords } from "./words";
 
 export interface RowDialogProps {
   row: ImportRowDto;
@@ -122,44 +120,15 @@ function RowFields({
   const asksPayment = row.decision === "pending" && row.pendingReason === "maybe_payment";
   const isPayment = asksPayment || (account?.kind === "credit_card" && isIncoming);
   const cuota = row.installment;
+  const words = useAnswerWords(row, names, { asksPayment, isPayment });
+  const { labelOf, describe, takenBy } = words;
 
-  const labelOf = ({ is, candidate }: Answer) => {
-    switch (is) {
-      case "create":
-        if (candidate) return t("import.review.row.recurring", { name: candidate.description, date: candidate.date ? dates.dayShort(candidate.date) : "" });
-        return t(asksPayment ? "import.review.row.cardPurchase" : "import.review.row.create");
-      case "transfer":
-        return t(isPayment ? "import.review.row.cardPayment" : "import.review.row.transfer");
-      case "installment_known": {
-        const known = candidate!.installment ?? cuota;
-        return t("import.review.row.known", { name: candidate!.description, n: known?.number, total: known?.total });
-      }
-      case "installment_purchase":
-        return t("import.review.row.purchase", { total: cuota?.total });
-      case "installment_rest":
-        return t("import.review.row.rest", { count: row.restCount ?? 0, n: count(row.restCount ?? 0) });
-      case "in_opening_balance":
-        return t("import.review.row.inOpeningBalance");
-      default:
-        return t(`import.review.row.${is}`);
-    }
-  };
   const pick = (a: Answer) => {
     const free = matchesOf(row, a.is).filter((c) => !isTaken(c));
     // With only one to choose from, the option already says which.
     set({ answer: a.key, entryId: free.some((c) => c.entryId === form.entryId) ? form.entryId : free.length === 1 ? free[0]!.entryId : null });
   };
 
-  const describe = (c: ImportCandidateDto) =>
-    [c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display].filter(Boolean).join(" · ");
-  const takenBy = (c: ImportCandidateDto) =>
-    c.takenByDate
-      ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })
-      : c.isUsedByAnotherReview
-        ? t("import.review.row.takenByReview")
-        : c.isUsedByEarlierImport
-          ? t("import.review.row.takenByImport")
-          : undefined;
   const score = (c: ImportCandidateDto) =>
     c.score !== null && (
       <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
@@ -213,8 +182,7 @@ function RowFields({
             accountLabel={t(isPayment ? "import.review.row.payingAccount" : "import.review.row.otherAccount")}
             group={`${id}-side`}
             currency={account?.currency}
-            nameOf={(c) => t("import.review.row.side", { account: names.account(c.accountId ?? "").name, date: c.date ? dates.dayShort(c.date) : "" })}
-            takenBy={takenBy}
+            words={words}
             set={set}
           />
         );
@@ -367,149 +335,6 @@ function RowFields({
           </LockedButton>
         </DialogFooter>
       </form>
-    </>
-  );
-}
-
-const Hint = ({ children }: { children: string }) => <p className="text-muted-foreground text-xs">{children}</p>;
-
-function Group({ label, isLabelShown, error, isScrolled, children }: { label: string; isLabelShown?: boolean; error?: string; isScrolled?: boolean; children: ReactNode }) {
-  const id = useId();
-  return (
-    <div className="flex flex-col gap-2">
-      <p id={id} className={isLabelShown ? "text-sm font-medium" : "sr-only"}>
-        {label}
-      </p>
-      <div
-        role="radiogroup"
-        aria-labelledby={id}
-        aria-describedby={error && `${id}-error`}
-        // More than five candidates scroll inside their list, with part of the sixth in sight. Its padding is for the focus ring.
-        className={cn("flex flex-col gap-2", isScrolled && "-mx-1 -mt-1 max-h-40 overflow-y-auto p-1")}
-      >
-        {children}
-      </div>
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
-    </div>
-  );
-}
-
-/** One radio; with a `reason` it can be reached and read, not chosen. */
-function Option({
-  group,
-  isAnswer,
-  isChosen,
-  isRefused,
-  reason,
-  extra,
-  onChoose,
-  children,
-}: {
-  group: string;
-  isAnswer?: boolean;
-  isChosen: boolean;
-  isRefused?: boolean;
-  reason?: string;
-  extra?: ReactNode;
-  onChoose: () => void;
-  children: string;
-}) {
-  const id = useId();
-  return (
-    <div className="shrink-0 text-sm">
-      <label className={cn("flex items-start gap-2", reason && "text-muted-foreground")}>
-        <input
-          type="radio"
-          name={group}
-          checked={isChosen}
-          onChange={() => !reason && onChoose()}
-          data-answer={isAnswer ? "" : undefined}
-          data-refused={isRefused ? "" : undefined}
-          aria-disabled={reason ? true : undefined}
-          aria-describedby={reason && id}
-          className="accent-primary mt-1 shrink-0"
-        />
-        <span className="min-w-0 flex-1 break-words">{children}</span>
-        {extra}
-      </label>
-      {reason && (
-        <p id={id} className="text-muted-foreground pl-6 text-xs">
-          {reason}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** "Otra cuenta" or "Cuenta que pagó", and the other side when Rust found it in a review. */
-function TransferFields({
-  row,
-  form,
-  problems,
-  label,
-  accountLabel,
-  group,
-  currency,
-  nameOf,
-  takenBy,
-  set,
-}: {
-  row: ImportRowDto;
-  form: RowForm;
-  problems: Problems;
-  label: string;
-  accountLabel: string;
-  group: string;
-  currency?: string;
-  nameOf: (c: ImportCandidateDto) => string;
-  takenBy: (c: ImportCandidateDto) => string | undefined;
-  set: (patch: Partial<RowForm>) => void;
-}) {
-  const { t } = useTranslation();
-  const people = usePeople();
-  const { offered } = useFileAccounts(form.accountId);
-  const live = offered.filter((a) => a.account.currency === currency && a.account.id !== row.accountId);
-  const chosen = live.find((a) => a.account.id === form.accountId)?.account;
-  const isPartners = !!people && !!chosen?.ownerMemberId && chosen.ownerMemberId !== people.meId;
-  const sides = sidesOf(row);
-  // A cuota is not a transfer, unless the other side says so.
-  const needsSide = sides.length > 0 && !row.options.includes("create");
-  const refusal = problems.sideId ?? (needsSide ? problems.accountId : undefined);
-  return (
-    <>
-      {sides.length > 0 && (
-        <Group label={label} error={refusal} isScrolled>
-          {sides.map((c, i) => (
-            <Option
-              key={c.rowId}
-              group={group}
-              isChosen={form.sideId === c.rowId}
-              isRefused={i === 0 && !!refusal}
-              reason={takenBy(c)}
-              onChoose={() => set({ sideId: c.rowId, accountId: c.accountId ?? "" })}
-            >
-              {[nameOf(c), c.fileName].filter(Boolean).join(" · ")}
-            </Option>
-          ))}
-        </Group>
-      )}
-      {!needsSide && (
-        <Field label={accountLabel} error={problems.accountId}>
-          <select value={chosen?.id ?? ""} onChange={(e) => set({ accountId: e.target.value, sideId: null })} className={controlClass}>
-            <option value="">{t("import.review.row.choose")}</option>
-            {groupAccounts(live).map((g) => (
-              <optgroup key={g.id} label={t(`accounts.group.${g.id}`)}>
-                {g.accounts.map((a) => (
-                  <option key={a.account.id} value={a.account.id}>
-                    {a.account.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </Field>
-      )}
-      {isPartners && <Hint>{t("import.review.row.partner")}</Hint>}
     </>
   );
 }
