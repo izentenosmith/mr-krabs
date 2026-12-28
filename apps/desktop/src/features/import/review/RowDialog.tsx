@@ -13,9 +13,11 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices, withCurrent } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
+import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
 import { answersOf, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, type Answer, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
@@ -44,7 +46,7 @@ export function RowDialog({ onCloseAutoFocus, ...props }: RowDialogProps) {
     <Dialog open onOpenChange={(open) => open || saving || props.onCancel()}>
       <DialogContent
         showCloseButton={false}
-        className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
+        className={cn(DIALOG, "sm:max-w-xl")}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={onCloseAutoFocus}
       >
@@ -223,7 +225,7 @@ function RowFields({
   return (
     <>
       <DialogHeader>
-        <DialogTitle ref={title} tabIndex={-1} className="break-words focus-visible:outline-hidden">
+        <DialogTitle ref={title} tabIndex={-1} className={cn(DIALOG_TITLE, "break-words focus-visible:outline-hidden")}>
           {row.fileDescription}
         </DialogTitle>
         <DialogDescription>{[row.date && dates.dayShortYear(row.date), row.amount?.display, account?.name].filter(Boolean).join(" · ")}</DialogDescription>
@@ -234,9 +236,9 @@ function RowFields({
           void save(false);
         }}
         noValidate
-        className="flex min-h-0 flex-col gap-4"
+        className={DIALOG_FORM}
       >
-        <div ref={body} className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 pb-1">
+        <div ref={body} className={DIALOG_BODY}>
           {issues.length > 0 && (
             <div className="flex flex-col gap-1 text-sm">
               <p>{t("import.review.row.badRow", { n: count(row.line), reason: [...new Set(issues.map((i) => t(`import.issue.${i.code}`)))].join("; ") })}</p>
@@ -325,8 +327,8 @@ function RowFields({
               <input type="month" value={form.firstDueMonth} onChange={(e) => set({ firstDueMonth: e.target.value })} className={controlClass} />
             </Field>
           )}
-          <FormError code={formError?.code} messageKey={formError?.messageKey} />
         </div>
+        <FormError code={formError?.code} messageKey={formError?.messageKey} />
         <DialogFooter>
           <LockedButton type="button" variant="outline" locked={isSaving} onClick={onCancel}>
             {t("import.cancel")}

@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { cn } from "@/lib/utils";
 
 import { AccountField, useFileAccounts } from "../AccountField";
 import { useLockedWhileRunning } from "../ImportProvider";
+import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 
 /** "Cambiar cuenta": the review is prepared again with another one of its currency. */
 export function AccountDialog({
@@ -53,13 +55,13 @@ export function AccountDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => open || onCancel()}>
-      <DialogContent showCloseButton={false} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent showCloseButton={false} className={cn(DIALOG, "sm:max-w-md")} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle>{t("import.review.changeTitle")}</DialogTitle>
+          <DialogTitle className={DIALOG_TITLE}>{t("import.review.changeTitle")}</DialogTitle>
           <DialogDescription>{t("import.review.changeBody")}</DialogDescription>
         </DialogHeader>
-        <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
+        <form ref={form} onSubmit={submit} noValidate className={DIALOG_FORM}>
+          <div className={cn(DIALOG_BODY, "gap-1.5")}>
             <AccountField
               accounts={accounts}
               noneId={noneId}

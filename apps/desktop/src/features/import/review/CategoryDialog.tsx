@@ -10,9 +10,11 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
+import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 
 /** "Poner categoría a {n} filas". */
 export function CategoryDialog({
@@ -61,25 +63,27 @@ export function CategoryDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, "sm:max-w-md")} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle>{t("import.review.setCategoryTitle", { count: rows, n: count(rows) })}</DialogTitle>
+          <DialogTitle className={DIALOG_TITLE}>{t("import.review.setCategoryTitle", { count: rows, n: count(rows) })}</DialogTitle>
         </DialogHeader>
-        <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
-          <Field label={t("import.review.row.category")} error={error}>
-            <SearchSelect
-              value={categoryId}
-              onChange={(id) => {
-                if (isSaving) return;
-                setCategoryId(id);
-                setError(undefined);
-              }}
-              options={choices}
-              placeholder={t("import.review.row.choose")}
-              searchPlaceholder={t("rules.form.searchCategory")}
-              emptyText={t("rules.form.noResults")}
-            />
-          </Field>
+        <form ref={form} onSubmit={(e) => void submit(e)} noValidate className={DIALOG_FORM}>
+          <div className={DIALOG_BODY}>
+            <Field label={t("import.review.row.category")} error={error}>
+              <SearchSelect
+                value={categoryId}
+                onChange={(id) => {
+                  if (isSaving) return;
+                  setCategoryId(id);
+                  setError(undefined);
+                }}
+                options={choices}
+                placeholder={t("import.review.row.choose")}
+                searchPlaceholder={t("rules.form.searchCategory")}
+                emptyText={t("rules.form.noResults")}
+              />
+            </Field>
+          </div>
           <FormError code={formError?.code} messageKey={formError?.messageKey} />
           <DialogFooter>
             <LockedButton type="button" variant="outline" locked={isSaving} onClick={onCancel}>
