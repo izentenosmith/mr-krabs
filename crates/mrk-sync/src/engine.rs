@@ -21,12 +21,6 @@ impl PeerId {
     }
 }
 
-impl From<&str> for PeerId {
-    fn from(id: &str) -> Self {
-        Self(id.to_owned())
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch {
     pub bytes: Vec<u8>,
