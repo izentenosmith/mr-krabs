@@ -569,6 +569,52 @@ fn c34_an_item_paid_later_stays_paid() {
     assert_eq!(env.item(&item["id"])["nextDate"], "2027-01-05");
 }
 
+/// The date was due again, and it is the import's own transaction that pays it, so it goes too.
+#[test]
+fn c34_an_item_the_imports_transaction_pays_again_is_unpaid() {
+    let mut env = Env::new("undo-34-relinked");
+    let item = env.bill("checking", &Value::Null);
+    let batch = env.stage_csv("nov.csv", "checking", RENT);
+    env.record(&batch);
+    let entry = env.row(&batch, 2)["matchedEntryId"].clone();
+    let mut input = expense(&env, "checking", "2026-11-05", "Arriendo", 400_000);
+    input["categoryId"] = json!(housing());
+    let mut refund = input.clone();
+    refund["type"] = json!("refund");
+    env.ok("tx_update", json!({ "id": entry, "input": refund }));
+    assert_eq!(env.item(&item["id"])["nextDate"], "2026-11-05");
+    input["recurringLink"] = json!({ "ruleId": item["id"] });
+    env.ok("tx_update", json!({ "id": entry, "input": input }));
+    assert_eq!(env.item(&item["id"])["nextDate"], "2026-12-05");
+    assert_eq!(counts(&env.undo(&batch)), json!([1, 1, 0, 1]));
+    assert_eq!(env.item(&item["id"])["nextDate"], "2026-11-05");
+}
+
+#[test]
+fn c34_two_months_undone_from_the_last_are_both_due() {
+    let mut env = Env::new("undo-34-months");
+    let item = env.bill("checking", &Value::Null);
+    let november = env.stage_csv("nov.csv", "checking", RENT);
+    env.record(&november);
+    let december = RENT.replace("05/11", "05/12");
+    let december = env.stage_csv("dic.csv", "checking", &december);
+    env.record(&december);
+    assert_eq!(env.item(&item["id"])["nextDate"], "2027-01-05");
+    // Neither another item due in November nor another name says that this one was due again.
+    env.bill("savings", &Value::Null);
+    let renamed = json!({ "id": item["id"], "name": "Arriendo nuevo", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["checking"],
+            "categoryId": housing() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-11-05",
+        "amount": { "mode": "exact", "amount": clp(400_000) } });
+    env.ok("recurring_upsert", json!({ "input": renamed }));
+    for (batch, due) in [(december, "2026-12-05"), (november, "2026-11-05")] {
+        assert_eq!(counts(&env.undo(&batch)), json!([1, 0, 0, 1]), "{due}");
+        assert_eq!(env.item(&item["id"])["nextDate"], due);
+    }
+}
+
 /// A refund pays nothing, but these didn't make the date due again.
 #[test]
 fn c34_an_item_whose_payment_became_a_refund_without_reopening_it_is_unpaid_again() {
@@ -1147,8 +1193,8 @@ fn c41_each_row_is_logged_as_private_as_what_it_touches() {
     }
 }
 
-/// The record holds the file's name: it follows its account, and not where one of its
-/// transactions was moved. The other Mac has it, and has to know that it was undone.
+/// Every change of a private account's import is private. One of a shared account's isn't, wherever
+/// one of its transactions was moved: the other Mac has to know that it was undone.
 #[test]
 fn c41_the_record_is_open_only_while_its_account_is() {
     for (change, label) in [

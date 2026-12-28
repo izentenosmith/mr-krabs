@@ -114,7 +114,15 @@ impl App {
             let Some((Some(was), Some(next))) = dates else {
                 return Err(unknown_change());
             };
-            unpaid.extend(self.unpay_item(&item.entity_id, &was, &next, stamp)?);
+            // Due again since, the date was paid or skipped by something else, unless what pays it
+            // now is deleted here.
+            let id = Some(&item.entity_id);
+            let goes = |tx: &Tx| tx.entry.recurring_rule_id.as_ref() == id;
+            if created.iter().any(goes)
+                || !self.store.was_due_since(&item.entity_id, &was, stamp)?
+            {
+                unpaid.extend(self.unpay_item(&item.entity_id, &was, &next)?);
+            }
         }
 
         let mut touched = created_ids.clone();
@@ -167,8 +175,8 @@ impl App {
             (tx, vis)
         });
         let created: Vec<_> = created.collect();
-        // It has the file's name, so its account must still be open to the household. Where its
-        // transactions were moved since doesn't count: the other Mac has the record already.
+        // Every change of a private account's import is private. Where its transactions were moved
+        // since doesn't count: the other Mac has to know that it was undone.
         let account = batch.account_id.as_ref().and_then(|id| accounts.get(id));
         let vis = match account.is_some_and(|a| a.visibility == "shared_full") {
             true => Visibility::Household,
