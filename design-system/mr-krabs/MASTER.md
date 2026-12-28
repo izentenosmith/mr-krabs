@@ -597,7 +597,7 @@ other one's, so its label says whose it is: "Cuenta de {nombre}". *(approved, M7
   members** can be deleted from any Mac that sees one of its accounts (DEC-712): it keeps "Eliminar" and says it moves both balances.
   A deleted one is recorded again, never restored, so its toast has no "Deshacer".
 - **Liquidar cuentas** names people, not accounts, so its cards don't change. A friend's group under the partner has "Registrar reembolso"
-  `aria-disabled`, described by a line under it, as that page does, once this Mac no longer has that member's accounts whole; until then it works as before.
+  `aria-disabled`, described by a line under it, as that page does, once this Mac no longer has that member's accounts whole; until then it works as before *(this condition is proposed)*.
 - **Próximos** (`pages/dashboard.md`) *(proposed)*: a cuota on a hidden card isn't listed in any lens. That list is of what is paid from the accounts seen here; the
   purchase itself is in Transacciones.
 - **Undoing an import** (`pages/importar.md`): an entry that now uses a hidden account blocks the undo, with its reason among that preview's.
@@ -614,8 +614,10 @@ the balance it is one of the accounts left out (an override of `pages/net-worth.
   as any personal row. Second line, `text-xs text-muted-foreground`, right-aligned under the balance: "al {día}", with the year when it isn't this one.
 - **Nothing opens:** the name is plain text also for a card, and there is no edit button: its owner edits it on their Mac.
 - **Cards** *(proposed)*: a balance-only card has no page here. Its address, also when its page was open as it became balance-only, shows "Esta tarjeta ya no está
-  disponible." (`pages/cards.md`). A section in dollars follows its own state: with its CLP card balance-only, its row is plain text too (it has no page to open, an override of §5.1);
-  when only the section is balance-only, the CLP card's page leaves "Sección en dólares" out.
+  disponible." (`pages/cards.md`). A section in dollars follows its own state:
+  - with its CLP card balance-only, this Mac doesn't have the link between them, so it is a card of its own: its row opens its own page (§5.1);
+  - when only the section is balance-only, the CLP card's page keeps the block "Sección en dólares" with the balance and "al {día}" in the place of Facturado and Ciclo actual, and
+    the block's usual note on whether the limit used includes it. Cuotas pendientes lists none of its plans.
 - "al {día}" is a tab stop with the hint "{nombre} comparte solo el saldo de esta cuenta." (§5.1 explanatory hints).
 - It is in no account picker or filter, because there is no movement of it here to choose or to find. Whether "Registrar pago" may use it is
   not settled here (M7/X-703).

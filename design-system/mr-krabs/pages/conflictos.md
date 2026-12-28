@@ -59,14 +59,14 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
     override of §3's right-aligned amounts), so it is read with its column.
 - **The choices** are `outline` small buttons at the foot of their own column. Under each, a `text-xs text-muted-foreground` line says
   what it does (the button's `aria-describedby`), always in view, never in a tooltip. None is `destructive` in colour, and "Unir" and
-  "Unir las dos" stand in the page, not in a menu or dialog (an override of MASTER §5's rule on destructive actions): going through many has to be quick.
+  "Unir las dos" stand in the page, not in a menu or dialog (an override of MASTER §5's rule on destructive actions, *proposed*): going through many has to be quick.
 - **A choice takes effect at once**, without a second dialog, except "todos" (below). There is no undo *(approved, M7/DEC-714)*: the line beside the button
   says beforehand what will change, and says "No se puede deshacer." where the result can't be put back by hand.
 
 ### The money of one entry (DEC-704 Q5)
 
-- Title: "{descripción} · {fecha}"; with no description, the text the list shows for it (`pages/transactions.md`), else its category. Rows: Monto (with its currency), Cuenta (or Desde and Hacia), Partes (one line per person). Partes shows
-  only when at least one version is shared; the one that isn't reads "Sin compartir". Date, description, note and category are not listed: they merged on their own.
+- Title: "{descripción} · {fecha}"; with no description, the text the list shows for it (`pages/transactions.md`), else its category *(proposed)*. Rows: Monto (with its currency), Cuenta (or Desde and Hacia), Partes (one line per person). Partes shows
+  only when at least one version is shared; the one that isn't reads "Sin compartir" *(proposed)*. Date, description, note and category are not listed: they merged on their own.
 - **The two versions are of different types** (one Mac turned an expense into a transfer) *(proposed)*: Tipo is the first row. Categoría is listed, and
   changes with the choice, only when the two types don't use the same categories (one is a transfer, or an income against an expense or a refund); between an expense and
   a refund it merged on its own, like the description. The rows are both types' together; one a version doesn't have reads "—".
@@ -86,7 +86,7 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 
 - **One card per account**, titled "Posibles duplicados · {cuenta}" with the number of pairs. Its line says that both count until the user
   chooses. A transfer goes under the account it leaves.
-- **One row per pair**, at least 52px (MASTER §4): two versions, each on two lines. The first is who recorded it (member dot and
+- **One row per pair**, at least 52px (MASTER §4): two versions, each on two lines *(who recorded it, "Sin categoría" and the transfer's account are proposed)*. The first is who recorded it (member dot and
   initial, with a visually hidden "de {nombre}", as MASTER §5.1), then "{fecha} · {descripción}". The second is the category, or "Sin categoría", with the
   amount at its right; for a transfer, `ArrowLeftRight` and the account it goes to. Then the two buttons, stacked. On the right version, each value that differs has `EqualNot` before it and is `font-medium`.
   "Compartido" and "Devolución" show as on the list (`pages/transactions.md`); on either side, `EqualNot` before "Compartido" says only that one is shared.
@@ -100,8 +100,8 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
   pairs it can act on, and {n} counts only those *(proposed)*: for "Unir todos…", the pairs this Mac can join; one that can't be joined, or that only the other Mac can join, is left out. Each opens a
   `Dialog` (`sm:max-w-md`) that says how many pairs and what will happen; its footer has "Cancelar" (`outline`, default focus) and the action
   (primary). It sends the pairs that were listed when it opened, no others. When one
-  transaction is in several pairs *(proposed)*, they are joined in the order of the list, and a pair whose transaction an earlier one deleted closes without being
-  counted: not as joined, not as changed.
+  transaction is in several pairs *(proposed)*, "Unir todos…" takes only the first of them in the list, and {n} counts only that one. The others are not sent: they close
+  by themselves if their transaction was deleted (below), else they stay to be chosen one by one.
 - **Going through them by keyboard:** see Keyboard. Enter on "Unir" joins a pair and lands on the next pair's "Unir".
 
 ### Two with the same name (docs/05 rule 8)
@@ -115,8 +115,9 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 - "Unir las dos", at the foot of the left column: everything that uses the right one moves to the left one, and budgets of the same month are added up
   (DEC-707 D7). For a format: the left one stays and the right one is deleted. It says "No se puede deshacer."
 - "Mantener las dos", at the foot of the right column: they stay as they are now, the new name included; the names can be changed in Categorías or in Importar.
-- **Two formats, one "Hogar" and one "Solo en este Mac"** *(proposed)*: not listed. The new name stands, and either can be renamed or deleted in Importar. Joining them
-  would delete a format the other Mac uses, or replace it with one it can't see.
+- **Two formats, one "Hogar" and one "Solo en este Mac"** *(proposed)*: not listed. Joining them
+  would delete a format the other Mac uses, or replace it with one it can't see. The private one is always the one that takes the new name, whatever docs/05 rule 8 says of their ids (a departure
+  from it, for slice 8), so nothing changes on the other Mac. Either can be renamed or deleted in Importar.
 
 ### A category loop (docs/05 rule 9)
 
@@ -129,11 +130,11 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 ### What this Mac can't see or can't choose
 
 - **A conflict is listed only on a Mac that may have everything it shows** *(proposed; narrows the last point of this section)*: both versions, both transactions of
-  a pair, both names. Each is judged by itself, as for sending (ADR-0012), by its own account and shares and by what that account's visibility is now: a version may be
-  shown here when it is shared, or when its account is one this Mac may see. If one of them may not, this Mac has no card, no count, no text and no amount of the conflict, **whichever version is in force**, and the losing
-  version is never sent to it.
-- The conflict then stays on the other Mac, which chooses alone. When neither Mac may have both versions (each one moved the transaction to a private account of
-  their own), nobody is asked and the version in force stands *(proposed)*.
+  a pair, both names. Each is judged by itself, by what the sending rule (ADR-0012, ADR-0016) says of it now: a shared expense and a payment between members may be shown
+  on both Macs; anything else only where every account it uses may be seen whole. This page adds no rule of its own to that. If one of them may not be shown, this Mac has no card, no
+  count, no text and no amount of the conflict, **whichever version is in force**, and the losing version is never sent to it.
+- The conflict then stays on the other Mac, which chooses alone. **When no Mac could both show it and make both of its choices** *(proposed)*, nobody is asked and the
+  version in force stands: for example, each one moved the transaction to a private account of their own. So a card never sends the user to a Mac that has no card.
 - **An account the viewer can't see**, in an entry they may see (shared, or a payment between members), is never named: it reads as MASTER §5.5's hidden account, in both columns and in every card.
 - **A choice only the other Mac can make** (it would change the money of an entry whose account is hidden here, or bring one back: DEC-706
   Q8) has no button. In its place, the line "Solo {nombre} puede elegir esta, en su Mac." The other choice stays. Both Macs list such a
@@ -148,7 +149,7 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 - **Loading:** "Cargando…" with `aria-busy`.
 - **Load error:** `ErrorAlert` + "Reintentar". **Not yet available:** the Hourglass block.
 - **The last one is resolved while the page is open:** the item leaves the sidebar and the page stays, with an `Inbox` block: "No quedan conflictos."
-  and "Lo que elegiste llega al otro Mac la próxima vez que se sincronicen." (only when a choice was made here since the page was opened), and an `outline` small "Ir a Resumen". The page
+  and "Lo que elegiste llega al otro Mac la próxima vez que se sincronicen." (only when a choice was made here since the page was opened, *proposed*), and an `outline` small "Ir a Resumen". The page
   never navigates by itself.
 - **Opened with none** (Back, or a window left open): the same block with "No hay conflictos." and no second sentence.
 - **Choosing:** the pressed button is locked (MASTER §7.3 R4), and so are the other choices of the page (R5): they are one command.
@@ -263,7 +264,7 @@ for the "todos" buttons, the account. "Usar esta: Supermercado Líder · 20 dic"
 - **After a choice** (R6), once the list shows it. In a duplicates card: the same button of the next pair, else of the previous one; a pair without "Unir" is entered at "Mantener los dos". When the card is gone, and in
   every other card: the next card's title (`tabIndex=-1`), else the previous card's, else the page title (R11 d). Landing on a title, not on
   its first button, means a repeated Enter never answers a different question. Unlike a page title, a card title shows the focus ring, so its place is seen.
-- **"Todos" dialogs:** cancelled, back to the button that opened them (R11 b). Done: as when the card is gone; if pairs are left, the first one's "Unir".
+- **"Todos" dialogs:** cancelled, back to the button that opened them (R11 b). If the button is gone by then, or once done with pairs left: the first pair's "Unir", or its "Mantener los dos" when it has none *(proposed)*. Done with none left: as when the card is gone.
 - **"Moverla…":** cancelled, back to it; saved, as any choice.
 - **Resolved elsewhere while it held focus:** the same targets (R11's note on refetches the user did not cause). Focus anywhere else does not move (R10).
 - "Ir a Resumen" lands on Resumen's title (R13).
