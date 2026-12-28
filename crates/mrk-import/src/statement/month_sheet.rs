@@ -24,9 +24,9 @@ pub(super) struct Month<'a> {
     /// Whether its columns are its own, and not taken from the other months.
     pub(super) has_days: bool,
     pub(super) sections: Vec<Section<'a>>,
-    pub(super) numbers_outside: u32,
+    pub(super) numbers_outside: usize,
     /// Lines whose sums are left out.
-    pub(super) sums: u32,
+    pub(super) sums: usize,
 }
 
 /// A heading and the rows under it.
@@ -197,12 +197,11 @@ impl<'a> Table<'a> {
                 }
             }
         }
-        let count = |things| u32::try_from(things).unwrap_or(u32::MAX);
         Month {
             columns,
             has_days: self.has_days,
-            numbers_outside: count(self.numbers_outside),
-            sums: count(reading.sums),
+            numbers_outside: self.numbers_outside,
+            sums: reading.sums,
             sections: reading.finish(),
         }
     }

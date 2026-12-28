@@ -267,8 +267,8 @@ impl Reading {
         let counts = WorkbookCounts {
             headings: count(headings.len()),
             without_days: count(months.iter().filter(|m| !m.has_days).count()),
-            numbers_outside: months.iter().map(|m| m.numbers_outside).sum(),
-            sums: months.iter().map(|m| m.sums).sum(),
+            numbers_outside: count(months.iter().map(|m| m.numbers_outside).sum()),
+            sums: count(months.iter().map(|m| m.sums).sum()),
             ..WorkbookCounts::default()
         };
         Self {

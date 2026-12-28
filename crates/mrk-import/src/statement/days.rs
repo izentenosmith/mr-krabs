@@ -112,8 +112,8 @@ fn number_in(cell: &Cell) -> Option<u32> {
         return Some(date.day());
     }
     let text = cell.text();
-    let mut numbers = text.split(|c: char| !c.is_ascii_digit());
-    let mut numbers = numbers.by_ref().filter(|number| !number.is_empty());
+    let numbers = text.split(|c: char| !c.is_ascii_digit());
+    let mut numbers = numbers.filter(|number| !number.is_empty());
     let number = numbers.next()?.parse().ok()?;
     numbers.next().is_none().then_some(number)
 }
