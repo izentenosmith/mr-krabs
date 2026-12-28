@@ -31,7 +31,7 @@ Resumen                                              ‹ Noviembre 2026 ›
 ```
 
 - **Header row:** MASTER §5.4 with the period stepper (months; default the current month).
-  `view: "combined"` (as budget.md). This page has no primary button (MASTER §5).
+  The page reads the lens (MASTER §5.1). This page has no primary button (MASTER §5).
 - The **shown month** (the stepper's) drives everything: the tiles and "Gastos por grupo" show
   it (`report_spending {from: m, to: m}`); the chart shows the 12 months ending with it
   (`report_cash_flow {from, to}`, the window from the period helper, MASTER §5.4).
@@ -174,7 +174,7 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   whose date has passed but whose window is still open is **due**, not overdue: it is listed with
   its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching
   Recurrentes' overdue rule); name, kind (icon + label: Gasto fijo `Receipt`, Suscripción
-  `RefreshCw`, Ingreso `HandCoins`, Transferencia `ArrowLeftRight` (DEC-108), Tarjeta
+  `RefreshCw`, Ingreso `Banknote` (Design/DEC-1008), Transferencia `ArrowLeftRight` (DEC-108), Tarjeta
   `CreditCard` for a card's next due date with what is left to pay of that statement,
   Cuota `CalendarClock` for an installment due — named "{compra} {k} de {n}"), amount right-aligned `tabular-nums`. Overdue rows: `Clock` + "Atrasado" in `warning`, as
   Recurrentes.
@@ -250,14 +250,14 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 - **Lens (M3):** every card reads the lens (MASTER §5.1) as its report's `view`; a switch follows
   MASTER §5.1 (focus stays on the switcher; each card drops the previous lens's answer, R9).
   Próximos asks `report_upcoming {view}` (C0's `UpcomingQuery.view`, default `combined`) and lists
-  the items whose account is in the lens (DEC-202 Q7). *(proposed, DEC-203)*
+  the items whose account is in the lens (DEC-202 Q7). *(approved, M3/DEC-219)*
 - **Member filter on spending** (DEC-201 Q6): with two members, the spending card's header gains a
   native `<select>` "Miembro" ("Todos" and each member; en "Member", "Everyone") sending
   `report_spending {memberId}` (C0's `SpendingQuery.memberId`: entries attributed to that member,
   as K1 defines it). It is the card's own input: changing it keeps focus on the select and the
   plot keeps its data with `aria-busy` until the answer (R9 b); an answer for a previous member is
-  dropped. Not URL state. *(proposed, DEC-203)*
-- **Member filter: details** (X-203; builder U2) *(proposed, DEC-203)*:
+  dropped. Not URL state. *(approved, M3/DEC-219)*
+- **Member filter: details** (X-203; builder U2) *(approved, M3/DEC-219)*:
   - The spending card is "Gastos por grupo". The select sits at the end of the card's header row,
     after the title, `h-8`, named by a visually hidden `<label>` "Miembro"; its options come from
     `app_bootstrap`'s `members` (no dot: a native `<option>` has no colour), "Todos" first and
@@ -273,7 +273,7 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
     `memberId`.
   - The tiles and the cash-flow chart are never filtered by member: only this card reads
     `memberId`.
-- **Copy (M3)** *(proposed, DEC-203)*:
+- **Copy (M3)** *(approved, M3/DEC-219)*:
 
 | Key | es-CL | en |
 |---|---|---|
@@ -282,12 +282,12 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 | caption by member | Gastos por grupo de {miembro}, {mes} | Spending by group for {member}, {month} |
 | empty by member | No hay gastos atribuidos a {miembro} en este período. | No spending attributed to {member} in this period. |
 
-- **Focus (M3):** *(proposed, DEC-203)* a switch from the switcher keeps focus there. Each card
+- **Focus (M3):** *(approved, M3/DEC-219)* a switch from the switcher keeps focus there. Each card
   swaps only its body to "Cargando…"; its header (title, and on spending the member select)
   stays. A ⌘1–3 press from a card's body follows MASTER §5.1 (focus moves to the page title); from
   a header control it does not move focus. The member select keeps focus on change.
-- **Scrolling (M3):** *(proposed, DEC-203)* a lens switch keeps the window's scroll position (R1), clamped.
-- **Late results (M3):** *(proposed, DEC-203)* each card drops an answer for a previous lens or member (R9); the
+- **Scrolling (M3):** *(approved, M3/DEC-219)* a lens switch keeps the window's scroll position (R1), clamped.
+- **Late results (M3):** *(approved, M3/DEC-219)* each card drops an answer for a previous lens or member (R9); the
   member select's answer keeps the plot with `aria-busy` (R9 b).
-- **Accessibility (axe, M3):** *(proposed, DEC-203)* the dashboard's Vitest tests include an axe check with two
+- **Accessibility (axe, M3):** *(approved, M3/DEC-219)* the dashboard's Vitest tests include an axe check with two
   members and the member select shown (M9/DEC-903 Q8).

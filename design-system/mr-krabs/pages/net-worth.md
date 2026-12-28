@@ -29,7 +29,7 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 - **Header row** (MASTER §5.4) with the period stepper (months; the shared shown month, default
   the current month). No primary button.
 - **Lens (M3):** the page reads the lens (MASTER §5.1) as `report_net_worth {view}`
-  *(proposed, DEC-203)*: net worth counts the accounts in view at full balance (DEC-202 Q7) —
+  *(approved, M3/DEC-219)*: net worth counts the accounts in view at full balance (DEC-202 Q7) —
   Mío: my personal accounts, my "Por cobrar" included; Hogar: household accounts; Todo: every
   account, both members' "Por cobrar" included. What one member owes the other is not net worth
   in any lens: it lives on Liquidar cuentas (`pages/settle-up.md`). A lens switch follows MASTER

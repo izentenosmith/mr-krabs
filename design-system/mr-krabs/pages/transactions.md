@@ -4,7 +4,7 @@
 > approved (DEC-55). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
 > approved (M4/DEC-115; DEC-104 Q11); their single builder is U1
 > `feat/ui-cards-dialog` (DEC-105).
-> The M3 section (split editor, attribution, members) is *(proposed, DEC-203)*; its builder is
+> The M3 section (split editor, attribution, members) is *(approved, M3/DEC-219)*; its builder is
 > U2 `feat/ui-split-editor` (DEC-204).
 > The M9 section ("Exportar CSV…") is approved (M9/DEC-913); its builder is E1
 > `feat/csv-export`.
@@ -129,7 +129,8 @@ Total $627.000 · Intereses $27.000
     choice, including choosing the value already shown); a choice of the user's is never
     overwritten. *(approved, M4/DEC-115)*
   - **Fecha de compra**, **Descripción**, **Nota** as M1.
-  - **Preview** (below the fields): a bordered region titled "Cuotas" listing
+  - **Preview** (below the fields): a bordered region with the visible title "Cuotas"
+    *(approved, Design/DEC-1011)* listing
     `installment_plan_preview`'s rows — number, due month (`usePeriodNames().shortWithYear`),
     amount `display` — then one `text-sm` line "Total {total} · Intereses {interés}" from the
     same DTO's `display` strings (no arithmetic in TS, CLAUDE.md rule 5). The first due month
@@ -280,7 +281,7 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 # M3: split editor, attribution and members
 
-*(proposed, DEC-203)* — ruled by DEC-200 Q2/Q3 (what can be shared, how a split is entered and
+*(approved, M3/DEC-219)* — ruled by DEC-200 Q2/Q3 (what can be shared, how a split is entered and
 stored), DEC-201 Q5/Q6 (external participants, attribution), DEC-203 Q10/Q11 (screens, failure
 modes). Data (C0's names): `tx_create` / `tx_update` with `CategoryTxInput.split?`
 (`SplitInput {mode, parts[{memberId? | participantId? | newParticipantName?, value?}]}`) and
@@ -323,9 +324,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   account (DEC-200 Q2: only entries paid from a personal account can be shared). Ingreso,
   Transferencia and Cambio de moneda never show it (DEC-203 Q11.2). **En cuotas** shows it too,
   after the cuotas fields, and sends `split` on the installment purchase (DEC-202 Q7: my share is
-  scaled after budget mode spreads the purchase) *(proposed, DEC-203)* — C0b's
-  `InstallmentPurchaseInput.split` (Q-m3-design-system-4 → A); until C0b merges, U2 builds it on
-  Gasto only and En cuotas shows no Compartir. On En cuotas, Compartir follows the cuotas fields
+  scaled after budget mode spreads the purchase) *(approved, M3/DEC-219)*. On En cuotas, Compartir follows the cuotas fields
   in tab order; the shares sum to price plus interest (the card leg, C0b), so the split preview
   is asked only after `installment_plan_preview` answers, with its `total` as the amount (the
   text Rust returned, sent back as typed: no TS arithmetic). The split preview is asked again
@@ -333,7 +332,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   the first due month changed). While the installment preview has no answer or answers an error
   or `NOT_IMPLEMENTED`, the split preview is not asked and the Partes region shows, in place of
   the remainder line, "Corrige las cuotas para repartirlas."; installments are create-only
-  (M4/DEC-109), so the Edit bullet below does not apply to them *(proposed, DEC-203)*.
+  (M4/DEC-109), so the Edit bullet below does not apply to them *(approved, M3/DEC-219)*.
 - **Pagó** (payer, derived, never chosen — DEC-200 Q3): `text-xs` member dot + "Pagó {nombre}"
   after the Cuenta field, from the account's owner (`AccountDto.ownerMemberId` → `members`).
   Shown with two members on every Gasto from a personal account, shared or not. With one member
@@ -341,11 +340,11 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 - **Compartir:** a `Switch` labelled "Compartir", below Descripción,
   shown on every Gasto from a personal account, with one member or two (a friend can share an expense with a one-member
   household, DEC-203 Q10). Off by default on a new entry. 
-  With one member, turning it on shows my row and "Agregar a alguien", so the first participant can be added *(proposed, DEC-203)*.
+  With one member, turning it on shows my row and "Agregar a alguien", so the first participant can be added *(approved, M3/DEC-219)*.
   Guardar with Compartir on and no row but mine sends the split; Rust's `VALIDATION` on `shares`
   (a split needs a second person — a requirement on K1 if S1 does not already refuse it) shows
-  as the form-level message "Agrega a alguien para compartir o apaga Compartir." *(proposed,
-  DEC-203; Q-5 e: Rust VALIDATION)*.
+  as the form-level message "Agrega a alguien para compartir o apaga Compartir." *(approved,
+  M3/DEC-219; Q-5 e: Rust VALIDATION)*.
 - **Partes** region (only while Compartir is on), a bordered group labelled "Partes":
   - **Mode** — a segmented `ToggleGroup` "Partes iguales | Porcentaje | Montos fijos"
     (`equal`, `percent`, `fixed`), default Partes iguales.
@@ -364,7 +363,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     every participant row, "—" for an unchecked member. Checked member rows and every participant
     row are sent, without `value` (C0: omitted for `equal`); an unchecked member row is not sent
     (a member may take no part, DEC-203 Q11.5). Nothing about the rows is checked in TS (Q-5 e)
-    *(proposed, DEC-203)*.
+    *(approved, M3/DEC-219)*.
   - **Porcentaje:** each row has a text input (`inputMode="decimal"`, width 5rem, suffix "%",
     es-CL text as typed: "33,33") and shows Rust's amount beside it. An empty input is sent as
     no value (0 %).
@@ -402,8 +401,9 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 - Before the first answer, or with Monto empty, the amount column shows "—" and the remainder
   line reads "Completa el monto para repartirlo."
 - `VALIDATION` on the preview (a value Rust cannot parse): the row Rust names shows its message
-  under the input (MASTER §7.1); the remainder line keeps the last valid answer with
-  `aria-busy`. `NOT_IMPLEMENTED`: the remainder line reads "Vista previa aún no disponible."
+  under the input (MASTER §7.1); every part's amount shows "—" and the remainder line reads
+  "Revisa las partes." No earlier answer stays on screen *(approved, Design/DEC-1009, replacing
+  M3/DEC-219's line)*. `NOT_IMPLEMENTED`: the remainder line reads "Vista previa aún no disponible."
   (Hourglass); other errors: "No se pudo calcular el reparto." (`CircleAlert`,
   `muted-foreground`). None of these blocks Guardar: Rust validates again on save.
 - It is information: Guardar never waits for it, and Rust recomputes the split on save.
@@ -415,26 +415,25 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   `text-xs text-muted-foreground` line reads "Los gastos de una cuenta del hogar ya son del
   hogar; no se comparten." "Pagó" and the "(pagó)" marker hide (a household account has no
   owner), no preview is asked, the remainder line is hidden and every row's amount column shows
-  "—" (the sentence shows once, under Cuenta) *(proposed, DEC-203)*. Guardar sends
+  "—" (the sentence shows once, under Cuenta) *(approved, M3/DEC-219)*. Guardar sends
   the split as shown, and Rust's `VALIDATION` on `shares`
   (DEC-203 Q11.2) shows under Cuenta; the user turns Compartir off or picks a personal account.
-  A split is never dropped silently *(proposed, DEC-203)*. With Compartir off, the switch hides
+  A split is never dropped silently *(approved, M3/DEC-219)*. With Compartir off, the switch hides
   on a household account.
 - **Account changes to another personal account:** "Pagó" follows the new owner and the preview
   is asked again; the payer row moves first. Editing a shared entry onto the other member's
   account is allowed: Rust recomputes the payer and moves any friend's part to the new owner's
   "Por cobrar" (DEC-210). It is `CONFLICT` only when a friend's share is already reimbursed:
   the form-level message "No se puede cambiar de dueño: ya hay un reembolso de una de sus
-  partes." and focus goes to Cuenta *(proposed, DEC-203; DEC-210)*.
+  partes." and focus goes to Cuenta *(approved, M3/DEC-219; DEC-210)*.
 - **Type changes to Ingreso** while Compartir is on: the switch and region stay and Guardar sends
   the split (`CategoryTxInput.split`); Rust's `VALIDATION` (sharing an income, DEC-203 Q11.2)
-  shows under the type group. **To Transferencia, Cambio de moneda or, until C0 carries the
-  split, En cuotas** while Compartir is on: their inputs have no `split` (a transfer cannot be
+  shows under the type group. **To Transferencia or Cambio de moneda** while Compartir is on: their inputs have no `split` (a transfer cannot be
   shared), so Guardar is the
   form's shape check of the contract (no request): under the type group "Solo los gastos se
   comparten; apaga Compartir para guardar." and focus goes to the type group (Tipo). Once
   Compartir was on, the switch stays rendered on those types until the type changes back or the
-  dialog closes, so turning it off never removes the focused control *(proposed, DEC-203)*.
+  dialog closes, so turning it off never removes the focused control *(approved, M3/DEC-219)*.
   With Compartir off from the start the switch does not show on those types.
 - **Amount edit** (the amount changes on a new entry or an edit, DEC-203 Q11.2): Partes iguales and Porcentaje are
   recomputed by Rust over the new total; Montos fijos keep their typed values and the remainder
@@ -452,17 +451,15 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   Montos fijos (empty or 0) is Rust's `VALIDATION` on that row — "Quita a esta persona o
   asígnale un monto." under the row. In Partes iguales a participant row always takes an
   equal piece (it has no "Participa" checkbox; its `X` takes the person out), so it has no zero
-  case; no split rule is checked in TS (Q-5 e). A member row may be 0 *(proposed, DEC-203)*.
+  case; no split rule is checked in TS (Q-5 e). A member row may be 0 *(approved, M3/DEC-219)*.
 - **Reimbursed external share** (DEC-203 Q11.3): deleting the entry is Rust's `CONFLICT`:
   `toast.error` "No se puede eliminar: ya hay un reembolso de una de sus partes. Elimina primero
   el reembolso." and the row stays. The delete of an entry with shares is not optimistic: its
-  undo toast shows only after `tx_delete` succeeds *(proposed, DEC-203)*. From the dialog,
+  undo toast shows only after `tx_delete` succeeds *(approved, M3/DEC-219)*. From the dialog,
   Eliminar keeps the dialog open, `aria-busy`, until the answer: success closes it (R6); the
-  `CONFLICT` shows as the form-level message and focus stays on Eliminar. From a row's menu, the
-  row is `aria-busy` and its menu button `aria-disabled` until the answer (R5); the `CONFLICT`
-  toast leaves focus on that row's menu button (the row stays). The M4 read-only summary of a
+  `CONFLICT` shows as the form-level message and focus stays on Eliminar. The M4 read-only summary of a
   shared installment purchase deletes the same way, overriding its optimistic delete for
-  entries with shares (override of M4/DEC-109's undo-first delete) *(proposed, DEC-203)*. Editing such an entry: whatever Rust answers (`VALIDATION` or
+  entries with shares (override of M4/DEC-109's undo-first delete) *(approved, M3/DEC-219)*. Editing such an entry: whatever Rust answers (`VALIDATION` or
   `CONFLICT` on `shares`) shows as the form-level message; the dialog does not pre-check.
 - **Unknown member** in a part (a member removed by sync — not possible in M3) is Rust's
   `VALIDATION`, shown as the form-level message.
@@ -476,7 +473,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   - **Shared** (`isShared`): after the description a `text-xs text-muted-foreground` Lucide
     `Users` (12px) + "Compartido", and the payer's mark (`payerMemberId`) before it: the member dot
     and the initial, as the sidebar's owner mark (MASTER §5.1), with a visually hidden "Pagó
-    {nombre}" in place of "de {nombre}" (DEC-214) *(proposed, DEC-203)*. The amount is the entry's full amount in every lens.
+    {nombre}" in place of "de {nombre}" (DEC-214) *(approved, M3/DEC-219)*. The amount is the entry's full amount in every lens.
     In Mío a shared row adds, under the amount, `text-xs text-muted-foreground` "mi parte {monto}"
     with my share's `display` as Rust computes it for `tx_list {view: "personal"}` (DEC-200 Q2);
     list rows never compute a share *(approved, DEC-207)* — the row field is a requirement on C0
@@ -501,12 +498,12 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   `aria-busy` until `tx_get` answers. Focus moves once on arrival, to that title
   (`tabIndex=-1`) — override of MASTER §7.3 R13 (the dialog, not the page, is what the link
   opens) and of the M4 summary's "focus starts on Cerrar" (focus is already in the dialog) — and
-  does not move when the body renders *(proposed, DEC-203)*. A `tx_get` answer that arrives after the user has opened another dialog or left the page is
+  does not move when the body renders *(approved, M3/DEC-219)*. A `tx_get` answer that arrives after the user has opened another dialog or left the page is
   dropped (R9). Saving follows the dialog's rule (R6, M4/DEC-112: the saved row by id); closing
   or cancelling removes the param, replacing history (R12), and focus goes to the page's
   primary "Nuevo" (R11 c: the opener, a link on another page, is gone). An unknown id
   (`NOT_FOUND`) closes the dialog, removes the param (R12), shows `toast.error` "No se encontró
-  el movimiento." and sends focus to "Nuevo" *(proposed, DEC-203)*.
+  el movimiento." and sends focus to "Nuevo" *(approved, M3/DEC-219)*.
 - **Attribution in the dialog:** "Atribuir a" (Layout above) labels an unshared expense with a
   member; it never changes views, budgets or settle-up (DEC-201 Q6). An attributed row shows it
   as below.
@@ -518,7 +515,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   works inside every lens.
 - **Lens (M3):** the list reads the lens (MASTER §5.1) as `tx_list {view}`: Mío lists entries on
   my personal accounts and every shared entry of the household, each with "mi parte" ($0 when I
-  have no share, whatever the split mode) (DEC-200 Q2, DEC-207) *(proposed, DEC-203)*; Hogar, household accounts and
+  have no share, whatever the split mode) (DEC-200 Q2, DEC-207) *(approved, M3/DEC-219)*; Hogar, household accounts and
   shared entries from personal accounts; Todo, everything (DEC-200 Q2). The lens is not shown in
   the filter line.
 
@@ -528,16 +525,16 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   filter are not rendered until it answers; nothing reflows under the user's focus (they sit
   below the focused field or in the header). Guardar is `aria-disabled` while `app_bootstrap`
   is pending on a Gasto or En cuotas, so an edit never resends without its split
-  *(proposed, DEC-203)*. If `app_bootstrap` fails, Guardar stays `aria-disabled` on every Gasto
+  *(approved, M3/DEC-219)*. If `app_bootstrap` fails, Guardar stays `aria-disabled` on every Gasto
   and En cuotas except a **new** Gasto from a household account: an edit's `tx_update` replaces
   split and attribution, so saving without the fields would clear what is stored, and a new
   personal Gasto could be shared — and the dialog shows the form-level `ErrorAlert` "No se pudieron cargar los miembros." with an
   outline "Reintentar"; when the retry answers, focus stays where it is (on Reintentar, which
-  then unmounts → Guardar, R11 a) *(proposed, DEC-203)*.
+  then unmounts → Guardar, R11 a) *(approved, M3/DEC-219)*.
 - Partes region states: see "the preview" above. Saving: as the M1 dialog (R4).
 - `participant_list` failing: the combobox offers no suggestions and still accepts a new name.
-- Member filter on a page with no matching entries: the list's empty state "No hay movimientos
-  con este filtro." with "Quitar filtro".
+- A category, period or member filter with no matching entries: the list's empty state "No hay
+  movimientos con este filtro." with "Quitar filtro" *(approved, Design/DEC-1011)*.
 
 ## Copy (es-CL / en)
 
@@ -639,7 +636,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
   `aria-busy` until the current one arrives, so the amounts do not flash while typing.
   On En cuotas the answer is also keyed on the installment preview's `total` it was asked with:
   an answer for a previous total (Precio, Cuotas or Valor cuota changed since) is dropped
-  *(proposed, DEC-203)*.
+  *(approved, M3/DEC-219)*.
 - **Members or participants change while the dialog is open** (sync, another window): the rows
   already on screen stay as they are and are sent; Rust answers `VALIDATION` if one is no longer
   valid (shown on that row).
@@ -688,9 +685,9 @@ The rows the list shows, **all** of them, not only the pages already loaded (M9/
 | State | Looks | Does |
 |---|---|---|
 | Ready | as above | opens the native save dialog |
-| List loading, not available (`NOT_IMPLEMENTED`), failed with no rows, or empty ("Aún no hay transacciones", or M3's "No hay movimientos con este filtro.") | same button, `aria-disabled` (never native `disabled`, which drops focus; §5.4, R4), styled as the existing `LockedButton` (`aria-disabled:opacity-50`) | a click does nothing |
+| List loading, not available (`NOT_IMPLEMENTED`), failed with no rows, or empty ("Aún no hay transacciones", or, with a filter, "No hay movimientos con este filtro.") | same button, `aria-disabled` (never native `disabled`, which drops focus; §5.4, R4), styled as the existing `LockedButton` (`aria-disabled:opacity-50`) | a click does nothing |
 | Exporting (after a path was picked) | label "Exportando…", icon unchanged (no spinner: the kit has none in buttons and MASTER adds none); `aria-disabled` + `aria-busy`; it keeps focus (R4) | further clicks do nothing (R5: one export at a time); the rest of the page stays usable |
-| Done | back to Ready | `toast.success` "Se exportaron {n} transacciones a {archivo}." Only the file name (last path segment), never the folder; `n` is Rust's `rows`, with a plural form for 1 |
+| Done | back to Ready | a plain toast (MASTER §7.2) "Se exportaron {n} transacciones a {archivo}." Only the file name (last path segment), never the folder; `n` is Rust's `rows`, with a plural form for 1 |
 | Error | back to Ready | `toast.error` with the per-code copy (MASTER §7.2, action outside a form): `VALIDATION` on `path` → "No se pudo guardar el archivo. Elige otra carpeta o nombre."; any other code → the generic error copy |
 
 - A cancelled save dialog does nothing: no toast, and focus stays on the button.
