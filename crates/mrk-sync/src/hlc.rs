@@ -13,7 +13,7 @@ pub const MAX_DRIFT_MS: u64 = 24 * 60 * 60 * 1000;
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
 )]
-#[serde(transparent)]
+#[serde(into = "u64", try_from = "u64")]
 pub struct Hlc(u64);
 
 impl Hlc {
@@ -41,6 +41,20 @@ impl Hlc {
         }
         let next = self.0.checked_add(1).ok_or(HlcError::CounterOverflow)?;
         Ok(Self(next))
+    }
+}
+
+impl From<Hlc> for u64 {
+    fn from(hlc: Hlc) -> Self {
+        hlc.0
+    }
+}
+
+/// Reads a stamp another Mac sent: only what SQLite can hold.
+impl TryFrom<u64> for Hlc {
+    type Error = std::num::TryFromIntError;
+    fn try_from(raw: u64) -> Result<Self, Self::Error> {
+        i64::try_from(raw).map(|_| Self(raw))
     }
 }
 

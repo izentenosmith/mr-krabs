@@ -1,11 +1,13 @@
 //! What two Macs send each other, as JSON: whole numbers and text only, in a fixed order, so the
 //! same content always gives the same bytes. The bytes hold private data: never log them.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashSet};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{Position, Stamp, SyncError};
+use crate::{Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, Position, Stamp, SyncError};
 
 /// Grows when these shapes change without a migration.
 pub const FORMAT: u32 = 1;
@@ -73,21 +75,79 @@ pub struct Payload {
 
 impl State {
     pub fn encode(&self) -> Result<Vec<u8>, SyncError> {
-        serde_json::to_vec(self).map_err(|_| SyncError::Storage)
+        encode(self, MAX_HELLO_BYTES)
     }
     /// Reads the other Mac's state; `schema` is this Mac's.
-    pub fn decode(bytes: &[u8], _schema: u32) -> Result<Self, SyncError> {
-        serde_json::from_slice(bytes).map_err(|_| SyncError::Malformed)
+    pub fn decode(bytes: &[u8], schema: u32) -> Result<Self, SyncError> {
+        decode(bytes, schema, MAX_HELLO_BYTES)
     }
 }
 
 impl Payload {
     pub fn encode(&self) -> Result<Vec<u8>, SyncError> {
-        serde_json::to_vec(self).map_err(|_| SyncError::Storage)
+        encode(self, MAX_BATCH_BYTES)
     }
+
     /// Reads the other Mac's batch; `schema` is this Mac's.
-    pub fn decode(bytes: &[u8], _schema: u32) -> Result<Self, SyncError> {
-        serde_json::from_slice(bytes).map_err(|_| SyncError::Malformed)
+    pub fn decode(bytes: &[u8], schema: u32) -> Result<Self, SyncError> {
+        let payload: Self = decode(bytes, schema, MAX_BATCH_BYTES)?;
+        if payload.is_consistent() {
+            Ok(payload)
+        } else {
+            Err(SyncError::Malformed)
+        }
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.catalogue
+            .iter()
+            .chain(self.groups.iter().flat_map(|g| &g.rows))
+    }
+
+    /// No more rows than the cap, none twice, and no claim of a change that isn't here.
+    fn is_consistent(&self) -> bool {
+        let mut ids = HashSet::new();
+        let carried: HashSet<(&str, Hlc)> = self
+            .rows()
+            .flat_map(Row::stamps)
+            .map(|s| (s.device.as_str(), s.hlc))
+            .collect();
+        self.rows().count() <= MAX_BATCH_ROWS
+            && self.rows().all(|r| ids.insert((&r.table, &r.id)))
+            && self.to.iter().all(|claim| carried.contains(&claim))
+    }
+}
+
+impl Row {
+    pub fn stamps(&self) -> impl Iterator<Item = &Stamp> {
+        self.fields.values().filter_map(|f| f.stamp.as_ref())
+    }
+}
+
+fn encode(content: &impl Serialize, cap: usize) -> Result<Vec<u8>, SyncError> {
+    let bytes = serde_json::to_vec(content).map_err(|_| SyncError::Storage)?;
+    if bytes.len() > cap {
+        return Err(SyncError::Storage);
+    }
+    Ok(bytes)
+}
+
+/// Compares the versions first: the rest of another version may have another shape.
+fn decode<T: DeserializeOwned>(bytes: &[u8], schema: u32, cap: usize) -> Result<T, SyncError> {
+    #[derive(Deserialize)]
+    struct Version {
+        format: u32,
+        schema: u32,
+    }
+    if bytes.len() > cap {
+        return Err(SyncError::Malformed);
+    }
+    let theirs: Version = serde_json::from_slice(bytes).map_err(|_| SyncError::Malformed)?;
+    match (theirs.format, theirs.schema).cmp(&(FORMAT, schema)) {
+        Ordering::Equal => serde_json::from_slice(bytes).map_err(|_| SyncError::Malformed),
+        order => Err(SyncError::UpdateNeeded {
+            this_mac: order.is_gt(),
+        }),
     }
 }
 
@@ -105,7 +165,7 @@ impl<'de> Deserialize<'de> for Field {
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Shape {
-            Changed(Value, crate::Hlc, String),
+            Changed(Value, Hlc, String),
             NeverChanged((Value,)),
         }
         Ok(match Shape::deserialize(d)? {
@@ -123,7 +183,6 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::Hlc;
 
     const SCHEMA: u32 = 10;
 
@@ -177,5 +236,114 @@ mod tests {
             String::from_utf8(bytes).unwrap(),
             r#"{"format":1,"schema":10,"household":"h1","from":{"a":5},"to":{"a":7},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
         );
+    }
+
+    fn state() -> State {
+        State {
+            format: FORMAT,
+            schema: SCHEMA,
+            household: None,
+            position: position("a", 5),
+        }
+    }
+
+    /// Also when the rest can't be read by this version.
+    #[test]
+    fn another_version_says_which_mac_to_update_before_anything_else() {
+        for (format, schema, this_mac) in [
+            (FORMAT, SCHEMA + 1, true),
+            (FORMAT, SCHEMA - 1, false),
+            (FORMAT + 1, SCHEMA, true),
+            (FORMAT + 1, SCHEMA - 1, true),
+            (FORMAT - 1, SCHEMA + 1, false),
+        ] {
+            let bytes = format!(r#"{{"format":{format},"schema":{schema},"unknown":[1.5]}}"#);
+            let refused = SyncError::UpdateNeeded { this_mac };
+            assert_eq!(
+                State::decode(bytes.as_bytes(), SCHEMA),
+                Err(refused.clone())
+            );
+            assert_eq!(Payload::decode(bytes.as_bytes(), SCHEMA), Err(refused));
+        }
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_whole_batch_are_malformed() {
+        let good = String::from_utf8(payload().encode().unwrap()).unwrap();
+        for (from, to) in [
+            ("-1000", "-1000.0"),
+            ("-1000", "true"),
+            ("-1000", "[1]"),
+            ("-1000", "9223372036854775808"),
+            ("[null]", "[]"),
+            ("[null]", "[null,7]"),
+            ("[null]", "[null,7,\"a\",1]"),
+            // A stamp SQLite can't hold, and one before all stamps.
+            ("[-1000,7,", "[-1000,9223372036854775808,"),
+            ("[-1000,7,", "[-1000,-7,"),
+            ("\"catalogue\":[],", ""),
+            ("\"catalogue\":[],", "\"catalogue\":[],\"extra\":1,"),
+            ("\"id\":\"p1\",", "\"id\":\"p1\",\"extra\":1,"),
+            ("}]}]}", "}]}]}x"),
+        ] {
+            assert!(good.contains(from), "{from}");
+            let wrong = good.replace(from, to);
+            let read = Payload::decode(wrong.as_bytes(), SCHEMA);
+            assert_eq!(read, Err(SyncError::Malformed), "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn a_batch_may_not_claim_a_change_it_does_not_carry_nor_a_row_twice() {
+        let mut claims_more = payload();
+        claims_more.to.raise("a", Hlc::from_u64(8));
+        let mut twice = payload();
+        twice.groups.push(twice.groups[0].clone());
+        let mut in_both = payload();
+        in_both.catalogue = in_both.groups[0].rows.clone();
+        for wrong in [claims_more, twice, in_both] {
+            let bytes = wrong.encode().unwrap();
+            assert_eq!(Payload::decode(&bytes, SCHEMA), Err(SyncError::Malformed));
+        }
+    }
+
+    #[test]
+    fn a_batch_at_the_caps_is_read_and_one_past_them_is_not() {
+        let mut row_by_row = payload();
+        let row = row_by_row.groups[0].rows[0].clone();
+        let with_rows = |p: &mut Payload, n: usize| {
+            p.groups[0].rows = (0..n)
+                .map(|i| Row {
+                    id: format!("p{i}"),
+                    ..row.clone()
+                })
+                .collect();
+            p.encode().unwrap()
+        };
+        let bytes = with_rows(&mut row_by_row, MAX_BATCH_ROWS);
+        assert!(Payload::decode(&bytes, SCHEMA).is_ok());
+        let bytes = with_rows(&mut row_by_row, MAX_BATCH_ROWS + 1);
+        assert_eq!(Payload::decode(&bytes, SCHEMA), Err(SyncError::Malformed));
+
+        let padded = |mut bytes: Vec<u8>, size: usize| {
+            bytes.resize(size, b' ');
+            bytes
+        };
+        let batch = |size| Payload::decode(&padded(payload().encode().unwrap(), size), SCHEMA);
+        assert_eq!(batch(MAX_BATCH_BYTES), Ok(payload()));
+        assert_eq!(batch(MAX_BATCH_BYTES + 1), Err(SyncError::Malformed));
+        let hello = |size| State::decode(&padded(state().encode().unwrap(), size), SCHEMA);
+        assert_eq!(hello(MAX_HELLO_BYTES), Ok(state()));
+        assert_eq!(hello(MAX_HELLO_BYTES + 1), Err(SyncError::Malformed));
+    }
+
+    #[test]
+    fn a_state_over_its_cap_is_not_sent() {
+        let mut wide = state();
+        for i in 0..2_000 {
+            wide.position
+                .raise(&format!("0190d000-0000-7000-8000-{i:012}"), Hlc::new(1, 0));
+        }
+        assert_eq!(wide.encode(), Err(SyncError::Storage));
     }
 }
