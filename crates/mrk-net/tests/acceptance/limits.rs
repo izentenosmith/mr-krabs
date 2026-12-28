@@ -71,6 +71,18 @@ fn ac16_handshakes_in_progress_are_capped_by_address_and_in_all() {
 }
 
 #[test]
+fn an_address_with_every_place_taken_leaves_room_for_another() {
+    let anywhere = "[::]:0".parse().unwrap();
+    let listener = Listener::start(anywhere, &key(1), trusts(&key(2)), Limits::default()).unwrap();
+    let port = listener.local_address().port();
+    let one = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let _waiting = [Raw::connect(one), Raw::connect(one)];
+    assert!(Raw::connect(one).is_cut_after(0));
+    let other = format!("[::1]:{port}").parse().unwrap();
+    assert!(dial(other, Limits::default()).is_ok());
+}
+
+#[test]
 fn ac17_a_flood_of_strangers_neither_stops_a_session_nor_leaves_anything_behind() {
     let (listener, accepted, dialled) = pair(quick());
     let address = listener.local_address();
