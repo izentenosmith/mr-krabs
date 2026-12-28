@@ -619,3 +619,13 @@ describe("C2–C9: what the first tests left out", () => {
     expect(cut).toHaveClass("truncate");
   });
 });
+
+it("C4: Enter on «Regla» is the link's own", async () => {
+  load([row(9, "CINE", { categorySource: "rule", ruleId: "r-1" })]);
+  await openTable();
+  const link = within(await rowOf("CINE")).getByRole("link");
+  act(() => link.focus());
+  // Not cancelled, the browser follows the link.
+  expect(fireEvent.keyDown(link, { key: "Enter" })).toBe(true);
+  expect(fireEvent.keyDown(link, { key: "Enter", metaKey: true })).toBe(false);
+});

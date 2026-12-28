@@ -29,6 +29,8 @@ const CATEGORY = 3;
 const MENU = 6;
 const focusable = (...cols: number[]) => Array.from({ length: MENU + 1 }, (_, i) => cols.includes(i));
 const HEADER_CELLS = focusable(CHECK);
+/** Keys a link handles itself. */
+const LINK_KEYS = ["Enter"] as const;
 /** One not loaded has them all, so a key can go to it. */
 const WAITING_CELLS = focusable(CHECK, MENU);
 
@@ -372,7 +374,7 @@ function ReviewRow({
                   <Link
                     to="/rules"
                     search={{ rule: row.ruleId }}
-                    {...kb.cellProps(row.id, CATEGORY)}
+                    {...kb.cellProps(row.id, CATEGORY, { widgetKeys: LINK_KEYS })}
                     aria-label={t("import.review.ruleOf", { name })}
                     className="focus-visible:ring-ring/50 rounded-sm underline outline-none focus-visible:ring-[3px]"
                   >
