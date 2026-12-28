@@ -5,8 +5,8 @@
 
 Overrides and extends [MASTER.md](../MASTER.md) for household settings (DEC-104 Q11, DEC-100 Q2,
 ADR-0013). Data: `settings_get` → `SettingsDto` (`budgetMode` and the household's base currency),
-`settings_update` (C0's patch shape). The page has three cards: Presupuesto, Hogar (its members in
-"M3: Hogar — miembros") and Respaldo ("M9: Respaldo"). Later settings add sections, not pages.
+`settings_update` (C0's patch shape). The page has four cards: Presupuesto, Hogar (its members in
+"M3: Hogar — miembros"), Otro Mac ("M8: Otro Mac", proposed) and Respaldo ("M9: Respaldo"). Later settings add sections, not pages.
 
 ## Layout
 
@@ -24,6 +24,9 @@ Ajustes
 ┌ Hogar ─────────────────────────────────────────────────────────────────┐
 │ Moneda base   CLP — peso chileno                                       │
 │ (members, below)                                                       │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Otro Mac ──────────────────────────────────────────────────────────────┐
+│ (below)                                                                │
 └────────────────────────────────────────────────────────────────────────┘
 ┌ Respaldo ──────────────────────────────────────────────────────────────┐
 │ (below)                                                                │
@@ -89,7 +92,7 @@ Ajustes
 
 ## Scrolling
 
-- Window scroll (R1). Three short cards: nothing scrolls inside.
+- Window scroll (R1). Four short cards: nothing scrolls inside.
 
 ## Late results
 
@@ -349,3 +352,127 @@ check #2).
 ## Scrolling
 
 Window scroll (R1). Both dialogs fit at 1024×700 without scrolling inside.
+
+# M8: Otro Mac
+
+*(proposal, waiting for the owner; the plan is M8/DEC-819)* — ruled by M8/DEC-807 (unpairing only cuts access), DEC-809 (sync only while the app is open), DEC-810 (the paired
+Mac always shows, a second one is refused, no extra password), DEC-813 (it is the partner's) and M7/DEC-706 Q9 (a restored Mac is paired again).
+Builder: U1 `feat/ui-sync`; data from C1 and N4. A card between Hogar and Respaldo. Lens-independent (M3). Pairing itself is `pages/vincular.md`; the states
+and the problems, with their icons and texts, are MASTER §5.6's.
+
+## Layout
+
+```
+┌ Otro Mac ──────────────────────────────────────────────────────────────┐   not paired
+│ Vincula el Mac de tu pareja para que los dos vean lo mismo. Se         │
+│ sincronizan por tu red, sin internet, mientras Mr Krabs está abierto   │
+│ en los dos.                                                            │
+│ [Vincular otro Mac…]  [Escribir un código…]                            │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Otro Mac ──────────────────────────────────────────────────────────────┐   paired
+│ Mac de Pedro                                                           │
+│ MacBook Pro · vinculado el 28 dic                                      │
+│ ✓ Al día · Última sincronización: hoy, 18:40                           │
+│ [Sincronizar ahora]  [Desvincular…]                                    │
+│ Solo puede haber uno. Para vincular otro, desvincula este primero.     │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Otro Mac ──────────────────────────────────────────────────────────────┐   needs you
+│ Mac de Pedro                                                           │
+│ MacBook Pro · vinculado el 28 dic                                      │
+│ ! Revisar · Última sincronización: 20 dic, 09:15                       │
+│   El Mac de Pedro tiene una versión anterior de Mr Krabs. Actualízalo  │
+│   allá; aquí no hay que hacer nada.                                    │
+│ [Sincronizar ahora]  [Desvincular…]                                    │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+- The card is as the others (`SettingsCard`). Buttons are `outline`, 8px apart: the page's filled button stays "Crear respaldo…". "Desvincular…" isn't coloured here; its dialog's button is.
+- **Not paired:** "Vincular otro Mac…" shows a code here, "Escribir un código…" joins the household of the other Mac. Under them, `text-xs text-muted-foreground`, one line says which is which.
+- **Paired:** "Mac de {nombre}" (`text-sm font-medium`); under it, `text-xs text-muted-foreground`, the computer name, which came from that Mac after the code, and the day of pairing.
+- **The status line** (`text-sm`): MASTER §5.6's icon and word, then the last sync. Never synced: "Aún no se han sincronizado". A problem's text goes under it, `text-sm`, with what to do. It is all in view, never in a tooltip.
+- **"Sincronizar ahora"** looks for the other Mac at once. While it looks, the button reads "Buscando…" and is locked (R4). Not found: "No se encontró el Mac de {nombre}." and the help of "Sin conexión" (below). Found: the status line says the rest. It isn't
+  shown while the problem makes it useless: the Macs have to be paired again.
+- **"Sin conexión"** shows a `text-xs text-muted-foreground` line that it is normal while the other Mac is closed or away. After a "Sincronizar ahora" that found nothing, the help is a list: Mr Krabs open there; the same network, not the guest Wi-Fi; a VPN or the
+  local network permission, together (X-803); and that it may have been unpaired or restored from a backup there, which this Mac isn't always told (X-806).
+- **First sync not finished** (the other Mac is still copying): "Primera sincronización sin terminar" in the place of the last sync.
+- **Pair again** (this Mac went back to an earlier copy): the card has the reason, "Volver a vincular…" (`pages/vincular.md`, it types a code) and "Vincular otro Mac…", for when the other Mac is the one that will type it.
+- **A second Mac:** while one is paired neither pairing button shows, and the line "Solo puede haber uno…" says why (DEC-810).
+- **Hogar card:** "Aún sin Mac vinculado" beside the partner goes while their Mac is paired, and comes back after unpairing.
+
+## Desvincular (destructive confirmation dialog)
+
+`Dialog` with `role="alertdialog"` (`sm:max-w-md`), titled "¿Desvincular el Mac de {nombre}?":
+
+- "Desde ahora no recibe ni envía nada. Se queda con la copia que ya tiene: desde aquí no se puede borrar." and "Lo de este Mac no cambia. Para volver a vincularlos necesitarás un código nuevo."
+- Footer: "Cancelar" (`outline`, initial focus) and "Desvincular" (`destructive`).
+- It works with the other Mac away. It cuts a sync in progress. No password is asked (DEC-810).
+- Done: the card shows "not paired", and a plain toast "Mac de {nombre} desvinculado."
+
+## Respaldo, while a Mac is paired
+
+One more sentence in the restore dialog (it adds to the text approved in M9/DEC-908), after "Se reemplazarán…": "Este Mac está vinculado con el de {nombre}: después de restaurar tendrás que desvincularlo allá y vincularlos de nuevo."
+
+## States (MASTER §7.2)
+
+- **Loading / Load error / Not yet available:** as the other cards.
+- **The key can't be read** (REQ-804): MASTER §5.6; the rest of the app works.
+- **Unpairing fails:** the dialog stays open with its `ErrorAlert`. The Mac is still paired and the card says so.
+
+## Copy (es-CL / en)
+
+The states' and problems' texts are in MASTER §5.6.
+
+| Key | es-CL | en |
+|---|---|---|
+| card | Otro Mac | Other Mac |
+| not paired | Vincula el Mac de tu pareja para que los dos vean lo mismo. Se sincronizan por tu red, sin internet, mientras Mr Krabs está abierto en los dos. | Pair your partner's Mac so you both see the same. They sync over your network, without the internet, while Mr Krabs is open on both. |
+| pair | Vincular otro Mac… | Pair another Mac… |
+| type a code | Escribir un código… | Type a code… |
+| which is which | En el Mac que ya tiene el hogar, el primero; en el que va a entrar, el segundo. | On the Mac that already has the household, the first; on the one that will join, the second. |
+| paired name | Mac de {nombre} | {name}'s Mac |
+| paired detail | {equipo} · vinculado el {día} | {computer} · paired on {day} |
+| last sync | Última sincronización: {día}, {hora} | Last sync: {day}, {time} |
+| today / yesterday | hoy / ayer | today / yesterday |
+| never synced | Aún no se han sincronizado | Not synced yet |
+| first sync unfinished | Primera sincronización sin terminar | First sync not finished |
+| sync now / looking | Sincronizar ahora / Buscando… | Sync now / Looking… |
+| not found | No se encontró el Mac de {nombre}. | {name}'s Mac wasn't found. |
+| help open | Mr Krabs tiene que estar abierto en ese Mac. | Mr Krabs has to be open on that Mac. |
+| help network | Los dos en la misma red, y ninguno en la Wi-Fi de invitados. | Both on the same network, and neither on the guest Wi-Fi. |
+| help vpn | Una VPN encendida, o Mr Krabs apagado en Ajustes del Sistema → Privacidad y seguridad → Red local, también lo impiden, en cualquiera de los dos. | A VPN that is on, or Mr Krabs turned off in System Settings → Privacy & Security → Local Network, also prevents it, on either of them. |
+| help unpaired | Si allá lo desvincularon o restauraron un respaldo, desvincúlalo aquí y vincúlalos de nuevo. | If it was unpaired there or a backup was restored, unpair it here and pair them again. |
+| only one | Solo puede haber uno. Para vincular otro, desvincula este primero. | There can be only one. To pair another, unpair this one first. |
+| pair again | Volver a vincular… | Pair again… |
+| unpair | Desvincular… | Unpair… |
+| unpair title | ¿Desvincular el Mac de {nombre}? | Unpair {name}'s Mac? |
+| unpair body | Desde ahora no recibe ni envía nada. Se queda con la copia que ya tiene: desde aquí no se puede borrar. | From now on it receives and sends nothing. It keeps the copy it already has: it can't be erased from here. |
+| unpair body, this Mac | Lo de este Mac no cambia. Para volver a vincularlos necesitarás un código nuevo. | Nothing on this Mac changes. To pair them again you will need a new code. |
+| unpair confirm | Desvincular | Unpair |
+| unpaired | Mac de {nombre} desvinculado. | {name}'s Mac unpaired. |
+| restore while paired | Este Mac está vinculado con el de {nombre}: después de restaurar tendrás que desvincularlo allá y vincularlos de nuevo. | This Mac is paired with {name}'s: after restoring you will have to unpair it there and pair them again. |
+
+## Keyboard
+
+- Tab: the card's buttons, left to right. Enter in the unpairing dialog presses the focused button, "Cancelar" at first; Esc cancels.
+
+## Focus (MASTER §7.3)
+
+- **Unpairing:** cancelled, back to "Desvincular…" (R11 b). Done, "Vincular otro Mac…", once the card shows it (R6).
+- **"Sincronizar ahora":** focus stays on it; the result is announced (`role="status"`).
+- **A button that goes because of the other Mac** (it unpaired, or a problem began) while it had focus: the first button the card has now, else the page title (R11).
+- **Arriving from the footer's popover:** the page title, then the card is scrolled into view (`/settings?section=otro-mac`, as the M3 section does with `hogar`; R12, R13).
+
+## Scrolling
+
+- Window scroll (R1). Nothing scrolls inside the card; the unpairing dialog fits at 1024×700.
+
+## Late results
+
+- The card and the footer show one state: they change together, when Rust says so. Nothing is drawn before it answers.
+- **The other Mac unpairs while the dialog is open here:** the dialog stays; "Desvincular" then ends in the same place, without an error.
+- "Sincronizar ahora" in flight when the user leaves the page: nothing is announced (R7); the footer shows how it went.
+- A sync that ends while the user is in the card moves no focus (R10).
+
+## Accessibility (axe)
+
+- The settings page's axe checks (M9/DEC-903 Q8) add the card not paired, paired, with a problem, and the unpairing dialog.

@@ -164,7 +164,7 @@ chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rul
 | Body (default) | 14 / 20 | 400 | `text-sm` |
 | Section title, dialog title (§7.4) | 16 / 24 | 600 | `text-base font-semibold` |
 | Page title | 20 / 28 | 600 | `text-xl font-semibold` |
-| Hero figure (net worth, cash flow) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
+| Hero figure (net worth, cash flow; the pairing code, `pages/vincular.md`, *proposed, M8 D0*) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
 
 A name inside a sentence sits on the sentence's baseline, with or without a member dot *(approved, Design/DEC-1016)*.
 
@@ -522,6 +522,8 @@ and Dueño shown (M9/DEC-903 Q8).
 - Brand mark (`/favicon.png`, 40px) above the page title "Te damos la bienvenida a Mr Krabs"
   (`text-xl font-semibold`) and a one-line `muted-foreground` description.
 - Fields stacked, 16px apart; one primary full-width button "Comenzar".
+- **Joining** *(proposed, M8 D0)*: under "Comenzar", 24px apart and after a `border` line, "¿Tu hogar ya está en otro Mac?" (`text-sm text-muted-foreground`; en "Is your household already on another Mac?")
+  and a full-width `outline` button "Unirme a un hogar" ("Join a household"). It changes the card's content to the steps of `pages/vincular.md`; "Volver" ("Back") returns with what was typed still there, and focus on that button.
 
 ### 5.3 Language toggle
 - The UI language (es-CL / en) is a per-device preference (DEC-16). It defaults to the household's locale, is kept on this device only, and is never synced. Money keeps the es-CL format, and category names stay as seeded.
@@ -540,7 +542,7 @@ and Dueño shown (M9/DEC-903 Q8).
 - **Sidebar footer:** Ajustes (`Settings`), a ghost icon button with `aria-label` "Ajustes", then the
   language toggle (§5.3). While its page is shown, Ajustes takes §5's active style as far as an icon
   button can: the `accent` fill and `aria-current="page"` (no brand marker, which belongs to nav
-  rows) *(approved, M4/DEC-115)*. The sync status joins this row with sync (M7/M8, not built).
+  rows) *(approved, M4/DEC-115)*. While a Mac is paired, the sync status is at the left end of this row (§5.6) *(proposed, M8 D0; not built)*.
 - **Period stepper** (Presupuesto, Calendario, Resumen, Patrimonio): in the page's header row, a
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
   ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
@@ -662,6 +664,63 @@ sidebar's adds the Conflictos item and a balance-only row.
 | less visible, partner's, to "Resumen compartido" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, sus movimientos se quitan de este; aquí seguirás viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, its transactions are removed from this one; you will still see the balance here. Shared expenses stay, without naming the account. |
 | less visible, partner's, to "Privada" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, se quita de este. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, it is removed from this one. Shared expenses stay, without naming the account. |
 | rule or format less visible | Al sincronizar, se quita del Mac de {nombre}. No alcanza a sus respaldos. | On the next sync, it is removed from {name}'s Mac. It doesn't reach their backups. |
+
+### 5.6 Sync status (M8)
+
+*(proposed, M8 D0; the plan is M8/DEC-819)*. One state, chosen by Rust, shown in the sidebar footer and in Ajustes → Otro Mac (`pages/settings.md`), so they never disagree.
+{nombre} is the other member's name.
+
+| State | Icon | Word | When |
+|---|---|---|---|
+| Up to date | `CircleCheck`, `success` | Al día | connected, and neither Mac has anything left to send |
+| Syncing | `RefreshCw`, `muted-foreground`, still | Sincronizando | something is being sent or received |
+| Not reachable | `Unplug`, `muted-foreground` | Sin conexión | no connection with the other Mac. It is the usual state with the other one closed, so it is never a warning |
+| Needs you | `CircleAlert`, `warning` | Revisar | sync is stopped until a person does something (the problems below) |
+
+"Revisar" holds over the others until its cause is gone. Conflicts are not one of its causes: they have their own item (§5.5).
+
+**In the sidebar footer**
+
+- **Only while a Mac is paired**, or while this one has to be paired again. Otherwise the row is as before: the app doesn't advertise sync there.
+- A ghost button at the left end of Ajustes' row, 32px high: the icon (14px) and the word, `text-xs text-foreground`. Its accessible name is "Sincronización: {estado}". It takes the space Ajustes and ES/EN leave, 111px with 4px at each side of its
+  content. The word is never cut: the widest, "Sincronizando", measures 107px, and an ellipsis after it wouldn't fit (116px).
+- It opens a `Popover` (288px, above the button): "Mac de {nombre}" (`text-sm font-medium`), the state's sentence or the problem's text, the last sync, "Sincronizar ahora" (`outline`, small; it works as in Ajustes, and it is missing in the same cases) and the
+  link "Ver en Ajustes", which goes to the card. Problems are solved there: no pairing or unpairing starts from the popover.
+- **No number in the row:** how much is left shows only in a first sync, on its own screen (`pages/vincular.md`).
+- A change of state is announced (`role="status"`) only when it becomes "Revisar", or as the answer to "Sincronizar ahora". Syncing goes on in silence, with no toast.
+- A state shorter than a second isn't drawn, so the word doesn't flicker with every change that is sent.
+
+**Problems** (state "Revisar"). Each says what to do and on which Mac. The ledger works as always meanwhile.
+
+| Problem | es-CL | en |
+|---|---|---|
+| update this Mac | Este Mac tiene una versión anterior de Mr Krabs. Actualízalo aquí y la sincronización sigue sola. | This Mac has an earlier version of Mr Krabs. Update it here and syncing goes on by itself. |
+| update the other | El Mac de {nombre} tiene una versión anterior de Mr Krabs. Actualízalo allá; aquí no hay que hacer nada. | {name}'s Mac has an earlier version of Mr Krabs. Update it there; there is nothing to do here. |
+| another household | El Mac de {nombre} ahora tiene otro hogar, y no se mezclan. Desvincúlalo aquí; si quieres que vuelva a este, vincúlalos de nuevo. | {name}'s Mac now has another household, and they don't mix. Unpair it here; if you want it back in this one, pair them again. |
+| unpaired by the other | El Mac de {nombre} ya no está vinculado con este: lo desvincularon allá o se restauró un respaldo. Este Mac conserva sus datos. Desvincúlalo aquí también para poder vincularlos de nuevo. | {name}'s Mac is no longer paired with this one: it was unpaired there or a backup was restored. This Mac keeps its data. Unpair it here too, so they can be paired again. |
+| pair again, this Mac | Este Mac volvió a una copia anterior de sus datos. Conserva todo lo que tiene, pero hay que vincularlo de nuevo: en el Mac de {nombre}, desvincula este y muestra un código; escríbelo aquí. | This Mac went back to an earlier copy of its data. It keeps everything it has, but it has to be paired again: on {name}'s Mac, unpair this one and show a code; type it here. |
+| pair again, the other Mac | El Mac de {nombre} volvió a una copia anterior de sus datos. Desvincúlalo aquí y vincúlalos de nuevo: recibirá lo que le falta. | {name}'s Mac went back to an earlier copy of its data. Unpair it here and pair them again: it will receive what it lacks. |
+| clocks apart | La fecha de los dos Mac difiere en más de un día. Revisa en los dos Ajustes del Sistema → General → Fecha y hora; la sincronización sigue sola. | The two Macs' dates are more than a day apart. Check System Settings → General → Date & Time on both; syncing goes on by itself. |
+| too large, a transaction | «{descripción}», del {fecha}, tiene demasiados datos para enviarse. Divídelo en varios movimientos y sincroniza de nuevo. | “{description}”, from {date}, has too much data to be sent. Split it into several transactions and sync again. |
+| too large, anything else | Hay un dato demasiado grande para enviarse, y la sincronización se detuvo. Actualiza Mr Krabs en los dos Mac y sincroniza de nuevo. | Something is too large to be sent, and syncing stopped. Update Mr Krabs on both Macs and sync again. |
+| can't be read, or no progress | Lo que llegó del Mac de {nombre} no se pudo leer. No se cambió nada con eso. Actualiza Mr Krabs en los dos y sincroniza de nuevo; si se repite, desvincúlalos y vincúlalos otra vez. | What came from {name}'s Mac couldn't be read. Nothing was changed with it. Update Mr Krabs on both and sync again; if it happens again, unpair them and pair them once more. |
+| this Mac's data | No se pudieron leer o guardar los datos de este Mac. Revisa que quede espacio en el disco, cierra y abre Mr Krabs, y sincroniza de nuevo. | This Mac's data couldn't be read or saved. Check that there is space on the disk, close and open Mr Krabs, and sync again. |
+| a problem on the other Mac | La sincronización se detuvo en el Mac de {nombre}. Abre Mr Krabs allá: dice qué hacer. | Syncing stopped on {name}'s Mac. Open Mr Krabs there: it says what to do. |
+| the pairing key can't be read | Este Mac no pudo leer la clave con la que se conecta al Mac de {nombre}, y la sincronización está detenida. **What to do: open**, until signing is decided (M8/X-803, M9/X-913). | This Mac couldn't read the key it uses to connect to {name}'s Mac, and syncing is stopped. **What to do: open.** |
+
+**The other texts**
+
+| Key | es-CL | en |
+|---|---|---|
+| words | Al día / Sincronizando / Sin conexión / Revisar | Up to date / Syncing / Unreachable / Check |
+| accessible name | Sincronización: {estado} | Sync: {state} |
+| sentence, up to date | Los dos Mac tienen lo mismo que pueden ver. | Both Macs have everything they may see. |
+| sentence, syncing | Pasando cambios con el Mac de {nombre}. | Exchanging changes with {name}'s Mac. |
+| sentence, not connected | El Mac de {nombre} no está abierto o no está en esta red. Se sincronizan solos cuando se encuentren. | {name}'s Mac isn't open or isn't on this network. They sync by themselves when they find each other. |
+| see in settings | Ver en Ajustes | See in Settings |
+
+**Focus:** the popover opens on its first control and Esc returns to the button. If the button goes while it had focus (unpaired from the other Mac), the page title (§7.3 R11 d). **Scrolling:** the footer never scrolls; the popover fits at
+1024×700. **Late results:** a state that arrives with the popover open changes it in place and moves no focus. **Accessibility (axe):** the sidebar's axe check adds each state and the popover open.
 
 ## 6. Motion
 
