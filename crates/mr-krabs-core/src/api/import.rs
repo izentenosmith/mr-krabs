@@ -549,6 +549,9 @@ pub struct ImportBatchDto {
     /// `null` when they were not found, empty for another file. Always empty in `import_list` and
     /// once it is no longer under review.
     pub checks: Option<Vec<ImportCheckDto>>,
+    /// A card's totals leave its payments out (DEC-559): the rows of a payment were compared with
+    /// nothing. Always `false` in `import_list` and once it is no longer under review.
+    pub totals_exclude_payments: bool,
     /// Always empty in `import_list`.
     pub warnings: Vec<ImportWarningDto>,
 }
@@ -705,6 +708,13 @@ pub struct ImportRowDto {
     pub pending_reason: Option<ImportPendingReason>,
     /// What the user may choose for this row, in order.
     pub options: Vec<ImportDecision>,
+    /// It is omitted and `restore` brings it back: never one of 0 (DEC-553).
+    pub can_restore: bool,
+    /// It is omitted because it moves no money: a total, a heading or a line of 0.
+    pub is_not_movement: bool,
+    /// How many installments `installment_rest` creates, this one included; `null` when the line
+    /// isn't a later one.
+    pub rest_count: Option<u8>,
     /// Money coming in with an expense category (DEC-501 Q1).
     pub is_refund: bool,
     pub seen_before: Option<ImportSeenBefore>,

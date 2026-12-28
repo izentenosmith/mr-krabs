@@ -17,8 +17,8 @@ use crate::api::{
     ImportIssueDto, ImportKind, ImportPreviewDto, ImportPreviewInput, ImportPreviewLineDto,
     ImportPreviewRowDto, ImportProfileDto, ImportProfileSaveInput, ImportRowDto,
     ImportRowsChangeDto, ImportRowsQuery, ImportRowsShareInput, ImportRowsUpdateInput,
-    ImportStageInput, ImportStep, ImportUndoDto, ImportUndoInput, ImportUndoPreviewDto, MoneyDto,
-    Page, UnknownCategoryDto,
+    ImportStageInput, ImportStep, ImportUndoDto, ImportUndoInput, ImportUndoPreviewDto, Page,
+    UnknownCategoryDto,
 };
 use crate::import_checks::checks_dto;
 use crate::import_read::{
@@ -26,6 +26,7 @@ use crate::import_read::{
     stored_mapping,
 };
 use crate::support::{Fields, check_id, command, field_error, from_wire};
+use crate::transactions::signed;
 use crate::{ApiError, App, ErrorCode, ImportControl, ImportRun};
 
 /// How many lines the preview shows after the titles (DEC-534).
@@ -147,39 +148,43 @@ fn preview_of(
     file.head(mapping, currency, last)
 }
 
-fn preview_dto(head: Head) -> ImportPreviewDto {
+fn preview_dto(head: Head) -> Result<ImportPreviewDto, ApiError> {
     let line = |(line, cells)| ImportPreviewLineDto { line, cells };
-    ImportPreviewDto {
+    Ok(ImportPreviewDto {
         columns: head.titles,
         lines: head.lines.into_iter().map(line).collect(),
-        rows: head.rows.into_iter().map(preview_row_dto).collect(),
+        rows: head
+            .rows
+            .into_iter()
+            .map(preview_row_dto)
+            .collect::<Result<_, _>>()?,
         checks: Some(Vec::new()),
-    }
+    })
 }
 
 /// The first movements of a PDF, and its sums: it has no columns or lines to show.
-fn pdf_preview_dto(statement: Statement) -> ImportPreviewDto {
+fn pdf_preview_dto(statement: Statement) -> Result<ImportPreviewDto, ApiError> {
     let checks = checks_dto(&statement.totals, Currency::CLP.code);
     let rows = statement.rows.into_iter().take(PREVIEW_LINES as usize);
-    ImportPreviewDto {
+    Ok(ImportPreviewDto {
         columns: Vec::new(),
         lines: Vec::new(),
-        rows: rows.map(preview_row_dto).collect(),
+        rows: rows.map(preview_row_dto).collect::<Result<_, _>>()?,
         checks,
-    }
+    })
 }
 
-fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
+fn preview_row_dto(row: StatementRow) -> Result<ImportPreviewRowDto, ApiError> {
     let is_skipped = row.is_skipped || row.is_zero();
-    ImportPreviewRowDto {
+    Ok(ImportPreviewRowDto {
         line: row.line,
         date: row.date.map(|d| d.to_string()),
         description: row.description,
-        amount: row.amount.map(MoneyDto::from_money),
+        amount: row.amount.map(signed).transpose()?,
         category: row.category,
         issues: row.issues.into_iter().map(issue_dto).collect(),
         is_skipped,
-    }
+    })
 }
 
 pub(crate) fn issue_dto(issue: CellIssue) -> ImportIssueDto {
@@ -234,13 +239,13 @@ impl App {
         run.advance(0)?;
         let (mapping, preview) = if file.layout().is_some() {
             let statement = file.read_pdf(&mut |rows| run.advance(rows))?;
-            (None, pdf_preview_dto(statement))
+            (None, pdf_preview_dto(statement)?)
         } else {
             // Without a date anywhere, no columns would give a row.
             let suggested = file.suggest().filter(|s| s.date.is_some());
             let mapping = suggested.ok_or_else(|| file.without_dates())?;
             let head = preview_of(&file, &mapping, self.household_currency()?)?;
-            (Some(draft_dto(file.format(), mapping)), preview_dto(head))
+            (Some(draft_dto(file.format(), mapping)), preview_dto(head)?)
         };
         let profiles = self.formats_that_fit(&file, run)?;
         let open_batch_id = self.store.open_import_of(file.sha256())?;
@@ -270,7 +275,7 @@ impl App {
                 if let Some(currency) = self.currency_of(&input)? {
                     check_currency(&file, currency)?;
                 }
-                return Ok(pdf_preview_dto(file.read_pdf(&mut |_| Ok(()))?));
+                return pdf_preview_dto(file.read_pdf(&mut |_| Ok(()))?);
             }
             let mapping = input.mapping.as_ref().ok_or_else(|| {
                 let message = "the file needs its columns";
@@ -291,7 +296,7 @@ impl App {
                 Some(currency) => currency,
             };
             let head = preview_of(&file, &draft_of(mapping), currency)?;
-            Ok(preview_dto(head))
+            preview_dto(head)
         })
     }
 

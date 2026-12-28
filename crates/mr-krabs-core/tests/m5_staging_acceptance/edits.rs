@@ -360,6 +360,9 @@ fn c20_a_line_of_a_purchase_in_cuotas_has_its_own_options() {
             ["installment_rest", "in_opening_balance", "skip"],
         ])
     );
+    // Of 6, from the second one on.
+    let rest = [&rows[0]["restCount"], &rows[1]["restCount"]];
+    assert_eq!(json!(rest), json!([null, 5]));
     let row = env.choose(&batch, 3, json!({ "type": "in_opening_balance" }));
     assert_eq!(decision(&row), json!(["in_opening_balance", null]));
     let patch = json!({ "choice": { "type": "installment_rest" }, "categoryId": food(),
@@ -1592,6 +1595,23 @@ fn c37_a_later_cuota_names_the_expense_it_may_be_part_of() {
         env.choose(&batch, 2, json!({ "type": "skip" }));
     }
     assert_eq!(env.ledger(), before);
+}
+
+/// REQ-516 (MASTER §2, design/DEC-1002): money in reads "+", also before it has a category, and a
+/// transfer has no sign.
+#[test]
+fn a_reviews_amounts_carry_their_sign_except_a_transfers() {
+    let mut env = Env::new("signs");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-900\n11/11/2026;ABONO;1200\n12/11/2026;COMISION;0\n13/11/2026;TRASPASO;-5000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let savings = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+    env.choose(&batch, 5, savings);
+    let shows = |env: &mut Env, line: u32| env.row(&batch, line)["amount"]["display"].clone();
+    assert_eq!(shows(&mut env, 2), "\u{2212}$900");
+    assert_eq!(shows(&mut env, 3), "+$1.200");
+    assert_eq!(shows(&mut env, 4), "$0");
+    assert_eq!(shows(&mut env, 5), "$5.000");
+    assert_eq!(env.row(&batch, 5)["amount"]["minor"], "-5000");
 }
 
 /// REQ-516 (N-552): the page tells a line that is no movement from one the user omitted, and knows

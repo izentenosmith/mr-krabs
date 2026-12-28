@@ -6,26 +6,29 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use mrk_import::statement::PdfLayout;
 use mrk_money::Money;
 use mrk_store::{
-    EntryRow, ImportBatchRow, ImportCandidateRow, ImportRowRow, InstallmentPlanRow, InstallmentRow,
-    PostingRow,
+    EntryRow, ImportBatchRow, ImportCandidateRow, ImportProfileRow, ImportRowRow,
+    InstallmentPlanRow, InstallmentRow, PostingRow,
 };
 
 use crate::api::{
-    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportClosingDto,
-    ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason,
-    ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode,
-    ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportCheckKind,
+    ImportClosingDto, ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind,
+    ImportPendingReason, ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus,
+    ImportWarningCode, ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page,
+    SharePartInput, SplitInput, TxKind,
 };
 use crate::import_checks::stored_checks;
 use crate::import_edit::OpenReview;
+use crate::import_read::stored_layout;
 use crate::import_row::{RowPurchase, has_interest, is_unread, is_zero, options, row_issues};
 use crate::import_split::{is_card, stored_split};
 use crate::recurring::{ItemFacts, ItemTaken};
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
-use crate::{ApiError, App, ErrorCode};
+use crate::{ApiError, App, ErrorCode, transactions};
 
 const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
@@ -202,6 +205,8 @@ impl App {
         if dto.status == ImportStatus::Staged {
             dto.closing = self.closing(&batch, &shown)?;
             dto.checks = self.checks(&batch)?;
+            dto.totals_exclude_payments =
+                self.totals_exclude_payments(&batch, &context, dto.checks.as_deref())?;
             dto.warnings = self.warnings(&batch, &shown)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
@@ -247,6 +252,32 @@ impl App {
             None if batch.extractor == "builtin" => None,
             None => Some(Vec::new()),
         })
+    }
+
+    /// Whether they are a card's, by its layout or its sums; without either, by its account.
+    fn totals_exclude_payments(
+        &self,
+        batch: &ImportBatchRow,
+        context: &Context,
+        checks: Option<&[ImportCheckDto]>,
+    ) -> Result<bool, ApiError> {
+        if batch.extractor != "builtin" {
+            return Ok(false);
+        }
+        let is_cards = match checks {
+            Some(checks) => checks.iter().any(|c| c.kind == ImportCheckKind::Billed),
+            None => context.is_card,
+        };
+        if is_cards {
+            return Ok(true);
+        }
+        let profiles = self.store.import_profiles()?;
+        let of_batch = |p: &&ImportProfileRow| batch.profile_id.as_ref() == Some(&p.id);
+        let layout = profiles.iter().find(of_batch).and_then(stored_layout);
+        Ok(matches!(
+            layout,
+            Some(PdfLayout::CardOne | PdfLayout::CardTwo)
+        ))
     }
 
     /// The file's closing balance beside the app's on the period's last day, with what Commit
@@ -640,7 +671,7 @@ impl CandidateFacts {
         let own = on_accounts().find(|l| l.account_id == batch.account_id);
         if let Some(leg) = own.or_else(|| on_accounts().next()) {
             dto.account_id = leg.account_id.clone();
-            dto.amount = Some(money(leg.amount_minor, &leg.currency_code)?);
+            dto.amount = Some(signed(leg.amount_minor, &leg.currency_code)?);
         }
         let mut categories = legs.iter().filter_map(|l| l.category_id.as_ref());
         // Split over several, it has no one category to show.
@@ -685,7 +716,7 @@ impl CandidateFacts {
             return Ok(false);
         };
         let is_live = self.describe_entry(dto, entry, batch)?;
-        dto.amount = Some(money(-cuota.amount_minor, &plan.currency_code)?);
+        dto.amount = Some(signed(-cuota.amount_minor, &plan.currency_code)?);
         dto.installment = Some(installment_ref(cuota.number, plan.installments)?);
         Ok(is_live)
     }
@@ -827,6 +858,7 @@ fn batch_dto(
         skipped_count: count(batch.skipped_count)?,
         closing: None,
         checks: Some(Vec::new()),
+        totals_exclude_payments: false,
         warnings: Vec::new(),
     })
 }
@@ -849,6 +881,8 @@ fn row_dto(
         total.map(|total| money(row.cash_price_minor.unwrap_or(total), &row.currency_code));
     let status = row.status.as_deref().map(from_wire).transpose()?;
     let seen = row.outcome.seen_before.as_deref();
+    let is_omitted = shown.decision == ImportDecision::Skip;
+    let later = shown.purchase.filter(|p| p.number > 1);
     Ok(ImportRowDto {
         id: row.id.clone(),
         line: u32::try_from(row.row_no).map_err(ApiError::internal)?,
@@ -858,7 +892,7 @@ fn row_dto(
             .edited_description
             .clone()
             .unwrap_or_else(|| row.description.clone()),
-        amount: row_amount(row)?,
+        amount: shown_amount(shown)?,
         account_id: batch.account_id.clone(),
         category_id: shown.category_id.map(str::to_owned),
         category_source: shown.category_source,
@@ -881,6 +915,9 @@ fn row_dto(
             shown.purchase,
             &candidates,
         ),
+        can_restore: is_omitted && !is_zero(row),
+        is_not_movement: is_omitted && (row.is_set_aside || is_zero(row)),
+        rest_count: later.map(|p| p.cuotas),
         is_refund: shown.is_refund,
         seen_before: seen.map(from_wire).transpose()?,
         can_share: shown.can_share,
@@ -899,11 +936,31 @@ fn row_dto(
     })
 }
 
+/// The row's money as Transacciones writes it (MASTER §2): no sign for a transfer.
+fn shown_amount(shown: &Shown<'_>) -> Result<Option<MoneyDto>, ApiError> {
+    let row = shown.row;
+    if !matches!(
+        shown.decision,
+        ImportDecision::Transfer | ImportDecision::Convert
+    ) {
+        return row_amount(row);
+    }
+    let Some(minor) = row.amount_minor else {
+        return Ok(None);
+    };
+    let amount = Money::new(minor, currency_code(&row.currency_code)?);
+    transactions::row_amount(TxKind::Transfer, amount).map(Some)
+}
+
 fn row_amount(row: &ImportRowRow) -> Result<Option<MoneyDto>, ApiError> {
     let amount = row
         .amount_minor
-        .map(|minor| money(minor, &row.currency_code));
+        .map(|minor| signed(minor, &row.currency_code));
     amount.transpose()
+}
+
+fn signed(minor: i64, currency: &str) -> Result<MoneyDto, ApiError> {
+    transactions::signed(Money::new(minor, currency_code(currency)?))
 }
 
 fn money(minor: i64, currency: &str) -> Result<MoneyDto, ApiError> {
