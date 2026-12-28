@@ -75,7 +75,9 @@ All amounts below in CLP (0 decimals). Positive = debit (increase of assets/expe
 | USD purchase on card's international section | `card_usd −2 500` (USD minor = 25.00) · `cat:Software +2 500` (USD) | Reports convert to CLP with the rate of the date (Rust). |
 | Pay USD card section in CLP | `checking −23 750 (CLP)` · `fx:CLP +23 750` · `fx:USD −2 500` · `card_usd +2 500 (USD)` | `fx_exchange` entry balances per currency through an FX trading pair (`posting.leg = 'fx'`, no target row: the leg's currency is the target); both amounts are recorded, the rate is implied and auditable. FX legs are never income or expense, so this is a transfer. |
 
-**Legs and status** ([ADR-0009](adr/0009-posting-legs-and-per-leg-status.md)). Each posting has a `leg`: `account`, `category` or `fx`. An account leg's currency must equal its account's (composite FK). Status (`pending`, `cleared`, `reconciled`) lives on **account legs**, because a statement reconciles one account: a transfer can be reconciled on the checking statement and still pending on the card's. A reconciled leg points at the `reconciliation` of that same account. An entry's status, and the FR-AC-06 lock, are derived from its legs. `journal_entry.kind` records intent only (`regular`, `opening_balance`, `adjustment`, `settlement`, `installment_purchase`, `fx_exchange`); expense, income and transfer are derived by `classify()`.
+**Legs and status** ([ADR-0009](adr/0009-posting-legs-and-per-leg-status.md)). Each posting has a `leg`: `account`, `category`, `fx` or, from M7, `hidden`. An account leg's currency must equal its account's (composite FK). Status (`pending`, `cleared`, `reconciled`) lives on **account legs**, because a statement reconciles one account: a transfer can be reconciled on the checking statement and still pending on the card's. A reconciled leg points at the `reconciliation` of that same account. An entry's status, and the FR-AC-06 lock, are derived from its legs. `journal_entry.kind` records intent only (`regular`, `opening_balance`, `adjustment`, `settlement`, `installment_purchase`, `fx_exchange`); expense, income and transfer are derived by `classify()`.
+
+**A hidden account** (M7, DEC-704 Q4, DEC-712). A shared expense or a payment between members can use an account of the other member that isn't on this Mac. Its leg is `hidden`: an amount and a currency, with no account, status or reconciliation. It balances like an account leg and plays its part in `classify()`, in every report's lens (it is the other member's personal account) and in settle-up; it changes no account's balance. With two members it is always the other one's, so nothing stores whose it is. A purchase in *cuotas* on such a card keeps its `installment_plan` with `account_id` NULL. A friend's part of the partner's expense is a hidden leg too, beside its `entry_share`.
 
 ## Categories are data
 
@@ -224,8 +226,8 @@ already held these tables; M3 added one column (`account.system_role`, migration
   each share row's id for the same person (member or participant), so an unchanged reimbursed
   share keeps its `settled_entry_id` *(approved, DEC-219)*.
 - **Sync** (ADR-0016): shared and settlement entries are household data; the account
-  leg's account reaches the partner only when it is `shared_full`, and the entry never arrives
-  without a leg. How reimbursements and an entry's other references reach the
+  leg's account reaches the partner only when it is `shared_full`; otherwise its leg arrives
+  `hidden` (M7, DEC-704 Q4), so the entry never arrives without a leg. How reimbursements and an entry's other references reach the
   partner is M7's design, bound by one invariant: the receiving device never gets an unbalanced
   or dangling entry (DEC-212).
 - **Logging** (DEC-202 Q9): amounts, descriptions, member and participant names are

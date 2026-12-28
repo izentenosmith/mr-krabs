@@ -96,6 +96,7 @@ A split error about one part is keyed `split.parts.<i>`, `i` its index in the pa
 `unknownParticipant`, `invalidName`, `invalidPart`, `unknownMember`; X-206, M1/DEC-6); every other split refusal stays on `split`;
 `split_preview` checks a split the way the commit does: an error about one part is the same keyed `VALIDATION`, and a split not complete as a whole (missing/over, percent not 100, no second person, no member, the household keeping no part) answers `isValid: false` where the commit refuses it (F5, F15);
 `VALIDATION` with `notAllowed` on the account field (`accountId`, `fromAccountId`, `toAccountId`) for an entry a user enters (`tx_create`, `tx_update`, FX, a recurring template) that names a "Por cobrar" account: it is app-owned, and only a split's receivable leg posts to it (F2, K1 remediation);
+`CONFLICT` for any change of an entry with a hidden account except `tx_edit_details` and deleting a payment between members that has one account here (M7, DEC-712);
 `CONFLICT` for a third member, a scope or owner change of an account with shared entries,
 deleting an entry whose external share is reimbursed, a `tx_update` that removes or changes
 a reimbursed share, and a `tx_update` that moves a shared entry to the other member's account
@@ -127,6 +128,7 @@ M1/DEC-6 from C0's brief.)*
 | | `tx_get` | `{ id }` | `TxDetailDto` |
 | | `tx_create` | `NewTxInput`, one of `expense`, `income`, `transfer`, `installment_purchase`, `fx_exchange` and `refund`; `split` and `attributedMemberId` are fields, not types | `TxDetailDto` |
 | | `tx_update` | `{ id, input: NewTxInput }` (the whole transaction, not a patch: a split or an attribution left out is removed. Only `recurringLink` differs: left out, the link stays, and `{ ruleId: null }` clears it; an entry that becomes a refund always loses it) | `TxDetailDto` |
+| | `tx_edit_details` | `{ id, date, description, memo, categoryId }`: all that can change of a shared expense whose account is hidden on this Mac (M7, REQ-705); for an entry whose accounts are all here it is `VALIDATION` | `TxDetailDto` |
 | | `tx_delete` / `tx_restore` | `{ id }` | `()` |
 | | `tx_set_status` *(not built; comes with reconciliation, not scheduled)* | `{ ids, status }` | `()` |
 | | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, remainderKind, isValid }` |
