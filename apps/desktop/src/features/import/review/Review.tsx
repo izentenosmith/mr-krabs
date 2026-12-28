@@ -346,9 +346,10 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         lock={whileRunning}
         seeArchived={seeArchived}
         onSee={(rowIds) => {
+          const mayMove = focusGuard();
           show("all");
           setSelection(picked("all", rowIds));
-          setAwaited({ target: { ids: rowIds, isAwaited: true }, filter: "all" });
+          setAwaited({ target: { ids: rowIds, isAwaited: true }, filter: "all", mayMove });
         }}
       />
       <UnknownPanel

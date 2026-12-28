@@ -401,3 +401,18 @@ describe("C23: refused after coming back", () => {
     await focused(() => line("CINE"));
   });
 });
+
+it("Focus: from «Ver», a user who moved on isn't pulled back", async () => {
+  load([bare(9, "CINE"), row(10, "FERIA")], { warnings: [warning("before_opening_balance", { rowCount: 1, rowIds: ["r-10"], accountIds: ["a-home"], date: "2026-12-05" })] });
+  await openTable();
+  const answer = deferred<unknown>();
+  const real = api.import.rows.getMockImplementation()!;
+  api.import.rows.mockImplementationOnce((q: unknown) => answer.promise.then(() => real(q) as unknown));
+  await press("Ver");
+  const el = await button("Más acciones");
+  act(() => el.focus());
+  await act(async () => answer.resolve(null));
+  await rowOf("FERIA");
+  await settle();
+  expect(el).toHaveFocus();
+});
