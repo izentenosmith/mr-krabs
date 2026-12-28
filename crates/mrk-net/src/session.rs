@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::Instant;
@@ -51,12 +52,28 @@ impl Link {
 
     fn write_after(&self, last_sent: &mut Instant, message: &Message) -> Result<(), NetError> {
         self.check_open()?;
-        let mut stream = Timed::new(&self.stream, self.limits.send_frame);
+        // Not the socket's own timeout, which macOS starts again whenever the peer takes a little.
+        thread::scope(|scope| {
+            let (done, waiting) = mpsc::channel::<()>();
+            thread::Builder::new().spawn_scoped(scope, move || {
+                let waited = waiting.recv_timeout(self.limits.send_frame);
+                if waited == Err(RecvTimeoutError::Timeout) {
+                    self.end(NetError::TimedOut);
+                }
+            })?;
+            let written = self.write_records(message);
+            drop(done);
+            written
+        })?;
+        *last_sent = Instant::now();
+        Ok(())
+    }
+
+    fn write_records(&self, message: &Message) -> Result<(), NetError> {
         for plaintext in encode(message) {
             let sealed = self.seal(&plaintext)?;
-            stream.write_all(&record(Stage::Session, &sealed)?)?;
+            (&*self.stream).write_all(&record(Stage::Session, &sealed)?)?;
         }
-        *last_sent = Instant::now();
         Ok(())
     }
 
@@ -126,6 +143,8 @@ impl Session {
         is_dialer: bool,
         limits: &Limits,
     ) -> Result<Self, NetError> {
+        // The handshake's. It fails only when the other Mac has closed the connection already.
+        let _ = stream.set_write_timeout(None);
         let link = Arc::new(Link {
             stream,
             noise: Mutex::new(noise),
@@ -209,5 +228,45 @@ impl Closer {
         if let Some(link) = self.0.upgrade() {
             link.end(NetError::Closed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::{Dialer, Listener, StaticKey, Trust};
+
+    /// Both ends of a session. The listener goes with them, since it closes what it opened.
+    fn pair(limits: &Limits) -> (Listener, Session, Session) {
+        let key = StaticKey::generate().unwrap();
+        let trust: Trust = Arc::new(|_| true);
+        let anywhere = "127.0.0.1:0".parse().unwrap();
+        let listener = Listener::start(anywhere, &key, trust.clone(), limits.clone()).unwrap();
+        let mut dialer = Dialer::new(&key, trust, limits.clone());
+        let far = dialer.next(listener.local_address()).unwrap();
+        let near = listener.next(Duration::from_secs(60)).unwrap().unwrap();
+        (listener, near, far)
+    }
+
+    #[test]
+    fn a_frame_already_read_when_the_session_is_closed_is_not_delivered() {
+        let (_listener, near, far) = pair(&Limits::default());
+        let closer = near.closer();
+        let link = near.open.0.clone();
+        let (mut sender, _far) = far.split();
+        let (_sender, mut receiver) = near.split();
+
+        // It has the record and can't open it until the close has happened.
+        let noise = lock(&link.noise);
+        let reading = thread::spawn(move || receiver.recv());
+        sender.send(Frame::Hello(vec![1])).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        closer.close();
+        drop(noise);
+        assert_eq!(reading.join().unwrap(), Err(NetError::Closed));
     }
 }

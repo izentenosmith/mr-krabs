@@ -1,11 +1,13 @@
 //! Slow, silent and flooding peers.
 
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mrk_net::*;
 use pretty_assertions::assert_eq;
+use socket2::SockRef;
 
 use crate::sessions::Other;
 use crate::support::*;
@@ -174,6 +176,69 @@ fn ac18_a_frame_never_finished_or_never_taken_times_out() {
         }
     });
     assert_eq!(ended, NetError::TimedOut);
+}
+
+#[test]
+fn a_frame_that_trickles_in_gets_no_more_time_than_one_that_does_not() {
+    let listener = listen(Limits {
+        receive_frame: ms(1_500),
+        ..Limits::default()
+    });
+    let mut peer = Raw::connect(listener.local_address());
+    peer.dial(&key(2), TRANSPORT_VERSION);
+    let (_sender, mut receiver) = taken(&listener).split();
+    let sealed = peer.seal(&plain(1, 200, 0, &pattern(200)));
+    thread::spawn(move || {
+        for byte in record(DATA, &sealed) {
+            if peer.stream.write_all(&[byte]).is_err() {
+                break;
+            }
+            thread::sleep(ms(200));
+        }
+    });
+    let start = Instant::now();
+    assert_eq!(in_time(move || receiver.recv()), Err(NetError::TimedOut));
+    let took = start.elapsed();
+    assert!(took >= ms(1_400) && took < ms(10_000), "{took:?}");
+}
+
+#[test]
+fn a_frame_taken_little_by_little_gets_no_more_time_than_one_that_is_not() {
+    let listener = listen(Limits {
+        send_frame: ms(1_500),
+        ..Limits::default()
+    });
+    let mut peer = Raw::connect(listener.local_address());
+    peer.dial(&key(2), TRANSPORT_VERSION);
+    let (mut sender, _receiver) = taken(&listener).split();
+    thread::spawn(move || {
+        let mut some = vec![0; 20_000];
+        while peer.stream.read(&mut some).is_ok_and(|n| n > 0) {
+            thread::sleep(ms(100));
+        }
+    });
+    let start = Instant::now();
+    let full = batch(pattern(4 * 1024 * 1024), 0);
+    assert_eq!(in_time(move || sender.send(full)), Err(NetError::TimedOut));
+    let took = start.elapsed();
+    assert!(took >= ms(1_400) && took < ms(3_000), "{took:?}");
+}
+
+#[test]
+fn connections_reset_before_they_are_accepted_do_not_hold_up_the_paired_mac() {
+    let listener = listen(Limits::default());
+    let address = listener.local_address();
+    for _ in 0..100 {
+        let stream = TcpStream::connect(address).unwrap();
+        // Closing it now resets it.
+        let linger = Some(Duration::ZERO);
+        SockRef::from(&stream).set_linger(linger).unwrap();
+    }
+    let start = Instant::now();
+    eventually("the paired Mac gets in", || {
+        dial(address, Limits::default()).is_ok()
+    });
+    assert!(start.elapsed() < ms(2_000), "{:?}", start.elapsed());
 }
 
 #[test]
