@@ -384,8 +384,8 @@ function Group({ label, isLabelShown, error, isScrolled, children }: { label: st
         role="radiogroup"
         aria-labelledby={id}
         aria-describedby={error && `${id}-error`}
-        // More than five candidates scroll inside their list.
-        className={cn("flex flex-col gap-2", isScrolled && "max-h-[8.75rem] overflow-y-auto")}
+        // More than five candidates scroll inside their list, with part of the sixth in sight. Its padding is for the focus ring.
+        className={cn("flex flex-col gap-2", isScrolled && "-mx-1 -mt-1 max-h-40 overflow-y-auto p-1")}
       >
         {children}
       </div>
