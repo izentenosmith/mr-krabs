@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 /// What a peer may make this Mac hold or wait for. The defaults are the product's; tests lower
-/// them so as not to wait.
+/// them so as not to wait. Nothing checks them: `idle` must be well over the other Mac's
+/// `ping_every`, none may be zero, and a duration too long to add to the present time panics.
 #[derive(Debug, Clone)]
 pub struct Limits {
     /// Largest body of a batch, in bytes.

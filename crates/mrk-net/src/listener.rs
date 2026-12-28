@@ -94,7 +94,9 @@ impl Listener {
             changed: Condvar::new(),
         });
         let accepting = shared.clone();
-        let accepting = thread::Builder::new().spawn(move || accepting.accept(&socket))?;
+        let accepting = thread::Builder::new()
+            .spawn(move || accepting.accept(&socket))
+            .map_err(NetError::no_thread)?;
         Ok(Self {
             shared,
             address,
@@ -106,8 +108,9 @@ impl Listener {
         self.address
     }
 
-    /// The next session, or `None` after `wait`. The errors are [`NetError::UpdateNeeded`], from
-    /// a trusted Mac, and [`NetError::Closed`]; other failed attempts are only logged.
+    /// The next session, or `None` after `wait`. Two errors: [`NetError::UpdateNeeded`], from a
+    /// trusted Mac, after which the listener goes on, and [`NetError::Closed`], which is final.
+    /// Other failed attempts are only logged.
     pub fn next(&self, wait: Duration) -> Result<Option<Session>, NetError> {
         let is_waiting = |state: &mut State| state.arrived.is_empty() && !state.is_closed;
         let mut state = self.shared.wait(wait, is_waiting);
@@ -117,8 +120,11 @@ impl Listener {
         state.arrived.pop_front().transpose()
     }
 
-    /// Frees the port, and ends its threads, the handshakes in progress and the sessions not
-    /// taken yet.
+    /// Frees the port, and ends the handshakes in progress and the sessions not taken yet. A
+    /// handshake that is asking about trust ends once answered, and nobody waits for it.
+    ///
+    /// A session already taken goes on, and another listener doesn't know of it: close it before
+    /// starting one.
     pub fn close(&self) {
         let mut state = lock(&self.shared.state);
         state.is_closed = true;
@@ -150,12 +156,11 @@ impl Shared {
         wait_while(&self.changed, &self.state, most, is_waiting)
     }
 
-    /// Until the listener closes, and then until every handshake has ended.
+    /// Until the listener closes.
     fn accept(self: &Arc<Self>, socket: &TcpListener) {
-        let mut greeting: Vec<JoinHandle<()>> = Vec::new();
         while !lock(&self.state).is_closed {
             match socket.accept() {
-                Ok((stream, from)) => greeting.extend(self.admit(stream, from.ip())),
+                Ok((stream, from)) => self.admit(stream, from.ip()),
                 Err(e) => {
                     if e.kind() != ErrorKind::WouldBlock {
                         warn!(reason = %e.kind(), "accept failed");
@@ -163,30 +168,31 @@ impl Shared {
                     drop(self.wait(PAUSE, |state| !state.is_closed));
                 }
             }
-            greeting.retain(|one| !one.is_finished());
-        }
-        for one in greeting {
-            let _ = one.join();
         }
     }
 
     /// Greets a guest on a thread of its own, or hangs up when there is no place left.
-    fn admit(self: &Arc<Self>, stream: TcpStream, from: IpAddr) -> Option<JoinHandle<()>> {
+    fn admit(self: &Arc<Self>, stream: TcpStream, from: IpAddr) {
         let guest = Arc::new(Guest {
             stream: Arc::new(stream),
             address: from,
         });
         let mut state = lock(&self.state);
-        if state.is_closed || !has_place(&state.greeting, guest.address, &self.limits) {
-            return None;
+        if state.is_closed {
+            return;
+        }
+        if !has_place(&state.greeting, guest.address, &self.limits) {
+            debug!("no place for an incoming connection");
+            return;
         }
         state.greeting.push(guest.clone());
         drop(state);
         let shared = self.clone();
         let place = Place { shared, guest };
         // A thread that can't start drops the place with it.
-        let started = thread::Builder::new().spawn(move || place.greet());
-        started.ok()
+        if let Err(e) = thread::Builder::new().spawn(move || place.greet()) {
+            warn!(reason = %e.kind(), "an incoming connection got no thread");
+        }
     }
 
     fn shake_hands(&self, guest: &Guest) -> Result<Session, NetError> {

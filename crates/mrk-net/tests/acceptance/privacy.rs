@@ -32,6 +32,12 @@ fn forms(bytes: &[u8]) -> Vec<String> {
     ]
 }
 
+/// Whether any 4 bytes of `secret` in a row are in `text`.
+fn shows(text: &str, secret: &[u8]) -> bool {
+    let mut parts = secret.windows(4).flat_map(forms);
+    parts.any(|form| text.contains(&form))
+}
+
 #[test]
 fn ac23_no_key_payload_or_address_is_logged_or_printed() {
     const MARK: &[u8] = b"arriendo de Pudahuel";
@@ -78,14 +84,13 @@ fn ac23_no_key_payload_or_address_is_logged_or_printed() {
     let all = logged() + &debugged;
     for n in 1..=3 {
         for secret in [&key(n).to_bytes()[..], key(n).public().as_bytes()] {
-            for form in forms(secret) {
-                assert!(!all.contains(&form), "a key is printed");
-            }
+            assert!(!shows(&all, secret), "a key is printed");
         }
     }
-    for form in forms(MARK) {
-        assert!(!all.contains(&form), "a payload is printed");
-    }
+    assert!(!shows(&all, MARK), "a payload is printed");
+    // The contrast: a few bytes, wherever they are from, would be seen.
+    let some: String = MARK[7..11].iter().map(|b| format!("{b:02x}")).collect();
+    assert!(shows(&some, MARK));
     for form in ["127.0.0.1".to_owned(), format!(":{}", address.port())] {
         assert!(!all.contains(&form), "an address is printed: {form}");
     }

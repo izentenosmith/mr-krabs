@@ -1,5 +1,6 @@
 //! A lost connection comes back.
 
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -156,14 +157,39 @@ fn ac21_closing_the_dialler_ends_a_wait_and_an_attempt() {
 }
 
 #[test]
-fn closing_the_dialler_ends_an_attempt_to_connect() {
-    // A full queue of connections nobody accepts leaves the next one waiting.
-    let (_full, address) = raw_listener();
+fn a_dial_that_nobody_answers_ends_at_its_limits() {
+    // The system connects it, and then nothing is said.
+    let (_mute, address) = raw_listener();
+    let limits = Limits {
+        connect: ms(1_000),
+        handshake: ms(1_000),
+        ..Limits::default()
+    };
+    let (_full, _queued, never) = full_listener();
+    for to in [address, never] {
+        let limits = limits.clone();
+        let start = Instant::now();
+        let told = in_time(move || dial(to, limits).err());
+        let took = start.elapsed();
+        assert_eq!(told, Some(NetError::TimedOut));
+        assert!(took >= ms(900) && took < ms(6_000), "{took:?}");
+    }
+}
+
+/// A full queue of connections nobody accepts, which leaves the next one waiting.
+fn full_listener() -> (TcpListener, Vec<TcpStream>, SocketAddr) {
+    let (full, address) = raw_listener();
     let mut queued = Vec::new();
-    while let Ok(one) = std::net::TcpStream::connect_timeout(&address, ms(300)) {
+    while let Ok(one) = TcpStream::connect_timeout(&address, ms(300)) {
         queued.push(one);
         assert!(queued.len() < 5_000, "its queue never fills");
     }
+    (full, queued, address)
+}
+
+#[test]
+fn closing_the_dialler_ends_an_attempt_to_connect() {
+    let (_full, _queued, address) = full_listener();
     let limits = Limits {
         connect: PATIENCE,
         ..Limits::default()

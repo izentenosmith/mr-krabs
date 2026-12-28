@@ -205,6 +205,28 @@ fn ac09_neither_a_stranger_nor_a_man_in_the_middle_can_ask_for_an_update() {
     assert_eq!(told, Some(NetError::Malformed));
 }
 
+#[test]
+fn nothing_altered_on_the_way_back_can_ask_for_an_update() {
+    let listener = listen(Limits::default());
+    // The version is the last 18 bytes of the listener's message, and the verdict its second.
+    let version: Change = |n, mut record| {
+        let at = record.len() - 18;
+        record[at] ^= u8::from(n == 0);
+        vec![record]
+    };
+    let verdict: Change = |n, mut record| {
+        record[3] ^= u8::from(n == 1);
+        vec![record]
+    };
+    for change in [version, verdict] {
+        let cable = Cable::changing(listener.local_address(), as_is, change);
+        let told = dial(cable.address, Limits::default()).err();
+        assert_eq!(told, Some(NetError::BadCrypto));
+    }
+    let cable = Cable::changing(listener.local_address(), as_is, as_is);
+    assert!(dial(cable.address, Limits::default()).is_ok());
+}
+
 /// What our dialler says of a listener with this key, version and verdict.
 fn told_by(key_seed: u8, version: u16, verdict: u8) -> Option<NetError> {
     let (entry, address) = raw_listener();

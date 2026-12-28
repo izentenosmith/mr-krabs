@@ -269,6 +269,11 @@ pub struct Cable {
 
 impl Cable {
     pub fn to(listener: SocketAddr, change: Change) -> Self {
+        Self::changing(listener, change, as_is)
+    }
+
+    /// The same, with a change for what the listener sends too.
+    pub fn changing(listener: SocketAddr, change: Change, back_change: Change) -> Self {
         let (entry, address) = raw_listener();
         let cable = Self {
             address,
@@ -280,7 +285,7 @@ impl Cable {
             let (dialer, _) = entry.accept().unwrap();
             let listener = TcpStream::connect(listener).unwrap();
             let back = (listener.try_clone().unwrap(), dialer.try_clone().unwrap());
-            thread::spawn(move || carry(back.0, back.1, &heard, as_is));
+            thread::spawn(move || carry(back.0, back.1, &heard, back_change));
             carry(dialer, listener, &said, change);
         });
         cable

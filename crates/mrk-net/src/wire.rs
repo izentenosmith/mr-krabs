@@ -128,6 +128,9 @@ pub fn read_record(from: &mut impl Read, stage: Stage, into: &mut Vec<u8>) -> Re
     if len > stage.cap() {
         return Err(NetError::TooLarge);
     }
+    if len < TAG {
+        return Err(NetError::Malformed);
+    }
     into.clear();
     into.resize(len, 0);
     from.read_exact(into)?;
@@ -217,6 +220,9 @@ impl FrameDecoder {
             return Err(NetError::Malformed);
         }
         let len = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
+        if len != 0 && kind == Kind::Ping {
+            return Err(NetError::Malformed);
+        }
         if len > kind.cap(&self.limits) {
             return Err(NetError::TooLarge);
         }

@@ -85,14 +85,15 @@ impl Dialer {
         let (tell, told) = mpsc::channel();
         self.shared.set(Attempt::Connecting(tell.clone()))?;
         let within = self.limits.connect;
-        thread::Builder::new().spawn(move || {
-            // Nobody listens any more if the dialler was closed.
-            let _ = tell.send(Some(TcpStream::connect_timeout(&address, within)));
-        })?;
+        thread::Builder::new()
+            .spawn(move || {
+                // Nobody listens any more if the dialler was closed.
+                let _ = tell.send(Some(TcpStream::connect_timeout(&address, within)));
+            })
+            .map_err(NetError::no_thread)?;
         match told.recv() {
             Ok(Some(Ok(stream))) => Ok(stream),
-            Ok(Some(Err(e))) if e.kind() == io::ErrorKind::TimedOut => Err(NetError::TimedOut),
-            Ok(Some(Err(_))) => Err(NetError::Unreachable),
+            Ok(Some(Err(e))) => Err(NetError::no_connection(&e)),
             Ok(None) | Err(_) => Err(NetError::Closed),
         }
     }

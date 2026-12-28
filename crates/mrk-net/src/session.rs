@@ -3,7 +3,7 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use snow::TransportState;
 use tracing::info;
@@ -46,21 +46,31 @@ impl Link {
         lock(&self.ended).map_or(Ok(()), Err)
     }
 
+    /// The wait for a ping that is being sent counts as this message's time.
     fn write(&self, message: &Message) -> Result<(), NetError> {
-        self.write_after(&mut lock(&self.last_sent), message)
+        let since = Instant::now();
+        let mut last_sent = lock(&self.last_sent);
+        let left = self.limits.send_frame.saturating_sub(since.elapsed());
+        self.write_within(left, &mut last_sent, message)
     }
 
-    fn write_after(&self, last_sent: &mut Instant, message: &Message) -> Result<(), NetError> {
+    fn write_within(
+        &self,
+        most: Duration,
+        last_sent: &mut Instant,
+        message: &Message,
+    ) -> Result<(), NetError> {
         self.check_open()?;
         // Not the socket's own timeout, which macOS starts again whenever the peer takes a little.
         thread::scope(|scope| {
             let (done, waiting) = mpsc::channel::<()>();
-            thread::Builder::new().spawn_scoped(scope, move || {
-                let waited = waiting.recv_timeout(self.limits.send_frame);
+            let watching = thread::Builder::new().spawn_scoped(scope, move || {
+                let waited = waiting.recv_timeout(most);
                 if waited == Err(RecvTimeoutError::Timeout) {
                     self.end(NetError::TimedOut);
                 }
-            })?;
+            });
+            watching.map_err(NetError::no_thread)?;
             let written = self.write_records(message);
             drop(done);
             written
@@ -90,7 +100,9 @@ impl Link {
             let mut last_sent = lock(&self.last_sent);
             left = every.saturating_sub(last_sent.elapsed());
             if left.is_zero() {
-                if let Err(e) = self.write_after(&mut last_sent, &Message::Ping) {
+                if let Err(e) =
+                    self.write_within(self.limits.send_frame, &mut last_sent, &Message::Ping)
+                {
                     self.end(e);
                 }
                 left = every;
@@ -155,7 +167,9 @@ impl Session {
             has_ended: Condvar::new(),
         });
         let pinging = link.clone();
-        thread::Builder::new().spawn(move || pinging.keep_alive())?;
+        thread::Builder::new()
+            .spawn(move || pinging.keep_alive())
+            .map_err(NetError::no_thread)?;
         info!(is_dialer, "session opened");
         Ok(Self {
             open: Arc::new(Open(link)),
@@ -178,7 +192,8 @@ impl Session {
     }
 
     /// One half per direction, so that both Macs can send at once. The connection closes when
-    /// both are dropped.
+    /// both are dropped. Neither can close it from another thread: for that, take
+    /// [`closer`](Self::closer) first.
     pub fn split(self) -> (Sender, Receiver) {
         (Sender(self.open.clone()), Receiver(self.open))
     }
@@ -233,8 +248,6 @@ impl Closer {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -268,5 +281,48 @@ mod tests {
         closer.close();
         drop(noise);
         assert_eq!(reading.join().unwrap(), Err(NetError::Closed));
+    }
+
+    #[test]
+    fn a_session_that_ended_leaves_nothing_behind() {
+        let (_listener, near, _far) = pair(&Limits::default());
+        let link = Arc::downgrade(&near.open.0);
+        drop(near);
+        // Its thread holds it too, and by itself would only look at the next ping, in 15 seconds.
+        let start = Instant::now();
+        while link.strong_count() > 0 {
+            assert!(start.elapsed() < Duration::from_secs(6), "its thread stays");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_send_that_waits_for_another_gets_no_more_time() {
+        let limits = Limits {
+            send_frame: Duration::from_secs(3),
+            ..Limits::default()
+        };
+        let (_listener, near, _far) = pair(&limits);
+        let link = near.open.0.clone();
+        let (mut sender, _receiver) = near.split();
+        let ping = lock(&link.last_sent);
+        let sending = thread::spawn(move || {
+            loop {
+                let start = Instant::now();
+                let bytes = vec![0; 4 * 1024 * 1024];
+                let batch = Frame::Batch {
+                    bytes,
+                    remaining: 0,
+                };
+                if let Err(e) = sender.send(batch) {
+                    return (e, start.elapsed());
+                }
+            }
+        });
+        thread::sleep(Duration::from_millis(2_500));
+        drop(ping);
+        let (ended, took) = sending.join().unwrap();
+        assert_eq!(ended, NetError::TimedOut);
+        assert!(took < Duration::from_millis(4_500), "{took:?}");
     }
 }

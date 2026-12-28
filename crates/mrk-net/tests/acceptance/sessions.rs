@@ -3,7 +3,10 @@
 use std::io::{BufRead, BufReader, Read};
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Instant;
 
 use mrk_net::*;
 use pretty_assertions::assert_eq;
@@ -138,19 +141,29 @@ fn ac10_closing_ends_a_blocked_read_and_a_blocked_write_at_once() {
     let (mut far_sender, mut far_receiver) = dialled.split();
     let reading = thread::spawn(move || (receiver.recv(), receiver));
     // Nobody reads the other end, so this fills the system's buffers and waits.
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = sent.clone();
     let writing = thread::spawn(move || {
         loop {
             if let Err(e) = sender.send(batch(pattern(4 * 1024 * 1024), 0)) {
                 return (e, sender);
             }
+            count.fetch_add(1, Ordering::Relaxed);
         }
     });
-    thread::sleep(ms(500));
+    eventually("the write waits", || {
+        let before = sent.load(Ordering::Relaxed);
+        thread::sleep(ms(1_000));
+        sent.load(Ordering::Relaxed) == before
+    });
     assert!(!reading.is_finished() && !writing.is_finished());
+    let start = Instant::now();
     closer.close();
     let (read, mut receiver) = in_time(move || reading.join().unwrap());
     let (wrote, mut sender) = in_time(move || writing.join().unwrap());
     assert_eq!((read, wrote), (Err(NetError::Closed), NetError::Closed));
+    // The next ping, 15 seconds after the last, would end the read too.
+    assert!(start.elapsed() < ms(5_000), "{:?}", start.elapsed());
     let _ = far_sender.send(Frame::Hello(vec![1]));
     assert_eq!(receiver.recv(), Err(NetError::Closed));
     assert_eq!(sender.send(Frame::Hello(vec![1])), Err(NetError::Closed));
@@ -162,4 +175,29 @@ fn ac10_closing_ends_a_blocked_read_and_a_blocked_write_at_once() {
         }
     });
     assert_eq!(ended, NetError::Disconnected);
+}
+
+#[test]
+fn a_ping_that_is_due_waits_for_the_frame_being_sent() {
+    let limits = Limits {
+        ping_every: ms(100),
+        ..Limits::default()
+    };
+    let (_listener, accepted, dialled) = pair(limits);
+    let (mut sender, _receiver) = accepted.split();
+    let (_far_sender, mut far_receiver) = dialled.split();
+    let sending = thread::spawn(move || {
+        for n in 0..3 {
+            sender.send(batch(pattern(4 * 1024 * 1024), n)).unwrap();
+        }
+        sender
+    });
+    // Nobody reads, so a frame is left half sent while many pings become due.
+    thread::sleep(ms(1_500));
+    assert!(!sending.is_finished());
+    for n in 0..3 {
+        let whole = Ok(batch(pattern(4 * 1024 * 1024), n));
+        assert!(far_receiver.recv() == whole, "batch {n} came broken");
+    }
+    sending.join().unwrap();
 }

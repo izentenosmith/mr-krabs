@@ -58,15 +58,82 @@ impl From<io::Error> for NetError {
             | Kind::ConnectionReset
             | Kind::ConnectionAborted
             | Kind::BrokenPipe
-            | Kind::NotConnected => Self::Disconnected,
+            | Kind::NotConnected
+            | Kind::HostUnreachable
+            | Kind::NetworkDown
+            | Kind::NetworkUnreachable => Self::Disconnected,
             other => Self::Io(other),
+        }
+    }
+}
+
+impl NetError {
+    /// Why a thread did not start. The system calls it `WouldBlock`, which elsewhere is a timeout.
+    pub(crate) fn no_thread(error: io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+
+    /// Why a connection was not made.
+    pub(crate) fn no_connection(error: &io::Error) -> Self {
+        // `ENFILE` and `EMFILE`: this Mac has no descriptor left.
+        if matches!(error.raw_os_error(), Some(23 | 24)) {
+            Self::Io(error.kind())
+        } else if error.kind() == io::ErrorKind::TimedOut {
+            Self::TimedOut
+        } else {
+            Self::Unreachable
         }
     }
 }
 
 /// `snow` says why in terms that mean nothing to a caller.
 impl From<snow::Error> for NetError {
-    fn from(_: snow::Error) -> Self {
-        Self::BadCrypto
+    fn from(error: snow::Error) -> Self {
+        match error {
+            snow::Error::Rng => Self::Io(io::ErrorKind::Other),
+            _ => Self::BadCrypto,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn a_fault_of_this_mac_is_not_the_other_ones() {
+        // The codes are the same on macOS and Linux.
+        let (interrupted, no_descriptors) = (4, 24);
+        let os = io::Error::from_raw_os_error;
+        assert_eq!(
+            NetError::no_thread(io::ErrorKind::WouldBlock.into()).code(),
+            "IO"
+        );
+        assert_eq!(NetError::no_connection(&os(no_descriptors)).code(), "IO");
+        assert_eq!(
+            NetError::no_connection(&os(interrupted)),
+            NetError::Unreachable
+        );
+        let late = io::ErrorKind::TimedOut.into();
+        assert_eq!(NetError::no_connection(&late), NetError::TimedOut);
+        assert_eq!(NetError::from(snow::Error::Rng).code(), "IO");
+        assert_eq!(NetError::from(snow::Error::Decrypt), NetError::BadCrypto);
+    }
+
+    #[test]
+    fn losing_the_network_is_a_lost_connection() {
+        use io::ErrorKind as Kind;
+        for kind in [
+            Kind::NetworkDown,
+            Kind::NetworkUnreachable,
+            Kind::HostUnreachable,
+        ] {
+            assert_eq!(
+                NetError::from(io::Error::from(kind)),
+                NetError::Disconnected
+            );
+        }
     }
 }

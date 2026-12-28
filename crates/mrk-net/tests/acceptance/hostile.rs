@@ -39,7 +39,7 @@ fn told(plaintexts: &[Vec<u8>]) -> Result<Frame, NetError> {
 #[test]
 fn ac11_a_length_over_its_cap_is_refused_before_its_body() {
     // Only headers are ever sent, so an answer means the body was not waited for.
-    for (kind, cap) in [(1, 65_536), (2, MIB_4), (3, 65_536), (4, 0)] {
+    for (kind, cap) in [(1, 65_536), (2, MIB_4), (3, 65_536)] {
         let over = plain(kind, cap + 1, 0, &[]);
         assert_eq!(told(&[over]), Err(NetError::TooLarge), "kind {kind}");
         let most = plain(kind, u32::MAX, 0, &[]);
@@ -86,12 +86,13 @@ fn ac13_every_other_departure_from_the_format_is_malformed() {
     };
     // The contrast: filled before the last, it is a frame.
     assert_eq!(told(&two_records(FULL)), Ok(batch(pattern(70_000), 0)));
-    let wrong: [(&str, Vec<Vec<u8>>); 11] = [
+    let wrong: [(&str, Vec<Vec<u8>>); 12] = [
         ("kind 0", vec![plain(0, 0, 0, &[])]),
         ("kind 5", vec![plain(5, 0, 0, &[])]),
         ("remaining on a hello", vec![plain(1, 0, 1, &[])]),
         ("remaining on a receipt", vec![plain(3, 0, 1, &[])]),
         ("remaining on a ping", vec![plain(4, 0, 1, &[])]),
+        ("a ping with a body", vec![plain(4, 1, 0, &[0])]),
         ("an empty record", vec![vec![]]),
         ("a cut header", vec![hello(0)[..12].to_vec()]),
         ("one byte too many", vec![[hello(9), vec![0]].concat()]),
@@ -111,6 +112,13 @@ fn ac13_every_other_departure_from_the_format_is_malformed() {
         peer.write(&record(kind, &sealed));
         let got = in_time(move || receiver.recv());
         assert_eq!(got, Err(NetError::Malformed), "record kind {kind}");
+    }
+    // Too short for what authenticates it.
+    for len in [0, 15] {
+        let (_listener, (_sender, mut receiver), mut peer) = facing_raw();
+        peer.write(&record(DATA, &pattern(len)));
+        let got = in_time(move || receiver.recv());
+        assert_eq!(got, Err(NetError::Malformed), "a record of {len}");
     }
     // Kind 2 is the pairing's, and refused before the handshake too.
     let listener = listen(Limits::default());
@@ -331,7 +339,9 @@ proptest! {
     #[test]
     fn ac12_fuzz_a_live_listener_at_each_step(
         step in 0..3_usize,
-        noise in prop::collection::vec(any::<u8>(), 0..400),
+        // Only a message of the exact length gets as far as its authentication.
+        noise in prop_oneof![Just(32_usize), Just(66), 0..400_usize]
+            .prop_flat_map(|len| prop::collection::vec(any::<u8>(), len)),
         has_header in any::<bool>(),
     ) {
         use std::sync::LazyLock;

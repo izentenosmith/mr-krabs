@@ -42,8 +42,9 @@ pub use wire::Frame;
 /// Two Macs talk only when theirs are equal; there is nothing to negotiate.
 pub const TRANSPORT_VERSION: u16 = 1;
 
-/// Whether this key is paired and not revoked. Unknown and revoked get the same refusal. Its time
-/// counts as the handshake's, so it must answer promptly.
+/// Whether this key is paired and not revoked: one key at most, and never this Mac's own. Unknown and revoked get the same refusal. Its time
+/// counts as the handshake's, so it must answer promptly. It may still be asked, or answering,
+/// just after its listener is closed.
 pub type Trust = Arc<dyn Fn(&PublicKey) -> bool + Send + Sync>;
 
 /// Nothing here leaves a lock's contents half changed, so a panic elsewhere doesn't spoil them.

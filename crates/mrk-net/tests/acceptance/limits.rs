@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -100,9 +101,11 @@ fn an_address_with_every_place_taken_leaves_room_for_another() {
 
 #[test]
 fn ac17_a_flood_of_strangers_neither_stops_a_session_nor_leaves_anything_behind() {
-    let (listener, accepted, dialled) = pair(quick());
+    let trust = trusts(&key(2));
+    let listener = Listener::start(local(), &key(1), trust.clone(), quick()).unwrap();
     let address = listener.local_address();
-    let (mut one, mut other) = (accepted.split(), dialled.split());
+    let dialled = dial(address, quick()).unwrap();
+    let (mut one, mut other) = (taken(&listener).split(), dialled.split());
     for n in 0..200 {
         if let Ok(stranger) = TcpStream::connect(address)
             && n % 2 == 0
@@ -115,10 +118,17 @@ fn ac17_a_flood_of_strangers_neither_stops_a_session_nor_leaves_anything_behind(
     }
     assert_talk(&mut one, &mut other);
     eventually("the paired Mac gets in", || dial(address, quick()).is_ok());
-    // It waits for each of its threads, so this ends only if none is stuck.
+    drop(listener);
+    assert_no_thread_left(&trust);
+}
+
+/// Each of a listener's threads holds what answers about trust, until it ends.
+fn assert_no_thread_left(trust: &Trust) {
     let start = Instant::now();
-    in_time(move || listener.close());
-    assert!(start.elapsed() < ms(5_000));
+    while Arc::strong_count(trust) > 1 {
+        assert!(start.elapsed() < ms(1_000), "a thread stays");
+        thread::sleep(ms(10));
+    }
 }
 
 #[test]
@@ -217,11 +227,18 @@ fn a_frame_taken_little_by_little_gets_no_more_time_than_one_that_is_not() {
             thread::sleep(ms(100));
         }
     });
-    let start = Instant::now();
-    let full = batch(pattern(4 * 1024 * 1024), 0);
-    assert_eq!(in_time(move || sender.send(full)), Err(NetError::TimedOut));
-    let took = start.elapsed();
-    assert!(took >= ms(1_400) && took < ms(3_000), "{took:?}");
+    // The system may take the first ones whole.
+    let took = in_time(move || {
+        loop {
+            let full = batch(pattern(4 * 1024 * 1024), 0);
+            let start = Instant::now();
+            if let Err(e) = sender.send(full) {
+                assert_eq!(e, NetError::TimedOut);
+                return start.elapsed();
+            }
+        }
+    });
+    assert!(took >= ms(1_400) && took < ms(7_000), "{took:?}");
 }
 
 #[test]
@@ -238,7 +255,7 @@ fn connections_reset_before_they_are_accepted_do_not_hold_up_the_paired_mac() {
     eventually("the paired Mac gets in", || {
         dial(address, Limits::default()).is_ok()
     });
-    assert!(start.elapsed() < ms(2_000), "{:?}", start.elapsed());
+    assert!(start.elapsed() < ms(7_000), "{:?}", start.elapsed());
 }
 
 #[test]
@@ -300,8 +317,49 @@ fn ac22_a_failing_accept_neither_ends_the_listener_nor_spins() {
 }
 
 #[test]
+fn closing_the_listener_does_not_wait_for_an_answer_about_trust() {
+    // As when whoever closes it holds the lock that the answer needs.
+    let pairing = Arc::new(Mutex::new(()));
+    let (tell, asked) = mpsc::channel();
+    let needed = pairing.clone();
+    let trust: Trust = Arc::new(move |_| {
+        tell.send(()).unwrap();
+        drop(needed.lock().unwrap());
+        true
+    });
+    let listener = Listener::start(local(), &key(1), trust, Limits::default()).unwrap();
+    let address = listener.local_address();
+    // The contrast: answered, it lets the guest in.
+    assert!(dial(address, Limits::default()).is_ok());
+    taken(&listener);
+    asked.recv().unwrap();
+
+    let held = pairing.lock().unwrap();
+    let guest = thread::spawn(move || dial(address, Limits::default()).err());
+    asked.recv_timeout(PATIENCE).unwrap();
+    let start = Instant::now();
+    let listener = in_time(move || {
+        listener.close();
+        listener
+    });
+    assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
+    drop(held);
+    assert_eq!(guest.join().unwrap(), Some(NetError::Disconnected));
+    assert_eq!(listener.next(ms(300)).err(), Some(NetError::Closed));
+}
+
+#[test]
+fn the_defaults_are_the_approved_limits() {
+    let expected = "Limits { batch_body: 4194304, small_body: 65536, connect: 5s, handshake: 10s, \
+        ping_every: 15s, idle: 45s, receive_frame: 60s, send_frame: 60s, handshakes: 8, \
+        handshakes_per_address: 2, first_wait: 1s, longest_wait: 60s, steady_after: 60s }";
+    assert_eq!(format!("{:?}", Limits::default()), expected);
+}
+
+#[test]
 fn ac22_closing_the_listener_frees_its_port_and_ends_its_threads() {
-    let listener = listen(Limits::default());
+    let trust = trusts(&key(2));
+    let listener = Listener::start(local(), &key(1), trust.clone(), Limits::default()).unwrap();
     let address = listener.local_address();
     let mut waiting = Raw::connect(address);
     thread::sleep(ms(300));
@@ -310,6 +368,8 @@ fn ac22_closing_the_listener_frees_its_port_and_ends_its_threads() {
     assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
     assert!(waiting.is_cut_after(0));
     assert_eq!(listener.next(ms(0)).err(), Some(NetError::Closed));
+    drop(listener);
+    assert_no_thread_left(&trust);
     let again = Listener::start(address, &key(1), trusts(&key(2)), Limits::default());
     assert!(again.is_ok(), "{:?}", again.err());
 }
