@@ -937,14 +937,40 @@ impl App {
         }) {
             return Ok(None);
         }
-        Ok(Some(RuleWrite {
+        self.moved_back(rule, previous).map(Some)
+    }
+
+    /// What the undo of an import writes to an item it paid: the date `was` is due again.
+    /// `None` when `next`, the date the import left, was paid or skipped, or the item changed or
+    /// is gone.
+    pub(crate) fn unpay_item(
+        &self,
+        rule_id: &str,
+        was: &str,
+        next: &str,
+    ) -> Result<Option<RuleWrite>, ApiError> {
+        let row = self.store.recurring_rule(rule_id)?;
+        let Some(row) = row.filter(|r| !r.deleted && r.next_date == next) else {
+            return Ok(None);
+        };
+        let rule = self.rule_of(row)?;
+        match rule.rec.step(rule.next, -1) {
+            Some(previous) if previous.to_string() == was => {
+                self.moved_back(rule, previous).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn moved_back(&self, rule: Rule, previous: Date) -> Result<RuleWrite, ApiError> {
+        Ok(RuleWrite {
             pays: None,
-            vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            vis: self.legs_visibility(&[rule.source, rule.dest])?,
             rule: RecurringRuleRow {
                 next_date: previous.to_string(),
                 ..rule.row
             },
-        }))
+        })
     }
 
     /// An entry keeping its link to `rule_id` may change legs only onto the rule's template;

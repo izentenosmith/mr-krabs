@@ -590,25 +590,7 @@ impl App {
             }
         }
         self.store.write(|w| {
-            w.update_entry(
-                &EntryRow {
-                    deleted,
-                    ..entry.clone()
-                },
-                vis,
-            )?;
-            for p in &rows {
-                w.update_posting(
-                    &PostingRow {
-                        deleted,
-                        ..p.clone()
-                    },
-                    vis,
-                )?;
-            }
-            if entry.kind == INSTALLMENT_PURCHASE {
-                self.set_plan_deleted(w, &entry.id, deleted, vis)?;
-            }
+            self.write_deleted(w, entry, &rows, deleted, vis)?;
             for (share, v) in &share_vis {
                 w.set_share_settled(share, None, *v)?;
             }
@@ -623,6 +605,33 @@ impl App {
             self.ensure_balances(false)
         })?;
         tracing::debug!(entry = %entry.id, deleted, "transaction deleted flag set");
+        Ok(())
+    }
+
+    /// The entry, these postings and its plan, inside a write.
+    pub(crate) fn write_deleted(
+        &self,
+        w: &Write<'_>,
+        entry: &EntryRow,
+        rows: &[PostingRow],
+        deleted: bool,
+        vis: Visibility,
+    ) -> Result<(), ApiError> {
+        let entry = EntryRow {
+            deleted,
+            ..entry.clone()
+        };
+        w.update_entry(&entry, vis)?;
+        for p in rows {
+            let p = PostingRow {
+                deleted,
+                ..p.clone()
+            };
+            w.update_posting(&p, vis)?;
+        }
+        if entry.kind == INSTALLMENT_PURCHASE {
+            self.set_plan_deleted(w, &entry.id, deleted, vis)?;
+        }
         Ok(())
     }
 

@@ -1,0 +1,115 @@
+//! What an undo reads, and what it leaves in the import's record (REQ-513).
+
+use mrk_store::{CategoryMergeWrite, EntryStampRow, Store};
+
+const ROWS: &str = r#"
+    INSERT INTO household (id,name,base_currency_code,hlc,hlc_device) VALUES ('h','Casa','CLP',1,'a');
+    INSERT INTO account (id,name,kind,currency_code,scope,visibility,hlc,hlc_device)
+        VALUES ('chk','Cuenta','checking','CLP','household','shared_full',1,'a');
+    INSERT INTO category (id,kind,name,name_key,hlc,hlc_device)
+        VALUES ('was','expense','Uno','uno',1,'a'), ('into','expense','Dos','dos',1,'a');
+    INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
+        VALUES ('b1','chk','uno.csv','01','mapping','committed','2026-12-01',50,'a'),
+               ('b2','chk','dos.csv','02','mapping','committed','2026-12-02',70,'a');
+    INSERT INTO import_batch_local (batch_id,committed_hlc) VALUES ('b1',50),('b2',70);
+    INSERT INTO journal_entry (id,entry_date,kind,description,import_batch_id,hlc,hlc_device,deleted)
+        VALUES ('e1','2026-11-10','regular','Uno','b1',49,'a',0),
+               ('e2','2026-11-11','regular','Dos','b1',60,'a',1);
+    INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,hlc,hlc_device)
+        VALUES ('p1','e1','account','chk',-5,'CLP','cleared',69,'a');
+    INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,hlc_device)
+        VALUES ('p2','e1','category','into',5,'CLP',49,'a');
+    INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json,new_json)
+        VALUES ('b2',1,1,'posting','p1','updated','status','"pending"','"cleared"'),
+               ('b2',2,2,'posting','gone','updated','category_id','"was"','null');
+    INSERT INTO import_row (id,batch_id,row_no,currency_code,decision,matched_entry_id)
+        VALUES ('r1','b1',1,'CLP','create','e1'), ('r2','b2',1,'CLP','merge','e1');
+"#;
+
+fn store() -> Store {
+    let mut s = Store::open_in_memory().unwrap();
+    s.migrate().unwrap();
+    s.ensure_local_device().unwrap();
+    s.connection().execute_batch(ROWS).unwrap();
+    s
+}
+fn text(s: &Store, sql: &str) -> String {
+    s.connection().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn an_import_gives_what_it_created_and_who_wrote_it_last() {
+    let s = store();
+    let created = s.entries_of_import("b1").unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].id, "e1");
+    let stamp = |hlc, import_hlc| EntryStampRow {
+        entry_id: "e1".into(),
+        hlc,
+        import_hlc,
+    };
+    // The later import wrote p1, not the user.
+    assert_eq!(
+        s.entry_row_stamps(&["e1".into()]).unwrap(),
+        [stamp(49, 0), stamp(49, 0), stamp(69, 70)]
+    );
+}
+
+#[test]
+fn only_a_later_import_that_is_not_undone_joined_a_transaction() {
+    let s = store();
+    let joined = |s: &Store, stamp| {
+        let joins = s.later_joins(stamp, &["e1".into()]).unwrap();
+        joins.into_iter().map(|j| j.file_name).collect::<Vec<_>>()
+    };
+    assert_eq!(joined(&s, 50), ["dos.csv"]);
+    assert!(joined(&s, 70).is_empty());
+    s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z"))
+        .unwrap();
+    assert!(joined(&s, 50).is_empty());
+}
+
+#[test]
+fn an_undone_import_keeps_the_privacy_of_its_record_and_moves_its_stamp() {
+    let s = store();
+    s.connection()
+        .execute_batch(
+            "INSERT INTO change_log (change_id,hlc,device_id,entity,entity_id,op,fields_json,visibility,applied_at)
+             SELECT 'x', 50, id, 'import_batch', 'b1', 'upsert', '{}', 'household', '' FROM device LIMIT 1",
+        )
+        .unwrap();
+    for (id, visibility) in [("b1", "household"), ("b2", "private")] {
+        s.write(|w| w.revert_import_batch(id, "2026-12-03T10:00:00Z"))
+            .unwrap();
+        let last =
+            "SELECT entity_id || ' ' || visibility FROM change_log ORDER BY seq DESC LIMIT 1";
+        assert_eq!(text(&s, last), format!("{id} {visibility}"));
+        let stamp = s.import_stamp(id).unwrap().unwrap();
+        assert!(stamp > 70);
+        let row = format!("SELECT status || ' ' || hlc FROM import_batch WHERE id = '{id}'");
+        assert_eq!(text(&s, &row), format!("reverted {stamp}"));
+    }
+}
+
+#[test]
+fn a_category_an_undo_may_give_back_is_in_use_and_follows_its_merge() {
+    let mut s = store();
+    assert_eq!(s.category_reference_count("was").unwrap(), 1);
+    s.apply_category_merge(&CategoryMergeWrite {
+        from: "was".into(),
+        into: "into".into(),
+        reparent: vec![],
+        archive: vec![],
+        move_budget_lines: vec![],
+        sum_budget_lines: vec![],
+        clear_suggestions: vec![],
+    })
+    .unwrap();
+    let changes = s.import_changes("b2").unwrap();
+    assert_eq!(changes[1].old_json, "\"into\"");
+    // p2 and the change; once undone, only p2.
+    assert_eq!(s.category_reference_count("into").unwrap(), 2);
+    s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z"))
+        .unwrap();
+    assert_eq!(s.category_reference_count("into").unwrap(), 1);
+}

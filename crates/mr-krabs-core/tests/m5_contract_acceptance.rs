@@ -111,6 +111,8 @@ const BUILT: [&str; 29] = [
     "import_list",
     "import_account_set",
     "import_commit",
+    "import_undo_preview",
+    "import_undo",
     "import_discard",
     "import_rows_update",
     "import_rows_share",

@@ -122,7 +122,7 @@ M1/DEC-6 from C0's brief.)*
 | **Categories** | `category_tree` | `{ kind? }` | `CategoryNodeDto[]` |
 | | `category_create` | `CategoryInput { kind, parent_id?, name, icon? }` | `CategoryDto` |
 | | `category_update` / `category_move` / `category_archive` | `{ id, name?, icon? }` / `{ id, parent_id?, index }` / `{ id, archived }` | `CategoryDto` |
-| | `category_delete` | `{ id, merge_into_id? }` (required when the category has transactions or budgets) | `()` |
+| | `category_delete` | `{ id, merge_into_id? }` (required when the category is in use, also by what the undo of an import may give back) | `()` |
 | **Transactions** | `tx_list` | `TxQuery { view, account_id?, category_id?, from?, to?, text?, status?, cursor, limit, memberId? (M3) }` | `Page<TxRowDto>` |
 | | `tx_get` | `{ id }` | `TxDetailDto` |
 | | `tx_create` | `NewTxInput` (expense/income/transfer/split, sharing, attribution, tags) | `TxDetailDto` |
@@ -160,7 +160,7 @@ M1/DEC-6 from C0's brief.)*
 | | `import_unknown_categories` / `import_category_resolve` | batch / batch, name, an existing category or account, and the side it applies to (`charges`, `credits`, `both`); rows whose category the user chose keep it, and the format remembers the name at Commit. An income category takes only the credits | names in the file that match nothing, with their charges, credits and suggested kind |
 | | `import_commit` | batch | `committed`, or `needs_review` with the rows whose recorded data changed or that now match a transaction recorded since that the user was not shown (maybe none) and whether budgets changed; the ledger is then untouched |
 | | `import_discard` | batch; deletes the review and keeps its format, with nothing of its texts left in the database file (DEC-549) | – |
-| | `import_undo_preview` / `import_undo` | batch / batch and the preview's token | counts (deleted, edited since, merged, opening balances, budgets), `unpaidRecurring` (count and names), `laterMerges` (count and file of each later import), blockers with entry id and reason, settlement warning, a token / `undone`, or `preview_changed` with the new preview and nothing written |
+| | `import_undo_preview` / `import_undo` | batch / batch and the preview's token | counts (deleted, edited since, already there and changed by the import, opening balances, budgets), `unpaidRecurring` (count and names), `laterMerges` (count and file of each later import), blockers with entry id and reason, settlement warning, a token / `undone`, or `preview_changed` with the new preview and nothing written. `CONFLICT` while there are blockers; `NOT_FOUND` for an import that isn't recorded, was undone or was made on another Mac |
 | | `import_workbook_stage` / `import_workbook_get` / `import_workbook_update` | path, year, default account, budget scope and, read again, the review it replaces / batch / changes: rows, months, budget scope, budget choices, default account, whether the review was opened | labels, each with its part of the sheet (`part`: `income`, `expense` or `savings`), months, balances before and after, budget conflicts, categories whose planned amounts are added up (their labels, months and total), planned savings |
 | | `import_progress` / `import_cancel` | – | step, done, total, `cancellable` / whether it was cancelled. Both answer while an import holds the app |
 | **Rules** (M5) | `rule_list` / `rule_save` / `rule_move` / `rule_delete` | – / rule and, from a review, its batch / id and place / id | rules in order, a new one first; saving from a review also says how many of its rows changed |

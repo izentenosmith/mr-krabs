@@ -20,6 +20,7 @@ mod import_commit;
 mod import_match;
 mod import_profiles;
 mod import_review;
+mod import_undo;
 mod installments;
 mod recurring;
 mod reports;
@@ -38,6 +39,7 @@ pub use import_review::{
     ImportBatchRow, ImportCandidateRow, ImportNameRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow,
 };
+pub use import_undo::{EntryStampRow, LaterJoinRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};

@@ -674,9 +674,9 @@ fn units(all: &mut Vec<ImportChangeRow>, changes: Vec<Change>) {
         for (field, old_json, new_json) in change.fields {
             all.push(ImportChangeRow {
                 unit,
-                entity: change.entity,
+                entity: change.entity.to_owned(),
                 entity_id: change.id.clone(),
-                field,
+                field: field.to_owned(),
                 old_json,
                 new_json,
             });
