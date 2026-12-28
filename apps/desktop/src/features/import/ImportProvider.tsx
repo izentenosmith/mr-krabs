@@ -8,6 +8,7 @@ import {
   ApiError,
   type ImportBatchDto,
   type ImportDetectDto,
+  type ImportProfileChoice,
   type ImportProgressDto,
   type ImportStageInput,
   type ImportUndoDto,
@@ -17,6 +18,7 @@ import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { isNotImplemented } from "@/lib/api-errors";
 
 import type { ColumnsForm } from "./columnsForm";
+import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { importQuery, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
@@ -34,16 +36,6 @@ export interface Matching {
   replaces?: Pick<ImportBatchDto, "id" | "accountId" | "profileId">;
   /** What the user had chosen, when the page is opened again with Rust's refusal. */
   form?: ColumnsForm;
-  accountId?: string;
-  refusal?: ApiError;
-}
-
-/** What a PDF still lacks. Its path and its password live here only, as a file's path does above. */
-export interface PdfStep {
-  asks: "password" | "account";
-  path: string;
-  password?: string;
-  /** The one Rust refused. */
   accountId?: string;
   refusal?: ApiError;
 }
@@ -104,9 +96,6 @@ const firstStep = (run: Run | null): ImportProgressDto | null =>
   run && { step: run.kind === "undo" ? "undoing" : "reading", done: 0, total: null, cancellable: run.kind !== "undo" };
 
 const fileNameOf = (path: string) => path.split("/").at(-1)!;
-const isPasswordAsked = ({ fields }: ApiError) =>
-  fields?.file === "errors.import.passwordNeeded" || fields?.file === "errors.import.passwordWrong";
-const isFieldRefused = ({ code }: ApiError) => code === "VALIDATION" || code === "CURRENCY_MISMATCH";
 
 /**
  * The one import that can run at a time, kept above the pages so leaving one never loses it: which
@@ -127,7 +116,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [refusal, setRefusal] = useState<ApiError | null>(null);
   const [matching, setMatching] = useState<RunningImport["matching"]>(null);
   const [alreadyOpen, setAlreadyOpen] = useState<(RunningImport["alreadyOpen"] & { wasSeen?: boolean }) | null>(null);
-  const [pdfStep, setPdfStep] = useState<(PdfStep & { wasSeen: boolean }) | null>(null);
+  const pdf = usePdfStep(path === IMPORT);
   const [undoing, setUndoing] = useState<{ batch: ImportBatchDto; opener: Element | null; handlers: UndoHandlers } | null>(null);
 
   // Rust says where it is while one runs here, or until it says that none does.
@@ -170,7 +159,6 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setMatching((m) => (!m ? m : path === COLUMNS ? { ...m, wasOpened: true } : m.wasOpened && !running.current ? null : m));
     setAlreadyOpen((o) => (!o ? o : path === `${IMPORT}/${o.batchId}` ? { ...o, wasSeen: true } : o.wasSeen ? null : o));
-    setPdfStep((s) => (!s ? s : path === IMPORT ? { ...s, wasSeen: true } : s.wasSeen ? null : s));
     if (path !== IMPORT) setRefusal(null);
   }, [path]);
 
@@ -188,15 +176,14 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
   const sayStepMissing = (file: string) =>
     toast(t("import.stepMissing", { file }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
-  const askPdf = ({ password, ...next }: PdfStep) => {
-    if (at.current === IMPORT) return setPdfStep({ ...next, password, wasSeen: true });
-    // Nothing keeps a password while the user is elsewhere: it is asked again.
-    setPdfStep(password ? { asks: "password", path: next.path, wasSeen: false } : { ...next, wasSeen: false });
-    sayStepMissing(fileNameOf(next.path));
+  const askPdf = (next: PdfStep) => {
+    const isHere = at.current === IMPORT;
+    pdf.ask(next, isHere);
+    if (!isHere) sayStepMissing(fileNameOf(next.path));
   };
   const staged = (batch: ImportBatchDto) => {
     setMatching(null);
-    setPdfStep(null);
+    pdf.forget();
     qc.setQueryData(importQuery(batch.id).queryKey, batch);
     void refreshImports(qc);
     showReview(batch);
@@ -211,12 +198,23 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       } catch (raw) {
         const error = ApiError.from(raw);
         if (isPasswordAsked(error)) return askPdf({ asks: "password", path, refusal: error });
-        setPdfStep(null);
+        pdf.forget();
         if (error.code === "IMPORT_CANCELLED") toast(t("import.cancelled"));
         else if (at.current === IMPORT) setRefusal(error);
         else toast.error(t(refusalKey(error)));
       }
     });
+  };
+
+  /** Prepares the review; a refusal about a field is asked again. */
+  const stageOrAsk = async (input: ImportStageInput, ask: (refusal: ApiError) => void) => {
+    try {
+      staged(await api.import.stage(input));
+    } catch (raw) {
+      const refusal = ApiError.from(raw);
+      if (refusal.code !== "VALIDATION" && refusal.code !== "CURRENCY_MISMATCH") throw raw;
+      ask(refusal);
+    }
   };
 
   const readFile = (path: string, password?: string) =>
@@ -225,7 +223,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       const [profile, ...others] = found.profiles;
       const isPdf = found.format === "pdf";
       if (found.openBatchId) {
-        setPdfStep(null);
+        pdf.forget();
         setAlreadyOpen({ batchId: found.openBatchId, hasSheets: found.sheets.length > 1 });
         return showReview({ id: found.openBatchId, fileName: found.fileName });
       }
@@ -233,28 +231,17 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       const accountId = profile?.lastAccountId;
       if (!accountId || others.length > 0) return isPdf ? askPdf({ asks: "account", path, password }) : askStep({ path, found });
       setRun({ kind: "read", fileName: found.fileName });
-      try {
-        staged(await api.import.stage({ path, password, accountId, profile: { type: "saved", id: profile.id } }));
-      } catch (raw) {
-        const refusal = ApiError.from(raw);
-        if (!isFieldRefused(refusal)) throw raw;
-        // Its account or its format no longer fits: the user sees which field, filled in.
-        if (isPdf) askPdf({ asks: "account", path, password, accountId, refusal });
-        else askStep({ path, found, refusal });
-      }
+      const saved: ImportProfileChoice = { type: "saved", id: profile.id };
+      // When its account or its format no longer fits, the user sees which field, filled in.
+      if (isPdf) return stageOrAsk({ path, password, accountId, profile: saved }, (refusal) => askPdf({ asks: "account", path, password, accountId, refusal }));
+      return stageOrAsk({ path, accountId, profile: saved }, (refusal) => askStep({ path, found, refusal }));
     });
 
   const preparePdf: RunningImport["preparePdf"] = ({ path, password }, accountId) =>
-    attempt({ kind: "stage", fileName: fileNameOf(path) }, path, async () => {
-      try {
-        // Rust uses the format it already keeps for this layout, if any.
-        staged(await api.import.stage({ path, password, accountId, profile: { type: "built_in" } }));
-      } catch (raw) {
-        const refusal = ApiError.from(raw);
-        if (!isFieldRefused(refusal)) throw raw;
-        askPdf({ asks: "account", path, password, accountId, refusal });
-      }
-    });
+    attempt({ kind: "stage", fileName: fileNameOf(path) }, path, () =>
+      // Rust uses the format it already keeps for this layout, if any.
+      stageOrAsk({ path, password, accountId, profile: { type: "built_in" } }, (refusal) => askPdf({ asks: "account", path, password, accountId, refusal })),
+    );
 
   const stage: RunningImport["stage"] = async (from, input, form) => {
     try {
@@ -306,13 +293,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     progress: stable,
     refusal,
     matching,
-    pdfStep,
+    pdfStep: pdf.step,
     alreadyOpen,
     watch,
     read: (path) => readFile(path),
     openPdf: ({ path }, password) => readFile(path, password),
     preparePdf,
-    forgetPdf: () => setPdfStep(null),
+    forgetPdf: pdf.forget,
     stage,
     match: (next) => {
       setMatching(next);

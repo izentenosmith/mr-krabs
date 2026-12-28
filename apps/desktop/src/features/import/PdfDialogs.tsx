@@ -9,7 +9,8 @@ import { fieldMessage } from "@/lib/api-errors";
 
 import { AccountField, useFileAccounts } from "./AccountField";
 import { readRefusal } from "./columnsErrors";
-import { type PdfStep, useRunningImport } from "./ImportProvider";
+import { useRunningImport } from "./ImportProvider";
+import { isPasswordWrong, type PdfStep } from "./pdfStep";
 
 /**
  * pages/importar.md "The two dialogs of a PDF": what Rust said the file still lacks. While its
@@ -30,7 +31,7 @@ function PasswordDialog({ step, onCancel }: { step: PdfStep; onCancel: () => voi
   const { openPdf } = useRunningImport();
   // Never in React's state or in the document: only the field has it, until it is sent.
   const input = useRef<HTMLInputElement>(null);
-  const isWrong = step.refusal?.fields?.file === "errors.import.passwordWrong";
+  const isWrong = isPasswordWrong(step.refusal);
   const [error, setError] = useState<"wrong" | "missing" | null>(null);
   useEffect(() => {
     setError(isWrong ? "wrong" : null);
