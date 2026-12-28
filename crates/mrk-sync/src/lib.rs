@@ -4,6 +4,7 @@
 
 pub mod engine;
 pub mod hlc;
+pub mod merge;
 pub mod position;
 pub mod wire;
 
