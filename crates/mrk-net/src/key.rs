@@ -35,8 +35,8 @@ impl fmt::Debug for PublicKey {
     }
 }
 
-/// This Mac's identity. Wiped from memory when dropped, but not the copies that `snow` makes, one
-/// for each handshake, nor the bytes the caller made it from.
+/// This Mac's identity. Wiped from memory when dropped, but not the copies that `snow` makes, here
+/// and in each handshake, nor the bytes the caller made it from.
 #[derive(Clone)]
 pub struct StaticKey {
     private: Zeroizing<[u8; 32]>,

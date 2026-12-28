@@ -366,10 +366,10 @@ fn ac22_closing_the_listener_frees_its_port_and_ends_its_threads() {
     let start = Instant::now();
     listener.close();
     assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
+    let again = Listener::start(address, &key(1), trusts(&key(2)), Limits::default());
+    assert!(again.is_ok(), "{:?}", again.err());
     assert!(waiting.is_cut_after(0));
     assert_eq!(listener.next(ms(0)).err(), Some(NetError::Closed));
     drop(listener);
     assert_no_thread_left(&trust);
-    let again = Listener::start(address, &key(1), trusts(&key(2)), Limits::default());
-    assert!(again.is_ok(), "{:?}", again.err());
 }

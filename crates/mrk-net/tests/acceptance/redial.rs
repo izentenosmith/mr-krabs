@@ -1,7 +1,8 @@
 //! A lost connection comes back.
 
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -165,7 +166,7 @@ fn a_dial_that_nobody_answers_ends_at_its_limits() {
         handshake: ms(1_000),
         ..Limits::default()
     };
-    let (_full, _queued, never) = full_listener();
+    let (_full, never) = full_listener();
     for to in [address, never] {
         let limits = limits.clone();
         let start = Instant::now();
@@ -176,20 +177,30 @@ fn a_dial_that_nobody_answers_ends_at_its_limits() {
     }
 }
 
-/// A full queue of connections nobody accepts, which leaves the next one waiting.
-fn full_listener() -> (TcpListener, Vec<TcpStream>, SocketAddr) {
+/// Whatever keeps a queue full.
+type Full = (TcpListener, Vec<TcpStream>, MutexGuard<'static, ()>);
+
+/// A full queue of connections nobody accepts, which leaves the next one waiting. One at a time,
+/// since each takes over a hundred of the process's descriptors.
+fn full_listener() -> (Full, SocketAddr) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let one_at_a_time = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let (full, address) = raw_listener();
     let mut queued = Vec::new();
-    while let Ok(one) = TcpStream::connect_timeout(&address, ms(300)) {
-        queued.push(one);
+    let full_up = loop {
+        match TcpStream::connect_timeout(&address, ms(300)) {
+            Ok(one) => queued.push(one),
+            Err(e) => break e,
+        }
         assert!(queued.len() < 5_000, "its queue never fills");
-    }
-    (full, queued, address)
+    };
+    assert_eq!(full_up.kind(), ErrorKind::TimedOut);
+    ((full, queued, one_at_a_time), address)
 }
 
 #[test]
 fn closing_the_dialler_ends_an_attempt_to_connect() {
-    let (_full, _queued, address) = full_listener();
+    let (_full, address) = full_listener();
     let limits = Limits {
         connect: PATIENCE,
         ..Limits::default()

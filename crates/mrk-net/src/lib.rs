@@ -42,9 +42,12 @@ pub use wire::Frame;
 /// Two Macs talk only when theirs are equal; there is nothing to negotiate.
 pub const TRANSPORT_VERSION: u16 = 1;
 
-/// Whether this key is paired and not revoked: one key at most, and never this Mac's own. Unknown and revoked get the same refusal. Its time
-/// counts as the handshake's, so it must answer promptly. It may still be asked, or answering,
-/// just after its listener is closed.
+/// Whether this key is paired and not revoked: one key at most, and never this Mac's own. Unknown
+/// and revoked get the same refusal.
+///
+/// Its time counts as the handshake's, so it must answer promptly. Closing doesn't interrupt it:
+/// a closed listener may still be asking, and [`Dialer::next`] returns only once it has answered.
+/// So don't wait for that call to return while holding a lock that the answer needs.
 pub type Trust = Arc<dyn Fn(&PublicKey) -> bool + Send + Sync>;
 
 /// Nothing here leaves a lock's contents half changed, so a panic elsewhere doesn't spoil them.

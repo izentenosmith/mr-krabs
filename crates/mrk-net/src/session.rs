@@ -247,14 +247,14 @@ impl Closer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::{Dialer, Listener, StaticKey, Trust};
 
     /// Both ends of a session. The listener goes with them, since it closes what it opened.
-    fn pair(limits: &Limits) -> (Listener, Session, Session) {
+    pub(crate) fn pair(limits: &Limits) -> (Listener, Session, Session) {
         let key = StaticKey::generate().unwrap();
         let trust: Trust = Arc::new(|_| true);
         let anywhere = "127.0.0.1:0".parse().unwrap();
@@ -300,6 +300,8 @@ mod tests {
     fn a_send_that_waits_for_another_gets_no_more_time() {
         let limits = Limits {
             send_frame: Duration::from_secs(3),
+            // More than the system could take at once.
+            batch_body: 64 * 1024 * 1024,
             ..Limits::default()
         };
         let (_listener, near, _far) = pair(&limits);
@@ -307,22 +309,18 @@ mod tests {
         let (mut sender, _receiver) = near.split();
         let ping = lock(&link.last_sent);
         let sending = thread::spawn(move || {
-            loop {
-                let start = Instant::now();
-                let bytes = vec![0; 4 * 1024 * 1024];
-                let batch = Frame::Batch {
-                    bytes,
-                    remaining: 0,
-                };
-                if let Err(e) = sender.send(batch) {
-                    return (e, start.elapsed());
-                }
-            }
+            let bytes = vec![0; 64 * 1024 * 1024];
+            let start = Instant::now();
+            let ended = sender.send(Frame::Batch {
+                bytes,
+                remaining: 0,
+            });
+            (ended, start.elapsed())
         });
         thread::sleep(Duration::from_millis(2_500));
         drop(ping);
         let (ended, took) = sending.join().unwrap();
-        assert_eq!(ended, NetError::TimedOut);
+        assert_eq!(ended, Err(NetError::TimedOut));
         assert!(took < Duration::from_millis(4_500), "{took:?}");
     }
 }

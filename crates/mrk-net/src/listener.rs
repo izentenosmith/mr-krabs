@@ -233,3 +233,19 @@ fn has_place(greeting: &[Arc<Guest>], address: IpAddr, limits: &Limits) -> bool 
     let from_there = greeting.iter().filter(|one| one.address == address).count();
     greeting.len() < limits.handshakes && from_there < limits.handshakes_per_address
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::tests::pair;
+
+    #[test]
+    fn a_handshake_that_ends_after_the_listener_is_closed_brings_nothing() {
+        let (listener, late, far) = pair(&Limits::default());
+        listener.close();
+        listener.shared.pass_on(Ok(late));
+        assert!(lock(&listener.shared.state).arrived.is_empty());
+        let (_sender, mut receiver) = far.split();
+        assert_eq!(receiver.recv(), Err(NetError::Disconnected));
+    }
+}
