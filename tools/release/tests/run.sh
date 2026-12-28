@@ -8,13 +8,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 passed=0 failed=0
 failures=""
+# Each failure's stderr, repeated after the counts so a run read through `tail` shows why.
+details="$(mktemp "${TMPDIR:-/tmp}/mrk-release-test-details.XXXXXX")"
+trap 'rm -f "$details"' EXIT
 for file in "$@"; do
   # A file that does not parse would only define the functions before the error.
   if ! bash -n "$file" 2>/dev/null; then
     failed=$((failed + 1))
     failures="$failures $(basename "$file")"
-    echo "FAIL $(basename "$file"): does not parse"
-    bash -n "$file" 2>&1 | sed 's/^/    /'
+    echo "FAIL $(basename "$file"): does not parse" | tee -a "$details"
+    bash -n "$file" 2>&1 | sed 's/^/    /' | tee -a "$details"
     continue
   fi
   # The file's test functions, however declared: source it (with lib.sh) in a subshell and
@@ -30,7 +33,7 @@ for file in "$@"; do
   if [ -z "$tests" ]; then
     failed=$((failed + 1))
     failures="$failures $(basename "$file")"
-    echo "FAIL $(basename "$file"): no test_* functions"
+    echo "FAIL $(basename "$file"): no test_* functions" | tee -a "$details"
     continue
   fi
   for t in $tests; do
@@ -50,10 +53,15 @@ for file in "$@"; do
       failures="$failures $name"
       echo "FAIL $name"
       cat "$err"
+      { echo "FAIL $name"; cat "$err"; } >>"$details"
     fi
     rm -f "$err"
   done
 done
 
+if [ "$failed" != 0 ]; then
+  echo "--- failures ---"
+  cat "$details"
+fi
 echo "release tooling tests: $passed passed / $failed failed / 0 skipped"
 [ "$failed" = 0 ] || { echo "failed:$failures"; exit 1; }

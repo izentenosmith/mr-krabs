@@ -30,8 +30,11 @@ trap cleanup EXIT
 case "$target" in
   *.dmg)
     mnt="$(mktemp -d "${TMPDIR:-/tmp}/mrk-dmg.XXXXXX")"
-    hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$target" ||
-      { rmdir "$mnt"; mnt=""; die "cannot attach $target"; }
+    # Not -quiet: it closes stderr too, and the reason for a failure would be lost.
+    if ! err="$(hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$target" 2>&1)"; then
+      rmdir "$mnt"; mnt=""
+      die "cannot attach $target: $(printf '%s' "$err" | tr '\n' ' ')"
+    fi
     apps="$(find "$mnt" -maxdepth 1 -name '*.app' -type d)"
     [ "$(printf '%s\n' "$apps" | grep -c .)" = 1 ] || die "expected exactly one .app in the dmg, found: ${apps:-none}"
     app="$apps"

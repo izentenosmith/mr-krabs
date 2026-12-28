@@ -138,3 +138,12 @@ test_developer_id_dmg_needs_its_own_signature_and_ticket() {
   assert_nonzero "app not stapled (F40)"
   assert_out_has "the app has no stapled notarization ticket"
 }
+
+# A .dmg that cannot be attached fails with hdiutil's own reason, which -quiet would hide.
+test_a_failed_attach_says_why() {
+  mktmp
+  echo "not an image" >"$T/bad.dmg"
+  run "$INSPECT" "$T/bad.dmg" 0.1.0 adhoc
+  assert_code 2
+  assert_out_has "cannot attach $T/bad.dmg: hdiutil: attach failed - image not recognized"
+}

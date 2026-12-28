@@ -45,3 +45,22 @@ test_runner_fails_a_file_that_does_not_parse() {
   assert_out_has "1 passed / 1 failed / 0 skipped"
   assert_out_lacks "broken.test.sh::test_a"
 }
+
+# A failing test's stderr is repeated after the counts, so the last lines of a run name the
+# cause (a flake seen only through `tail` must still say why it failed).
+test_runner_repeats_failure_output_after_the_counts() {
+  mktmp
+  printf '%s\n' 'test_ok() { :; }' 'test_bad() { echo "why it failed: 42" >&2; false; }' >"$T/f.test.sh"
+  printf 'test_ok() { echo "noise from a pass" >&2; }\n' >"$T/ok.test.sh"
+  run "$RUNNER" "$T/ok.test.sh"
+  assert_code 0 "contrast: a passing run"
+  assert_out_lacks "--- failures ---"
+  run "$RUNNER" "$T/f.test.sh"
+  assert_nonzero "one test fails"
+  local tail_part
+  tail_part="$(printf '%s\n' "$OUT" | sed -n '/^--- failures ---$/,$p')"
+  case "$tail_part" in
+    *"FAIL f.test.sh::test_bad"*"why it failed: 42"*"1 passed / 1 failed / 0 skipped"*) ;;
+    *) fail "the failure's stderr is not repeated before the counts line: [$tail_part]" ;;
+  esac
+}
