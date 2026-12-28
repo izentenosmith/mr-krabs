@@ -583,7 +583,8 @@ and Dueño shown (M9/DEC-903 Q8).
 #### An account the viewer can't see
 
 A shared expense or a payment between members can use an account the other one may not see (DEC-704 Q4). With two members it is always the
-other one's, so its label says whose it is: "Cuenta de {nombre}".
+other one's, so its label says whose it is: "Cuenta de {nombre}". *(The label, icon, hint, the expense dialog and its line, and the "not saved" error:
+approved, DEC-713. The rest: proposed.)*
 
 - **Look:** `EyeOff` (14px, `aria-hidden`) and the label, both `muted-foreground`, wherever an account name shows. It truncates as any
   account name. Its hint: "Solo {nombre} ve cuál es." (§5.1 explanatory hints).
@@ -598,6 +599,7 @@ other one's, so its label says whose it is: "Cuenta de {nombre}".
   A deleted one is recorded again, never restored, so its toast has no "Deshacer".
 - **Liquidar cuentas** names people, not accounts, so its cards don't change. A friend's group under the partner has "Registrar reembolso"
   `aria-disabled`, described by a line under it, as that page does.
+- **Undoing an import** (`pages/importar.md`): an entry that now uses a hidden account blocks the undo, with its reason among that preview's.
 
 #### The partner's balance-only account
 
@@ -638,7 +640,8 @@ sidebar's adds the Conflictos item and a balance-only row.
 | dialog line | {nombre} pagó con una cuenta que no ves. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de {nombre}. | {name} paid from an account you don't see. Here you can change the date, description, note and category; the rest is changed on {name}'s Mac. |
 | summary, cuotas or reimbursement | Usa una cuenta de {nombre} que no ves. Solo se puede eliminar en el Mac de {nombre}. | It uses an account of {name}'s that you don't see. It can only be deleted on {name}'s Mac. |
 | summary, payment between members | Para cambiar este pago, elimínalo y regístralo de nuevo. Eliminarlo cambia también el saldo de {nombre}. | To change this payment, delete it and record it again. Deleting it changes {name}'s balance too. |
-| became hidden while editing | No se guardó: ahora el monto, la cuenta y las partes solo se cambian en el Mac de {nombre}. | Not saved: the amount, account and shares can now be changed only on {name}'s Mac. |
+| became hidden while editing | No se guardó: ahora solo {nombre} puede cambiar el monto, la cuenta o el reparto, en su Mac. | Not saved: only {name} can change the amount, account or split now, on their Mac. |
+| import that can't be undone, reason | Ahora usa una cuenta de {nombre} que no ves. | It now uses an account of {name}'s that you don't see. |
 | reimbursement on the other Mac | Este reembolso se registra en el Mac de {nombre}. | This reimbursement is recorded on {name}'s Mac. |
 | balance date | al {día} | as of {day} |
 | balance-only hint | {nombre} comparte solo el saldo de esta cuenta. | {name} shares only this account's balance. |
