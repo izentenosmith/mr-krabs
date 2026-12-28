@@ -2378,20 +2378,6 @@ fn workbook_ac07_a_tax_on_income_is_an_expense() {
     }
 }
 
-#[test]
-fn workbook_ac15_a_long_formula_is_read_once() {
-    let long = "B1+".repeat(700_000) + "B1";
-    let sum = heading("Suma del mes").with(1, Cell::Of(&long, "10"));
-    let mut sheets = only(
-        4,
-        &[heading("COMIDA"), line("Feria ficticia", &[(1, "10")])],
-    );
-    sheets[4].lines.push(sum);
-    let start = std::time::Instant::now();
-    assert_eq!(good_rows(&sheets), [row(4, 1, "Feria ficticia", -10)]);
-    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
-}
-
 /// F49: one part can be the notes of every month, and of both kinds.
 #[test]
 fn workbook_ac15_a_part_of_notes_counts_each_time_it_is_gone_through() {
@@ -2419,4 +2405,162 @@ fn workbook_ac15_a_part_of_notes_counts_each_time_it_is_gone_through() {
     // Four bytes more for each tag: twice for each month, and once when it is opened as the largest.
     let more = searched(20_000) - searched(10_000);
     assert!(more >= 24 * 40_000, "{more}");
+}
+
+/// F58: the library takes a part's name as it is written, and this reader makes it plain.
+#[test]
+fn workbook_ac15_a_part_that_has_two_names_is_damaged() {
+    let to = |target: &str| {
+        let mut parts = noted();
+        let real = parts[JANUARY].clone();
+        parts.insert(format!("xl/{target}"), real);
+        let target = format!("\"{target}\"");
+        replace(&mut parts, ITS_SHEETS, "\"worksheets/month2.xml\"", &target);
+        notes_read(&parts)
+    };
+    let good = Ok(vec![(2, "algo".into())]);
+    assert_eq!(notes_read(&noted()), good);
+    for target in [
+        "./worksheets/month2.xml",
+        "worksheets//month2.xml",
+        "worksheets/./month2.xml",
+        "../xl/worksheets/month2.xml",
+        "worksheets\\.\\month2.xml",
+    ] {
+        assert_eq!(to(target), Err(Some(Refusal::Damaged)), "{target}");
+    }
+    // One that no sheet has can be anywhere.
+    let mut other = noted();
+    let link = "<Relationship Id=\"x\" Type=\"/customXml\" Target=\"../customXml/i.xml\"/></Rel";
+    replace(&mut other, ITS_SHEETS, "</Rel", link);
+    replace(
+        &mut other,
+        ITS_SHEETS,
+        "\"worksheets/month2.xml\"",
+        "\"/xl/worksheets/month2.xml\"",
+    );
+    assert_eq!(notes_read(&other), good);
+
+    // The workbook's own name: the library looks for its relationships somewhere else.
+    let mut root = noted();
+    replace(
+        &mut root,
+        ITS_SHEETS,
+        "\"worksheets/month",
+        "\"/xl/worksheets/month",
+    );
+    root.insert(
+        "_rels/xl/workbook.xml.rels".into(),
+        root[ITS_SHEETS].clone(),
+    );
+    root.insert(
+        "_rels/.rels".into(),
+        relations("officeDocument", "xl/workbook.xml"),
+    );
+    assert_eq!(notes_read(&root), good);
+    root.insert(
+        "_rels/.rels".into(),
+        relations("officeDocument", "xl\\workbook.xml"),
+    );
+    assert_eq!(notes_read(&root), Err(Some(Refusal::Damaged)));
+}
+
+/// F50: a folder of slashes is no folder, but each relationship went through all of it.
+#[test]
+fn workbook_ac15_a_folder_of_slashes_is_damaged() {
+    let slashes = "/".repeat(60_000);
+    let mut parts = noted();
+    let sheets = parts[ITS_SHEETS].replace("\"worksheets/", "\"/xl/worksheets/");
+    let book = parts[BOOK].clone();
+    parts.insert(
+        "_rels/.rels".into(),
+        relations("officeDocument", &format!("/{slashes}w.xml")),
+    );
+    for folder in ["", &slashes] {
+        parts.insert(format!("{folder}w.xml"), book.clone());
+        parts.insert(format!("{folder}_rels/w.xml.rels"), sheets.clone());
+    }
+    assert_eq!(notes_read(&parts), Err(Some(Refusal::Damaged)));
+}
+
+/// F59.
+#[test]
+fn workbook_ac15_a_formula_counts_as_text() {
+    let with = |length: usize| {
+        let formula = "B1+".repeat(length / 3 - 1) + "B1 ";
+        let sum = heading("Suma del mes").with(1, Cell::Of(&formula, "10"));
+        let mut sheets = only(
+            4,
+            &[heading("COMIDA"), line("Feria ficticia", &[(1, "10")])],
+        );
+        sheets[4].lines.push(sum);
+        let mut spent = Spent::default();
+        let file = open_bytes(&bytes(&sheets), "xlsx", &mut spent).unwrap();
+        let before = spent.text_bytes;
+        let read = file.read_workbook(YEAR, Currency::CLP, &mut spent, &mut |_| {
+            ControlFlow::Continue(())
+        });
+        (read.map(|read| rows_of(&read)), spent.text_bytes - before)
+    };
+    let (short, long) = (with(300), with(90_000));
+    let wanted = [row(4, 1, "Feria ficticia", -10)];
+    assert_eq!(short.0.as_deref(), Ok(&wanted[..]));
+    assert_eq!(long.0.as_deref(), Ok(&wanted[..]));
+    assert_eq!(long.1 - short.1, 89_700);
+    assert_eq!(with(100_002).0, Err(Refusal::NotATable.into()));
+}
+
+/// F60: a name is made a key many times.
+#[test]
+fn workbook_ac15_the_names_have_a_limit() {
+    let long = |letters: usize, names: usize| {
+        let name = |n| &*Box::leak(format!("{}{n}", "a".repeat(letters)).into_boxed_str());
+        let names: Vec<&'static str> = (0..names).map(name).collect();
+        let lines = names
+            .iter()
+            .map(|name| line(name, &[(1, "10")]).without_total());
+        bytes(&year(|_| lines.clone().collect()))
+    };
+    // As many letters as may be, in long names and in ordinary ones.
+    assert_eq!(refused(&long(80_000, 2)), None);
+    assert_eq!(refused(&long(100, 1_600)), None);
+    assert_eq!(refused(&long(99_990, 2)), Some(Refusal::NotATable));
+    assert_eq!(refused(&long(99_990, 70)), Some(Refusal::NotATable));
+}
+
+/// F91 and F79.
+#[test]
+fn workbook_ac13_a_cell_written_twice_keeps_its_last_formula() {
+    let amounts = [(1, "10"), (2, "20")];
+    let sheets = only(
+        4,
+        &[
+            heading("COMIDA"),
+            line("Feria ficticia", &amounts),
+            line("Otra", &[(1, "99")]),
+        ],
+    );
+    let april = "xl/worksheets/month5.xml";
+    let typed = "<c r=\"B4\"><v>99</v></c>";
+    let formula = "<c r=\"B4\"><f>SUM(B3:B3)</f><v>10</v></c>";
+    let with = |cells: &str| {
+        let mut parts = parts(&sheets);
+        replace(&mut parts, april, typed, cells);
+        told_of(&zipped(&parts))
+    };
+    let (feria, otra) = (
+        sure("Feria ficticia", SheetPart::Expense),
+        sure("Otra", SheetPart::Expense),
+    );
+    assert_eq!(
+        with(&(formula.to_owned() + typed)),
+        [feria.clone(), otra.clone()]
+    );
+    assert_eq!(
+        with(&(typed.to_owned() + formula)),
+        std::slice::from_ref(&feria)
+    );
+    // A blank result is no cell, so it changes nothing.
+    let blank = "<c r=\"B4\" t=\"str\"><f>SUM(B3:B3)</f><v> </v></c>";
+    assert_eq!(with(&(typed.to_owned() + blank)), [feria, otra]);
 }

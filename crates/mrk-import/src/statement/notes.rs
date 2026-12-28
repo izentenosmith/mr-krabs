@@ -70,6 +70,11 @@ impl<'a> Parts<'a> {
             sheets: HashMap::new(),
         };
         let workbook = workbook.unwrap_or_else(|| "xl/workbook.xml".to_owned());
+        let looked_for = |name: &String| roots.relations.contains(name.as_bytes());
+        if !is_plain(&workbook) || !(roots.names.is_empty() || looked_for(&relations_of(&workbook)))
+        {
+            return Err(Refusal::Damaged);
+        }
         parts.find_sheets(&workbook, spent)?;
         Ok(parts)
     }
@@ -82,8 +87,10 @@ impl<'a> Parts<'a> {
     fn find_sheets(&mut self, workbook: &str, spent: &mut Spent) -> Result<(), Refusal> {
         let mut targets = HashMap::new();
         self.each_relationship(workbook, |relationship| {
-            let target = relationship.part()?;
-            count_text(target.len(), spent)?;
+            count_text(relationship.folder.len() + relationship.target.len(), spent)?;
+            let named = relationship.target;
+            let is_plain = is_plain(named.strip_prefix('/').unwrap_or(named));
+            let target = (relationship.part()?, is_plain);
             match targets.insert(relationship.id.to_owned(), target) {
                 Some(_) => Err(Refusal::Damaged),
                 None => Ok(()),
@@ -97,7 +104,10 @@ impl<'a> Parts<'a> {
             }
             let id = attribute(tag, "id")?;
             let target = id.and_then(|id| targets.get(id.as_ref()));
-            if let (Some(name), Some(target)) = (attribute(tag, "name")?, target) {
+            if let (Some(name), Some((target, is_plain))) = (attribute(tag, "name")?, target) {
+                if !is_plain {
+                    return Err(Refusal::Damaged);
+                }
                 count_text(target.len(), spent)?;
                 let name = unescape(&name).map_err(|_| Refusal::Damaged)?;
                 if sheets.insert(name.into_owned(), target.clone()).is_some() {
@@ -176,8 +186,8 @@ impl<'a> Parts<'a> {
         part: &str,
         mut on_each: impl FnMut(Relationship) -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
-        let (folder, own) = part.rsplit_once('/').unwrap_or(("", part));
-        let Some(place) = self.place(&resolved(folder, &format!("_rels/{own}.rels"))) else {
+        let folder = part.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let Some(place) = self.place(&relations_of(part)) else {
             return Ok(());
         };
         let is_whole = each_tag(&mut self.archive, place, |tag| {
@@ -274,6 +284,18 @@ fn count_text(bytes: usize, spent: &mut Spent) -> Result<(), Refusal> {
         true => Err(Refusal::TooLargeUnpacked),
         false => Ok(()),
     }
+}
+
+/// Where the relationships of a part are.
+fn relations_of(part: &str) -> String {
+    let (folder, own) = part.rsplit_once('/').unwrap_or(("", part));
+    resolved(folder, &format!("_rels/{own}.rels"))
+}
+
+/// Whether the library, which takes a name as it is written, looks for the same part.
+fn is_plain(name: &str) -> bool {
+    let mut steps = name.split(['/', '\\']);
+    steps.all(|step| !matches!(step, "" | "." | ".."))
 }
 
 /// `target` as named from `folder`. One that begins with `/` is named from the root.

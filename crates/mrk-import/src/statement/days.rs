@@ -81,6 +81,16 @@ impl Columns {
         texts.filter(|text| !text.is_empty()).collect()
     }
 
+    /// The bytes of the texts and numbers before its days.
+    pub(super) fn names_size(self, line: &Line) -> usize {
+        let before = line.cells().take_while(|(at, _)| *at < self.first_day);
+        let size = |cell: &Cell| match cell {
+            Cell::Text(text) | Cell::Number(text) => text.len(),
+            Cell::Date(_) | Cell::NoResult => 0,
+        };
+        before.map(|(_, cell)| size(cell)).sum()
+    }
+
     /// Numbers that are neither a day's nor the total.
     pub(super) fn numbers_outside(self, line: &Line) -> usize {
         let numbers = line.cells().filter(|(_, cell)| is_number(cell));

@@ -26,7 +26,15 @@ pub(super) struct Formulas {
 }
 
 impl Formulas {
-    pub(super) fn add(&mut self, line: u32, column: u32, formula: &XlsxFormulaMetadata) {
+    /// What a cell has, in place of what it had: of two in one place, the later one counts.
+    pub(super) fn set(&mut self, line: u32, column: u32, formula: Option<&XlsxFormulaMetadata>) {
+        self.cells.remove(&(line, column));
+        if let Some(formula) = formula {
+            self.add(line, column, formula);
+        }
+    }
+
+    fn add(&mut self, line: u32, column: u32, formula: &XlsxFormulaMetadata) {
         let adds = match formula {
             XlsxFormulaMetadata::Normal { formula } => adds(formula, line, column),
             XlsxFormulaMetadata::Shared {
@@ -50,6 +58,16 @@ impl Formulas {
 
     pub(super) fn get(&self, line: u32, column: u32) -> Option<Adds> {
         self.cells.get(&(line, column)).copied()
+    }
+}
+
+/// As it is written. A copy has none.
+pub(super) fn text(formula: &XlsxFormulaMetadata) -> &str {
+    match formula {
+        XlsxFormulaMetadata::Normal { formula } | XlsxFormulaMetadata::Shared { formula, .. } => {
+            formula
+        }
+        _ => "",
     }
 }
 

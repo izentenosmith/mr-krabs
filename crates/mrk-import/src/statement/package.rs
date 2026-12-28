@@ -149,7 +149,7 @@ pub(super) fn each_tag(
 pub(super) struct Roots {
     pub(super) names: BTreeSet<Vec<u8>>,
     /// Where the library looks for the relationships of each.
-    relations: BTreeSet<Vec<u8>>,
+    pub(super) relations: BTreeSet<Vec<u8>>,
     folders: BTreeSet<Vec<u8>>,
 }
 

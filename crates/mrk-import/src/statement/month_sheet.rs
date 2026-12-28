@@ -7,7 +7,7 @@ use super::days::{Columns, DayRows, columns_of_all, day_rows, is_number};
 use super::formulas::{Adds, Formulas};
 use super::grid::{Cell, Grid, Line};
 use super::headings::{Beside, Headings, Kind, can_be_heading, is_heading_of_days, part_of};
-use super::{Refusal, SheetPart, cells};
+use super::{MAX_NAME_BYTES, Refusal, SheetPart, cells};
 use mrk_domain::category::normalize_name;
 
 /// The names, as keys, of a row that adds others up.
@@ -98,8 +98,14 @@ pub(super) fn months(sheets: &[SheetLines], currency: Currency) -> Result<Vec<Mo
         .map(|(month, sheet)| day_rows(&sheet.grid, month));
     let own = own.collect::<Result<Vec<DayRows>, Refusal>>()?;
     let others = columns_of_all(&own);
+    let mut names_size = 0;
     let tables = sheets.iter().zip(own).map(|(sheet, days)| {
         let columns = days.columns.or(others).ok_or(Refusal::DaysUnreadable)?;
+        let sizes = sheet.grid.lines.iter().map(|line| columns.names_size(line));
+        names_size += sizes.sum::<usize>();
+        if names_size > MAX_NAME_BYTES {
+            return Err(Refusal::NotATable);
+        }
         Ok(Table::new(sheet, columns, &days.lines, currency))
     });
     let tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;

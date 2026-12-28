@@ -99,20 +99,23 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `line` counts from 1 and `column` from 0. An empty cell is not kept.
-    pub(super) fn add(&mut self, line: u32, column: u32, cell: Cell) -> Result<(), Refusal> {
+    /// Text that was copied to get here, kept or not.
+    pub(super) fn count_text(&mut self, text: &str) -> Result<(), Refusal> {
+        self.spent.text_bytes += text.len() as u64;
+        match self.spent.text_bytes > MAX_UNPACKED_BYTES {
+            true => Err(Refusal::TooLargeUnpacked),
+            false => Ok(()),
+        }
+    }
+
+    /// `line` counts from 1 and `column` from 0. Whether it is kept: an empty cell is not.
+    pub(super) fn add(&mut self, line: u32, column: u32, cell: Cell) -> Result<bool, Refusal> {
         if let Cell::Text(text) | Cell::Number(text) = &cell {
-            // A blank one too: it was copied to get here.
-            self.spent.text_bytes += text.len() as u64;
-            if self.spent.text_bytes > MAX_UNPACKED_BYTES {
-                return Err(Refusal::TooLargeUnpacked);
-            }
+            self.count_text(text)?;
             if text.trim().is_empty() {
-                return Ok(());
+                return Ok(false);
             }
-            if text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
-                return Err(Refusal::NotATable);
-            }
+            check_length(text)?;
         }
         if column >= MAX_COLUMNS {
             return Err(Refusal::NotATable);
@@ -128,7 +131,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.cells.push((line, column, cell));
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn finish(self) -> Grid {
@@ -149,6 +152,14 @@ impl<'a> Builder<'a> {
             }
         }
         grid
+    }
+}
+
+/// Of a cell, or of its formula.
+pub(super) fn check_length(text: &str) -> Result<(), Refusal> {
+    match text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
+        true => Err(Refusal::NotATable),
+        false => Ok(()),
     }
 }
 
