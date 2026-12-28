@@ -1,6 +1,8 @@
 //! What undoing an import reads and writes besides the ledger (REQ-513). What goes back, and what
 //! stops it, is decided in `mr-krabs-core`.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::entries::{ENTRY_COLS, POSTING_COLS, entry_row, posting_row};
@@ -127,24 +129,44 @@ impl Store {
     }
 
     /// The dates of recurring items that an import's transactions paid, with the last time each did:
-    /// from the log, so also of those deleted or unlinked since.
+    /// from the log, so also of those deleted or unlinked since. By item and date.
     pub fn payments_of_import(&self, batch_id: &str) -> Result<Vec<ImportPayment>> {
         let mut stmt = self.conn.prepare(
-            "SELECT c.fields_json ->> '$.recurring_rule_id.new' AS rule_id, \
-                    c.fields_json ->> '$.recurring_date.new' AS date, max(c.hlc) \
+            "SELECT e.id, c.hlc, \
+                    c.fields_json -> '$.recurring_rule_id' IS NOT NULL AS has_rule, \
+                    c.fields_json ->> '$.recurring_rule_id.new', \
+                    c.fields_json -> '$.recurring_date' IS NOT NULL AS has_date, \
+                    c.fields_json ->> '$.recurring_date.new' \
              FROM journal_entry e \
              JOIN change_log c ON c.entity = 'journal_entry' AND c.entity_id = e.id \
-             WHERE e.import_batch_id = ?1 AND rule_id IS NOT NULL AND date IS NOT NULL \
-             GROUP BY rule_id, date",
+             WHERE e.import_batch_id = ?1 AND (has_rule OR has_date) \
+             ORDER BY e.id, c.hlc",
         )?;
-        let rows = stmt.query_map([batch_id], |r| {
-            Ok(ImportPayment {
-                rule_id: r.get(0)?,
-                date: r.get(1)?,
-                hlc: r.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let mut rows = stmt.query([batch_id])?;
+        let mut last = BTreeMap::new();
+        // The log has only what changed: a link to another item may keep the date.
+        let mut link: (String, Option<String>, Option<String>) = Default::default();
+        while let Some(r) = rows.next()? {
+            let id: String = r.get(0)?;
+            if link.0 != id {
+                link = (id, None, None);
+            }
+            if r.get(2)? {
+                link.1 = r.get(3)?;
+            }
+            if r.get(4)? {
+                link.2 = r.get(5)?;
+            }
+            if let (_, Some(rule_id), Some(date)) = &link {
+                let hlc: i64 = r.get(1)?;
+                let paid = last.entry((rule_id.clone(), date.clone())).or_insert(hlc);
+                *paid = hlc.max(*paid);
+            }
+        }
+        let payments = last.into_iter();
+        Ok(payments
+            .map(|((rule_id, date), hlc)| ImportPayment { rule_id, date, hlc })
+            .collect())
     }
 
     /// Whether a recurring item got this date as its next one after `stamp`

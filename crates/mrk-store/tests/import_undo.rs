@@ -1,6 +1,6 @@
 //! What an undo reads, and what it leaves in the import's record (REQ-513).
 
-use mrk_store::{CategoryMergeWrite, EntryStampRow, Store, Visibility};
+use mrk_store::{CategoryMergeWrite, EntryStampRow, ImportPayment, Store, Visibility};
 
 const ROWS: &str = r#"
     INSERT INTO household (id,name,base_currency_code,hlc,hlc_device) VALUES ('h','Casa','CLP',1,'a');
@@ -112,4 +112,64 @@ fn a_category_an_undo_may_give_back_is_in_use_and_follows_its_merge() {
     s.write(|w| w.revert_import_batch("b2", "2026-12-03T10:00:00Z", Visibility::Household))
         .unwrap();
     assert_eq!(s.category_reference_count("into").unwrap(), 1);
+}
+
+#[test]
+fn the_payments_of_an_import_are_read_from_the_log() {
+    let s = store();
+    // What changed each time: e1 pays an item, gives it up, pays it again, and then another item
+    // on the same date. e2 is deleted, and x is no transaction of the import.
+    for (hlc, entry, fields) in [
+        (
+            10,
+            "e1",
+            r#"{"recurring_rule_id":{"new":"r"},"recurring_date":{"new":"2026-11-05"}}"#,
+        ),
+        (
+            20,
+            "e1",
+            r#"{"recurring_rule_id":{"new":null},"recurring_date":{"new":null}}"#,
+        ),
+        (21, "e1", r#"{"recurring_rule_id":{"new":"r"}}"#),
+        (22, "e1", r#"{"recurring_rule_id":{"new":null}}"#),
+        (
+            30,
+            "e1",
+            r#"{"recurring_rule_id":{"new":"r"},"recurring_date":{"new":"2026-11-05"}}"#,
+        ),
+        (31, "e1", r#"{"description":{"new":"Otro"}}"#),
+        (40, "e1", r#"{"recurring_rule_id":{"new":"s"}}"#),
+        (
+            15,
+            "e2",
+            r#"{"recurring_rule_id":{"new":"r"},"recurring_date":{"new":"2026-12-05"}}"#,
+        ),
+        (
+            16,
+            "x",
+            r#"{"recurring_rule_id":{"new":"r"},"recurring_date":{"new":"2027-01-05"}}"#,
+        ),
+    ] {
+        s.connection()
+            .execute(
+                "INSERT INTO change_log (change_id,hlc,device_id,entity,entity_id,op,fields_json,visibility,applied_at)
+                 SELECT ?1, ?1, id, 'journal_entry', ?2, 'upsert', ?3, 'household', '' FROM device LIMIT 1",
+                (hlc, entry, fields),
+            )
+            .unwrap();
+    }
+    let paid = |rule_id: &str, date: &str, hlc| ImportPayment {
+        rule_id: rule_id.into(),
+        date: date.into(),
+        hlc,
+    };
+    assert_eq!(
+        s.payments_of_import("b1").unwrap(),
+        [
+            paid("r", "2026-11-05", 30),
+            paid("r", "2026-12-05", 15),
+            paid("s", "2026-11-05", 40),
+        ]
+    );
+    assert!(s.payments_of_import("b2").unwrap().is_empty());
 }
