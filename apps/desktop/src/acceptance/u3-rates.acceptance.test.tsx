@@ -796,6 +796,8 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
     await afterTurns(() => expect(screen.queryByRole("button", { name: menuName("10 nov 2026") })).toBeNull());
     // The dropped target never fires: the neighbour (11 nov) does not take focus.
+    // A late one would come within a frame, so one is let pass before looking.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(screen.getByRole("button", { name: menuName("11 nov 2026") })).not.toHaveFocus();
   });
 
