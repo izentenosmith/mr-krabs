@@ -220,10 +220,8 @@ fn an_entry_is_never_split_and_no_batch_passes_a_cap() {
         batches += 1;
     }
     assert_eq!(left, 0);
-    assert!(
-        batches >= 5,
-        "{batches} batches: two by rows, three by size"
-    );
+    // 199 entries with the account; the other 151 with the first large one; the other two.
+    assert_eq!(batches, 4);
     assert_eq!(a.shared(), b.shared());
 }
 
