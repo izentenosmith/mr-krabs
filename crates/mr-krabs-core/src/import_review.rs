@@ -9,6 +9,7 @@ use mrk_store::{
     AccountRow, ImportBatchRow, ImportCandidateRow, ImportOutcome, ImportRowRow, Write,
 };
 
+use crate::FieldReason;
 use crate::api::{
     ImportAccountSetInput, ImportBatchDto, ImportCandidateKind, ImportDecision, ImportIssueDto,
     ImportNotConvertible, ImportPendingReason, ImportSeenBefore, ImportStageInput, ImportStatus,
@@ -91,15 +92,18 @@ impl App {
         check_id(id)?;
         let account = self.store.account(id)?.ok_or_else(|| {
             let message = format!("no account {id}");
-            field_error(ErrorCode::NotFound, field, "notFound", message)
+            field_error(ErrorCode::NotFound, field, FieldReason::NotFound, message)
         })?;
         let refused =
             |reason, message| Err(field_error(ErrorCode::Validation, field, reason, message));
         if account.is_archived {
-            return refused("archived", "the account is archived");
+            return refused(FieldReason::Archived, "the account is archived");
         }
         if account.system_role.is_some() {
-            return refused("notAllowed", "no bank has a file of this account");
+            return refused(
+                FieldReason::NotAllowed,
+                "no bank has a file of this account",
+            );
         }
         Ok(account)
     }
@@ -126,7 +130,7 @@ impl App {
         Err(field_error(
             ErrorCode::Validation,
             "replacesBatchId",
-            "notAllowed",
+            FieldReason::NotAllowed,
             "the review is of another file",
         ))
     }
@@ -147,7 +151,7 @@ impl App {
             return Err(field_error(
                 ErrorCode::CurrencyMismatch,
                 "accountId",
-                "currencyMismatch",
+                FieldReason::CurrencyMismatch,
                 "the review's amounts are in another currency",
             ));
         }
