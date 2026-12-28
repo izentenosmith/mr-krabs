@@ -232,15 +232,23 @@ impl App {
 
     pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
+            // Any id answers the same, unknown ones too (C0b F11), but an entry with a hidden
+            // part, which refuses every input alike (REQ-705).
+            if matches!(input, NewTxInput::InstallmentPurchase(_)) {
+                let has_hidden_part = self
+                    .stored_entry(&id)
+                    .is_ok_and(|(e, legs)| !e.deleted && legs.iter().any(is_hidden));
+                return Err(match has_hidden_part {
+                    true => account_hidden(),
+                    false => installment_not_editable(),
+                });
+            }
             let (entry, stored) = self.editable(&id)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
             ensure_no_hidden(&stored)?;
-            // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
-            if matches!(input, NewTxInput::InstallmentPurchase(_)) {
-                return Err(installment_not_editable());
-            }
             // A shared expense's receivable leg folds back into its category leg: the entry
             // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
             let (legs, receivable_leg) = self.fold(&stored)?;
