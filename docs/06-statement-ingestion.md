@@ -10,9 +10,9 @@ flowchart LR
     D -->|CSV/XLSX| M[Mapping parser<br/>saved profile]
     D -->|household workbook| W[Workbook parser<br/>twelve monthly sheets]
     D -->|known PDF| B[Built-in parser<br/>per bank/doc type]
-    D -->|unknown / failed| Q{AI enabled?}
+    D -->|unknown / failed| Q{AI enabled?<br/>planned, M6}
     Q -->|no| U[Ask user to map<br/>or export CSV]
-    Q -->|yes| A[AI extractor<br/>→ strict JSON]
+    Q -->|yes| A[AI extractor, planned M6<br/>→ strict JSON]
     M & W & B & A --> N[Normalize<br/>dates · amounts · cuotas]
     N --> V[Validate in Rust<br/>totals · period · currency]
     V --> R[Enrich<br/>categories · rules · dedup · transfer matching]
@@ -27,7 +27,7 @@ flowchart LR
    - *Mapping* (CSV with a parser of our own in `mrk-import`; XLSX and `.xls` via `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31). Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category and the cell's note ([The household workbook](#the-household-workbook-dec-503-dec-559)). Of *Resumen* only the year in its name is used.
    - *Built-in PDF* (a reader of our own, [ADR-0019](adr/0019-own-pdf-reader.md)): four layouts, with no columns to choose ([PDF statements](#pdf-statements)).
-   - *AI* (optional): see below.
+   - *AI* (optional, planned for M6): see below.
 3. **Normalize** — dates, amounts and `Cuota 3/12` parsed exactly in Rust from the cell's text. An XLSX number is taken as text and never goes through float arithmetic (X-501). When it has more decimals than its currency, in a statement or in the workbook, it is rounded as the spreadsheet shows it: first to 15 significant digits, then to the currency's decimals, an exact half away from zero, so 1234.5 is $1.235 (DEC-516). It is not a bad row. A CSV amount is never rounded: one with too many decimals is a bad row. Only `,00` in pesos is read, since nothing is lost. An amount with two signs is unreadable. A cell that fails marks its row as bad and does not stop the file. With separate cargo and abono columns, a 0 is an empty cell; a minus in cargo is still money out, and one in abono marks the row for the user. With one column of charges without a sign, a minus is money in (DEC-533).
 4. **Validate** — the file's closing balance, when it has one, is compared with the account's balance on the period's last day, this import counted, and shown; it never blocks (DEC-503). Rows from before the account's opening balance are counted in a warning that can select them, to skip them together; it blocks nothing and changes no balance (DEC-508). Reconciling a statement is a separate, later item (FR-AC-06). For the workbook, each month's rows are compared with its sheet's total, and a month that differs is shown and never blocks.
 5. **Enrich** — in this order:
@@ -243,7 +243,9 @@ The same file can be imported again afterwards.
 
 Release build, 20,000 transactions already recorded, for 500 / 20,000 rows: read and prepare 1 s / 10 s; open, filter or edit the review 1 s / 1 s; Commit 2 s / 30 s; undo 2 s / 30 s. A progress bar shows meanwhile, and the import can be cancelled until saving starts.
 
-## Optional AI extractor
+## Planned (M6): optional AI extractor
+
+Nothing in this section is built yet.
 
 **Off by default.** Enabled in Settings → Import → "Use AI to read statements".
 
