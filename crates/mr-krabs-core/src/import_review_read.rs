@@ -10,8 +10,8 @@ use mrk_domain::import_match::may_be_card_payment;
 use mrk_import::statement::PdfLayout;
 use mrk_money::Money;
 use mrk_store::{
-    EntryRow, ImportBatchRow, ImportCandidateRow, ImportProfileRow, ImportRowRow,
-    InstallmentPlanRow, InstallmentRow, PostingRow,
+    EntryRow, ImportBatchRow, ImportCandidateRow, ImportRowRow, InstallmentPlanRow, InstallmentRow,
+    PostingRow,
 };
 
 use crate::api::{
@@ -279,9 +279,12 @@ impl App {
         if is_cards {
             return Ok(true);
         }
-        let profiles = self.store.import_profiles()?;
-        let of_batch = |p: &&ImportProfileRow| batch.profile_id.as_ref() == Some(&p.id);
-        let layout = profiles.iter().find(of_batch).and_then(stored_layout);
+        // The one that read it may be deleted by now.
+        let profile = batch.profile_id.as_deref();
+        let profile = profile
+            .map(|id| self.store.import_profile(id))
+            .transpose()?;
+        let layout = profile.flatten().as_ref().and_then(stored_layout);
         Ok(matches!(
             layout,
             Some(PdfLayout::CardOne | PdfLayout::CardTwo)
@@ -936,7 +939,7 @@ fn row_dto(
             &candidates,
         ),
         may_be_payment: may_be_payment(row, is_card)?,
-        can_restore: is_omitted && !is_zero(row),
+        can_restore: is_omitted && !is_zero(row) && batch.status == wire(ImportStatus::Staged),
         is_not_movement: is_omitted && (row.is_set_aside || is_zero(row)),
         rest_count: later.map(|p| p.cuotas),
         is_refund: shown.is_refund,

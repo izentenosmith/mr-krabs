@@ -294,7 +294,7 @@ impl App {
             amount: patch
                 .amount
                 .as_ref()
-                .map(|text| amount("amount", text, |minor| minor != 0))
+                .map(|text| amount("amount", text, |minor| !matches!(minor, 0 | i64::MIN)))
                 .transpose()?,
             installment: cuota.and_then(Result::ok),
             direction: patch.direction,

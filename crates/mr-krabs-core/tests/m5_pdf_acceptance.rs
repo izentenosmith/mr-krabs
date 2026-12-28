@@ -738,3 +738,37 @@ fn a_review_says_when_the_files_totals_leave_payments_out() {
         }
     }
 }
+
+/// F42: a card's PDF says so also after its format was deleted.
+#[test]
+fn totals_leave_payments_out_without_the_format_that_read_them() {
+    let mut env = Env::new("payments-out-deleted");
+    let bank = env.account("Banco", "CLP");
+    let options = PdfOptions {
+        has_no_totals: true,
+        ..PdfOptions::default()
+    };
+    let bytes = pdf_statement(PdfLayout::CardOne, &options).bytes;
+    let staged = env
+        .stage(&bytes, &bank, json!({ "type": "built_in" }))
+        .unwrap();
+    assert_eq!(staged["totalsExcludePayments"], true);
+    let list = dispatch(&mut env.app, "import_list", json!({})).unwrap();
+    assert_eq!(list[0]["totalsExcludePayments"], false);
+    let format = json!({ "id": staged["profileId"] });
+    dispatch(&mut env.app, "import_profile_delete", format).unwrap();
+    let read = dispatch(&mut env.app, "import_get", json!({ "id": staged["id"] })).unwrap();
+    assert_eq!(read["totalsExcludePayments"], true);
+    // Its lines read as in the review.
+    let path = env.write("tarjeta.pdf", &bytes);
+    let preview = env.call("import_preview", json!({ "path": path })).unwrap();
+    for row in preview["rows"].as_array().unwrap() {
+        let amount = &row["amount"];
+        let is_charge = amount["minor"].as_str().unwrap().starts_with('-');
+        let sign = if is_charge { '\u{2212}' } else { '+' };
+        assert!(
+            amount["display"].as_str().unwrap().starts_with(sign),
+            "{amount}"
+        );
+    }
+}

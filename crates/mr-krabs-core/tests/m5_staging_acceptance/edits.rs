@@ -1748,6 +1748,15 @@ fn a_recorded_transfer_shows_no_sign() {
             "$5.000"
         ])
     );
+    // Nor when it joins an expense, though the transfer fits too.
+    let spent = env.spend("checking", "2026-11-10", "A mis ahorros", 5_000);
+    // Another file matches everything again.
+    env.stage_csv("otro.csv", "savings", SMALL);
+    let row = env.choose(&batch, 2, json!({ "type": "merge", "entryId": spent }));
+    let candidates = array(&row["candidates"]);
+    let mut kinds = candidates.iter().map(|c| &c["kind"]);
+    assert!(kinds.any(|k| k == "recorded_transfer"), "{candidates:?}");
+    assert_eq!(row["amount"]["display"], "\u{2212}$5.000");
 }
 
 /// DEC-549: a charge that reads like the card's payment says so whatever was chosen for it.
@@ -1802,4 +1811,131 @@ fn a_category_that_could_not_be_read_is_corrected_by_what_the_row_becomes() {
     let savings = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
     env.choose(&batch, 3, savings);
     assert_eq!(says(&mut env, 3), json!([true, false, 0]));
+
+    // One that has its category and still waits for something else.
+    let (from, _) = unclear_transfer(&mut env);
+    env.sql(&format!(
+        "UPDATE import_row SET issues_json = '[{{\"code\":\"formula_no_result\",\
+             \"field\":\"category\",\"cell\":null,\"isCorrected\":false}}]' WHERE batch_id = '{}'",
+        text(&from["id"])
+    ));
+    assert_eq!(env.row(&from, 2)["issues"][0]["isCorrected"], false);
+    env.change(&from, &[2], json!({ "categoryId": food() }));
+    let row = env.row(&from, 2);
+    assert_eq!(
+        json!([row["decision"], row["issues"][0]["isCorrected"]]),
+        json!(["pending", true])
+    );
 }
+
+/// F27: an account without its row undoes the pair, and yet the money is counted once.
+#[test]
+fn a_transfer_sent_without_its_pair_is_recorded_once() {
+    let mut env = Env::new("unpaired");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;TRASPASO;-5.000\n";
+    let from = env.stage_csv("cuenta.csv", "checking", csv);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;ABONO;5.000\n";
+    let to = env.stage_csv("ahorro.csv", "savings", csv);
+    assert_eq!(env.row(&from, 2)["pairedRowId"], env.row(&to, 2)["id"]);
+    let savings = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+    env.choose(&from, 2, savings);
+    env.record(&from);
+    let entry = env.tx_at(&from, 2)["id"].clone();
+    let other = env.row(&to, 2);
+    assert_eq!(
+        json!([decision(&other), other["matchedEntryId"]]),
+        json!([["merge", null], entry])
+    );
+    env.record(&to);
+    assert_eq!(env.entries(), 1);
+    assert_eq!(
+        ["checking", "savings"].map(|a| env.balance(a)),
+        ["-5000", "5000"]
+    );
+}
+
+/// F41: an amount that can't be shown is not saved.
+#[test]
+fn the_lowest_amount_is_refused_and_the_page_still_opens() {
+    let mut env = Env::new("lowest");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;nada\n11/11/2026;TIENDA;-700\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let lowest = json!({ "amount": "-9223372036854775808" });
+    let error = env.change_refused(&batch, 2, lowest);
+    assert_eq!(field_of(&error), ["amount"]);
+    assert_eq!(env.rows(&batch).len(), 2);
+}
+
+/// F41: nor does one in the file keep the review from opening.
+#[test]
+fn a_file_with_the_lowest_amount_still_opens() {
+    let mut env = Env::new("lowest-file");
+    let csv =
+        "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-9223372036854775808\n11/11/2026;TIENDA;-700\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.rows(&batch).len(), 2);
+}
+
+/// F44: only a review's row comes back.
+#[test]
+fn an_omitted_row_of_a_recorded_import_can_not_come_back() {
+    let mut env = Env::new("omitted-recorded");
+    let batch = env.stage_csv("nov.csv", "checking", KIOSK_AND_MORE);
+    env.change(&batch, &[2], new_in(&food()));
+    env.choose(&batch, 3, json!({ "type": "skip" }));
+    assert_eq!(env.row(&batch, 3)["canRestore"], true);
+    env.record(&batch);
+    assert_eq!(env.row(&batch, 3)["canRestore"], false);
+    env.change_refused(&batch, 3, json!({ "choice": { "type": "restore" } }));
+}
+
+/// F47: a line already imported can come back, and a conversion has no sign.
+#[test]
+fn an_imported_line_can_come_back_and_a_conversion_has_no_sign() {
+    let mut env = Env::new("imported-back");
+    let first = env.stage_csv("nov.csv", "checking", KIOSK_AND_MORE);
+    env.change(&first, &[2, 3], new_in(&food()));
+    env.record(&first);
+    let again = env.stage_csv("otra.csv", "checking", KIOSK_AND_MORE);
+    let row = env.row(&again, 2);
+    assert_eq!(
+        json!([row["decision"], row["seenBefore"], row["canRestore"]]),
+        json!(["skip", "imported", true])
+    );
+
+    let spent = env.spend("checking", "2026-11-20", "A mis ahorros", 5_000);
+    let csv = "Fecha;Detalle;Monto\n21/11/2026;ABONO;5.000\n";
+    let batch = env.stage_csv("ahorro.csv", "savings", csv);
+    let row = env.choose(&batch, 2, json!({ "type": "convert", "entryId": spent }));
+    assert_eq!(
+        json!([row["decision"], row["amount"]["display"]]),
+        json!(["convert", "$5.000"])
+    );
+}
+
+/// F47: the last cuota creates one, and amounts in dollars carry the same signs.
+#[test]
+fn the_last_cuota_counts_itself_and_dollars_have_their_sign() {
+    let mut env = Env::new("last-cuota");
+    let csv = "Fecha;Detalle;Monto;Cuota\n10/11/2026;TIENDA;-30.000;03/03\n\
+               11/11/2026;OTRA;-30.000;02/03\n12/11/2026;KIOSCO;-900;\n";
+    let batch = env.stage_csv("tarjeta.csv", "card", csv);
+    let rows = env.rows(&batch);
+    let counts: Vec<&Value> = rows.iter().map(|r| &r["restCount"]).collect();
+    assert_eq!(json!(counts), json!([1, 2, null]));
+
+    let dollars = json!({ "name": "usd", "kind": "checking", "currency": "USD" });
+    let id = text(&env.ok("account_create", json!({ "input": dollars }))["id"]);
+    env.accounts.insert("usd", id);
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;CLOUD;-9,50\n11/11/2026;ABONO;20,00\n";
+    let batch = env.stage_csv("usd.csv", "usd", csv);
+    let rows = env.rows(&batch);
+    let shown: Vec<String> = rows.iter().map(|r| text(&r["amount"]["display"])).collect();
+    assert!(
+        shown[0].starts_with('\u{2212}') && shown[1].starts_with('+'),
+        "{shown:?}"
+    );
+}
+
+const KIOSK_AND_MORE: &str =
+    "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-900\n11/11/2026;TIENDA;-700\n";
