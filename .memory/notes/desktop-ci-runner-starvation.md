@@ -3,7 +3,7 @@ name: desktop-ci-runner-starvation
 description: a `desktop` CI job cancelled with 0 steps got no macOS runner; that is not a test failure
 type: gotcha
 source: PR #83, #84, #85, #91 (M3, 2026-12); PR #99, PR #106 (X-112)
-verified: 2026-12-24
+verified: 2026-12-28
 volatility: high
 ---
 

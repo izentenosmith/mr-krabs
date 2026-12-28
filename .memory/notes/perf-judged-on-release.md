@@ -3,7 +3,7 @@ name: perf-judged-on-release
 description: performance is judged only on --release runs against an owner-recorded budget; debug wall-clock asserts flake
 type: convention
 source: PR #91, PR #92, PR #94 (M3 K1 F23/F25), M3/DEC-236, M3/DEC-249
-verified: 2026-12-24
+verified: 2026-12-28
 volatility: low
 ---
 
