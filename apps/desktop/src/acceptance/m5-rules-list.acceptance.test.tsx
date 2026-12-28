@@ -5,7 +5,7 @@ import { ApiError, type RuleConditionDto } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { renderApp } from "./harness";
+import { afterTurns, renderApp } from "./harness";
 import { api, db, deferred, mapping, money, resetApi, rule } from "./m5-rules-fixtures";
 import { choose, dialogGone, menuItem, names, openRules, rowOf, ruleName } from "./m5-rules-screen";
 
@@ -262,6 +262,8 @@ describe("C28: over 50 rows", () => {
     await openRules("/rules?rule=r-79");
     const dialog = within(await screen.findByRole("dialog", { name: "Editar regla" }));
     fireEvent.click(dialog.getByRole("button", { name: "Cancelar" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Regla 80" })).toHaveFocus());
+    // Focus lands a frame after the row renders: a stalled worker loses that gap to a 1 s clock.
+    await afterTurns(() => expect(document.activeElement).toHaveAccessibleName("Regla 80"));
+    expect(screen.getByRole("button", { name: "Regla 80" })).toHaveFocus();
   });
 });

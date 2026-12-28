@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner";
 import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 
-import { renderApp, testQueryClient, withHousehold } from "./harness";
+import { afterTurns, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -1214,7 +1214,11 @@ describe("U1 Categories page — virtualized above 50 rows (MASTER §7, ledger F
     fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Cat 80" } });
     api.category.tree.mockResolvedValue([...many(80), node("k80", "Cat 80", [], { sortOrder: 80 })]);
     fireEvent.click(d.getByRole("button", { name: "Crear" }));
-    await waitFor(() => expect(rowOf("Cat 80")).toHaveFocus());
+    // Focus lands a frame after the row renders: a stalled worker loses that gap to a 1 s clock.
+    await afterTurns(() => expect(document.activeElement).toHaveAttribute("aria-rowindex", "81"));
+    expect(rowOf("Cat 80")).toHaveFocus();
+    // The tab stop's row is rendered wherever the window is, so focus alone doesn't prove the scroll.
+    expect(scroller().scrollTop).toBeGreaterThan(0);
   });
 
   it("crossing 50 rows on a refetch keeps the focused row mounted and focused", async () => {
