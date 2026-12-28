@@ -1,0 +1,35 @@
+# PR packaging (DEC-902 Q6, DEC-904 Q10): a PR that touches the Tauri shell or the release
+# tooling gets the release tooling tests and an ad-hoc universal .dmg artifact, built,
+# inspected and launch-checked exactly as a release is. macos-bundle.yml takes no secrets:
+# PR builds never sign (DEC-916). Not a required check; ci.yml's jobs are unchanged.
+name: package
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - 'apps/desktop/src-tauri/**'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/macos-bundle.yml'
+      - '.github/workflows/package.yml'
+      - 'tools/release/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-tooling-tests:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release tooling tests
+        run: bash tools/release/tests/run.sh
+
+  bundle:
+    needs: release-tooling-tests
+    uses: ./.github/workflows/macos-bundle.yml
