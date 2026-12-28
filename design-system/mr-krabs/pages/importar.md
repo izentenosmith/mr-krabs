@@ -377,7 +377,8 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 
 ## Unknown categories
 
-DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scrolling inside beyond four.
+DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scrolling inside beyond four. Over 50 names it is virtualized
+(MASTER §7); each says its place in the list (`aria-setsize`, `aria-posinset`).
 
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
   first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
@@ -556,7 +557,9 @@ movimiento nuevo"; they are drawn here to place them.
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust
   finds interest, "Categoría de intereses", because a purchase in cuotas cannot be edited later (M4/DEC-109).
-- On a card with no statement or due day, both add "Primera cuota" (month, required): Rust can't work it out (M4/DEC-102 Q4).
+- On a card with no statement or due day, both add "Primera cuota" (required): Rust can't work it out (M4/DEC-102 Q4). It is a native select with
+  "Elige…" and thirteen months by name ("Enero 2027"), from the purchase's on, plus the one already chosen; never
+  `<input type="month">`, which the Mac's web view draws as plain text.
 - "Crear las cuotas que faltan" adds "En Mr Krabs se cuentan desde la 1: «1 de {n}»."
 
 ## Sharing (DEC-502 Q5)

@@ -193,6 +193,13 @@ describe("C17: duplicates", () => {
   });
 });
 
+it("C17: a text that turns the reading direction turns nothing beside it", async () => {
+  const turned = candidate({ description: "Farmacia\u202e \u2069\u202eInventada" });
+  const d = await opened({ decision: "merge", matchedEntryId: "e-1", options: ["create", "merge", "skip"], candidates: [turned] });
+  expect(option(d, /Farmacia Inventada · Salud · −\$8\.500/)).toBeChecked();
+  expect(document.body.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+});
+
 describe("C17: every match is taken, so Rust doesn't offer to join it", () => {
   const taken = { takenByDate: "2026-12-03" };
   const [again, reason] = [{ decision: "pending", pendingReason: "choose_match" } as const, /^Ya lo usa la fila del 3 dic/];
@@ -308,11 +315,20 @@ describe("C19: a card's lines", () => {
     if (!option(d, "Crear la compra en 12 cuotas").checked) choose(d, "Crear la compra en 12 cuotas");
     save(d);
     expect(await d.findByText("Elige el mes de la primera cuota.")).toBeInTheDocument();
-    type(d, "Primera cuota", "2027-01");
+    // Not a month field: the Mac's web view draws one as plain text.
+    const months = within(d.getByRole("combobox", { name: "Primera cuota" })).getAllByRole("option");
+    expect(months.map((o) => o.textContent)).toEqual(expect.arrayContaining(["Elige…", "Diciembre 2026", "Enero 2027", "Diciembre 2027"]));
+    expect(months).toHaveLength(14);
+    pickNative(d, "Primera cuota", "Enero 2027");
     await pickCategory(d, "Salud", "Categoría de intereses");
     save(d);
     await dialogGone();
     expect(patch().patch).toMatchObject({ firstDueMonth: "2027-01", interestCategoryId: "c-health" });
+  });
+
+  it("keeps a month already chosen, however late", async () => {
+    const d = await opened({ ...first, decision: "installment_purchase", needsFirstDueMonth: true, firstDueMonth: "2029-03", options: ["installment_purchase", "skip"] });
+    expect(d.getByRole("combobox", { name: "Primera cuota" })).toHaveDisplayValue("Marzo 2029");
   });
 
   it.each([

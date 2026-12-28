@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api, type CategoryKind, type ImportSides, type UnknownCategoryDto } from "@mr-krabs/api-client";
@@ -12,6 +13,7 @@ import { parentOptions } from "@/features/categories/tree";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
+import { placedRows, withFocusedRow } from "@/lib/windowRows";
 
 import type { Lock } from "../ImportProvider";
 import { QueryNote } from "../QueryNote";
@@ -19,6 +21,13 @@ import { Radios } from "../Radios";
 import { useCount } from "../useCount";
 import { unknownQuery } from "./queries";
 import { useLeaveWhenGone } from "./useIsGone";
+
+/** Past these, only the names in view are drawn (MASTER §7): each one has a searchable select. */
+const VIRTUALIZE_AFTER = 50;
+/** With the gap after it. */
+const NAME_HEIGHT = 40;
+/** The most the panel takes. */
+const PANEL_HEIGHT = 176;
 
 const NO_NAMES: UnknownCategoryDto[] = [];
 const sidesOf = (u: UnknownCategoryDto): ImportSides => (u.chargeCount === 0 ? "credits" : u.creditCount === 0 ? "charges" : "both");
@@ -51,6 +60,22 @@ export function UnknownPanel({
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const isLong = names.length > VIRTUALIZE_AFTER;
+  const virtualizer = useVirtualizer({
+    count: names.length,
+    getScrollElement: () => box.current,
+    estimateSize: () => NAME_HEIGHT,
+    overscan: 10,
+    enabled: isLong && isOpen,
+    initialRect: { width: 0, height: PANEL_HEIGHT },
+    observeElementRect: (instance, tell) => observeElementRect(instance, (rect) => tell({ ...rect, height: rect.height || PANEL_HEIGHT })),
+    // The name that holds focus stays drawn (MASTER §7.3 R3).
+    rangeExtractor: (range) => withFocusedRow(range, list.current),
+  });
+  const { items, padBottom } = isLong
+    ? placedRows(virtualizer.getVirtualItems(), virtualizer.getTotalSize(), 0)
+    : { items: names.map((_, index) => ({ index, padBefore: 0 })), padBottom: 0 };
   const control = (name: string, role: "choose" | "create") =>
     [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
 
@@ -115,11 +140,19 @@ export function UnknownPanel({
             {t("import.review.unknown.title", { n: count(names.length) })}
           </button>
           {isOpen && (
-            <div className="min-h-0 overflow-y-auto px-3 pb-2">
+            <div ref={box} className="min-h-0 overflow-y-auto px-3 pb-2">
               {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t("import.review.unknown.notRemembered")}</p>}
-              <ul ref={list} className="flex flex-col gap-1">
-                {names.map((u) => (
-                  <li key={u.name} {...CUT_ROW} className="flex items-center gap-3 p-0.5 text-sm">
+              <ul ref={list} className="flex flex-col gap-1" style={{ paddingBottom: padBottom }}>
+                {items.map(({ index, padBefore }) => [names[index]!, index, padBefore] as const).map(([u, index, padBefore]) => (
+                  <li
+                    key={u.name}
+                    {...CUT_ROW}
+                    data-window-index={index}
+                    aria-setsize={names.length}
+                    aria-posinset={index + 1}
+                    className="flex items-center gap-3 p-0.5 text-sm"
+                    style={{ marginTop: padBefore }}
+                  >
                     <CutText className="min-w-0 flex-1">{u.name}</CutText>
                     <span className="text-muted-foreground shrink-0 text-xs">{rowsOf(u)}</span>
                     <div className="w-56 shrink-0">

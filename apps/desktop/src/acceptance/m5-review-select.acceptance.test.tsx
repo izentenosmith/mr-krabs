@@ -40,6 +40,19 @@ describe("C10: names the app doesn't know", () => {
     expect(screen.queryByText("14 filas")).not.toBeInTheDocument();
   });
 
+  it("draws only the ones in view when they are many", async () => {
+    const many = Array.from({ length: 2_000 }, (_, i) => unknown(`Rubro ${i}`, 1));
+    load([bare(9, "KIOSCO")], {}, many);
+    await openTable();
+    await button(heading(2_000).replace("2000", "2.000"));
+    const first = await picker("Rubro 0");
+    expect(screen.getAllByRole("combobox", { name: /^Categoría para Rubro/ }).length).toBeLessThan(60);
+    expect(first.closest("li")).toHaveAttribute("aria-setsize", "2000");
+    expect(first.closest("li")).toHaveAttribute("aria-posinset", "1");
+    await pickIn(first, "Supermercado");
+    await focused(() => screen.getByRole("combobox", { name: "Categoría para Rubro 1" }));
+  });
+
   it("sends the choice for the sides it still has, and moves on to the next name", async () => {
     load([bare(9, "KIOSCO")], {}, names);
     await openTable();

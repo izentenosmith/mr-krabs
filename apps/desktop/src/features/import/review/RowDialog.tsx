@@ -13,6 +13,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices, withCurrent } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { addMonths, currentMonth, monthOf } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
@@ -21,7 +22,7 @@ import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
-import { failed, useAnswerWords } from "./words";
+import { failed, inLine, useAnswerWords } from "./words";
 
 export interface RowDialogProps {
   row: ImportRowDto;
@@ -34,6 +35,13 @@ export interface RowDialogProps {
   /** Refuses with Rust's error, which the dialog shows. */
   onSave: (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => Promise<void>;
   onCloseAutoFocus: (e: Event) => void;
+}
+
+/** From the purchase's month, before which Rust takes none, to a year later, and the one already chosen. */
+function firstDueMonths(row: ImportRowDto) {
+  const from = row.date ? monthOf(row.date) : currentMonth();
+  const months = Array.from({ length: 13 }, (_, n) => addMonths(from, n));
+  return row.firstDueMonth && !months.includes(row.firstDueMonth) ? [...months, row.firstDueMonth].sort() : months;
 }
 
 /** Which of its two buttons is saving. */
@@ -188,7 +196,7 @@ function RowFields({
             {a.is === "convert" && matched && (
               <Hint>
                 {t(matched.amount && !isNegative(matched.amount) ? "import.review.row.convertIncome" : "import.review.row.convertExpense", {
-                  name: matched.description,
+                  name: inLine(matched.description),
                   date: matched.date ? dates.dayShort(matched.date) : "",
                 })}
               </Hint>
@@ -261,7 +269,7 @@ function RowFields({
               <p key={c.entryId} className="text-sm">
                 {t(cuota && cuota.number > 1 ? "import.review.row.wholeLater" : "import.review.row.wholeFirst", {
                   n: cuota?.number,
-                  name: c.description,
+                  name: inLine(c.description),
                   amount: c.amount?.display,
                   date: c.date ? dates.dayShort(c.date) : "",
                 })}
@@ -337,7 +345,14 @@ function RowFields({
           )}
           {has("firstDueMonth") && (
             <Field label={t("import.review.row.firstDue")} error={problems.firstDueMonth}>
-              <input type="month" value={form.firstDueMonth} onChange={(e) => set({ firstDueMonth: e.target.value })} className={controlClass} />
+              <select value={form.firstDueMonth} onChange={(e) => set({ firstDueMonth: e.target.value })} className={controlClass}>
+                <option value="">{t("import.review.row.choose")}</option>
+                {firstDueMonths(row).map((month) => (
+                  <option key={month} value={month}>
+                    {dates.label(month)}
+                  </option>
+                ))}
+              </select>
             </Field>
           )}
         </div>
