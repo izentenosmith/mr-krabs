@@ -1193,3 +1193,357 @@ fn workbook_ac17_the_probe_counts_and_says_nothing() {
     let (said, is_ok) = probe("refused", &bytes(&sheets[..6]), &["2026"]);
     assert_eq!((said.as_str(), is_ok), ("refused: SheetsMissing\n", false));
 }
+
+// ─── what the first teardown found (tyr-verdict, iteration 1) ───
+
+/// Its notes, each with its day.
+fn notes_read(parts: &BTreeMap<String, String>) -> Result<Vec<(u8, String)>, Option<Refusal>> {
+    let read = read_bytes(&zipped(parts), YEAR).map_err(|e| match e {
+        ReadError::Refused(reason) => Some(reason),
+        ReadError::Stopped => None,
+    })?;
+    let notes = read.rows.into_iter().filter_map(|r| Some((r.day, r.note?)));
+    Ok(notes.collect())
+}
+
+const JANUARY: &str = "xl/worksheets/month2.xml";
+const ITS_NOTES: &str = "xl/comments2.xml";
+const BOOK: &str = "xl/workbook.xml";
+const ITS_SHEETS: &str = "xl/_rels/workbook.xml.rels";
+
+/// An ordinary year with "algo" on the 2nd of January.
+fn noted() -> BTreeMap<String, String> {
+    let mut sheets = ordinary();
+    sheets[1].lines[4].notes.push((2, "algo".into()));
+    parts(&sheets)
+}
+
+fn replace(parts: &mut BTreeMap<String, String>, part: &str, from: &str, to: &str) {
+    let changed = parts[part].replace(from, to);
+    assert_ne!(changed, parts[part], "{part} has no {from}");
+    parts.insert(part.into(), changed);
+}
+
+/// F7: each target was kept with a copy of its folder's name.
+#[test]
+fn workbook_ac15_many_targets_from_a_long_folder_take_no_memory() {
+    let folder = "f".repeat(60_000);
+    let named = |more: usize| {
+        let mut parts = noted();
+        let sheet = parts.remove(JANUARY).unwrap();
+        parts.insert(format!("xl/{folder}/worksheets/s.xml"), sheet);
+        let target = format!("{folder}/worksheets/s.xml");
+        replace(&mut parts, ITS_SHEETS, "worksheets/month2.xml", &target);
+        let one = "<Relationship Type=\"/comments\" Target=\"/xl/comments2.xml\"/>";
+        let others = "<Relationship Type=\"/comments\" Target=\"n.xml\"/>".repeat(more);
+        parts.insert(
+            format!("xl/{folder}/worksheets/_rels/s.xml.rels"),
+            format!("<Relationships>{one}{others}</Relationships>"),
+        );
+        zipped(&parts)
+    };
+    assert_eq!(refused(&named(0)), None);
+    let many = named(40_000);
+    let start = std::time::Instant::now();
+    assert_eq!(refused(&many), Some(Refusal::Damaged));
+    assert!(start.elapsed().as_millis() < 1_000, "{:?}", start.elapsed());
+
+    // The same from the workbook's own folder, with targets that no sheet has.
+    let mut parts = noted();
+    for part in [BOOK, ITS_SHEETS] {
+        let content = parts.remove(part).unwrap();
+        parts.insert(part.replace("xl/", &format!("xl/{folder}/")), content);
+    }
+    let sheets = format!("xl/{folder}/_rels/workbook.xml.rels");
+    replace(
+        &mut parts,
+        &sheets,
+        "worksheets/month",
+        "/xl/worksheets/month",
+    );
+    let others = |count: usize| -> String {
+        let other = |n| format!("<Relationship Id=\"n{n}\" Type=\"/other\" Target=\"n.xml\"/>");
+        (0..count).map(other).collect::<String>() + "</Relationships>"
+    };
+    let mut few = parts.clone();
+    replace(&mut parts, &sheets, "</Relationships>", &others(3_000));
+    replace(&mut few, &sheets, "</Relationships>", &others(1));
+    let named = relations("officeDocument", &format!("xl/{folder}/workbook.xml"));
+    for parts in [&mut parts, &mut few] {
+        parts.insert("_rels/.rels".into(), named.clone());
+    }
+    assert_eq!(notes_read(&few), Ok(vec![(2, "algo".into())]));
+    assert_eq!(refused(&zipped(&parts)), Some(Refusal::TooLargeUnpacked));
+}
+
+/// F8: every piece of text looked through all that was open around it.
+#[test]
+fn workbook_ac15_notes_nested_deep_are_read_in_one_pass() {
+    let deep = |depth: usize, pieces: usize| {
+        let mut parts = noted();
+        let text = "&lt;".repeat(pieces);
+        let note = format!("<comment ref=\"C6\"><text><t>{text}</t></text></comment>");
+        let xml = "<a>".repeat(depth) + &note + &"</a>".repeat(depth);
+        parts.insert(ITS_NOTES.into(), xml);
+        parts
+    };
+    assert_eq!(notes_read(&deep(1, 3)), Ok(vec![(2, "<<<".into())]));
+    let start = std::time::Instant::now();
+    let read = notes_read(&deep(200_000, 90_000));
+    assert_eq!(read, Ok(vec![(2, "<".repeat(MAX_NOTE))]));
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+/// F17: twelve months can be the same large part.
+#[test]
+fn workbook_ac15_each_month_gone_through_counts() {
+    let mut parts = noted();
+    let nothing = " ".repeat(20_000_000);
+    let rows = format!("{}<row r=\"9\">{nothing}</row>", rows_xml(&ordinary()[1]));
+    parts.insert(JANUARY.into(), sheet(&rows));
+    assert_eq!(notes_read(&parts), Ok(vec![(2, "algo".into())]));
+    for month in 3..=13 {
+        replace(
+            &mut parts,
+            ITS_SHEETS,
+            &format!("month{month}.xml"),
+            "month2.xml",
+        );
+    }
+    let start = std::time::Instant::now();
+    assert_eq!(refused(&zipped(&parts)), Some(Refusal::NotATable));
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// F15 and F29: what this reader and the library would take for two different sheets.
+#[test]
+fn workbook_ac14_a_file_that_can_be_read_in_two_ways_is_damaged() {
+    let damaged = Err(Some(Refusal::Damaged));
+    // Two workbooks.
+    let mut two = noted();
+    two.insert("xl/a.xml".into(), two[BOOK].clone());
+    two.insert("xl/_rels/a.xml.rels".into(), two[ITS_SHEETS].clone());
+    let one = relations("officeDocument", "xl/workbook.xml");
+    two.insert("_rels/.rels".into(), one.clone());
+    assert_eq!(notes_read(&two), Ok(vec![(2, "algo".into())]));
+    let other = format!(
+        "<Relationship Id=\"a\" Type=\"{RELATIONS}/officeDocument\" Target=\"xl/a.xml\"/></Rel"
+    );
+    two.insert("_rels/.rels".into(), one.replace("</Rel", &other));
+    assert_eq!(notes_read(&two), damaged);
+
+    // Two sheets of one name, one of them a chart.
+    let mut chart = noted();
+    replace(
+        &mut chart,
+        BOOK,
+        "</sheets>",
+        "<sheet name=\"Enero\" sheetId=\"99\" r:id=\"r99\"/></sheets>",
+    );
+    let relation = format!(
+        "<Relationship Id=\"r99\" Type=\"{RELATIONS}/chartsheet\" Target=\"chartsheets/c.xml\"/></Rel"
+    );
+    replace(&mut chart, ITS_SHEETS, "</Rel", &relation);
+    chart.insert("xl/chartsheets/c.xml".into(), "<chartsheet/>".into());
+    assert_eq!(notes_read(&chart), damaged);
+
+    // Two targets for one sheet, whether by its id or by its attribute.
+    for (from, to) in [
+        ("Id=\"r3\"", "Id=\"r&#50;\""),
+        ("Id=\"r3\"", "Id=\"r2\""),
+        (
+            "Target=\"worksheets/month2.xml\"",
+            "x:Target=\"worksheets/month3.xml\" Target=\"worksheets/month2.xml\"",
+        ),
+    ] {
+        let mut ids = noted();
+        replace(&mut ids, ITS_SHEETS, from, to);
+        assert_eq!(notes_read(&ids), damaged, "{to}");
+    }
+}
+
+/// F16: a month's notes were lost without a word.
+#[test]
+fn workbook_ac15_relationships_cut_short_are_damaged() {
+    let damaged = Err(Some(Refusal::Damaged));
+    let its_relations = relations_of(2);
+    let mut cut = noted();
+    cut.insert(
+        its_relations.clone(),
+        format!("<Relationships xmlns=\"{PACKAGE}\">"),
+    );
+    assert_eq!(notes_read(&cut), damaged);
+
+    // A sheet names the drawing of its notes, by the id of a relationship.
+    let mut drawn = noted();
+    let drawing = "</sheetData><legacyDrawing r:id=\"rId2\"/>";
+    replace(&mut drawn, JANUARY, "</sheetData>", drawing);
+    let relation = "<Relationship Id=\"rId2\" Type=\"/vmlDrawing\" Target=\"d.vml\"/></Rel";
+    replace(&mut drawn, &its_relations, "</Rel", relation);
+    assert_eq!(notes_read(&drawn), Ok(vec![(2, "algo".into())]));
+    // One of buttons has no notes.
+    let buttons = format!("<Relationships xmlns=\"{PACKAGE}\">{relation}ationships>");
+    drawn.insert(its_relations.clone(), buttons);
+    assert_eq!(notes_read(&drawn), Ok(vec![]));
+    drawn.remove(&its_relations);
+    assert_eq!(notes_read(&drawn), damaged);
+    // And one without any drawing has none either.
+    let mut plain = noted();
+    plain.remove(&its_relations);
+    assert_eq!(notes_read(&plain), Ok(vec![]));
+}
+
+/// F13 and F30.
+#[test]
+fn workbook_ac14_a_modern_comment_says_what_its_author_wrote() {
+    let mut threaded = noted();
+    let notice = "[Threaded comment]\n\nYour version of Excel allows you to read this threaded \
+                  comment.\n\nComment:\n    pan";
+    let legacy = |text: &str| {
+        format!(
+            "<comments xmlns=\"{MAIN}\"><authors><author>tc={{0}}</author></authors><commentList>\
+             {text}</commentList></comments>"
+        )
+    };
+    let on = |text: &str| {
+        format!("<comment ref=\"C6\" authorId=\"0\"><text><t>{text}</t></text></comment>")
+    };
+    threaded.insert(ITS_NOTES.into(), legacy(&on(notice)));
+    let relation = "<Relationship Id=\"rId9\" \
+                    Type=\"http://schemas.microsoft.com/office/2017/10/relationships/threadedComment\" \
+                    Target=\"../threadedComments/threadedComment1.xml\"/></Rel";
+    replace(&mut threaded, &relations_of(2), "</Rel", relation);
+    threaded.insert(
+        "xl/threadedComments/threadedComment1.xml".into(),
+        "<ThreadedComments><threadedComment ref=\"C6\" personId=\"{1}\" id=\"{2}\"><text>pan</text>\
+         </threadedComment><threadedComment ref=\"C6\" personId=\"{1}\" id=\"{3}\" parentId=\"{2}\">\
+         <text>y leche</text></threadedComment></ThreadedComments>"
+            .into(),
+    );
+    assert_eq!(notes_read(&threaded), Ok(vec![(2, "pan\ny leche".into())]));
+
+    // A character that XML can't have is written as a code.
+    let mut coded = noted();
+    for (written, said) in [
+        ("a_x000D_\nb", "a\nb"),
+        ("a_x000D_b", "a\nb"),
+        ("caf_x00E9_ _x005F_x0041_", "café _x0041_"),
+        ("_x00_ _xZZZZ_ _xD800_", "_x00_ _xZZZZ_ _xD800_"),
+    ] {
+        coded.insert(ITS_NOTES.into(), legacy(&on(written)));
+        assert_eq!(notes_read(&coded), Ok(vec![(2, said.into())]), "{written}");
+    }
+
+    // Two on one cell.
+    for (first, second, said) in [
+        ("uno", "dos", "uno\ndos"),
+        ("uno", " ", "uno"),
+        ("", "dos", "dos"),
+    ] {
+        coded.insert(ITS_NOTES.into(), legacy(&(on(first) + &on(second))));
+        assert_eq!(
+            notes_read(&coded),
+            Ok(vec![(2, said.into())]),
+            "{first}, {second}"
+        );
+    }
+}
+
+/// F12: the months have their limits, and the others are not read.
+#[test]
+fn workbook_ac05_other_sheets_can_have_anything() {
+    let other = |name, before, lines| Sheet {
+        name,
+        has_days: false,
+        before,
+        lines,
+    };
+    let one = || line("Otra cosa", &[(1, "1")]);
+    for other in [
+        other("Ancha", 300, vec![one()]),
+        other("Larga", 1, vec![one(); 21_500]),
+    ] {
+        for place in [0, 13] {
+            let mut sheets = ordinary();
+            sheets.insert(place, other.clone());
+            assert_eq!(
+                good_rows(&sheets),
+                ordinary_rows(),
+                "{} {place}",
+                other.name
+            );
+        }
+    }
+    let mut wide = ordinary();
+    wide[2].before = 300;
+    assert_eq!(refused(&bytes(&wide)), Some(Refusal::NotATable));
+}
+
+/// F24 and F25.
+#[test]
+fn workbook_ac05_a_month_s_sheet_may_have_the_year_after_its_name() {
+    let names = MONTHS.map(|name| format!("{name} 2026"));
+    let mut sheets = ordinary();
+    for (sheet, name) in sheets[1..].iter_mut().zip(&names) {
+        sheet.name = name;
+    }
+    assert_eq!(
+        sheets_found(&bytes(&sheets)),
+        Ok(Some(MonthSheets { year: Some(2026) }))
+    );
+    assert_eq!(good_rows(&sheets), ordinary_rows());
+    // Of another year, it is a second sheet of that month.
+    sheets.push(Sheet {
+        name: "Enero 2025",
+        ..sheets[1].clone()
+    });
+    assert_eq!(sheets_found(&bytes(&sheets)), Err(Refusal::SheetsMissing));
+}
+
+#[test]
+fn workbook_ac06_summaries_that_do_not_agree_say_no_year() {
+    for (others, year) in [
+        (&["Resumen deudas 2019"][..], None),
+        (&["Resumen"], Some(2026)),
+        (&["Resumen deudas 2026"], Some(2026)),
+    ] {
+        let mut sheets = ordinary();
+        for name in others {
+            let summary = Sheet {
+                name,
+                ..sheets[0].clone()
+            };
+            sheets.insert(0, summary);
+        }
+        assert_eq!(
+            sheets_found(&bytes(&sheets)),
+            Ok(Some(MonthSheets { year })),
+            "{others:?}"
+        );
+    }
+}
+
+/// F27.
+#[test]
+fn workbook_ac17_amounts_too_large_to_add_do_not_stop_the_probe() {
+    // Each says a small total, so that there is one to compare with.
+    let large = |name| line(name, &[(1, "9000000000000000000")]).with(TOTAL, Cell::Number("1"));
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            large("Uno ficticio"),
+            large("Dos ficticio"),
+        ],
+    );
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    assert_eq!(
+        (read.rows.len(), read.sheet_totals[3].map(|t| t.minor)),
+        (2, Some(2))
+    );
+    let (said, is_ok) = probe("large", &bytes(&sheets), &["2026"]);
+    assert!(
+        is_ok && said.ends_with("totals: 11 of 12 match\n"),
+        "{said}"
+    );
+}

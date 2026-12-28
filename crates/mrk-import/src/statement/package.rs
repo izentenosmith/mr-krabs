@@ -114,23 +114,29 @@ fn folder(name: &[u8]) -> &[u8] {
     end.map_or(&[], |end| &name[..end])
 }
 
-/// Gives each opening tag of a part, as the library sees them.
+/// Gives each opening tag of a part, as the library sees them, and says whether all of them were
+/// closed: the library doesn't mind.
 pub(super) fn each_tag(
     archive: &mut Archive,
     index: usize,
     mut on_tag: impl FnMut(&BytesStart) -> Result<(), Refusal>,
-) -> Result<(), Refusal> {
+) -> Result<bool, Refusal> {
     let part = archive.by_index(index).map_err(|_| Refusal::Damaged)?;
     let mut xml = XmlReader::from_reader(BufReader::new(part));
     let config = xml.config_mut();
     config.check_end_names = false;
     config.expand_empty_elements = true;
     let mut buffer = Vec::new();
+    let mut open = 0_i64;
     loop {
         buffer.clear();
         match xml.read_event_into(&mut buffer) {
-            Ok(Event::Start(tag)) => on_tag(&tag)?,
-            Ok(Event::Eof) => return Ok(()),
+            Ok(Event::Start(tag)) => {
+                open += 1;
+                on_tag(&tag)?;
+            }
+            Ok(Event::End(_)) => open -= 1,
+            Ok(Event::Eof) => return Ok(open == 0),
             Ok(_) => {}
             Err(_) => return Err(Refusal::Damaged),
         }
@@ -209,7 +215,8 @@ fn count_styles(archive: &mut Archive, index: usize, spent: &mut Spent) -> Resul
         }
         longest = Some(longest.map_or(0, |longest: u64| longest.max(tag.len() as u64)));
         Ok(())
-    })
+    })?;
+    Ok(())
 }
 
 /// The library keeps one for each `<si>`, even an empty one.
@@ -224,7 +231,8 @@ fn count_shared_texts(
             true => Err(Refusal::NotATable),
             false => Ok(()),
         }
-    })
+    })?;
+    Ok(())
 }
 
 /// Looks for a `<!DOCTYPE`, which no spreadsheet has, over pieces of a part.

@@ -88,7 +88,7 @@ pub struct Workbook {
     /// In the file's order.
     pub labels: Vec<WorkbookLabel>,
     /// What each month's sheet adds up to, by its own totals, with the signs of the rows. `None`
-    /// when it states none.
+    /// when it states none, or they are too much to add.
     pub sheet_totals: [Option<Money>; 12],
     /// January to December, each from top to bottom and then by day.
     pub rows: Vec<WorkbookRow>,
@@ -121,14 +121,17 @@ impl SourceFile {
             return Ok(None);
         };
         let names: Vec<String> = self.sheets.iter().map(|s| normalize_name(s)).collect();
-        let summary = names.iter().find(|name| name.starts_with(SUMMARY));
-        let sheets = MONTHS.map(|month| names.iter().filter(|name| *name == month).count());
-        let found = sheets.iter().filter(|count| **count > 0).count();
-        if sheets == [1; 12] {
-            let year = summary.and_then(|name| year_in(name));
+        let summaries = names.iter().filter(|name| name.starts_with(SUMMARY));
+        if month_places(&self.sheets).is_some() {
+            // Those that say one must agree.
+            let mut years = summaries.filter_map(|name| year_in(name));
+            let year = years
+                .next()
+                .filter(|first| years.all(|year| year == *first));
             return Ok(Some(MonthSheets { year }));
         }
-        if found == 12 || (found > 0 && summary.is_some()) {
+        let found: BTreeSet<usize> = names.iter().filter_map(|name| month_of(name)).collect();
+        if found.len() == 12 || (!found.is_empty() && summaries.count() > 0) {
             return Err(Refusal::SheetsMissing);
         }
         Ok(None)
@@ -143,15 +146,12 @@ impl SourceFile {
         spent: &mut Spent,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Workbook, ReadError> {
-        let (Source::Xlsx(book), Some(_)) = (&self.source, self.month_sheets()?) else {
+        let Source::Xlsx(book) = &self.source else {
             return Err(Refusal::SheetsMissing.into());
         };
-        let place = |month| self.sheets.iter().position(|s| normalize_name(s) == month);
-        let places: Vec<usize> = MONTHS.into_iter().filter_map(place).collect();
-        let (grids, notes): (Vec<Grid>, Vec<Notes>) = quiet::while_reading(|| {
-            let grids = book.all_lines(&places, spent)?;
-            Ok((grids, book.notes(&places, spent)?))
-        })?;
+        let places = month_places(&self.sheets).ok_or(Refusal::SheetsMissing)?;
+        let read = quiet::while_reading(|| book.lines_and_notes(&places, spent))?;
+        let (grids, notes): (Vec<Grid>, Vec<Notes>) = read.into_iter().unzip();
         let months = months(&grids)?;
         let mut reading = Reading::new(&months, year, currency);
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
@@ -161,6 +161,28 @@ impl SourceFile {
         }
         Ok(reading.finish())
     }
+}
+
+/// Where the sheet of each month is, when each has one.
+pub(super) fn month_places(sheets: &[String]) -> Option<[usize; 12]> {
+    let mut places = [None; 12];
+    for (place, name) in sheets.iter().enumerate() {
+        if let Some(month) = month_of(&normalize_name(name))
+            && places[month].replace(place).is_some()
+        {
+            return None;
+        }
+    }
+    let places: Vec<usize> = places.into_iter().flatten().collect();
+    places.try_into().ok()
+}
+
+/// From 0. The name may have the year after it.
+fn month_of(sheet: &str) -> Option<usize> {
+    let year = |year: &str| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit());
+    let name = sheet.rsplit_once(' ').filter(|(_, last)| year(last));
+    let name = name.map_or(sheet, |(name, _)| name);
+    MONTHS.iter().position(|month| *month == name)
 }
 
 /// The only number of four digits in a summary's name.

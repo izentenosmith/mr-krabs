@@ -42,12 +42,16 @@ fn read(path: &OsStr, year: i16) -> Result<Workbook, ReadError> {
 
 fn tell(workbook: &Workbook) {
     let (rows, counts) = (&workbook.rows, workbook.counts);
-    let sum = |month: usize| -> i64 {
-        let here = rows.iter().filter(|r| usize::from(r.month) == month);
-        here.filter_map(|r| r.amount).map(|a| a.minor).sum()
+    // `None` when it is too much to add.
+    let sum = |month: usize| {
+        let mut here = rows.iter().filter(|r| usize::from(r.month) == month);
+        here.try_fold(0_i64, |sum, r| {
+            sum.checked_add(r.amount.map_or(0, |a| a.minor))
+        })
     };
     let totals = (1..).zip(&workbook.sheet_totals);
-    let matching = totals.filter(|(month, total)| total.is_some_and(|t| t.minor == sum(*month)));
+    let matching =
+        totals.filter(|(month, total)| total.is_some_and(|t| Some(t.minor) == sum(*month)));
     println!(
         "months: {}, without their row of days: {}",
         workbook.sheet_totals.len(),

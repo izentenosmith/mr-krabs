@@ -5,9 +5,10 @@ use std::io::Cursor;
 use calamine::{DataRef, Reader, Xlsx};
 
 use super::grid::{Builder, Cell, Grid};
-use super::notes::{self, Notes};
+use super::notes::{Notes, Parts};
 use super::package::check;
 use super::spreadsheet::{Opened, container, date, first_table, is_zip, worksheets};
+use super::workbook::month_places;
 use super::{DateFormat, MAX_SEARCHED_BYTES, Refusal, Spent, cells};
 
 pub(super) struct Book {
@@ -23,12 +24,17 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
     let largest = check(&bytes, spent)?;
     let mut library = library(&bytes)?;
     let sheets = worksheets(library.sheets_metadata());
-    let (first, grid) = first_table(sheets.len(), |index| {
+    // The movements of a workbook with its months are in them, whatever its other sheets have.
+    let searched: Vec<usize> = match month_places(&sheets) {
+        Some(months) => vec![months[0]],
+        None => (0..sheets.len()).collect(),
+    };
+    let (first, grid) = first_table(searched.len(), |at| {
         if spent.searched_bytes > MAX_SEARCHED_BYTES {
             return Ok(None);
         }
         spent.searched_bytes += largest;
-        lines(&mut library, &sheets[index], spent).map(Some)
+        lines(&mut library, &sheets[searched[at]], spent).map(Some)
     })?;
     drop(library);
     let book = Book {
@@ -38,36 +44,32 @@ pub(super) fn open(bytes: Vec<u8>, spent: &mut Spent) -> Result<Opened<Book>, Re
     Ok(Opened {
         book,
         sheets,
-        first,
+        first: searched.get(first).copied().unwrap_or(0),
         grid,
     })
 }
 
 impl Book {
     pub(super) fn lines(&self, sheet: usize, spent: &mut Spent) -> Result<Grid, Refusal> {
-        let mut grids = self.all_lines(&[sheet], spent)?;
-        grids.pop().ok_or(Refusal::NoRows)
+        let name = self.sheets.get(sheet).ok_or(Refusal::NoRows)?;
+        lines(&mut library(&self.bytes)?, name, spent)
     }
 
-    /// The notes on the cells of each of `sheets`.
-    pub(super) fn notes(&self, sheets: &[usize], spent: &mut Spent) -> Result<Vec<Notes>, Refusal> {
-        let name = |sheet: &usize| self.sheets.get(*sheet).ok_or(Refusal::NoRows);
-        let names = sheets.iter().map(name).collect::<Result<Vec<_>, _>>()?;
-        notes::read(&self.bytes, &names, spent)
-    }
-
-    /// Those of each of `sheets`.
-    pub(super) fn all_lines(
+    /// Those of each of `sheets`, with the notes on their cells.
+    pub(super) fn lines_and_notes(
         &self,
         sheets: &[usize],
         spent: &mut Spent,
-    ) -> Result<Vec<Grid>, Refusal> {
+    ) -> Result<Vec<(Grid, Notes)>, Refusal> {
+        let mut parts = Parts::new(&self.bytes, spent)?;
         let mut library = library(&self.bytes)?;
-        let grid = |sheet: &usize| {
+        let read = |sheet: &usize| {
             let name = self.sheets.get(*sheet).ok_or(Refusal::NoRows)?;
-            lines(&mut library, name, spent)
+            parts.count(name, spent)?;
+            let grid = lines(&mut library, name, spent)?;
+            Ok((grid, parts.notes(name, spent)?))
         };
-        sheets.iter().map(grid).collect()
+        sheets.iter().map(read).collect()
     }
 }
 

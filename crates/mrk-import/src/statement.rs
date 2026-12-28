@@ -69,8 +69,8 @@ pub const MAX_SHARED_TEXTS: u64 = MAX_ROWS as u64 * grid::MAX_COLUMNS as u64;
 /// Most bytes that the library may move to join the pieces of an `.xls`'s records. A whole file of
 /// full pieces takes 14 MB each time it is opened.
 pub const MAX_MOVED_BYTES: u64 = 2_000_000_000;
-/// Most bytes that may be gone through to choose a sheet, but for the last one tried. Many can be
-/// the same large part.
+/// Most bytes that may be gone through to choose a sheet, but for the last one tried, and then to
+/// read a workbook's months. Many can be the same large part.
 pub const MAX_SEARCHED_BYTES: u64 = 2 * MAX_UNPACKED_BYTES;
 /// Longest description of a transaction, in characters.
 const MAX_DESCRIPTION: usize = 500;
@@ -167,7 +167,8 @@ pub struct Spent {
     pub notes: u64,
     /// Bytes that the library moves to join the pieces of an `.xls`'s records.
     pub moved_bytes: u64,
-    /// Bytes gone through to choose a sheet, one that is refused included.
+    /// Bytes gone through to choose a sheet, one that is refused included, and of a workbook's
+    /// months.
     pub searched_bytes: u64,
     /// Of a PDF, as the next three.
     pub pages: u64,
