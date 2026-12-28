@@ -1,6 +1,7 @@
 //! The boundary between the sync engine and the network that carries its bytes.
 //!
-//! The network authenticates the other Mac and checks that it is paired, then runs this loop against [`SyncEngine`]:
+//! The network authenticates the other Mac and checks that it is paired, then runs this loop
+//! against [`SyncEngine`]:
 //!
 //! 1. The Mac that opened the connection sends its [`hello`](SyncEngine::hello); the other
 //!    answers with its own. The hello received is the first `peer_state`.
@@ -13,8 +14,8 @@
 //! The same receipt followed by the same batch means no progress: the network stops with an
 //! error. After a dropped connection both sides start again at `hello`.
 //!
-//! All the bytes are opaque to the network, which frames, tags, compresses and encrypts them. They hold
-//! private household data: never log them.
+//! All the bytes are opaque to the network, which frames, tags, compresses and encrypts them.
+//! They hold private household data: never log them.
 
 use std::fmt;
 
@@ -60,7 +61,8 @@ impl PeerId {
     }
 }
 
-/// Rows the other Mac lacks and may see. An entry and its parts are never split between two batches.
+/// Rows the other Mac lacks and may see. An entry and its parts are never split between two
+/// batches.
 ///
 /// `Debug` shows the size of the bytes, not the bytes.
 #[derive(Clone, PartialEq, Eq)]
