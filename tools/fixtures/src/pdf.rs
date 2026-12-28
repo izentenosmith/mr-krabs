@@ -1,15 +1,19 @@
 //! A minimal PDF writer, built the ways the banks' files are: text placed glyph by glyph, object
-//! and index streams, and the oldest password lock (V1 R2). Lengths are hundredths of a point.
+//! and index streams, and two password locks: the oldest (V1 R2) and the newest (V5 R6, in
+//! [`pdf_aes`]). Lengths are hundredths of a point.
 //!
 //! It has its own MD5 and RC4, so the app's reader isn't checked against its own code.
 
 use miniz_oxide::deflate::compress_to_vec_zlib;
+
+use crate::pdf_aes;
 
 /// One object: what it says, and its stream's content if it has one.
 #[derive(Clone, Debug)]
 pub struct PdfObject {
     pub(crate) head: String,
     pub(crate) stream: Option<Vec<u8>>,
+    is_compressed: bool,
 }
 
 impl PdfObject {
@@ -18,6 +22,7 @@ impl PdfObject {
         Self {
             head: text.into(),
             stream: None,
+            is_compressed: false,
         }
     }
 
@@ -26,6 +31,15 @@ impl PdfObject {
         Self {
             head: keys.into(),
             stream: Some(content.into()),
+            is_compressed: true,
+        }
+    }
+
+    /// A stream written as it is, but for the file's lock.
+    pub fn uncompressed(keys: impl Into<String>, content: impl Into<Vec<u8>>) -> Self {
+        Self {
+            is_compressed: false,
+            ..Self::stream(keys, content)
         }
     }
 }
@@ -35,6 +49,8 @@ impl PdfObject {
 pub enum PdfLock {
     /// V1 R2: RC4 with a key of 40 bits.
     Rc4With40Bits,
+    /// V5 R6: AES with 256 bits.
+    Aes256,
     /// Only says it is V4 R4, which the app doesn't open.
     SaysV4,
 }
@@ -42,8 +58,8 @@ pub enum PdfLock {
 /// Writes a file whose first object is its catalogue; objects count from 1.
 pub fn pdf_of(objects: &[PdfObject], lock: Option<(PdfLock, &str)>) -> Vec<u8> {
     let mut file = b"%PDF-1.4\n".to_vec();
-    let lock = lock.map(|(kind, password)| (kind, Lock::new(password)));
-    let key = lock.as_ref().map(|(_, lock)| lock.key.as_slice());
+    let lock = lock.map(|(kind, password)| Lock::new(kind, password));
+    let key = lock.as_ref().map(|lock| &lock.key);
     let mut offsets = Vec::new();
     for (number, object) in (1..).zip(objects) {
         offsets.push(file.len());
@@ -51,20 +67,9 @@ pub fn pdf_of(objects: &[PdfObject], lock: Option<(PdfLock, &str)>) -> Vec<u8> {
     }
     let mut size = objects.len() + 1;
     let mut trailer = format!("/Root 1 0 R /ID [<{0}> <{0}>]", hex(&FILE_ID));
-    if let Some((kind, lock)) = &lock {
-        let version = match kind {
-            PdfLock::Rc4With40Bits => "/V 1 /R 2",
-            PdfLock::SaysV4 => "/V 4 /R 4 /Length 128",
-        };
+    if let Some(lock) = &lock {
         offsets.push(file.len());
-        let (owner, user) = (hex(&lock.owner), hex(&lock.user));
-        file.extend(
-            format!(
-                "{size} 0 obj\n<</Filter /Standard {version} /O <{owner}> /U <{user}> \
-                 /P {PERMISSIONS}>>\nendobj\n"
-            )
-            .bytes(),
-        );
+        write_object(&mut file, size, &PdfObject::plain(&*lock.says), None);
         trailer += &format!(" /Encrypt {size} 0 R");
         size += 1;
     }
@@ -80,11 +85,14 @@ pub fn pdf_of(objects: &[PdfObject], lock: Option<(PdfLock, &str)>) -> Vec<u8> {
 }
 
 /// The same file with every object but the streams packed in one, and its index as a stream whose
-/// rows are written as differences (predictor 15).
-pub(crate) fn packed_pdf_of(objects: &[PdfObject]) -> Vec<u8> {
+/// rows are written as differences (predictor 15). Neither that index nor what says how the file is
+/// locked is ever packed or locked.
+pub(crate) fn packed_pdf_of(objects: &[PdfObject], lock: Option<(PdfLock, &str)>) -> Vec<u8> {
     let mut file = b"%PDF-1.5\n".to_vec();
+    let lock = lock.map(|(kind, password)| Lock::new(kind, password));
+    let key = lock.as_ref().map(|lock| &lock.key);
     let pack = objects.len() + 1;
-    let index = pack + 1;
+    let index = pack + 1 + usize::from(lock.is_some());
     let mut entries = vec![[0_u8; 5]; index + 1];
     let entry = |kind: u8, place: usize, last: usize| {
         let place = u32::try_from(place).expect("a small file").to_be_bytes();
@@ -95,7 +103,7 @@ pub(crate) fn packed_pdf_of(objects: &[PdfObject]) -> Vec<u8> {
     for (number, object) in (1..).zip(objects) {
         if object.stream.is_some() {
             entries[number] = entry(1, file.len(), 0);
-            write_object(&mut file, number, object, None);
+            write_object(&mut file, number, object, key);
         } else {
             entries[number] = entry(2, pack, count);
             heads += &format!("{number} {} ", bodies.len());
@@ -106,7 +114,13 @@ pub(crate) fn packed_pdf_of(objects: &[PdfObject]) -> Vec<u8> {
     entries[pack] = entry(1, file.len(), 0);
     let keys = format!("/Type /ObjStm /N {count} /First {}", heads.len());
     let content = PdfObject::stream(keys, heads + &bodies);
-    write_object(&mut file, pack, &content, None);
+    write_object(&mut file, pack, &content, key);
+    let mut trailer = format!("/Root 1 0 R /ID [<{0}> <{0}>]", hex(&FILE_ID));
+    if let Some(lock) = &lock {
+        entries[pack + 1] = entry(1, file.len(), 0);
+        write_object(&mut file, pack + 1, &PdfObject::plain(&*lock.says), None);
+        trailer += &format!(" /Encrypt {} 0 R", pack + 1);
+    }
 
     let start = file.len();
     entries[index] = entry(1, start, 0);
@@ -122,7 +136,7 @@ pub(crate) fn packed_pdf_of(objects: &[PdfObject]) -> Vec<u8> {
         above = *row;
     }
     let keys = format!(
-        "/Type /XRef /Size {} /W [1 3 1] /Root 1 0 R /DecodeParms <</Predictor 15 /Columns 5>>",
+        "/Type /XRef /Size {} /W [1 3 1] {trailer} /DecodeParms <</Predictor 15 /Columns 5>>",
         index + 1
     );
     write_object(&mut file, index, &PdfObject::stream(keys, rows), None);
@@ -130,24 +144,25 @@ pub(crate) fn packed_pdf_of(objects: &[PdfObject]) -> Vec<u8> {
     file
 }
 
-fn write_object(file: &mut Vec<u8>, number: usize, object: &PdfObject, key: Option<&[u8]>) {
-    let key = key.map(|key| object_key(key, number));
+fn write_object(file: &mut Vec<u8>, number: usize, object: &PdfObject, key: Option<&Key>) {
     file.extend(format!("{number} 0 obj\n").bytes());
     let head = match &key {
-        Some(key) => locked_strings(&object.head, key),
+        Some(key) => locked_strings(&object.head, key, number),
         None => object.head.clone(),
     };
     match &object.stream {
         None => file.extend(head.bytes()),
         Some(content) => {
-            let mut content = compress_to_vec_zlib(content, 6);
+            let (mut content, filter) = if object.is_compressed {
+                (compress_to_vec_zlib(content, 6), " /Filter /FlateDecode")
+            } else {
+                (content.clone(), "")
+            };
             if let Some(key) = &key {
-                content = rc4(key, &content);
+                content = key.lock(number, &content);
             }
             let length = content.len();
-            file.extend(
-                format!("<<{head} /Filter /FlateDecode /Length {length}>>\nstream\n").bytes(),
-            );
+            file.extend(format!("<<{head}{filter} /Length {length}>>\nstream\n").bytes());
             file.extend(content);
             file.extend(b"\nendstream");
         }
@@ -156,11 +171,11 @@ fn write_object(file: &mut Vec<u8>, number: usize, object: &PdfObject, key: Opti
 }
 
 /// Every `(text)` of a locked file is locked too. None here holds a parenthesis.
-fn locked_strings(head: &str, key: &[u8]) -> String {
+fn locked_strings(head: &str, key: &Key, number: usize) -> String {
     let mut pieces = head.split(['(', ')']);
     let mut locked = pieces.next().unwrap_or_default().to_owned();
     while let (Some(text), Some(rest)) = (pieces.next(), pieces.next()) {
-        locked += &format!("<{}>{rest}", hex(&rc4(key, text.as_bytes())));
+        locked += &format!("<{}>{rest}", hex(&key.lock(number, text.as_bytes())));
     }
     locked
 }
@@ -407,24 +422,70 @@ const PADDING: [u8; 32] = [
     0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
+/// The password that also opens every locked file, as its owner.
+pub const PDF_OWNER: &str = "DUENO-FICTICIO";
+
 struct Lock {
-    key: Vec<u8>,
-    owner: Vec<u8>,
-    user: Vec<u8>,
+    key: Key,
+    /// Its dictionary.
+    says: String,
+}
+
+enum Key {
+    Rc4(Vec<u8>),
+    /// Always the same one.
+    Aes256,
+}
+
+impl Key {
+    fn lock(&self, number: usize, content: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Rc4(key) => rc4(&object_key(key, number), content),
+            Self::Aes256 => pdf_aes::locked(number, content),
+        }
+    }
 }
 
 impl Lock {
-    /// `password` is in ASCII.
-    fn new(password: &str) -> Self {
+    /// `password` is in ASCII, but for the newest lock.
+    fn new(kind: PdfLock, password: &str) -> Self {
+        let version = match kind {
+            PdfLock::Rc4With40Bits => "/V 1 /R 2",
+            PdfLock::SaysV4 => "/V 4 /R 4 /Length 128",
+            PdfLock::Aes256 => return Self::newest(password),
+        };
         let padded = |text: &str| -> Vec<u8> { text.bytes().chain(PADDING).take(32).collect() };
-        let owner = rc4(&md5(&padded("DUENO-FICTICIO"))[..5], &padded(password));
+        let owner = rc4(&md5(&padded(PDF_OWNER))[..5], &padded(password));
         let mut parts = padded(password);
         parts.extend(&owner);
         parts.extend(PERMISSIONS.to_le_bytes());
         parts.extend(FILE_ID);
         let key = md5(&parts)[..5].to_vec();
-        let user = rc4(&key, &PADDING);
-        Self { key, owner, user }
+        let (owner, user) = (hex(&owner), hex(&rc4(&key, &PADDING)));
+        let says =
+            format!("<</Filter /Standard {version} /O <{owner}> /U <{user}> /P {PERMISSIONS}>>");
+        Self {
+            key: Key::Rc4(key),
+            says,
+        }
+    }
+
+    fn newest(password: &str) -> Self {
+        let entries = pdf_aes::entries(password, PDF_OWNER, PERMISSIONS);
+        let says = format!(
+            "<</Filter /Standard /V 5 /R 6 /Length 256 /P {PERMISSIONS} /EncryptMetadata true \
+             /CF <</StdCF <</CFM /AESV3 /AuthEvent /DocOpen /Length 32>>>> \
+             /StmF /StdCF /StrF /StdCF /O <{}> /U <{}> /OE <{}> /UE <{}> /Perms <{}>>>",
+            hex(&entries.owner),
+            hex(&entries.user),
+            hex(&entries.owner_key),
+            hex(&entries.user_key),
+            hex(&entries.permissions),
+        );
+        Self {
+            key: Key::Aes256,
+            says,
+        }
     }
 }
 
