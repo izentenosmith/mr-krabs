@@ -1,54 +1,175 @@
-use crate::{Frame, NetError, PublicKey};
+use std::io::Write;
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Arc, Mutex, Weak};
+
+use snow::TransportState;
+
+use crate::handshake::Agreed;
+use crate::timed::Timed;
+use crate::wire::{FrameDecoder, Message, Stage, TAG, encode, read_record, record};
+use crate::{Frame, Limits, NetError, PublicKey, lock};
+
+/// The connection, shared by both halves and whoever may close it.
+struct Link {
+    stream: Arc<TcpStream>,
+    noise: Mutex<TransportState>,
+    limits: Limits,
+    /// Held for a whole frame, so that frames never mix.
+    writing: Mutex<()>,
+    /// Why it ended: whatever fails afterwards fails for this.
+    ended: Mutex<Option<NetError>>,
+}
+
+impl Link {
+    /// Ends the connection, unless it already has, and gives the reason it ended for.
+    fn end(&self, reason: NetError) -> NetError {
+        let mut ended = lock(&self.ended);
+        if let Some(first) = *ended {
+            return first;
+        }
+        *ended = Some(reason);
+        // It fails only when the other Mac has closed it already.
+        let _ = self.stream.shutdown(Shutdown::Both);
+        reason
+    }
+
+    fn check_open(&self) -> Result<(), NetError> {
+        lock(&self.ended).map_or(Ok(()), Err)
+    }
+
+    fn write(&self, message: &Message) -> Result<(), NetError> {
+        let _writing = lock(&self.writing);
+        self.check_open()?;
+        let mut stream = Timed::new(&self.stream, self.limits.send_frame);
+        for plaintext in encode(message) {
+            let sealed = self.seal(&plaintext)?;
+            stream.write_all(&record(Stage::Session, &sealed)?)?;
+        }
+        Ok(())
+    }
+
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, NetError> {
+        let mut sealed = vec![0; plaintext.len() + TAG];
+        lock(&self.noise).write_message(plaintext, &mut sealed)?;
+        Ok(sealed)
+    }
+
+    fn read(&self) -> Result<Message, NetError> {
+        let limits = &self.limits;
+        let mut stream = Timed::from_first_byte(&self.stream, limits.idle, limits.receive_frame);
+        let mut decoder = FrameDecoder::new(limits);
+        let (mut sealed, mut plaintext) = (Vec::new(), Vec::new());
+        loop {
+            read_record(&mut stream, Stage::Session, &mut sealed)?;
+            plaintext.resize(sealed.len(), 0);
+            let len = lock(&self.noise).read_message(&sealed, &mut plaintext)?;
+            if let Some(message) = decoder.push(&plaintext[..len])? {
+                return Ok(message);
+            }
+        }
+    }
+}
+
+/// Closes the connection when its last holder is dropped.
+struct Open(Arc<Link>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.end(NetError::Closed);
+    }
+}
 
 /// An open connection to a paired Mac.
-pub struct Session {}
+pub struct Session {
+    open: Arc<Open>,
+    peer: PublicKey,
+    is_dialer: bool,
+}
 
 impl Session {
+    pub(crate) fn start(
+        stream: Arc<TcpStream>,
+        (peer, noise): Agreed,
+        is_dialer: bool,
+        limits: &Limits,
+    ) -> Result<Self, NetError> {
+        let link = Arc::new(Link {
+            stream,
+            noise: Mutex::new(noise),
+            limits: limits.clone(),
+            writing: Mutex::default(),
+            ended: Mutex::default(),
+        });
+        Ok(Self {
+            open: Arc::new(Open(link)),
+            peer,
+            is_dialer,
+        })
+    }
+
     pub fn peer(&self) -> &PublicKey {
-        todo!()
+        &self.peer
     }
 
     /// The side that dialled sends its hello first.
     pub fn is_dialer(&self) -> bool {
-        todo!()
+        self.is_dialer
     }
 
     pub fn closer(&self) -> Closer {
-        todo!()
+        Closer(Arc::downgrade(&self.open.0))
     }
 
     /// One half per direction, so that both Macs can send at once. The connection closes when
     /// both are dropped.
     pub fn split(self) -> (Sender, Receiver) {
-        todo!()
+        (Sender(self.open.clone()), Receiver(self.open))
     }
 }
 
-pub struct Sender {}
+pub struct Sender(Arc<Open>);
 
 impl Sender {
-    /// Returns once the peer's system has taken it all, which says nothing about its being
-    /// applied. A frame over its cap is refused before any byte leaves.
-    pub fn send(&mut self, _frame: Frame) -> Result<(), NetError> {
-        todo!()
+    /// Returns once the system has taken it all, which says nothing about the other Mac having
+    /// applied it. A frame over its cap is refused before any byte leaves, and the session goes
+    /// on; any other error is its end.
+    pub fn send(&mut self, frame: Frame) -> Result<(), NetError> {
+        let link = &self.0.0;
+        link.check_open()?;
+        let message = Message::Frame(frame);
+        if !message.fits(&link.limits) {
+            return Err(NetError::TooLarge);
+        }
+        link.write(&message).map_err(|e| link.end(e))
     }
 }
 
-pub struct Receiver {}
+pub struct Receiver(Arc<Open>);
 
 impl Receiver {
-    /// Waits for the next frame.
+    /// Waits for the next frame. Any error is the session's end.
     pub fn recv(&mut self) -> Result<Frame, NetError> {
-        todo!()
+        let link = &self.0.0;
+        loop {
+            link.check_open()?;
+            let message = link.read().map_err(|e| link.end(e))?;
+            // One that was already here when the session was closed is not delivered.
+            link.check_open()?;
+            if let Message::Frame(frame) = message {
+                return Ok(frame);
+            }
+        }
     }
 }
 
-/// Ends a session at once, from any thread.
+/// Ends a session at once, from any thread. It doesn't keep the session open.
 #[derive(Clone)]
-pub struct Closer {}
+pub struct Closer(Weak<Link>);
 
 impl Closer {
     pub fn close(&self) {
-        todo!()
+        if let Some(link) = self.0.upgrade() {
+            link.end(NetError::Closed);
+        }
     }
 }

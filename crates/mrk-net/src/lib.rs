@@ -19,14 +19,16 @@
 
 mod dialer;
 mod error;
+mod handshake;
 mod key;
 mod limits;
 mod listener;
 mod session;
+mod timed;
 #[doc(hidden)] // For the tests that fuzz it, not for callers.
 pub mod wire;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub use dialer::{Dialer, DialerCloser};
 pub use error::NetError;
@@ -42,3 +44,8 @@ pub const TRANSPORT_VERSION: u16 = 1;
 /// Whether this key is paired and not revoked. Unknown and revoked get the same refusal. Its time
 /// counts as the handshake's, so it must answer promptly.
 pub type Trust = Arc<dyn Fn(&PublicKey) -> bool + Send + Sync>;
+
+/// Nothing here leaves a lock's contents half changed, so a panic elsewhere doesn't spoil them.
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
