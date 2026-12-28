@@ -1,5 +1,7 @@
 # Mr Krabs — Audited redesign of the SQLite schema
 
+> **Historical.** This is the review of 2026-11-22, before M1. Its counts and "today" are from then: see [what is kept current](../README.md).
+
 > Mode: **audited redesign**. Inputs: [../analysis/summary.md](../analysis/summary.md) (score 6.0, gate not passed); `crates/mrk-store/migrations/0001_init.sql` (unchanged through PR 14); docs 01, 03, 04, 05, 06 and 09 **at PR 14 (`b660aa1`)**; ADR-0002, ADR-0003 and ADR-0005.
 > Engine: SQLite 3.45+ (rusqlite 0.37 `bundled`). Revision 2: 2026-11-22.
 >

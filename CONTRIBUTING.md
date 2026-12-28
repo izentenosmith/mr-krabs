@@ -62,5 +62,6 @@ gh pr create --base dev --fill
 ## Before opening a PR
 - `docker compose --profile test run --rm test-back` and `... test-front` pass (or the native equivalents in [docs/08-development.md](docs/08-development.md)).
 - New domain behavior has Rust unit tests; no money math outside Rust; no SQL triggers/views.
+- UI changes follow the [design system](design-system/mr-krabs/MASTER.md) and the page's spec, updated in the same PR.
 - No secrets, real statements, or personal financial data (see [SECURITY.md](SECURITY.md)).
 - Docs/ADRs updated if a decision changed.

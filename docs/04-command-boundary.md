@@ -9,9 +9,9 @@ flowchart LR
       Hook --> Api["api.tx.create(...)<br/>@mr-krabs/api-client"]
     end
     Api -- "invoke('tx_create', {input})" --> Cmd["src-tauri<br/>#[tauri::command] tx_create"]
-    Cmd --> Svc["core::App::transactions().create(input)"]
-    Cmd -- "emit('ledger:changed')" --> Api
-    Api -- "invalidate queries" --> Hook
+    Cmd --> Svc["core::App::tx_create(input)"]
+    Svc -- "TxDetailDto" --> Hook
+    Hook -- "invalidate queries" --> Hook
 ```
 
 - **Two transports, one API.** `@mr-krabs/api-client` uses Tauri IPC inside the desktop app and HTTP (`POST /api/invoke/{command}` on `mrk-devserver`) in the browser during Docker development ([ADR-0007](adr/0007-devserver-http-shell.md)). Both shells call `mr_krabs_core` the same way.
@@ -45,15 +45,15 @@ export type ApiError = {
   code: "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" | "NOT_IMPLEMENTED" | "CONFLICT" | "UNBALANCED_ENTRY" | "CURRENCY_MISMATCH"
       | "IMPORT_PARSE" | "IMPORT_CANCELLED" | "BACKUP_PASSPHRASE" | "BACKUP_TOO_NEW" | "BACKUP_INVALID" | "AI_DISABLED" | "AI_PROVIDER" | "SYNC_UNPAIRED" | "SYNC_INCOMPATIBLE" | "INTERNAL";
   message: string;                       // developer message (English)
-  fields?: Record<string, string>;       // field → i18n key, for forms
+  fields: Record<string, string> | null; // field → i18n key, for forms; null when no field is at fault
 };
 ```
 
-Defined today: all of the above except the `AI_*` and `SYNC_*` codes, which arrive with their features (the live list is `ErrorCode` in `crates/mr-krabs-core/src/api.rs`). `fields` is set on field errors. Commands that are registered before they are built (a milestone's contract stubs) return `NOT_IMPLEMENTED` until their slice lands. The TS client adds a client-only `TRANSPORT` code for IPC/HTTP failures.
+Defined today: all of the above except the `AI_*` and `SYNC_*` codes, which arrive with their features (the live list is `ErrorCode` in `crates/mr-krabs-core/src/api.rs`). `fields` is always sent, and is null unless the error is about fields. Commands that are registered before they are built (a milestone's contract stubs) return `NOT_IMPLEMENTED` until their slice lands. The TS client adds a client-only `TRANSPORT` code for IPC/HTTP failures.
 
 ## Command catalogue (v1)
 
-Naming: `<area>_<verb>`. All are `async`. Inputs/outputs abbreviated. Implemented so far (the live list is `COMMANDS` in `crates/mr-krabs-core/src/commands.rs`): `app_health` and `money_parse` (M0), and the 15 M1 commands `app_bootstrap`, `household_create`, `settings_get`, `account_list`, `account_get`, `account_create`, `account_update`, `account_archive`, `category_tree`, `tx_create`, `tx_get`, `tx_list`, `tx_update`, `tx_delete`, `tx_restore`. M2 adds 11 more (DEC-30, DEC-31), all implemented: `category_create`, `category_update`, `category_move`, `category_archive`, `category_delete`, `budget_set`, `budget_copy_month`, `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` takes an optional `categoryId` (the category and its descendants, for drill-down). M4 adds 19 more (REQ-35, DEC-105), all implemented (`no_m4_command_answers_not_implemented` in `commands.rs` checks it; JRN-3, `apps/devserver/src/journey_m4.rs`, proves them end to end): `settings_update`, `card_summary`, `installment_plan_preview`, `recurring_list`, `recurring_upsert`, `recurring_delete`, `recurring_post`, `recurring_skip`, `recurring_link`, `recurring_candidates`, `recurring_since_last_run`, `recurring_detect`, `recurring_dismiss`, `report_upcoming`, `report_net_worth`, `fx_rate_list`, `fx_rate_upsert`, `fx_rate_delete`, `fx_rate_import_csv`. Existing commands take M4's input too: `tx_create` the `installment_purchase` and `fx_exchange` types (create-only, DEC-109: `tx_update` refuses them with `VALIDATION`), `tx_create`/`tx_update` the `recurringLink` patch, `account_create`/`account_update` the card fields. M3 adds 8 more (REQ-200), all implemented (JRN-200, `apps/devserver/src/journey_m3.rs`, proves them end to end). M9 adds `backup_create` and `backup_restore`, both implemented. K1 builds `member_add`, `member_update`, `split_preview`, `participant_list` and `participant_rename`, and the M3 fields on existing commands: `split` and `attributedMemberId` on `tx_create`/`tx_update` (expenses only: on income or a transfer, or both together, `VALIDATION`), `ownerMemberId` on `account_create`/`account_update`, `memberId` on `tx_list` and `report_spending`, `split` on an installment purchase (members only: a friend's part is `VALIDATION` on `split`, `notWithInstallments`), `myShare` on list rows (the sum of my member shares; null on an unshared row) and `remainderKind` on `split_preview`. `tx_list` lists each view's own accounts' entries plus the shared entries it counts: Mío (personal) every entry with a posting on one of my accounts plus the shared entries I hold a member share of, an entry I paid without holding a share at full amount with `myShare` 0 (DEC-233; reports still count only my share); Household every entry on a household account plus every shared entry, whatever account paid it, as the Household report counts them (DEC-207, F7). Their refusals: a third member, a scope or owner change on an account that pays shared entries, editing a system account, deleting or editing away a reimbursed share, and a duplicate participant name are `CONFLICT`; a colour already held on `member_add` (`member_update` swaps the two colours instead), a fixed split that does not add up, and an unknown member are `VALIDATION`. K2 builds `settle_up_summary`, `settlement_create` and `reimbursement_create` (REQ-210). A settlement is a `settlement` entry between two members' personal accounts, refused on the same fields as a transfer, plus `VALIDATION` with `notPersonal`, `sameMember` or `currencyMismatch`. A reimbursement closes whole open shares of one friend held in one "Por cobrar". On `shareIds` it is `VALIDATION` with `required`, `duplicate`, `invalid` or `mixed`. A share already reimbursed is `CONFLICT`, an unknown participant is `NOT_FOUND`, and a `toAccountId` that is not the receivable owner's live personal account in its currency is `VALIDATION`. Neither is edited: `tx_update` answers `VALIDATION`, so delete it and record it again. Deleting a reimbursement reopens its shares, and `tx_restore` of one is `CONFLICT` (DEC-244). A reimbursement on an archived "Por cobrar" unarchives it in the same write. A deleted settlement is restored only while its accounts still qualify (`VALIDATION` on the field and reason `settlement_create` would give) and the from account is still its payer's (`CONFLICT`). An account with a live settlement leg keeps its scope and owner (`CONFLICT`, DEC-243); rename and archive stay allowed. R1 builds `split` on `recurring_upsert` (REQ-216): the weights are what the split makes of 10 000 basis points (Partes iguales payer first, Porcentaje as typed, summing to exactly 10 000, DEC-234), checked by K1's rules and refused with K1's keys, plus `VALIDATION` on `split` with `notAnExpense` (an income or transfer rule), `householdAccount` and `fixedNotAllowed` (Montos fijos on a rule, N-204). An edit replaces the split: a person already there keeps their row, a removed one is soft-deleted, an omitted `split` unshares the rule, and an unchanged save logs nothing. `recurring_post` posts a shared rule's occurrence through `tx_create`'s split path, as Partes iguales when the weights are an equal split and as Porcentaje otherwise (DEC-264), so it refuses what `tx_create` would (`householdAccount` once the account moved to Hogar, `split.parts.<i>` `externalZero` when a friend's part rounds to nothing) and writes nothing. `RecurringRuleDto.split` reads the weights back, `mode` derived and never `fixed`. Reports total the base currency: a posting in another currency is converted once with the latest rate on or before its date, half to even, and counted in `converted`; one with no such rate is left out and counted in `excluded` (DEC-100 Q3, ADR-0014; M2 left them all out). `report_net_worth` converts each account's balance at its point's date and counts accounts (DEC-103 Q9); `card_summary` converts a linked USD section's total at today's rate (DEC-102 Q4); `report_upcoming` keeps each item in its own currency. Everything they show arrives ready from Rust (X-17): percentages as `PercentDto { bp, display }`, chart coordinates as signed `plot` money values (outflows negative). The table below is the full target catalogue; signatures of the implemented commands follow the generated `packages/api-client/src/bindings.ts` where they differ from this sketch.
+Naming: `<area>_<verb>`. Core is synchronous. In the desktop shell, a command that can take long is `#[tauri::command(async)]`, which runs it off the main thread; the rest are plain `#[tauri::command]`. Inputs/outputs abbreviated, with the names they have on the wire. Implemented so far (the live list is `COMMANDS` in `crates/mr-krabs-core/src/commands.rs`): `app_health` and `money_parse` (M0), and the 15 M1 commands `app_bootstrap`, `household_create`, `settings_get`, `account_list`, `account_get`, `account_create`, `account_update`, `account_archive`, `category_tree`, `tx_create`, `tx_get`, `tx_list`, `tx_update`, `tx_delete`, `tx_restore`. M2 adds 11 more (DEC-30, DEC-31), all implemented: `category_create`, `category_update`, `category_move`, `category_archive`, `category_delete`, `budget_set`, `budget_copy_month`, `budget_matrix`, `report_month_calendar`, `report_cash_flow`, `report_spending`, and `tx_list` takes an optional `categoryId` (the category and its descendants, for drill-down). M4 adds 19 more (REQ-35, DEC-105), all implemented (`no_m4_command_answers_not_implemented` in `commands.rs` checks it; JRN-3, `apps/devserver/src/journey_m4.rs`, proves them end to end): `settings_update`, `card_summary`, `installment_plan_preview`, `recurring_list`, `recurring_upsert`, `recurring_delete`, `recurring_post`, `recurring_skip`, `recurring_link`, `recurring_candidates`, `recurring_since_last_run`, `recurring_detect`, `recurring_dismiss`, `report_upcoming`, `report_net_worth`, `fx_rate_list`, `fx_rate_upsert`, `fx_rate_delete`, `fx_rate_import_csv`. Existing commands take M4's input too: `tx_create` the `installment_purchase` and `fx_exchange` types (create-only, DEC-109: `tx_update` refuses them with `VALIDATION`), `tx_create`/`tx_update` the `recurringLink` patch, `account_create`/`account_update` the card fields. M3 adds 8 more (REQ-200), all implemented (JRN-200, `apps/devserver/src/journey_m3.rs`, proves them end to end). M9 adds `backup_create`, `backup_restore` and `tx_export_csv`, all implemented, and `account_unarchive` came after M4 (X-118). K1 builds `member_add`, `member_update`, `split_preview`, `participant_list` and `participant_rename`, and the M3 fields on existing commands: `split` and `attributedMemberId` on `tx_create`/`tx_update` (expenses only: on income or a transfer, or both together, `VALIDATION`), `ownerMemberId` on `account_create`/`account_update`, `memberId` on `tx_list` and `report_spending`, `split` on an installment purchase (members only: a friend's part is `VALIDATION` on `split`, `notWithInstallments`), `myShare` on list rows (the sum of my member shares; null on an unshared row) and `remainderKind` on `split_preview`. `tx_list` lists each view's own accounts' entries plus the shared entries it counts: Mío (personal) every entry with a posting on one of my accounts plus the shared entries I hold a member share of, an entry I paid without holding a share at full amount with `myShare` 0 (DEC-233; reports still count only my share); Household every entry on a household account plus every shared entry, whatever account paid it, as the Household report counts them (DEC-207, F7). Their refusals: a third member, a scope or owner change on an account that pays shared entries, editing a system account, deleting or editing away a reimbursed share, and a duplicate participant name are `CONFLICT`; a colour already held on `member_add` (`member_update` swaps the two colours instead), a fixed split that does not add up, and an unknown member are `VALIDATION`. K2 builds `settle_up_summary`, `settlement_create` and `reimbursement_create` (REQ-210). A settlement is a `settlement` entry between two members' personal accounts, refused on the same fields as a transfer, plus `VALIDATION` with `notPersonal`, `sameMember` or `currencyMismatch`. A reimbursement closes whole open shares of one friend held in one "Por cobrar". On `shareIds` it is `VALIDATION` with `required`, `duplicate`, `invalid` or `mixed`. A share already reimbursed is `CONFLICT`, an unknown participant is `NOT_FOUND`, and a `toAccountId` that is not the receivable owner's live personal account in its currency is `VALIDATION`. Neither is edited: `tx_update` answers `VALIDATION`, so delete it and record it again. Deleting a reimbursement reopens its shares, and `tx_restore` of one is `CONFLICT` (DEC-244). A reimbursement on an archived "Por cobrar" unarchives it in the same write. A deleted settlement is restored only while its accounts still qualify (`VALIDATION` on the field and reason `settlement_create` would give) and the from account is still its payer's (`CONFLICT`). An account with a live settlement leg keeps its scope and owner (`CONFLICT`, DEC-243); rename and archive stay allowed. R1 builds `split` on `recurring_upsert` (REQ-216): the weights are what the split makes of 10 000 basis points (Partes iguales payer first, Porcentaje as typed, summing to exactly 10 000, DEC-234), checked by K1's rules and refused with K1's keys, plus `VALIDATION` on `split` with `notAnExpense` (an income or transfer rule), `householdAccount` and `fixedNotAllowed` (Montos fijos on a rule, N-204). An edit replaces the split: a person already there keeps their row, a removed one is soft-deleted, an omitted `split` unshares the rule, and an unchanged save logs nothing. `recurring_post` posts a shared rule's occurrence through `tx_create`'s split path, as Partes iguales when the weights are an equal split and as Porcentaje otherwise (DEC-264), so it refuses what `tx_create` would (`householdAccount` once the account moved to Hogar, `split.parts.<i>` `externalZero` when a friend's part rounds to nothing) and writes nothing. `RecurringRuleDto.split` reads the weights back, `mode` derived and never `fixed`. Reports total the base currency: a posting in another currency is converted once with the latest rate on or before its date, half to even, and counted in `converted`; one with no such rate is left out and counted in `excluded` (DEC-100 Q3, ADR-0014; M2 left them all out). `report_net_worth` converts each account's balance at its point's date and counts accounts (DEC-103 Q9); `card_summary` converts a linked USD section's total at today's rate (DEC-102 Q4); `report_upcoming` keeps each item in its own currency. Everything they show arrives ready from Rust (X-17): percentages as `PercentDto { bp, display }`, chart coordinates as signed `plot` money values (outflows negative). The table below is the full target catalogue; signatures of the implemented commands follow the generated `packages/api-client/src/bindings.ts` where they differ from this sketch.
 
 M5 (Import I, DEC-501–506) adds 36 more, which C0 (`feat/m5-contract`, REQ-500) registers as contract stubs: the Import and Rules rows of the
 table below. Only `import_workbook_stage`, `import_workbook_get` and `import_workbook_update` still answer `NOT_IMPLEMENTED`: W1
@@ -83,7 +83,7 @@ participantName: string | null, amount, settledEntryId: string | null }` (every 
 nullable, as `bindings.ts` has it) *(approved, DEC-219)*. C0b adds (Q-m3-design-system-4 → A):
 `BudgetCopyInput.view?`, `ReceivableDto.ownerMemberId`, `InstallmentPurchaseInput.split?` (its
 shares sum to price plus interest, the card leg) `RuleSplitDto.mode` (derived by Rust from
-the weights) and `RuleSplitPartDto.weightText` (the weight's exact es-CL text, to seed an edit;
+the weights) and `RuleSharePartDto.weightText` (the weight's exact es-CL text, to seed an edit;
 Q-7 a) *(approved, DEC-219)*.
 `tx_update` **replaces** split and attribution: an omitted `split` / `attributedMemberId` means
 unshared / unattributed (DEC-203 Q11: an edit resends the split). A `tx_update` that removes or changes a reimbursed share is `CONFLICT`, as deleting the
@@ -107,44 +107,44 @@ M1/DEC-6 from C0's brief.)*
 |---|---|---|---|
 | **App** | `app_health` | – | `HealthDto` (status, version, schema version, DB path) |
 | | `app_bootstrap` | – | `BootstrapDto` (household, members, me, settings, schema version) |
-| | `household_create` | `{ name, my_name, base_currency }` | `HouseholdDto` |
+| | `household_create` | `{ input: HouseholdInput { name, myName, baseCurrency, locale? } }` | `HouseholdDto` |
 | **Members** (M3) | `member_add` | `{ input: MemberInput { displayName, color: member_a\|member_b } }` (only while one member; a third is `CONFLICT`) | `MemberDto` |
 | | `member_update` | `{ input: MemberUpdateInput { id, displayName?, color? } }` | `MemberDto` |
-| **Settings** | `settings_get` / `settings_update` | – / `SettingsUpdateInput { budget_mode? }` | `SettingsDto` |
+| **Settings** | `settings_get` / `settings_update` | – / `SettingsUpdateInput { budgetMode? }` | `SettingsDto` |
 | **Money** | `money_parse` | `MoneyInput` | `MoneyDto` |
-| | `currency_list` / `currency_upsert` | `CurrencyInput` | `CurrencyDto[]` |
+| | `currency_list` / `currency_upsert` *(not built; after v1, Design/DEC-1013: the currencies are the built-in ones)* | `CurrencyInput` | `CurrencyDto[]` |
 | | `fx_rate_list` / `fx_rate_upsert` / `fx_rate_delete` | `{ base?, quote?, from?, to? }` / `{ base, quote, date, rate }` (es-CL text) / `{ id }` | `FxRateDto[]` / `FxRateDto` / `()` |
 | | `fx_rate_import_csv` | `{ path, base, quote, overwrite }` (`fecha;valor`, all-or-nothing) | `{ added, replaced, unchanged }` |
-| **Accounts** | `account_list` | `{ view: Scope, include_archived }` | `AccountSummaryDto[]` (with balance) |
+| **Accounts** | `account_list` | `{ query: { view, includeArchived? } }` | `AccountSummaryDto[]` (with balance) |
 | | `account_get` | `{ id }` | `AccountDetailDto` |
 | | `account_create` / `account_update` | `AccountInput`; while the account has an open review, its currency and its kind are refused with `lockedByPostings` *(N-546, N-547)* | `AccountDto` |
 | | `account_archive` / `account_unarchive` | `{ id }` (this account only; a linked USD section keeps its own state) | `AccountDto` |
 | **Categories** | `category_tree` | `{ kind? }` | `CategoryNodeDto[]` |
-| | `category_create` | `CategoryInput { kind, parent_id?, name, icon? }` | `CategoryDto` |
-| | `category_update` / `category_move` / `category_archive` | `{ id, name?, icon? }` / `{ id, parent_id?, index }` / `{ id, archived }` | `CategoryDto` |
-| | `category_delete` | `{ id, merge_into_id? }` (required when the category is in use, also by what the undo of an import may give back) | `()` |
-| **Transactions** | `tx_list` | `TxQuery { view, account_id?, category_id?, from?, to?, text?, status?, cursor, limit, memberId? (M3) }` | `Page<TxRowDto>` |
+| | `category_create` | `CategoryInput { kind, parentId?, name, icon? }` | `CategoryDto` |
+| | `category_update` / `category_move` / `category_archive` | `{ id, name?, icon? }` / `{ id, parentId?, index }` / `{ id, archived }` | `CategoryDto` |
+| | `category_delete` | `{ id, mergeIntoId? }` (required when the category is in use, also by what the undo of an import may give back) | `()` |
+| **Transactions** | `tx_list` | `TxQuery { view, accountId?, categoryId?, memberId? (M3), from?, to?, cursor?, limit? }` | `Page<TxRowDto>` |
 | | `tx_get` | `{ id }` | `TxDetailDto` |
-| | `tx_create` | `NewTxInput` (expense/income/transfer/split, sharing, attribution, tags) | `TxDetailDto` |
-| | `tx_update` | `{ id, patch }` | `TxDetailDto` |
+| | `tx_create` | `NewTxInput`, one of `expense`, `income`, `transfer`, `installment_purchase`, `fx_exchange` and `refund`; `split` and `attributedMemberId` are fields, not types | `TxDetailDto` |
+| | `tx_update` | `{ id, input: NewTxInput }` (the whole transaction, not a patch: a split or an attribution left out is removed. Only `recurringLink` differs: left out, the link stays, and `{ ruleId: null }` clears it; an entry that becomes a refund always loses it) | `TxDetailDto` |
 | | `tx_delete` / `tx_restore` | `{ id }` | `()` |
-| | `tx_set_status` | `{ ids, status }` | `()` |
-| | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, isValid }` |
+| | `tx_set_status` *(not built; comes with reconciliation, not scheduled)* | `{ ids, status }` | `()` |
+| | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, remainderKind, isValid }` |
 | | `participant_list` / `participant_rename` (M3) | – / `{ input: { id, name } }` | `ParticipantDto[] { id, name, inUse }` / `ParticipantDto` |
-| | `card_summary` | `{ account_id, as_of? }` | `CardSummaryDto` (limit, used, available, closed and open cycle, linked section) |
-| | `installment_plan_preview` | `{ account_id, price, installments, installment_amount, first_due_month }` | `InstallmentPreviewDto` (schedule, total, interest, default interest category) |
+| | `card_summary` | `{ query: { accountId, asOf? } }` | `CardSummaryDto` (limit, used, available, closed and open cycle, linked section) |
+| | `installment_plan_preview` | `{ input: { accountId, price, installments, installmentAmount, firstDueMonth?, date? } }` (`date` is required without `firstDueMonth`) | `InstallmentPreviewDto` (schedule, total, interest, default interest category) |
 | **Recurring** | `recurring_list` / `recurring_upsert` / `recurring_delete` | – / `RecurringRuleInput` / `{ id }` | `RecurringRuleDto[]` / `RecurringRuleDto` / `()` |
-| | `recurring_post` / `recurring_skip` / `recurring_link` | `{ rule_id, occurrence_date, amount, date? }` / `{ rule_id, occurrence_date }` / `{ …, entry_id }` | `TxDetailDto` / `RecurringRuleDto` / `TxDetailDto` |
-| | `recurring_candidates` | `{ rule_id, occurrence_date }` | `TxRowDto[]` (unlinked entries in the window) |
+| | `recurring_post` / `recurring_skip` / `recurring_link` | `{ ruleId, occurrenceDate, amount, date? }` / `{ ruleId, occurrenceDate }` / `{ …, entryId }` | `TxDetailDto` / `RecurringRuleDto` / `TxDetailDto` |
+| | `recurring_candidates` | `{ ruleId, occurrenceDate }` | `TxRowDto[]` (unlinked entries in the window) |
 | | `recurring_detect` / `recurring_dismiss` | `{ from?, to? }` / `{ key }` | `RecurringSuggestionDto[]` / `()` |
 | | `recurring_since_last_run` | – | `OccurrenceDto[]` |
 | **Budgets** | `budget_matrix` | `{ year, view }` | `BudgetMatrixDto` (rows × months × planned/actual/diff plus a year total, roll-up subtotals, summary rows income/expense/saved/free cash flow) |
-| | `budget_set` | `{ period, category_id, scope, amount }` (empty/zero deletes, also on an archived category; a positive amount needs a live, unarchived one) | `BudgetCellDto \| null` |
+| | `budget_set` | `{ period, categoryId, scope, amount }` (empty/zero deletes, also on an archived category; a positive amount needs a live, unarchived one) | `BudgetCellDto \| null` |
 | | `budget_copy_month` | `{ from, to, overwrite?, view? }` (fills empty slots only, never overwrites: `overwrite: true` is `VALIDATION`; `view: "personal"` copies only my personal lines and `"household"` only household lines, `"combined"` is `VALIDATION` on `view` (`notAllowed`), omitted copies both, DEC-202 Q7, DEC-219; archived or deleted categories skipped) | lines written (`number`) |
 | **Reports** | `report_month_calendar` | `{ month, view }` | `CalendarDto` (days × categories) |
 | | `report_cash_flow` | `{ from, to, view }` (months; monthly only in M2) | `CashFlowDto` |
 | | `report_net_worth` | `{ from, to, view }` | `NetWorthDto` (month-end points) |
-| | `report_spending` | `{ from, to, view, memberId? (M3) }` (months; by category in M2, `by` payee/member later) | `BreakdownDto` |
+| | `report_spending` | `{ from, to, view, memberId? (M3) }` (months; by category; by payee is after v1, Design/DEC-1013) | `BreakdownDto` |
 | | `report_upcoming` | `{ days, view (M3, default combined) }` | `UpcomingDto` (bills, installments, card due dates, expected income) |
 | | `settle_up_summary` (M3) | – | `SettleUpDto { balances[{ currency, debtorMemberId, creditorMemberId, amount }], entries[{ entryId, date, description, currency, kind: shared\|settlement, payerMemberId, amount }], receivables[{ ownerMemberId, participantId, participantName, currency, amount, shares[{ shareId, entryId, date, description, amount }] }] }` (per currency, never converted) |
 | **Settle-up** (M3) | `settlement_create` | `{ input: { fromAccountId, toAccountId, amount, date, description? } }` (two members' personal accounts, one currency, amount > 0; overpay flips the balance) | `TxDetailDto` |
@@ -168,17 +168,17 @@ M1/DEC-6 from C0's brief.)*
 | | `rule_apply_preview` / `rule_apply` | rule / rule, the entry ids listed and the preview's token | what would change, how many are left out as reconciled or in installments, a token / `applied` with how many `changed` and were `skipped`, or `rule_changed` with nothing written when the rules changed since the preview (X-505) |
 | | `import_mapping_list` / `import_mapping_update` / `import_mapping_delete` | – / id and target / id | remembered categories, each with the side it is for and, for a workbook's, its part of the sheet |
 | | `suggestion_ignore` / `suggestion_ignored_list` / `suggestion_restore` | text and category / – / id | ignored suggestions |
-| **AI** | `ai_status` | – | `{ enabled, provider, model, reachable }` |
-| | `ai_configure` | `{ provider: "ollama"\|"openai_compatible"\|"anthropic", base_url?, model }` (+ key via `secret_set`) | `AiStatusDto` |
-| **Secrets** | `secret_set` / `secret_clear` | `{ name, value }` | `()` — shell stores in Keychain; value never returned |
-| **Sync** | `sync_status` | – | `SyncStatusDto` (peers, last sync, pending changes) |
-| | `sync_pair_start` | – | `{ code, qr_svg, expires_at }` |
-| | `sync_pair_join` | `{ peer_id, code }` | `PeerDto` |
-| | `sync_now` / `sync_unpair` | `{ peer_id }` | `()` |
+| **AI** (M6, not built) | `ai_status` | – | `{ enabled, provider, model, reachable }` |
+| | `ai_configure` | `{ provider: "ollama"\|"openai_compatible"\|"anthropic", baseUrl?, model }` (+ key via `secret_set`) | `AiStatusDto` |
+| **Secrets** (M6, not built) | `secret_set` / `secret_clear` | `{ name, value }` | `()` — shell stores in Keychain; value never returned |
+| **Sync** (M7 and M8, not built) | `sync_status` | – | `SyncStatusDto` (peers, last sync, pending changes) |
+| | `sync_pair_start` | – | `{ code, qrSvg, expiresAt }` |
+| | `sync_pair_join` | `{ peerId, code }` | `PeerDto` |
+| | `sync_now` / `sync_unpair` | `{ peerId }` | `()` |
 | | `sync_conflicts` / `sync_conflict_resolve` | … | … |
 | **Data** | `backup_create` | `{ input: { folder, passphrase } }` (folder from `dialog_open_folder`) | `BackupDto { fileName, schemaVersion, appVersion }` — `VALIDATION` (passphrase < 8 chars, DEC-907; no folder) |
 | | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
-| | `export_csv` | `{ path, query }` | `()` |
+| | `tx_export_csv` | `{ input: { query: TxQuery, path } }` (path from `dialog_save_file`; no `cursor` or `limit`) | `TxExportCsvDto { rows }` ([CSV export](#csv-export-m9)) |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
 
 ### Rules (M5)
@@ -222,13 +222,23 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
   text, whatever its numbers, and no second guess takes its place. It is also taken off the open review rows that had it as a
   suggestion, in the same transaction; a category from the file, a rule or the user stays.
 
+### CSV export (M9)
+
+`tx_export_csv` writes every transaction the list shows for its lens and filters, for a spreadsheet in es-CL (M9/DEC-902 Q5, DEC-911). It is not a backup: no command restores from it.
+
+- **File:** UTF-8 with a BOM, columns separated by `;`, lines ended by CRLF. The words are always in Spanish, whatever the app's language.
+- **Columns, in order:** `Fecha`, `Tipo`, `Descripción`, `Cuenta`, `Categoría`, `Otra cuenta`, `Monto`, `Moneda`, `Mi parte`, `Estado`, `Cuotas`, `Compartido`, `Pagó`, `Atribuido a`, `Monto en otra cuenta`, `Moneda en otra cuenta`.
+- **Values:** dates are `YYYY-MM-DD`. Amounts have a decimal comma and no symbol, and `Monto` is the full amount in every lens. A category is its whole path, joined with ` › `.
+- **Formulas:** in a text a person wrote, `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` before it wherever a reader could start a cell there: at the start, or after a comma, a `;`, a tab or a line break, past any quotes and spaces (M9/DEC-923).
+- **Quotes:** a field with `;`, a quote or a line break is quoted, and so is a text with a comma (M9/DEC-918).
+
 ### Events (Rust → React)
 
 Only `import:progress` is emitted today; the others are planned with sync (M7, M8).
 
 | Event | Payload | Typical UI reaction |
 |---|---|---|
-| `ledger:changed` | `{ entities: string[], account_ids: string[] }` | invalidate affected queries |
+| `ledger:changed` | `{ entities: string[], accountIds: string[] }` | invalidate affected queries |
 | `import:progress` (M5, desktop only) | the step, numbers and `cancellable` of `import_progress`, nothing from the file | progress bar; the page also asks `import_progress` |
 | `sync:status` | `SyncStatusDto` | status pill |
 | `sync:peer_discovered` | `PeerDto` | pairing dialog |
@@ -237,28 +247,21 @@ Only `import:progress` is emitted today; the others are planned with sync (M7, M
 ## Example
 
 ```rust
-// apps/desktop/src-tauri/src/commands/tx.rs
+// apps/desktop/src-tauri/src/lib.rs
 #[tauri::command]
-#[specta::specta]
-pub async fn tx_create(app: State<'_, CoreApp>, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
-    app.transactions().create(input).await.map_err(ApiError::from)
+fn tx_create(core: State<'_, Core>, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.tx_create(input))
 }
 ```
 
 ```ts
-// apps/desktop/src/features/transactions/useCreateTx.ts
-export function useCreateTx() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: NewTxInput) => api.tx.create(input),   // typed, generated
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["tx"] }),
-  });
-}
+// packages/api-client/src/index.ts, inside createApi
+create: (input: NewTxInput) => invoke<TxDetailDto>("tx_create", { input }),
 ```
 
 ## Frontend conventions
 - `features/<area>/` holds pages, components, hooks; components receive DTOs and callbacks only.
-- shadcn/ui: `DataTable` (TanStack Table + virtualization) for transactions, `Dialog`/`Sheet` for forms, `Command` palette (⌘K), `Tabs` for Personal/Household/Combined, charts via shadcn `Chart` (Recharts) fed with pre-computed series.
+- Components are defined in [MASTER.md §7](../design-system/mr-krabs/MASTER.md#7-components). In short: TanStack Table + Virtual for long lists, `Dialog` for forms, a toggle group for the Mío / Hogar / Todo switcher, and shadcn `Chart` (Recharts) fed with pre-computed series.
 - Routing with TanStack Router (hash history, so Tauri and Vite serve the same `index.html`); route components in `src/routes/`.
 - Form state with `react-hook-form` + `zod`. Zod checks **shape only** (required, non-empty, enum values); amounts are validated in Rust (`ApiError.fields`), optionally pre-checked via `money_parse`.
 - Toasts via shadcn `Sonner`. All UI strings come from `react-i18next` resources (`src/i18n/`), never inline.

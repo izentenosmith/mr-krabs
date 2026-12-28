@@ -1,6 +1,6 @@
 # ADR-0009 · Posting legs and per-leg status
 
-**Status:** Accepted (2026-11-22, with the schema review proposal rev. 3; schema v2)
+**Status:** Accepted (2026-11-22, with the schema review proposal rev. 3; schema v2) · amended 2026-12-28, see [Amendment](#amendment-2026-12-28)
 
 ## Context
 Schema v1 let a posting target either an account or a category. That left no place for the FX-trading legs that docs/03 uses to balance a currency exchange per currency. The only workaround, a pseudo-category, would count FX as income or expense. v1 also kept `status` on the journal entry, but a statement reconciles one account: a transfer between checking and a card can be reconciled on one statement and not the other.
@@ -27,3 +27,6 @@ Schema v1 let a posting target either an account or a category. That left no pla
 - ✅ Currency exchanges balance per currency without polluting income, expense or accounts.
 - ✅ Reconciliation matches how statements work.
 - ❌ Reading an entry's status needs its account legs; the core derives it.
+
+## Amendment (2026-12-28)
+The "Por cobrar" account of M3 is a system account, and this decision stands: what was rejected is an account whose balance is only bookkeeping. What a friend owes is a real asset ([ADR-0020](0020-por-cobrar-system-account.md)).
