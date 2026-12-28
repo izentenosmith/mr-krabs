@@ -1,8 +1,8 @@
 # Page: Conflictos (sync conflicts)
 
-> **Status:** *(proposed, M7 slice 4; waiting for the owner)*. What each conflict is and what the choices do is ruled: a page of
-> its own (M7/DEC-708 Q13), the money side of an entry (DEC-704 Q5), edit against delete (DEC-706 Q7), duplicates (DEC-707 Q10),
-> equal names and category loops (docs/05 rules 8 and 9). The look, the wording and the points marked *(proposed)* are not.
+> **Status:** *(approved, M7/DEC-714)*. What each conflict is and what the choices do was ruled before: a page of its own
+> (M7/DEC-708 Q13), the money side of an entry (DEC-704 Q5), edit against delete (DEC-706 Q7), duplicates (DEC-707 Q10), equal names
+> and category loops (docs/05 rules 8 and 9). A category deleted on one Mac and used on the other is not covered here (M7/X-705).
 > Builders: slice 9 `ui-conflicts`; data from slices 7 `conflict-commands`, 8 `row-merge` and 10 `duplicate-merge`.
 
 Overrides and extends [MASTER.md](../MASTER.md). Two Macs changed the same thing before they synced, the app already picked a
@@ -41,9 +41,9 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
 
 - **Route** `/conflicts`. Not a grid page. The header row has the title and nothing else: no primary, because no choice is
   better than another. Under it, one `text-sm text-muted-foreground` line (copy "intro").
-- **Lens (M3):** lens-independent, everything in Todo's order whatever the lens *(proposed)*. A conflict hidden by the lens would
+- **Lens (M3):** lens-independent, everything in Todo's order whatever the lens *(approved, M7/DEC-714)*. A conflict hidden by the lens would
   leave the sidebar count without an explanation.
-- **Order** *(proposed)*: first what changes balances, then the rest: money of an entry, edited and deleted, possible duplicates, equal
+- **Order** *(approved, M7/DEC-714)*: first what changes balances, then the rest: money of an entry, edited and deleted, possible duplicates, equal
   names, category loops; the newest first in each.
 - **One card per conflict**, 16px apart; possible duplicates are one card per account. A card (`bg-card`, border) has:
   - its title, an `h3` (`text-base font-semibold`): what it is about, by name;
@@ -58,7 +58,7 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
   - Amounts follow MASTER §2, left-aligned under their version, so each is read with its column.
 - **The choices** are `outline` small buttons at the foot of their own column. Under each, a `text-xs text-muted-foreground` line says
   what it does (the button's `aria-describedby`), always in view, never in a tooltip. None is `destructive` in colour.
-- **A choice takes effect at once**, without a second dialog, except "todos" (below). There is no undo *(proposed)*: the line beside the button
+- **A choice takes effect at once**, without a second dialog, except "todos" (below). There is no undo *(approved, M7/DEC-714)*: the line beside the button
   says beforehand what will change, and says "No se puede deshacer." where the result can't be put back by hand.
 
 ### The money of one entry (DEC-704 Q5)
@@ -82,11 +82,11 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
 - **One row per pair**, at least 52px (MASTER §4): two versions, each on two lines, "{fecha} · {descripción}" and "{categoría}" with the
   amount at its right, then the two buttons, stacked. On the right version, each value that differs has `EqualNot` before it and is `font-medium`.
   "Compartido" and "Devolución" show as on the list (`pages/transactions.md`).
-- The column headers are "Queda este" and "Se elimina este". Which one stays is Rust's to say, and is always the left one *(proposed)*. A user
+- The column headers are "Queda este" and "Se elimina este". Which one stays is Rust's to say, and is always the left one *(approved, M7/DEC-714)*. A user
   who wants the other text edits the one that stays.
 - "Unir": the right one is deleted, on both Macs. "Mantener los dos": both stay, and that pair is never asked about again.
   The two lines that say so are the card's, once, not one per row; every button's `aria-describedby` names its line.
-- **Many at once** *(proposed)*: with two pairs or more, the card's header has "Unir todos…" and "Mantener todos…", both `outline` small. Each opens a
+- **Many at once** *(approved, M7/DEC-714)*: with two pairs or more, the card's header has "Unir todos…" and "Mantener todos…", both `outline` small. Each opens a
   `Dialog` (`sm:max-w-md`) that says how many pairs and what will happen; its footer has "Cancelar" (`outline`, default focus) and the action
   (primary). It sends the pairs that were listed when it opened, no others.
 - **Going through them by keyboard:** see Keyboard. Enter on "Unir" joins a pair and lands on the next pair's "Unir".
@@ -113,7 +113,7 @@ Los dos cambiaron lo mismo antes de sincronizar. Nada se perdió: elige con qué
 - **An account the viewer can't see** is never named: it reads as MASTER §5.5's hidden account, in both columns and in every card.
 - **A choice only the other Mac can make** (it would change the money of an entry whose account is hidden here, or bring one back: DEC-706
   Q8) has no button. In its place, the line "Solo {nombre} puede elegir esta, en su Mac." The other choice stays. A conflict
-  is listed on both Macs even then, so none is left where nobody sees it *(proposed)*.
+  is listed on both Macs even then, so none is left where nobody sees it *(approved, M7/DEC-714)*.
 
 ## The sidebar item
 
@@ -139,7 +139,7 @@ In MASTER §5.5: `TriangleAlert`, "Conflictos" and the count, last in the nav, o
 - **What it is about changed since it was shown** (edited in another window): Rust refuses and writes nothing. The card refetches and shows, above its
   versions, "Cambió mientras lo veías; revisa de nuevo." (`role="alert"`, `CircleAlert`, `warning`).
 - **In "todos":** the pairs already resolved or changed are left alone, and the toast counts them: "Se unieron 11 pares. 1 había cambiado y quedó igual."
-- **Each Mac chose before syncing:** the later choice holds on both, with no new conflict *(proposed; slice 7 confirms)*.
+- **Each Mac chose before syncing:** the later choice holds on both, with no new conflict *(approved, M7/DEC-714)*.
 
 ## Copy (es-CL / en)
 
