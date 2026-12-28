@@ -257,7 +257,7 @@ check the length). Data: `backup_create {input: {folder, passphrase}}` → `Back
 schemaVersion, appVersion}`; `backup_restore {input: {path, passphrase}}` → `RestoreDto
 {backupSchemaVersion, schemaVersion, preRestoreFileName}`; shell-only pickers `dialog.openFolder`
 and `dialog.openFile`. Builder: B1 `feat/backup-restore`. The sections above (M4, M3) are
-unchanged; this adds a third card after Hogar. Lens-independent (M3).
+unchanged; this adds the last card. Lens-independent (M3).
 
 While a backup or restore is in flight, its fields and buttons are `aria-disabled` and ignore
 input, the form is `aria-busy`, and nothing is native `disabled`, which would drop focus
@@ -364,7 +364,7 @@ and the problems, with their icons and texts, are MASTER §5.6's.
 
 ```
 ┌ Otro Mac ──────────────────────────────────────────────────────────────┐   not paired
-│ Vincula el Mac de tu pareja para que los dos vean lo mismo. Se         │
+│ Vincula el Mac de tu pareja para llevar el hogar entre los dos. Se     │
 │ sincronizan por tu red, sin internet, mientras Mr Krabs está abierto   │
 │ en los dos.                                                            │
 │ [Vincular otro Mac…]  [Escribir un código…]                            │
@@ -388,14 +388,15 @@ and the problems, with their icons and texts, are MASTER §5.6's.
 
 - The card is as the others (`SettingsCard`). Buttons are `outline`, 8px apart: the page's filled button stays "Crear respaldo…". "Desvincular…" isn't coloured here; its dialog's button is.
 - **Not paired:** "Vincular otro Mac…" shows a code here, "Escribir un código…" joins the household of the other Mac. Under them, `text-xs text-muted-foreground`, one line says which is which.
-- **Paired:** "Mac de {nombre}" (`text-sm font-medium`); under it, `text-xs text-muted-foreground`, the computer name, which came from that Mac after the code, and the day of pairing.
-- **The status line** (`text-sm`): MASTER §5.6's icon and word, then the last sync. Never synced: "Aún no se han sincronizado". A problem's text goes under it, `text-sm`, with what to do. It is all in view, never in a tooltip.
+- **Paired:** "Mac de {nombre}" (`text-sm font-medium`); under it, `text-xs text-muted-foreground`, the computer name, which came from that Mac after the code, and the day of pairing. Every date here has its year when it isn't this one.
+- **The status line** (`text-sm`): MASTER §5.6's icon and word, then the last sync. A problem's text goes under it, `text-sm`, with what to do. It is all in view, never in a tooltip.
 - **"Sincronizar ahora"** looks for the other Mac at once. While it looks, the button reads "Buscando…" and is locked (R4). Not found: "No se encontró el Mac de {nombre}." and the help of "Sin conexión" (below). Found: the status line says the rest. It isn't
-  shown while the problem makes it useless: the Macs have to be paired again.
-- **"Sin conexión"** shows a `text-xs text-muted-foreground` line that it is normal while the other Mac is closed or away. After a "Sincronizar ahora" that found nothing, the help is a list: Mr Krabs open there; the same network, not the guest Wi-Fi; a VPN or the
+  shown while the Macs have to be paired again (MASTER §5.6: another household, unpaired by the other, pair again on either Mac), nor while the key can't be read.
+- **"Sin conexión"** shows MASTER §5.6's sentence for it, `text-xs text-muted-foreground`. After a "Sincronizar ahora" that found nothing, the help is a list: Mr Krabs open there; the same network, not the guest Wi-Fi; a VPN or the
   local network permission, together (X-803); and that it may have been unpaired or restored from a backup there, which this Mac isn't always told (X-806).
-- **First sync not finished** (the other Mac is still copying): "Primera sincronización sin terminar" in the place of the last sync.
+- **First sync not finished** (the other Mac is still copying, or its copy was interrupted): "Primera sincronización sin terminar" in the place of the last sync, here and in the footer's popover.
 - **Pair again** (this Mac went back to an earlier copy): the card has the reason, "Volver a vincular…" (`pages/vincular.md`, it types a code) and "Vincular otro Mac…", for when the other Mac is the one that will type it.
+  "Desvincular…" is third, for who no longer wants to sync: it ends the notice, and the card shows "not paired".
 - **A second Mac:** while one is paired neither pairing button shows, and the line "Solo puede haber uno…" says why (DEC-810).
 - **Hogar card:** "Aún sin Mac vinculado" beside the partner goes while their Mac is paired, and comes back after unpairing.
 
@@ -425,15 +426,14 @@ The states' and problems' texts are in MASTER §5.6.
 | Key | es-CL | en |
 |---|---|---|
 | card | Otro Mac | Other Mac |
-| not paired | Vincula el Mac de tu pareja para que los dos vean lo mismo. Se sincronizan por tu red, sin internet, mientras Mr Krabs está abierto en los dos. | Pair your partner's Mac so you both see the same. They sync over your network, without the internet, while Mr Krabs is open on both. |
+| not paired | Vincula el Mac de tu pareja para llevar el hogar entre los dos. Se sincronizan por tu red, sin internet, mientras Mr Krabs está abierto en los dos. | Pair your partner's Mac to run the household together. They sync over your network, without the internet, while Mr Krabs is open on both. |
 | pair | Vincular otro Mac… | Pair another Mac… |
 | type a code | Escribir un código… | Type a code… |
-| which is which | En el Mac que ya tiene el hogar, el primero; en el que va a entrar, el segundo. | On the Mac that already has the household, the first; on the one that will join, the second. |
+| which is which | Un Mac muestra un código («Vincular otro Mac…») y el otro lo escribe («Escribir un código…»). El que lo escribe se une al hogar del que lo muestra. | One Mac shows a code (“Pair another Mac…”) and the other types it (“Type a code…”). The one that types it joins the household of the one that shows it. |
 | paired name | Mac de {nombre} | {name}'s Mac |
 | paired detail | {equipo} · vinculado el {día} | {computer} · paired on {day} |
 | last sync | Última sincronización: {día}, {hora} | Last sync: {day}, {time} |
 | today / yesterday | hoy / ayer | today / yesterday |
-| never synced | Aún no se han sincronizado | Not synced yet |
 | first sync unfinished | Primera sincronización sin terminar | First sync not finished |
 | sync now / looking | Sincronizar ahora / Buscando… | Sync now / Looking… |
 | not found | No se encontró el Mac de {nombre}. | {name}'s Mac wasn't found. |
