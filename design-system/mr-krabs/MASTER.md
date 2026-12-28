@@ -565,6 +565,68 @@ and Dueño shown (M9/DEC-903 Q8).
   sticky rules, section rows, drill-down, credits and the other-currency notes
   (converted / no rate, DEC-100 Q3) are specified once in `pages/budget.md` and reused.
 
+### 5.5 Two Macs (M7)
+
+*(proposed, M7 slice 4; waiting for the owner)*. What the other Mac may see is ruled by M7/DEC-704, DEC-706 to DEC-708 and ADR-0012; this section says how it looks.
+{nombre} is always the other member's name.
+
+#### Conflictos in the sidebar
+
+- **Place:** the last nav item, after Tasas de cambio, so nothing above it moves when it comes or goes. **Icon:** `TriangleAlert` in
+  `warning` (§2: "sync conflict"), the only coloured icon in the nav. The label is ordinary text and the active style is §5's.
+- **Shown only while a conflict is open** (DEC-708). When the last one is resolved it goes at once, also from its own page, which stays
+  (`pages/conflictos.md`). If it held focus, focus moves to the page title (§7.3 R11 d).
+- **Count:** at the right end of the row, `text-xs font-medium tabular-nums text-foreground` in a pill with a border (`rounded-full border
+  px-1.5`), no fill; over 99 it reads "99+". Each possible duplicate counts as one. The link's accessible name is "Conflictos, {n} sin
+  resolver". A change of the count announces nothing.
+
+#### An account the viewer can't see
+
+Its label, look and dialog are being ruled for slice 2 (Q-hidden-accounts-4) and are placed here once the owner has approved them.
+
+#### The partner's balance-only account
+
+An account the partner set to "Resumen compartido" (DEC-707 Q11): this Mac has its name, its balance and that balance's date, and nothing else.
+
+- **Row** (§5.1), in its usual group, in the lenses that show the partner's accounts (Todo): two lines, 52px (§4). First line: name, owner's mark, `User` and the balance,
+  as any personal row. Second line, `text-xs text-muted-foreground`, right-aligned under the balance: "al {día}", with the year when it isn't this one.
+- **Nothing opens:** the name is plain text also for a card, and there is no edit button: its owner edits it on their Mac.
+- "al {día}" is a tab stop with the hint "{nombre} comparte solo el saldo de esta cuenta." (§5.1 explanatory hints).
+- It is in no account picker or filter, because there is no movement of it here to choose or to find. Whether "Registrar pago" may use it is
+  not settled here (M7/X-703).
+- **Patrimonio** leaves it out and says so, in Todo only: a line with `Info` above the plot, beside the page's other notes and in their style,
+  "{n} cuentas de {nombre} no están incluidas: comparte solo el saldo." No button: there is nothing to fix. When those are the only accounts, the line
+  shows above the empty block.
+
+#### Making an account less visible
+
+In the account dialog (§5.1 "Ámbito and Visibilidad"), with two members, while editing and only when what is chosen shows less than what is saved
+(also Hogar changed to Personal): the line under Visibilidad gives way to a warning (`text-xs text-warning`, `TriangleAlert`, `role="status"`, and the
+select's `aria-describedby`). It never blocks Guardar, and it goes when the choice goes back.
+
+- It says what the next sync removes, what stays, and what it can't reach: backups, and what was already seen (DEC-704 Q6).
+- **When the owner is the partner,** it is this Mac that loses it: their Mac always has the whole account, and this one removes its copy once theirs has confirmed it
+  (DEC-708 Q12). The warning says that instead.
+- **A rule or an import format** changed from "Hogar" to "Solo en este Mac" shows the same kind of warning under Alcance (DEC-704 Q6).
+
+**Focus:** choosing keeps focus on the select. **Scrolling:** the warning is taller than the line it replaces; the dialog's body scrolls and
+Guardar stays in view (§7.4). **Late results:** nothing is asked. **Accessibility (axe):** the account dialog's axe check adds the warning, and the
+sidebar's adds the Conflictos item and a balance-only row.
+
+| Key | es-CL | en |
+|---|---|---|
+| conflicts nav label | Conflictos | Conflicts |
+| conflicts accessible name one / other | Conflictos, {n} sin resolver | Conflicts, {n} unresolved |
+| balance date | al {día} | as of {day} |
+| balance-only hint | {nombre} comparte solo el saldo de esta cuenta. | {name} shares only this account's balance. |
+| left out of net worth one | {n} cuenta de {nombre} no está incluida: comparte solo el saldo. | {n} of {name}'s accounts is not included: only its balance is shared. |
+| left out of net worth other | {n} cuentas de {nombre} no están incluidas: comparte solo el saldo. | {n} of {name}'s accounts are not included: only their balance is shared. |
+| less visible, to "Resumen compartido" | Al sincronizar, sus movimientos se quitan del Mac de {nombre}; seguirá viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. No alcanza a sus respaldos ni a lo que ya vio. | On the next sync, its transactions are removed from {name}'s Mac; they will still see the balance. Shared expenses stay, without naming the account. It doesn't reach their backups or what they already saw. |
+| less visible, to "Privada" | Al sincronizar, esta cuenta se quita del Mac de {nombre}. Los gastos compartidos se quedan, sin decir la cuenta. No alcanza a sus respaldos ni a lo que ya vio. | On the next sync, this account is removed from {name}'s Mac. Shared expenses stay, without naming the account. It doesn't reach their backups or what they already saw. |
+| less visible, partner's, to "Resumen compartido" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, sus movimientos se quitan de este; aquí seguirás viendo el saldo. | The account is {name}'s. Once their Mac has all of it, its transactions are removed from this one; you will still see the balance here. |
+| less visible, partner's, to "Privada" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, se quita de este. | The account is {name}'s. Once their Mac has all of it, it is removed from this one. |
+| rule or format less visible | Al sincronizar, se quita del Mac de {nombre}. No alcanza a sus respaldos. | On the next sync, it is removed from {name}'s Mac. It doesn't reach their backups. |
+
 ## 6. Motion
 
 - CSS transitions only (no animation library).
