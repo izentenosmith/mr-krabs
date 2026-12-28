@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::upcoming::{self, Kind, MAX_PER_RULE, Rank};
 
+use crate::FieldReason;
 use crate::api::{ExcludedDto, UpcomingDto, UpcomingItemDto, UpcomingQuery, View};
 use crate::support::{command, field_error};
 use crate::{ApiError, App, ErrorCode};
@@ -18,8 +19,9 @@ impl App {
     pub fn report_upcoming(&self, query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
         command("report_upcoming", || {
             let today = self.today()?;
-            let end = upcoming::horizon(today, query.days)
-                .map_err(|e| field_error(ErrorCode::Validation, "days", "outOfRange", e))?;
+            let end = upcoming::horizon(today, query.days).map_err(|e| {
+                field_error(ErrorCode::Validation, "days", FieldReason::OutOfRange, e)
+            })?;
             let in_view = self.accounts_in_view(query.view.unwrap_or(View::Combined))?;
             let (dues, installments) = self.upcoming_cards(&today.to_string(), &end.to_string())?;
             let mut items: Vec<UpcomingItemDto> = self

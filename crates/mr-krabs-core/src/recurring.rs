@@ -20,6 +20,7 @@ use mrk_store::{
     EntryFilter, EntryRow, RecurringRuleRow, RuleShareRow, TemplateLegRow, Visibility,
 };
 
+use crate::FieldReason;
 use crate::api::{
     AmountExpectationDto, AmountExpectationInput, ApproximateAmountDto, CategoryTxInput,
     ExactAmountDto, Frequency, MoneyInput, NewTxInput, OccurrenceDto, OccurrenceFlag,
@@ -263,7 +264,7 @@ fn ensure_template(rule: &Rule, postings: &[Posting]) -> Result<(), ApiError> {
         Err(field_error(
             ErrorCode::Validation,
             "recurringLink",
-            "notTemplate",
+            FieldReason::NotTemplate,
             "the transaction does not use the rule's accounts and category",
         ))
     }
@@ -363,7 +364,7 @@ fn date_field(field: &str, text: &str) -> Result<Date, ApiError> {
         field_error(
             ErrorCode::Validation,
             field,
-            "invalidDate",
+            FieldReason::InvalidDate,
             "not a civil date",
         )
     })
@@ -390,7 +391,12 @@ fn under_template(mut e: ApiError) -> ApiError {
 }
 
 fn not_found(field: &str, what: &str) -> ApiError {
-    field_error(ErrorCode::NotFound, field, "notFound", format!("no {what}"))
+    field_error(
+        ErrorCode::NotFound,
+        field,
+        FieldReason::NotFound,
+        format!("no {what}"),
+    )
 }
 
 /// The rule has no occurrence left in the date range.
@@ -399,7 +405,7 @@ fn no_later(field: &'static str) -> impl FnOnce() -> ApiError {
         field_error(
             ErrorCode::Validation,
             field,
-            "noLaterOccurrence",
+            FieldReason::NoLaterOccurrence,
             "the rule has no later occurrence",
         )
     }
@@ -424,7 +430,7 @@ fn not_pending() -> ApiError {
     field_error(
         ErrorCode::Validation,
         "occurrenceDate",
-        "notActionable",
+        FieldReason::NotActionable,
         "only the rule's oldest pending occurrence can be posted, linked or skipped",
     )
 }
@@ -606,7 +612,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "entryId",
-                    "alreadyLinked",
+                    FieldReason::AlreadyLinked,
                     "the transaction already pays a recurring rule",
                 ));
             }
@@ -614,7 +620,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "entryId",
-                    "notCandidate",
+                    FieldReason::NotCandidate,
                     "the transaction is not in the occurrence's window with the rule's accounts",
                 ));
             }
@@ -645,7 +651,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "occurrenceDate",
-                    "notOccurrence",
+                    FieldReason::NotOccurrence,
                     "not an occurrence of the rule",
                 ));
             }
@@ -741,7 +747,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "from",
-                    "invalidRange",
+                    FieldReason::InvalidRange,
                     "from is after to",
                 ));
             }
@@ -787,7 +793,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "key",
-                    "invalid",
+                    FieldReason::Invalid,
                     "not a suggestion key",
                 ));
             }
@@ -946,7 +952,7 @@ impl App {
             Err(field_error(
                 ErrorCode::NotFound,
                 "occurrenceDate",
-                "notPending",
+                FieldReason::NotPending,
                 "the occurrence is no longer pending",
             ))
         } else if date > rule.next {
@@ -997,7 +1003,7 @@ impl App {
             RecurringTemplateInput::Expense(t) | RecurringTemplateInput::Income(t) => &t.account_id,
             RecurringTemplateInput::Transfer(t) => &t.from_account_id,
         };
-        check_id(account).map_err(|e| under_template(e.with_field("accountId", "notFound")))?;
+        check_id(account).map_err(|e| under_template(e.with_detail("accountId", "notFound")))?;
         // An unknown account keeps a placeholder currency: the ledger check names it.
         let currency = self
             .store
@@ -1191,7 +1197,10 @@ impl App {
         split: &SplitInput,
     ) -> Result<RuleWeights, ApiError> {
         let RecurringTemplateInput::Expense(t) = template else {
-            return Err(split_error("notAnExpense", "only an expense can be shared"));
+            return Err(split_error(
+                FieldReason::NotAnExpense,
+                "only an expense can be shared",
+            ));
         };
         let account = self
             .store
@@ -1324,7 +1333,7 @@ fn expectation_of(a: &AmountExpectationInput, currency: &str) -> Result<Expectat
             return Err(field_error(
                 ErrorCode::Validation,
                 field,
-                "currencyMismatch",
+                FieldReason::CurrencyMismatch,
                 "the amount is not in the template account's currency",
             ));
         }
@@ -1352,9 +1361,9 @@ fn expectation_of(a: &AmountExpectationInput, currency: &str) -> Result<Expectat
     };
     e.validate().map_err(|err| {
         let (field, reason) = match err {
-            RecurrenceError::Tolerance => ("amount.tolerancePct", "outOfRange"),
-            RecurrenceError::Range => ("amount.min", "rangeOrder"),
-            _ => (field, "invalidAmount"),
+            RecurrenceError::Tolerance => ("amount.tolerancePct", FieldReason::OutOfRange),
+            RecurrenceError::Range => ("amount.min", FieldReason::RangeOrder),
+            _ => (field, FieldReason::InvalidAmount),
         };
         field_error(ErrorCode::Validation, field, reason, err)
     })
@@ -1379,7 +1388,7 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
     let description = f.optional("description", input.description.as_deref(), DESCRIPTION_MAX);
     let start = input.start_date.parse::<Date>().ok();
     if start.is_none() {
-        f.add("startDate", "invalidDate");
+        f.add("startDate", FieldReason::InvalidDate);
     }
     let rec = Recurrence::new(
         freq_of(input.recurrence.freq),
@@ -1391,12 +1400,12 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
             RecurrenceError::Interval => "recurrence.interval",
             _ => "recurrence.monthDay",
         };
-        f.add(field, "outOfRange");
+        f.add(field, FieldReason::OutOfRange);
     })
     .ok();
     let window = input.window_days.unwrap_or(0);
     if rec.is_some_and(|r| r.check_window(u32::from(window)).is_err()) {
-        f.add("windowDays", "outOfRange");
+        f.add("windowDays", FieldReason::OutOfRange);
     }
     let kind_fits = matches!(
         (input.kind, &input.template),
@@ -1407,7 +1416,7 @@ fn checked_fields(input: &RecurringRuleInput) -> Result<RuleFields, ApiError> {
             | (RecurringKind::Transfer, RecurringTemplateInput::Transfer(_))
     );
     if !kind_fits {
-        f.add("kind", "mismatch");
+        f.add("kind", FieldReason::Mismatch);
     }
     f.finish()?;
     let (Some(start), Some(rec)) = (start, rec) else {

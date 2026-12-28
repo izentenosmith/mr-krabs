@@ -14,6 +14,7 @@ use mrk_domain::{
 use mrk_money::Money;
 use mrk_store::{CategoryMergeWrite, CategoryRow};
 
+use crate::FieldReason;
 use crate::api::{
     CategoryArchiveInput, CategoryDto, CategoryInput, CategoryMoveInput, CategoryNodeDto,
     CategoryTreeQuery, CategoryUpdateInput,
@@ -137,8 +138,9 @@ impl App {
             check_unique_name(&rows, &row)?;
             let siblings = in_tree_order(tree_siblings(&rows, &row)?)?;
             let ids: Vec<String> = siblings.iter().map(|s| s.id.clone()).collect();
-            let order = move_position(&ids, id, index)
-                .map_err(|e| field_error(ErrorCode::Validation, "index", "outOfRange", e))?;
+            let order = move_position(&ids, id, index).map_err(|e| {
+                field_error(ErrorCode::Validation, "index", FieldReason::OutOfRange, e)
+            })?;
             let by_id: HashMap<&str, &CategoryRow> =
                 siblings.iter().map(|s| (s.id.as_str(), *s)).collect();
             self.store.write(|w| {
@@ -203,7 +205,7 @@ impl App {
                     return Err(field_error(
                         ErrorCode::Validation,
                         "mergeIntoId",
-                        "mergeRequired",
+                        FieldReason::MergeRequired,
                         "the category has transactions, budgets or sub-categories: choose a category to merge it into",
                     ));
                 }
@@ -233,7 +235,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "mergeIntoId",
-                    "archived",
+                    FieldReason::Archived,
                     "the merge target is archived",
                 ));
             }
@@ -399,7 +401,7 @@ fn check_unique_name(rows: &[CategoryRow], row: &CategoryRow) -> Result<(), ApiE
         return Err(field_error(
             ErrorCode::Validation,
             "name",
-            "duplicate",
+            FieldReason::Duplicate,
             "a category with this name is already there",
         ));
     }
@@ -424,7 +426,7 @@ fn check_parent(
         return Err(field_error(
             ErrorCode::Validation,
             "parentId",
-            "archived",
+            FieldReason::Archived,
             "the parent category is archived",
         ));
     }
@@ -435,15 +437,17 @@ fn check_parent(
 /// everything else → `VALIDATION`.
 fn category_error(field: &str, e: CategoryError) -> ApiError {
     let (code, reason) = match &e {
-        CategoryError::Unknown(_) | CategoryError::NotLive(_) => (ErrorCode::NotFound, "notFound"),
+        CategoryError::Unknown(_) | CategoryError::NotLive(_) => {
+            (ErrorCode::NotFound, FieldReason::NotFound)
+        }
         CategoryError::ParentKindMismatch | CategoryError::MergeKindMismatch => {
-            (ErrorCode::Validation, "wrongKind")
+            (ErrorCode::Validation, FieldReason::WrongKind)
         }
         CategoryError::ParentIsSelf
         | CategoryError::Cycle
         | CategoryError::MergeIntoSelf
-        | CategoryError::MergeIntoDescendant => (ErrorCode::Validation, "cycle"),
-        _ => (ErrorCode::Validation, "invalid"),
+        | CategoryError::MergeIntoDescendant => (ErrorCode::Validation, FieldReason::Cycle),
+        _ => (ErrorCode::Validation, FieldReason::Invalid),
     };
     field_error(code, field, reason, e)
 }

@@ -11,6 +11,7 @@ use mrk_domain::{
 use mrk_money::{Currency, Money};
 use mrk_store::BudgetLineAmount;
 
+use crate::FieldReason;
 use crate::api::{BudgetCellDto, BudgetCopyInput, BudgetScope, BudgetSetInput, View};
 use crate::categories::category_tree_of;
 use crate::support::{check_id, command, currency_code, field_error, from_wire, new_id, wire};
@@ -22,14 +23,14 @@ impl App {
         command("budget_set", || {
             period("period", &input.period)?;
             check_id(&input.category_id)
-                .map_err(|e| e.with_field("categoryId", "errors.field.invalid"))?;
+                .map_err(|e| e.with_field("categoryId", FieldReason::Invalid))?;
             let base = self.base_currency()?;
             let amount = parse_budget_amount(&input.amount, base).map_err(amount_error)?;
             let not_found = || {
                 field_error(
                     ErrorCode::NotFound,
                     "categoryId",
-                    "notFound",
+                    FieldReason::NotFound,
                     "no such category",
                 )
             };
@@ -47,7 +48,7 @@ impl App {
                     return Err(field_error(
                         ErrorCode::Validation,
                         "categoryId",
-                        "archived",
+                        FieldReason::Archived,
                         "the category is archived",
                     ));
                 }
@@ -109,7 +110,7 @@ impl App {
                     return Err(field_error(
                         ErrorCode::Validation,
                         "view",
-                        "notAllowed",
+                        FieldReason::NotAllowed,
                         "the combined view copies no budget lines",
                     ));
                 }
@@ -121,7 +122,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "overwrite",
-                    "notAllowed",
+                    FieldReason::NotAllowed,
                     "copying never overwrites a budget",
                 ));
             }
@@ -173,13 +174,14 @@ impl App {
 }
 
 fn period(field: &str, value: &str) -> Result<(), ApiError> {
-    validate_period(value).map_err(|e| field_error(ErrorCode::Validation, field, "invalid", e))
+    validate_period(value)
+        .map_err(|e| field_error(ErrorCode::Validation, field, FieldReason::Invalid, e))
 }
 
 fn amount_error(e: BudgetError) -> ApiError {
     let reason = match e {
-        BudgetError::Negative => "outOfRange",
-        _ => "invalidAmount",
+        BudgetError::Negative => FieldReason::OutOfRange,
+        _ => FieldReason::InvalidAmount,
     };
     field_error(ErrorCode::Validation, "amount", reason, e)
 }
