@@ -1,5 +1,7 @@
 # Mr Krabs — Schema remediation proposal (before M1)
 
+> **Historical.** This is the review of 2026-11-22, before M1. Its counts and "today" are from then: see [what is kept current](../README.md).
+
 > Status: **accepted** by the owner on 2026-11-22, in the review session, together with these decisions: Q-02 tags and payees case-insensitive only; Q-05 kind rule declared as a composite FK; Q-06 installment-plan link 1:1. Migration 0002 is generated from this revision.
 > Revision 3: 2026-11-22. It is re-based on the requirements merged in PR 14 (rev. 2), and adds the score-raising changes D-22 to D-25 (rev. 3).
 

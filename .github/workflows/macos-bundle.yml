@@ -1,0 +1,112 @@
+# Builds the universal macOS .dmg ad-hoc signed, inspects the app inside it, launch-checks it
+# and uploads the .dmg plus a zip of the inspected .app (DEC-904 Q10). Called by package.yml
+# (PRs) and release.yml (tags). This workflow never sees a secret (DEC-916): Developer ID
+# signing happens afterwards in release.yml's `sign` job, in the protected `release`
+# environment, on the app built here.
+name: macos-bundle
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Expected app version (release: the tag's X.Y.Z). Empty: tauri.conf.json's."
+        type: string
+        required: false
+        default: ''
+    outputs:
+      artifact:
+        description: Name of the uploaded ad-hoc .dmg artifact
+        value: ${{ jobs.bundle.outputs.artifact }}
+      app-artifact:
+        description: Name of the uploaded zip of the inspected ad-hoc .app
+        value: ${{ jobs.bundle.outputs.app-artifact }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bundle:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    outputs:
+      artifact: ${{ steps.dmg.outputs.artifact }}
+      app-artifact: ${{ steps.dmg.outputs.app-artifact }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      # Release builds start clean: a tag run could otherwise restore a default-branch cache.
+      - uses: Swatinem/rust-cache@v2
+        if: github.ref_type != 'tag'
+        with:
+          key: universal-apple-darwin
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (ad-hoc)
+        run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+
+      - name: Locate the .dmg
+        id: dmg
+        run: |
+          shopt -s nullglob
+          dmgs=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one .dmg, found ${#dmgs[@]}"; exit 1; }
+          version="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          {
+            echo "path=${dmgs[0]}"
+            echo "artifact=mr-krabs-$version-universal-dmg"
+            echo "app-artifact=mr-krabs-$version-universal-app"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Inspect the app inside the .dmg
+        env:
+          DMG: ${{ steps.dmg.outputs.path }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          if [ -z "$VERSION" ]; then
+            # Only a PR build checks against its own tree; a release passes the tag's version.
+            [ "$GITHUB_EVENT_NAME" = pull_request ] || { echo "::error::no expected version"; exit 1; }
+            VERSION="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          fi
+          mkdir -p "$RUNNER_TEMP/launch"
+          INSPECT_COPY_TO="$RUNNER_TEMP/launch" tools/release/inspect-bundle.sh "$DMG" "$VERSION" adhoc |
+            tee "$RUNNER_TEMP/inspect.txt"
+          { echo "### macOS bundle (ad-hoc)"; echo '```'; cat "$RUNNER_TEMP/inspect.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Zip the inspected app (for the sign job)
+        run: |
+          app="$(find "$RUNNER_TEMP/launch" -maxdepth 1 -name '*.app' -type d | head -1)"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"
+
+      - name: Launch check (temp HOME)
+        run: |
+          set -o pipefail
+          app="$(find "$RUNNER_TEMP/launch" -maxdepth 1 -name '*.app' -type d | head -1)"
+          tools/release/launch-check.sh "$app" "$(tools/release/expected-schema.sh)" |
+            tee "$RUNNER_TEMP/launch.txt"
+          grep '^launch check:' "$RUNNER_TEMP/launch.txt" >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.dmg.outputs.artifact }}
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.dmg.outputs.app-artifact }}
+          path: ${{ runner.temp }}/app.zip
+          if-no-files-found: error
+          retention-days: 14

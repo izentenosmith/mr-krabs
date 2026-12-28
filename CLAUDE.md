@@ -4,9 +4,9 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 ## Project
 
-**Mr Krabs** — local-first personal & household finance desktop app for macOS. Tauri v2 shell, Rust core, SQLite storage, React + shadcn/ui frontend, P2P LAN sync between two devices. $0 infrastructure, no servers. Default currency **CLP** (configurable; USD, EUR, UF/CLF built in). UI language es-CL first.
+**Mr Krabs** — local-first personal & household finance desktop app for macOS. Tauri v2 shell, Rust core, SQLite storage, React + shadcn/ui frontend, P2P LAN sync between two devices. $0 infrastructure, no servers. Base currency chosen at onboarding, **CLP** by default (USD, EUR and UF/CLF built in). UI language es-CL first.
 
-**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; most M5 commands are still `NOT_IMPLEMENTED` stubs. M6–M8 are not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
+**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; of the M5 commands, only the three `import_workbook_*` are still `NOT_IMPLEMENTED` stubs. M6–M8 are not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
 
 ## Non-negotiable architecture rules
 
@@ -27,9 +27,10 @@ Decisions are recorded in `docs/adr/`. If a change contradicts an ADR, write a n
 crates/
   mrk-money/       Money, CurrencyCode, es-CL parse/format, allocation, FX rate + convert
                    (deps: thiserror, rust_decimal)
-  mrk-domain/      Pure ledger rules (balanced double entry, classify)
+  mrk-domain/      Pure rules: ledger, reports, budgets, cards, recurring, shares,
+                   import matching, category rules and suggestions
   mrk-store/       rusqlite Store + embedded migrations
-  mrk-import/      Statement import helpers, rate CSV (`fecha;valor`) parser
+  mrk-import/      Statement readers (CSV, XLSX, XLS, PDF), rate CSV (`fecha;valor`) parser
   mrk-ai/          Optional AI provider types (off by default)
   mrk-sync/        HLC (protocol and transport in M7/M8; the change log is written by mrk-store)
   mr-krabs-core/   App facade, DTOs (api.rs), command catalogue (commands.rs)
@@ -41,7 +42,8 @@ packages/
 design-system/
   mr-krabs/        UI design system: MASTER.md + pages/<page>.md overrides
 docs/              Design docs 00–09, ADRs, glossary
-tools/             SQL-logic guardrail, fixtures/ (mrk-fixtures: synthetic import files)
+tools/             SQL-logic guardrail, fixtures/ (mrk-fixtures: synthetic import files),
+                   release/ (.dmg build and checks)
 compose.yaml       back + front + db (+ test profile)
 ```
 
@@ -79,7 +81,7 @@ Run fmt, clippy and the tests for anything you touch before committing.
 - Rust edition 2024, `rustfmt.toml` (max width 100). Errors are explicit enums deriving `thiserror::Error`; map to `ApiError { code, message }` at the core boundary.
 - Rust tests: `proptest` for invariants, `insta` snapshots for wire contracts, `pretty_assertions` for diffs.
 - Logging: `tracing` only; never log amounts or descriptions at `info`.
-- IDs are UUIDv7 (from M1), except seeded rows, which use UUIDv5 from their `seed_key` (ADR-0008). Dates are civil `YYYY-MM-DD`; sync timestamps use HLC.
+- IDs are UUIDv7 (from M1), except seeded rows, which use UUIDv5 from their `seed_key`, and category names remembered from a bank's file, UUIDv5 too (ADR-0008). Dates are civil `YYYY-MM-DD`; sync timestamps use HLC.
 - Wire format is camelCase JSON. Error codes are SCREAMING_SNAKE_CASE.
 - Frontend: TypeScript strict, `@/` alias to `apps/desktop/src`, shadcn components in `src/components/ui`, features in `src/features/<area>`, routes in `src/routes` (TanStack Router, hash history). UI copy in Spanish (es-CL) via `react-i18next` keys in `src/i18n/`, never inline strings. Forms use `react-hook-form` + `zod` for shape only; amounts are validated in Rust. Lists use TanStack Table (+ Virtual for long ones).
 - `Cargo.lock` and `pnpm-lock.yaml` are committed; CI installs `--locked` / `--frozen-lockfile`, so commit lockfile changes with the manifest change.
