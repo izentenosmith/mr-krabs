@@ -1,9 +1,9 @@
 //! The boundary between the sync engine and the network that carries its bytes. Declared only.
 
-pub const MAX_BATCH_ROWS: usize = 0;
-pub const MAX_BATCH_BYTES: usize = 0;
-pub const MAX_HELLO_BYTES: usize = 0;
-pub const MAX_RECEIPT_BYTES: usize = 0;
+pub const MAX_BATCH_ROWS: usize = 1_000;
+pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_HELLO_BYTES: usize = 64 * 1024;
+pub const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 
 /// ```compile_fail
 /// let member_id = "0193a000-0000-7000-8000-000000000001";
