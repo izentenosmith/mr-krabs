@@ -34,6 +34,27 @@ const sidesOf = (u: UnknownCategoryDto): ImportSides => (u.chargeCount === 0 ? "
 /** Rust takes no income category for them. */
 const hasOnlyCharges = (u: UnknownCategoryDto) => sidesOf(u) === "charges";
 
+/** The names to draw, with the space each leaves before it: all of them, or those in view of `box` when they are many. */
+function useNamesInView(names: UnknownCategoryDto[], isOpen: boolean) {
+  const list = useRef<HTMLUListElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const isLong = names.length > VIRTUALIZE_AFTER;
+  const virtualizer = useVirtualizer({
+    count: names.length,
+    getScrollElement: () => box.current,
+    estimateSize: () => NAME_HEIGHT,
+    overscan: 10,
+    enabled: isLong && isOpen,
+    initialRect: { width: 0, height: PANEL_HEIGHT },
+    observeElementRect: (instance, tell) => observeElementRect(instance, (rect) => tell({ ...rect, height: rect.height || PANEL_HEIGHT })),
+    // The name that holds focus stays drawn (MASTER §7.3 R3).
+    rangeExtractor: (range) => withFocusedRow(range, list.current),
+  });
+  if (!isLong) return { list, box, drawn: names.map((unknown, index) => ({ unknown, index, padBefore: 0 })), padBottom: 0 };
+  const { items, padBottom } = placedRows(virtualizer.getVirtualItems(), virtualizer.getTotalSize(), 0);
+  return { list, box, drawn: items.map((item) => ({ ...item, unknown: names[item.index]! })), padBottom };
+}
+
 /** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
 export function UnknownPanel({
   batchId,
@@ -59,23 +80,7 @@ export function UnknownPanel({
   const [isOpen, setOpen] = useState(true);
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
-  const list = useRef<HTMLUListElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const isLong = names.length > VIRTUALIZE_AFTER;
-  const virtualizer = useVirtualizer({
-    count: names.length,
-    getScrollElement: () => box.current,
-    estimateSize: () => NAME_HEIGHT,
-    overscan: 10,
-    enabled: isLong && isOpen,
-    initialRect: { width: 0, height: PANEL_HEIGHT },
-    observeElementRect: (instance, tell) => observeElementRect(instance, (rect) => tell({ ...rect, height: rect.height || PANEL_HEIGHT })),
-    // The name that holds focus stays drawn (MASTER §7.3 R3).
-    rangeExtractor: (range) => withFocusedRow(range, list.current),
-  });
-  const { items, padBottom } = isLong
-    ? placedRows(virtualizer.getVirtualItems(), virtualizer.getTotalSize(), 0)
-    : { items: names.map((_, index) => ({ index, padBefore: 0 })), padBottom: 0 };
+  const { list, box, drawn, padBottom } = useNamesInView(names, isOpen);
   const control = (name: string, role: "choose" | "create") =>
     [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
 
@@ -143,7 +148,7 @@ export function UnknownPanel({
             <div ref={box} className="min-h-0 overflow-y-auto px-3 pb-2">
               {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t("import.review.unknown.notRemembered")}</p>}
               <ul ref={list} className="flex flex-col gap-1" style={{ paddingBottom: padBottom }}>
-                {items.map(({ index, padBefore }) => [names[index]!, index, padBefore] as const).map(([u, index, padBefore]) => (
+                {drawn.map(({ unknown: u, index, padBefore }) => (
                   <li
                     key={u.name}
                     {...CUT_ROW}
