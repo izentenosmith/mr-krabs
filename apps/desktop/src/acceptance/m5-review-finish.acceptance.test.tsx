@@ -121,6 +121,24 @@ describe("C23: while it is saved, and how it ends", () => {
     expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
   });
 
+  it("tells in a toast why it recorded nothing when the user is elsewhere", async () => {
+    const { late, at } = await saving();
+    go("Categorías");
+    await title("Categorías");
+    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"], budgetsChanged: false }));
+    expect(await alone("Tus datos cambiaron mientras revisabas. 1 fila necesita que elijas de nuevo; no se importó nada.")).toBeInTheDocument();
+    expect(at()).toBe("/categories");
+  });
+
+  it("cancelled before saving starts, it comes back as it was, and nothing says it failed", async () => {
+    const { late } = await saving();
+    await act(async () => late.reject(new ApiError("IMPORT_CANCELLED", "developer message")));
+    expect(await alone("Importación cancelada.")).toBeInTheDocument();
+    await rowOf("FERIA");
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+    expect(await primary()).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   it("waits, with the reason, while another import runs", async () => {
     load(two);
     db.progress = step({ step: "matching", done: 1, total: 9 });

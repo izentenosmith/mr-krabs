@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, bare, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
-import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openTable, pickCategory, pickIn, press, rowOf } from "./m5-review-screen";
+import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openRow, openTable, pickCategory, pickIn, press, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -225,6 +225,20 @@ describe("C13: acting on several", () => {
     await dialogGone();
     expect(api.import.updateRows).not.toHaveBeenCalled();
     await focused(() => screen.getByRole("button", { name: "Poner categoría…" }));
+  });
+
+  it("a ticked row that its filter lets go is no longer picked", async () => {
+    load([bare(9, "CINE"), bare(10, "FERIA"), bare(11, "BAZAR")]);
+    await openTable();
+    await check("CINE");
+    await check("BAZAR");
+    const d = await openRow("CINE");
+    await pickCategory(d, "Ropa");
+    save(d);
+    await dialogGone();
+    expect(await screen.findByText("1 seleccionada")).toBeInTheDocument();
+    await press("Omitir");
+    await waitFor(() => expect(api.import.updateRows).toHaveBeenLastCalledWith({ batchId: ID, rows: { type: "ids", ids: ["r-11"] }, patch: omitted }));
   });
 
   it("a refused action says so, and the selection stays", async () => {
