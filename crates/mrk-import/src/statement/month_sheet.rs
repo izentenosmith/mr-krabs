@@ -69,6 +69,12 @@ impl Entry<'_> {
             .filter(|name| !self.is_of_days && can_be_heading(name))
     }
 
+    /// A name that can't be a heading's is a row's.
+    fn kind(&self, headings: &Headings) -> Kind {
+        self.heading()
+            .map_or(Kind::Row, |name| headings.kind(&name))
+    }
+
     fn is_sum(&self) -> bool {
         let is_called_so = |name: String| SUMS.contains(&normalize_name(&name).as_str());
         self.adds == Some(Adds::Above) || self.name().is_some_and(is_called_so)
@@ -158,61 +164,59 @@ impl<'a> Table<'a> {
         }
     }
 
-    fn into_month(self, headings: &Headings) -> Month<'a> {
+    fn into_month(mut self, headings: &Headings) -> Month<'a> {
         let columns = self.columns;
-        let rows = self.entries.iter().filter(|e| !e.is_of_days && !e.is_sum());
-        let mut totals =
-            rows.filter(|e| e.heading().is_none_or(|n| headings.kind(&n) == Kind::Row));
-        let states_totals = totals.any(|e| columns.total(e.line).is_some());
-
+        let states_totals = self.states_totals(headings);
         let mut reading = Sections::new();
-        if let Some(title) = self.title {
+        if let Some(title) = self.title.take() {
             reading.start(title, false);
         }
-        let mut sums = 0_usize;
         for (at, entry) in self.entries.iter().enumerate() {
-            let name = entry.name();
             if entry.is_of_days {
-                if let Some(name) = name.filter(|name| is_heading_of_days(name, false)) {
-                    reading.start(name, false);
-                }
+                let name = entry.name().filter(|name| is_heading_of_days(name, false));
+                name.into_iter().for_each(|name| reading.start(name, false));
                 continue;
             }
             if entry.is_sum() {
-                sums += 1;
+                reading.sums += 1;
                 continue;
             }
-            let kind = entry.heading().map_or(Kind::Row, |n| headings.kind(&n));
-            if let (Kind::Heading | Kind::HeadingOrRow, Some(name)) = (kind, &name) {
-                sums += usize::from(entry.beside == Beside::SumOfBelow);
-                reading.start(name.clone(), kind == Kind::HeadingOrRow);
-                continue;
+            match entry.kind(headings) {
+                Kind::Heading => reading.heading(entry, false),
+                Kind::HeadingOrRow => reading.heading(entry, true),
+                Kind::RowOrHeading if entry.beside == Beside::SumOfBelow => {
+                    reading.may_begin_at(entry);
+                    reading.sums += 1;
+                }
+                kind @ (Kind::Row | Kind::RowOrHeading) => {
+                    if kind == Kind::RowOrHeading || entry.names.len() > 1 {
+                        reading.may_begin_at(entry);
+                    }
+                    let adds_up = entry.adds.is_some()
+                        || reading.adds_up(&entry.days)
+                        || entry.heading().is_some() && adds_up_below(&self.entries[at..]);
+                    let is_unsure = adds_up
+                        || entry.names.len() > 1
+                        || states_totals && columns.total(entry.line).is_none();
+                    reading.row(entry, is_unsure, adds_up);
+                }
             }
-            // Under what may be a heading, or beside one, the part may be another from here on.
-            if kind == Kind::RowOrHeading || entry.names.len() > 1 {
-                let may_be = entry.names.iter().filter(|name| can_be_heading(name));
-                may_be.for_each(|name| reading.may_be_of(part_of(name)));
-            }
-            if kind == Kind::RowOrHeading && entry.beside == Beside::SumOfBelow {
-                sums += 1;
-                continue;
-            }
-            let adds_up = entry.adds.is_some()
-                || reading.adds_up(&entry.days)
-                || entry.heading().is_some() && adds_up_below(&self.entries[at..]);
-            let is_unsure = adds_up
-                || entry.names.len() > 1
-                || states_totals && columns.total(entry.line).is_none();
-            reading.row(entry, name, is_unsure, adds_up);
         }
         let count = |things| u32::try_from(things).unwrap_or(u32::MAX);
         Month {
             columns,
             has_days: self.has_days,
-            sections: reading.finish(),
             numbers_outside: count(self.numbers_outside),
-            sums: count(sums),
+            sums: count(reading.sums),
+            sections: reading.finish(),
         }
+    }
+
+    /// Whether some row says its total, so that one without it stands out.
+    fn states_totals(&self, headings: &Headings) -> bool {
+        let rows = self.entries.iter().filter(|e| !e.is_of_days && !e.is_sum());
+        let mut rows = rows.filter(|e| e.kind(headings) == Kind::Row);
+        rows.any(|e| self.columns.total(e.line).is_some())
     }
 }
 
@@ -224,6 +228,8 @@ struct Sections<'a> {
     parts: Vec<SheetPart>,
     of_section: SumOfRows,
     of_sheet: SumOfRows,
+    /// Lines left out because they add others up.
+    sums: usize,
 }
 
 impl<'a> Sections<'a> {
@@ -238,6 +244,7 @@ impl<'a> Sections<'a> {
             parts: vec![SheetPart::Income, SheetPart::Expense, SheetPart::Savings],
             of_section: SumOfRows::default(),
             of_sheet: SumOfRows::default(),
+            sums: 0,
         }
     }
 
@@ -256,6 +263,19 @@ impl<'a> Sections<'a> {
         self.of_section = SumOfRows::default();
     }
 
+    fn heading(&mut self, entry: &Entry, may_be_row: bool) {
+        self.sums += usize::from(entry.beside == Beside::SumOfBelow);
+        if let Some(name) = entry.name() {
+            self.start(name, may_be_row);
+        }
+    }
+
+    /// Under what may be a heading, or beside one, the part may be another from here on.
+    fn may_begin_at(&mut self, entry: &Entry) {
+        let names = entry.names.iter().filter(|name| can_be_heading(name));
+        names.for_each(|name| self.may_be_of(part_of(name)));
+    }
+
     fn may_be_of(&mut self, part: SheetPart) {
         if !self.parts.contains(&part) {
             self.parts.push(part);
@@ -267,14 +287,14 @@ impl<'a> Sections<'a> {
         self.of_section.is(days) || self.of_sheet.is(days)
     }
 
-    fn row(&mut self, entry: &Entry<'a>, name: Option<String>, is_unsure: bool, is_sum: bool) {
+    fn row(&mut self, entry: &Entry<'a>, is_unsure: bool, is_sum: bool) {
         if !is_sum {
             self.of_section.add(&entry.days);
             self.of_sheet.add(&entry.days);
         }
         self.open.rows.push(SheetRow {
             line: entry.line,
-            name,
+            name: entry.name(),
             is_unsure: is_unsure || self.parts.len() > 1,
         });
     }
