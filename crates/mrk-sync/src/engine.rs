@@ -14,18 +14,18 @@
 //! The same receipt followed by a batch with the same bytes means no progress: the network stops
 //! with an error. After a dropped connection both sides start again at `hello`.
 //!
-//! All the bytes are opaque to the network, which frames, tags, compresses and encrypts them.
+//! All the bytes are opaque to the network, which frames, tags and encrypts them.
 //! They hold private household data: never log them.
 
 use std::fmt;
 
 /// Most rows in a batch.
 pub const MAX_BATCH_ROWS: usize = 1_000;
-/// Most bytes in a batch, before compression.
+/// Most bytes in a batch.
 pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
-/// Most bytes in a hello, before compression.
+/// Most bytes in a hello.
 pub const MAX_HELLO_BYTES: usize = 64 * 1024;
-/// Most bytes in a receipt, before compression.
+/// Most bytes in a receipt.
 pub const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 
 /// The other Mac: the `device.id` the network authenticated, never one read from the bytes.
