@@ -79,7 +79,13 @@ beforeEach(() => {
 afterEach(() => vi.resetAllMocks());
 
 const table = () => screen.findByRole("table");
-const menuFor = (fecha: string) => screen.findByRole("button", { name: `Más acciones para la tasa del ${fecha}` });
+const menuName = (fecha: string) => `Más acciones para la tasa del ${fecha}`;
+const menuFor = (fecha: string) => screen.findByRole("button", { name: menuName(fecha) });
+/** Waits in event-loop turns, which a stalled worker can't lose as it does a 1 s clock (X-911). */
+async function focusOnMenuOf(fecha: string) {
+  await afterTurns(() => expect(document.activeElement).toHaveAccessibleName(menuName(fecha)));
+  expect(screen.getByRole("button", { name: menuName(fecha) })).toHaveFocus();
+}
 
 async function openMenuItem(fecha: string, item: string) {
   const trigger = await menuFor(fecha);
@@ -456,13 +462,13 @@ describe("U3 B — Tasas de cambio, round 2", () => {
   it("F3: a saved rate outside the rendered window is brought in and its own menu focused", async () => {
     store.USD = monthly(120);
     renderApp("/rates");
-    await table();
+    await afterTurns(() => screen.getByRole("table"));
     fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await afterTurns(() => screen.getByRole("dialog"));
     fireEvent.change(within(dialog).getByLabelText("Fecha"), { target: { value: "2010-01-02" } });
     fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "500" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
-    await waitFor(async () => expect(await menuFor("2 ene 2010")).toHaveFocus());
+    await focusOnMenuOf("2 ene 2010");
   });
 
   it("F4/F6: while a save is in flight Guardar keeps focus, aria-disabled + aria-busy; Esc and Cancelar do nothing", async () => {
@@ -777,19 +783,20 @@ describe("U3 B — Tasas de cambio, round 3", () => {
   it("F54: after a write whose refetch fails, a later refetch that removes the row moves no focus to a neighbour", async () => {
     const qc = testQueryClient();
     renderApp("/rates", qc);
-    await table();
-    await openMenuItem("10 nov 2026", "Editar…");
+    await afterTurns(() => screen.getByRole("table"));
+    fireEvent.keyDown(screen.getByRole("button", { name: menuName("10 nov 2026") }), { key: "Enter" });
+    fireEvent.click(await afterTurns(() => screen.getByRole("menuitem", { name: "Editar…" })));
     api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Guardar" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await screen.findByRole("button", { name: "Reintentar" });
+    fireEvent.click(within(await afterTurns(() => screen.getByRole("dialog"))).getByRole("button", { name: "Guardar" }));
+    await afterTurns(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await afterTurns(() => screen.getByRole("button", { name: "Reintentar" }));
     // Focus stays where the dialog put it: the row's own menu.
-    await waitFor(async () => expect(await menuFor("10 nov 2026")).toHaveFocus());
+    await focusOnMenuOf("10 nov 2026");
     store.USD = store.USD!.filter((r) => r.date !== "2026-11-10");
     await act(() => qc.invalidateQueries({ queryKey: ["fx"] }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Más acciones para la tasa del 10 nov 2026" })).toBeNull());
+    await afterTurns(() => expect(screen.queryByRole("button", { name: menuName("10 nov 2026") })).toBeNull());
     // The dropped target never fires: the neighbour (11 nov) does not take focus.
-    expect(await menuFor("11 nov 2026")).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: menuName("11 nov 2026") })).not.toHaveFocus();
   });
 
   it("F57: Escape while a delete is in flight leaves the dialog open", async () => {
@@ -854,13 +861,13 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     const root = document.scrollingElement ?? document.documentElement;
     Object.defineProperty(root, "scrollHeight", { value: 200 * ROW, configurable: true });
     renderApp("/rates");
-    await table();
+    await afterTurns(() => screen.getByRole("table"));
     fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await afterTurns(() => screen.getByRole("dialog"));
     fireEvent.change(within(dialog).getByLabelText("Fecha"), { target: { value: "2010-01-02" } });
     fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "500" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
-    await waitFor(async () => expect(await menuFor("2 ene 2010")).toHaveFocus());
+    await focusOnMenuOf("2 ene 2010");
     // The new rate is the last of 121 rows: the window scrolls to it.
     const tops = scrollTo.mock.calls.map(([arg]) => ((arg as ScrollToOptions | undefined)?.top ?? 0));
     expect(Math.max(...tops)).toBeGreaterThanOrEqual(100 * ROW);
