@@ -40,19 +40,22 @@ export const focusKey = {
 
 /**
  * Where focus goes after a group is reimbursed or removed (settle-up.md Focus), as group keys in
- * order of preference: the group itself, the same participant's later groups, the next groups,
+ * order of preference: the group itself (hidden or not), the same participant's later groups, the next groups,
  * then the previous ones (nearest first). The caller falls back to the primary, then the title.
  */
 export function groupFocusOrder(before: readonly ReceivableDto[], key: string): string[] {
   const keys = before.map(groupKey);
   const at = keys.indexOf(key);
   if (at < 0) return [key];
-  const participant = before[at]!.participantId;
+  const group = before[at]!;
+  const participant = group.participantId;
+  // The same group, when that refetch hid its account from this Mac or brought it back.
+  const twin = groupKey({ ...group, isAccountHidden: !group.isAccountHidden });
   const after = before.slice(at + 1);
   const same = after.filter((r) => r.participantId === participant).map(groupKey);
   const next = after.filter((r) => r.participantId !== participant).map(groupKey);
   const previous = before.slice(0, at).reverse().map(groupKey);
-  return [key, ...same, ...next, ...previous];
+  return [...new Set([key, twin, ...same, ...next, ...previous])];
 }
 
 export const memberById = (members: readonly MemberDto[], id: string | null | undefined) =>

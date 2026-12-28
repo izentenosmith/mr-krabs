@@ -9,5 +9,10 @@ it("a friend's hidden group and the visible one beside it keep separate keys and
   const [hidden, visible] = [group(true), group(false)];
   expect(groupKey(hidden)).not.toBe(groupKey(visible));
   expect(focusKey.reimburse(hidden)).not.toBe(focusKey.reimburse(visible));
-  expect(groupFocusOrder([visible, hidden], groupKey(hidden))[0]).toBe(groupKey(hidden));
+});
+
+it("focus follows a group that a refetch turned hidden, or back", () => {
+  const [hidden, visible] = [group(true), group(false)];
+  expect(groupFocusOrder([visible], groupKey(visible))).toEqual([groupKey(visible), groupKey(hidden)]);
+  expect(groupFocusOrder([hidden], groupKey(hidden))).toEqual([groupKey(hidden), groupKey(visible)]);
 });

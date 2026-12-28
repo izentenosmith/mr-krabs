@@ -231,6 +231,21 @@ describe("a hidden account on screen", () => {
     expect(screen.queryByRole("button", { name: "Deshacer" })).toBeNull();
   });
 
+  it("Eliminar on a reimbursement hidden while its dialog is open says where it is deleted", async () => {
+    details.rb1 = detail("rb1", "Reembolso Prueba", transfer, { reimbursedParticipantId: "p-1", toAccountId: "a-me" });
+    const d = await openEntry("rb1");
+    const remove = await d.findByRole("button", { name: "Eliminar" });
+    details.rb1 = reimbursementDetail;
+    api.tx.delete.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    fireEvent.click(remove);
+    expect(
+      await d.findByText("Usa una cuenta de Pareja Prueba que no ves. Solo se puede eliminar en el Mac de Pareja Prueba."),
+    ).toBeInTheDocument();
+    expect(d.queryByRole("button", { name: "Eliminar" })).toBeNull();
+    await waitFor(() => expect(d.getByRole("button", { name: "Cerrar" })).toHaveFocus());
+    expect(screen.queryByText("Esto entra en conflicto con datos existentes.")).toBeNull();
+  });
+
   it("a friend's group under the partner cannot be reimbursed here, and says where", async () => {
     const group = (owner: string, name: string, isAccountHidden: boolean) =>
       ({

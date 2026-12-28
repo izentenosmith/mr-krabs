@@ -317,16 +317,25 @@ export function TransactionsPage({
     setTimeout(() => (lastFocus.current?.isConnected ? lastFocus.current.focus() : focusNuevo()), 0);
   };
 
-  const remove = (key: number, detail: TxDetailDto) =>
-    txDelete.remove(
+  const remove = async (key: number, detail: TxDetailDto) => {
+    const deletion = txDelete.remove(
       detail.id,
       () => {
         ruleOffer.withdraw();
         focusAfter.arm(detail.id, focusNuevo);
         close(key, true);
       },
-      { inDialog: !!detail.split, noUndo: hasHiddenAccount(detail) },
+      { inDialog: true, noUndo: hasHiddenAccount(detail) },
     );
+    try {
+      await deletion;
+    } catch (raw) {
+      // The dialog answers for an entry with shares, and for one whose account was hidden meanwhile.
+      const isHidden = async () => hasHiddenAccount(await reread(detail.id).catch(() => undefined));
+      if (detail.split || (ApiError.from(raw).code === "CONFLICT" && (await isHidden()))) throw raw;
+      txDelete.toastError(raw); // the dialog stays open, nothing changed
+    }
+  };
 
   return (
     <section
