@@ -60,7 +60,8 @@ impl PeerId {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Batch {
     pub bytes: Vec<u8>,
-    /// Rows still to send after this batch.
+    /// Rows still to send after this batch. The bytes don't tell the other Mac: the network sends
+    /// it beside them.
     pub remaining: u64,
 }
 
