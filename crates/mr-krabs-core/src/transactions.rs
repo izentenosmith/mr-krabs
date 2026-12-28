@@ -1337,10 +1337,11 @@ pub(crate) fn row_amount(kind: TxKind, amount: Money) -> Result<MoneyDto, ApiErr
 
 /// An imported line's money, before its kind is known: "+" in, "−" out, and no sign on $0.
 pub(crate) fn signed(amount: Money) -> Result<MoneyDto, ApiError> {
-    if amount.minor <= 0 {
-        return Ok(MoneyDto::from_money(amount));
+    match amount.minor {
+        0 => Ok(MoneyDto::from_money(amount)),
+        1.. => row_amount(TxKind::Income, amount),
+        _ => row_amount(TxKind::Expense, amount),
     }
-    row_amount(TxKind::Income, amount)
 }
 
 fn api_status(s: LegStatus) -> api::LegStatus {
