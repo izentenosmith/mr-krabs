@@ -43,7 +43,7 @@ struct Table {
 
 /// The tables that travel. One that is not here is never sent, and is refused when it comes.
 /// The catalogue goes first: what the entries need is read before them.
-const TABLES: [Table; 9] = [
+static TABLES: [Table; 9] = [
     table("household", Place::Catalogue),
     table("member", Place::Catalogue),
     table("category", Place::Catalogue),
@@ -114,7 +114,7 @@ impl Table {
     fn money_stamps<'r>(&self, row: &'r Row) -> impl Iterator<Item = &'r Stamp> {
         row.fields
             .iter()
-            .filter(|(name, _)| !self.descriptive.contains(&name.as_str()))
+            .filter(move |(name, _)| !self.descriptive.contains(&name.as_str()))
             .filter_map(|(_, f)| f.stamp.as_ref())
     }
 }
