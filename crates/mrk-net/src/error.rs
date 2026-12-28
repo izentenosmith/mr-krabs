@@ -48,3 +48,25 @@ impl NetError {
         }
     }
 }
+
+impl From<io::Error> for NetError {
+    fn from(error: io::Error) -> Self {
+        use io::ErrorKind as Kind;
+        match error.kind() {
+            Kind::TimedOut | Kind::WouldBlock => Self::TimedOut,
+            Kind::UnexpectedEof
+            | Kind::ConnectionReset
+            | Kind::ConnectionAborted
+            | Kind::BrokenPipe
+            | Kind::NotConnected => Self::Disconnected,
+            other => Self::Io(other),
+        }
+    }
+}
+
+/// `snow` says why in terms that mean nothing to a caller.
+impl From<snow::Error> for NetError {
+    fn from(_: snow::Error) -> Self {
+        Self::BadCrypto
+    }
+}
