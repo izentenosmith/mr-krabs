@@ -18,7 +18,8 @@ impl SyncHandle {
 
     /// Like [`SyncHandle::new`], with at most `rows` rows in a batch besides the household,
     /// members, accounts and categories, so that a test cuts a small ledger into many batches.
-    /// One entry always fits.
+    /// One entry always fits. It only lowers the cap: more than [`mrk_sync::MAX_BATCH_ROWS`]
+    /// counts as that many.
     pub fn with_batch_rows(app: Arc<Mutex<App>>, _rows: usize) -> Self {
         Self { app }
     }

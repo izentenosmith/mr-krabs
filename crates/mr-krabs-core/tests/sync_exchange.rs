@@ -656,7 +656,8 @@ fn what_is_not_merged_yet_an_entry_deleted_on_one_and_its_money_changed_on_the_o
 
 #[test]
 fn what_is_not_merged_yet_equal_names_and_keys() {
-    let made: [(&str, fn(&Mac)); 3] = [
+    type Make = fn(&Mac);
+    let made: [(&str, Make); 3] = [
         ("name", |m| drop(m.category("Mascotas"))),
         ("budget", |m| {
             m.budget("2026-11", &food(), "household", "100000")
@@ -769,6 +770,7 @@ fn a_table_without_an_entry_is_not_sent_and_is_refused_on_arrival() {
 
 #[test]
 fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
+    type Write = fn(&Mac, &str);
     let narrow = |mac: &Mac, id: &str| {
         mac.ok(
             "account_update",
@@ -776,7 +778,7 @@ fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
                 "currency": "CLP", "scope": "personal", "visibility": "private" } }),
         );
     };
-    let writes: [(&str, fn(&Mac, &str)); 2] = [
+    let writes: [(&str, Write); 2] = [
         ("archive", |mac, id| {
             mac.ok("account_archive", json!({ "id": id }));
         }),
