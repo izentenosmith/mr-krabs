@@ -285,7 +285,7 @@ impl App {
         pre_restore: &Path,
     ) -> Result<(), ApiError> {
         let candidate = TempFile::new(candidate.to_path_buf());
-        let old = std::mem::replace(&mut self.store, Store::open_in_memory()?);
+        let old = self.replace_store(Store::open_in_memory()?);
         let renamed = old
             .close()
             .map_err(|_| ApiError::internal("the database could not be closed"))
@@ -301,19 +301,19 @@ impl App {
             });
         if let Err(e) = renamed {
             // Nothing was replaced: the live file is reopened as it is.
-            self.store = App::open(live)?.store;
+            self.replace_store(App::open(live)?.store);
             return Err(e);
         }
         candidate.keep();
         match App::open(live) {
             Ok(app) => {
-                self.store = app.store;
+                self.replace_store(app.store);
                 Ok(())
             }
             Err(e) => {
                 tracing::error!(code = ?e.code, "reopen after restore failed; putting the pre-restore copy back");
                 fs::copy(pre_restore, live).map_err(io_internal)?;
-                self.store = App::open(live)?.store;
+                self.replace_store(App::open(live)?.store);
                 Err(ApiError::internal(
                     "the restored database could not be opened",
                 ))

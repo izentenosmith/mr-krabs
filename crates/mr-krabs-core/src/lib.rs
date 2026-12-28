@@ -103,8 +103,14 @@ impl App {
     /// Fixes the time, in milliseconds since 1970, that changes are stamped with and that the sync
     /// engine takes for now; `None` returns to the device's clock. For tests: stamps that can be
     /// repeated, and Macs whose clocks differ.
-    pub fn set_now_ms(&mut self, _now_ms: Option<u64>) {
-        // Declared for the acceptance tests; built with the engine.
+    pub fn set_now_ms(&mut self, now_ms: Option<u64>) {
+        self.store.set_now_ms(now_ms);
+    }
+
+    /// Puts `store` in the place of the open one, which it returns.
+    pub(crate) fn replace_store(&mut self, mut store: Store) -> Store {
+        store.continue_from(&self.store);
+        std::mem::replace(&mut self.store, store)
     }
 
     /// Today's civil date: the fixed one, else the device's local date (a household's day

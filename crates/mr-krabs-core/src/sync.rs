@@ -1,43 +1,222 @@
 //! The sync engine over an open [`App`] (docs/05). The contract is [`mrk_sync::SyncEngine`].
 
-use std::sync::{Arc, Mutex};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use mrk_sync::{Applied, Batch, PeerId, SyncEngine, SyncError};
+use mrk_domain::{Leg, validate_balanced};
+use mrk_money::Money;
+use mrk_store::Write;
+use mrk_sync::wire::{FORMAT, Payload, State};
+use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, SyncEngine, SyncError};
 
-use crate::App;
+use crate::support::{currency_code, stored_leg};
+use crate::{App, seed_catalogue};
 
 /// One Mac's side of a sync. Locks the app for one call at a time, never while waiting.
 pub struct SyncHandle {
     app: Arc<Mutex<App>>,
+    position: Arc<AtomicU64>,
+    max_rows: usize,
 }
 
 impl SyncHandle {
     pub fn new(app: Arc<Mutex<App>>) -> Self {
-        Self { app }
+        Self::with_batch_rows(app, MAX_BATCH_ROWS)
     }
 
     /// Like [`SyncHandle::new`], with at most `rows` rows in a batch besides the household,
     /// members, accounts and categories, so that a test cuts a small ledger into many batches.
     /// One entry always fits. It only lowers the cap: more than [`mrk_sync::MAX_BATCH_ROWS`]
     /// counts as that many.
-    pub fn with_batch_rows(app: Arc<Mutex<App>>, _rows: usize) -> Self {
-        Self { app }
+    pub fn with_batch_rows(app: Arc<Mutex<App>>, rows: usize) -> Self {
+        let position = app
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .store
+            .position_counter();
+        Self {
+            app,
+            position,
+            max_rows: rows,
+        }
+    }
+
+    /// Runs `f` in one transaction, once `peer` is known to be paired. A panic in `f` rolls it back
+    /// and leaves the app usable.
+    fn call<T>(
+        &self,
+        peer: &PeerId,
+        f: impl FnOnce(&App, &Write<'_>) -> Result<T, SyncError>,
+    ) -> Result<T, SyncError> {
+        let app = self.app.lock().map_err(|_| SyncError::Storage)?;
+        let run = || {
+            app.store.write(|w| {
+                if !app.store.is_paired(peer.as_str())? {
+                    return Err(SyncError::UnknownPeer);
+                }
+                f(&app, w)
+            })
+        };
+        catch_unwind(AssertUnwindSafe(run)).unwrap_or(Err(SyncError::Storage))
     }
 }
 
-/// Declared for the acceptance tests; nothing is built yet.
 impl SyncEngine for SyncHandle {
-    fn hello(&self, _peer: &PeerId) -> Result<Vec<u8>, SyncError> {
-        let _app = self.app.lock().map_err(|_| SyncError::Storage)?;
-        Err(SyncError::Storage)
+    fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError> {
+        self.call(peer, |app, _| app.sync_state()?.encode())
     }
-    fn next_batch(&self, _peer: &PeerId, _peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
-        Err(SyncError::Storage)
+
+    fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
+        self.call(peer, |app, _| {
+            let theirs = State::decode(peer_state, app.store.schema_version()?)?;
+            let mine = app.store.household()?.map(|h| h.id);
+            if let (Some(mine), Some(theirs)) = (&mine, &theirs.household)
+                && mine != theirs
+            {
+                return Err(SyncError::OtherHousehold);
+            }
+            if app.store.has_lost_changes(&theirs.position)? {
+                return Err(SyncError::IdentityReset);
+            }
+            let Some(household) = mine else {
+                return Ok(None);
+            };
+            app.store
+                .next_batch(peer.as_str(), &household, theirs.position, self.max_rows)
+        })
     }
-    fn apply(&self, _peer: &PeerId, _batch: &[u8]) -> Result<Applied, SyncError> {
-        Err(SyncError::Storage)
+
+    fn apply(&self, peer: &PeerId, batch: &[u8]) -> Result<Applied, SyncError> {
+        self.call(peer, |app, w| {
+            let payload = Payload::decode(batch, app.store.schema_version()?)?;
+            let mine = app.store.household()?;
+            if mine.as_ref().is_some_and(|h| h.id != payload.household) {
+                return Err(SyncError::OtherHousehold);
+            }
+            let mut changed = 0;
+            // A batch made for a Mac that holds more than this one would leave a gap.
+            if app.store.held()?.covers(&payload.from) {
+                let merged = w.merge(&payload)?;
+                for entry in &merged.entries {
+                    app.check_entry(entry)?;
+                }
+                if mine.is_none() {
+                    app.seed_joined(w)?;
+                }
+                changed = merged.changed;
+            }
+            Ok(Applied {
+                receipt: app.sync_state()?.encode()?,
+                changed,
+                conflicts: 0,
+            })
+        })
     }
+
     fn position(&self) -> u64 {
-        0
+        self.position.load(Ordering::SeqCst)
+    }
+}
+
+impl App {
+    fn sync_state(&self) -> Result<State, SyncError> {
+        Ok(State {
+            format: FORMAT,
+            schema: self.store.schema_version()?,
+            household: self.store.household()?.map(|h| h.id),
+            position: self.store.held()?,
+        })
+    }
+
+    /// The defaults this version has and the first batch didn't bring.
+    fn seed_joined(&self, w: &Write<'_>) -> Result<(), SyncError> {
+        let household = self.store.household()?.ok_or(SyncError::Malformed)?;
+        let (categories, accounts) = seed_catalogue(&household).map_err(malformed)?;
+        w.seed_defaults(&categories, &accounts)?;
+        Ok(())
+    }
+
+    /// A live entry that came from another Mac adds up to zero, and its shares to what it spent.
+    fn check_entry(&self, id: &str) -> Result<(), SyncError> {
+        let entry = self.store.entry(id)?.ok_or(SyncError::Malformed)?;
+        if entry.deleted {
+            return Ok(());
+        }
+        let mut postings = Vec::new();
+        for row in self.store.entry_postings(id)? {
+            if !row.deleted {
+                postings.push(stored_leg(&row).map_err(malformed)?.posting);
+            }
+        }
+        validate_balanced(&postings).map_err(malformed)?;
+
+        let shares = self.store.shares_of_entry(id)?;
+        let Some(first) = shares.first() else {
+            return Ok(());
+        };
+        let currency = currency_code(&first.currency_code).map_err(malformed)?;
+        let mut shared = Money::zero(currency);
+        for s in &shares {
+            let part = Money::new(
+                s.amount_minor,
+                currency_code(&s.currency_code).map_err(malformed)?,
+            );
+            shared = shared.checked_add(part).map_err(malformed)?;
+        }
+        let mut spent = Money::zero(currency);
+        for p in postings
+            .iter()
+            .filter(|p| matches!(p.leg, Leg::Category(_)))
+        {
+            spent = spent.checked_add(p.amount).map_err(malformed)?;
+        }
+        if shared == spent {
+            Ok(())
+        } else {
+            Err(SyncError::Malformed)
+        }
+    }
+}
+
+/// What came breaks one of the app's rules.
+fn malformed<E>(_: E) -> SyncError {
+    SyncError::Malformed
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn a_panic_inside_a_call_is_storage_and_the_app_still_works() {
+        let app = App::open_in_memory().unwrap();
+        app.store
+            .connection()
+            .execute_batch(
+                "INSERT INTO device (id, name, is_local, paired_at) \
+                 VALUES ('peer', 'otro Mac', 0, '2026-11-01T00:00:00Z')",
+            )
+            .unwrap();
+        let engine = SyncHandle::new(Arc::new(Mutex::new(app)));
+        let peer = PeerId::from_device_id("peer");
+        let out: Result<(), SyncError> = engine.call(&peer, |app, _| {
+            app.store
+                .connection()
+                .execute_batch("UPDATE device SET name = 'x'")
+                .unwrap();
+            panic!("on purpose")
+        });
+        assert_eq!(out, Err(SyncError::Storage));
+        let name: String = engine
+            .call(&peer, |app, _| {
+                let read = "SELECT name FROM device WHERE id = 'peer'";
+                let name = app.store.connection().query_row(read, [], |r| r.get(0));
+                Ok(name.unwrap())
+            })
+            .unwrap();
+        assert_eq!(name, "otro Mac");
     }
 }
