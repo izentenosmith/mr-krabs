@@ -593,6 +593,10 @@ other one's, so its label says whose it is: "Cuenta de {nombre}". *(approved, M7
 - **The dialog of a shared expense:** a `text-sm text-muted-foreground` line at the top says what can be changed here. Fecha, Descripción,
   Nota and Categoría are the usual fields (DEC-706 Q8). Cuenta, Monto and Partes are plain text, not disabled fields. There is no type
   group, Compartir or "Eliminar": none of them could be saved.
+- **Only the friends' part hidden** *(approved, M7/DEC-722)*: the partner shared an expense with a friend and paid from an account this Mac
+  has, but their "Por cobrar" isn't here. The dialog is the same, with the same four fields; Cuenta shows the account's name, and the line at
+  the top is "Lo que deben los amigos de este gasto se lleva en el Mac de {nombre}. Aquí puedes cambiar la fecha, la descripción, la nota y la
+  categoría; lo demás se cambia en el Mac de {nombre}." Its row in Transacciones doesn't change.
 - **The read-only summary** (a purchase in cuotas, a reimbursement): no "Eliminar", and a line that says where it can be deleted. **A payment between
   members** can be deleted from any Mac that sees one of its accounts (DEC-712): it keeps "Eliminar" and says it moves both balances.
   A deleted one is recorded again, never restored, so its toast has no "Deshacer".

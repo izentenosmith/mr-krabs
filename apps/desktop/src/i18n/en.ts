@@ -520,6 +520,8 @@ export const en: Messages<typeof esCL> = {
       hint: "Only {{name}} sees which one it is.",
       detailsOnly:
         "{{name}} paid from an account you don't see. Here you can change the date, description, note and category; the rest is changed on {{name}}'s Mac.",
+      friendsPart:
+        "What friends owe for this expense is kept on {{name}}'s Mac. Here you can change the date, description, note and category; the rest is changed on {{name}}'s Mac.",
       elsewhere: "It uses an account of {{name}}'s that you don't see. It can only be deleted on {{name}}'s Mac.",
       payment: "To change this payment, delete it and record it again. Deleting it changes {{name}}'s balance too.",
       notSaved: "Not saved: only {{name}} can change the amount, account or split now, on their Mac.",

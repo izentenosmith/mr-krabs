@@ -525,6 +525,8 @@ export const esCL = {
       hint: "Solo {{name}} ve cuál es.",
       detailsOnly:
         "{{name}} pagó con una cuenta que no ves. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de {{name}}.",
+      friendsPart:
+        "Lo que deben los amigos de este gasto se lleva en el Mac de {{name}}. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de {{name}}.",
       elsewhere: "Usa una cuenta de {{name}} que no ves. Solo se puede eliminar en el Mac de {{name}}.",
       payment: "Para cambiar este pago, elimínalo y regístralo de nuevo. Eliminarlo cambia también el saldo de {{name}}.",
       notSaved: "No se guardó: ahora solo {{name}} puede cambiar el monto, la cuenta o el reparto, en su Mac.",

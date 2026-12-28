@@ -102,7 +102,7 @@ export function DetailsForm({
   return (
     <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
       <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
-        {owner && detail.isAccountHidden && <p className="text-muted-foreground text-sm">{t("tx.hidden.detailsOnly", { name: owner })}</p>}
+        {owner && <p className="text-muted-foreground text-sm">{t(detail.isAccountHidden ? "tx.hidden.detailsOnly" : "tx.hidden.friendsPart", { name: owner })}</p>}
         <Fixed label={t("tx.form.account")}>
           {detail.isAccountHidden ? <HiddenAccount name={owner} isTabStop /> : (accountName ?? "—")}
         </Fixed>

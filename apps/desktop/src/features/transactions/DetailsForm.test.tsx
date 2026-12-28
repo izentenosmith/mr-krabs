@@ -110,6 +110,11 @@ describe("an entry whose account is hidden", () => {
     const receivable = { ...open, isReceivableHidden: true };
     const { d, onEditDetails } = renderDialog({ initial: receivable, onDelete: vi.fn() });
     expect(d.getByText("Corriente Prueba")).toBeInTheDocument();
+    expect(
+      d.getByText(
+        "Lo que deben los amigos de este gasto se lleva en el Mac de Pareja Prueba. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de Pareja Prueba.",
+      ),
+    ).toBeInTheDocument();
     expect(d.queryByText(/pagó con una cuenta/)).toBeNull();
     expect(d.queryByRole("textbox", { name: "Monto" })).toBeNull();
     expect(d.queryByRole("button", { name: "Eliminar" })).toBeNull();
