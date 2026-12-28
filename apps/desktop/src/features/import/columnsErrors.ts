@@ -24,6 +24,8 @@ const WIRE: Record<string, FieldName> = {
   "mapping.installmentColumn": "installment",
   "mapping.balanceColumn": "balance",
 };
+/** What the review needs that another window may have deleted. */
+const GONE: Record<string, string> = { profile: "import.formats.gone", replacesBatchId: "import.gone" };
 export type Errors = Partial<Record<FieldName, string>>;
 
 /** What this page says where the app's own field copy talks about something else. */
@@ -43,9 +45,19 @@ export function readRefusal(error: ApiError): { errors: Errors; form?: string } 
   for (const [path, key] of Object.entries(error.fields ?? {})) {
     const field = WIRE[path];
     if (field && key) errors[field] = ownCopy(field, key.replace("errors.field.", "")) ?? key;
-    else form = path === "profile" ? "import.formats.gone" : answerCopyKey(error);
+    else form = GONE[path] && key === "errors.field.notFound" ? GONE[path] : path === "profile" ? "errors.code.VALIDATION" : answerCopyKey(error);
   }
   return Object.keys(errors).length > 0 || form ? { errors, form } : { errors, form: refusalKey(error) };
+}
+
+/** The errors left after a change: a repeated column and an unreadable date can be put right from another field. */
+export function errorsAfter(errors: Errors, patch: Partial<ColumnsForm>): Errors {
+  const isColumn = COLUMN_FIELDS.some((field) => field in patch);
+  return Object.fromEntries(
+    Object.entries(errors).filter(
+      ([field, key]) => !(field in patch) && !(isColumn && key === "import.columns.usedTwice") && !("dateFormat" in patch && field === "date"),
+    ),
+  );
 }
 
 /** The page's own required fields; amounts, dates and names are checked by Rust. */

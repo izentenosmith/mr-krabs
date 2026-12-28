@@ -111,7 +111,10 @@ export function mappingOf(f: ColumnsForm, format: ColumnMappingDraft["format"]):
 export function isChanged(f: ColumnsForm, saved: ImportProfileDto): boolean {
   if (!saved.mapping) return false;
   const own = fieldsOf(saved.mapping);
-  return (Object.keys(own) as (keyof typeof own)[]).some((key) => own[key] !== f[key]);
+  const used: readonly string[] = usedFields(f);
+  const isUsed = (key: string) => (key === "charges" ? f.amounts === "one" : used.includes(key) || !(COLUMN_FIELDS as readonly string[]).includes(key));
+  const now = { ...f, headerRow: isLine(f.headerRow) ? String(Number(f.headerRow)) : f.headerRow };
+  return (Object.keys(own) as (keyof typeof own)[]).some((key) => isUsed(key) && own[key] !== now[key]);
 }
 
 /** The format the file is read with: saved as it is, updated, or a new one. */

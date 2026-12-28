@@ -26,7 +26,8 @@ export function ReviewPage({ batchId }: { batchId: string }) {
   const review = useQuery(importQuery(batchId));
   const batch = review.data;
   // Discarded, committed or undone, here or in another window.
-  const isGone = batch ? batch.status !== "staged" : review.isError && ApiError.from(review.error).code === "NOT_FOUND";
+  // The last copy stays after a refused refetch.
+  const isGone = (batch && batch.status !== "staged") || (review.isError && ApiError.from(review.error).code === "NOT_FOUND");
   useEffect(() => {
     if (!isGone) return;
     toast.error(t("import.gone"), { id: `import-gone-${batchId}` });

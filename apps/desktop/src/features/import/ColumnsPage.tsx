@@ -13,7 +13,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { fieldMessage } from "@/lib/api-errors";
 
 import { AccountField, useFileAccounts } from "./AccountField";
-import { type Errors, type FieldName, missingIn, readRefusal } from "./columnsErrors";
+import { errorsAfter, type Errors, type FieldName, missingIn, readRefusal } from "./columnsErrors";
 import {
   choiceOf, COLUMN_FIELDS, draftOf, fieldsOf, isChanged, letterOf, mappingOf, type ColumnField, type ColumnsForm, usedFields,
 } from "./columnsForm";
@@ -29,8 +29,9 @@ import { usePreview } from "./usePreview";
 export function ColumnsPage() {
   const { matching } = useRunningImport();
   const navigate = useNavigate();
-  // As it was when the page opened: it is forgotten above once the user leaves.
-  const [own] = useState(matching);
+  // As it was when the page opened: it is forgotten above once the user leaves. While its import runs,
+  // Importar is where they wait for it, and it opens this page again if Rust refuses.
+  const [own] = useState(matching?.wasLeft ? null : matching);
   useEffect(() => {
     if (!own) void navigate({ to: "/import", replace: true });
   }, [own, navigate]);
@@ -80,17 +81,19 @@ function MatchColumns({ matching }: { matching: Matching }) {
     setForm((f) => ({ ...f, ...patch }));
     setRefused(({ errors, form: whole }) => ({
       form: whole,
-      errors: Object.fromEntries(Object.entries(errors).filter(([field]) => !(field in patch))),
+      errors: errorsAfter(errors, patch),
     }));
   };
 
-  // The file read another way may have fewer columns: a choice that is gone is asked again.
+  // The file read another way may have fewer columns: a choice that is gone is asked again, once the
+  // preview is of these fields (the first one is of Rust's suggestion, not of the saved format).
   useEffect(() => {
+    if (!live.isCurrent) return;
     setForm((f) => {
       const gone = COLUMN_FIELDS.filter((field) => f[field] !== null && f[field] >= columns.length);
       return gone.length === 0 ? f : { ...f, ...Object.fromEntries(gone.map((field) => [field, null])) };
     });
-  }, [columns]);
+  }, [columns, live.isCurrent]);
 
   const page = useRef<HTMLFormElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
@@ -166,7 +169,7 @@ function MatchColumns({ matching }: { matching: Matching }) {
   const pickFormat = (id: string) => {
     const next = profiles.find((p) => p.id === id);
     const fields = next?.mapping ?? found.mapping;
-    set({ formatId: id, saveAs: "update", ...(fields && fieldsOf(fields)) });
+    set({ formatId: id, saveAs: "update", ...(fields && fieldsOf(fields)), ...(next && !replaces && { accountId: next.lastAccountId ?? "" }) });
   };
 
   const noAccountId = useId();
@@ -206,7 +209,7 @@ function MatchColumns({ matching }: { matching: Matching }) {
         <>
           <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
             <Section title={t("import.columns.howToRead")}>
-              {(profiles.length > 1 || replaces) && (
+              {(profiles.length > 1 || replaces || refused.form === "import.formats.gone") && (
                 <Field label={t("import.columns.format")}>
                   <select value={form.formatId} onChange={(e) => pickFormat(e.target.value)} className={controlClass}>
                     {profiles.map((p) => (
@@ -218,12 +221,14 @@ function MatchColumns({ matching }: { matching: Matching }) {
                   </select>
                 </Field>
               )}
-              {sheets.length > 1 && (
+              {(sheets.length > 1 || refused.errors.sheet) && (
                 <Field label={t("import.columns.sheet")} error={errorOf("sheet")}>
                   <select value={form.sheet ?? ""} onChange={(e) => set({ sheet: e.target.value, dateFormat: null })} className={controlClass}>
                     {!sheets.includes(form.sheet ?? "") && <option value="">{t("import.columns.chooseOne")}</option>}
                     {sheets.map((name) => (
-                      <option key={name}>{name}</option>
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
                     ))}
                   </select>
                 </Field>

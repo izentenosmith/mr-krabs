@@ -20,10 +20,8 @@ export function usePdfStep(isOnImport: boolean) {
   useEffect(() => {
     setStep((s) => (!s ? s : isOnImport ? { ...s, wasSeen: true } : s.wasSeen ? null : s));
   }, [isOnImport]);
-  const ask = ({ password, ...next }: PdfStep, isHere: boolean) => {
-    if (isHere) setStep({ ...next, password, wasSeen: true });
-    // Nothing keeps a password while the user is elsewhere: it is asked again.
-    else setStep(password ? { asks: "password", path: next.path, wasSeen: false } : { ...next, wasSeen: false });
-  };
+  /** Nothing keeps a password once the user went elsewhere: it is asked again. */
+  const ask = ({ password, ...next }: PdfStep, { isHere, keepsPassword }: { isHere: boolean; keepsPassword: boolean }) =>
+    setStep(password && !keepsPassword ? { asks: "password", path: next.path, wasSeen: isHere } : { ...next, password, wasSeen: isHere });
   return { step, ask, forget: useCallback(() => setStep(null), []) };
 }

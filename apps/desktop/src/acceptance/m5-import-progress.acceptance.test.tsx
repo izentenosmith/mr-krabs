@@ -205,6 +205,15 @@ describe("C10: leaving an import running", () => {
     expect(api.import.detect).toHaveBeenCalledTimes(1);
   });
 
+  it("ended elsewhere with a step missing, Abrir opens it", async () => {
+    const { late } = await reading();
+    go("Categorías");
+    await title("Categorías");
+    await act(async () => late.resolve(detected()));
+    fireEvent.click(await button("Abrir"));
+    await title("Asociar columnas");
+  });
+
   it("ended elsewhere refused, says why in a toast", async () => {
     const { at, late } = await reading();
     go("Categorías");
@@ -275,6 +284,8 @@ it("C12: while an import runs, what would start or change another is out of reac
   const discard = await screen.findByRole("menuitem", { name: "Descartar…" });
   expect(discard).toHaveAttribute("aria-disabled", "true");
   expect(discard).toHaveAccessibleDescription(expect.stringContaining("Leyendo el archivo…") as unknown as string);
+  fireEvent.click(discard);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fireEvent.keyDown(discard, { key: "Escape" });
   await bar("Leyendo el archivo…");
   await say({ step: "matching", done: 1, total: 2 });

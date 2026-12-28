@@ -6,23 +6,27 @@ import { controlClass, Field } from "@/components/form/Field";
 import { groupAccounts } from "@/features/accounts/groups";
 import { accountsListQuery } from "@/features/accounts/queries";
 
+import { QueryNote } from "./QueryNote";
+
 /** The accounts a file can be of, and the chosen one while it is still live. */
 export function useFileAccounts(accountId: string) {
   const accounts = useQuery(accountsListQuery("combined"));
   // "Por cobrar" keeps itself; no file is of it.
   const offered = useMemo(() => accounts.data?.filter((a) => a.account.systemRole === null) ?? [], [accounts.data]);
   return {
+    query: accounts,
     offered,
     account: offered.find((a) => a.account.id === accountId)?.account,
-    hasNone: accounts.data !== undefined && offered.length === 0,
+    /** Loading, failed or none at all. */
+    hasNone: offered.length === 0,
   };
 }
 
 export type FileAccounts = ReturnType<typeof useFileAccounts>;
 
-/** "Cuenta" of Asociar columnas and of a PDF; `noneId` names the reason when there is none to choose. */
+/** "Cuenta" of Asociar columnas and of a PDF; `noneId` names why there is none to choose. */
 export function AccountField({
-  accounts: { offered, account, hasNone },
+  accounts: { query, offered, account, hasNone },
   noneId,
   error,
   onChange,
@@ -49,7 +53,8 @@ export function AccountField({
           ))}
         </select>
       </Field>
-      {hasNone && (
+      <QueryNote query={query} id={noneId} />
+      {query.data && hasNone && (
         <p id={noneId} className="text-muted-foreground text-xs">
           {t("import.columns.noAccounts")}
         </p>

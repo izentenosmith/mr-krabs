@@ -210,13 +210,15 @@ describe("C30: a locked PDF", () => {
     const said = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level));
     lock(detectedPdf());
     const app = await openImport();
+    // An error's message and an object's fields too, which a plain conversion to text loses.
+    const all = (value: unknown) => JSON.stringify(value, (_, v: unknown) => (v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v));
     const nowhere = () => {
       const stored = [localStorage, sessionStorage].map((s) => JSON.stringify({ ...s })).join();
-      const cached = JSON.stringify([
+      const cached = all([
         app.qc.getQueryCache().getAll().map((q) => [q.queryKey, q.state]),
         app.qc.getMutationCache().getAll().map((m) => m.state),
       ]);
-      const logged = said.flatMap((spy) => spy.mock.calls.flat().map(String)).join();
+      const logged = said.flatMap((spy) => spy.mock.calls.flat().map((x) => (typeof x === "object" ? all(x) : String(x)))).join();
       for (const place of [app.href(), stored, cached, logged, document.body.innerHTML]) expect(place).not.toContain(SECRET);
     };
     await chooseFile();
@@ -330,6 +332,7 @@ describe("C31: a PDF's own words", () => {
     const app = await openImport();
     await chooseFile();
     expect(await screen.findByRole("alert")).toHaveTextContent(es);
+    for (const secret of [SECRET, PDF_PATH, "raw"]) expect(document.body.innerHTML).not.toContain(secret);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await focused(() => screen.getByRole("button", { name: "Elegir archivo" }));
     expect(app.at()).toBe("/import");

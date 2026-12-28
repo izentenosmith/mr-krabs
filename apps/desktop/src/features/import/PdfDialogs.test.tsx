@@ -95,7 +95,7 @@ it("a file locked with another password while its account was chosen asks for it
 
 it("a kept format that is gone says so, and the account can be sent again", async () => {
   api.import.detect.mockResolvedValue(detectedPdf({ profiles: [profile("p-pdf", "Cartola PDF", { mapping: null })] }));
-  api.import.stage.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { profile: "errors.field.notFound" }));
+  api.import.stage.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x", { profile: "errors.field.notFound" }));
   await openImport();
   await chooseFile();
   await screen.findByText("Ese formato ya no existe.");
@@ -143,4 +143,31 @@ it("with no account to choose, says why it can't be prepared", async () => {
   expect(submit).toHaveAccessibleDescription("Crea una cuenta para importar.");
   fireEvent.submit(submit.closest("form")!); // Enter doesn't go through the button
   expect(screen.queryByText("Elige una cuenta.")).not.toBeInTheDocument();
+});
+
+it("an account that is gone is asked again, and the file is kept", async () => {
+  api.import.stage.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x", { accountId: "errors.field.notFound" }));
+  await openImport();
+  await chooseFile();
+  await chooseAccount();
+  await press("Preparar revisión");
+  expect(await screen.findByText("Ya no existe; elige otra opción")).toBeInTheDocument();
+  await press("Preparar revisión");
+  await title("Revisar importación");
+});
+
+it("the password is forgotten by whoever leaves, even if they are back before Rust answers", async () => {
+  const late = deferred<ImportDetectDto>();
+  api.import.detect.mockRejectedValueOnce(refusal("passwordNeeded")).mockReturnValueOnce(late.promise);
+  await openImport();
+  await chooseFile();
+  await typePassword();
+  await press("Abrir archivo");
+  await screen.findByRole("progressbar");
+  go("Categorías");
+  await title("Categorías");
+  go("Importar");
+  await title("Importar");
+  await act(async () => late.resolve(detectedPdf()));
+  expect(await password()).toHaveValue("");
 });

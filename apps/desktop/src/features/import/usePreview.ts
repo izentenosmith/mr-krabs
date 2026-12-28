@@ -44,5 +44,5 @@ export function usePreview(path: string, mapping: ColumnMappingDraft | null, acc
     setFailure(null);
     setAttempt((n) => n + 1);
   }, []);
-  return { preview: shown.preview, isBusy: !isShown && isAskable && !error, error, retry };
+  return { preview: shown.preview, isCurrent: isShown, isBusy: !isShown && isAskable && !error, error, retry };
 }

@@ -136,7 +136,7 @@ describe("C33: undoing", () => {
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await focused(() => screen.getByRole("button", { name: "Deshacer la importación de tres.csv" }));
     expect(api.account.list.mock.calls.length).toBeGreaterThan(accounts);
-    expect(refreshed).toHaveBeenCalled();
+    expect(refreshed).toHaveBeenCalledWith(); // no filter: transactions, budgets and the rest too
     expect(screen.queryByRole("button", { name: "Deshacer" })).not.toBeInTheDocument();
   });
 

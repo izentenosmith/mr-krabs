@@ -82,6 +82,12 @@ describe("Asociar columnas for an open review", () => {
     expect(screen.getByRole("textbox", { name: "Nombre" })).toBeInTheDocument();
   });
 
+  it("another format leaves the review's account as it was", async () => {
+    await openFor({ ...open, accountId: "a-usd" });
+    fireEvent.change(formatSelect(), { target: { value: "p-1" } });
+    expect(screen.getByRole("combobox", { name: "Cuenta" })).toHaveValue("a-usd");
+  });
+
   it("Cancelar goes back to the review, sending nothing", async () => {
     const at = await openFor(open);
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));

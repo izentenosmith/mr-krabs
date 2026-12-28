@@ -15,7 +15,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { notAvailableToast } from "@/components/report/notAvailableToast";
-import { isNotImplemented } from "@/lib/api-errors";
+import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
@@ -63,8 +63,8 @@ interface RunningImport {
   progress: ImportProgressDto | null;
   /** Why the last file chosen on Importar was refused. */
   refusal: ApiError | null;
-  /** `wasOpened`: Asociar columnas already shows it, so Importar doesn't open it again. */
-  matching: (Matching & { wasOpened?: boolean }) | null;
+  /** `wasOpened`: Asociar columnas already shows it, so Importar doesn't open it again. `wasLeft`: its import still runs. */
+  matching: (Matching & { wasOpened?: boolean; wasLeft?: boolean }) | null;
   /** What Importar asks of the PDF just read. */
   pdfStep: PdfStep | null;
   /** The review opened because its file was chosen again; `hasSheets`: it has others to read. */
@@ -121,13 +121,34 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 
   // Rust says where it is while one runs here, or until it says that none does.
   const isFollowing = run !== null || isWatching;
+  const running = useRef(false);
+  /** Where "Cancelar" is: Rust refuses it while it runs nothing yet, or nothing between two steps. */
+  const cancelling = useRef<"asking" | "accepted" | "refused" | null>(null);
+  const cancel = useCallback(() => {
+    if (cancelling.current === "asking") return;
+    cancelling.current = "asking";
+    api.import.cancel().then(
+      (isAccepted) => (cancelling.current = isAccepted ? "accepted" : "refused"),
+      (raw: unknown) => {
+        cancelling.current = null;
+        toast.error(t(answerCopyKey(raw) as "errors.code.INTERNAL"));
+      },
+    );
+  }, [t]);
   useEffect(() => {
     if (!isFollowing) return;
+    let others: ImportProgressDto | null = null;
     return api.import.onProgress((progress) => {
       setSaid(progress);
-      if (!progress) setWatching(false);
+      if (progress?.cancellable && running.current && cancelling.current === "refused") cancel();
+      if (!running.current && progress) others = progress;
+      if (progress) return;
+      setWatching(false);
+      // One started before a reload, or in another window: nobody else knows it ended.
+      if (others) void (others.step === "undoing" || others.step === "saving" ? qc.invalidateQueries() : refreshImports(qc));
+      others = null;
     });
-  }, [isFollowing]);
+  }, [isFollowing, cancel, qc]);
   const watch = useCallback(() => setWatching(true), []);
 
   useEffect(() => {
@@ -139,11 +160,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     };
   }, [run !== null]); // eslint-disable-line react-hooks/exhaustive-deps -- one wait for the whole import
 
-  const running = useRef(false);
   /** Runs one import; `null` when another already does. */
   const during = async <T,>(started: Run, work: () => Promise<T>) => {
     if (running.current) return null;
     running.current = true;
+    cancelling.current = null;
+    hasLeft.current = false;
     setSaid(null); // the last one's
     setRun(started);
     try {
@@ -155,9 +177,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  /** The user went elsewhere while this one ran, even if they came back. */
+  const hasLeft = useRef(false);
   // What a page showed is forgotten once the user leaves it.
   useEffect(() => {
-    setMatching((m) => (!m ? m : path === COLUMNS ? { ...m, wasOpened: true } : m.wasOpened && !running.current ? null : m));
+    setMatching((m) => (!m ? m : path === COLUMNS ? { ...m, wasOpened: true } : !m.wasOpened ? m : running.current ? { ...m, wasLeft: true } : null));
+    if (path !== IMPORT) hasLeft.current = true;
     setAlreadyOpen((o) => (!o ? o : path === `${IMPORT}/${o.batchId}` ? { ...o, wasSeen: true } : o.wasSeen ? null : o));
     if (path !== IMPORT) setRefusal(null);
   }, [path]);
@@ -178,7 +203,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     toast(t("import.stepMissing", { file }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
   const askPdf = (next: PdfStep) => {
     const isHere = at.current === IMPORT;
-    pdf.ask(next, isHere);
+    pdf.ask(next, { isHere, keepsPassword: !hasLeft.current });
     if (!isHere) sayStepMissing(fileNameOf(next.path));
   };
   const staged = (batch: ImportBatchDto) => {
@@ -212,14 +237,18 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       staged(await api.import.stage(input));
     } catch (raw) {
       const refusal = ApiError.from(raw);
-      if (refusal.code !== "VALIDATION" && refusal.code !== "CURRENCY_MISMATCH") throw raw;
+      const isAsked = refusal.code === "VALIDATION" || refusal.code === "CURRENCY_MISMATCH";
+      const isGone = refusal.code === "NOT_FOUND" && (refusal.fields?.accountId ?? refusal.fields?.profile) !== undefined;
+      if (!isAsked && !isGone) throw raw;
       ask(refusal);
     }
   };
 
   const readFile = (path: string, password?: string) =>
-    attempt({ kind: "read" }, path, async () => {
+    attempt({ kind: "read", fileName: fileNameOf(path) }, path, async () => {
       const found = await api.import.detect({ path, password });
+      // Rust can't remember it for the step that follows.
+      if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "between two steps");
       const [profile, ...others] = found.profiles;
       const isPdf = found.format === "pdf";
       if (found.openBatchId) {
@@ -230,7 +259,6 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       if (found.kind === "workbook") return notAvailableToast(t); // until U4
       const accountId = profile?.lastAccountId;
       if (!accountId || others.length > 0) return isPdf ? askPdf({ asks: "account", path, password }) : askStep({ path, found });
-      setRun({ kind: "read", fileName: found.fileName });
       const saved: ImportProfileChoice = { type: "saved", id: profile.id };
       // When its account or its format no longer fits, the user sees which field, filled in.
       if (isPdf) return stageOrAsk({ path, password, accountId, profile: saved }, (refusal) => askPdf({ asks: "account", path, password, accountId, refusal }));
@@ -259,7 +287,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       if (isCancelled) return;
       if (at.current !== IMPORT) toast.error(t(refusalKey(error)));
       else if (error.code === "IMPORT_PARSE") setRefusal(error);
-      else setMatching({ ...from, form, refusal: error, wasOpened: false }); // …unless they came back to wait for it
+      else setMatching({ ...from, form, refusal: error, wasOpened: false, wasLeft: false }); // …unless they came back to wait for it
     }
   };
 
@@ -306,7 +334,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       void navigate({ to: COLUMNS });
     },
     refuse: setRefusal,
-    cancel: () => void api.import.cancel().catch(() => {}), // the import's own call says how it ends
+    cancel,
     openUndo: (batch, handlers = {}) => setUndoing({ batch, opener: document.activeElement, handlers }),
   };
 

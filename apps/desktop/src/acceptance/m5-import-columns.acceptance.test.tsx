@@ -126,10 +126,12 @@ describe("C21: the preview", () => {
       const row = within(region).getByText(cells[line === 8 ? 1 : 0]!).closest("tr")!;
       expect(row.cells[0]).toHaveTextContent(new RegExp(`^${line}(?!\\d)`));
       if (line === 8) expect(row).toHaveTextContent(OWN_COPY.titles);
+      else expect(row).not.toHaveTextContent(OWN_COPY.titles);
     }
     const under = (column: string) =>
       within(region).getAllByText(column).map((el) => el.closest("td, th")).find((cell) => cell?.closest("tr")?.textContent?.startsWith("8"))!;
     expect(under("Detalle")).toHaveTextContent("Descripción");
+    expect(under("Saldo")).toHaveTextContent(/^Saldo\s*Saldo$/);
     expect(under("Cargo")).toHaveTextContent(/^Cargo$/);
     fillRequired();
     pick(select("Categoría"), "Rubro");

@@ -15,7 +15,7 @@ export function open(path = "/import") {
   const history = createMemoryHistory({ initialEntries: [path] });
   const qc = testQueryClient();
   const view = renderApp(path, qc, history);
-  return { ...view, qc, at: () => history.location.pathname, href: () => history.location.href };
+  return { ...view, qc, at: () => history.location.pathname, href: () => history.location.href, back: () => act(() => history.back()) };
 }
 export async function openImport() {
   const app = open();

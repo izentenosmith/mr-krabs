@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError, type AccountDto, type ImportProfileDto, type ImportProfileSaveInput } from "@mr-krabs/api-client";
@@ -10,6 +10,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { mappingsQuery } from "@/features/rules/queries";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 
+import { QueryNote } from "./QueryNote";
 import { Radios } from "./Radios";
 import { ScopeWarning } from "./ScopeWarning";
 
@@ -42,6 +43,9 @@ export function EditFormatDialog({
   const mappings = useQuery(mappingsQuery);
   const remembered = mappings.data?.filter((m) => m.profileId === format.id).length ?? 0;
   const isShared = format.scope === "device" && scope === "household";
+  // Sharing says what is shared: without knowing it, it can't be saved.
+  const isUnknown = isShared && mappings.data === undefined;
+  const unknownId = useId();
 
   const refuse = (key: string) => {
     setNameKey(key);
@@ -49,7 +53,7 @@ export function EditFormatDialog({
   };
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || isUnknown) return;
     setFailure(null);
     if (name.trim() === "") return refuse("errors.field.required");
     setBusy(true);
@@ -100,17 +104,19 @@ export function EditFormatDialog({
             />
             <ScopeWarning>
               {isShared &&
+                !isUnknown &&
                 (remembered > 0
                   ? t("import.formats.remembers", { count: remembered })
                   : account?.visibility === "private" && t("import.formats.privateAccount", { account: account.name }))}
             </ScopeWarning>
+            {isUnknown && <QueryNote query={mappings} id={unknownId} />}
           </div>
           <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />
           <DialogFooter>
             <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("import.cancel")}
             </LockedButton>
-            <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
+            <LockedButton type="submit" locked={busy || isUnknown} aria-describedby={isUnknown ? unknownId : undefined} aria-busy={busy || undefined}>
               {t("import.formats.save")}
             </LockedButton>
           </DialogFooter>
