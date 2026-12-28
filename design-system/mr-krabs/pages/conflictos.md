@@ -133,8 +133,9 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
   a pair, both names. Each is judged by itself, by what the sending rule (ADR-0012, ADR-0016) says of it now: a shared expense and a payment between members may be shown
   on both Macs; anything else only where every account it uses may be seen whole. This page adds no rule of its own to that. If one of them may not be shown, this Mac has no card, no
   count, no text and no amount of the conflict, **whichever version is in force**, and the losing version is never sent to it.
-- The conflict then stays on the other Mac, which chooses alone. **When no Mac could both show it and make both of its choices** *(proposed)*, nobody is asked and the
-  version in force stands: for example, each one moved the transaction to a private account of their own. So a card never sends the user to a Mac that has no card.
+- The conflict then stays on the other Mac, which chooses alone. **Each of its two choices must be possible on some Mac that lists it** *(proposed)*; if not, or if no Mac may
+  show all of it, nobody is asked and the version in force stands: for example, each one moved the transaction to a private account of their own. So a card never
+  sends the user to a Mac that has no card.
 - **An account the viewer can't see**, in an entry they may see (shared, or a payment between members), is never named: it reads as MASTER §5.5's hidden account, in both columns and in every card.
 - **A choice only the other Mac can make** (it would change the money of an entry whose account is hidden here, or bring one back: DEC-706
   Q8) has no button. In its place, the line "Solo {nombre} puede elegir esta, en su Mac." The other choice stays. Both Macs list such a
