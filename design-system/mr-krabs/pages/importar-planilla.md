@@ -96,9 +96,9 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   every movement of that label; a single movement's account is changed in the review (below).
 - "No importar" leaves the label out *(DEC-513)*.
 - **An unsure row** *(DEC-571)*: when the sheet doesn't make clear what a row is (docs/06 says when), its label starts with Tipo empty,
-  showing "Elige un tipo" (wording proposed, for U4 to confirm), and counts as a row without a target. The user picks Gasto, Ingreso or No importar before going on.
+  showing "Elige un tipo" *(DEC-572)*, and counts as a row without a target. The user picks Gasto, Ingreso or No importar before going on.
 - **Rows that add others up** *(DEC-571)* are left out. When there are any, a line under the list says how many: "Se dejaron fuera {n} filas
-  que solo suman otras." (`text-xs text-muted-foreground`; wording proposed, for U4 to confirm).
+  que solo suman otras.", or for one "Se dejó fuera {n} fila que solo suma otras." (`text-xs text-muted-foreground`) *(DEC-572)*.
 - Changing Tipo empties Va a when its choice no longer fits.
 - Because every label is matched here, the review's unknown-categories panel does not show for a workbook.
 
