@@ -38,6 +38,16 @@ export interface Matching {
   refusal?: ApiError;
 }
 
+/** What a PDF still lacks. Its path and its password live here only, as a file's path does above. */
+export interface PdfStep {
+  asks: "password" | "account";
+  path: string;
+  password?: string;
+  /** The one Rust refused. */
+  accountId?: string;
+  refusal?: ApiError;
+}
+
 /** Called when the undo dialog closes or its import is undone, for the page's focus. */
 export interface UndoHandlers {
   onCancel?: () => void;
@@ -63,11 +73,16 @@ interface RunningImport {
   refusal: ApiError | null;
   /** `wasOpened`: Asociar columnas already shows it, so Importar doesn't open it again. */
   matching: (Matching & { wasOpened?: boolean }) | null;
+  /** What Importar asks of the PDF just read. */
+  pdfStep: PdfStep | null;
   /** The review opened because its file was chosen again; `hasSheets`: it has others to read. */
   alreadyOpen: { batchId: string; hasSheets: boolean } | null;
   /** Asks whether an import is running, as a page that shows it does when it opens. */
   watch: () => void;
   read: (path: string) => Promise<void>;
+  openPdf: (step: PdfStep, password: string) => Promise<void>;
+  preparePdf: (step: PdfStep, accountId: string) => Promise<void>;
+  forgetPdf: () => void;
   /** Refuses with what the page shows; anything else it takes care of itself. */
   stage: (matching: Matching, input: Omit<ImportStageInput, "path">, form: ColumnsForm) => Promise<void>;
   /** Opens Asociar columnas for a file, new or of an open review (U2). */
@@ -88,6 +103,11 @@ export function useRunningImport() {
 const firstStep = (run: Run | null): ImportProgressDto | null =>
   run && { step: run.kind === "undo" ? "undoing" : "reading", done: 0, total: null, cancellable: run.kind !== "undo" };
 
+const fileNameOf = (path: string) => path.split("/").at(-1)!;
+const isPasswordAsked = ({ fields }: ApiError) =>
+  fields?.file === "errors.import.passwordNeeded" || fields?.file === "errors.import.passwordWrong";
+const isFieldRefused = ({ code }: ApiError) => code === "VALIDATION" || code === "CURRENCY_MISMATCH";
+
 /**
  * The one import that can run at a time, kept above the pages so leaving one never loses it: which
  * one this window started, the step left to finish it, and how it ended.
@@ -107,6 +127,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [refusal, setRefusal] = useState<ApiError | null>(null);
   const [matching, setMatching] = useState<RunningImport["matching"]>(null);
   const [alreadyOpen, setAlreadyOpen] = useState<(RunningImport["alreadyOpen"] & { wasSeen?: boolean }) | null>(null);
+  const [pdfStep, setPdfStep] = useState<(PdfStep & { wasSeen: boolean }) | null>(null);
   const [undoing, setUndoing] = useState<{ batch: ImportBatchDto; opener: Element | null; handlers: UndoHandlers } | null>(null);
 
   // Rust says where it is while one runs here, or until it says that none does.
@@ -149,6 +170,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setMatching((m) => (!m ? m : path === COLUMNS ? { ...m, wasOpened: true } : m.wasOpened && !running.current ? null : m));
     setAlreadyOpen((o) => (!o ? o : path === `${IMPORT}/${o.batchId}` ? { ...o, wasSeen: true } : o.wasSeen ? null : o));
+    setPdfStep((s) => (!s ? s : path === IMPORT ? { ...s, wasSeen: true } : s.wasSeen ? null : s));
     if (path !== IMPORT) setRefusal(null);
   }, [path]);
 
@@ -162,47 +184,77 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   /** A step the user has to take: Importar opens it, now or when they go back. */
   const askStep = (next: Matching) => {
     setMatching(next);
-    if (!isWaiting())
-      toast(t("import.stepMissing", { file: next.found.fileName }), {
-        action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) },
-      });
+    if (!isWaiting()) sayStepMissing(next.found.fileName);
+  };
+  const sayStepMissing = (file: string) =>
+    toast(t("import.stepMissing", { file }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
+  const askPdf = ({ password, ...next }: PdfStep) => {
+    if (at.current === IMPORT) return setPdfStep({ ...next, password, wasSeen: true });
+    // Nothing keeps a password while the user is elsewhere: it is asked again.
+    setPdfStep(password ? { asks: "password", path: next.path, wasSeen: false } : { ...next, wasSeen: false });
+    sayStepMissing(fileNameOf(next.path));
   };
   const staged = (batch: ImportBatchDto) => {
     setMatching(null);
+    setPdfStep(null);
     qc.setQueryData(importQuery(batch.id).queryKey, batch);
     void refreshImports(qc);
     showReview(batch);
   };
 
-  const read = async (chosen: string) => {
+  /** Runs what Importar started. It ends as a review, as a step for the user, or refused on the page. */
+  const attempt = async (started: Run, path: string, work: () => Promise<unknown>) => {
     setRefusal(null);
-    try {
-      await during({ kind: "read" }, async () => {
-        const found = await api.import.detect({ path: chosen });
-        const [profile, ...others] = found.profiles;
-        if (found.openBatchId) {
-          setAlreadyOpen({ batchId: found.openBatchId, hasSheets: found.sheets.length > 1 });
-          return showReview({ id: found.openBatchId, fileName: found.fileName });
-        }
-        if (found.kind === "workbook") return notAvailableToast(t); // until U4
-        if (!profile?.lastAccountId || others.length > 0) return askStep({ path: chosen, found });
-        setRun({ kind: "read", fileName: found.fileName });
-        try {
-          staged(await api.import.stage({ path: chosen, accountId: profile.lastAccountId, profile: { type: "saved", id: profile.id } }));
-        } catch (raw) {
-          const error = ApiError.from(raw);
-          // Its account or its format no longer fits: the user sees which field, filled in.
-          if (error.code !== "VALIDATION" && error.code !== "CURRENCY_MISMATCH") throw raw;
-          askStep({ path: chosen, found, refusal: error });
-        }
-      });
-    } catch (raw) {
-      const error = ApiError.from(raw);
-      if (error.code === "IMPORT_CANCELLED") toast(t("import.cancelled"));
-      else if (at.current === IMPORT) setRefusal(error);
-      else toast.error(t(refusalKey(error)));
-    }
+    await during(started, async () => {
+      try {
+        await work();
+      } catch (raw) {
+        const error = ApiError.from(raw);
+        if (isPasswordAsked(error)) return askPdf({ asks: "password", path, refusal: error });
+        setPdfStep(null);
+        if (error.code === "IMPORT_CANCELLED") toast(t("import.cancelled"));
+        else if (at.current === IMPORT) setRefusal(error);
+        else toast.error(t(refusalKey(error)));
+      }
+    });
   };
+
+  const readFile = (path: string, password?: string) =>
+    attempt({ kind: "read" }, path, async () => {
+      const found = await api.import.detect({ path, password });
+      const [profile, ...others] = found.profiles;
+      const isPdf = found.format === "pdf";
+      if (found.openBatchId) {
+        setPdfStep(null);
+        setAlreadyOpen({ batchId: found.openBatchId, hasSheets: found.sheets.length > 1 });
+        return showReview({ id: found.openBatchId, fileName: found.fileName });
+      }
+      if (found.kind === "workbook") return notAvailableToast(t); // until U4
+      const accountId = profile?.lastAccountId;
+      if (!accountId || others.length > 0) return isPdf ? askPdf({ asks: "account", path, password }) : askStep({ path, found });
+      setRun({ kind: "read", fileName: found.fileName });
+      try {
+        staged(await api.import.stage({ path, password, accountId, profile: { type: "saved", id: profile.id } }));
+      } catch (raw) {
+        const refusal = ApiError.from(raw);
+        if (!isFieldRefused(refusal)) throw raw;
+        // Its account or its format no longer fits: the user sees which field, filled in.
+        if (isPdf) askPdf({ asks: "account", path, password, accountId, refusal });
+        else askStep({ path, found, refusal });
+      }
+    });
+
+  const preparePdf: RunningImport["preparePdf"] = ({ path, password }, accountId) =>
+    attempt({ kind: "stage", fileName: fileNameOf(path) }, path, async () => {
+      try {
+        // Rust uses the format it already keeps for this layout, if any.
+        staged(await api.import.stage({ path, password, accountId, profile: { type: "built_in" } }));
+      } catch (raw) {
+        const refusal = ApiError.from(raw);
+        if (!isFieldRefused(refusal)) throw raw;
+        askPdf({ asks: "account", path, password, accountId, refusal });
+      }
+    });
 
   const stage: RunningImport["stage"] = async (from, input, form) => {
     try {
@@ -254,9 +306,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     progress: stable,
     refusal,
     matching,
+    pdfStep,
     alreadyOpen,
     watch,
-    read,
+    read: (path) => readFile(path),
+    openPdf: ({ path }, password) => readFile(path, password),
+    preparePdf,
+    forgetPdf: () => setPdfStep(null),
     stage,
     match: (next) => {
       setMatching(next);

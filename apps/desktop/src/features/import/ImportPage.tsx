@@ -20,6 +20,7 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { EditFormatDialog } from "./EditFormatDialog";
 import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
 import { FormatList, HistoryList, UnfinishedList } from "./lists";
+import { PdfDialogs } from "./PdfDialogs";
 import { ProgressBlock, StepAnnouncer } from "./ProgressBlock";
 import { importsQuery, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
@@ -72,7 +73,7 @@ export function ImportPage() {
     if (picking.current) return;
     picking.current = true;
     try {
-      const path = await api.dialog.openFile({ filters: [{ name: t("import.fileFilter"), extensions: ["csv", "txt", "xlsx", "xls"] }] });
+      const path = await api.dialog.openFile({ filters: [{ name: t("import.fileFilter"), extensions: ["csv", "txt", "xlsx", "xls", "pdf"] }] });
       if (path) void running.read(path);
     } catch (raw) {
       running.refuse(ApiError.from(raw));
@@ -170,6 +171,7 @@ export function ImportPage() {
           )}
         </>
       )}
+      <PdfDialogs onCancelled={focusChoose} />
       {dialog?.type === "discard" && (
         <ConfirmDialog
           title={t("import.discard.title")}

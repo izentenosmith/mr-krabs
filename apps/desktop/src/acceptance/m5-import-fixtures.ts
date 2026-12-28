@@ -94,6 +94,7 @@ export const previewOf = (m: ColumnMappingDraft, over: Partial<ImportPreviewDto>
   columns: COLUMNS,
   lines,
   rows: isWhole(m) ? rows : [],
+  checks: [],
   ...over,
 });
 
@@ -111,16 +112,15 @@ export const detected = (over: Partial<ImportDetectDto> = {}): ImportDetectDto =
 });
 
 export const PDF_PATH = `${FOLDER}/cartola-dic.pdf`;
-/** A PDF of a layout Rust reads: no columns to choose. The cast goes once P2's types are on `dev`. */
+/** A PDF of a layout Rust reads: no columns to choose. */
 export const detectedPdf = (over: Partial<ImportDetectDto> = {}) =>
-  ({
-    ...detected(),
+  detected({
     fileName: "cartola-dic.pdf",
     format: "pdf",
     mapping: null,
     preview: { columns: [], lines: [], rows, checks: [] },
     ...over,
-  }) as unknown as ImportDetectDto;
+  });
 
 export const profile = (id: string, name: string, over: Partial<ImportProfileDto> = {}): ImportProfileDto => ({
   id,
@@ -169,6 +169,7 @@ export const batch = (id: string, fileName: string, over: Partial<ImportBatchDto
   mergedCount: 0,
   skippedCount: 0,
   closing: null,
+  checks: [],
   warnings: [],
   ...over,
 });
@@ -259,7 +260,7 @@ export function resetImports(reject: (code: string) => Error) {
     return Promise.resolve(null);
   });
   api.import.detect.mockResolvedValue(detected());
-  api.import.preview.mockImplementation((input: ImportPreviewInput) => Promise.resolve(previewOf(input.mapping)));
+  api.import.preview.mockImplementation((input: ImportPreviewInput) => Promise.resolve(previewOf(input.mapping!)));
   api.import.stage.mockImplementation((input: ImportStageInput) => {
     const made = batch("b-new", "cartola-dic.csv", { accountId: input.accountId });
     db.batches = [made, ...db.batches.filter((b) => b.id !== input.replacesBatchId)];

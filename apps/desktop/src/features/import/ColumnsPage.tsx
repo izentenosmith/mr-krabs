@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode, type SubmitEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError, type AccountDto, type ImportProfileDto, type ShareScope } from "@mr-krabs/api-client";
 
@@ -10,11 +9,10 @@ import { FormError } from "@/components/form/FormError";
 import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { groupAccounts } from "@/features/accounts/groups";
-import { accountsListQuery } from "@/features/accounts/queries";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { fieldMessage } from "@/lib/api-errors";
 
+import { AccountField, useFileAccounts } from "./AccountField";
 import { type Errors, type FieldName, missingIn, readRefusal } from "./columnsErrors";
 import {
   choiceOf, COLUMN_FIELDS, draftOf, fieldsOf, isChanged, letterOf, mappingOf, type ColumnField, type ColumnsForm, usedFields,
@@ -62,11 +60,8 @@ function MatchColumns({ matching }: { matching: Matching }) {
   const [form, setForm] = useState(() => startOf(matching));
   const [refused, setRefused] = useState(() => (matching.refusal ? readRefusal(matching.refusal) : { errors: {} }));
   const [fileError, setFileError] = useState<ApiError | null>(null);
-  const accounts = useQuery(accountsListQuery("combined"));
-  // "Por cobrar" keeps itself; no file is of it.
-  const offered = useMemo(() => accounts.data?.filter((a) => a.account.systemRole === null) ?? [], [accounts.data]);
-  const account = offered.find((a) => a.account.id === form.accountId)?.account;
-  const hasNoAccounts = accounts.data !== undefined && offered.length === 0;
+  const accounts = useFileAccounts(form.accountId);
+  const { account, hasNone: hasNoAccounts } = accounts;
 
   const saved = profiles.find((p) => p.id === form.formatId);
   const hasChanged = !!saved && isChanged(form, saved);
@@ -277,25 +272,7 @@ function MatchColumns({ matching }: { matching: Matching }) {
               {columnSelect("category", t("import.columns.category"), true)}
               {columnSelect("installment", t("import.columns.installment"), true)}
               {columnSelect("balance", t("import.columns.balance"), true)}
-              <Field label={t("import.columns.account")} error={errorOf("accountId")}>
-                <select value={account?.id ?? ""} onChange={(e) => set({ accountId: e.target.value })} className={controlClass}>
-                  <option value="">{t("import.columns.chooseOne")}</option>
-                  {groupAccounts(offered).map((g) => (
-                    <optgroup key={g.id} label={t(`accounts.group.${g.id}`)}>
-                      {g.accounts.map((a) => (
-                        <option key={a.account.id} value={a.account.id}>
-                          {a.account.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </Field>
-              {hasNoAccounts && (
-                <p id={noAccountId} className="text-muted-foreground text-xs">
-                  {t("import.columns.noAccounts")}
-                </p>
-              )}
+              <AccountField accounts={accounts} noneId={noAccountId} error={errorOf("accountId")} onChange={(accountId) => set({ accountId })} />
             </Section>
             <PreviewPanel
               preview={live.preview}

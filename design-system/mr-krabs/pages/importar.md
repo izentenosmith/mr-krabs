@@ -147,7 +147,7 @@ A PDF over one of its own limits (docs/06) gives "not a list".
 
 - The page keeps it in memory until the review is ready, so it is asked once per file. It is never in a URL, in storage or in
   a log, and it is forgotten when the review is ready or the user leaves.
-- Where the field goes isn't decided: U1 proposes it.
+- It is asked in a dialog ("The two dialogs of a PDF").
 
 ## Progress and cancelling
 
@@ -217,10 +217,10 @@ when needed: first its password, then its account.
   pesos: "Este PDF está en pesos. Elige una cuenta en pesos." under the field, which keeps the choice. A known account that is
   refused opens this dialog too, with the reason under the field.
 - **While Rust answers,** the dialog is locked (R4). If the progress block shows, the dialog gives it its place, so the import can be cancelled there; it
-  comes back only if Rust asks for something again. *(proposed)*
+  comes back only if Rust asks for something again. *(DEC-554.)*
 - **"Cancelar" or Esc** leaves Importar as it was, with focus on "Elegir archivo", and forgets the file and its password.
 - **If the user leaves while the file is being read,** the import goes on with its password and nothing else keeps it. If it still needs something, that is the
-  step Importar opens when they go back ("It ends while the user is elsewhere"), and a locked file asks for its password again. *(proposed)*
+  step Importar opens when they go back ("It ends while the user is elsewhere"), and a locked file asks for its password again. *(DEC-554.)*
 
 | Where | es-CL | en |
 |---|---|---|
