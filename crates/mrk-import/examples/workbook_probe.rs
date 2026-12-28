@@ -72,6 +72,7 @@ fn tell(workbook: &Workbook) {
     );
     println!("numbers outside the table: {}", counts.numbers_outside);
     println!("rows without a total: {}", counts.without_total);
+    println!("rows called total, not read: {}", counts.sums);
     println!(
         "totals: {} of {} match",
         matching.count(),

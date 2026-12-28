@@ -79,6 +79,8 @@ pub struct WorkbookCounts {
     pub without_name: u32,
     /// Named lines without a total, in every month.
     pub without_total: u32,
+    /// Lines called "Total" or "Totales", which add others up and are not read.
+    pub sums: u32,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -233,6 +235,7 @@ impl Reading {
             headings: count(headings.len()),
             without_days: count(months.iter().filter(|m| !m.has_days).count()),
             numbers_outside: months.iter().map(|m| m.numbers_outside).sum(),
+            sums: months.iter().map(|m| m.sums).sum(),
             ..WorkbookCounts::default()
         };
         Self {

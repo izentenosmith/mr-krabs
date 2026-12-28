@@ -9,6 +9,8 @@ use super::grid::{Cell, Grid, Line};
 use super::{Refusal, SheetPart};
 
 const LAST_DAY: u32 = 31;
+/// The names, as keys, of a row that adds others up.
+const SUMS: [&str; 2] = ["total", "totales"];
 
 /// Where a sheet has its days and its total. The names come before.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,6 +80,8 @@ pub(super) struct Month<'a> {
     pub(super) has_days: bool,
     pub(super) sections: Vec<Section<'a>>,
     pub(super) numbers_outside: u32,
+    /// Lines left out because they add others up.
+    pub(super) sums: u32,
 }
 
 /// A heading and the rows under it.
@@ -99,6 +103,7 @@ struct Table<'a> {
     has_days: bool,
     lines: Vec<(&'a Line, Option<String>)>,
     numbers_outside: usize,
+    sums: usize,
 }
 
 pub(super) fn months(grids: &[Grid]) -> Result<Vec<Month<'_>>, Refusal> {
@@ -163,11 +168,15 @@ impl<'a> Table<'a> {
             .clone()
             .map(|line| columns.numbers_outside(line))
             .sum();
+        let named = lines.map(|line| (line, columns.name(line)));
+        let (sums, lines): (Vec<_>, Vec<_>) =
+            named.partition(|(_, name)| name.as_deref().is_some_and(is_sum));
         Self {
             columns,
             has_days,
-            lines: lines.map(|line| (line, columns.name(line))).collect(),
+            lines,
             numbers_outside: above + beside,
+            sums: sums.len(),
         }
     }
 
@@ -199,8 +208,13 @@ impl<'a> Table<'a> {
             has_days: self.has_days,
             sections,
             numbers_outside: u32::try_from(self.numbers_outside).unwrap_or(u32::MAX),
+            sums: u32::try_from(self.sums).unwrap_or(u32::MAX),
         }
     }
+}
+
+fn is_sum(name: &str) -> bool {
+    SUMS.contains(&normalize_name(name).as_str())
 }
 
 /// By the words of a heading's key.

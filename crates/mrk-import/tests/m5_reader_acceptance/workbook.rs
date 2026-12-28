@@ -858,6 +858,35 @@ fn workbook_ac13_each_month_has_the_total_of_its_sheet() {
 }
 
 #[test]
+fn workbook_ac13_a_row_called_total_is_a_sum_of_others() {
+    let with = |sum: Line| {
+        let feria = line("Feria ficticia", &[(1, "10"), (2, "20")]);
+        let luz = line("Luz inventada", &[(3, "5")]);
+        let lines = [heading("COMIDA"), feria, sum, luz];
+        read_bytes(&bytes(&only(4, &lines)), YEAR).expect("a workbook")
+    };
+    let told = |sum: Line| {
+        let read = with(sum);
+        let total = read.sheet_totals[3].map(|t| t.minor);
+        (rows_of(&read).len(), read.labels.len(), total)
+    };
+    for name in ["Total", "TOTAL", "  totales ", "Totales"] {
+        assert_eq!(
+            told(line(name, &[(1, "10"), (2, "20")])),
+            (3, 2, Some(-35)),
+            "{name}"
+        );
+        // With nothing beside it, it is no heading either.
+        let read = with(heading(name));
+        assert_eq!((read.labels.len(), read.counts.headings), (2, 1), "{name}");
+    }
+    // Any other name is a row.
+    for name in ["Total feria", "Subtotal", "Total (feria)", "Total:"] {
+        assert_eq!(told(line(name, &[(1, "10")])), (4, 3, Some(-45)), "{name}");
+    }
+}
+
+#[test]
 fn workbook_ac14_a_note_comes_with_its_amount_and_no_other() {
     let long = "ñ".repeat(MAX_NOTE + 1);
     let sheets = only(
@@ -1139,14 +1168,16 @@ fn workbook_ac17_the_probe_counts_and_says_nothing() {
         .note(1, "secreto")
         .note(0, "secreto");
     april[5] = line("", &[(5, "7")]);
+    april.push(line("Total", &[(1, "10"), (5, "7")]).note(1, "secreto"));
     let wanted = "\
         months: 12, without their row of days: 1\n\
         headings: 2\n\
         labels: 5, not in every month: 2\n\
         rows: 5, bad: 2, without a name: 1\n\
-        notes on amounts: 1, elsewhere: 1\n\
+        notes on amounts: 1, elsewhere: 2\n\
         numbers outside the table: 1\n\
         rows without a total: 12\n\
+        rows called total, not read: 1\n\
         totals: 11 of 12 match\n";
     let file = bytes(&sheets);
     assert_eq!(probe("counts", &file, &["2026"]), (wanted.to_owned(), true));
