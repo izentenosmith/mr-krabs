@@ -10,7 +10,7 @@ use quick_xml::escape::{resolve_xml_entity, unescape};
 use quick_xml::events::{BytesStart, Event};
 use zip::ZipArchive;
 
-use super::grid::MAX_CELL_CHARS;
+use super::grid::{MAX_CELL_CHARS, place};
 use super::package::{Archive, each_tag, looked_up, roots};
 use super::{MAX_NOTE, MAX_NOTES, MAX_SEARCHED_BYTES, MAX_UNPACKED_BYTES, Refusal, Spent};
 
@@ -445,21 +445,6 @@ fn without_author<'a>(note: &'a str, authors: &HashSet<String>) -> &'a str {
     }
 }
 
-/// `C3`: its line, from 1, and its column, from 0.
-fn place(cell: &str) -> Option<(u32, u32)> {
-    let digits = cell.find(|c: char| c.is_ascii_digit())?;
-    let (letters, line) = cell.split_at(digits);
-    if !(1..=3).contains(&letters.len()) || !line.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let column = letters.bytes().try_fold(0_u32, |column, letter| {
-        let letter = letter.to_ascii_uppercase();
-        let place = letter.is_ascii_uppercase().then(|| letter - b'A')?;
-        Some(column * 26 + u32::from(place) + 1)
-    })?;
-    Some((line.parse().ok()?, column - 1))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,15 +458,5 @@ mod tests {
         assert_eq!(resolved(sheets, "./a/b.xml"), "xl/worksheets/a/b.xml");
         assert_eq!(resolved("", "_rels/a.rels"), "_rels/a.rels");
         assert_eq!(resolved("xl", "../../../a.xml"), "a.xml");
-    }
-
-    #[test]
-    fn a_cell_s_place() {
-        assert_eq!(place("A1"), Some((1, 0)));
-        assert_eq!(place("af12"), Some((12, 31)));
-        assert_eq!(place("XFD1048576"), Some((1_048_576, 16_383)));
-        for cell in ["", "A", "7", "ABCD1", "A1:B2", "$A$1", "ñ1", "A99999999999"] {
-            assert_eq!(place(cell), None, "{cell}");
-        }
     }
 }

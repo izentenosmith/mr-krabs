@@ -5,6 +5,8 @@ use std::ops::RangeInclusive;
 
 use calamine::XlsxFormulaMetadata;
 
+use super::grid::place;
+
 /// The lines that a formula adds up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Adds {
@@ -115,15 +117,8 @@ fn sum_of(term: &str) -> Option<&str> {
 fn lines_of(cells: &str, column: u32) -> Option<RangeInclusive<u32>> {
     let (first, last) = cells.split_once(':').unwrap_or((cells, cells));
     let line = |cell: &str| {
-        let cell = cell.replace('$', "");
-        let digits = cell.find(|c: char| c.is_ascii_digit())?;
-        let (letters, line) = cell.split_at(digits);
-        let is_column = (1..=3).contains(&letters.len())
-            && letters.bytes().all(|b| b.is_ascii_alphabetic())
-            && letters.bytes().fold(0, |column, letter| {
-                column * 26 + u32::from(letter.to_ascii_uppercase() - b'A') + 1
-            }) == column + 1;
-        line.parse::<u32>().ok().filter(|_| is_column)
+        let (line, of_cell) = place(&cell.replace('$', ""))?;
+        (of_cell == column).then_some(line)
     };
     let (first, last) = (line(first)?, line(last)?);
     Some(first.min(last)..=first.max(last))
