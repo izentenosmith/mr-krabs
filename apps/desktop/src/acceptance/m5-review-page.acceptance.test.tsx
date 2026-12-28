@@ -272,11 +272,11 @@ describe("C5: the notices", () => {
   it("warns of one or several months that came from the workbook", async () => {
     load([row(9, "CINE")], { warnings: [warning("workbook_months", { months: ["2026-11"] })] });
     const one = await openTable();
-    expect(await alone(/^noviembre.* ya vino de la planilla\. Revisa los duplicados antes de importar\.$/i)).toBeInTheDocument();
+    expect(await alone(/^noviembre.* ya vino de la planilla\. Si la importas en otra cuenta, sus movimientos se contarán dos veces\.$/i)).toBeInTheDocument();
     one.unmount();
     load([row(9, "CINE")], { warnings: [warning("workbook_months", { months: ["2026-11", "2026-12"] })] });
     await openTable();
-    expect(await alone(/noviembre.*diciembre.* ya vinieron de la planilla\./i)).toBeInTheDocument();
+    expect(await alone(/^noviembre.*diciembre.* ya vinieron de la planilla\. Si los importas en otra cuenta, sus movimientos se contarán dos veces\.$/i)).toBeInTheDocument();
   });
 
   it("shows all that apply, and none of them stops Commit", async () => {

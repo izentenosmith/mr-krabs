@@ -356,8 +356,9 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
   "The file's totals don't include payments. Check that they're all here." (`Info`,
   `muted-foreground`). It never blocks. Rust says which review it is with `totalsExcludePayments`: its sums have the kind `billed`,
   its format is a card's, or no sums were found and the account is a credit card *(DEC-559)*.
-- **Workbook warning** (DEC-503 Q8): "{mes} ya vino de la planilla. Revisa los duplicados antes de importar."
-  (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
+- **Workbook warning** (DEC-503 Q8, DEC-565): "{mes} ya vino de la planilla. Si la importas en otra cuenta, sus movimientos
+  se contarán dos veces." (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. Si los importas …".
+  It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
   los incluía, omítelos." (`TriangleAlert`, `warning`), with the button "Ver", which shows "Todas"
   with those rows selected and focus on the first. "Omitir" in the selection bar then skips them together. It never
@@ -839,8 +840,8 @@ Strings already given in both languages above are not repeated.
 | {qué}, `closing` | el saldo final | the closing balance |
 | {qué}, `day_balance` | el saldo del {fecha} | the balance on {date} |
 | no sums | No encontramos los totales del archivo, así que no pudimos comprobar los movimientos. | We couldn't find the file's totals, so we couldn't check the transactions. |
-| workbook months | {meses} ya vinieron de la planilla. Revisa los duplicados antes de importar. | {months} already came from the workbook. Check the duplicates before importing. |
-| workbook month | {mes} ya vino de la planilla. Revisa los duplicados antes de importar. | {month} already came from the workbook. Check the duplicates before importing. |
+| workbook months | {meses} ya vinieron de la planilla. Si los importas en otra cuenta, sus movimientos se contarán dos veces. | {months} already came from the workbook. If you import them into another account, their transactions will be counted twice. |
+| workbook month | {mes} ya vino de la planilla. Si la importas en otra cuenta, sus movimientos se contarán dos veces. | {month} already came from the workbook. If you import it into another account, its transactions will be counted twice. |
 | suggested count | {n} categorías sugeridas | {n} suggested categories |
 | unknown title | Categorías del archivo que no reconocemos ({n}) | Categories in the file we don't recognise ({n}) |
 | unknown rows | {n} filas | {n} rows |
