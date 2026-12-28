@@ -557,7 +557,7 @@ movimiento nuevo"; they are drawn here to place them.
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust
   finds interest, "Categoría de intereses", because a purchase in cuotas cannot be edited later (M4/DEC-109).
-- On a card with no statement or due day, both add "Primera cuota" (required): Rust can't work it out (M4/DEC-102 Q4). It is a native select with
+- On a card with no statement or due day, both add "Primera cuota" (required): Rust can't work it out (M4/DEC-102 Q4). It is a native select (DEC-573) with
   "Elige…" and thirteen months by name ("Enero 2027"), from the purchase's on, plus the one already chosen; never
   `<input type="month">`, which the Mac's web view draws as plain text.
 - "Crear las cuotas que faltan" adds "En Mr Krabs se cuentan desde la 1: «1 de {n}»."
