@@ -3,7 +3,7 @@ name: redgreen-shared-target-fingerprints
 description: a red/green check that shares one cargo target dir between base and head can run head against base's build
 type: gotcha
 source: session 2026-12-23 (M3 R1 redgreen run); reproduced 2026-12-24 with a one-crate workspace
-verified: 2026-12-24
+verified: 2026-12-28
 volatility: high
 ---
 
