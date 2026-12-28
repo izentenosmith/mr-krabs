@@ -64,3 +64,17 @@ test_runner_repeats_failure_output_after_the_counts() {
     *) fail "the failure's stderr is not repeated before the counts line: [$tail_part]" ;;
   esac
 }
+
+# Criterion (DEC-929): with no arguments the runner runs every file, portable and Mac-only.
+test_runner_without_arguments_runs_both_groups() {
+  mktmp
+  mkdir -p "$T/tests/macos"
+  cp "$RUNNER" "$RELEASE_DIR/tests/lib.sh" "$T/tests/"
+  printf 'test_a() { :; }\n' >"$T/tests/portable.test.sh"
+  printf 'test_b() { :; }\n' >"$T/tests/macos/mac.test.sh"
+  run "$T/tests/run.sh"
+  assert_code 0
+  assert_out_has "ok   portable.test.sh::test_a"
+  assert_out_has "ok   mac.test.sh::test_b"
+  assert_out_has "2 passed / 0 failed / 0 skipped"
+}
