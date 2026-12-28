@@ -16,6 +16,8 @@ const eslint = new ESLint({ cwd: appDir });
 
 async function literalHits(code: string, file = "src/features/fixture/Fixture.tsx", rules = RULES) {
   const [result] = await eslint.lintText(code, { filePath: path.join(appDir, file) });
+  // A fixture that does not parse would report nothing.
+  expect(result?.fatalErrorCount).toBe(0);
   // Lines, once each: both rules may report the same literal.
   return [...new Set((result?.messages ?? []).filter((m) => rules.includes(m.ruleId ?? "")).map((m) => m.line))];
 }
@@ -62,6 +64,11 @@ describe("I1 · the literal-string lint", () => {
     ["a nested template attribute", "<div aria-label={x ? (y ? `Uno` : t(`b`)) : t(`c`)} />"],
     ["a fallback", '<svg aria-label={x ?? "Gráfico"} />'],
     ["a joined text", '<svg aria-label={"Fila " + x} />'],
+    ["a joined array's template", '<p>{[a, n && `Tarjeta ${n}`].filter(Boolean).join(" · ")}</p>'],
+    ["a joined array's text", '<p>{[a, "Tarjeta"].join(" · ")}</p>'],
+    ["a joined svg name", '<svg aria-label={["Fila", x].join(" ")} />'],
+    ["a joined button name", '<button aria-label={["Fila", x].join(" ")} />'],
+    ["a trimmed template", "<svg aria-label={`Fila ${x}`.trim()} />"],
   ])("flags a literal in %s", async (_, jsx) => {
     expect(await literalHits(`export const Flagged = () => ${jsx};`)).not.toEqual([]);
   });
@@ -71,8 +78,15 @@ describe("I1 · the literal-string lint", () => {
     ["a condition", '<svg aria-label={x === "uno" ? t("a") : t("b")} />'],
     ["a number with its unit", "<p>{`${x} %`}</p>"],
     ["an id", "<svg aria-labelledby={`${x}-title`} />"],
+    ["a code, like the plugin", '<span>{x ? "CLP" : y}</span>'],
+    ["a joined value", '<p>{[a.name, day].filter(Boolean).join(" · ")}</p>'],
   ])("does not flag %s", async (_, jsx) => {
     expect(await literalHits(`export const Allowed = () => ${jsx};`)).toEqual([]);
+  });
+
+  it("our rule leaves the items of a mapped list alone: they are not the text shown", async () => {
+    const code = 'export const Mapped = () => <ul>{["uno", "dos"].map((k) => t(k))}</ul>;';
+    expect(await literalHits(code, undefined, [OURS])).toEqual([]);
   });
 
   it("does not apply to test files", async () => {

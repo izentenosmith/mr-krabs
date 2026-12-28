@@ -7,11 +7,17 @@ import tseslint from "typescript-eslint";
 /** The attributes a person reads or hears. */
 const COPY_ATTRIBUTES = ["aria-label", "aria-description", "aria-roledescription", "aria-placeholder", "aria-valuetext", "title", "placeholder", "alt", "label"];
 
-/** The literal texts an expression can evaluate to. Conditions and call arguments are not values. */
+/** Methods whose result still shows the text they are called on. */
+const TEXT_METHODS = ["join", "filter", "trim"];
+
+/**
+ * The literal texts an expression can evaluate to. Conditions and call arguments are not values,
+ * and a code such as "CLP" is not copy (the plugin's own `[A-Z_-]+` exemption).
+ */
 function literalTexts(node) {
   switch (node?.type) {
     case "Literal":
-      return typeof node.value === "string" && /\p{L}/u.test(node.value) ? [node] : [];
+      return typeof node.value === "string" && /\p{L}/u.test(node.value) && !/^[A-Z_-]+$/.test(node.value) ? [node] : [];
     case "TemplateLiteral":
       return [...node.quasis.filter((q) => /\p{L}/u.test(q.value.cooked)), ...node.expressions.flatMap(literalTexts)];
     case "ConditionalExpression":
@@ -20,6 +26,10 @@ function literalTexts(node) {
       return (node.operator === "&&" ? [node.right] : [node.left, node.right]).flatMap(literalTexts);
     case "BinaryExpression":
       return node.operator === "+" ? [node.left, node.right].flatMap(literalTexts) : [];
+    case "ArrayExpression":
+      return node.elements.flatMap(literalTexts);
+    case "CallExpression":
+      return node.callee.type === "MemberExpression" && TEXT_METHODS.includes(node.callee.property.name) ? literalTexts(node.callee.object) : [];
     case "JSXExpressionContainer":
     case "TSAsExpression":
     case "TSNonNullExpression":
