@@ -1,10 +1,11 @@
 #!/bin/bash
-# Runs every test_* function of tools/release/tests/*.test.sh (or of the files given),
+# Runs every test_* function of the files given, or of every test file: the portable ones in
+# this folder (CI: package.yml, on Linux) and the Mac-only ones in macos/ (CI: macos-bundle.yml),
 # each in its own subshell, and prints passed / failed / skipped counts.
 # Usage: tools/release/tests/run.sh [file.test.sh ...]
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
-[ $# -gt 0 ] || set -- "$here"/*.test.sh
+[ $# -gt 0 ] || set -- "$here"/*.test.sh "$here"/macos/*.test.sh
 
 passed=0 failed=0
 failures=""
