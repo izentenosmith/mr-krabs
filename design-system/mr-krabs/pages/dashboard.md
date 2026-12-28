@@ -169,7 +169,7 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
   now) *(approved, M4/DEC-115)*. Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
 - `days` = 30 *(approved, M4/DEC-115)*; the card does not follow the period stepper
   (it is always "from today"), and says so by its title.
-- Rows (36px, `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
+- Rows (36px, or at least 52px when a Cuota row has its second line, MASTER §4; `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
   (a window shows "{d1}–{d2} {mes}", or "{d1} {mes1}–{d2} {mes2}" across months). An occurrence
   whose date has passed but whose window is still open is **due**, not overdue: it is listed with
   its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching

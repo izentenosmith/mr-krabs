@@ -40,8 +40,8 @@ Reglas de movimientos
 
 ### Reglas
 
-- One row per rule: its position, its name, its scope ("Hogar" with `House` in `scope-household`, "Solo en este Mac" with
-  `Laptop` in `muted-foreground`: MASTER §2, Design/DEC-1002), and
+- One row per rule: its position, its name, its scope ("Hogar" with `House` in `scope-household`, Design/DEC-1002; "Solo en este
+  Mac" with `Laptop` in `muted-foreground`: MASTER §2), and
   below a sentence with its conditions and what it sets. A rule turned off is `text-muted-foreground` and says
   "Desactivada". Conditions are joined by commas and a last "y", results by commas: "Descripción contiene «X», cuenta Visa y monto
   de $5.000 a $20.000 → Hogar, nota «Y», estado Pendiente".
@@ -119,7 +119,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 "Aplicar a movimientos…" opens a `Dialog` (`sm:max-w-2xl`) with `rule_apply_preview`'s list:
 
 - "{n} movimientos cambiarían:" and one row each with a checkbox (all ticked; the list has only what this rule decides, so what an earlier rule in the
-  order already gives is not in it, DEC-508), date, description, amount, and what changes:
+  order already gives is not in it, DEC-508), date, description, amount (money in with no category yet as MASTER §2,
+  Design/DEC-1002), and what changes:
   "Salud → Farmacia". Reconciled transactions are not listed, and "{n} conciliados no se tocan." says so. Nor
   are transfers, exchanges, opening balances and purchases in cuotas (saved ones can't be edited, M4/DEC-109): "{n} compras en
   cuotas no se pueden cambiar." shows when there are any. A third line counts the others whose category the rule would change but leaves

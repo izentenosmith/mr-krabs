@@ -211,7 +211,7 @@ Liquidar cuentas                                                   [Registrar pa
 - Window scroll (R1). Three stacked cards; nothing scrolls inside. "Movimientos…" over 50 rows
   virtualizes with the window and keeps the focused row rendered (R3); in practice it is short
   (it restarts at every zero).
-- Dialogs: MASTER §7.4. A long Partes list scrolls with the dialog's body, so "Cancelar" and
+- Dialogs: MASTER §7.4. A long Partes list scrolls with the dialog's body. "Cancelar" and
   "Guardar" stay in view *(approved, Design/DEC-1006)*.
 
 ## Late results

@@ -86,7 +86,7 @@ enforces it.
 | Expense | `foreground`, leading `−` |
 | Income | `success`, leading `+` |
 | Refund (money back on an expense category, M5) | `foreground`, leading `+`, with a visible "Devolución" — not `success`: it lowers an expense, it is not income (DEC-501; `pages/transactions.md`) |
-| Money in with no category yet (Importar) | `foreground`, leading `+`: until it has a category it may be income or a refund (Design/DEC-1002) |
+| Money in with no category yet (Importar, Reglas) | `foreground`, leading `+`: until it has a category it may be income or a refund (Design/DEC-1002) |
 | Transfer between own accounts | `muted-foreground`, `⇄` icon, no sign — never styled as spending (FR-TX-02) |
 | Over budget | `destructive` + alert icon + "excedido" text |
 | Out-of-range bill | `warning` + alert icon + "Fuera de rango" |
@@ -107,8 +107,8 @@ enforces it.
 | Hogar | `House` | `scope-household` |
 
 "Hogar" keeps this icon and colour wherever it names a scope, the scope of a rule (Reglas) and of a
-saved format (Importar) included. Their other scope, "Solo en este Mac" (`Laptop`), is
-`muted-foreground` *(approved, Design/DEC-1002)*.
+saved format (Importar) included *(approved, Design/DEC-1002)*. Their other scope, "Solo en este
+Mac" (`Laptop`), is `muted-foreground` *(M5/DEC-513)*.
 
 ### Member colours (M3)
 
@@ -592,14 +592,14 @@ writing another:
 | `PeriodStepper` | §5.4's period stepper. |
 | `StatTile` | One figure with its caption (`pages/dashboard.md`). |
 | `DrillDownLink` | An amount that opens the transactions behind it. |
-| `ExcludedNotice` | What a total leaves out for lack of a rate, with "Agregar tasas". |
+| `ExcludedNotice` | What a total converted, and what it leaves out for lack of a rate, with "Agregar tasas" (`pages/budget.md`). |
 | `CutText` | A name that truncates and shows its full text in a tooltip (§5.1). |
 | `MemberDot` | A member's mark (§2); the name goes beside it. |
 | `ScopeLabel` | "Hogar" or "Solo en este Mac" with its icon (§2). In `features/rules/`. |
 | `PageTitle` | The page's `h2`, the last target of R11. |
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
-| `LockedButton` | A button whose write is in flight (§7.3 R4). |
+| `LockedButton` | A button whose write is in flight (§7.3 R4). Today in `features/recurring/`; it belongs in `src/components/`. |
 | `Field`, `FormError`, `MoneyInput`, `SearchSelect`, `MemberOptions` | Form fields (§7.1). |
 
 Not built: the import row suggested by AI (`Sparkles` + "Propuesto", §2), which comes with M6.
