@@ -9,14 +9,14 @@ Two earlier ADRs rejected system accounts:
 - [ADR-0009](0009-posting-legs-and-per-leg-status.md), for the two sides of a currency exchange;
 - [ADR-0011](0011-opening-balance-fx-leg.md), for the other side of an opening balance.
 
-Both gave the same reason: such an account shows up in account lists, balances and net worth. In both cases its balance would only be bookkeeping. Nobody owns it and nobody would ever pay it, so it would need hiding everywhere.
+Both gave the same reason: such an account shows up in account lists and net worth. In both cases its balance would only be bookkeeping. Nobody owns it and nobody would ever pay it, so it would need hiding everywhere.
 
 What a friend owes is different. It is a real asset of one member, it belongs in their net worth, and it ends in a real payment. Showing up in lists, balances and net worth is what we want here.
 
 ## Decision
 - **The account.** `account.system_role = 'receivable'` (migration `0004_account_system_role`) marks an `other_asset` account named "Por cobrar". There is one per owner and currency. Core creates it the first time a split needs it, with the paying account's scope, owner and currency.
 - **The entry.** An expense of 15.000 split in three with a friend is `card −15 000` · `category +10 000` · `Por cobrar +5 000`. The friend's share is an `entry_share` row with a participant.
-- **It belongs to the app.** It can't be created, edited or chosen by hand. A transaction the user enters can't name it (`VALIDATION`), and editing it is `CONFLICT`. It can be archived; a new split or a reimbursement that needs it brings it back. If a shared expense moves to the other member's account, the friend's part moves to that member's "Por cobrar", unless the friend has already paid it back (`CONFLICT`, DEC-210).
+- **It belongs to the app.** It can't be created, edited or chosen by hand. A transaction the user enters can't name it (`VALIDATION`), and editing it is `CONFLICT`. It can be archived, and anything that needs it again brings it back. If a shared expense moves to the other member's account, the friend's part moves to that member's "Por cobrar", unless the friend has already paid it back (`CONFLICT`, DEC-210).
 - **Net worth and reports.** Its balance counts in full in the net worth of Mío, for its owner, and of Todo. Its leg is never income or spending in any view, and it is never scaled to a member's share.
 - **Settle-up.** It never enters the balance between the two members. The page lists what friends owe apart, by owner, friend and currency. A reimbursement is a transfer, `checking +x` · `Por cobrar −x`, that closes whole shares.
 - **Refunds.** A refund can't be shared, so it never posts here. A shared expense that becomes a refund loses its shares and this leg, unless a friend has already paid their part back (`CONFLICT`, DEC-524).

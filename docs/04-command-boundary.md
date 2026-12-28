@@ -126,7 +126,7 @@ M1/DEC-6 from C0's brief.)*
 | **Transactions** | `tx_list` | `TxQuery { view, accountId?, categoryId?, memberId? (M3), from?, to?, cursor?, limit? }` | `Page<TxRowDto>` |
 | | `tx_get` | `{ id }` | `TxDetailDto` |
 | | `tx_create` | `NewTxInput`, one of `expense`, `income`, `transfer`, `installment_purchase`, `fx_exchange` and `refund`; `split` and `attributedMemberId` are fields, not types | `TxDetailDto` |
-| | `tx_update` | `{ id, input: NewTxInput }` (the whole transaction, never a patch: what is left out is removed) | `TxDetailDto` |
+| | `tx_update` | `{ id, input: NewTxInput }` (the whole transaction, not a patch: a split or an attribution left out is removed. Only `recurringLink` differs: left out, the link stays, and `{ ruleId: null }` clears it) | `TxDetailDto` |
 | | `tx_delete` / `tx_restore` | `{ id }` | `()` |
 | | `tx_set_status` *(not built; comes with reconciliation, not scheduled)* | `{ ids, status }` | `()` |
 | | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, remainderKind, isValid }` |
@@ -224,7 +224,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 
 ### CSV export (M9)
 
-`tx_export_csv` writes every transaction the list shows for its lens and filters, for a spreadsheet in es-CL (M9/DEC-902 Q5, DEC-911). Nothing reads the file back.
+`tx_export_csv` writes every transaction the list shows for its lens and filters, for a spreadsheet in es-CL (M9/DEC-902 Q5, DEC-911). It is not a backup: no command restores from it.
 
 - **File:** UTF-8 with a BOM, columns separated by `;`, lines ended by CRLF. The words are always in Spanish, whatever the app's language.
 - **Columns, in order:** `Fecha`, `Tipo`, `Descripción`, `Cuenta`, `Categoría`, `Otra cuenta`, `Monto`, `Moneda`, `Mi parte`, `Estado`, `Cuotas`, `Compartido`, `Pagó`, `Atribuido a`, `Monto en otra cuenta`, `Moneda en otra cuenta`.
