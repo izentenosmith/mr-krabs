@@ -31,6 +31,9 @@ macro_rules! redacted {
 }
 
 pub use cells::installment;
+pub use workbook::{
+    MAX_NOTE, MonthSheets, SheetPart, Workbook, WorkbookCounts, WorkbookLabel, WorkbookRow,
+};
 
 mod cells;
 mod csv;
@@ -42,6 +45,7 @@ mod rows;
 mod spreadsheet;
 mod suggest;
 mod titles;
+mod workbook;
 mod xls;
 mod xlsx;
 
@@ -130,6 +134,8 @@ pub enum Refusal {
     NoText,
     #[error("the PDF is not in a known layout")]
     UnknownLayout,
+    #[error("the workbook doesn't have a sheet for each month")]
+    SheetsMissing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

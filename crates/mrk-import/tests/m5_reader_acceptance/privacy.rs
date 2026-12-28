@@ -174,3 +174,42 @@ fn ac23_only_the_reading_thread_is_silent_and_only_while_it_reads() {
     let _ = std::panic::catch_unwind(|| panic!("after reading"));
     assert_eq!(heard.panics_on(me).len(), before + 1);
 }
+
+#[test]
+fn workbook_ac16_nothing_of_a_workbook_is_ever_said() {
+    let _turn = lock(&TURN);
+    let heard = &*HEARD;
+    let me = std::thread::current().id();
+    let before = heard.panics_on(me).len();
+    let (files, words) = crate::workbook::with_secrets();
+    let (mut rows, mut refused, mut said) = (0, 0, String::new());
+    for file in files {
+        let mut spent = Spent::default();
+        let read = open_bytes(&file, "xlsx", &mut spent).map_err(ReadError::from);
+        let read = read.and_then(|source| {
+            said += &format!("{source:?} {:?}", source.month_sheets());
+            source.read_workbook(2026, Currency::CLP, &mut spent, &mut |_| {
+                ControlFlow::Continue(())
+            })
+        });
+        match read {
+            Ok(read) => {
+                said += &format!("{read:?}{:?}{:?}{:?}", read.labels, read.rows, read.counts);
+                let issues = read.rows.iter().flat_map(|r| &r.issues);
+                said += &issues.map(|i| format!("{i:?}")).collect::<String>();
+                rows += read.rows.len();
+            }
+            Err(error) => {
+                said += &format!("{error} {error:?}");
+                refused += 1;
+            }
+        }
+        said += &format!("{spent:?}");
+    }
+    assert!(rows > 5 && refused > 0, "{rows} rows, {refused} refused");
+    assert_eq!(heard.panics_on(me).len(), before, "a panic was heard");
+    let said = (said + &heard.log()).to_lowercase();
+    for word in words {
+        assert!(!said.contains(word), "{word}");
+    }
+}

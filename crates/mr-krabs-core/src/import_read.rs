@@ -125,6 +125,7 @@ pub(crate) fn refused(reason: Refusal) -> ApiError {
         Refusal::LockUnsupported => "lockUnsupported",
         Refusal::NoText => "noText",
         Refusal::UnknownLayout => "unknownLayout",
+        Refusal::SheetsMissing => "sheetsMissing",
     };
     ApiError::new(ErrorCode::ImportParse, reason.to_string())
         .with_field("file", format!("errors.import.{name}"))

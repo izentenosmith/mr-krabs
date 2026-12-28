@@ -1,0 +1,1141 @@
+//! The household workbook's reader (REQ-514, DEC-559), with small workbooks written here: only
+//! criterion 3 needs the generator.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::ops::ControlFlow;
+use std::process::Command;
+
+use mrk_fixtures as files;
+use mrk_import::statement::*;
+use mrk_money::Currency;
+use pretty_assertions::assert_eq;
+
+use crate::hostile::{MAIN, PACKAGE, RELATIONS, sheet};
+use crate::styles::{original_styles, with_parts};
+use crate::support::*;
+
+const YEAR: i16 = 2026;
+const MONTHS: [&str; 12] = [
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+];
+/// The column of a line's total, when its days are 1 to 31.
+const TOTAL: u32 = 32;
+/// Who wrote every note.
+const AUTHOR: &str = "Persona Imaginaria";
+
+// ─── a workbook, written by hand ───
+
+#[derive(Clone, Copy)]
+enum Cell<'a> {
+    Number(&'a str),
+    Text(&'a str),
+    /// A date, in days since 1900.
+    Date(u32),
+    /// A formula and its saved result.
+    Formula(Option<&'a str>),
+}
+
+/// A line of a month: its name, its cells by column (a day's is its number) and their notes.
+#[derive(Clone, Default)]
+struct Line<'a> {
+    name: &'a str,
+    cells: BTreeMap<u32, Cell<'a>>,
+    notes: Vec<(u32, String)>,
+}
+
+/// With the sum of its days as its total.
+fn line<'a>(name: &'a str, days: &[(u32, &'a str)]) -> Line<'a> {
+    let sum: i64 = days.iter().filter_map(|(_, n)| n.parse::<i64>().ok()).sum();
+    let sum: &'static str = Box::leak(sum.to_string().into_boxed_str());
+    let cells = days
+        .iter()
+        .map(|(day, number)| (*day, Cell::Number(number)));
+    let line = Line {
+        name,
+        cells: cells.collect(),
+        notes: Vec::new(),
+    };
+    line.with(TOTAL, Cell::Formula(Some(sum)))
+}
+
+fn heading(name: &str) -> Line<'_> {
+    Line {
+        name,
+        ..Line::default()
+    }
+}
+
+impl<'a> Line<'a> {
+    fn with(mut self, column: u32, cell: Cell<'a>) -> Self {
+        self.cells.insert(column, cell);
+        self
+    }
+
+    fn without_total(mut self) -> Self {
+        self.cells.remove(&TOTAL);
+        self
+    }
+
+    fn note(mut self, column: u32, text: &str) -> Self {
+        self.notes.push((column, text.to_owned()));
+        self
+    }
+}
+
+#[derive(Clone)]
+struct Sheet<'a> {
+    name: &'a str,
+    has_days: bool,
+    /// Columns before the days, the names' included.
+    before: u32,
+    lines: Vec<Line<'a>>,
+}
+
+/// A year with these lines in each month.
+fn year<'a>(lines: impl Fn(usize) -> Vec<Line<'a>>) -> Vec<Sheet<'a>> {
+    let summary = Sheet {
+        name: "RESUMEN 2026",
+        has_days: false,
+        before: 1,
+        lines: vec![line("Secreto del resumen", &[(1, "777")])],
+    };
+    let months = MONTHS.iter().enumerate().map(|(index, name)| Sheet {
+        name,
+        has_days: true,
+        before: 1,
+        lines: lines(index + 1),
+    });
+    std::iter::once(summary).chain(months).collect()
+}
+
+/// A year with these lines in one month, and the same names with nothing in the others.
+fn only<'a>(month: usize, lines: &[Line<'a>]) -> Vec<Sheet<'a>> {
+    year(|at| match at == month {
+        true => lines.to_vec(),
+        false => {
+            let empty = |l: &Line<'a>| match l.cells.contains_key(&TOTAL) {
+                true => line(l.name, &[]),
+                false => heading(l.name),
+            };
+            lines.iter().map(empty).collect()
+        }
+    })
+}
+
+/// `A` is 0.
+fn letters(column: u32) -> String {
+    let letter = |n: u32| char::from(b'A' + u8::try_from(n % 26).unwrap());
+    match column / 26 {
+        0 => letter(column).into(),
+        more => letters(more - 1) + &letter(column).to_string(),
+    }
+}
+
+fn text_cell(at: &str, text: &str) -> String {
+    format!("<c r=\"{at}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{text}</t></is></c>")
+}
+
+fn rows_xml(sheet: &Sheet) -> String {
+    let at = |column: u32| {
+        letters(if column == 0 {
+            0
+        } else {
+            sheet.before + column - 1
+        })
+    };
+    let mut rows = String::new();
+    if sheet.has_days {
+        let day = |day: u32| format!("<c r=\"{}1\"><v>{day}</v></c>", at(day));
+        let days: String = (1..=31).map(day).collect();
+        let total = text_cell(&format!("{}1", at(TOTAL)), "TOTAL");
+        let _ = write!(rows, "<row r=\"1\">{days}{total}</row>");
+    }
+    for (row, line) in (1 + usize::from(sheet.has_days)..).zip(&sheet.lines) {
+        let name = match line.name {
+            "" => String::new(),
+            name => text_cell(&format!("A{row}"), name),
+        };
+        let cell = |(column, cell): (&u32, &Cell)| {
+            let at = format!("{}{row}", at(*column));
+            match cell {
+                Cell::Number(number) => format!("<c r=\"{at}\"><v>{number}</v></c>"),
+                Cell::Text(text) => text_cell(&at, text),
+                // The second style of `account.xlsx` is a date.
+                Cell::Date(days) => format!("<c r=\"{at}\" s=\"1\"><v>{days}</v></c>"),
+                Cell::Formula(None) => format!("<c r=\"{at}\"><f>SUM(B2:B3)</f></c>"),
+                Cell::Formula(Some(saved)) => {
+                    format!("<c r=\"{at}\"><f>SUM(B2:B3)</f><v>{saved}</v></c>")
+                }
+            }
+        };
+        let cells: String = line.cells.iter().map(cell).collect();
+        let _ = write!(rows, "<row r=\"{row}\">{name}{cells}</row>");
+    }
+    rows
+}
+
+/// Where each note of a sheet is, and what it says.
+fn notes_of(sheet: &Sheet) -> Vec<(String, String)> {
+    let mut notes = Vec::new();
+    for (row, line) in (1 + usize::from(sheet.has_days)..).zip(&sheet.lines) {
+        for (column, text) in &line.notes {
+            let column = if *column == 0 {
+                0
+            } else {
+                sheet.before + column - 1
+            };
+            notes.push((format!("{}{row}", letters(column)), text.clone()));
+        }
+    }
+    notes
+}
+
+/// As a spreadsheet saves them: the author's line in a piece of its own.
+fn notes_xml(notes: &[(String, String)]) -> String {
+    let comment = |(at, text): &(String, String)| {
+        format!(
+            "<comment ref=\"{at}\" authorId=\"0\"><text><r><rPr><b/></rPr><t>{AUTHOR}:</t></r>\
+             <r><t xml:space=\"preserve\">\n{text}</t></r></text></comment>"
+        )
+    };
+    let comments: String = notes.iter().map(comment).collect();
+    format!(
+        "<comments xmlns=\"{MAIN}\"><authors><author>{AUTHOR}</author></authors>\
+         <commentList>{comments}</commentList></comments>"
+    )
+}
+
+fn relations(kind: &str, target: &str) -> String {
+    format!(
+        "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId1\" \
+         Type=\"{RELATIONS}/{kind}\" Target=\"{target}\"/></Relationships>"
+    )
+}
+
+/// The parts of the file, each by its name.
+fn parts(sheets: &[Sheet]) -> BTreeMap<String, String> {
+    let (mut listed, mut related) = (String::new(), String::new());
+    let mut parts = BTreeMap::new();
+    for (n, one) in (1..).zip(sheets) {
+        let name = one.name;
+        let _ = write!(
+            listed,
+            "<sheet name=\"{name}\" sheetId=\"{n}\" r:id=\"r{n}\"/>"
+        );
+        let _ = write!(
+            related,
+            "<Relationship Id=\"r{n}\" Type=\"{RELATIONS}/worksheet\" \
+             Target=\"worksheets/month{n}.xml\"/>"
+        );
+        parts.insert(format!("xl/worksheets/month{n}.xml"), sheet(&rows_xml(one)));
+        let notes = notes_of(one);
+        if !notes.is_empty() {
+            let target = format!("../comments{n}.xml");
+            parts.insert(relations_of(n), relations("comments", &target));
+            parts.insert(format!("xl/comments{n}.xml"), notes_xml(&notes));
+        }
+    }
+    parts.insert(
+        "xl/workbook.xml".into(),
+        format!(
+            "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>{listed}</sheets></workbook>"
+        ),
+    );
+    parts.insert("xl/styles.xml".into(), original_styles());
+    parts.insert(
+        "xl/_rels/workbook.xml.rels".into(),
+        format!("<Relationships xmlns=\"{PACKAGE}\">{related}</Relationships>"),
+    );
+    parts
+}
+
+fn relations_of(sheet: usize) -> String {
+    format!("xl/worksheets/_rels/month{sheet}.xml.rels")
+}
+
+fn zipped(parts: &BTreeMap<String, String>) -> Vec<u8> {
+    let parts: Vec<(&str, &str)> = parts.iter().map(|(n, c)| (&**n, &**c)).collect();
+    with_parts(&parts)
+}
+
+fn bytes(sheets: &[Sheet]) -> Vec<u8> {
+    zipped(&parts(sheets))
+}
+
+// ─── reading it ───
+
+fn sheets_found(bytes: &[u8]) -> Result<Option<MonthSheets>, Refusal> {
+    open_bytes(bytes, "xlsx", &mut Spent::default())?.month_sheets()
+}
+
+fn read_bytes(bytes: &[u8], year: i16) -> Result<Workbook, ReadError> {
+    let mut spent = Spent::default();
+    let file = open_bytes(bytes, "xlsx", &mut spent)?;
+    file.read_workbook(year, Currency::CLP, &mut spent, &mut |_| {
+        ControlFlow::Continue(())
+    })
+}
+
+fn refused(bytes: &[u8]) -> Option<Refusal> {
+    match read_bytes(bytes, YEAR) {
+        Ok(_) => None,
+        Err(ReadError::Refused(reason)) => Some(reason),
+        Err(ReadError::Stopped) => panic!("nobody stopped it"),
+    }
+}
+
+/// Month, day, label and amount.
+type Row = (u8, u8, String, Option<i64>);
+
+fn rows_of(workbook: &Workbook) -> Vec<Row> {
+    let row = |r: &WorkbookRow| {
+        let name = workbook.labels[r.label].name.clone();
+        (r.month, r.day, name, r.amount.map(|a| a.minor))
+    };
+    workbook.rows.iter().map(row).collect()
+}
+
+/// Every row, all of them good.
+fn good_rows(sheets: &[Sheet]) -> Vec<Row> {
+    let workbook = read_bytes(&bytes(sheets), YEAR).expect("a workbook");
+    for row in &workbook.rows {
+        assert!(row.issues.is_empty() && row.date.is_some());
+    }
+    rows_of(&workbook)
+}
+
+fn row(month: u8, day: u8, label: &str, amount: i64) -> Row {
+    (month, day, label.to_owned(), Some(amount))
+}
+
+/// An ordinary year, with something in three of its months.
+fn ordinary<'a>() -> Vec<Sheet<'a>> {
+    year(|month| {
+        let (food, light): (&[_], &[_]) = match month {
+            1 => (&[(2, "1500"), (31, "2500")], &[]),
+            3 => (&[(5, "3000")], &[(5, "9990")]),
+            12 => (&[], &[(31, "100")]),
+            _ => (&[], &[]),
+        };
+        vec![
+            heading("GASTOS FIJOS"),
+            line("Luz inventada", light),
+            line("", &[]),
+            heading("COMIDA"),
+            line("Feria ficticia", food),
+        ]
+    })
+}
+
+fn ordinary_rows() -> Vec<Row> {
+    vec![
+        row(1, 2, "Feria ficticia", -1_500),
+        row(1, 31, "Feria ficticia", -2_500),
+        row(3, 5, "Luz inventada", -9_990),
+        row(3, 5, "Feria ficticia", -3_000),
+        row(12, 31, "Luz inventada", -100),
+    ]
+}
+
+// ─── criteria ───
+
+#[test]
+fn workbook_ac03_a_generated_year_gives_exactly_its_amounts() {
+    let file = files::household_year(SEED);
+    let found = sheets_found(&file.bytes).expect("it opens");
+    assert_eq!(
+        found,
+        Some(MonthSheets {
+            year: Some(file.year)
+        })
+    );
+    let mut spent = Spent::default();
+    let source = open_bytes(&file.bytes, "xlsx", &mut spent).unwrap();
+    let mut told = Vec::new();
+    let read = source.read_workbook(file.year, Currency::CLP, &mut spent, &mut |count| {
+        told.push(count);
+        ControlFlow::Continue(())
+    });
+    let read = read.expect("it reads");
+    assert!(file.rows.len() >= 200);
+    assert_eq!(read.rows.len(), file.rows.len());
+    assert_eq!(told, (1..).take(file.rows.len()).collect::<Vec<u32>>());
+    for (row, wanted) in read.rows.iter().zip(&file.rows) {
+        let day = wanted.day.unsigned_abs();
+        assert_eq!((row.month, row.day), (wanted.month.unsigned_abs(), day));
+        let date = row.date.expect("a day of the calendar");
+        let written = (date.year(), date.month(), date.day());
+        let month = u32::from(row.month);
+        assert_eq!(written, (file.year.into(), month, u32::from(day)));
+        let amount = row.amount.expect("an amount");
+        let shown = (amount.minor, amount.currency.as_str());
+        assert_eq!(shown, (-wanted.amount_minor, "CLP"));
+        assert_eq!(row.note, wanted.note);
+        assert!(row.issues.is_empty());
+        // Those that change in the year are criterion 8's.
+        let label = &read.labels[row.label];
+        assert!(label.name.starts_with(wanted.label), "{}", wanted.label);
+        if wanted.written == wanted.label {
+            let names = file.rows.iter().filter(|r| r.label == wanted.label);
+            if names.into_iter().all(|r| r.written == r.label) {
+                assert_eq!(label.name, wanted.label);
+            }
+        }
+    }
+
+    // It stops when told.
+    let stopped =
+        source.read_workbook(
+            file.year,
+            Currency::CLP,
+            &mut spent,
+            &mut |count| match count {
+                10 => ControlFlow::Break(()),
+                _ => ControlFlow::Continue(()),
+            },
+        );
+    assert_eq!(stopped.err(), Some(ReadError::Stopped));
+}
+
+#[test]
+fn workbook_ac04_a_month_without_its_row_of_days_takes_it_from_the_others() {
+    let mut sheets = ordinary();
+    assert_eq!(good_rows(&sheets), ordinary_rows());
+    // March, whose lines are then one higher.
+    sheets[3].has_days = false;
+    assert_eq!(good_rows(&sheets), ordinary_rows());
+    // It is what the others say, not a fixed place.
+    for sheet in &mut sheets {
+        sheet.before = 3;
+    }
+    assert_eq!(good_rows(&sheets), ordinary_rows());
+    for sheet in &mut sheets {
+        sheet.has_days = false;
+    }
+    assert_eq!(refused(&bytes(&sheets)), Some(Refusal::SheetsMissing));
+}
+
+#[test]
+fn workbook_ac05_the_twelve_months_are_found_by_name() {
+    let of_2026 = Ok(Some(MonthSheets { year: Some(2026) }));
+    let sheets = ordinary();
+    assert_eq!(sheets_found(&bytes(&sheets)), of_2026);
+
+    // In any order, case and accents, among others.
+    let mut mixed: Vec<Sheet> = sheets.iter().rev().cloned().collect();
+    let names = [
+        "DICIEMBRE",
+        "noviembre",
+        " Octubre ",
+        "SEPTIEMBRE",
+        "Agósto",
+        "julio",
+        "Junio",
+        "MAYO",
+        "abril",
+        "Marzo ",
+        "FEBRERO",
+        "enero",
+    ];
+    for (sheet, name) in mixed.iter_mut().zip(names) {
+        sheet.name = name;
+    }
+    let other = Sheet {
+        name: "Notas inventadas",
+        has_days: false,
+        before: 1,
+        lines: vec![line("Otra cosa", &[(1, "5")])],
+    };
+    mixed.insert(4, other.clone());
+    assert_eq!(sheets_found(&bytes(&mixed)), of_2026);
+    assert_eq!(good_rows(&mixed), ordinary_rows());
+
+    // Some of them beside a summary.
+    for missing in [1, 6, 12] {
+        let mut some = sheets.clone();
+        some.remove(missing);
+        let some = bytes(&some);
+        assert_eq!(
+            sheets_found(&some),
+            Err(Refusal::SheetsMissing),
+            "{missing}"
+        );
+        assert_eq!(refused(&some), Some(Refusal::SheetsMissing), "{missing}");
+    }
+    // Two for one month: neither can be left out without a word.
+    let mut twice = sheets.clone();
+    twice.push(Sheet {
+        name: "enero ",
+        ..sheets[1].clone()
+    });
+    assert_eq!(sheets_found(&bytes(&twice)), Err(Refusal::SheetsMissing));
+
+    // Without a summary it is the months that count.
+    assert_eq!(
+        sheets_found(&bytes(&sheets[1..])),
+        Ok(Some(MonthSheets { year: None }))
+    );
+    for statement in [&sheets[1..12], &sheets[..1], std::slice::from_ref(&other)] {
+        assert_eq!(sheets_found(&bytes(statement)), Ok(None));
+    }
+    for file in accepted(FileFormat::Xlsx) {
+        assert_eq!(sheets_found(&file.bytes()), Ok(None), "{}", file.name);
+    }
+}
+
+#[test]
+fn workbook_ac06_only_the_name_of_the_summary_says_the_year() {
+    let named = |name| {
+        let mut sheets = ordinary();
+        sheets[0].name = name;
+        // Nor does what is in it.
+        sheets[0].lines = vec![
+            line("RESUMEN 2019", &[(1, "2018")]),
+            heading("Año 2017").note(0, "2016 secreto"),
+        ];
+        sheets_found(&bytes(&sheets)).map(|found| found.map(|f| f.year))
+    };
+    assert_eq!(named("RESUMEN 2025"), Ok(Some(Some(2025))));
+    assert_eq!(named("resumen  2031 "), Ok(Some(Some(2031))));
+    for name in ["Resumen", "RESUMEN 25", "RESUMEN 20255", "Portada 2025"] {
+        assert_eq!(named(name), Ok(Some(None)), "{name}");
+    }
+
+    let mut sheets = ordinary();
+    sheets[0].lines[0] = line("Secreto del resumen", &[(1, "777")]).note(1, "Otro secreto");
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    assert_eq!(rows_of(&read), ordinary_rows());
+    assert!(read.labels.iter().all(|l| !l.name.contains("ecreto")));
+    // The year asked for is the one of the dates.
+    let later = read_bytes(&bytes(&sheets), 2027).unwrap();
+    let years = later.rows.iter().map(|r| r.date.unwrap().year());
+    assert!(years.clone().count() == 5 && years.into_iter().all(|y| y == 2027));
+}
+
+/// Its name, part and how many rows it has.
+fn labels_of(sheets: &[Sheet]) -> Vec<(String, SheetPart, usize)> {
+    let read = read_bytes(&bytes(sheets), YEAR).expect("a workbook");
+    let count = |at| read.rows.iter().filter(|r| r.label == at).count();
+    let labels = read.labels.iter().enumerate();
+    let labels = labels.map(|(at, l)| (l.name.clone(), l.part, count(at)));
+    labels.filter(|(.., count)| *count > 0).collect()
+}
+
+#[test]
+fn workbook_ac07_a_heading_is_in_capitals_with_nothing_beside_it() {
+    use SheetPart::{Expense, Income, Savings};
+    for (name, part) in [
+        ("INGRESOS", Income),
+        ("OTROS INGRESOS", Income),
+        ("AHORRO", Savings),
+        ("AHORROS E INVERSIONES", Savings),
+        ("INVERSIÓN", Savings),
+        ("GASTOS FIJOS", Expense),
+        ("OCIO", Expense),
+        ("CUALQUIER COSA", Expense),
+    ] {
+        let sheets = only(4, &[heading(name), line("Algo ficticio", &[(1, "10")])]);
+        let wanted = [("Algo ficticio".to_owned(), part, 1)];
+        assert_eq!(labels_of(&sheets), wanted, "{name}");
+    }
+    // One name in capitals with a total, and another with an amount in one month only, are rows.
+    let sheets = year(|month| {
+        let gym = heading("GYM FICTICIO");
+        vec![
+            heading("INGRESOS"),
+            line("SPA FICTICIO", if month == 2 { &[(1, "10")] } else { &[] }),
+            if month == 5 {
+                gym.with(3, Cell::Number("20"))
+            } else {
+                gym
+            },
+            line(
+                "Sueldo inventado",
+                if month == 6 { &[(1, "30")] } else { &[] },
+            ),
+        ]
+    });
+    assert_eq!(
+        labels_of(&sheets),
+        [
+            ("SPA FICTICIO".to_owned(), Income, 1),
+            ("GYM FICTICIO".to_owned(), Income, 1),
+            ("Sueldo inventado".to_owned(), Income, 1),
+        ]
+    );
+}
+
+/// The names of the labels of a year with these rows in its first months, one amount in each.
+fn names(months: &[&[&str]]) -> Vec<(String, usize)> {
+    let sheets = year(|month| {
+        let rows = months.get(month - 1).copied().unwrap_or_default();
+        let rows = rows.iter().map(|name| line(name, &[(1, "10")]));
+        std::iter::once(heading("DEUDAS")).chain(rows).collect()
+    });
+    let labels = labels_of(&sheets).into_iter();
+    labels.map(|(name, _, count)| (name, count)).collect()
+}
+
+/// DEC-565.
+#[test]
+fn workbook_ac08_a_name_that_changes_in_the_year_is_one_label() {
+    let one = |name: &str, count| vec![(name.to_owned(), count)];
+    for written in [
+        [
+            "Luz inventada",
+            "Luz inventada (1.000 - 2.000)",
+            "Luz inventada ",
+        ],
+        [
+            "Bici ficticia ($ 9.990 c/cuota x3)",
+            "Bici ficticia (pagada)",
+            "Bici ficticia",
+        ],
+        [
+            "Bici ficticia ($ 9.990) (pagada)",
+            "Bici ficticia $ 9.990 (pagada)",
+            "bici FICTICIA",
+        ],
+        [
+            "Mesa imaginaria $ 12.990",
+            "Mesa imaginaria $9.990",
+            "Mesa imaginaria  $ 1.200.000 ",
+        ],
+    ] {
+        let months = written.each_ref().map(std::slice::from_ref);
+        let name = written[0]
+            .split([' '])
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(names(&months), one(&name, 3), "{written:?}");
+    }
+    // Neither a remark in the middle, nor a number without its sign, nor all there is of a name.
+    for whole in [
+        "Curso (nivel 1) ficticio",
+        "Mesa ficticia 2",
+        "(ficticia)",
+        "$ 9.990",
+    ] {
+        assert_eq!(names(&[&[whole], &[whole]]), one(whole, 2), "{whole}");
+    }
+
+    // Two rows of one month that would get the same name keep theirs, in every month.
+    let pair = ["Zapatos ficticios (azules)", "Zapatos ficticios $ 9.990"];
+    let both = vec![(pair[0].to_owned(), 2), (pair[1].to_owned(), 1)];
+    assert_eq!(names(&[&pair[..1], &pair]), both);
+    assert_eq!(names(&[&pair, &pair[..1]]), both);
+    let plain = ["Zapatos ficticios", "Zapatos ficticios (azules)"];
+    let both = vec![(plain[0].to_owned(), 1), (plain[1].to_owned(), 1)];
+    assert_eq!(names(&[&plain]), both);
+    // The others still lose their remarks.
+    let others = [
+        &["Luz inventada (junio)", pair[0], pair[1]][..],
+        &["Luz inventada"],
+    ];
+    let names = names(&others);
+    assert_eq!(
+        (names.len(), &names[0]),
+        (3, &("Luz inventada".to_owned(), 2))
+    );
+
+    // In different parts they are two labels already.
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            line("Otros ficticios (uno)", &[(1, "10")]),
+            heading("COMIDA"),
+            line("Otros ficticios (dos)", &[(1, "20")]),
+        ],
+    );
+    let labels = labels_of(&sheets);
+    assert!(labels.iter().all(|(name, ..)| name == "Otros ficticios") && labels.len() == 2);
+}
+
+#[test]
+fn workbook_ac09_a_label_is_its_name_and_its_part() {
+    use SheetPart::{Expense, Income};
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            line("Otros ficticios", &[(1, "10")]),
+            heading("COMIDA"),
+            line("Otros ficticios", &[(1, "20"), (2, "30")]),
+            heading("OCIO"),
+            line("Otros ficticios", &[(1, "40")]),
+        ],
+    );
+    assert_eq!(
+        labels_of(&sheets),
+        [
+            ("Otros ficticios".to_owned(), Income, 1),
+            ("Otros ficticios".to_owned(), Expense, 3),
+        ]
+    );
+}
+
+#[test]
+fn workbook_ac10_an_amount_without_a_name_takes_its_heading_s() {
+    use SheetPart::{Expense, Income};
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            line("", &[(1, "10")]),
+            heading("COMIDA"),
+            line("Feria ficticia", &[(1, "20")]),
+            line("", &[(7, "30")]),
+        ],
+    );
+    assert_eq!(
+        labels_of(&sheets),
+        [
+            ("INGRESOS".to_owned(), Income, 1),
+            ("Feria ficticia".to_owned(), Expense, 1),
+            ("COMIDA".to_owned(), Expense, 1),
+        ]
+    );
+    assert_eq!(
+        good_rows(&sheets),
+        [
+            row(4, 1, "INGRESOS", 10),
+            row(4, 1, "Feria ficticia", -20),
+            row(4, 7, "COMIDA", -30),
+        ]
+    );
+    // There is nothing to call it by.
+    let nameless = only(4, &[line("", &[(1, "10")]), heading("COMIDA")]);
+    assert_eq!(refused(&bytes(&nameless)), Some(Refusal::SheetsMissing));
+}
+
+#[test]
+fn workbook_ac11_each_amount_has_its_direction_and_whole_pesos() {
+    let sheets = only(
+        4,
+        &[
+            heading("INGRESOS"),
+            line("Sueldo inventado", &[(1, "500"), (2, "-200")]),
+            heading("COMIDA"),
+            line(
+                "Feria ficticia",
+                &[
+                    (1, "500"),
+                    (2, "-200"),
+                    (3, "0"),
+                    (4, "1234.5"),
+                    // Noise of the spreadsheet's own calculations (DEC-516).
+                    (5, "1234.4999999999998"),
+                    (6, "1234.49"),
+                    (7, "-0.5"),
+                ],
+            )
+            .with(8, Cell::Formula(Some("800"))),
+        ],
+    );
+    assert_eq!(
+        good_rows(&sheets),
+        [
+            row(4, 1, "Sueldo inventado", 500),
+            row(4, 2, "Sueldo inventado", -200),
+            row(4, 1, "Feria ficticia", -500),
+            row(4, 2, "Feria ficticia", 200),
+            row(4, 4, "Feria ficticia", -1_235),
+            row(4, 5, "Feria ficticia", -1_235),
+            row(4, 6, "Feria ficticia", -1_234),
+            row(4, 7, "Feria ficticia", 1),
+            row(4, 8, "Feria ficticia", -800),
+        ]
+    );
+}
+
+#[test]
+fn workbook_ac12_a_bad_cell_is_a_row_that_says_why() {
+    use IssueCode::{AmountUnreadable, DateUnreadable, FormulaNoResult};
+    let bad = line("Feria ficticia", &[(1, "10")])
+        .with(2, Cell::Text("doce mil"))
+        .with(3, Cell::Formula(None))
+        .with(4, Cell::Date(46_000));
+    let sheets = only(4, &[heading("COMIDA"), bad]);
+    let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+    let issues = |r: &WorkbookRow| {
+        let issues = r.issues.iter().map(|i| (i.code, i.field));
+        issues.collect::<Vec<_>>()
+    };
+    let seen: Vec<_> = read.rows.iter().map(|r| (r.day, issues(r))).collect();
+    let amount = |code| vec![(code, Field::Amount)];
+    assert_eq!(
+        seen,
+        [
+            (1, vec![]),
+            (2, amount(AmountUnreadable)),
+            (3, amount(FormulaNoResult)),
+            (4, amount(AmountUnreadable)),
+        ]
+    );
+    assert_eq!(read.rows[1].issues[0].cell.as_deref(), Some("doce mil"));
+    for row in &read.rows[1..] {
+        assert_eq!((row.month, row.amount), (4, None));
+        assert_eq!(read.labels[row.label].name, "Feria ficticia");
+        assert!(row.date.is_some());
+    }
+
+    // Days that the month doesn't have: the row keeps its month and its amount.
+    let days = |month, day, year| {
+        let sheets = only(
+            month,
+            &[heading("COMIDA"), line("Feria ficticia", &[(day, "10")])],
+        );
+        let read = read_bytes(&bytes(&sheets), year).unwrap();
+        assert_eq!(read.rows.len(), 1);
+        let row = &read.rows[0];
+        assert_eq!((usize::from(row.month), u32::from(row.day)), (month, day));
+        assert_eq!(row.amount.map(|a| a.minor), Some(-10));
+        assert_eq!(row.date.is_some(), row.issues.is_empty());
+        issues(row)
+    };
+    let no_such_day = vec![(DateUnreadable, Field::Date)];
+    for (month, day, year, wanted) in [
+        (4, 30, 2026, vec![]),
+        (4, 31, 2026, no_such_day.clone()),
+        (2, 28, 2026, vec![]),
+        (2, 29, 2026, no_such_day.clone()),
+        (2, 29, 2028, vec![]),
+        (2, 30, 2028, no_such_day),
+    ] {
+        assert_eq!(days(month, day, year), wanted, "{day}/{month}/{year}");
+    }
+}
+
+#[test]
+fn workbook_ac13_each_month_has_the_total_of_its_sheet() {
+    let april = |lines: &[Line]| {
+        let read = read_bytes(&bytes(&only(4, lines)), YEAR).expect("a workbook");
+        let sum: i64 = read
+            .rows
+            .iter()
+            .filter_map(|r| r.amount)
+            .map(|a| a.minor)
+            .sum();
+        (read.sheet_totals[3].map(|t| t.minor), sum)
+    };
+    let feria = || line("Feria ficticia", &[(1, "10"), (2, "20")]);
+    let luz = || line("Luz inventada", &[(3, "5")]);
+    let food = || heading("COMIDA");
+    assert_eq!(april(&[food(), feria(), luz()]), (Some(-35), -35));
+    // Income less the rest.
+    let income = [heading("INGRESOS"), line("Sueldo inventado", &[(1, "100")])];
+    let both = [&income[..], &[food(), feria()]].concat();
+    assert_eq!(april(&both), (Some(70), 70));
+    // One that differs.
+    let wrong = || feria().with(TOTAL, Cell::Formula(Some("31")));
+    assert_eq!(april(&[food(), wrong(), luz()]), (Some(-36), -35));
+    // A line that says nothing counts as its own days.
+    let silent = || feria().with(TOTAL, Cell::Formula(None));
+    for line in [feria().without_total(), silent()] {
+        assert_eq!(april(&[food(), line.clone(), luz()]), (Some(-35), -35));
+        assert_eq!(april(&[food(), line]), (None, -30));
+    }
+    // A line without a name has its total too.
+    let unnamed = line("", &[(1, "7")]).with(TOTAL, Cell::Formula(Some("8")));
+    assert_eq!(april(&[food(), unnamed]), (Some(-8), -7));
+    // Months with nothing add up to nothing.
+    let read = read_bytes(&bytes(&only(4, &[food(), feria()])), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[4].map(|t| t.minor), Some(0));
+}
+
+#[test]
+fn workbook_ac14_a_note_comes_with_its_amount_and_no_other() {
+    let long = "ñ".repeat(MAX_NOTE + 1);
+    let sheets = only(
+        4,
+        &[
+            heading("COMIDA").note(0, "de un título"),
+            line(
+                "Feria ficticia",
+                &[(1, "10"), (2, "20"), (3, "30"), (4, "40")],
+            )
+            .with(6, Cell::Text("doce mil"))
+            .note(0, "del nombre")
+            .note(1, "pan &amp; leche\n\nLuz: 5")
+            .note(3, &long)
+            .note(4, "\n  ")
+            .note(5, "de una celda vacía")
+            .note(6, "de una mala")
+            .note(TOTAL, "del total"),
+        ],
+    );
+    let notes = |bytes: &[u8]| {
+        let read = read_bytes(bytes, YEAR).expect("a workbook");
+        let notes = read.rows.iter().map(|r| (r.day, r.note.clone()));
+        notes.collect::<Vec<_>>()
+    };
+    let wanted = [
+        (1, Some("pan & leche\n\nLuz: 5".to_owned())),
+        (2, None),
+        (3, Some("ñ".repeat(MAX_NOTE))),
+        (4, None),
+        (6, Some("de una mala".to_owned())),
+    ];
+    assert_eq!(notes(&bytes(&sheets)), wanted);
+
+    // Its part may be named from the root, and a note may be one text, without its author's line.
+    let mut other = parts(&sheets);
+    other.insert(relations_of(5), relations("comments", "/xl/comments5.xml"));
+    assert_eq!(notes(&zipped(&other)), wanted);
+    let plain = format!(
+        "<comments xmlns=\"{MAIN}\"><authors><author>{AUTHOR}</author></authors><commentList>\
+         <comment ref=\"C3\" authorId=\"0\"><text><t>Otra persona:\nsola</t></text></comment>\
+         </commentList></comments>"
+    );
+    other.insert("xl/comments5.xml".into(), plain);
+    let plain: Vec<_> = notes(&zipped(&other))
+        .into_iter()
+        .filter(|n| n.1.is_some())
+        .collect();
+    assert_eq!(plain, [(2, Some("Otra persona:\nsola".to_owned()))]);
+}
+
+/// The first `count` cells of a year whose months have the same lines, one amount in each.
+fn full(count: usize) -> Vec<Sheet<'static>> {
+    const DAYS: usize = 28;
+    let in_month = count.div_ceil(12);
+    let mut left = count;
+    let mut sheets = year(|_| Vec::new());
+    for sheet in &mut sheets[1..] {
+        let mut here = in_month.min(left);
+        left -= here;
+        sheet.lines.push(heading("COMIDA"));
+        while here > 0 {
+            let days = here.min(DAYS);
+            here -= days;
+            let days: Vec<(u32, &str)> = (1..).take(days).map(|day| (day, "10")).collect();
+            sheet.lines.push(line("Feria ficticia", &days));
+        }
+    }
+    sheets
+}
+
+#[test]
+fn workbook_ac15_a_hostile_workbook_is_refused_and_never_hangs() {
+    let most = MAX_ROWS as usize;
+    let read = read_bytes(&bytes(&full(most)), YEAR).expect("as many as fit");
+    assert_eq!(read.rows.len(), most);
+    let over = bytes(&full(most + 1));
+    assert_eq!(refused(&over), Some(Refusal::TooManyRows));
+
+    // Notes count wherever they are.
+    let noted = |count: usize| {
+        let mut sheets = ordinary();
+        for at in 0..count {
+            let sheet = &mut sheets[1 + at % 12];
+            sheet.lines[0].notes.push((0, String::new()));
+        }
+        bytes(&sheets)
+    };
+    assert_eq!(refused(&noted(most)), None);
+    assert_eq!(refused(&noted(most + 1)), Some(Refusal::TooManyRows));
+
+    // One part of notes for every sheet counts each time.
+    let shared = |notes: usize| {
+        let mut parts = parts(&ordinary());
+        let at = |n: usize| (format!("B{}", n + 2), "x".to_owned());
+        let notes: Vec<_> = (0..notes).map(at).collect();
+        parts.insert("xl/comments.xml".into(), notes_xml(&notes));
+        for sheet in 2..=13 {
+            parts.insert(
+                relations_of(sheet),
+                relations("comments", "../comments.xml"),
+            );
+        }
+        zipped(&parts)
+    };
+    assert_eq!(refused(&shared(1_000)), None);
+    assert_eq!(refused(&shared(2_000)), Some(Refusal::TooManyRows));
+
+    // As long as a cell may be, and one more.
+    let long = |letters: usize| {
+        let mut sheets = ordinary();
+        sheets[1].lines[4].notes.push((2, "x".repeat(letters)));
+        bytes(&sheets)
+    };
+    assert_eq!(refused(&long(90_000)), None);
+    assert_eq!(refused(&long(100_001)), Some(Refusal::NotATable));
+
+    // Damaged, missing, or with what no spreadsheet writes.
+    let mut sheets = ordinary();
+    sheets[1].lines[4].notes.push((2, "algo".into()));
+    let good = parts(&sheets);
+    assert_eq!(refused(&zipped(&good)), None);
+    let notes = "xl/comments2.xml";
+    let with = |xml: Option<String>| {
+        let mut parts = good.clone();
+        match xml {
+            Some(xml) => parts.insert(notes.into(), xml),
+            None => parts.remove(notes),
+        };
+        refused(&zipped(&parts))
+    };
+    let xml = &good[notes];
+    for bad in [
+        None,
+        Some(xml[..xml.len() / 2].to_owned()),
+        Some(format!("<!DOCTYPE comments [<!ENTITY a \"b\">]>{xml}")),
+        Some(xml.replace("algo", "&nadie;")),
+        Some(xml.replace("ref=\"C6\"", "ref=\"seis\"")),
+    ] {
+        assert_ne!(bad.as_ref(), Some(xml));
+        let what = bad.clone();
+        assert_eq!(with(bad), Some(Refusal::Damaged), "{what:?}");
+    }
+}
+
+#[test]
+fn workbook_ac15_a_spoiled_workbook_gives_rows_or_a_reason() {
+    let mut sheets = ordinary();
+    sheets[1].lines[4].notes.push((2, "algo".into()));
+    let good = parts(&sheets);
+    let names: Vec<&String> = good.keys().collect();
+    let (mut read, mut refused_too) = (0, 0);
+    for seed in 0..600usize {
+        let mut parts = good.clone();
+        let name = names[seed % names.len()];
+        let mut xml = good[name].clone().into_bytes();
+        // Any place, in a fixed order.
+        let at = seed * 7_919 % xml.len();
+        match seed / names.len() % 4 {
+            0 => xml.truncate(at),
+            1 => xml[at] = b'9',
+            2 => drop(xml.drain(at..(at + 40).min(good[name].len()))),
+            _ => xml[at] = b'<',
+        }
+        // Every part here is ASCII but for its accents.
+        let xml = String::from_utf8_lossy(&xml).into_owned();
+        parts.insert(name.clone(), xml);
+        match refused(&zipped(&parts)) {
+            None => read += 1,
+            Some(_) => refused_too += 1,
+        }
+    }
+    assert!(read > 50 && refused_too > 50, "{read}, {refused_too}");
+}
+
+/// Workbooks, some of them refused, and what each says that nobody may repeat.
+pub fn with_secrets() -> (Vec<Vec<u8>>, [&'static str; 7]) {
+    let mut sheets = ordinary();
+    let april = &mut sheets[4].lines;
+    april[4] = line("Etiquetasecreta", &[(1, "48151623"), (31, "5")])
+        .with(2, Cell::Text("celdasecreta"))
+        .note(1, "notasecreta");
+    april.push(line("Etiquetasecreta (cambiosecreto)", &[(3, "48151623")]));
+    sheets[0].name = "RESUMEN resumensecreto 2026";
+    let good = parts(&sheets);
+    let mut damaged = good.clone();
+    let notes = &good["xl/comments5.xml"];
+    damaged.insert(
+        "xl/comments5.xml".into(),
+        notes.replace("</comment>", "</otro>"),
+    );
+    let mut missing = good.clone();
+    missing.remove("xl/comments5.xml");
+    let files = vec![
+        zipped(&good),
+        zipped(&damaged),
+        zipped(&missing),
+        bytes(&sheets[..5]),
+    ];
+    let words = [
+        "etiquetasecreta",
+        "cambiosecreto",
+        "celdasecreta",
+        "notasecreta",
+        "resumensecreto",
+        "48151623",
+        "imaginaria",
+    ];
+    (files, words)
+}
+
+/// What the probe says on both outputs, and whether it went well.
+fn probe(name: &str, bytes: &[u8], arguments: &[&str]) -> (String, bool) {
+    let test = std::env::current_exe().unwrap();
+    let places = test
+        .ancestors()
+        .map(|dir| dir.join("examples/workbook_probe"));
+    let built = places.into_iter().find(|p| p.is_file());
+    let built = built.expect("build it first: --example workbook_probe");
+    let dir = std::env::temp_dir().join(format!("mrk-workbook-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("planilla-inventada.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    let output = Command::new(built)
+        .arg(&path)
+        .args(arguments)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let said = [output.stdout, output.stderr].concat();
+    (String::from_utf8(said).unwrap(), output.status.success())
+}
+
+#[test]
+fn workbook_ac17_the_probe_counts_and_says_nothing() {
+    let mut sheets = year(|month| {
+        let mut lines = vec![
+            heading("INGRESOS"),
+            line("Sueldo inventado", &[]),
+            heading("COMIDA"),
+            line("Feria ficticia", &[]),
+            line("Luz inventada", &[]).without_total(),
+            line("", &[]),
+        ];
+        if month == 7 {
+            lines.push(line("Viaje imaginario", &[(3, "40")]));
+        }
+        lines
+    });
+    sheets[2].has_days = false;
+    let april = &mut sheets[4].lines;
+    april[3] = line("Feria ficticia", &[(1, "10"), (31, "20")])
+        .with(2, Cell::Text("doce mil"))
+        .with(TOTAL, Cell::Formula(Some("31")))
+        .with(40, Cell::Number("99"))
+        .note(1, "secreto")
+        .note(0, "secreto");
+    april[5] = line("", &[(5, "7")]);
+    let wanted = "\
+        months: 12, without their row of days: 1\n\
+        headings: 2\n\
+        labels: 5, not in every month: 2\n\
+        rows: 5, bad: 2, without a name: 1\n\
+        notes on amounts: 1, elsewhere: 1\n\
+        numbers outside the table: 1\n\
+        rows without a total: 12\n\
+        totals: 11 of 12 match\n";
+    let file = bytes(&sheets);
+    assert_eq!(probe("counts", &file, &["2026"]), (wanted.to_owned(), true));
+
+    // Nothing else can be asked of it.
+    for arguments in [&[][..], &["este"], &["2026", "--show"]] {
+        let (said, is_ok) = probe("usage", &file, arguments);
+        assert!(
+            !is_ok && said.contains("usage: workbook_probe FILE YEAR"),
+            "{said}"
+        );
+    }
+    let (said, is_ok) = probe("refused", &bytes(&sheets[..6]), &["2026"]);
+    assert_eq!((said.as_str(), is_ok), ("refused: SheetsMissing\n", false));
+}

@@ -13,6 +13,7 @@ mod catalogue;
 mod compound;
 mod csv;
 mod household;
+mod household_year;
 mod invented;
 mod layout;
 mod month;
@@ -32,6 +33,7 @@ use std::path::{Path, PathBuf};
 pub use jiff::civil::Date;
 pub use mrk_money::Currency;
 
+pub use household_year::*;
 pub use layout::*;
 pub use month::*;
 pub use pdf::{PDF_OWNER, PdfLock, PdfObject, pdf_of};
