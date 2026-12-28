@@ -338,8 +338,8 @@ pub struct ImportPreviewRowDto {
     pub amount: Option<MoneyDto>,
     pub category: Option<String>,
     pub issues: Vec<ImportIssueDto>,
-    /// It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
-    /// DEC-543).
+    /// It will arrive set to be omitted: a closing line, one above the titles, or one of 0
+    /// (DEC-519, DEC-543, DEC-553).
     pub is_skipped: bool,
 }
 
@@ -818,7 +818,7 @@ pub enum ImportRowChoice {
         recurring_rule_id: Option<String>,
     },
     Skip {},
-    /// Back to what Rust proposed first ("No omitir").
+    /// Back to what Rust proposed first ("No omitir"). Refused on a line of 0 (DEC-553).
     Restore {},
     Merge {
         entry_id: String,

@@ -15,9 +15,9 @@ use crate::api::{
     ImportRowChoice as Choice, ImportRowDto, ImportRowPatch, ImportRowSelection,
     ImportRowsChangeDto, ImportRowsUpdateInput, RuleStatus, SplitInput,
 };
-use crate::import_prepare::{Preparer, is_left_out, undecided};
+use crate::import_prepare::{Preparer, is_left_out, omitted, undecided};
 use crate::import_review_read::Context;
-use crate::import_row::{RowPurchase, has_interest, is_taken};
+use crate::import_row::{RowPurchase, has_interest, is_taken, is_zero};
 use crate::imports::built_in;
 use crate::support::{Fields, field_error, parse_amount, wire};
 use crate::{ApiError, App, ErrorCode};
@@ -333,7 +333,7 @@ pub(crate) fn each_row<'a, T>(
     Ok((changes, skipped))
 }
 
-fn by_the_user(decision: ImportDecision) -> ImportOutcome {
+pub(crate) fn by_the_user(decision: ImportDecision) -> ImportOutcome {
     ImportOutcome {
         decided_by: Some("user".to_owned()),
         ..undecided(decision)
@@ -390,6 +390,9 @@ fn is_same((marked, its_cuota): &(ImportOutcome, Cuota), row: &ImportRowRow) -> 
 
 impl Editor<'_> {
     fn change(&mut self, old: &ImportRowRow, dto: &ImportRowDto) -> Result<Change, ApiError> {
+        if is_zero(old) && matches!(self.patch.choice, Some(Choice::Restore {})) {
+            return Err(refused("choice", "notAllowed"));
+        }
         let mut row = old.clone();
         let is_corrected = self.correct(&mut row, dto)?;
         let mut target = None;
@@ -514,9 +517,12 @@ impl Editor<'_> {
                     && was.decision != wire(ImportDecision::Skip)
             }
         };
-        let outcome = match row.is_set_aside || is_back && is_left_out(old) {
-            true => by_the_user(ImportDecision::Pending),
-            false => undecided(ImportDecision::Pending),
+        let outcome = if is_zero(row) {
+            omitted()
+        } else if row.is_set_aside || is_back && is_left_out(old) {
+            by_the_user(ImportDecision::Pending)
+        } else {
+            undecided(ImportDecision::Pending)
         };
         decide(row, outcome);
         let splits = &self.review.context.splits;
@@ -524,6 +530,8 @@ impl Editor<'_> {
         // One that the user removed stays removed.
         row.is_share_edited &= row.share_mode.is_none();
         row.share_mode = None;
+        // It takes its item's again.
+        row.item_json = None;
 
         self.set_entered(row);
         let mut dropped = Vec::new();

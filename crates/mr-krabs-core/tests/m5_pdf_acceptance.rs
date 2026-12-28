@@ -605,6 +605,42 @@ fn ac17_a_review_keeps_the_files_sums_until_it_is_discarded() {
     }
 }
 
+/// Commit (REQ-512) records a PDF's rows and leaves none of its sums, in the database file either.
+#[test]
+fn ac17_a_committed_import_keeps_none_of_the_files_sums() {
+    let food = mr_krabs_core::seed::seed_id("expense.food");
+    for layout in PdfLayout::ALL {
+        let mut env = Env::new("cleared-sums");
+        let account = env.account("Una", "CLP");
+        let bytes = statement(layout, false).bytes;
+        let staged = env.stage(&bytes, &account, json!({ "type": "built_in" }));
+        let id = staged.unwrap()["id"].clone();
+        let all = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+        let recorded = json!({ "batchId": id, "rows": all,
+            "patch": { "choice": { "type": "create" }, "categoryId": food } });
+        env.call("import_rows_update", recorded).unwrap();
+        let holds_sums = |env: &Env| {
+            let files = ["mrkrabs.sqlite", "mrkrabs.sqlite-wal"].map(|f| env.dir.join(f));
+            files.iter().any(|f| {
+                let bytes = std::fs::read(f).unwrap_or_default();
+                bytes.windows(10).any(|w| w == b"file_minor")
+            })
+        };
+        assert!(holds_sums(&env), "{layout:?}");
+
+        let done = dispatch(&mut env.app, "import_commit", json!({ "id": id })).unwrap();
+        assert_eq!(done["type"], "committed", "{layout:?}: {done}");
+        assert_eq!(done["batch"]["checks"], json!([]), "{layout:?}");
+        let store = Store::open(&env.dir.join("mrkrabs.sqlite")).unwrap();
+        let kept = "SELECT count(*) FROM import_batch_local WHERE checks_json IS NOT NULL";
+        let kept = store
+            .connection()
+            .query_row(kept, [], |r| r.get::<_, i64>(0));
+        assert_eq!(kept.unwrap(), 0, "{layout:?}");
+        assert!(!holds_sums(&env), "{layout:?}");
+    }
+}
+
 #[test]
 fn ac17_a_review_of_another_file_has_no_sums_to_compare() {
     let mut env = Env::new("other-sums");

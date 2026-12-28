@@ -18,6 +18,12 @@ use mrk_store::Store;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
+#[path = "m5_staging_acceptance/commit.rs"]
+mod commit;
+#[path = "m5_staging_acceptance/commit_since.rs"]
+mod commit_since;
+#[path = "m5_staging_acceptance/commit_whole.rs"]
+mod commit_whole;
 #[path = "m5_staging_acceptance/edits.rs"]
 mod edits;
 #[path = "m5_staging_acceptance/kept.rs"]
@@ -211,6 +217,26 @@ impl Env {
     fn logged(&self, skip: usize) -> Vec<String> {
         let sql = "SELECT entity || '|' || op || '|' || visibility FROM change_log ORDER BY seq";
         self.lines(sql).split_off(skip)
+    }
+
+    /// 20,000 expenses of 2026 already recorded.
+    fn record_many(&self) {
+        let (checking, food) = (&self.accounts["checking"], food());
+        self.sql(&format!(
+            "BEGIN;
+             CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS
+                 (SELECT 0 UNION ALL SELECT i + 1 FROM c WHERE i < 19999) SELECT i FROM c;
+             INSERT INTO journal_entry (id,entry_date,kind,description,hlc,hlc_device)
+                 SELECT 'e' || i, date('2026-01-01', '+' || (i % 365) || ' days'), 'regular',
+                     'COMERCIO FICTICIO ' || (i % 300) || ' SANTIAGO', 1, 'a' FROM n;
+             INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,hlc,
+                 hlc_device) SELECT 'a' || i, 'e' || i, 'account', '{checking}',
+                     -1000 - (i * 7919) % 1000, 'CLP', 'cleared', 1, 'a' FROM n;
+             INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,hlc_device)
+                 SELECT 'c' || i, 'e' || i, 'category', '{food}', 1000 + (i * 7919) % 1000, 'CLP', 1,
+                     'a' FROM n;
+             COMMIT;"
+        ));
     }
 
     /// Leaves a review as Commit will: each row with its key and what it became, and no text.
@@ -2172,27 +2198,13 @@ fn timed(
 #[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
 fn c35_a_review_is_prepared_and_read_within_its_budget() {
     let mut env = Env::new("c35");
-    let (checking, food) = (env.accounts["checking"].clone(), food());
+    let food = food();
     let mut split = env.household();
     let shares = array(&split["parts"]);
     split["parts"] = json!([shares[0], shares[1], { "newParticipantName": "Amistad Inventada" }]);
     let mine = env.accounts["mine"].clone();
     let mut slow = Vec::new();
-    env.sql(&format!(
-        "BEGIN;
-         CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS
-             (SELECT 0 UNION ALL SELECT i + 1 FROM c WHERE i < 19999) SELECT i FROM c;
-         INSERT INTO journal_entry (id,entry_date,kind,description,hlc,hlc_device)
-             SELECT 'e' || i, date('2026-01-01', '+' || (i % 365) || ' days'), 'regular',
-                 'COMERCIO FICTICIO ' || (i % 300) || ' SANTIAGO', 1, 'a' FROM n;
-         INSERT INTO posting (id,entry_id,leg,account_id,amount_minor,currency_code,status,hlc,
-             hlc_device) SELECT 'a' || i, 'e' || i, 'account', '{checking}',
-                 -1000 - (i * 7919) % 1000, 'CLP', 'cleared', 1, 'a' FROM n;
-         INSERT INTO posting (id,entry_id,leg,category_id,amount_minor,currency_code,hlc,hlc_device)
-             SELECT 'c' || i, 'e' || i, 'category', '{food}', 1000 + (i * 7919) % 1000, 'CLP', 1,
-                 'a' FROM n;
-         COMMIT;"
-    ));
+    env.record_many();
     for (rows, most) in [(500, 1_000), (20_000, 10_000)] {
         let file = sized::csv_of_movements(7, rows);
         let name = format!("{rows}.csv");

@@ -307,7 +307,10 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Summary line** (`text-sm text-muted-foreground`): file name · account · period. The account line's
   "Cambiar" (ghost, small) opens a dialog with "Cuenta" and the warning "La revisión se prepara de nuevo y se
   pierde lo que elegiste." (DEC-508), with "Cancelar" and the primary "Preparar revisión". With the same account chosen it closes
-  and sends nothing. A file name truncates (DEC-247).
+  and sends nothing. A file name truncates (DEC-247). An account in another currency is refused under "Cuenta": "Elige una cuenta en
+  {moneda}: los montos de esta revisión están en esa moneda." *(DEC-551)*
+- **While a review is open,** its account can't change its currency or its kind; Cuentas says so under the field: "No se puede
+  cambiar: la cuenta tiene una importación en revisión." *(DEC-551)*
 - **Closing balance** (DEC-503 Q7): shown when the file has one, never blocks. Agreeing: "El saldo final
   coincide: {saldo}." (`Check`, `muted-foreground`). Not agreeing: the line above (`TriangleAlert`,
   `warning`). "Quedaría" is the account's balance on the period's last day with this import counted, from
@@ -407,8 +410,8 @@ truncating with the tooltip of DEC-247.
 | `installment_purchase` | Compra en cuotas | "{total} cuotas" |
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
-| `skip` | Omitir | "Ya importada" when that is why |
-| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
+| `skip` | Omitir | "Ya importada" when that is why; "No parece un movimiento." on a closing line (DEC-519) or one of $0, which has no "No omitir" (DEC-553) |
+| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 
 Rows to omit or already recorded are `text-muted-foreground`, words included, so they read as "nothing will
@@ -469,7 +472,9 @@ movimiento nuevo"; they are drawn here to place them.
   whatever they score, unless one of them joins a purchase *(DEC-530)*.
 - A merge never marks a recurring item as paid (DEC-501 Q3: it only marks the transaction "Liquidado"); that is done from
   Recurrentes.
-- A recorded transaction taken by another row is listed `aria-disabled` with "Ya lo usa la fila del {fecha}."
+- A recorded transaction taken by another row is listed `aria-disabled` with "Ya lo usa la fila del {fecha}."; one taken by a row of
+  another open review, with "Ya lo usa otra revisión abierta."; one an earlier import used, with "Ya lo usa una importación
+  anterior." *(DEC-551)*
 
 ### Transfers (DEC-504 Q10)
 
@@ -488,6 +493,8 @@ movimiento nuevo"; they are drawn here to place them.
   choose for the others; joining it or pairing it does *(DEC-532)*.
 - The other side was saved as an expense or income: "Convertir en transferencia", never chosen on arrival, with
   "«{descripción}» del {fecha} deja de ser un {gasto|ingreso}. Si deshaces la importación, vuelve a como estaba."
+- One that can't be converted is listed `aria-disabled` with the reason, "No se puede convertir en transferencia: es un gasto
+  compartido.", and the row waits for the user *(DEC-524, DEC-551)*.
 - Several matches: the user chooses. Two currencies are never proposed. A transfer to the partner's account is
   a plain transfer: "No salda cuentas entre ustedes; para eso está Liquidar cuentas." shows when Otra cuenta is
   the other member's.
@@ -503,6 +510,7 @@ movimiento nuevo"; they are drawn here to place them.
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
+| A charge that reads like the card's payment | **none chosen:** "Es una compra" · "Es el pago de la tarjeta", under "Puede ser el pago de la tarjeta: el archivo lo trae como un cargo." The table says "¿Compra o pago?" *(DEC-548, DEC-549, DEC-551)* |
 | Fits an unpaid recurring item | "Registrar y marcar como pagado: {recurrente}, {fecha}" · "Crear un movimiento nuevo" |
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust
@@ -598,9 +606,9 @@ movimiento nuevo"; they are drawn here to place them.
 
 ## The row menu
 
-"Compartir…", "Crear regla…" (`pages/reglas.md`), "No sugerir más esta categoría" (only on "Sugerida";
+"Compartir…", "Cambiar a abono" or "Cambiar a cargo" (turns the row's sign, DEC-548), "Crear regla…" (`pages/reglas.md`), "No sugerir más esta categoría" (only on "Sugerida";
 `suggestion_ignore`; the category is removed from the row), "Omitir" or "No omitir". "No omitir" goes back to what Rust first
-proposed; when that was to omit (an "Ya importada" line), the row is left unresolved, "Elige qué hacer". After the user picks a
+proposed; when that was to omit (an "Ya importada" line), the row is left unresolved, "Elige qué hacer". A line of $0 has no "No omitir" (DEC-553). After the user picks a
 category, the source line reads "Elegida por ti" and "Crear regla…" is the way to keep it for next time.
 
 ## Commit
@@ -775,6 +783,8 @@ Strings already given in both languages above are not repeated.
 | more actions | Más acciones | More actions |
 | other columns | Usar otras columnas… | Use other columns… |
 | change account | Cambiar | Change |
+| account in another currency | Elige una cuenta en {moneda}: los montos de esta revisión están en esa moneda. | Choose an account in {currency}: this review's amounts are in that currency. |
+| account under review | No se puede cambiar: la cuenta tiene una importación en revisión. | *(not approved yet)* |
 | change account warning | La revisión se prepara de nuevo y se pierde lo que elegiste. | The review is prepared again and your choices are lost. |
 | balance agrees | El saldo final coincide: {saldo}. | The closing balance matches: {balance}. |
 | balance differs | El saldo final no coincide: el archivo dice {archivo} y en Mr Krabs quedaría {app}. | The closing balance doesn't match: the file says {file} and Mr Krabs would have {app}. |
@@ -827,6 +837,10 @@ Strings already given in both languages above are not repeated.
 | score | {puntaje} de 100 | {score} out of 100 |
 | merge hint | Se conserva el movimiento que ya tienes; solo pasa a Liquidado. | The one you already have is kept; it only becomes Cleared. |
 | candidate taken | Ya lo usa la fila del {fecha}. | Already used by the row of {date}. |
+| taken by another review | Ya lo usa otra revisión abierta. | Already used by another open review. |
+| taken by an earlier import | Ya lo usa una importación anterior. | Already used by an earlier import. |
+| can't convert | No se puede convertir en transferencia: {motivo} | It can't be turned into a transfer: {reason} |
+| can't convert, reasons | es un gasto compartido. / es una devolución. / es una compra en cuotas. / está conciliado. / paga un recurrente. | it is a shared expense. / it is a refund. / it is a purchase in installments. / it is reconciled. / it pays a recurring item. |
 | note / status | Nota / Estado | Note / Status |
 | refund group | Devolución de un gasto | Refund of an expense |
 | refund hint | Se registra como devolución. | It is recorded as a refund. |
@@ -846,6 +860,11 @@ Strings already given in both languages above are not repeated.
 | rest hint | En Mr Krabs se cuentan desde la 1: «1 de {n}». | In Mr Krabs they count from 1: “1 of {n}”. |
 | writes nothing | No se escribe nada. | Nothing is written. |
 | do card payment | Es el pago de la tarjeta | It is the card payment |
+| purchase or payment | ¿Compra o pago? | Purchase or payment? |
+| purchase or payment hint | Puede ser el pago de la tarjeta: el archivo lo trae como un cargo. | This may be the card payment: the file has it as a charge. |
+| do card purchase | Es una compra | It is a purchase |
+| turn a row | Cambiar a abono / Cambiar a cargo | Change to credit / Change to charge |
+| closing line | No parece un movimiento. | It doesn't look like a transaction. |
 | paying account | Cuenta que pagó | Paying account |
 | do recurring | Registrar y marcar como pagado: {recurrente}, {fecha} | Record and mark as paid: {recurring}, {date} |
 | cash price | Precio al contado | Cash price |

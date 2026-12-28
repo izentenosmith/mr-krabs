@@ -66,6 +66,22 @@ pub(crate) struct Payment {
     pub is_item_readable: bool,
 }
 
+/// What a row under review took from the recurring item it pays, when it started to (N-549).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemTaken {
+    pub rule_id: String,
+    pub category_id: Option<String>,
+    pub split: Option<SplitInput>,
+}
+
+impl ItemTaken {
+    /// The error quotes what is stored: never show it.
+    pub(crate) fn from_json(json: Option<&str>) -> serde_json::Result<Option<Self>> {
+        json.map(serde_json::from_str).transpose()
+    }
+}
+
 /// What a line that pays a recurring item takes from it, and how the item is shown.
 pub(crate) struct ItemFacts {
     pub name: String,
@@ -881,6 +897,14 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an imported line that pays `rule_id` writes to it, and the date it pays, the oldest
+    /// unpaid one. The review showed the line's category, the item's or another one (N-531), so it
+    /// isn't compared with the template.
+    pub(crate) fn pay_item(&self, rule_id: &str) -> Result<(RuleWrite, String), ApiError> {
+        let rule = self.live_rule(rule_id, "recurringLink")?;
+        Ok((self.advance(&rule)?, rule.next.to_string()))
+    }
+
     /// What an expense that becomes a refund writes to the rule it paid: its next date moved
     /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
     /// Nothing either while another live entry is known to have paid that date. Among entries with
@@ -1003,11 +1027,14 @@ impl App {
                 continue;
             }
             let rule = self.rule_of(row)?;
-            let split = if rule.shares.is_empty() {
-                None
-            } else {
-                let payer = self.payer_of_account(rule.account_id())?;
-                Some(posting_split(payer.as_deref(), rule.weights()?)?)
+            // With nobody to pay, what it says of a split isn't one.
+            let payer = match rule.shares.is_empty() {
+                true => None,
+                false => self.payer_of_account(rule.account_id())?,
+            };
+            let split = match payer {
+                Some(payer) => Some(posting_split(Some(&payer), rule.weights()?)?),
+                None => None,
             };
             let is_income = rule.source.account_id.is_none();
             let amount = match rule.expectation {

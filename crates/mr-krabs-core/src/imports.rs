@@ -170,6 +170,7 @@ fn pdf_preview_dto(statement: Statement) -> ImportPreviewDto {
 }
 
 fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
+    let is_skipped = row.is_skipped || row.is_zero();
     ImportPreviewRowDto {
         line: row.line,
         date: row.date.map(|d| d.to_string()),
@@ -177,7 +178,7 @@ fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
         amount: row.amount.map(MoneyDto::from_money),
         category: row.category,
         issues: row.issues.into_iter().map(issue_dto).collect(),
-        is_skipped: row.is_skipped,
+        is_skipped,
     }
 }
 
@@ -443,10 +444,8 @@ impl App {
     }
 
     /// Writes a review's rows, all or none.
-    pub fn import_commit(&mut self, _id: String) -> Result<ImportCommitDto, ApiError> {
-        command("import_commit", || {
-            Err(ApiError::not_implemented("import_commit"))
-        })
+    pub fn import_commit(&mut self, id: String) -> Result<ImportCommitDto, ApiError> {
+        command("import_commit", || self.commit_review(&id))
     }
 
     /// What undoing an import would do.

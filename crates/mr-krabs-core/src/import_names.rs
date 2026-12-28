@@ -1,19 +1,20 @@
 //! The category names of a bank's file that mean nothing yet, and what the user says they mean
 //! (REQ-511). The review keeps it; only Commit gives it to the format (DEC-505).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use mrk_domain::normalize_name;
-use mrk_store::ImportNameRow;
+use mrk_store::{ImportMappingRow, ImportNameRow, ImportProfileRow, Write};
 
 use crate::api::{
     CategoryKind, CategorySource, ImportCategoryResolveInput, ImportDecision, ImportRowsChangeDto,
     ImportSides, ImportTarget, UnknownCategoryDto,
 };
-use crate::import_edit::refused;
+use crate::import_edit::{OpenReview, refused};
 use crate::import_prepare::side_of;
 use crate::import_review_read::show_all;
-use crate::support::wire;
+use crate::seed::seed_id;
+use crate::support::{from_wire, wire};
 use crate::{ApiError, App};
 
 impl App {
@@ -21,12 +22,8 @@ impl App {
     pub(crate) fn unknown_categories(&self, id: &str) -> Result<Vec<UnknownCategoryDto>, ApiError> {
         use ImportDecision as D;
         let review = self.review_to_change(id)?;
-        let profiles = self.store.import_profiles()?;
-        let profile = profiles
-            .into_iter()
-            .find(|p| Some(&p.id) == review.batch.profile_id.as_ref());
-        let is_remembered = profile.is_none_or(|p| p.scope != "household")
-            || review.account.visibility == "shared_full";
+        let profile = self.format_of(&review)?;
+        let is_remembered = profile.is_none_or(|p| remembers(&p, &review));
         let mut names: Vec<UnknownCategoryDto> = Vec::new();
         let mut places: HashMap<String, usize> = HashMap::new();
         for shown in show_all(&review.rows, &review.context)? {
@@ -63,6 +60,89 @@ impl App {
             }
         }
         Ok(names)
+    }
+
+    fn format_of(&self, review: &OpenReview) -> Result<Option<ImportProfileRow>, ApiError> {
+        let mut profiles = self.store.import_profiles()?.into_iter();
+        Ok(profiles.find(|p| Some(&p.id) == review.batch.profile_id.as_ref()))
+    }
+
+    /// Gives the format the names that the review resolved, each in the place of what it
+    /// remembered for that side.
+    pub(crate) fn remember_names(
+        &self,
+        w: &Write<'_>,
+        review: &OpenReview,
+    ) -> Result<(), ApiError> {
+        let profile = self.format_of(review)?;
+        let Some(profile) = profile.filter(|p| remembers(p, review)) else {
+            return Ok(());
+        };
+        let mut resolved: BTreeMap<String, Vec<ImportNameRow>> = BTreeMap::new();
+        for name in self.store.import_names(&review.batch.id)? {
+            resolved
+                .entry(name.name_key.clone())
+                .or_default()
+                .push(name);
+        }
+        let mut remembered = self.store.import_mappings()?;
+        remembered.retain(|m| m.profile_id == profile.id && m.sheet_part.is_none());
+        // As the file first writes each one.
+        let mut written: HashMap<String, &String> = HashMap::new();
+        for name in review
+            .rows
+            .iter()
+            .filter_map(|r| r.source_category.as_ref())
+        {
+            written.entry(normalize_name(name)).or_insert(name);
+        }
+        for (key, names) in resolved {
+            let old = remembered
+                .iter()
+                .filter(|m| normalize_name(&m.source_name) == key);
+            let old: Vec<&ImportMappingRow> = old.collect();
+            let known = old.iter().filter_map(|m| {
+                Some(ImportNameRow {
+                    name_key: key.clone(),
+                    applies_to: m.applies_to.clone(),
+                    category_id: m.category_id.clone()?,
+                })
+            });
+            let mut now: Vec<ImportNameRow> = known.collect();
+            for name in &names {
+                now = meanings(&now, from_wire(&name.applies_to)?, |applies_to, id| {
+                    ImportNameRow {
+                        name_key: key.clone(),
+                        applies_to: wire(applies_to),
+                        category_id: id.unwrap_or(&name.category_id).to_owned(),
+                    }
+                });
+            }
+            for gone in &old {
+                if now.iter().all(|n| n.applies_to != gone.applies_to) {
+                    w.update_import_mapping(&ImportMappingRow {
+                        deleted: true,
+                        ..(*gone).clone()
+                    })?;
+                }
+            }
+            for name in now {
+                let source_name = written.get(&key).copied().unwrap_or(&key);
+                let row = ImportMappingRow {
+                    id: name_id(&profile.id, &key, &name.applies_to),
+                    profile_id: profile.id.clone(),
+                    source_name: source_name.clone(),
+                    applies_to: name.applies_to,
+                    sheet_part: None,
+                    category_id: Some(name.category_id),
+                    account_id: None,
+                    scope: profile.scope.clone(),
+                    deleted: false,
+                };
+                w.remember_import_name(&row, &key)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn resolve_category(
@@ -131,6 +211,16 @@ impl App {
         let changed = on_sides.len();
         self.rows_change(&batch.id, changed, all - changed, Vec::new())
     }
+}
+
+/// Whether the format keeps the names of this review (DEC-509).
+fn remembers(profile: &ImportProfileRow, review: &OpenReview) -> bool {
+    profile.scope != "household" || review.account.visibility == "shared_full"
+}
+
+/// The same on every Mac (ADR-0008), so that a name remembered on two of them is one.
+fn name_id(profile_id: &str, key: &str, applies_to: &str) -> String {
+    seed_id(&format!("import_name.{profile_id}.{applies_to}.{key}"))
 }
 
 /// What the name means once `sides` takes the new category. `both` never lives beside the others.
