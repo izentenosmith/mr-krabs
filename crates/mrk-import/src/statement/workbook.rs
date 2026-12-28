@@ -11,6 +11,7 @@ use mrk_money::{Currency, Money};
 
 use super::grid::{Cell, Grid};
 use super::month_sheet::{Month, SheetRow, months};
+use super::notes::Notes;
 use super::row_names::RowNames;
 use super::{
     CellIssue, Field, IssueCode, MAX_ROWS, ReadError, Refusal, Source, SourceFile, Spent, cells,
@@ -145,11 +146,17 @@ impl SourceFile {
         };
         let place = |month| self.sheets.iter().position(|s| normalize_name(s) == month);
         let places: Vec<usize> = MONTHS.into_iter().filter_map(place).collect();
-        let grids: Vec<Grid> = quiet::while_reading(|| book.all_lines(&places, spent))?;
+        let (grids, notes): (Vec<Grid>, Vec<Notes>) = quiet::while_reading(|| {
+            let grids = book.all_lines(&places, spent)?;
+            Ok((grids, book.notes(&places, spent)?))
+        })?;
         let months = months(&grids)?;
         let mut reading = Reading::new(&months, year, currency);
-        for (number, month) in (1..).zip(&months) {
+        for ((number, month), notes) in (1..).zip(&months).zip(notes) {
+            reading.notes = notes;
             reading.month(number, month, on_row)?;
+            let elsewhere = u32::try_from(reading.notes.len()).unwrap_or(u32::MAX);
+            reading.workbook.counts.notes_elsewhere += elsewhere;
         }
         Ok(reading.finish())
     }
@@ -167,6 +174,8 @@ struct Reading {
     year: i16,
     currency: Currency,
     names: RowNames,
+    /// Those of the month being read that no row took yet.
+    notes: Notes,
     /// Where each label is in the workbook's, by its name's key and its part.
     places: HashMap<(String, SheetPart), usize>,
     /// The months that have each label, one bit for each.
@@ -189,6 +198,7 @@ impl Reading {
             year,
             currency,
             names: RowNames::of(months),
+            notes: Notes::new(),
             places: HashMap::new(),
             label_months: Vec::new(),
             workbook: Workbook {
@@ -215,7 +225,8 @@ impl Reading {
             if let Some(label) = label.filter(|_| row.name.is_some()) {
                 self.label_months[label] |= 1 << number;
             }
-            for (day, cell) in month.columns.days(row.line) {
+            for (day, at, cell) in month.columns.days(row.line) {
+                let cell = (at, cell);
                 self.cell((number, day), (row, label), cell, on_row)?;
             }
             let total = month.columns.total(row.line);
@@ -245,7 +256,7 @@ impl Reading {
         &mut self,
         (month, day): (u8, u8),
         (row, label): (&SheetRow, Option<usize>),
-        cell: &Cell,
+        (column, cell): (u32, &Cell),
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
         let amount = self.amount(cell, row.part);
@@ -286,7 +297,7 @@ impl Reading {
             date,
             label,
             amount,
-            note: None,
+            note: self.notes.remove(&(row.line.number, column)).flatten(),
             issues,
         });
         match on_row(count + 1) {

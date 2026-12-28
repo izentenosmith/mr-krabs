@@ -39,10 +39,10 @@ impl Columns {
         u8::try_from(day).ok().filter(|_| day <= LAST_DAY)
     }
 
-    /// The cells of a line's days.
-    pub(super) fn days(self, line: &Line) -> impl Iterator<Item = (u8, &Cell)> {
+    /// The cells of a line's days, each with its day and its column.
+    pub(super) fn days(self, line: &Line) -> impl Iterator<Item = (u8, u32, &Cell)> {
         let cells = line.cells();
-        cells.filter_map(move |(column, cell)| Some((self.day(column)?, cell)))
+        cells.filter_map(move |(column, cell)| Some((self.day(column)?, column, cell)))
     }
 
     pub(super) fn total(self, line: &Line) -> Option<&Cell> {

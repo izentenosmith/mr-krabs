@@ -39,6 +39,7 @@ mod cells;
 mod csv;
 mod grid;
 mod month_sheet;
+mod notes;
 mod package;
 mod pdf;
 mod quiet;
@@ -73,6 +74,8 @@ pub const MAX_MOVED_BYTES: u64 = 2_000_000_000;
 pub const MAX_SEARCHED_BYTES: u64 = 2 * MAX_UNPACKED_BYTES;
 /// Longest description of a transaction, in characters.
 const MAX_DESCRIPTION: usize = 500;
+/// Most notes on the cells of a workbook: one for each row it may have.
+pub const MAX_NOTES: u64 = MAX_ROWS as u64;
 
 /// A file's description as a transaction keeps it: cut to what one can hold (N-533, Q-m5-reader-6).
 pub fn recorded_description(text: &str) -> &str {
@@ -160,6 +163,8 @@ pub struct Spent {
     pub style_bytes: u64,
     /// Texts that an XLSX lists for its cells to share, used or not.
     pub shared_texts: u64,
+    /// Notes on the cells of a workbook's months.
+    pub notes: u64,
     /// Bytes that the library moves to join the pieces of an `.xls`'s records.
     pub moved_bytes: u64,
     /// Bytes gone through to choose a sheet, one that is refused included.

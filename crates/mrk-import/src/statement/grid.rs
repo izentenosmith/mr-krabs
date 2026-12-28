@@ -6,7 +6,7 @@ use super::{MAX_CELLS, MAX_ROWS, MAX_UNPACKED_BYTES, Refusal, Spent};
 
 /// Most columns, and most characters in a cell (N-533).
 pub(super) const MAX_COLUMNS: u32 = 256;
-const MAX_CELL_CHARS: usize = 100_000;
+pub(super) const MAX_CELL_CHARS: usize = 100_000;
 /// Lines with something in them that may come before the first movement, on top of
 /// [`MAX_ROWS`]. Where the titles are isn't known yet while the lines are read.
 const MAX_LINES_ABOVE: u32 = 1_000;

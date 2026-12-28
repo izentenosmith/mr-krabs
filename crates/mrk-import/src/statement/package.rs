@@ -18,7 +18,7 @@ const SHARED_TEXTS: &[u8] = b"sharedstrings.xml";
 const WORKBOOK: &str = "/relationships/officeDocument";
 const BUFFER: usize = 64 * 1024;
 
-type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+pub(super) type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
 /// Unpacks every part to its end, which also checks its size and its checksum (N-520), and gives
 /// back the size of the largest. Then counts what the library will keep of them.
@@ -27,7 +27,7 @@ pub(super) fn check(bytes: &[u8], spent: &mut Spent) -> Result<u64, Refusal> {
     let parts = unpack(&mut archive, spent)?;
     // Before too, so that the targets are not too many to keep.
     check_others(&parts, &Roots::default())?;
-    let roots = roots(&mut archive, &parts)?;
+    let roots = roots(&mut archive, parts.iter().map(|(name, _)| name))?;
     check_others(&parts, &roots)?;
 
     // Those of a sheet, such as its links, are read with it.
@@ -104,7 +104,7 @@ fn check_others(parts: &[(Vec<u8>, u64)], roots: &Roots) -> Result<(), Refusal> 
 }
 
 /// A part's name as the library compares it.
-fn looked_up(name: &[u8]) -> Vec<u8> {
+pub(super) fn looked_up(name: &[u8]) -> Vec<u8> {
     let name = name.to_ascii_lowercase().into_iter();
     name.map(|b| if b == b'\\' { b'/' } else { b }).collect()
 }
@@ -115,7 +115,7 @@ fn folder(name: &[u8]) -> &[u8] {
 }
 
 /// Gives each opening tag of a part, as the library sees them.
-fn each_tag(
+pub(super) fn each_tag(
     archive: &mut Archive,
     index: usize,
     mut on_tag: impl FnMut(&BytesStart) -> Result<(), Refusal>,
@@ -140,17 +140,23 @@ fn each_tag(
 /// The workbooks that the file names. They may have any name, but no sheet is beside one, nor
 /// above it.
 #[derive(Default)]
-struct Roots {
-    names: BTreeSet<Vec<u8>>,
+pub(super) struct Roots {
+    pub(super) names: BTreeSet<Vec<u8>>,
     /// Where the library looks for the relationships of each.
     relations: BTreeSet<Vec<u8>>,
     folders: BTreeSet<Vec<u8>>,
 }
 
-fn roots(archive: &mut Archive, parts: &[(Vec<u8>, u64)]) -> Result<Roots, Refusal> {
+pub(super) fn roots<'a>(
+    archive: &mut Archive,
+    parts: impl Iterator<Item = &'a Vec<u8>>,
+) -> Result<Roots, Refusal> {
     let mut roots = Roots::default();
     // Two names can be the same one for the library, which opens either.
-    for (index, _) in (parts.iter().enumerate()).filter(|(_, (name, _))| name == b"_rels/.rels") {
+    for (index, _) in parts
+        .enumerate()
+        .filter(|(_, name)| *name == b"_rels/.rels")
+    {
         each_tag(archive, index, |tag| {
             let (mut is_workbook, mut targets) = (false, Vec::new());
             for attribute in tag.attributes().with_checks(false) {

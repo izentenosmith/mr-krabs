@@ -5,6 +5,7 @@ use std::io::Cursor;
 use calamine::{DataRef, Reader, Xlsx};
 
 use super::grid::{Builder, Cell, Grid};
+use super::notes::{self, Notes};
 use super::package::check;
 use super::spreadsheet::{Opened, container, date, first_table, is_zip, worksheets};
 use super::{DateFormat, MAX_SEARCHED_BYTES, Refusal, Spent, cells};
@@ -46,6 +47,13 @@ impl Book {
     pub(super) fn lines(&self, sheet: usize, spent: &mut Spent) -> Result<Grid, Refusal> {
         let mut grids = self.all_lines(&[sheet], spent)?;
         grids.pop().ok_or(Refusal::NoRows)
+    }
+
+    /// The notes on the cells of each of `sheets`.
+    pub(super) fn notes(&self, sheets: &[usize], spent: &mut Spent) -> Result<Vec<Notes>, Refusal> {
+        let name = |sheet: &usize| self.sheets.get(*sheet).ok_or(Refusal::NoRows);
+        let names = sheets.iter().map(name).collect::<Result<Vec<_>, _>>()?;
+        notes::read(&self.bytes, &names, spent)
     }
 
     /// Those of each of `sheets`.
