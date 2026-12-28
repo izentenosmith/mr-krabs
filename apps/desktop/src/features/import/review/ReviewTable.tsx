@@ -152,7 +152,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
   const isAwaiting = target !== null && ("index" in target.to || !!target.to.isAwaited);
   const wanted = Math.max(view.lastShown(), !isAwaiting ? 0 : "index" in target!.to ? target!.to.index : rows.length);
   useEffect(() => {
-    if (missing > 0 && wanted >= rows.length) need(wanted);
+    if (missing > 0) need(wanted);
   });
 
   useImperativeHandle(ref, () => ({

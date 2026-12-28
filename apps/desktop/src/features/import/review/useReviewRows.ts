@@ -15,6 +15,7 @@ export function useReviewRows(batchId: string, filter: ImportFilter, total: numb
   const rows = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [query.data]);
   const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
   const [needed, setNeeded] = useState<{ filter: ImportFilter; index: number }>({ filter, index: 0 });
+  if (needed.filter !== filter) setNeeded({ filter, index: 0 });
   const upTo = needed.filter === filter ? needed.index : 0;
   useEffect(() => {
     if (upTo >= rows.length && hasNextPage && !isFetching && !isFetchNextPageError) void fetchNextPage();

@@ -629,3 +629,36 @@ it("C4: Enter on «Regla» is the link's own", async () => {
   expect(fireEvent.keyDown(link, { key: "Enter" })).toBe(true);
   expect(fireEvent.keyDown(link, { key: "Enter", metaKey: true })).toBe(false);
 });
+
+describe("C8: a jump to the end that was left", () => {
+  let undo: () => void;
+  afterEach(() => undo());
+  const jump = async () => {
+    undo = layOut(3_000);
+    load([...Array.from({ length: 3_000 }, (_, i) => row(i + 1, `FILA ${i + 1}`)), row(3_001, "AHORRO", { decision: "transfer", transferAccountId: "a-save" })]);
+    await openTable();
+    const first = await rowOf("FILA 1");
+    act(() => first.focus());
+    api.import.rows.mockClear();
+    fireEvent.keyDown(first, { key: "ArrowDown", metaKey: true });
+  };
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 500)));
+
+  it("a jump that was left with another key stops asking", async () => {
+    await jump();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    await settle();
+    expect(api.import.rows.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("a jump that was left for another filter isn't taken up again on coming back", async () => {
+    await jump();
+    fireEvent.click(await filter("Transferencias"));
+    await rowOf("AHORRO");
+    fireEvent.click(await filter("Todas"));
+    await rowOf("FILA 1");
+    api.import.rows.mockClear();
+    await settle();
+    expect(api.import.rows).not.toHaveBeenCalled();
+  });
+});
