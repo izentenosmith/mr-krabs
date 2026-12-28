@@ -8,6 +8,8 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mrk_sync::{Hlc, HlcClock};
@@ -37,7 +39,17 @@ impl Visibility {
 }
 
 /// Columns that identify or stamp a row; never logged as fields.
-const NOT_FIELDS: [&str; 3] = ["id", "hlc", "hlc_device"];
+pub(crate) const NOT_FIELDS: [&str; 3] = ["id", "hlc", "hlc_device"];
+
+/// One row's change, as [`Store::log`] writes it.
+pub(crate) struct LoggedChange<'a> {
+    pub entity: &'a str,
+    pub id: &'a str,
+    pub is_delete: bool,
+    /// `{"<field>": {"old": …, "new": …}}`
+    pub fields: Map<String, Json>,
+    pub visibility: Visibility,
+}
 
 /// The local device and the last HLC it issued.
 #[derive(Debug)]
@@ -49,14 +61,11 @@ pub(crate) struct LocalClock {
 impl LocalClock {
     /// Issues the next stamp inside `tx`. The log is re-read first, so a change another
     /// connection committed is never out-stamped by a stale in-memory clock.
-    fn tick(&self, tx: &Transaction<'_>) -> Result<Stamp> {
+    fn tick(&self, tx: &Transaction<'_>, now_ms: u64) -> Result<Stamp> {
         let logged = max_logged_hlc(tx)?;
         if logged > self.last.get() {
             self.last.set(logged);
         }
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
         let mut clock = HlcClock::new(self.last.get());
         let hlc = clock.tick(now_ms).map_err(StoreError::Clock)?;
         self.last.set(hlc);
@@ -89,6 +98,34 @@ impl Store {
             last: Cell::new(last),
         });
         Ok(device)
+    }
+
+    /// The time changes are stamped with: the fixed one, else the device's clock.
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.fixed_now_ms.unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64)
+        })
+    }
+
+    /// Fixes the time changes are stamped with, or with `None` returns to the device's clock. For
+    /// tests.
+    pub fn set_now_ms(&mut self, now_ms: Option<u64>) {
+        self.fixed_now_ms = now_ms;
+    }
+
+    /// A counter that moves whenever a change is logged, just before its commit. Reading it needs
+    /// no access to the store.
+    pub fn position_counter(&self) -> Arc<AtomicU64> {
+        self.position.clone()
+    }
+
+    /// Takes the place of `old`: whoever holds its position counter sees it move.
+    pub fn continue_from(&mut self, old: &Store) {
+        self.position = old.position.clone();
+        self.fixed_now_ms = old.fixed_now_ms;
+        self.position.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The local device id, once [`Store::ensure_local_device`] ran.
@@ -153,17 +190,26 @@ impl Store {
         }
         let deleted =
             |r: Option<&Row>| r.and_then(|r| r.get("deleted")) == Some(&Value::Integer(1));
-        let op = if deleted(Some(after)) && !deleted(before) {
-            "delete"
-        } else {
-            "upsert"
-        };
-
-        let stamp = local.tick(tx)?;
+        let stamp = local.tick(tx, self.now_ms())?;
         tx.execute(
             &format!("UPDATE {entity} SET hlc = ?1, hlc_device = ?2 WHERE id = ?3"),
             params![stamp.hlc, stamp.device, id],
         )?;
+        let change = LoggedChange {
+            entity,
+            id,
+            is_delete: deleted(Some(after)) && !deleted(before),
+            fields,
+            visibility,
+        };
+        self.log(tx, &stamp, change)?;
+        Ok(Some(stamp))
+    }
+
+    /// Writes one `change_log` row, and moves the clock of each of its fields to `stamp` unless it
+    /// is past it.
+    pub(crate) fn log(&self, tx: &Transaction<'_>, stamp: &Stamp, c: LoggedChange) -> Result<()> {
+        let fields: Vec<String> = c.fields.keys().cloned().collect();
         tx.execute(
             "INSERT INTO change_log \
              (change_id, hlc, device_id, entity, entity_id, op, fields_json, visibility, applied_at) \
@@ -172,11 +218,11 @@ impl Store {
                 uuid::Uuid::now_v7().to_string(),
                 stamp.hlc,
                 stamp.device,
-                entity,
-                id,
-                op,
-                Json::Object(fields.clone()).to_string(),
-                visibility.as_str(),
+                c.entity,
+                c.id,
+                if c.is_delete { "delete" } else { "upsert" },
+                Json::Object(c.fields).to_string(),
+                c.visibility.as_str(),
             ],
         )?;
         let mut clock = tx.prepare_cached(
@@ -186,10 +232,11 @@ impl Store {
              DO UPDATE SET hlc = excluded.hlc, device_id = excluded.device_id \
              WHERE (excluded.hlc, excluded.device_id) > (field_clock.hlc, field_clock.device_id)",
         )?;
-        for field in fields.keys() {
-            clock.execute(params![entity, id, field, stamp.hlc, stamp.device])?;
+        for field in fields {
+            clock.execute(params![c.entity, c.id, field, stamp.hlc, stamp.device])?;
         }
-        Ok(Some(stamp))
+        self.position.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 
     /// Runs `mutate` on one row and logs what it changed (see [`Store::record_change`]).
