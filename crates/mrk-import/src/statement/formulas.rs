@@ -1,4 +1,4 @@
-//! Which cells of a sheet add up other lines, by their formulas.
+//! Which cells of a sheet refer to other lines, by their formulas.
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -7,22 +7,33 @@ use calamine::XlsxFormulaMetadata;
 
 use super::grid::place;
 
-/// The lines that a formula adds up.
+/// What a formula does with other rows. One that has none to do with them has none of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Adds {
-    Above,
-    Below,
-    /// It takes some away, or has lines on both sides.
-    Unclear,
+pub(super) enum Refers {
+    /// It only adds up lines above it, in its own column.
+    SumOfAbove,
+    SumOfBelow,
+    /// In any other way: a copy, a balance, a percentage.
+    Otherwise,
+    /// To what this reader doesn't see: another sheet, or a name.
+    Elsewhere,
+}
+
+/// What the formula that others copy does.
+#[derive(Clone, Copy)]
+struct Shared {
+    refers: Option<Refers>,
+    line: u32,
+    has_fixed_column: bool,
+    has_fixed_line: bool,
 }
 
 /// By line, from 1, and column, from 0.
 #[derive(Default)]
 pub(super) struct Formulas {
-    cells: HashMap<(u32, u32), Adds>,
-    /// What the formula that others copy does, by its number. A copy moves with its cell, so it does
-    /// the same.
-    shared: HashMap<usize, Option<Adds>>,
+    cells: HashMap<(u32, u32), Refers>,
+    /// By its number.
+    shared: HashMap<usize, Shared>,
 }
 
 impl Formulas {
@@ -35,28 +46,51 @@ impl Formulas {
     }
 
     fn add(&mut self, line: u32, column: u32, formula: &XlsxFormulaMetadata) {
-        let adds = match formula {
-            XlsxFormulaMetadata::Normal { formula } => adds(formula, line, column),
+        let refers = match formula {
+            XlsxFormulaMetadata::Normal { formula } => refers(formula, line, column),
             XlsxFormulaMetadata::Shared {
                 shared_index,
                 formula,
                 ..
             } => {
-                let adds = adds(formula, line, column);
-                self.shared.insert(*shared_index, adds);
-                adds
+                let refers = refers(formula, line, column);
+                let fixed = |before: fn(char) -> bool| {
+                    let mut last = ' ';
+                    formula.chars().any(|c| {
+                        let is_fixed = last == '$' && before(c);
+                        last = c;
+                        is_fixed
+                    })
+                };
+                let shared = Shared {
+                    refers,
+                    line,
+                    has_fixed_column: fixed(|c| c.is_ascii_alphabetic()),
+                    has_fixed_line: fixed(|c| c.is_ascii_digit()),
+                };
+                self.shared.insert(*shared_index, shared);
+                refers
             }
             XlsxFormulaMetadata::SharedDerived { shared_index } => {
-                self.shared.get(shared_index).copied().flatten()
+                match self.shared.get(shared_index) {
+                    // It moves with its cell, so it does the same, but for what is fixed.
+                    Some(first)
+                        if !first.has_fixed_column
+                            && (!first.has_fixed_line || first.line == line) =>
+                    {
+                        first.refers
+                    }
+                    _ => Some(Refers::Otherwise),
+                }
             }
-            _ => None,
+            _ => Some(Refers::Otherwise),
         };
-        if let Some(adds) = adds {
-            self.cells.insert((line, column), adds);
+        if let Some(refers) = refers {
+            self.cells.insert((line, column), refers);
         }
     }
 
-    pub(super) fn get(&self, line: u32, column: u32) -> Option<Adds> {
+    pub(super) fn get(&self, line: u32, column: u32) -> Option<Refers> {
         self.cells.get(&(line, column)).copied()
     }
 }
@@ -71,12 +105,50 @@ pub(super) fn text(formula: &XlsxFormulaMetadata) -> &str {
     }
 }
 
-/// `None` unless it is only a sum of cells of its own column in other lines, such as `SUM(B3:B9)`
-/// or `B3+B7`. One cell alone is a copy and no sum.
-fn adds(formula: &str, line: u32, column: u32) -> Option<Adds> {
+/// `None` when it only has numbers and cells of its own line.
+fn refers(formula: &str, line: u32, column: u32) -> Option<Refers> {
     let formula: String = formula.chars().filter(|c| !c.is_whitespace()).collect();
     let formula = formula.trim_start_matches(['=', '+']);
-    let (mut lines, mut is_sum, mut takes_away) = (Vec::new(), false, false);
+    sum(formula, line, column).or_else(|| otherwise(formula, line))
+}
+
+/// Functions that only look at the cells they name.
+const PLAIN: [&str; 10] = [
+    "ABS", "AVERAGE", "IF", "INT", "MAX", "MIN", "PRODUCT", "ROUND", "ROUNDUP", "SUM",
+];
+
+/// Whether something of a formula is not of its own line. Whatever isn't known could be of another.
+fn otherwise(formula: &str, line: u32) -> Option<Refers> {
+    let is_word =
+        |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "$._!':\"[]#{}@\\?".contains(c);
+    let mut found = None;
+    let mut rest = formula;
+    while let Some(start) = rest.find(is_word) {
+        let word = &rest[start..];
+        let end = word.find(|c| !is_word(c)).unwrap_or(word.len());
+        let (word, after) = word.split_at(end);
+        rest = after;
+        let is_number = word.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        if is_number || after.starts_with('(') && PLAIN.contains(&&*word.to_ascii_uppercase()) {
+            continue;
+        }
+        let of_cell = |cell: &str| place(&cell.replace('$', "")).map(|(line, _)| line);
+        let (first, last) = word.split_once(':').unwrap_or((word, word));
+        match (of_cell(first), of_cell(last)) {
+            (Some(first), Some(last)) if first == line && last == line => {}
+            (Some(_), Some(_)) => return Some(Refers::Otherwise),
+            // `3:4` or `C:C` are of this sheet too.
+            _ if word.contains(':') && !word.contains('!') => return Some(Refers::Otherwise),
+            _ => found = Some(Refers::Elsewhere),
+        }
+    }
+    found
+}
+
+/// Only a sum of cells of its own column in other lines, such as `SUM(B3:B9)` or `B3+B7`. One cell
+/// alone is a copy and no sum.
+fn sum(formula: &str, line: u32, column: u32) -> Option<Refers> {
+    let (mut lines, mut is_sum) = (Vec::new(), false);
     let mut rest = formula;
     loop {
         // Up to the next sign that isn't inside a `SUM(…)`.
@@ -97,26 +169,18 @@ fn adds(formula: &str, line: u32, column: u32) -> Option<Adds> {
         }
         rest = match after.chars().next() {
             None => break,
-            Some(sign @ ('+' | '-')) => {
-                takes_away |= sign == '-';
-                &after[1..]
-            }
+            Some('+') => &after[1..],
             Some(_) => return None,
         };
     }
     if !is_sum && lines.len() < 2 {
         return None;
     }
-    if lines.iter().any(|lines| lines.contains(&line)) {
-        return None;
+    if lines.iter().all(|lines| *lines.end() < line) {
+        return Some(Refers::SumOfAbove);
     }
-    let all_above = lines.iter().all(|lines| *lines.end() < line);
     let all_below = lines.iter().all(|lines| *lines.start() > line);
-    Some(match (takes_away, all_above, all_below) {
-        (false, true, _) => Adds::Above,
-        (false, _, true) => Adds::Below,
-        _ => Adds::Unclear,
-    })
+    all_below.then_some(Refers::SumOfBelow)
 }
 
 /// What a `SUM(…)` or a `SUBTOTAL(9,…)` has inside.
@@ -150,42 +214,42 @@ mod tests {
     fn only_a_sum_of_other_lines_of_its_column_adds_up() {
         // In line 10 of column B.
         for (formula, wanted) in [
-            ("SUM(B3:B9)", Some(Adds::Above)),
-            ("=sum( $B$3 : B9 )", Some(Adds::Above)),
-            ("SUM(B3,B5:B6)", Some(Adds::Above)),
-            ("SUM(B3;B5:B6)", Some(Adds::Above)),
-            ("SUM(B9)", Some(Adds::Above)),
-            ("B3+B7", Some(Adds::Above)),
-            ("+B3+SUM(B5:B6)", Some(Adds::Above)),
-            ("SUBTOTAL(9,B3:B9)", Some(Adds::Above)),
-            ("SUBTOTAL(109,B3:B9)", Some(Adds::Above)),
-            ("SUM(B9:B3)", Some(Adds::Above)),
-            ("SUM(B11:B15)", Some(Adds::Below)),
-            ("B3-B7", Some(Adds::Unclear)),
-            ("SUM(B3:B9)-B12", Some(Adds::Unclear)),
-            ("B3+B12", Some(Adds::Unclear)),
-            // Its own line, another column, a copy, a price and what isn't a sum.
-            ("SUM(B3:B10)", None),
-            ("SUM(B12:B3)", None),
+            ("SUM(B3:B9)", Some(Refers::SumOfAbove)),
+            ("=sum( $B$3 : B9 )", Some(Refers::SumOfAbove)),
+            ("SUM(B3,B5:B6)", Some(Refers::SumOfAbove)),
+            ("SUM(B3;B5:B6)", Some(Refers::SumOfAbove)),
+            ("SUM(B9)", Some(Refers::SumOfAbove)),
+            ("B3+B7", Some(Refers::SumOfAbove)),
+            ("+B3+SUM(B5:B6)", Some(Refers::SumOfAbove)),
+            ("SUBTOTAL(9,B3:B9)", Some(Refers::SumOfAbove)),
+            ("SUBTOTAL(109,B3:B9)", Some(Refers::SumOfAbove)),
+            ("SUM(B9:B3)", Some(Refers::SumOfAbove)),
+            ("SUM(B11:B15)", Some(Refers::SumOfBelow)),
+            ("B3-B7", Some(Refers::Otherwise)),
+            ("SUM(B3:B9)-B12", Some(Refers::Otherwise)),
+            ("B3+B12", Some(Refers::Otherwise)),
+            // Other uses of other lines, and what only has its own.
+            ("SUM(B3:B10)", Some(Refers::Otherwise)),
+            ("SUM(B12:B3)", Some(Refers::Otherwise)),
             ("SUM(B10:AF10)", None),
-            ("SUM(C3:C9)", None),
-            ("SUM(B3:C9)", None),
-            ("B3", None),
-            ("B3*2", None),
-            ("B3+500", None),
+            ("SUM(C3:C9)", Some(Refers::Otherwise)),
+            ("SUM(B3:C9)", Some(Refers::Otherwise)),
+            ("B3", Some(Refers::Otherwise)),
+            ("B3*2", Some(Refers::Otherwise)),
+            ("B3+500", Some(Refers::Otherwise)),
             ("1200+300", None),
-            ("SUM(B3:B9)*2", None),
-            ("SUM(B3:B9", None),
-            ("AVERAGE(B3:B9)", None),
-            ("SUBTOTAL(1,B3:B9)", None),
-            ("SUM(Hoja!B3:B9)", None),
+            ("SUM(B3:B9)*2", Some(Refers::Otherwise)),
+            ("SUM(B3:B9", Some(Refers::Otherwise)),
+            ("AVERAGE(B3:B9)", Some(Refers::Otherwise)),
+            ("SUBTOTAL(1,B3:B9)", Some(Refers::Otherwise)),
+            ("SUM(Hoja!B3:B9)", Some(Refers::Elsewhere)),
             ("SUM()", None),
             ("", None),
             ("+", None),
         ] {
-            assert_eq!(adds(formula, 10, 1), wanted, "{formula}");
+            assert_eq!(refers(formula, 10, 1), wanted, "{formula}");
         }
-        assert_eq!(adds("SUM(AG3:AG9)", 10, 32), Some(Adds::Above));
+        assert_eq!(refers("SUM(AG3:AG9)", 10, 32), Some(Refers::SumOfAbove));
     }
 
     #[test]
@@ -208,6 +272,13 @@ mod tests {
             &XlsxFormulaMetadata::SharedDerived { shared_index: 5 },
         );
         let found = [1, 2, 3].map(|column| formulas.get(10, column));
-        assert_eq!(found, [Some(Adds::Above), Some(Adds::Above), None]);
+        assert_eq!(
+            found,
+            [
+                Some(Refers::SumOfAbove),
+                Some(Refers::SumOfAbove),
+                Some(Refers::Otherwise)
+            ]
+        );
     }
 }

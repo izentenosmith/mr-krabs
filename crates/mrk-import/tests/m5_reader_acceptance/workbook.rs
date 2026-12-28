@@ -180,9 +180,9 @@ fn rows_xml(sheet: &Sheet) -> String {
                 Cell::Of(formula, saved) => {
                     format!("<c r=\"{at}\"><f>{formula}</f><v>{saved}</v></c>")
                 }
-                Cell::Formula(None) => format!("<c r=\"{at}\"><f>SUM(B2:B3)</f></c>"),
+                Cell::Formula(None) => format!("<c r=\"{at}\"><f>SUM(B{row}:AF{row})</f></c>"),
                 Cell::Formula(Some(saved)) => {
-                    format!("<c r=\"{at}\"><f>SUM(B2:B3)</f><v>{saved}</v></c>")
+                    format!("<c r=\"{at}\"><f>SUM(B{row}:AF{row})</f><v>{saved}</v></c>")
                 }
             }
         };
@@ -1790,12 +1790,14 @@ fn workbook_ac17_each_count_counts_its_own() {
             format!("<row r=\"{}\">", row + 1),
         );
         shifted = shifted.replace(&from, &to);
+        let sum = |row| format!("SUM(B{row}:AF{row})");
+        shifted = shifted.replace(&sum(row), &sum(row + 1));
         for column in 0..=TOTAL {
             let at = |row| format!("r=\"{}{row}\"", letters(column));
             shifted = shifted.replace(&at(row), &at(row + 1));
         }
     }
-    let above = "<sheetData><row r=\"1\"><c r=\"C1\"><v>7</v></c></row>";
+    let above = "<sheetData><row r=\"1\"><c r=\"C1\"><v>2026</v></c></row>";
     parts.insert(june, shifted.replace("<sheetData>", above));
     let counts = read_bytes(&zipped(&parts), YEAR).unwrap().counts;
     let wanted = WorkbookCounts {
@@ -2037,7 +2039,7 @@ fn workbook_ac07_a_second_row_of_days_is_a_heading() {
         }
         bytes(&sheets)
     };
-    for name in ["GASTOS", "Gastos", "COMIDA"] {
+    for name in ["GASTOS", "Gastos", "Gastos de comida"] {
         let file = with(days_line(name, 31, false));
         let wanted = [
             sure("Sueldo inventado", Income),
@@ -2131,18 +2133,18 @@ fn workbook_ac07_something_beside_a_heading_never_turns_its_rows_around() {
 fn workbook_ac13_a_row_without_a_total_among_others_is_unsure() {
     use SheetPart::Expense;
     let food = [heading("COMIDA"), line("Feria ficticia", &[(1, "10")])];
-    let below = line("Saldo inventado", &[(1, "7000")]).without_total();
+    let below = line("Pan inventado", &[(1, "7000")]).without_total();
     let sheets = only(4, &[&food[..], std::slice::from_ref(&below)].concat());
     let wanted = [
         sure("Feria ficticia", Expense),
-        unsure("Saldo inventado", Expense),
+        unsure("Pan inventado", Expense),
     ];
     assert_eq!(told(&sheets), wanted);
     // Without any total, there is nothing to miss.
     let none = [food[0].clone(), food[1].clone().without_total(), below];
     let wanted = [
         sure("Feria ficticia", Expense),
-        sure("Saldo inventado", Expense),
+        sure("Pan inventado", Expense),
     ];
     assert_eq!(told(&only(4, &none)), wanted);
 
@@ -2357,10 +2359,18 @@ fn workbook_ac07_a_known_heading_needs_no_capitals() {
     ];
     for (income, expenses) in [
         ("Ingresos", "Gastos"),
-        ("Ingresos", "Egresos del mes"),
-        ("INGRESOS (líquidos)", "Gastos fijos"),
+        ("Ingresos (líquidos)", "Gastos (todos)"),
+        ("INGRESOS (líquidos)", "GASTOS FIJOS"),
     ] {
         assert_eq!(told(&only(4, &rows(income, expenses))), wanted, "{income}");
+    }
+    // One that says more could be a row that nobody used (DEC-573).
+    for expenses in ["Egresos del mes", "Gastos fijos"] {
+        let asked = [
+            sure("Sueldo inventado", Income),
+            unsure("Luz inventada", Expense),
+        ];
+        assert_eq!(told(&only(4, &rows("Ingresos", expenses))), asked);
     }
     // Among headings in capitals it could be a row that nobody used.
     let mixed = told(&only(4, &rows("INGRESOS", "Gastos comunes")));
@@ -2396,7 +2406,6 @@ fn workbook_ac07_a_tax_on_income_is_an_expense() {
         "IMPUESTO A LOS INGRESOS",
         "IMPUESTOS A LOS INGRESOS",
         "GASTOS DE INVERSIÓN",
-        "Gastos de inversión",
     ] {
         let sheets = only(4, &[heading(name), line("Algo ficticio", &[(1, "10")])]);
         assert_eq!(
@@ -2787,7 +2796,7 @@ fn workbook_ac07_each_known_word_says_its_part_and_each_title_none() {
         }
         told(&sheets)
     };
-    assert_eq!(on_the_days("COMIDA"), [sure("Algo ficticio", Expense)]);
+    assert_eq!(on_the_days("GASTOS"), [sure("Algo ficticio", Expense)]);
     let titles = [
         "CATEGORÍA",
         "CATEGORÍAS",
@@ -2807,6 +2816,7 @@ fn workbook_ac07_each_known_word_says_its_part_and_each_title_none() {
     let months = MONTHS.map(|month| &*Box::leak(month.to_uppercase().into_boxed_str()));
     for title in titles.into_iter().chain(months) {
         let wanted = [unsure("Algo ficticio", Expense)];
+        let title = Box::leak(format!("GASTOS {title}").into_boxed_str());
         assert_eq!(on_the_days(title), wanted, "{title}");
     }
 }
@@ -2987,4 +2997,442 @@ fn workbook_ac07_a_name_with_only_its_subtotal_is_a_heading() {
     assert_eq!(lines(heading("COMIDA")), ["ARRIENDO"]);
     let below = heading("COMIDA").with(TOTAL, Cell::Of("SUM(AG5:AG5)", "300"));
     assert!(lines(below).is_empty());
+}
+
+// ─── a row is sure only when the sheet says what it is (DEC-573) ───
+
+/// The same lines all year.
+fn all_year(lines: &[Line<'static>]) -> Vec<Sheet<'static>> {
+    year(|_| lines.to_vec())
+}
+
+fn pay() -> Line<'static> {
+    line("Sueldo inventado", &[(1, "1000")])
+}
+
+fn light() -> Line<'static> {
+    line("Luz inventada", &[(2, "20")])
+}
+
+/// Rule 1, F44, F45 and F56.
+#[test]
+fn workbook_ac07_an_unused_name_may_be_a_heading_however_it_is_written() {
+    let zero = |name, total| heading(name).with(TOTAL, total);
+    for income in ["INGRESOS", "Ingresos"] {
+        for unused in [
+            heading("Comida"),
+            zero("Comida", Cell::Number("0")),
+            zero("COMIDA", Cell::Number("0")),
+            zero("COMIDA", Cell::Text("-")),
+            zero("COMIDA", Cell::Formula(None)),
+            zero("GASTOS", Cell::Number("0")),
+            heading("Reembolso de gastos"),
+            heading("Gastos fijos"),
+        ] {
+            let name = unused.name;
+            let sheets = all_year(&[heading(income), pay(), unused, light()]);
+            let mut wanted = vec!["Luz inventada"];
+            // Beside one in capitals, "Ingresos" may be a row too.
+            if income == "Ingresos" && name.to_uppercase() == name {
+                wanted.insert(0, "Sueldo inventado");
+            }
+            assert_eq!(asked(&sheets), wanted, "{income}, {name}");
+        }
+    }
+    // Where it changes nothing, nobody is asked.
+    for expenses in ["GASTOS", "COMIDA"] {
+        for unused in [heading("Comida"), zero("Bencina", Cell::Number("0"))] {
+            let sheets = all_year(&[heading(expenses), pay(), unused, light()]);
+            assert!(asked(&sheets).is_empty(), "{expenses}");
+        }
+    }
+    let known = all_year(&[
+        heading("INGRESOS"),
+        pay(),
+        zero("Bono", Cell::Number("0")),
+        heading("COMIDA"),
+        light(),
+    ]);
+    assert!(asked(&known).is_empty());
+}
+
+/// Rule 2 and F43.
+#[test]
+fn workbook_ac07_a_name_that_says_a_part_and_has_amounts_may_be_either() {
+    use SheetPart::{Expense, Income};
+    for name in ["Gastos", "GASTOS", "Gastos comunes"] {
+        for own in [
+            heading(name).with(9, Cell::Number("5")),
+            line(name, &[(9, "5")]),
+        ] {
+            let sheets = year(|month| {
+                let gastos = if month == 7 {
+                    own.clone()
+                } else {
+                    heading(name)
+                };
+                vec![heading("Ingresos"), pay(), gastos, light()]
+            });
+            let told = told(&sheets);
+            assert_eq!(told[0], sure("Sueldo inventado", Income), "{name}");
+            assert!(told.contains(&unsure("Luz inventada", Income)), "{name}");
+        }
+    }
+    // One of the same part as its heading changes nothing.
+    let lines = [heading("GASTOS"), line("Gasto común", &[(9, "5")]), light()];
+    let wanted = [sure("Gasto común", Expense), sure("Luz inventada", Expense)];
+    assert_eq!(told(&all_year(&lines)), wanted);
+    // In capitals among rows that aren't, its amount doesn't say which it is.
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        line("COMIDA", &[(9, "5")]),
+        light(),
+    ];
+    assert_eq!(asked(&all_year(&lines)), ["COMIDA", "Luz inventada"]);
+}
+
+/// Rule 3, F46, F52 and F77.
+#[test]
+fn workbook_ac13_a_row_that_refers_to_others_is_a_sum_or_unsure() {
+    let with = |formula: &str| {
+        let formula: &'static str = Box::leak(formula.to_owned().into_boxed_str());
+        // In line 5 of column C.
+        let row = line("Algo calculado", &[(2, "7")]).with(2, Cell::Of(formula, "7"));
+        let lines = [
+            heading("GASTOS"),
+            line("Feria ficticia", &[(1, "10")]),
+            light(),
+            row,
+        ];
+        let read = read_bytes(&bytes(&all_year(&lines)), YEAR).unwrap();
+        (read.counts.unsure, read.counts.sums, read.rows.len())
+    };
+    for sum in ["SUM(C3:C4)", "C3+C4", "SUM(C3,C4)"] {
+        assert_eq!(with(sum), (0, 12, 24), "{sum}");
+    }
+    for unclear in [
+        "C4",
+        "$C$4",
+        "C4-(C2+C3)",
+        "ROUND(SUM(C3:C4),0)",
+        "C4/C3",
+        "C4*2",
+        "SUM(B3:C4)",
+        "SUM(C3:C4)*2",
+        "SUM(C5:C6)",
+        "Enero!C4",
+        "'Otra hoja'!C5",
+        "SUM(C:C)",
+        "SUM(3:4)",
+        "UF*2",
+        "OFFSET(C5,-1,0)",
+        "INDIRECT(\"C4\")",
+        "SUM(C6:C7)",
+        "C4+500",
+        "IF(C4>0,C4,0)",
+    ] {
+        assert_eq!(with(unclear), (1, 0, 36), "{unclear}");
+    }
+    for typed in [
+        "1200+300",
+        "ROUND(1200*1.19,0)",
+        "SUM(3,4)",
+        "D5*2",
+        "-7",
+        "(3+4)*1",
+        "10%*70",
+    ] {
+        assert_eq!(with(typed), (0, 0, 36), "{typed}");
+    }
+}
+
+/// Rule 3: a formula that others copy, with a line that doesn't move.
+#[test]
+fn workbook_ac13_a_copy_of_a_formula_may_refer_to_another_row() {
+    let lines = [
+        heading("GASTOS"),
+        line("Feria ficticia", &[(1, "10")]),
+        line("Pan ficticio", &[(1, "20")]),
+    ];
+    let with = |formula: &str| {
+        let mut parts = parts(&all_year(&lines));
+        for month in 2..=13 {
+            let part = format!("xl/worksheets/month{month}.xml");
+            let first = format!("<c r=\"B3\"><f t=\"shared\" ref=\"B3:B4\" si=\"0\">{formula}</f>");
+            replace(&mut parts, &part, "<c r=\"B3\">", &first);
+            replace(
+                &mut parts,
+                &part,
+                "<c r=\"B4\">",
+                "<c r=\"B4\"><f t=\"shared\" si=\"0\"/>",
+            );
+        }
+        let unsure = told_of(&zipped(&parts)).into_iter().filter(|l| l.2);
+        unsure.map(|l| l.0).collect::<Vec<_>>()
+    };
+    assert!(with("C3*2").is_empty());
+    assert_eq!(with("C$3*2"), ["Pan ficticio"]);
+}
+
+/// Rule 4 and F47.
+#[test]
+fn workbook_ac13_a_name_of_a_sum_or_any_sum_of_rows_is_unsure() {
+    let fair = || line("Feria ficticia", &[(3, "30")]);
+    for name in [
+        "Total ingresos",
+        "SUBTOTAL",
+        "Saldo",
+        "BALANCE DEL MES",
+        "Total: gastos",
+    ] {
+        let lines = [
+            heading("INGRESOS"),
+            pay(),
+            line(name, &[(1, "1000")]),
+            heading("GASTOS"),
+            light(),
+        ];
+        assert_eq!(asked(&all_year(&lines)), [name]);
+    }
+    // "Totalmente" is no total.
+    let lines = [
+        heading("GASTOS"),
+        light(),
+        line("Totalmente ficticio", &[(1, "1")]),
+    ];
+    assert!(asked(&all_year(&lines)).is_empty());
+    // Of all the expenses, though the sheet has income too, and of a section before the last.
+    let blocks = |last: Line<'static>| {
+        let two = line("Agua imaginaria", &[(4, "7")]);
+        let lines = [
+            heading("INGRESOS"),
+            pay(),
+            heading("FIJOS"),
+            light(),
+            two,
+            heading("VARIABLES"),
+            fair(),
+            heading("OCIO"),
+            last,
+        ];
+        asked(&all_year(&lines))
+    };
+    let all = line("Todo lo gastado", &[(2, "20"), (3, "30"), (4, "7")]);
+    assert_eq!(blocks(all), ["Todo lo gastado"]);
+    let first = line("Lo de siempre", &[(2, "20"), (4, "7")]);
+    assert_eq!(blocks(first), ["Lo de siempre"]);
+    // The same price as another purchase, or some of them, are no sum.
+    assert!(blocks(line("Otra compra", &[(3, "30")])).is_empty());
+}
+
+/// F57.
+#[test]
+fn workbook_ac13_a_sum_without_days_is_not_added() {
+    let with = |last: Line<'static>| {
+        let fair = line("Feria ficticia", &[(3, "30")]);
+        let read = read_bytes(
+            &bytes(&all_year(&[heading("GASTOS"), light(), fair, last])),
+            YEAR,
+        );
+        let read = read.unwrap();
+        (
+            read.sheet_totals[3].map(|t| -t.minor),
+            read.counts.sums,
+            read.counts.unsure,
+        )
+    };
+    let of = |name, total| heading(name).with(TOTAL, Cell::Number(total));
+    assert_eq!(with(of("Total gastos", "50")), (Some(50), 12, 0));
+    assert_eq!(with(of("TOTAL GASTOS", "50")), (Some(50), 12, 0));
+    assert_eq!(with(of("Saldo", "7")), (Some(50), 12, 0));
+    assert_eq!(with(of("Todo junto", "50")), (Some(50), 12, 0));
+    let copied = heading("Todo junto").with(TOTAL, Cell::Of("AG4", "30"));
+    assert_eq!(with(copied), (Some(50), 12, 0));
+    // One that adds nothing up is money without its day: the month's total shows it.
+    assert_eq!(with(of("Arriendo ficticio", "7")), (Some(57), 0, 0));
+    let elsewhere = heading("Arriendo ficticio").with(TOTAL, Cell::Of("Detalle!B3", "7"));
+    assert_eq!(with(elsewhere), (Some(57), 0, 0));
+}
+
+/// Rule 5, F53 and F55.
+#[test]
+fn workbook_ac07_a_row_of_days_without_one_part_makes_it_uncertain() {
+    let titled = |title: &'static str, on_the_days: bool| {
+        let lines = match on_the_days {
+            true => vec![days_line(title, 31, false), pay(), light()],
+            false => vec![heading(title), days_line("", 31, false), pay(), light()],
+        };
+        let mut sheets = all_year(&lines);
+        sheets[1..]
+            .iter_mut()
+            .for_each(|sheet| sheet.has_days = false);
+        asked(&sheets).len()
+    };
+    for on_the_days in [false, true] {
+        for title in [
+            "Ingresos y gastos",
+            "GASTOS E INGRESOS",
+            "Ingresos / Gastos",
+            "MI CASA",
+            "Mi planilla de gastos",
+        ] {
+            assert_eq!(titled(title, on_the_days), 2, "{title}");
+        }
+        for title in ["GASTOS", "Gastos de inversión", "Ahorro e inversiones"] {
+            assert_eq!(titled(title, on_the_days), 0, "{title}");
+        }
+    }
+    // Lower down, a row of days that says nothing.
+    let below = |days: &'static str, first: Option<Line<'static>>| {
+        let mut lines = vec![heading("INGRESOS"), pay()];
+        lines.extend(first);
+        lines.extend([days_line(days, 31, false), light()]);
+        asked(&all_year(&lines))
+    };
+    for days in ["", "Concepto", "COMIDA"] {
+        assert_eq!(below(days, None), ["Luz inventada"], "{days}");
+        // Its heading may be on the line before it.
+        assert!(below("", Some(heading("GASTOS"))).is_empty());
+    }
+    // A heading of two parts.
+    let lines = [
+        heading("INGRESOS Y GASTOS"),
+        pay(),
+        light(),
+        heading("COMIDA"),
+        line("Pan ficticio", &[(1, "3")]),
+    ];
+    assert_eq!(
+        asked(&all_year(&lines)),
+        ["Sueldo inventado", "Luz inventada"]
+    );
+}
+
+/// Rule 6 and F48.
+#[test]
+fn workbook_ac04_amounts_above_the_days_are_read_and_unsure() {
+    use SheetPart::{Expense, Income};
+    let june = |lines: Vec<Line<'static>>| {
+        let mut sheets = only(6, &[]);
+        sheets[6].has_days = false;
+        sheets[6].lines = lines;
+        sheets
+    };
+    let days = |name| days_line(name, 31, false);
+    let lost = june(vec![heading("INGRESOS"), pay(), days("GASTOS"), light()]);
+    let wanted = [
+        unsure("Sueldo inventado", Income),
+        sure("Luz inventada", Expense),
+    ];
+    assert_eq!(told(&lost), wanted);
+    let read = read_bytes(&bytes(&lost), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[5].map(|t| t.minor), Some(980));
+    let lost = june(vec![heading("INGRESOS"), pay(), days(""), light()]);
+    let wanted = [
+        unsure("Sueldo inventado", Income),
+        unsure("Luz inventada", Income),
+    ];
+    assert_eq!(told(&lost), wanted);
+    // What a title says there is no amount.
+    let titled = |line: Line<'static>| june(vec![line, days("GASTOS"), light()]);
+    let gastos = [sure("Luz inventada", Expense)];
+    for title in ["Planilla", ""] {
+        assert_eq!(
+            told(&titled(heading(title).with(3, Cell::Number("2026")))),
+            gastos
+        );
+    }
+    assert_eq!(
+        told(&titled(heading("Planilla").with(3, Cell::Text("Junio")))),
+        gastos
+    );
+    // With neither name nor heading nobody can say what it is.
+    let nameless = titled(heading("").with(3, Cell::Number("500")));
+    assert_eq!(refused(&bytes(&nameless)), Some(Refusal::DaysUnreadable));
+}
+
+/// Rule 7 and F51.
+#[test]
+fn workbook_ac04_an_amount_after_the_last_day_said_is_refused() {
+    let with = |month: usize, last: u32, day: u32, total: bool| {
+        let mut sheets = only(
+            month,
+            &[
+                heading("GASTOS"),
+                line("Luz inventada", &[(2, "20"), (day, "77")]),
+            ],
+        );
+        let mut days = days_line("", last, false);
+        if !total {
+            days.cells.remove(&TOTAL);
+        }
+        sheets[month].has_days = false;
+        sheets[month].lines.insert(0, days);
+        refused(&bytes(&sheets))
+    };
+    let unreadable = Some(Refusal::DaysUnreadable);
+    assert_eq!(with(1, 30, 31, true), unreadable);
+    assert_eq!(with(3, 28, 30, true), unreadable);
+    assert_eq!(with(4, 28, 30, false), unreadable);
+    // Those that the month doesn't have hold nothing of it.
+    assert_eq!(with(4, 30, 31, true), None);
+    assert_eq!(with(2, 28, 29, true), None);
+    assert_eq!(with(1, 31, 30, true), None);
+    // Its total can be right after them.
+    let mut short = only(1, &[heading("GASTOS"), light()]);
+    short[1].has_days = false;
+    short[1].lines[1].cells.remove(&TOTAL);
+    short[1].lines[1].cells.insert(31, Cell::Number("20"));
+    short[1].lines.insert(0, days_line("", 30, true));
+    assert_eq!(good_rows(&short), [row(1, 2, "Luz inventada", -20)]);
+}
+
+/// Rule 7 and F54.
+#[test]
+fn workbook_ac04_a_month_without_days_must_fit_the_others() {
+    let june = |before: u32, lines: &[Line<'static>]| {
+        let mut sheets = all_year(lines);
+        sheets[6].has_days = false;
+        sheets[6].before = before;
+        refused(&bytes(&sheets))
+    };
+    let unreadable = Some(Refusal::DaysUnreadable);
+    let light = |days: &[(u32, &'static str)]| line("Luz inventada", days);
+    let last = light(&[(2, "20"), (31, "77")]);
+    assert_eq!(june(1, &[heading("GASTOS"), last.clone()]), None);
+    for line in [last, light(&[(2, "20")]), light(&[(31, "77")])] {
+        assert_eq!(june(2, &[heading("GASTOS"), line]), unreadable);
+    }
+    // One wrong total among others is not another place.
+    let wrong = heading("Agua imaginaria")
+        .with(3, Cell::Number("5"))
+        .with(TOTAL, Cell::Number("6"));
+    let lines = [heading("GASTOS"), light(&[(2, "20")]), wrong.clone()];
+    assert_eq!(june(1, &lines), None);
+    // Without any total that fits, nothing says where the days are.
+    assert_eq!(june(1, &[heading("GASTOS"), wrong]), unreadable);
+    assert_eq!(
+        june(1, &[heading("GASTOS"), light(&[(2, "20")]).without_total()]),
+        unreadable
+    );
+    assert_eq!(june(1, &[heading("GASTOS"), light(&[])]), None);
+}
+
+/// F75.
+#[test]
+fn workbook_ac07_a_calculated_row_says_nothing_of_how_rows_are_written() {
+    for name in ["SALDO", "NETO"] {
+        let calculated = line(name, &[])
+            .with(1, Cell::Of("B3-B5", "7"))
+            .with(2, Cell::Of("C3-C5", "8"));
+        let lines = [
+            heading("INGRESOS"),
+            pay(),
+            heading("SERVICIOS"),
+            light(),
+            calculated,
+        ];
+        assert_eq!(asked(&all_year(&lines)), [name]);
+    }
 }

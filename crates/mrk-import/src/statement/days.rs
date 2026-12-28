@@ -95,6 +95,18 @@ impl Columns {
         before.map(|(_, cell)| size(cell)).sum()
     }
 
+    /// The cells after its days and before its total, up to where a month of `days` would end.
+    pub(super) fn unsaid_days(self, line: &Line, days: u32) -> impl Iterator<Item = &Cell> {
+        let end = self.first_day + days;
+        let end = self.total.map_or(end, |total| total.min(end));
+        (self.last_day + 1..end).filter_map(|column| line.cell(column))
+    }
+
+    /// Whether a column is of its days or after them.
+    pub(super) fn is_from_days(self, column: u32) -> bool {
+        column >= self.first_day
+    }
+
     /// Numbers that are neither a day's nor the total.
     pub(super) fn numbers_outside(self, line: &Line) -> usize {
         let numbers = line.cells().filter(|(_, cell)| is_number(cell));

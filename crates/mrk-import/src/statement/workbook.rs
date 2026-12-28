@@ -162,7 +162,7 @@ impl SourceFile {
         let places = month_places(&self.sheets).ok_or(Refusal::SheetsMissing)?;
         let read = quiet::while_reading(|| book.months(&places, spent))?;
         let (sheets, notes): (Vec<SheetLines>, Vec<Notes>) = read.into_iter().unzip();
-        let months = months(&sheets, currency)?;
+        let months = months(&sheets, year, currency)?;
         let mut reading = Reading::new(&months, year, currency);
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
             reading.notes = notes;

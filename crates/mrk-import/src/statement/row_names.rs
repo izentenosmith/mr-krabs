@@ -47,7 +47,7 @@ impl RowNames {
 }
 
 /// Cuts every remark in brackets and every `$ amount` at the end of a name, if anything is left.
-fn without_remarks(name: &str) -> &str {
+pub(super) fn without_remarks(name: &str) -> &str {
     let mut short = name.trim();
     while let Some(shorter) = before_brackets(short).or_else(|| before_amount(short)) {
         let shorter = shorter.trim_end();
