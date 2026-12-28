@@ -27,7 +27,7 @@ Calendario                                          ‹ Noviembre 2026 ›
 (Section order follows the DTO's row order; this sketch is one example.)
 
 - **Header row:** MASTER §5.4 with the period stepper (months; default the current month).
-  `view: "combined"` (as budget.md).
+  The page reads the lens (MASTER §5.1).
 - The other-currency notes (shared, budget.md) name the month.
 
 ## The grid
@@ -64,7 +64,8 @@ Calendario                                          ‹ Noviembre 2026 ›
   {día} de {mes}, {categoría}" (crédito as budget.md's credit rule), or "Vacío, agregar
   movimiento el …" for a blank day; the header button
   is "Agregar movimiento el {día} de {mes}". Hover and focus show a ghost `Plus` (12px,
-  `muted-foreground`) at the cell's top-left; the amount stays right-aligned.
+  `muted-foreground`) at the top-left of the cell, and of the day header too *(approved,
+  Design/DEC-1011)*; the amount stays right-aligned.
 - On save the dialog closes as it does in Transacciones, the grid refetches and focus returns
   to the cell that opened it.
 - The dialog opens once both category trees have answered (successfully or not), so its preset
@@ -92,4 +93,4 @@ ver movimientos del {día} de {mes}"; crédito only on a negative "Gastos del d�
 - **Lens (M3):** the calendar reads the lens (MASTER §5.1) as `report_month_calendar {view}`;
   quick-add opens the transaction dialog with its M3 parts (`pages/transactions.md`). A switch
   follows MASTER §5.1: the grid swaps to "Cargando…", so a ⌘1–3 press from a day cell sends focus
-  to the page title and the day is not restored. *(proposed, DEC-203)*
+  to the page title and the day is not restored. *(approved, M3/DEC-219)*

@@ -1,6 +1,6 @@
 # Page: Liquidar cuentas (settle-up)
 
-> **Status:** *(proposed, DEC-203)* — ruled by DEC-201 Q4/Q5 (settlements between members'
+> **Status:** *(approved, M3/DEC-219)* — ruled by DEC-201 Q4/Q5 (settlements between members'
 > personal accounts; external participants and "Por cobrar"), DEC-202 Q7 (per currency, never
 > converted; inter-member debt is not net worth), DEC-203 Q10/Q11 (screens; running balance;
 > failure modes). Builder: U3 `feat/ui-settle-up`; data from K2 `feat/settle-up` (DEC-204).
@@ -36,7 +36,7 @@ Liquidar cuentas                                                   [Registrar pa
   page. Header row: the title and the page's primary "Registrar pago" (shown with two members;
   with one member there is no one to pay, and the page has no primary).
 - **Lens (M3):** lens-independent — settle-up is household data (DEC-202 Q9), the same in Mío,
-  Hogar and Todo; a lens switch does nothing here *(proposed, DEC-203)*.
+  Hogar and Todo; a lens switch does nothing here *(approved, M3/DEC-219)*.
 - **Entre ustedes** (`Card`): one row per currency in `balances` (Rust's order), each never converted
   (DEC-202 Q7): the currency code (`text-xs text-muted-foreground`, 40px column),
   then "{deudor} le debe a {acreedor}" with both member dots (MASTER §2), the amount `display`
@@ -44,14 +44,14 @@ Liquidar cuentas                                                   [Registrar pa
   expense), and an outline small "Saldar" button (accessible name "Saldar {moneda}") that opens
   "Registrar pago" prefilled for that currency. A currency whose running balance is zero reads
   "Están a mano" (no amount, no button). With `balances` empty (two members who have shared
-  nothing yet) the card shows one row "Están a mano" without a currency *(proposed, DEC-203)*.
+  nothing yet) the card shows one row "Están a mano" without a currency *(approved, M3/DEC-219)*.
   When either member lacks a live personal account in a row's currency (DEC-203 Q11.6 needs one
   of each), "Saldar" is `aria-disabled`, described by (`aria-describedby`) a `text-xs
   text-muted-foreground` line under the row that names who: "{nombre} no tiene una cuenta
   personal activa en {moneda}; crea una para registrar el pago.", "No tienes una cuenta personal
   activa en {moneda}…" when it is me, or "Ninguno de los dos tiene una cuenta personal activa en
   {moneda}…" when both lack one (a household or archived account does not count, and the line
-  says personal) *(proposed, DEC-203)*. The running balance is Rust's (DEC-203 Q11.1: owed to payers of shared entries minus
+  says personal) *(approved, M3/DEC-219)*. The running balance is Rust's (DEC-203 Q11.1: owed to payers of shared entries minus
   settlements); the page never marks individual shares as settled for members.
 - **Movimientos desde que quedaron a mano** (`Card`): for each currency with a non-zero balance,
   a `text-xs font-medium text-muted-foreground` currency caption, then the `entries` since that
@@ -60,7 +60,7 @@ Liquidar cuentas                                                   [Registrar pa
   payer's dot + "Pagó {nombre}"; settlements: "{de} → {a}" with both dots — and the amount
   `display` as Rust sends it (C0's field). A row's description is a link to Transacciones'
   dialog for that entry (`/transactions?entryId=`; on arrival focus goes to that dialog's title,
-  `pages/transactions.md`, an override of MASTER §7.3 R13 *(proposed, DEC-203)*). With every currency at zero
+  `pages/transactions.md`, an override of MASTER §7.3 R13 *(approved, M3/DEC-219)*). With every currency at zero
   the card shows one `text-sm text-muted-foreground` line: "No hay gastos compartidos pendientes."
 - **Lo que te deben** (`Card`, DEC-201 Q5): one group per participant, owner and currency in
   `receivables` (each "Por cobrar" account is per owner and currency, so one group maps to one
@@ -68,16 +68,16 @@ Liquidar cuentas                                                   [Registrar pa
   {moneda}", with the owner's member dot and name when there are two members, the group's amount
   `display`, and an outline small "Registrar reembolso" button (accessible name "Registrar
   reembolso de {participante} en {moneda}", with " para {dueño}" appended when there are two
-  members) *(proposed, DEC-203)*; under it, the group's open shares (date, description, amount).
+  members) *(approved, M3/DEC-219)*; under it, the group's open shares (date, description, amount).
   With none: "Nadie te debe nada." The "Por cobrar" account balances themselves are in the
   sidebar (MASTER §5.1) and Patrimonio; this card shows the shares behind them. A "Por cobrar"
   account is `shared_summary` (DEC-211); in M3 both members live on one Mac, so no account is a
   snapshot and either member can record a reimbursement into any group (Q-8 b). How a snapshot
-  group shows on the partner's own Mac is M7's *(proposed, DEC-203; DEC-211)*. When the group owner has no live personal account in the group's currency (Hacia
+  group shows on the partner's own Mac is M7's *(approved, M3/DEC-219; DEC-211)*. When the group owner has no live personal account in the group's currency (Hacia
   would be empty), "Registrar reembolso" is `aria-disabled`, described by (`aria-describedby`) a
   `text-xs text-muted-foreground` line "{dueño} no tiene una cuenta personal activa en {moneda};
   crea una para registrar el reembolso." ("No tienes…" when the owner is me)
-  *(proposed, DEC-203)*.
+  *(approved, M3/DEC-219)*.
 - **One member** (DEC-203 Q10): "Entre ustedes" shows "Agrega a tu pareja en Ajustes para dividir
   gastos entre los dos." and an outline small button "Ir a Ajustes" (to `/settings?section=hogar`,
   `pages/settings.md`); "Movimientos…" is not rendered; "Lo que te deben" works as with two.
@@ -106,7 +106,7 @@ Liquidar cuentas                                                   [Registrar pa
   "Registrar reembolso de {participante} para {dueño}") (DEC-201 Q5: closes whole
   shares of one participant and one currency; partial reimbursement is not in M3). One
   reimbursement settles shares of one "Por cobrar" account only: the dialog lists one group's
-  shares *(proposed, DEC-203)*.
+  shares *(approved, M3/DEC-219)*.
 - **Partes** — a checkbox list of the group's open shares (date, description, amount), all
   checked. When all are checked the line under it reads "Total {monto}" with the group's
   `display` from `SettleUpDto`; with a subset it reads "{n} partes seleccionadas" (copy keys
@@ -116,7 +116,7 @@ Liquidar cuentas                                                   [Registrar pa
   currency, "Por cobrar" excluded, preset to the first (a reimbursement moves money between the
   owner's own accounts; another member's or a household account would move money between
   members outside settle-up). Rust refuses any other account with `VALIDATION` on Hacia
-  *(proposed, DEC-203)*.
+  *(approved, M3/DEC-219)*.
 - **Fecha** — today. **Descripción** — optional, placeholder "Reembolso de {participante}".
 - A note under Partes: "Solo partes completas; los reembolsos parciales no están disponibles."
 - No share checked: Guardar shows the form-level message "Elige al menos una parte." (the
@@ -126,7 +126,7 @@ Liquidar cuentas                                                   [Registrar pa
 ## States (MASTER §7.2)
 
 - **Loading:** "Cargando…" with `aria-busy` in each card.
-- **Not yet available** (`settle_up_summary` answers `NOT_IMPLEMENTED` until K2 lands): the
+- **Not yet available** (`settle_up_summary` answers `NOT_IMPLEMENTED`): the
   Hourglass block in each card; "Registrar pago" and the row buttons are not rendered.
 - **Load error:** `ErrorAlert` + outline "Reintentar" (one for the page: one read feeds all
   three cards).
@@ -199,20 +199,21 @@ Liquidar cuentas                                                   [Registrar pa
   reimbursed); else the **same participant's next group's "Registrar reembolso"** (another
   currency or owner), else the next participant's, else the previous one's, else "Registrar pago"
   (R11 c), else the page title (R11 d) — the group it came from is gone when all its shares were
-  closed *(proposed, DEC-203)*.
+  closed *(approved, M3/DEC-219)*.
 - `VALIDATION`: focus goes to the first field Rust names; form-level messages are `role="alert"`
   and focus stays on Guardar.
 - "Ir a Ajustes" navigates from content: R13 (the new page's title). An entry's description
   link opens Transacciones' dialog for that entry, whose title takes focus (override of R13,
-  `pages/transactions.md`) *(proposed, DEC-203)*.
+  `pages/transactions.md`) *(approved, M3/DEC-219)*.
 
 ## Scrolling
 
 - Window scroll (R1). Three stacked cards; nothing scrolls inside. "Movimientos…" over 50 rows
   virtualizes with the window and keeps the focused row rendered (R3); in practice it is short
   (it restarts at every zero).
-- Dialogs are bounded to the window (`max-h-[calc(100vh-4rem)]`); the reimbursement's Partes
-  list scrolls inside the dialog body beyond 8 shares.
+- Dialogs: MASTER §7.4. A long Partes list scrolls with the dialog's body
+  *(approved, Design/DEC-1019)*. "Cancelar" and
+  "Guardar" stay in view *(approved, Design/DEC-1006)*.
 
 ## Late results
 
@@ -227,7 +228,7 @@ Liquidar cuentas                                                   [Registrar pa
   cambió. Ahora: {saldo}." where {saldo} is the balance row's own sentence built from the "owes"
   copy key with the new `amount.display` (or "están a mano"); when the direction flipped it
   adds "Revisa Desde y Hacia." The user decides; Guardar still sends what the dialog shows
-  *(proposed, DEC-203)*.
+  *(approved, M3/DEC-219)*.
 - **A dialog's save answers after the refetch already removed its row's balance** (settled
   elsewhere meanwhile): the dialog is still open, so its answer is shown in it (R7 does not apply
   to an open dialog): success closes it and focus follows the save targets above; `VALIDATION`

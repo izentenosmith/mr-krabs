@@ -12,7 +12,7 @@ unchanged}`, the shell's file dialog (`dialog_open_file`), `settings_get` (base 
 
 A rate means **1 {moneda} = {valor} {base}** (DEC-104 Q10: "1 base = rate quote", with the
 foreign currency as the rate's base and the household's base currency as its quote), so the page
-always reads the way a bank or the SII publishes it: "1 USD = $950,12". Rates are parsed and
+always reads the way a bank or the SII publishes it: "1 USD = 950,12", with no "$" *(approved, Design/DEC-1011)*. Rates are parsed and
 shown by Rust (`rust_decimal`, ADR-0003); TS never parses or formats a rate.
 
 ## Layout
@@ -22,8 +22,8 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
 ┌───────────────┬─────────────────────────┬────────────┬─────┐
 │ Fecha         │                   Valor │ Origen     │     │
 ├───────────────┼─────────────────────────┼────────────┼─────┤
-│ 12 nov 2026   │     1 USD = $950,12     │ Manual     │ ⋯   │
-│ 11 nov 2026   │     1 USD = $948,30     │ Importada  │ ⋯   │
+│ 12 nov 2026   │     1 USD = 950,12      │ Manual     │ ⋯   │
+│ 11 nov 2026   │     1 USD = 948,30      │ Importada  │ ⋯   │
 └───────────────┴─────────────────────────┴────────────┴─────┘
 ```
 
@@ -175,7 +175,7 @@ shows the result, unless the user moved focus meanwhile, R10; a cancel returns t
 
 - Window scroll (R1: not a grid page); the table virtualizes with the window (R3), and a row whose
   menu has focus stays rendered.
-- The column header row is not sticky (as Transacciones). *(proposed: keep M1's table pattern)*
+- The column header row is sticky, as in Transacciones *(approved, Design/DEC-1004)*.
 
 ## Late results
 
@@ -199,4 +199,4 @@ shows the result, unless the user moved focus meanwhile, R10; a cancel returns t
 ## M3
 
 - **Lens (M3):** lens-independent — rates belong to the household, not to a view.
-  *(proposed, DEC-203)*
+  *(approved, M3/DEC-219)*

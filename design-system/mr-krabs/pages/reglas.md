@@ -40,7 +40,8 @@ Reglas de movimientos
 
 ### Reglas
 
-- One row per rule: its position, its name, its scope ("Hogar" with `House`, "Solo en este Mac" with `Laptop`), and
+- One row per rule: its position, its name, its scope ("Hogar" with `House` in `scope-household`, Design/DEC-1002; "Solo en este
+  Mac" with `Laptop` in `muted-foreground`: MASTER §2), and
   below a sentence with its conditions and what it sets. A rule turned off is `text-muted-foreground` and says
   "Desactivada". Conditions are joined by commas and a last "y", results by commas: "Descripción contiene «X», cuenta Visa y monto
   de $5.000 a $20.000 → Hogar, nota «Y», estado Pendiente".
@@ -118,7 +119,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 "Aplicar a movimientos…" opens a `Dialog` (`sm:max-w-2xl`) with `rule_apply_preview`'s list:
 
 - "{n} movimientos cambiarían:" and one row each with a checkbox (all ticked; the list has only what this rule decides, so what an earlier rule in the
-  order already gives is not in it, DEC-508), date, description, amount, and what changes:
+  order already gives is not in it, DEC-508), date, description, amount (money in with no category yet as MASTER §2,
+  Design/DEC-1002), and what changes:
   "Salud → Farmacia". Reconciled transactions are not listed, and "{n} conciliados no se tocan." says so. Nor
   are transfers, exchanges, opening balances and purchases in cuotas (saved ones can't be edited, M4/DEC-109): "{n} compras en
   cuotas no se pueden cambiar." shows when there are any. A third line counts the others whose category the rule would change but leaves
@@ -138,7 +140,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 ### Categorías recordadas
 
 - Grouped by saved format (`text-xs font-medium text-muted-foreground` caption with its scope): "«{nombre en el archivo}» →
-  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or, for a workbook name, always its part of the sheet, "Ingresos", "Gastos" or "Ahorro" ("«Otros» (Ingresos) → Otros ingresos", DEC-544), or the savings account for the workbook. "Cambiar" (a searchable `Select` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; for a statement's name it lists
+  {categoría}", with "cargos" or "abonos" after the name when what is remembered is for one side only ("«Varios» (cargos) → Ropa"), or, for a workbook name, always its part of the sheet, "Ingresos", "Gastos" or "Ahorro" ("«Otros» (Ingresos) → Otros ingresos", DEC-544), or the savings account for the workbook. "Cambiar" (a `SearchSelect` in a `sm:max-w-md` dialog titled "Cambiar «{nombre}»", the side included, with "Guardar" / "Cancelar"; for a statement's name it lists
   expense categories only unless the side is "abonos", which takes both kinds; for a workbook's, the same kind as
   what it goes to now, whatever its part of the sheet: income categories, expense categories, or savings and investment accounts, in a "Hogar" format only fully shared ones, DEC-509) and "Olvidar"
   (row menu, no confirmation: next time the name is asked again). Deleting affects future imports only (DEC-505).
@@ -294,9 +296,10 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 ## Scrolling
 
 - Window scroll (R1); each list virtualizes over 50 rows and keeps the focused row rendered (R3).
-- Widths at 1024×700 (704px inside the card): position 32 · name and sentence the rest · scope 152 · menu 36. The sentence
+- Widths at 1024×700 (704px inside the card): position 24 · name and sentence the rest · scope 152 · menu 32 *(approved,
+  Design/DEC-1011)*. The sentence
   wraps to two lines, then truncates with its tooltip (DEC-247), which opens below it: above, it would hide
-  the rule's name, which has the focus *(proposed)*.
+  the rule's name, which has the focus *(approved, M5/DEC-545)*.
 - The dialogs are bounded to the window and scroll between header and footer; the apply list scrolls with the body and
   virtualizes over 50 rows (R3).
 

@@ -57,10 +57,10 @@ first; each pending row past its window shows its own "Atrasado".)
 - **Frequency text** comes from C0's structured fields of the rule (frequency, interval, day,
   window), never by parsing the `rrule` string in TS: "Semanal" / "Cada {n} semanas",
   "Mensual, día {d}" / "Cada {n} meses, día {d}" / "Mensual, último día", "Anual, {d} de {mes}" /
-  "Anual, último día de {mes}"; a window adds " (+{n})" with `title` "Puede llegar hasta {n} días
-  después". Month names from the i18n catalogue (MASTER §5.4).
+  "Anual, último día de {mes}"; a window adds " (+{n})" with the hint "Puede llegar hasta {n} días
+  después" (MASTER §5.1 "Explanatory hints"). Month names from the i18n catalogue (MASTER §5.4).
 - **Kind** shows as icon + label (`text-sm`): Gasto fijo (`Receipt`), Suscripción (`RefreshCw`),
-  Ingreso (`HandCoins`), Transferencia (`ArrowLeftRight`, MASTER §2's `⇄`); color
+  Ingreso (`Banknote`, Design/DEC-1008), Transferencia (`ArrowLeftRight`, MASTER §2's `⇄`); color
   `muted-foreground` for the icon, label `foreground`.
 - **Account text** of a rule or occurrence: "{cuenta} · {categoría}" for Gasto fijo, Suscripción
   and Ingreso; "{desde} → {hacia}" for Transferencia (DEC-108). Wherever this page or Próximos
@@ -69,7 +69,7 @@ first; each pending row past its window shows its own "Atrasado".)
 ## Desde la última vez (since last run)
 
 - Rows from `recurring_since_last_run`: every unpaid occurrence from each rule's next date to
-  today (DEC-103 Q7), oldest first. Two-line row (52px): line 1 — the overdue badge if any, the
+  today (DEC-103 Q7), oldest first. Two-line row (52px, MASTER §4): line 1 — the overdue badge if any, the
   occurrence date (`usePeriodNames`), "{nombre} · {tipo}", the expected amount right-aligned, then
   the actions; line 2 — `text-xs text-muted-foreground` "{cuenta} · {categoría}" (truncate with
   DEC-247's tooltip). This fits the ~720px content column at 1024×700.
@@ -169,7 +169,7 @@ form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 - **FR-BU-06 flag** (computed on read in Rust, DEC-103 Q7: exact = equal; approximate = expected
   ± tolerance; range = min ≤ x ≤ max, all inclusive): when the last paid amount is outside,
   the Último cell shows `TriangleAlert` (12px) + the amount on line 1 and visible `text-xs` "Fuera de
-  rango" on line 2, all `warning` (MASTER §2 "Out-of-range bill"); its `title` reads "Esperado: {monto esperado}".
+  rango" on line 2, all `warning` (MASTER §2 "Out-of-range bill"); its hint (MASTER §5.1) reads "Esperado: {monto esperado}".
   Inside or no flag: the amount in `foreground`, no icon.
 - A last row-action cell holds a ghost icon `MoreHorizontal` "Más acciones para {nombre}" menu:
   "Editar…", separator, "Eliminar…" in `destructive` text (MASTER §5).
@@ -445,7 +445,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
 - Dialogs are bounded to the window and scroll between header and footer; at 1024×700 the editor
   scrolls with "Guardar" visible.
 - When the editor's Guardar is refused, the first field with an error scrolls into view with its
-  message (MASTER §7.1). For a Rust `VALIDATION`, focus stays on Guardar. *(proposed, X-113)*
+  message (MASTER §7.1). For a Rust `VALIDATION`, focus stays on Guardar. *(X-113; approved,
+  Design/DEC-1004)*
 - The banner is in flow above the header row and scrolls away with the page; on grid pages it
   stays put above the header row and the grid region shrinks to fit (R1).
 
@@ -476,7 +477,7 @@ became actionable is reached the same way, by position, never by jumping to it.)
 ## M3
 
 - **Lens (M3):** lens-independent — the rule list, detection and since-last-run show every rule
-  whatever the lens (a rule is not a report). *(proposed, DEC-203)*
+  whatever the lens (a rule is not a report). *(approved, M3/DEC-219)*
 - **Split rules** (DEC-202 Q8; builder R1 `feat/recurring-shares`, after U2): a Gasto rule paid
   from a personal account shows the split editor of `pages/transactions.md` ("Compartir", rows,
   "Agregar a alguien", its Focus, Scrolling and Late results; not its preview or remainder line), with two modes
@@ -498,7 +499,7 @@ became actionable is reached the same way, by position, never by jumping to it.)
   as Rust formats it (`PercentDto.display` is rounded to tenths, so seeding reads C0b's
   `RuleSplitPartDto.weightText`, Q-7 a), sent back as typed and parsed by Rust. Posting an
   occurrence from since-last-run creates a shared entry with those weights; the user edits it
-  afterwards like any entry. *(proposed, DEC-203)*
+  afterwards like any entry. *(approved, M3/DEC-219)*
 - **Registrar a shared rule (DEC-263):** the Registrar dialog of an occurrence whose rule has a
   split (`RecurringRuleDto.split`, from the rules list the page already holds) shows one read-only
   line under the account line: "Se reparte: " then each part in `split.parts` order, a member with
@@ -508,16 +509,16 @@ became actionable is reached the same way, by position, never by jumping to it.)
   truncates with "…" and shows the full name on hover and focus (DEC-247). An unshared rule shows
   no line. The line is plain text (not focusable, not live); Focus, Scrolling and Late results are
   the dialog's existing ones (the line follows the rules list's latest answer).
-- **Focus (M3):** *(proposed, DEC-203)* the split editor's Focus rules of `pages/transactions.md` apply inside the
+- **Focus (M3):** *(approved, M3/DEC-219)* the split editor's Focus rules of `pages/transactions.md` apply inside the
   rule dialog; save and cancel follow the rule dialog's existing rules. A lens switch changes
   nothing here (lens-independent).
-- **Scrolling (M3):** *(proposed, DEC-203)* the rule dialog's body scrolls as the transaction dialog's does with
+- **Scrolling (M3):** *(approved, M3/DEC-219)* the rule dialog's body scrolls as the transaction dialog's does with
   Compartir on (`max-h-64` Partes region beyond 6 rows).
-- **Late results (M3):** *(proposed, DEC-203)* the rule list does not refetch on a lens switch; rule saves follow the
+- **Late results (M3):** *(approved, M3/DEC-219)* the rule list does not refetch on a lens switch; rule saves follow the
   page's existing Late results (R4–R7).
-- **Accessibility (axe, M3):** *(proposed, DEC-203)* the rule dialog's Vitest tests include an
+- **Accessibility (axe, M3):** *(approved, M3/DEC-219)* the rule dialog's Vitest tests include an
   axe check with Compartir on in each of the two modes (M9/DEC-903 Q8).
-- **Copy (M3):** *(proposed, DEC-203)*
+- **Copy (M3):** *(approved, M3/DEC-219)*
 
 | Key | es-CL | en |
 |---|---|---|
