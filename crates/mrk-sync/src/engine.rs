@@ -1,0 +1,61 @@
+//! The boundary between the sync engine and the network that carries its bytes. Declared only.
+
+pub const MAX_BATCH_ROWS: usize = 0;
+pub const MAX_BATCH_BYTES: usize = 0;
+pub const MAX_HELLO_BYTES: usize = 0;
+pub const MAX_RECEIPT_BYTES: usize = 0;
+
+/// ```compile_fail
+/// let member_id = "0193a000-0000-7000-8000-000000000001";
+/// let peer: mrk_sync::PeerId = member_id.into();
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PeerId(String);
+
+impl PeerId {
+    pub fn from_device_id(_id: impl Into<String>) -> Self {
+        unimplemented!("PeerId::from_device_id")
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for PeerId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Batch {
+    pub bytes: Vec<u8>,
+    pub remaining: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub receipt: Vec<u8>,
+    pub changed: u64,
+    pub conflicts: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not implemented")]
+pub enum SyncError {
+    UpdateNeeded { this_mac: bool },
+    OtherHousehold,
+    IdentityReset,
+    UnknownPeer,
+    ClockAhead,
+    TooLarge { id: String, bytes: u64 },
+    Malformed,
+    Storage,
+}
+
+pub trait SyncEngine: Send + Sync {
+    fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError>;
+    fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError>;
+    fn apply(&self, peer: &PeerId, batch: &[u8]) -> Result<Applied, SyncError>;
+    fn position(&self) -> u64;
+}
