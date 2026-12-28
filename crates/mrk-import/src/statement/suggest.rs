@@ -172,9 +172,9 @@ fn known_titles(line: &Line) -> usize {
 
 /// The place of the titles with the most movements below them, up to other ones: a summary has its
 /// own, and a date too. The same titles again add to the first, as in another page. On a tie, those
-/// with the most known titles, and the last of them. Titles that nobody knows count only right
-/// above the first movement or as the second line of others: among the movements, a line of texts
-/// is one that can't be read.
+/// with the most known titles, in all their lines, and the last of them. Titles that nobody knows
+/// count only right above the first movement or as the second line of others: among the movements,
+/// a line of texts is one that can't be read.
 fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
     // A heading may have a date too, such as the day it was printed, but no amount.
     let first = lines.iter().position(|l| is_movement(l, date));
@@ -184,6 +184,7 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
     // By what they say: the movements below them, their known titles and their first place.
     let mut titles = HashMap::<u64, (usize, usize, usize)>::new();
     let mut current = None;
+    // The last line of titles, and how many are known up to it.
     let mut last_titles = None;
     for (place, line) in lines.iter().enumerate() {
         let is_undated = date.is_some_and(|c| line.cell(c).is_none());
@@ -201,14 +202,15 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
             }
             continue;
         }
-        let known = known_titles(line);
-        let is_second = place.checked_sub(1).is_some_and(|p| last_titles == Some(p));
+        let first_line = last_titles.filter(|(last, _)| last + 1 == place);
+        let is_second = first_line.is_some();
+        let known = known_titles(line) + first_line.map_or(0, |(_, known)| known);
         let may_be = known > 0 || is_second || Some(place) == above_first;
         if may_be && is_like_titles(line, date) {
             let key = Titles::key_of(line);
             titles.entry(key).or_insert((0, known, place));
             current = Some(key);
-            last_titles = Some(place);
+            last_titles = Some((place, known));
         } else if is_undated && are_texts(line) && !is_second {
             // Another table without a title over its dates.
             current = current.filter(|key| titles.get(key).is_some_and(|found| found.0 == 0));

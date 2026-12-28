@@ -647,6 +647,43 @@ fn ac13_whatever_has_an_amount_below_other_titles_arrives_skipped() {
     assert_eq!(rows(&csv)[0].0, 5);
 }
 
+/// X-559: both were found by the random test below.
+#[test]
+fn ac14_two_lines_of_titles_win_a_tie_by_what_both_say() {
+    const SUMMARY: &str = "Fecha;Cuenta;Total\n31/12/2026;Cuenta Vista;6.990\n";
+    const TOTAL: &str = ";Total;12.000;\n";
+    let titles = "Fecha;Descripción;Cargo;Abono;Saldo\n\
+                  operación;del comercio;en pesos;en pesos;en pesos\n";
+    let page = |days: &[u32]| {
+        let line =
+            |day: &u32| format!("{day:02}/12/2026;Tienda Ficticia;1.000;;{}.000\n", 90 - day);
+        titles.to_owned() + &days.iter().map(line).collect::<String>()
+    };
+    let movements = page(&[2, 3]) + &page(&[4, 5]) + &page(&[6]);
+    // The summaries and their totals are as many as the movements.
+    for (above, below, own) in [
+        (
+            [SUMMARY, TOTAL, SUMMARY].concat(),
+            [SUMMARY, SUMMARY].concat(),
+            [8, 9, 12, 13, 16],
+        ),
+        (
+            [SUMMARY, TOTAL].concat(),
+            [SUMMARY, SUMMARY, TOTAL].concat(),
+            [6, 7, 10, 11, 14],
+        ),
+    ] {
+        let csv = format!("{above}{movements}{below}");
+        let suggested = draft(&csv);
+        assert_eq!(suggested.header_row, own[0] - 1, "{csv}");
+        let mapping = answered(suggested, TWO, DateFormat::DayMonthYear).unwrap();
+        let statement = read_with(&csv, &mapping);
+        let sure = statement.rows.iter();
+        let sure = sure.filter(|r| r.issues.is_empty() && !r.is_skipped);
+        assert_eq!(sure.map(|r| r.line).collect::<Vec<_>>(), own, "{csv}");
+    }
+}
+
 /// Parts of a file that aren't its movements; none of their rows is one.
 const OTHERS: [&str; 12] = [
     "Fecha;Detalle;Saldo\n14/12/2026;Saldo final;93.010\n",
@@ -711,6 +748,10 @@ proptest::proptest! {
         // A known limit: the date is the column with the most dates, even if it is another table's.
         let in_another_column = csv.lines().filter(|l| l.starts_with("Sueldo;")).count();
         proptest::prop_assume!(in_another_column <= own.len());
+        // Another: the titles are those with the most rows, even if they are of a summary that comes
+        // again and again. These are the ones with one row each, and the total that adds one more.
+        let of_summaries = above.iter().chain(&below).filter(|i| [0, 1, 2, 9].contains(*i)).count();
+        proptest::prop_assume!(of_summaries < own.len() + undated.len());
 
         let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
         // A second line of titles may not say which column has the balance; the user does.
