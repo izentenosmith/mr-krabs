@@ -5,7 +5,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { answer, api, bare, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
+import { answer, api, bare, deferred, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
 import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -374,4 +374,20 @@ describe("C13: acting on several", () => {
     expect(screen.getByText("1 seleccionada")).toBeInTheDocument();
     expect(await grid()).toBeInTheDocument();
   });
+});
+
+it("C13: a row ticked while the bar saves stays ticked, with focus where it is", async () => {
+  load([row(9, "CINE"), row(10, "FERIA")]);
+  await openTable();
+  await check("CINE");
+  const late = deferred<unknown>();
+  api.import.updateRows.mockReturnValueOnce(late.promise);
+  await press("Omitir");
+  const feria = await screen.findByRole("checkbox", { name: "Seleccionar FERIA" });
+  act(() => feria.focus());
+  fireEvent.click(feria);
+  await act(async () => late.resolve(answer(1)));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Seleccionar CINE" })).not.toBeChecked());
+  expect(screen.getByRole("checkbox", { name: "Seleccionar FERIA" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Seleccionar FERIA" })).toHaveFocus();
 });

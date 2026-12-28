@@ -24,5 +24,13 @@ export function toggle(s: Selection, id: string): Selection {
 export const without = (s: Selection, gone: readonly string[]): Selection =>
   s.type === "ids" && gone.some((id) => s.ids.has(id)) ? picked(s.filter, [...s.ids].filter((id) => !gone.includes(id))) : s;
 
+/** What is still picked once what was sent is done: what the user ticked meanwhile. */
+export function lessSent(now: Selection, done: Selection): Selection {
+  if (now.filter !== done.filter) return now;
+  if (now.type === "ids") return picked(now.filter, [...now.ids].filter((id) => !isSelected(done, id)));
+  if (done.type === "filter") return picked(now.filter, [...done.except].filter((id) => isSelected(now, id)));
+  return { ...now, except: new Set([...now.except, ...done.ids]) };
+}
+
 export const sent = (s: Selection): ImportRowSelection =>
   s.type === "ids" ? { type: "ids", ids: [...s.ids] } : { type: "filter", filter: s.filter, exceptIds: [...s.except] };

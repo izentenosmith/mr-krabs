@@ -28,7 +28,7 @@ import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
-import { countSelected, everything, picked, sent, toggle, without, type Selection } from "./selection";
+import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
 import { useIsGone, useLeaveWhenGone } from "./useIsGone";
@@ -163,8 +163,8 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     }
   };
 
-  const endSelection = (mayMove: () => boolean) => {
-    setSelection(picked(filter));
+  const endSelection = (done: Selection, mayMove: () => boolean) => {
+    setSelection((now) => lessSent(now, done));
     if (!mayMove()) return;
     if (table.current) table.current.focusLast();
     else focusPrimary();
@@ -180,7 +180,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
       const answer = await update(sent(selection), { choice: { type: "skip" } });
       if (!answer) return;
       tell("omitted", answer);
-      endSelection(mayMove);
+      endSelection(selection, mayMove);
     } catch (raw) {
       failedToast(raw);
     }
