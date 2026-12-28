@@ -364,3 +364,79 @@ it("a cancel answered after its import ended doesn't cancel the next one", async
   await act(async () => report(step({ step: "reading" })));
   expect(api.import.cancel).toHaveBeenCalledTimes(1);
 });
+
+describe("Reintentar, where more than one can fail or a dialog holds focus", () => {
+  const failure = new ApiError("INTERNAL", "x");
+  const card = (name: string) => within(screen.getByRole("heading", { level: 3, name }).closest("section")!);
+  const pressRetry = async (name: string) => {
+    const button = await waitFor(() => card(name).getByRole("button", { name: "Reintentar" }));
+    act(() => button.focus());
+    fireEvent.click(button);
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+  };
+
+  it("the other list's Reintentar never takes focus", async () => {
+    const answer = api.import.list.getMockImplementation()!;
+    api.import.list.mockRejectedValue(failure);
+    api.importProfile.list.mockRejectedValue(failure);
+    await openImport();
+    const late = deferred<never>();
+    await waitFor(() => card("Formatos guardados").getByRole("button", { name: "Reintentar" }));
+    api.importProfile.list.mockReturnValue(late.promise);
+    await pressRetry("Formatos guardados");
+    await act(async () => late.reject(failure));
+    await waitFor(() => expect(card("Formatos guardados").getByRole("button", { name: "Reintentar" })).toHaveFocus());
+    api.import.list.mockImplementation(answer);
+    await pressRetry("Importaciones");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Elegir archivo" })).toHaveFocus());
+  });
+
+  it("in a dialog, one that fails again has focus again", async () => {
+    db.profiles = [profile("p-1", "Mío", { scope: "device" })];
+    api.importMapping.list.mockRejectedValue(failure);
+    await openImport();
+    await choose("Mío", "Cambiar nombre o alcance…");
+    fireEvent.click(radio("Hogar"));
+    const button = await screen.findByRole("button", { name: "Reintentar" });
+    const late = deferred<never>();
+    api.importMapping.list.mockReturnValue(late.promise);
+    act(() => button.focus());
+    fireEvent.click(button);
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+    await act(async () => late.reject(failure));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reintentar" })).toHaveFocus());
+  });
+});
+
+it("an account a format brought goes with it, also through Uno nuevo; one the user chose stays", async () => {
+  found({ profiles: [profile("p-1", "Uno"), profile("p-3", "Tres", { lastAccountId: null })] });
+  await openColumns();
+  await waitFor(() => expect(select("Cuenta")).toHaveValue("a-home"));
+  pick(savedFormat(), "Uno nuevo");
+  pick(savedFormat(), "Tres");
+  expect(select("Cuenta")).toHaveValue("");
+  pick(select("Cuenta"), "Visa Hogar");
+  pick(savedFormat(), "Uno nuevo");
+  pick(savedFormat(), "Tres");
+  expect(select("Cuenta")).toHaveValue("a-home");
+});
+
+it("the notice of an open review goes when the user leaves, also if they were on it when the answer came", async () => {
+  db.batches = [batch("b-1", "cartola-dic.csv")];
+  const late = deferred<ImportDetectDto>();
+  api.import.detect.mockReturnValueOnce(late.promise);
+  const app = await openImport();
+  await press("Continuar con cartola-dic.csv");
+  await title("Revisar importación");
+  go("Importar");
+  await title("Importar");
+  await chooseFile();
+  app.back();
+  await title("Revisar importación");
+  await act(async () => late.resolve(detected({ openBatchId: "b-1" })));
+  expect(await screen.findByText("Ya tenías este archivo en revisión.")).toBeInTheDocument();
+  go("Importar");
+  await press("Continuar con cartola-dic.csv");
+  await title("Revisar importación");
+  expect(screen.queryByText("Ya tenías este archivo en revisión.")).not.toBeInTheDocument();
+});

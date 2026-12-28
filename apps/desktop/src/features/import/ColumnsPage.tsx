@@ -166,12 +166,18 @@ function MatchColumns({ matching }: { matching: Matching }) {
     return byColumn;
   }, [form, t]);
 
+  /** A format brought the account, so it goes with it; one the user chose stays. */
+  const isBrought = useRef(form.accountId === saved?.lastAccountId);
   const pickFormat = (id: string) => {
-    // The account the format before brought goes with it; one the user chose stays.
-    const ownAccountId = form.accountId === saved?.lastAccountId ? "" : form.accountId;
     const next = profiles.find((p) => p.id === id);
     const fields = next?.mapping ?? found.mapping;
-    set({ formatId: id, saveAs: "update", ...(fields && fieldsOf(fields)), ...(next && !replaces && { accountId: next.lastAccountId ?? ownAccountId }) });
+    set({ formatId: id, saveAs: "update", ...(fields && fieldsOf(fields)), ...(next && !replaces && { accountId: next.lastAccountId ?? (isBrought.current ? "" : form.accountId) }) });
+    if (next?.lastAccountId) isBrought.current = true;
+  };
+
+  const pickAccount = (accountId: string) => {
+    isBrought.current = false;
+    set({ accountId });
   };
 
   const noAccountId = useId();
@@ -279,7 +285,7 @@ function MatchColumns({ matching }: { matching: Matching }) {
               {columnSelect("category", t("import.columns.category"), true)}
               {columnSelect("installment", t("import.columns.installment"), true)}
               {columnSelect("balance", t("import.columns.balance"), true)}
-              <AccountField accounts={accounts} noneId={noAccountId} primary={primary} error={errorOf("accountId")} onChange={(accountId) => set({ accountId })} />
+              <AccountField accounts={accounts} noneId={noAccountId} primary={primary} error={errorOf("accountId")} onChange={pickAccount} />
             </Section>
             <PreviewPanel
               preview={live.preview}

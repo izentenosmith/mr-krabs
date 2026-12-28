@@ -20,20 +20,28 @@ export function RetryArea({
   children: ReactNode;
 }) {
   const area = useRef<HTMLDivElement>(null);
-  const pressed = useRef<HTMLButtonElement | null>(null);
+  /** The retry in course; `from` is its own card, so another card's button never takes its place. */
+  const retry = useRef<{ button: Element; from: Element; hasStarted: boolean } | null>(null);
   const onClick = (e: MouseEvent) => {
-    const button = (e.target as Element).closest<HTMLButtonElement>(RETRY);
+    const button = (e.target as Element).closest(RETRY);
     if (!button) return;
     e.preventDefault();
-    pressed.current = button;
+    const card = button.closest("section");
+    retry.current = { button, from: card && area.current!.contains(card) ? card : area.current!, hasStarted: false };
   };
   // After every render: what shows after the retry isn't known here.
   useEffect(() => {
-    if (!pressed.current || pressed.current.isConnected || isBusy) return;
-    pressed.current = null;
-    if (document.activeElement !== document.body) return;
-    const again = area.current?.querySelector<HTMLElement>(RETRY);
+    const ended = retry.current;
+    if (!ended) return;
+    if (isBusy) ended.hasStarted = true;
+    if (isBusy || (!ended.hasStarted && ended.button.isConnected)) return;
+    retry.current = null;
+    // Lost: on the body, or on the dialog around this, which takes it from there.
+    const active = document.activeElement;
+    if (!active?.contains(area.current)) return;
+    const again = ended.from.isConnected && ended.from.querySelector<HTMLElement>(RETRY);
     if (again) again.focus();
+    else if (active !== document.body) return;
     else if (primary?.current && primary.current.getAttribute("aria-disabled") !== "true") primary.current.focus();
     else focusPageTitle();
   });

@@ -254,7 +254,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       const isPdf = found.format === "pdf";
       if (found.openBatchId) {
         pdf.forget();
-        setAlreadyOpen({ batchId: found.openBatchId, hasSheets: found.sheets.length > 1 });
+        setAlreadyOpen({ batchId: found.openBatchId, hasSheets: found.sheets.length > 1, wasSeen: at.current === `${IMPORT}/${found.openBatchId}` });
         return showReview({ id: found.openBatchId, fileName: found.fileName });
       }
       if (found.kind === "workbook") return notAvailableToast(t); // until U4
