@@ -153,7 +153,7 @@ impl App {
 
     /// Seeds the default categories and savings/investment accounts in the household's
     /// language and base currency (docs/01, ADR-0008). Idempotent, and never resurrects a
-    /// seeded row the household deleted. `household_create` calls it; adoption will too.
+    /// seeded row the household deleted. A Mac that joins a household gets its rows by sync.
     pub fn seed_household_defaults(&mut self) -> Result<SeedReport, ApiError> {
         let (categories, accounts) = seed_catalogue(&self.household_row()?)?;
         Ok(self.store.seed_defaults(&categories, &accounts)?)

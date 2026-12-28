@@ -4,14 +4,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use mrk_domain::{Leg, validate_balanced};
+use mrk_domain::{Leg, normalize_name, validate_balanced, validate_civil_date, validate_period};
 use mrk_money::Money;
 use mrk_store::Write;
-use mrk_sync::wire::{FORMAT, Payload, State};
+use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
 use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, SyncEngine, SyncError};
 
-use crate::support::{currency_code, stored_leg};
-use crate::{App, seed_catalogue};
+use crate::App;
+use crate::support::{check_id, currency_code, sort_order, stored_leg};
 
 /// One Mac's side of a sync. Locks the app for one call at a time, never while waiting.
 pub struct SyncHandle {
@@ -82,8 +82,14 @@ impl SyncEngine for SyncHandle {
             let Some(household) = mine else {
                 return Ok(None);
             };
-            app.store
-                .next_batch(peer.as_str(), &household, theirs.position, self.max_rows)
+            let is_joining = theirs.household.is_none();
+            app.store.next_batch(
+                peer.as_str(),
+                &household,
+                theirs.position,
+                is_joining,
+                self.max_rows,
+            )
         })
     }
 
@@ -97,12 +103,18 @@ impl SyncEngine for SyncHandle {
             let mut changed = 0;
             // A batch made for a Mac that holds more than this one would leave a gap.
             if app.store.held()?.covers(&payload.from) {
+                if !payload.rows().all(is_valid) {
+                    return Err(SyncError::Malformed);
+                }
                 let merged = w.merge(&payload)?;
                 for entry in &merged.entries {
                     app.check_entry(entry)?;
                 }
-                if mine.is_none() {
-                    app.seed_joined(w)?;
+                if !merged.entries.is_empty() {
+                    app.ensure_balances(false).map_err(malformed)?;
+                }
+                if app.store.household()?.is_none() {
+                    return Err(SyncError::Malformed);
                 }
                 changed = merged.changed;
             }
@@ -127,14 +139,6 @@ impl App {
             household: self.store.household()?.map(|h| h.id),
             position: self.store.held()?,
         })
-    }
-
-    /// The defaults this version has and the first batch didn't bring.
-    fn seed_joined(&self, w: &Write<'_>) -> Result<(), SyncError> {
-        let household = self.store.household()?.ok_or(SyncError::Malformed)?;
-        let (categories, accounts) = seed_catalogue(&household).map_err(malformed)?;
-        w.seed_defaults(&categories, &accounts)?;
-        Ok(())
     }
 
     /// A live entry that came from another Mac adds up to zero, and its shares to what it spent.
@@ -177,6 +181,29 @@ impl App {
             Err(SyncError::Malformed)
         }
     }
+}
+
+/// The rules of a row that the schema doesn't have and a command or a screen relies on. A missing
+/// or mistyped column is for the store to refuse.
+fn is_valid(row: &Row) -> bool {
+    let value = |name: &str| row.fields.get(name).map(|f| &f.value);
+    let text = |name: &str| match value(name) {
+        Some(Value::Text(t)) => t.as_str(),
+        _ => "",
+    };
+    let is_placed = || match value("sort_order") {
+        Some(Value::Int(i)) => sort_order(*i).is_ok(),
+        _ => false,
+    };
+    check_id(&row.id).is_ok()
+        && match row.table.as_str() {
+            "account" => is_placed(),
+            "category" => is_placed() && text("name_key") == normalize_name(text("name")),
+            "journal_entry" => validate_civil_date(text("entry_date")).is_ok(),
+            "budget_line" => validate_period(text("period")).is_ok(),
+            "fx_rate" => validate_civil_date(text("rate_date")).is_ok(),
+            _ => true,
+        }
 }
 
 /// What came breaks one of the app's rules.

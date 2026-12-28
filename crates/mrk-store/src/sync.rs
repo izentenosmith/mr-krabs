@@ -111,10 +111,13 @@ impl Table {
         !NOT_FIELDS.contains(&column) && !self.withheld.contains(&column)
     }
 
-    fn money_stamps<'r>(&self, row: &'r Row) -> impl Iterator<Item = &'r Stamp> {
+    /// `is_retyped`: an entry's category is part of its money side while its type changes.
+    fn money_stamps<'r>(&self, row: &'r Row, is_retyped: bool) -> impl Iterator<Item = &'r Stamp> {
         row.fields
             .iter()
-            .filter(move |(name, _)| !self.descriptive.contains(&name.as_str()))
+            .filter(move |(name, _)| {
+                (is_retyped && *name == "category_id") || !self.descriptive.contains(&name.as_str())
+            })
             .filter_map(|(_, f)| f.stamp.as_ref())
     }
 }
@@ -170,12 +173,14 @@ impl Store {
         Ok(!is_logged)
     }
 
-    /// The next batch for `peer`, which holds `from`.
+    /// The next batch for `peer`, which holds `from`. One that `is_joining` has no household yet and
+    /// gets the whole catalogue with the first: nobody logged the defaults, so no change names them.
     pub fn next_batch(
         &self,
         peer: &str,
         household: &str,
         from: Position,
+        is_joining: bool,
         max_rows: usize,
     ) -> SyncResult<Option<Batch>> {
         let conn = &self.conn;
@@ -197,13 +202,17 @@ impl Store {
         let mut pending = Vec::new();
         // Accounts whose currency the peer has to change.
         let mut converted = HashSet::new();
-        for (index, id) in changed_since(conn, peer, &payload.from)? {
+        let mut changed = changed_since(conn, peer, &payload.from)?;
+        if is_joining {
+            changed.extend(catalogue(conn)?);
+        }
+        for (index, id) in changed {
             let table = &TABLES[index];
             let Some(rows) = shared_rows(conn, table, &id)? else {
                 continue;
             };
             let lacking = lacking(&rows, peer, &payload.from);
-            if lacking.is_empty() {
+            if lacking.is_empty() && !(is_joining && table.place == Place::Catalogue) {
                 continue;
             }
             let claimed: Vec<Stamp> = lacking.iter().filter(|s| can_claim(s)).cloned().collect();
@@ -300,6 +309,19 @@ fn changed_since(
     Ok(changed)
 }
 
+/// Every row of the catalogue, as in [`changed_since`].
+fn catalogue(conn: &Connection) -> Result<Vec<(usize, String)>> {
+    let mut all = Vec::new();
+    let tables = TABLES.iter().enumerate();
+    for (index, table) in tables.filter(|(_, t)| t.place == Place::Catalogue) {
+        let mut stmt = conn.prepare(&format!("SELECT id FROM {}", table.name))?;
+        for id in stmt.query_map([], |r| r.get(0))? {
+            all.push((index, id?));
+        }
+    }
+    Ok(all)
+}
+
 /// The changes in `rows` that `peer`, which holds `held`, lacks; oldest first.
 fn lacking(rows: &[Row], peer: &str, held: &Position) -> Vec<Stamp> {
     let stamps: BTreeSet<&Stamp> = rows
@@ -323,8 +345,10 @@ fn follows_a_currency(rows: &[Row], converted: &HashSet<String>) -> bool {
 
 /// A row, or an entry with its parts, as the other Mac may see it; `None` when it may not.
 ///
-/// A dead part that points at something the other Mac doesn't get is left out. A deleted entry's
-/// postings are all dead, so any of them on another account keeps the whole entry here.
+/// A dead part that points at something the other Mac doesn't get is left out. When the entry is
+/// deleted too, a posting like that may have died with it, and then the whole entry stays here. The
+/// app deletes an entry before its postings, so one that died first was gone already. Where no
+/// posting died after the entry the order says nothing, and it stays here too.
 fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<Row>>> {
     let Some(row) = read(conn, table, id)? else {
         return Ok(None);
@@ -335,28 +359,44 @@ fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<
     if text(&row, "kind") == Some("installment_purchase") {
         return Ok(None);
     }
-    let is_entry_dead = is_dead(&row);
+    let entry_died = is_dead(&row).then(|| row.fields["deleted"].stamp.clone());
+    let died_with_it = |part: &Row| {
+        let entry_died = entry_died.as_ref();
+        part.table == "posting" && entry_died.is_some_and(|e| part.fields["deleted"].stamp > *e)
+    };
     let mut rows = vec![row];
+    let mut has_hidden_posting = false;
     for part in parts(conn, id)? {
         if is_shared(conn, &part)? {
             rows.push(part);
-        } else if !is_dead(&part) || (is_entry_dead && part.table == "posting") {
+        } else if !is_dead(&part) || died_with_it(&part) {
             return Ok(None);
+        } else {
+            has_hidden_posting |= part.table == "posting";
         }
     }
-    Ok(Some(rows))
+    let is_order_unknown = entry_died.is_some() && !rows.iter().any(died_with_it);
+    Ok((!(has_hidden_posting && is_order_unknown)).then_some(rows))
 }
 
-/// Whether both members see this row, on its own terms: an entry also depends on its parts.
+/// Whether both members see this row, on its own terms: an entry also depends on its parts. An
+/// account the app keeps for itself is never one of these, whatever its visibility, and nothing
+/// deletes a household or a member.
 fn is_shared(conn: &Connection, row: &Row) -> Result<bool> {
     Ok(match row.table.as_str() {
-        "account" => text(row, "visibility") == Some("shared_full"),
+        "household" | "member" => !is_dead(row),
+        "account" => {
+            text(row, "visibility") == Some("shared_full") && text(row, "system_role").is_none()
+        }
         "budget_line" => text(row, "scope") == Some("household"),
         "entry_share" => text(row, "participant_id").is_none(),
         "posting" => {
             let is_on_shared_account = match text(row, "account_id") {
                 Some(account) => conn
-                    .prepare_cached("SELECT visibility = 'shared_full' FROM account WHERE id = ?1")?
+                    .prepare_cached(
+                        "SELECT visibility = 'shared_full' AND system_role IS NULL \
+                         FROM account WHERE id = ?1",
+                    )?
                     .query_row([account], |r| r.get(0))
                     .optional()?
                     .unwrap_or(false),
@@ -531,8 +571,18 @@ impl Write<'_> {
                 });
             }
         }
+        let changed: HashSet<(&str, &str)> = changes
+            .iter()
+            .map(|c| (c.table.name, c.theirs.id.as_str()))
+            .collect();
+        // What this Mac keeps to itself, the other doesn't change, not even to open it.
+        for (table, id) in changed_roots(payload, &changed)? {
+            if read(conn, table, id)?.is_some() && shared_rows(conn, table, id)?.is_none() {
+                return Err(SyncError::Malformed);
+            }
+        }
         for group in &payload.groups {
-            if money_side_met(conn, group)? {
+            if money_side_met(conn, payload, group)? {
                 return Err(SyncError::Storage);
             }
         }
@@ -549,10 +599,6 @@ impl Write<'_> {
             self.write_change(c)?;
         }
 
-        let changed: HashSet<(&str, &str)> = changes
-            .iter()
-            .map(|c| (c.table.name, c.theirs.id.as_str()))
-            .collect();
         check_result(conn, payload, &changed)?;
         self.hold(&payload.to, me)?;
         Ok(Merged {
@@ -594,13 +640,17 @@ impl Write<'_> {
                 sets.join(", ")
             )
         } else {
+            // Until a change says more, the row is as old as a default.
+            let seed = crate::Stamp::seed();
             let names: Vec<&str> = values.iter().map(|(name, _)| *name).collect();
             let marks: Vec<String> = (2..values.len() + 2).map(|i| format!("?{i}")).collect();
             format!(
-                "INSERT INTO {} (id, {}, hlc, hlc_device) VALUES (?1, {}, 0, '')",
+                "INSERT INTO {} (id, {}, hlc, hlc_device) VALUES (?1, {}, {}, '{}')",
                 c.table.name,
                 names.join(", "),
-                marks.join(", ")
+                marks.join(", "),
+                seed.hlc,
+                seed.device
             )
         };
         let values = std::iter::once(Sql::Text(id.clone())).chain(values.into_iter().map(|v| v.1));
@@ -733,23 +783,23 @@ fn sent_columns(conn: &Connection, table: &Table) -> Result<BTreeMap<String, Col
 }
 
 /// The money side of this entry changed on both Macs, neither knowing the other's change. Its
-/// deletion is part of it.
-fn money_side_met(conn: &Connection, theirs: &Group) -> Result<bool> {
+/// deletion is part of it. Only what both Macs have counts: the other can't know a change of a part
+/// that was never sent.
+fn money_side_met(conn: &Connection, payload: &Payload, theirs: &Group) -> Result<bool> {
     let (Some(entry), Some(table)) = (theirs.rows.first(), Table::named("journal_entry")) else {
         return Ok(false);
     };
     if entry.table != table.name {
         return Ok(false);
     }
-    let Some(mine) = read(conn, table, &entry.id)? else {
+    let Some(mine) = shared_rows(conn, table, &entry.id)? else {
         return Ok(false);
     };
-    let mut mine = vec![mine];
-    mine.extend(parts(conn, &entry.id)?);
+    let is_retyped = is_retyped(conn, payload, &mine, &theirs.rows)?;
     let money = |rows: &'_ [Row]| -> Vec<Stamp> {
         rows.iter()
             .filter_map(|r| Some((Table::named(&r.table)?, r)))
-            .flat_map(|(t, r)| t.money_stamps(r))
+            .flat_map(|(t, r)| t.money_stamps(r, is_retyped))
             .cloned()
             .collect()
     };
@@ -760,6 +810,55 @@ fn money_side_met(conn: &Connection, theirs: &Group) -> Result<bool> {
         &their_money,
         &seen(conn, &mine)?,
     ))
+}
+
+/// Whether the two copies of an entry are of different types. A posting changes in place from a
+/// category to an account, or from an expense category to an income one.
+fn is_retyped(conn: &Connection, payload: &Payload, mine: &[Row], theirs: &[Row]) -> Result<bool> {
+    let kind = |posting: &Row| -> Result<Option<String>> {
+        let Some(id) = text(posting, "category_id") else {
+            return Ok(None);
+        };
+        let mut sent = payload.catalogue.iter();
+        if let Some(c) = sent.find(|c| c.table == "category" && c.id == id) {
+            return Ok(text(c, "kind").map(str::to_owned));
+        }
+        Ok(conn
+            .prepare_cached("SELECT kind FROM category WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?)
+    };
+    for t in theirs.iter().filter(|t| t.table == "posting") {
+        let Some(m) = mine.iter().find(|m| m.table == t.table && m.id == t.id) else {
+            continue;
+        };
+        if text(m, "category_id") != text(t, "category_id") && kind(m)? != kind(t)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The catalogue rows and the groups in which something changed, by the row that stands for each.
+fn changed_roots<'p>(
+    payload: &'p Payload,
+    changed: &HashSet<(&str, &str)>,
+) -> SyncResult<Vec<(&'static Table, &'p str)>> {
+    let catalogue = payload.catalogue.iter();
+    catalogue
+        .filter(|r| changed.contains(&(r.table.as_str(), r.id.as_str())))
+        .chain(
+            payload
+                .groups
+                .iter()
+                .filter(|g| touches(g, changed))
+                .map(|g| &g.rows[0]),
+        )
+        .map(|r| {
+            let table = Table::named(&r.table).ok_or(SyncError::Malformed)?;
+            Ok((table, r.id.as_str()))
+        })
+        .collect()
 }
 
 fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
@@ -773,19 +872,8 @@ fn check_result(
     payload: &Payload,
     changed: &HashSet<(&str, &str)>,
 ) -> SyncResult<()> {
-    let catalogue = payload.catalogue.iter();
-    let roots = catalogue
-        .filter(|r| changed.contains(&(r.table.as_str(), r.id.as_str())))
-        .chain(
-            payload
-                .groups
-                .iter()
-                .filter(|g| touches(g, changed))
-                .map(|g| &g.rows[0]),
-        );
-    for root in roots {
-        let table = Table::named(&root.table).ok_or(SyncError::Malformed)?;
-        if shared_rows(conn, table, &root.id)?.is_none() {
+    for (table, id) in changed_roots(payload, changed)? {
+        if shared_rows(conn, table, id)?.is_none() {
             return Err(SyncError::Malformed);
         }
     }

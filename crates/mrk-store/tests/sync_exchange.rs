@@ -97,7 +97,13 @@ impl Mac {
 
     fn batch(&self, to: &Mac) -> Option<Batch> {
         self.store
-            .next_batch(&to.device, "h", to.store.held().unwrap(), MAX_BATCH_ROWS)
+            .next_batch(
+                &to.device,
+                "h",
+                to.store.held().unwrap(),
+                false,
+                MAX_BATCH_ROWS,
+            )
             .unwrap()
     }
 
@@ -521,7 +527,7 @@ fn cut_after_one_batch(later: impl FnOnce(&Mac)) -> (Mac, Mac, Mac) {
     later(&a);
     let batch = a
         .store
-        .next_batch(&b.device, "h", b.store.held().unwrap(), 1)
+        .next_batch(&b.device, "h", b.store.held().unwrap(), false, 1)
         .unwrap()
         .unwrap();
     assert_eq!(batch.remaining, 3);
